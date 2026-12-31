@@ -349,16 +349,26 @@ struct ExceptionInfo {
   /// function installing the record rather than functions of their own: an
   /// x86 filter runs in that function's frame, and its handler continues the
   /// function after the unwind.  An address a primary record begins at stays a
-  /// function.
-  std::set<va_t> registrationScopeThunks() const {
+  /// function. Outside the installing range, a checked callback may also
+  /// have a separate callable role. Its table field supplies no such proof.
+  std::set<va_t> registrationScopeThunks(
+      const std::set<va_t> *CheckedOutOfLine = nullptr) const {
     std::set<va_t> Thunks;
     for (const ExceptionFunction &F : Functions) {
       if (!F.Registration)
         continue;
+      const bool AllowSeparate =
+          CheckedOutOfLine && F.CodeRange.isValid() &&
+          F.ParseStatus == ExceptionParseStatus::Complete;
       for (const RegistrationScopeRecord &Scope : F.Registration->Scopes)
-        for (const va_t Thunk : {Scope.FilterVA, Scope.HandlerVA})
-          if (Thunk != 0 && Thunk != F.CodeRange.Begin)
-            Thunks.insert(Thunk);
+        for (const va_t Thunk : {Scope.FilterVA, Scope.HandlerVA}) {
+          if (Thunk == 0 || Thunk == F.CodeRange.Begin)
+            continue;
+          if (AllowSeparate && !F.CodeRange.contains(Thunk) &&
+              CheckedOutOfLine->count(Thunk))
+            continue;
+          Thunks.insert(Thunk);
+        }
     }
     if (Thunks.empty())
       return Thunks;

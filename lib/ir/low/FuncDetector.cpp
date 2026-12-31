@@ -537,10 +537,11 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const auto IsEntryCandidate = [&](va_t Addr) {
     return HasExceptionEntry(Addr) || Img.isFunctionEntryCandidateAt(Addr);
   };
-  const std::set<va_t> ExceptionThunks =
-      Img.ExceptionMetadata.registrationScopeThunks();
   const auto RegistrationPointerRoles =
       coff_loader::getCheckedX86RegistrationPointerRoles(Img);
+  const auto ExceptionThunks = Img.ExceptionMetadata.registrationScopeThunks(
+      RegistrationPointerRoles ? &RegistrationPointerRoles->OutOfLineCallbacks
+                               : nullptr);
   const bool IsX64LinkedCodeAddresses =
       Img.Arch == Arch::X64 && !Img.IsRelocatable &&
       (Img.Format == BinaryFormat::COFF || Img.Format == BinaryFormat::ELF);

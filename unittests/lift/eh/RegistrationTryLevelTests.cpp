@@ -5472,6 +5472,150 @@ TEST(RegistrationTryLevel, CxxFuncInfoPointersKeepTheirRuntimeEntryRole) {
         EXPECT_EQ(Op.RegistrationRoot, MedOp::RegistrationRootKind::None);
 }
 
+BinaryImage makeForeignSEHImage(bool EH4, va_t Entry, va_t Filter) {
+  constexpr va_t Handler = kText + 0x40;
+  ImageBuilder B;
+  const int8_t Seed = EH4 ? -2 : -1;
+  if (EH4) {
+    B.HandlerName = "_except_handler4";
+    for (unsigned Word = 0; Word < 4; ++Word)
+      emit32(B.RData, uint32_t(-2));
+  }
+  const va_t Row = B.rdataVA();
+  B.addScope(Seed, Filter, Handler);
+  B.endScopes();
+  B.RData.resize(0x44, 0);
+  writeLE<uint32_t>(B.RData.data() + 0x40, Filter);
+  emitInstall(B.Text, Seed, static_cast<uint32_t>(kRData));
+  emitFrameStore(B.Text, -4, 0);
+  B.Text.push_back(0x90);
+  emitFrameStore(B.Text, -4, Seed);
+  B.Text.push_back(0xc3);
+  B.Text.resize(Handler - kText, 0xcc);
+  B.addStub();
+  B.Text.resize(Entry - kText, 0xcc);
+  B.addStub();
+  B.Text.resize(Filter - kText, 0xcc);
+  B.addStub();
+  auto Image = B.build({{"guarded", kText}, {"ordinary", Entry}});
+  Image.Entry = kText;
+  Image.CodePtrRelocSlots = {Row + 4, Row + 8};
+  Image.BaseRelocations = {{Row + 4, 3}, {Row + 8, 3}};
+  return Image;
+}
+
+TEST(RegistrationTryLevel, ForeignSEHTablesDoNotSeedOrdinaryRoots) {
+  constexpr va_t Entry = kText + 0x80;
+  constexpr va_t Filter = kText + 0x90;
+  constexpr va_t Alias = kRData + 0x40;
+  const std::set<va_t> Entries{kText, Entry, kPersonality};
+  for (unsigned Mutation = 0; Mutation != 11; ++Mutation) {
+    SCOPED_TRACE(Mutation);
+    auto Image = makeForeignSEHImage(false, Entry, Filter);
+    ASSERT_EQ(Image.ExceptionMetadata.Functions.size(), 1u);
+    auto &EH = Image.ExceptionMetadata.Functions.front();
+    ASSERT_TRUE(EH.Registration);
+    ASSERT_EQ(EH.Registration->Scopes.size(), 1u);
+    switch (Mutation) {
+    case 1:
+      Image.CodePtrRelocSlots.insert(Alias);
+      Image.BaseRelocations.push_back({Alias, 3});
+      break;
+    case 2:
+      Image.Segments[1].Data[8] ^= 1;
+      break;
+    case 3:
+      Image.BaseRelocations.pop_back();
+      break;
+    case 4:
+      EH.ParseStatus = ExceptionParseStatus::Partial;
+      break;
+    case 5:
+      EH.HandlerDataVA += 4;
+      break;
+    case 6:
+      EH.Registration->Scopes.front().IsFinally = true;
+      break;
+    case 7:
+      Image.BaseRelocations.push_back({kRData + 5, 3});
+      break;
+    case 8:
+      Image.Segments[1].Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      break;
+    case 9:
+      Image.ExceptionMetadata.Functions.clear();
+      break;
+    case 10:
+      EH.CodeRange.End = EH.CodeRange.Begin;
+      break;
+    }
+    Image.ExceptionMetadata.rebuildIndex();
+    const detail::AbsoluteRelocationRootIndex Index(Image);
+    std::map<va_t, std::set<va_t>> Raw, Ordinary;
+    ASSERT_TRUE(Index.collectSources(Image, Entry, kPersonality, Raw));
+    EXPECT_TRUE(Raw[Filter].count(kRData + 4));
+    ASSERT_TRUE(
+        Index.collectOrdinarySources(Image, Entry, kPersonality, Ordinary));
+    EXPECT_EQ(Ordinary[Filter].count(kRData + 4), Mutation >= 2);
+    EXPECT_EQ(Ordinary[Filter].count(Alias), Mutation == 1);
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    for (bool Indexed : {false, true}) {
+      CFGBuilder Builder;
+      Builder.setKnownFuncEntries(&Entries);
+      if (Indexed)
+        Builder.setAbsoluteRelocationRootIndex(&Index);
+      auto Other = Builder.build(Image, Dec, Entry);
+      EXPECT_EQ(Other.OrdinaryModuleAnalysisRoots.count(Filter), Mutation != 0);
+      EXPECT_EQ(Other.blockFor(Filter) != nullptr, Mutation != 0);
+    }
+  }
+}
+
+TEST(RegistrationTryLevel, OrdinaryEntriesCanAlsoServeAsSEHFilters) {
+  constexpr va_t Entry = kText + 0x80;
+  constexpr va_t Filter = kText + 0x90;
+  for (const bool EH4 : {false, true}) {
+    SCOPED_TRACE(EH4);
+    for (unsigned Source = 0; Source != 5; ++Source) {
+      SCOPED_TRACE(Source);
+      auto Image = makeForeignSEHImage(EH4, Entry, Filter);
+      auto Name = Symbol::makeFunc(Filter);
+      if (Source == 1)
+        Name.Origin = NameOrigin::Stated;
+      Image.Symbols.push_back(Name);
+      if (Source == 2)
+        Image.Exports.push_back({"filter", 0, Filter});
+      if (Source == 3) {
+        auto &Text = Image.Segments[0].Data;
+        Text[Entry - kText] = 0xe8;
+        writeLE<uint32_t>(Text.data() + (Entry - kText) + 1,
+                          Filter - (Entry + 5));
+      }
+      if (Source == 4)
+        Image.CodePtrRelocSlots.insert(kRData + 0x40);
+      const auto Roles =
+          coff_loader::getCheckedX86RegistrationPointerRoles(Image);
+      ASSERT_TRUE(Roles);
+      const va_t Slot = kRData + (EH4 ? 16 : 0) + 4;
+      ASSERT_TRUE(Roles->Sources.count(Slot));
+      EXPECT_EQ(Roles->Sources.at(Slot), Filter);
+      EXPECT_TRUE(Roles->OutOfLineCallbacks.count(Filter));
+      EXPECT_EQ(Roles->RuntimeOnlyPointerTargets.count(Filter), Source != 4);
+      const auto Thunks = Image.ExceptionMetadata.registrationScopeThunks(
+          &Roles->OutOfLineCallbacks);
+      EXPECT_EQ(Thunks.count(Filter), 0u);
+      EXPECT_EQ(Thunks.count(kText + 0x40), 1u);
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Image));
+      const auto Detected = FuncDetector().detect(Image, Dec);
+      EXPECT_EQ(std::any_of(Detected.begin(), Detected.end(),
+                            [&](const auto &F) { return F.first == Filter; }),
+                Source != 0);
+    }
+  }
+}
+
 TEST(RegistrationTryLevel, ForeignCxxTablesDoNotSeedOrdinaryRoots) {
   constexpr va_t Entry = kText + 0x90;
   constexpr va_t Callback = kText + 0xa0;
