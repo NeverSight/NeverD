@@ -912,7 +912,8 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
         It->second = InvalidVA;
     }
   } else if (TargetArch == Arch::M68K && Insn.Raw) {
-    m68k::lift(*Insn.Raw, Ops, UndefinedEffects, m68kCore(CurrentMode));
+    m68k::lift(*Insn.Raw, Ops, UndefinedEffects, m68kCore(CurrentMode),
+               ScalarRelocs);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }

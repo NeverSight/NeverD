@@ -243,6 +243,26 @@ TEST(FastM68K, AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf) {
   EXPECT_NE(Out.find("((uint16_t *)&stack_8)[1]"), std::string::npos) << Out;
 }
 
+TEST(FastM68K, PushedAbsoluteWordsCanBeNumbersOrMappedAddresses) {
+  // pea $1234.w; bsr.s take; addq.l #4,sp; rts
+  // take: move.l 4(sp),d0; rts
+  auto Image = image({0x48, 0x78, 0x12, 0x34, 0x61, 4, 0x58, 0x8f, 0x4e, 0x75,
+                      0x20, 0x2f, 0, 4, 0x4e, 0x75});
+  const auto Run = [&]() {
+    return fasttest::decompile(
+        Image, {{Image.Entry, "send"}, {Image.Entry + 10, "take"}});
+  };
+  const auto Number = Run();
+  EXPECT_NE(Number.find("take(0x1234)"), std::string::npos) << Number;
+  const uint8_t Data[] = {0, 0, 0, 7};
+  Image.Base = 0x1000;
+  fasttest::mapBytes(Image, ".data", 0x1234,
+                     SegmentFlags::Readable | SegmentFlags::Writable, Data,
+                     Data + sizeof(Data));
+  const auto Pointer = Run();
+  EXPECT_NE(Pointer.find("take(&g_1234)"), std::string::npos) << Pointer;
+}
+
 TEST(FastM68K, LocalCallsKeepOnlyTheWordsReleasedByTheCaller) {
   // The first push is a local, read back after a call that takes two words.
   // move.l 4(sp),-(sp); move.l 12(sp),-(sp); move.l 12(sp),-(sp)

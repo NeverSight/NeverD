@@ -160,6 +160,9 @@ struct RelocatedScalarOperand {
     /// it, or it moves the low half of an address, which only the high one
     /// that MOVT adds makes an address.
     ARMMovesNumbers,
+    /// An absolute PEA extension with neither an image target nor a
+    /// relocation. It pushes its numeric value, sign-extending a short.
+    M68KAbsolutePush,
   };
 
   va_t FieldVA = InvalidVA;

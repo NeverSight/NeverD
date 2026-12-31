@@ -170,6 +170,29 @@ bool validReturn(const cs_insn &I) {
 
 } // namespace
 
+std::optional<uint32_t> absolutePush(const cs_insn &I) {
+  if (I.id != M68K_INS_PEA || !I.detail || I.detail->m68k.op_count != 1)
+    return std::nullopt;
+  const auto &O = I.detail->m68k.operands[0];
+  switch (O.address_mode) {
+  case M68K_AM_ABSOLUTE_DATA_SHORT:
+    if (I.size == Word + Word &&
+        llvm::support::endian::read16be(I.bytes) == 0x4878 &&
+        llvm::support::endian::read16be(I.bytes + Word) == O.mem.address)
+      return staticAddress(I, O);
+    break;
+  case M68K_AM_ABSOLUTE_DATA_LONG:
+    if (I.size == Word + Long &&
+        llvm::support::endian::read16be(I.bytes) == 0x4879 &&
+        llvm::support::endian::read32be(I.bytes + Word) == O.mem.address)
+      return staticAddress(I, O);
+    break;
+  default:
+    break;
+  }
+  return std::nullopt;
+}
+
 IntegerControl control(const cs_insn &I) {
   if (!I.detail)
     return {};
@@ -211,6 +234,7 @@ struct State : IntegerLiftState {
   const cs_m68k &D;
 
   const Core CPU;
+  bool PushesNumber = false;
 
   State(const cs_insn &I, std::vector<LowOp> &Ops, Core CPU)
       : IntegerLiftState(I.address, I.size, Ops, Long), I(I), D(I.detail->m68k),
@@ -1316,7 +1340,10 @@ struct State : IntegerLiftState {
       return;
     }
     if (I.id == M68K_INS_PEA) {
-      push(addressOf(A));
+      auto Value = addressOf(A);
+      if (PushesNumber)
+        Value = NdVar::scalar(Value.Offset, Long);
+      push(Value);
       return;
     }
     if (I.id == M68K_INS_SWAP) {
@@ -1556,10 +1583,17 @@ struct State : IntegerLiftState {
 } // namespace
 
 void lift(const cs_insn &I, std::vector<LowOp> &Ops,
-          LowInstructionUndefinedEffects *Undefined, Core CPU) {
+          LowInstructionUndefinedEffects *Undefined, Core CPU,
+          llvm::ArrayRef<RelocatedScalarOperand> Scalars) {
   if (!I.detail || I.id == M68K_INS_INVALID)
     throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
   State S(I, Ops, CPU);
+  if (!Scalars.empty() && absolutePush(I))
+    for (const auto &Field : Scalars)
+      if (Field.Semantics == RelocatedScalarOperand::Kind::M68KAbsolutePush &&
+          Field.FieldVA == I.address + Word && Field.Width == I.size - Word &&
+          Field.EncodedValue == I.detail->m68k.operands[0].mem.address)
+        S.PushesNumber = true;
   llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
   std::optional<LowInstructionUndefinedEffects> Draft;
   if (Undefined)

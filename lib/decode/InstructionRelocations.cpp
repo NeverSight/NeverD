@@ -120,6 +120,12 @@ InstructionRelocationCursor::read(const DecodedInsn &DI) {
   case Arch::ARM:
     instruction_relocations_detail::addARMFields(Img, DI, Result);
     break;
+  case Arch::M68K:
+    // Even a field whose target no longer has an owner precludes an
+    // unrelocated absolute push.
+    if (!hasAnyAddressField() || !hasAddressField(Cur, DI.Size))
+      instruction_relocations_detail::addM68KFields(Img, DI, Result);
+    break;
   case Arch::PPC32:
   case Arch::PPC32LE:
     instruction_relocations_detail::addPowerPCFields(Img, DI, Result);
