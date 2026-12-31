@@ -31538,6 +31538,13 @@ also uses the starts of checked C++ callbacks outside the installing
 range. A catch can return an address in the parent even though the catch
 itself has no ordinary callable entry. This boundary alone admits
 neither address as a function. SafeSEH tables supply no such boundary.
+For PE32 SEH3 and SEH4, an immutable scope table can name filters and
+handlers beyond another function's start. The loader checks the complete
+scope graph, table bytes and relocations against the current image. Ordinary
+CFG discovery excludes those exact fields while retaining all raw relocation
+sources. An independent call, symbol, export or relocated pointer can still
+identify an out-of-line callback as callable. A scope label inside its
+installing range remains part of that frame.
 Whole-image PE32 discovery also reuses that pointer-role owner for the exact
 handler operand of a C++ registration prefix. Fixed and realigned frame decoders
 return the chain read, handler source and publication together; shared prologue
