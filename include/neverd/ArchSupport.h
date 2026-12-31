@@ -110,7 +110,7 @@ guaranteedEntryStackAlignment(Arch A, BinaryFormat Fmt,
   if (A == Arch::ARM || isMIPSO32(A) || isMIPSEABI(A))
     return 8;
   if (isMIPS64(A) || isRISCV(A) || isPowerPC(A) || A == Arch::SPARC64 ||
-      isXtensa(A))
+      A == Arch::SPU || isXtensa(A))
     return 16;
   if (A == Arch::SPARC32)
     return 8;
@@ -184,6 +184,9 @@ inline const char *getTriple(Arch A, BinaryFormat Fmt) {
 #define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling)                    \
   case Arch::Name:                                                             \
     return Spelling "-unknown-linux-gnu";
+#define NEVERD_ELF_INTEGER_BUILTIN_TARGET(Name, Spelling)                      \
+  case Arch::Name:                                                             \
+    return nullptr;
 #include "neverd/ELFIntegerTargets.def"
   default:
     return nullptr;

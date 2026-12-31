@@ -55,6 +55,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -2876,6 +2877,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   if (medStackProjection(Opts) == MedStackProjection::Source)
     med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
+  if (Img.Arch == Arch::SPU &&
+      medStackProjection(Opts) == MedStackProjection::Source)
+    spu::recoverPackedArguments(Result.MedFuncs);
   recordMedIRVerification(Result, "pipeline-med-final");
 
   [[maybe_unused]] auto Elapsed =

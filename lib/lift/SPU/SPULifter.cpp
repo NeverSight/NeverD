@@ -1,0 +1,757 @@
+//===- SPULifter.cpp - Cell SPU instruction lifting ---------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Lower SPU transfers, quadword memory and SIMD integer operations.
+/// Operand numbers and byte order follow SPU ISA v1.2.
+///
+//===----------------------------------------------------------------------===//
+
+#include "neverd/lift/SPU/SPULifter.h"
+
+#include "../IntegerLiftState.h"
+
+#include "neverd/decode/Decoder.h"
+#include "neverd/decode/SPU/Instruction.h"
+#include "neverd/lift/SPU/SPURegisters.h"
+
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/Endian.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+
+namespace neverd::spu {
+namespace {
+
+using Words = std::array<NdVar, kWordsPerRegister>;
+
+std::optional<Instruction> checked(const cs_insn &I) {
+  if (I.illegal || !validPC(I.address) || I.size != kInstructionBytes)
+    return std::nullopt;
+  Instruction D(llvm::support::endian::read32be(I.bytes));
+  if (D.opcode() == Opcode::Invalid ||
+      static_cast<unsigned>(D.opcode()) != I.id)
+    return std::nullopt;
+  return D;
+}
+
+IntegerControl transfer(Instruction D, uint32_t PC) {
+  switch (D.opcode()) {
+  case Opcode::BR:
+  case Opcode::BRA:
+    return {NdOp::BRANCH, D.target(PC)};
+  case Opcode::BRSL:
+  case Opcode::BRASL:
+    // An in-line request for the PC sets the link without entering a callee.
+    if (D.target(PC) == nextPC(PC))
+      return {NdOp::COPY, D.target(PC)};
+    return {D.rt() == kLinkRegister ? NdOp::CALL : NdOp::BRANCH, D.target(PC)};
+  case Opcode::BRZ:
+  case Opcode::BRNZ:
+  case Opcode::BRHZ:
+  case Opcode::BRHNZ:
+    return {NdOp::COND_BR, D.target(PC)};
+  case Opcode::BISL:
+    return {D.rt() == kLinkRegister ? NdOp::INDIR_CALL : NdOp::INDIR_BR};
+  case Opcode::BI:
+    return {D.ra() == kLinkRegister ? NdOp::RETURN : NdOp::INDIR_BR};
+  case Opcode::BIZ:
+  case Opcode::BINZ:
+  case Opcode::BIHZ:
+  case Opcode::BIHNZ:
+    return {D.ra() == kLinkRegister ? NdOp::RETURN : NdOp::INDIR_BR,
+            nextPC(PC)};
+  default:
+    return {};
+  }
+}
+
+struct State : IntegerLiftState {
+  const Instruction D;
+
+  State(const cs_insn &I, Instruction D, std::vector<LowOp> &Ops)
+      : IntegerLiftState(I.address, I.size, Ops, kWordBytes), D(D) {}
+
+  static NdVar lane(unsigned R, unsigned L = 0) {
+    return NdVar::reg(word(R, L), kWordBytes);
+  }
+
+  static NdVar literal(uint32_t V, unsigned Bytes) {
+    return NdVar::scalar(V & llvm::maskTrailingOnes<uint32_t>(Bytes * 8),
+                         Bytes);
+  }
+
+  NdVar slice(NdVar V, unsigned Offset, unsigned Size) {
+    if (!Offset)
+      return resize(V, Size);
+    return op(NdOp::SUBBYTES, V, imm(Offset), Size);
+  }
+
+  NdVar join(NdVar High, NdVar Low) {
+    return op(NdOp::CONCAT, High, Low, High.Size + Low.Size);
+  }
+
+  NdVar bit(NdVar V, unsigned Index) {
+    if (Index)
+      V = op(NdOp::INT_RIGHT, V, imm(Index));
+    return op(NdOp::INT_AND, V, imm(1));
+  }
+
+  // All source slots refer to the old architectural state, even when RT
+  // is a source. Cross-word permutations can read a word written earlier.
+  void write(unsigned R, Words Values) {
+    for (unsigned L = 0; L < Values.size(); ++L) {
+      auto &V = Values[L];
+      if (V.isReg() && V.Offset >= word(R) && V.Offset < word(R + 1) &&
+          V.Offset < word(R, L))
+        V = op(NdOp::COPY, V);
+    }
+    for (unsigned L = 0; L < Values.size(); ++L)
+      emit(NdOp::COPY, lane(R, L), {Values[L]});
+  }
+
+  bool branch() {
+    const IntegerControl Flow = transfer(D, Addr);
+    if (Flow.Opcode == NdOp::NOP)
+      return false;
+    const Opcode Code = D.opcode();
+    const bool Indirect =
+        D.format() == Format::Indirect || D.format() == Format::IndirectPair;
+    // BISL $r,$r branches to the old $r.
+    const NdVar Dest =
+        Indirect ? op(NdOp::INT_AND, lane(D.ra()), imm(kInstructionMask))
+                 : NdVar::codeAddress(Flow.Target, Width);
+    const bool Link =
+        Code == Opcode::BRSL || Code == Opcode::BRASL || Code == Opcode::BISL;
+    if (Link) {
+      write(D.rt(),
+            {NdVar::codeAddress(nextPC(Addr), Width), imm(0), imm(0), imm(0)});
+      if (Flow.Opcode == NdOp::COPY)
+        return true;
+    }
+    if (Flow.Opcode == NdOp::COND_BR ||
+        (Indirect && Flow.Target != InvalidVA)) {
+      const bool Half = Code == Opcode::BRHZ || Code == Opcode::BRHNZ ||
+                        Code == Opcode::BIHZ || Code == Opcode::BIHNZ;
+      const bool Zero = Code == Opcode::BRZ || Code == Opcode::BRHZ ||
+                        Code == Opcode::BIZ || Code == Opcode::BIHZ;
+      const NdVar Input = resize(lane(D.rt()), Half ? 2 : kWordBytes);
+      // A conditional indirect transfer skips the indirect operation
+      // on the fallthrough path. Direct branches test the taken edge.
+      const NdVar Taken =
+          op(Zero != Indirect ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL, Input,
+             literal(0, Input.Size), 1);
+      emit(NdOp::COND_BR, {}, {NdVar::codeAddress(Flow.Target, Width), Taken});
+      if (!Indirect)
+        return true;
+    }
+    const bool Call =
+        Flow.Opcode == NdOp::CALL || Flow.Opcode == NdOp::INDIR_CALL;
+    emit(Flow.Opcode, Call ? lane(kFirstArgument) : NdVar{}, {Dest});
+    return true;
+  }
+
+  bool memory() {
+    NdVar Address;
+    switch (D.opcode()) {
+    case Opcode::LQD:
+    case Opcode::STQD:
+      Address = op(NdOp::INT_ADD, lane(D.ra()), imm(D.displacement()));
+      break;
+    case Opcode::LQX:
+    case Opcode::STQX:
+      Address = op(NdOp::INT_ADD, lane(D.ra()), lane(D.rb()));
+      break;
+    case Opcode::LQA:
+    case Opcode::STQA:
+    case Opcode::LQR:
+    case Opcode::STQR:
+      Address = NdVar::addressFragment(D.target(Addr) & kQuadwordMask, Width);
+      break;
+    default:
+      return false;
+    }
+    if (!Address.isConst())
+      Address = op(NdOp::INT_AND, Address, imm(kQuadwordMask));
+
+    // A single aligned transfer. Big-endian slot zero contains the most
+    // significant word, but SUBBYTES counts from the least significant.
+    const auto T = D.rt();
+    if (D.opcode() == Opcode::STQD || D.opcode() == Opcode::STQX ||
+        D.opcode() == Opcode::STQA || D.opcode() == Opcode::STQR) {
+      const NdVar High = join(lane(T, 0), lane(T, 1));
+      const NdVar Low = join(lane(T, 2), lane(T, 3));
+      emit(NdOp::STORE, {}, {Address, join(High, Low)});
+    } else {
+      const NdVar V = load(Address, kQuadwordBytes);
+      Words Result;
+      for (unsigned L = 0; L < Result.size(); ++L)
+        Result[L] = slice(V, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
+      write(T, Result);
+    }
+    return true;
+  }
+
+  // A shift count spans twice the element width. Clamp the actual IR
+  // shift so that no path evaluates a shift by the width of its input.
+  NdVar shift(NdVar X, NdVar Y, NdOp Direction) {
+    const unsigned Size = X.Size, Bits = Size * 8;
+    const bool Right = Direction != NdOp::INT_LEFT;
+    const bool Arithmetic = Direction == NdOp::INT_ASHR;
+    const auto Zero = literal(0, Size);
+    const auto Last = literal(Bits - 1, Size);
+    if (Y.isConst()) {
+      const unsigned Count = (Right ? -Y.Offset : Y.Offset) & (Bits * 2 - 1);
+      if (Count == 0)
+        return X;
+      if (Count >= Bits && !Arithmetic)
+        return Zero;
+      return op(Direction, X, Count >= Bits ? Last : literal(Count, Size));
+    }
+    NdVar Count = Right ? op(NdOp::INT_SUB, Zero, Y) : Y;
+    Count = op(NdOp::INT_AND, Count, literal(2 * Bits - 1, Size));
+    const NdVar Within = op(NdOp::INT_LESS, Count, literal(Bits, Size), 1);
+    const NdVar Limited = op(NdOp::INT_AND, Count, Last);
+    if (Arithmetic)
+      return op(Direction, X, select(Within, Limited, Last));
+    return select(Within, op(Direction, X, Limited), Zero);
+  }
+
+  NdVar mask(NdVar Condition, unsigned Size) {
+    return op(NdOp::INT_SUB, literal(0, Size), resize(Condition, Size));
+  }
+
+  // Lane-wise operations with byte, halfword and word variants. An immediate
+  // is replicated after extending or truncating it to the element width.
+  std::optional<NdVar> element(NdVar X, NdVar Y) {
+    const auto Size = X.Size;
+    switch (D.opcode()) {
+    case Opcode::A:
+    case Opcode::AH:
+    case Opcode::AI:
+    case Opcode::AHI:
+      return op(NdOp::INT_ADD, X, Y);
+    case Opcode::SF:
+    case Opcode::SFH:
+    case Opcode::SFI:
+    case Opcode::SFHI:
+      return op(NdOp::INT_SUB, Y, X);
+    case Opcode::AND:
+    case Opcode::ANDI:
+    case Opcode::ANDHI:
+    case Opcode::ANDBI:
+      return op(NdOp::INT_AND, X, Y);
+    case Opcode::OR:
+    case Opcode::ORI:
+    case Opcode::ORHI:
+    case Opcode::ORBI:
+      return op(NdOp::INT_OR, X, Y);
+    case Opcode::XOR:
+    case Opcode::XORI:
+    case Opcode::XORHI:
+    case Opcode::XORBI:
+      return op(NdOp::INT_XOR, X, Y);
+    case Opcode::CEQ:
+    case Opcode::CEQH:
+    case Opcode::CEQB:
+    case Opcode::CEQI:
+    case Opcode::CEQHI:
+    case Opcode::CEQBI:
+      return mask(op(NdOp::INT_EQUAL, X, Y, 1), Size);
+    case Opcode::CGT:
+    case Opcode::CGTH:
+    case Opcode::CGTB:
+    case Opcode::CGTI:
+    case Opcode::CGTHI:
+    case Opcode::CGTBI:
+      return mask(op(NdOp::INT_SLESS, Y, X, 1), Size);
+    case Opcode::CLGT:
+    case Opcode::CLGTH:
+    case Opcode::CLGTB:
+    case Opcode::CLGTI:
+    case Opcode::CLGTHI:
+    case Opcode::CLGTBI:
+      return mask(op(NdOp::INT_LESS, Y, X, 1), Size);
+    case Opcode::SHL:
+    case Opcode::SHLH:
+    case Opcode::SHLI:
+    case Opcode::SHLHI:
+      return shift(X, Y, NdOp::INT_LEFT);
+    case Opcode::ROT:
+    case Opcode::ROTH:
+    case Opcode::ROTI:
+    case Opcode::ROTHI:
+      return rotate(X, Y);
+    case Opcode::ROTM:
+    case Opcode::ROTHM:
+    case Opcode::ROTMI:
+    case Opcode::ROTHMI:
+      return shift(X, Y, NdOp::INT_RIGHT);
+    case Opcode::ROTMA:
+    case Opcode::ROTMAH:
+    case Opcode::ROTMAI:
+    case Opcode::ROTMAHI:
+      return shift(X, Y, NdOp::INT_ASHR);
+    case Opcode::CNTB:
+      return op(NdOp::POPCOUNT, X);
+    case Opcode::XSBH:
+      return resize(resize(X, 1), 2, true);
+    case Opcode::ABSDB:
+      return select(op(NdOp::INT_LESS, X, Y, 1), op(NdOp::INT_SUB, Y, X),
+                    op(NdOp::INT_SUB, X, Y));
+    case Opcode::AVGB: {
+      auto Sum = op(NdOp::INT_ADD, resize(X, 2), resize(Y, 2));
+      auto One = literal(1, 2);
+      return resize(op(NdOp::INT_RIGHT, op(NdOp::INT_ADD, Sum, One), One), 1);
+    }
+    default:
+      return std::nullopt;
+    }
+  }
+
+  static unsigned elementBytes(Opcode Code) {
+    switch (Code) {
+    case Opcode::AH:
+    case Opcode::AHI:
+    case Opcode::SFH:
+    case Opcode::SFHI:
+    case Opcode::ANDHI:
+    case Opcode::ORHI:
+    case Opcode::XORHI:
+    case Opcode::CEQH:
+    case Opcode::CEQHI:
+    case Opcode::CGTH:
+    case Opcode::CGTHI:
+    case Opcode::CLGTH:
+    case Opcode::CLGTHI:
+    case Opcode::SHLH:
+    case Opcode::SHLHI:
+    case Opcode::ROTH:
+    case Opcode::ROTHI:
+    case Opcode::ROTHM:
+    case Opcode::ROTHMI:
+    case Opcode::ROTMAH:
+    case Opcode::ROTMAHI:
+    case Opcode::XSBH:
+      return 2;
+    case Opcode::ANDBI:
+    case Opcode::ORBI:
+    case Opcode::XORBI:
+    case Opcode::CEQB:
+    case Opcode::CEQBI:
+    case Opcode::CGTB:
+    case Opcode::CGTBI:
+    case Opcode::CLGTB:
+    case Opcode::CLGTBI:
+    case Opcode::CNTB:
+    case Opcode::ABSDB:
+    case Opcode::AVGB:
+      return 1;
+    default:
+      return kWordBytes;
+    }
+  }
+
+  std::optional<NdVar> elements(NdVar A, NdVar B) {
+    const unsigned Size = elementBytes(D.opcode());
+    std::array<NdVar, kWordBytes> Pieces{};
+    for (unsigned Off = 0; Off < kWordBytes; Off += Size) {
+      auto X = slice(A, Off, Size);
+      NdVar Y;
+      if (D.format() == Format::RI10)
+        Y = literal(D.signed10(), Size);
+      else if (D.format() == Format::RI7)
+        Y = literal(D.signed7(), Size);
+      else if (D.format() == Format::RR)
+        Y = slice(B, Off, Size);
+      auto V = element(X, Y);
+      if (!V)
+        return std::nullopt;
+      Pieces[Off] = *V;
+    }
+    return pack(Pieces, Size);
+  }
+
+  NdVar pack(std::array<NdVar, kWordBytes> Pieces, unsigned Size) {
+    for (; Size < kWordBytes; Size *= 2)
+      for (unsigned Off = 0; Off < kWordBytes; Off += 2 * Size)
+        Pieces[Off] = join(Pieces[Off + Size], Pieces[Off]);
+    return Pieces[0];
+  }
+
+  NdVar gather(unsigned L, unsigned Size) {
+    if (L)
+      return imm(0);
+    NdVar Result = imm(0);
+    for (unsigned I = 0; I < kQuadwordBytes / Size; ++I) {
+      unsigned Byte = I * Size;
+      NdVar V = lane(D.ra(), kWordsPerRegister - 1 - Byte / kWordBytes);
+      auto Flag = bit(V, (Byte % kWordBytes) * 8);
+      if (I)
+        Flag = op(NdOp::INT_LEFT, Flag, imm(I));
+      Result = op(NdOp::INT_OR, Result, Flag);
+    }
+    return Result;
+  }
+
+  NdVar formMask(unsigned L, unsigned Size) {
+    unsigned Start = (kWordsPerRegister - 1 - L) * kWordBytes / Size;
+    std::array<NdVar, kWordBytes> Values{};
+    for (unsigned I = 0; I < kWordBytes / Size; ++I)
+      Values[I * Size] =
+          D.opcode() == Opcode::FSMBI
+              ? literal(0u - ((D.i16() >> (Start + I)) & 1), Size)
+              : mask(bit(lane(D.ra()), Start + I), Size);
+    return pack(Values, Size);
+  }
+
+  // Byte controls 0..127 index the concatenation RA || RB with five
+  // low bits. The upper three bits select a constant for other controls.
+  NdVar shuffleByte(NdVar Control, const Words &Pairs) {
+    NdVar Index = resize(Control, kWordBytes);
+    NdVar High = bit(Index, 4);
+    NdVar Odd = bit(Index, 3);
+    auto test = [&](NdVar Flag) {
+      return op(NdOp::INT_NOTEQUAL, Flag, imm(0), 1);
+    };
+    const NdVar Second = test(Odd);
+    NdVar Pair = select(test(High), select(Second, Pairs[3], Pairs[2]),
+                        select(Second, Pairs[1], Pairs[0]));
+    const NdVar Offset = op(NdOp::INT_AND, Index, imm(7));
+    NdVar Count = op(NdOp::INT_LEFT, op(NdOp::INT_SUB, imm(7), Offset), imm(3));
+    NdVar Value = resize(op(NdOp::INT_RIGHT, Pair, resize(Count, 8)), 1);
+    auto Below = [&](unsigned N) {
+      return op(NdOp::INT_LESS, Index, imm(N), 1);
+    };
+    NdVar Special =
+        select(Below(0xc0), literal(0, 1),
+               select(Below(0xe0), literal(0xff, 1), literal(0x80, 1)));
+    return select(Below(0x80), Value, Special);
+  }
+
+  Words shuffle() {
+    Words Pairs;
+    for (unsigned J = 0; J < Pairs.size(); ++J) {
+      const unsigned R = J < 2 ? D.ra() : D.rb();
+      const unsigned First = (J % 2) * 2;
+      Pairs[J] = join(lane(R, First), lane(R, First + 1));
+    }
+    Words Result;
+    for (unsigned L = 0; L < kWordsPerRegister; ++L) {
+      std::array<NdVar, kWordBytes> Bytes{};
+      for (unsigned J = 0; J < kWordBytes; ++J)
+        Bytes[J] = shuffleByte(slice(lane(D.rc(), L), J, 1), Pairs);
+      Result[L] = pack(Bytes, 1);
+    }
+    return Result;
+  }
+
+  NdVar shiftedBytes(unsigned L) {
+    const bool Rotate = D.opcode() == Opcode::ROTQBYI;
+    const bool Right = D.opcode() == Opcode::ROTQMBYI;
+    const unsigned Count =
+        (Right ? 0u - D.rb() : D.rb()) & (2 * kQuadwordBytes - 1);
+    std::array<NdVar, kWordBytes> Bytes{};
+    for (unsigned J = 0; J < kWordBytes; ++J) {
+      unsigned Index = L * kWordBytes + kWordBytes - 1 - J;
+      Index = Right ? Index - Count : Index + Count;
+      if (Rotate)
+        Index %= kQuadwordBytes;
+      Bytes[J] = Index >= kQuadwordBytes
+                     ? literal(0, 1)
+                     : slice(lane(D.ra(), Index / kWordBytes),
+                             kWordBytes - 1 - Index % kWordBytes, 1);
+    }
+    return pack(Bytes, 1);
+  }
+
+  // A quadword is numbered from the most significant byte. The bit
+  // count forms use the preferred word of RB, including when RB is
+  // the destination.
+  Words quadShift(bool Bytes, bool FromBits, bool Rotate, bool Right) {
+    const unsigned Bits = kQuadwordBytes * 8;
+    NdVar Count = D.format() == Format::RI7 ? imm(D.rb()) : lane(D.rb());
+    if (FromBits)
+      Count = op(NdOp::INT_RIGHT, Count, imm(3));
+    if (Right)
+      Count = op(NdOp::INT_SUB, imm(0), Count);
+    if (Bytes)
+      Count = op(NdOp::INT_LEFT, Count, imm(3));
+    // The low seven bits give a safe shift. The next bit zeroes the
+    // result for shifts by 16..31 bytes. Bit shifts count modulo eight.
+    const NdVar Shift = op(NdOp::INT_AND, Count, imm(Bytes ? Bits - 1 : 7));
+    const unsigned A = D.ra();
+    const NdVar High = join(lane(A, 0), lane(A, 1));
+    const NdVar Low = join(lane(A, 2), lane(A, 3));
+    const NdVar Source = join(High, Low);
+    auto Value = op(Right ? NdOp::INT_RIGHT : NdOp::INT_LEFT, Source, Shift);
+    if (Rotate) {
+      const NdVar Back =
+          op(NdOp::INT_AND, op(NdOp::INT_SUB, imm(0), Shift), imm(Bits - 1));
+      Value = op(NdOp::INT_OR, Value, op(NdOp::INT_RIGHT, Source, Back));
+    } else if (Bytes) {
+      const NdVar Beyond = op(NdOp::INT_NOTEQUAL,
+                              op(NdOp::INT_AND, Count, imm(Bits)), imm(0), 1);
+      Value = select(Beyond, resize(imm(0), kQuadwordBytes), Value);
+    }
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L)
+      Result[L] =
+          slice(Value, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
+    return Result;
+  }
+
+  // The mask normally copies the second SHUFB source. Replace exactly
+  // one aligned element with selectors for the first source's preferred
+  // byte, halfword, word or doubleword.
+  Words insertionMask(unsigned Size) {
+    const NdVar Offset =
+        D.format() == Format::ControlDisp ? imm(D.signed7()) : lane(D.rb());
+    const NdVar Index =
+        op(NdOp::INT_AND, op(NdOp::INT_ADD, lane(D.ra()), Offset),
+           imm(kQuadwordBytes - Size));
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L) {
+      const unsigned Start = L * kWordBytes;
+      const uint32_t Keep = 0x10111213u + Start * 0x01010101u;
+      if (Size >= kWordBytes) {
+        const unsigned At = Start & ~(Size - 1);
+        const uint32_t Take = 0x00010203u + (Start - At) * 0x01010101u;
+        Result[L] = select(op(NdOp::INT_EQUAL, Index, imm(At), 1), imm(Take),
+                           imm(Keep));
+        continue;
+      }
+      std::array<NdVar, kWordBytes> Pieces{};
+      for (unsigned J = 0; J < kWordBytes; J += Size) {
+        const unsigned At = Start + kWordBytes - Size - J;
+        Pieces[J] =
+            select(op(NdOp::INT_EQUAL, Index, imm(At), 1),
+                   literal(0x0203, Size), literal(Keep >> (8 * J), Size));
+      }
+      Result[L] = pack(Pieces, Size);
+    }
+    return Result;
+  }
+
+  NdVar byteSum(NdVar V) {
+    auto Sum = resize(slice(V, 0, 1), 2);
+    for (unsigned I = 1; I < kWordBytes; ++I)
+      Sum = op(NdOp::INT_ADD, Sum, resize(slice(V, I, 1), 2));
+    return Sum;
+  }
+
+  bool rearrange() {
+    Words Result;
+    switch (D.opcode()) {
+    case Opcode::CBD:
+    case Opcode::CBX:
+      Result = insertionMask(1);
+      break;
+    case Opcode::CHD:
+    case Opcode::CHX:
+      Result = insertionMask(2);
+      break;
+    case Opcode::CWD:
+    case Opcode::CWX:
+      Result = insertionMask(kWordBytes);
+      break;
+    case Opcode::CDD:
+    case Opcode::CDX:
+      Result = insertionMask(2 * kWordBytes);
+      break;
+    case Opcode::ROTQBI:
+    case Opcode::ROTQBII:
+      Result = quadShift(false, false, true, false);
+      break;
+    case Opcode::SHLQBI:
+    case Opcode::SHLQBII:
+      Result = quadShift(false, false, false, false);
+      break;
+    case Opcode::ROTQMBI:
+    case Opcode::ROTQMBII:
+      Result = quadShift(false, false, false, true);
+      break;
+    case Opcode::ROTQBY:
+    case Opcode::ROTQBYBI:
+      Result = quadShift(true, D.opcode() == Opcode::ROTQBYBI, true, false);
+      break;
+    case Opcode::SHLQBY:
+    case Opcode::SHLQBYBI:
+      Result = quadShift(true, D.opcode() == Opcode::SHLQBYBI, false, false);
+      break;
+    case Opcode::ROTQMBY:
+    case Opcode::ROTQMBYBI:
+      Result = quadShift(true, D.opcode() == Opcode::ROTQMBYBI, false, true);
+      break;
+    default:
+      return false;
+    }
+    write(D.rt(), Result);
+    return true;
+  }
+
+  std::optional<NdVar> compute(unsigned L) {
+    const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
+                T = lane(D.rt(), L);
+    switch (D.opcode()) {
+    case Opcode::IL:
+      return imm(D.signed16());
+    case Opcode::ILA:
+      return imm(D.i18());
+    case Opcode::ILH:
+      return imm(D.i16() * 0x10001u);
+    case Opcode::ILHU:
+      return imm(D.i16() << 16);
+    case Opcode::IOHL:
+      return op(NdOp::INT_OR, T, imm(D.i16()));
+    case Opcode::ANDC:
+      return op(NdOp::INT_AND, A, op(NdOp::INT_NOT, B));
+    case Opcode::ORC:
+      return op(NdOp::INT_OR, A, op(NdOp::INT_NOT, B));
+    case Opcode::NAND:
+      return op(NdOp::INT_NOT, op(NdOp::INT_AND, A, B));
+    case Opcode::NOR:
+      return op(NdOp::INT_NOT, op(NdOp::INT_OR, A, B));
+    case Opcode::EQV:
+      return op(NdOp::INT_NOT, op(NdOp::INT_XOR, A, B));
+    case Opcode::SELB:
+      return op(NdOp::INT_OR, op(NdOp::INT_AND, A, op(NdOp::INT_NOT, C)),
+                op(NdOp::INT_AND, B, C));
+    case Opcode::CLZ:
+      return op(NdOp::LZCOUNT, A);
+    case Opcode::XSHW:
+      return resize(resize(A, 2), kWordBytes, true);
+    case Opcode::XSWD:
+      if (L & 1)
+        return A;
+      return op(NdOp::INT_ASHR, lane(D.ra(), L + 1), imm(31));
+    case Opcode::ADDX:
+      return op(NdOp::INT_ADD, op(NdOp::INT_ADD, A, B), bit(T, 0));
+    case Opcode::SFX:
+      return op(NdOp::INT_ADD, op(NdOp::INT_ADD, op(NdOp::INT_NOT, A), B),
+                bit(T, 0));
+    case Opcode::CGX:
+    case Opcode::BGX: {
+      // Subtracting with borrow adds the complement and carry-in.
+      // Widen before either addition, including when A+B is all ones.
+      const NdVar X = D.opcode() == Opcode::BGX ? op(NdOp::INT_NOT, A) : A;
+      const NdVar Partial = op(NdOp::INT_ADD, resize(X, 8), resize(B, 8));
+      const NdVar Sum = op(NdOp::INT_ADD, Partial, resize(bit(T, 0), 8));
+      return slice(Sum, kWordBytes, kWordBytes);
+    }
+    case Opcode::SUMB:
+      return join(byteSum(B), byteSum(A));
+    case Opcode::CG:
+      // The unsigned sum carries exactly when B exceeds UINT32_MAX - A.
+      return resize(op(NdOp::INT_LESS, op(NdOp::INT_NOT, A), B, 1), Width);
+    case Opcode::BG:
+      return resize(op(NdOp::INT_LESSEQUAL, A, B, 1), Width);
+    case Opcode::MPYH:
+      return op(NdOp::INT_MULT, op(NdOp::INT_AND, A, imm(0xffff0000)), B);
+    case Opcode::MPY:
+    case Opcode::MPYU:
+    case Opcode::MPYI:
+    case Opcode::MPYUI:
+    case Opcode::MPYHH:
+    case Opcode::MPYHHU:
+    case Opcode::MPYS:
+    case Opcode::MPYHHA:
+    case Opcode::MPYHHAU:
+    case Opcode::MPYA: {
+      const auto Code = D.opcode();
+      const bool Accumulate = Code == Opcode::MPYHHA || Code == Opcode::MPYHHAU;
+      const bool High =
+          Accumulate || Code == Opcode::MPYHH || Code == Opcode::MPYHHU;
+      const bool Signed = Code != Opcode::MPYU && Code != Opcode::MPYUI &&
+                          Code != Opcode::MPYHHU && Code != Opcode::MPYHHAU;
+      auto Extend = [&](NdVar V) {
+        return resize(slice(V, High ? 2 : 0, 2), Width, Signed);
+      };
+      const NdVar Y = D.format() == Format::RI10
+                          ? resize(literal(D.signed10(), 2), Width, Signed)
+                          : Extend(B);
+      auto Product = op(NdOp::INT_MULT, Extend(A), Y);
+      if (Code == Opcode::MPYS)
+        return op(NdOp::INT_ASHR, Product, imm(16));
+      if (Accumulate)
+        return op(NdOp::INT_ADD, Product, T);
+      return Code == Opcode::MPYA ? op(NdOp::INT_ADD, Product, C) : Product;
+    }
+    case Opcode::GB:
+      return gather(L, 4);
+    case Opcode::GBH:
+      return gather(L, 2);
+    case Opcode::GBB:
+      return gather(L, 1);
+    case Opcode::FSM:
+      return formMask(L, 4);
+    case Opcode::FSMH:
+      return formMask(L, 2);
+    case Opcode::FSMB:
+    case Opcode::FSMBI:
+      return formMask(L, 1);
+    case Opcode::ORX: {
+      if (L)
+        return imm(0);
+      NdVar Reduced = A;
+      for (unsigned J = 1; J < kWordsPerRegister; ++J)
+        Reduced = op(NdOp::INT_OR, Reduced, lane(D.ra(), J));
+      return Reduced;
+    }
+    case Opcode::ROTQBYI:
+    case Opcode::ROTQMBYI:
+    case Opcode::SHLQBYI:
+      return shiftedBytes(L);
+    default:
+      return elements(A, B);
+    }
+  }
+
+  bool run() {
+    if (branch() || memory() || rearrange())
+      return true;
+    if (D.opcode() == Opcode::NOP || D.opcode() == Opcode::LNOP) {
+      emit(NdOp::NOP, {}, {});
+      return true;
+    }
+    if (D.opcode() == Opcode::SHUFB) {
+      write(D.rt(), shuffle());
+      return true;
+    }
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L) {
+      auto V = compute(L);
+      if (!V)
+        return false;
+      Result[L] = *V;
+    }
+    write(D.rt(), Result);
+    return true;
+  }
+};
+
+} // namespace
+
+IntegerControl control(const cs_insn &I) {
+  if (auto D = checked(I))
+    return transfer(*D, I.address);
+  return {};
+}
+
+void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
+  if (auto D = checked(I)) {
+    State S(I, *D, Ops);
+    llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
+    if (S.run()) {
+      Rollback.release();
+      return;
+    }
+  }
+  throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
+}
+} // namespace neverd::spu

@@ -83,6 +83,7 @@ Arch tripleToArch(llvm::Triple::ArchType TA) {
   case llvm::Triple::LLVMArch:                                                 \
     return Arch::Name;
 #define NEVERD_ELF_INTEGER_ABI_TARGET(Name, LLVMArch, Spelling, Suffix)
+#define NEVERD_ELF_INTEGER_BUILTIN_TARGET(Name, Spelling)
 #include "neverd/ELFIntegerTargets.def"
   case llvm::Triple::mips:
     return Arch::MIPS32;
@@ -95,6 +96,16 @@ Arch tripleToArch(llvm::Triple::ArchType TA) {
   default:
     return Arch::Unknown;
   }
+}
+
+Arch objectArch(const llvm::object::ObjectFile &Object) {
+  // LLVM has no SPU triple. Unknown triples from other machines must
+  // continue to be rejected by both inspection and loading.
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELFObjectFileBase>(&Object);
+      ELF && ELF->getEMachine() == llvm::ELF::EM_SPU)
+    return Arch::SPU;
+  return tripleToArch(Object.getArch());
 }
 
 template <typename ELFT>
@@ -113,7 +124,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   Img.IsRelocatable = IsRelocatable;
   Img.LoadsAtLinkAddress = EH.e_type == ET_EXEC;
 
-  Img.Arch = tripleToArch(Obj.getArch());
+  Img.Arch = objectArch(Obj);
   if (Img.Arch == Arch::Unknown)
     return llvm::make_error<llvm::StringError>("elf: unsupported architecture",
                                                llvm::inconvertibleErrorCode());
@@ -684,7 +695,7 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
                                llvm::toString(Obj.takeError()))
                      .str();
   } else {
-    Row.TheArch = tripleToArch((*Obj)->getArch());
+    Row.TheArch = objectArch(**Obj);
     Row.Loadable = Row.TheArch != Arch::Unknown;
     if (isMIPS(Row.TheArch)) {
       if (auto Profile = elf_loader::readMIPSProfile(**Obj); !Profile) {

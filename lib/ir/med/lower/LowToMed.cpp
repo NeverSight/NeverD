@@ -32,6 +32,7 @@
 #include "M68K/LoopCalls.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
+#include "SPU/Frame.h"
 #include "X64LinuxStackCall.h"
 
 #include "neverd/Limits.h"
@@ -5664,6 +5665,12 @@ MedFunc LowToMedConverter::convertFunction(
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
       preserveX86LinuxObservations(Func, *Image);
+    }
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled &&
+        spu::projectFrame(Func, SourceCalleeFunctions)) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "projectSPUFrame");
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

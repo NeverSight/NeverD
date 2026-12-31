@@ -14,9 +14,11 @@
 #include "DecoderDetail.h"
 #include "M68K/M68KDecoder.h"
 #include "MipsSingle.h"
+#include "SPU/SPUDecoder.h"
 #include "X86ScanAdapter.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
@@ -32,6 +34,7 @@
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/RISCV/RISCVLifter.h"
 #include "neverd/lift/SPARC/SPARCLifter.h"
+#include "neverd/lift/SPU/SPULifter.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/Xtensa/XtensaLifter.h"
 #include "neverd/support/ARM/ARMTrap.h"
@@ -76,6 +79,8 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 }
 
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
+  if (Target == Arch::SPU)
+    return ~va_t(spu::kInstructionMask);
   const bool HalfwordAligned =
       Target == Arch::M68K || (isRISCV(Target) && RV.hasCompressed());
   // Xtensa's instructions of two and three bytes start at any byte.
@@ -115,6 +120,8 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return xtensa::control(A, I);
   if (A == Arch::M68K)
     return m68k::control(I);
+  if (A == Arch::SPU)
+    return spu::control(I);
   return {};
 }
 
@@ -203,7 +210,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   }
   if (isLaterM68KMode(Mode) && TheArch != Arch::M68K)
     return false;
-  if (isAVR(TheArch) || TheArch == Arch::M68K)
+  if (isAVR(TheArch) || TheArch == Arch::M68K || TheArch == Arch::SPU)
     return (Mode == InstructionMode::Default || isLaterM68KMode(Mode)) &&
            initBuiltinInteger(TheArch, Mode);
   cs_arch CsArch;
@@ -527,7 +534,7 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
   if (Img.Arch == Arch::ARM &&
       !decoder_detail::isARMInstructionAligned(Addr, *Mode))
     return false;
-  if (Img.Arch == Arch::M68K &&
+  if ((Img.Arch == Arch::M68K || Img.Arch == Arch::SPU) &&
       (Addr & integerInvalidAddressBits(Img.Arch, RISCV)))
     return false;
   if (Addr & mipsInvalidAddressBits(Img.Arch, *Mode))
@@ -600,6 +607,12 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (isAVR(TargetArch))
     return decodeAVROne(Bytes, Len, Addr, Out);
 
+  if (TargetArch == Arch::SPU) {
+    if (!spu::decode({Bytes, Len}, Addr, *InsnBuf, Text))
+      return 0;
+    recordPhysicalInsn(InsnBuf, Out);
+    return Out.Size;
+  }
   if (TargetArch == Arch::M68K) {
     if (!m68k::decode({Bytes, Len}, uint32_t(Addr), *InsnBuf, Text,
                       m68kCore(CurrentMode)))
@@ -839,7 +852,7 @@ void Decoder::setDetail(bool On) {
 }
 
 void Decoder::setText(bool On) {
-  if (TargetArch == Arch::M68K) {
+  if (TargetArch == Arch::M68K || TargetArch == Arch::SPU) {
     Text = On;
     return;
   }
@@ -911,6 +924,8 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
       if (!New && It->second != Loop->first)
         It->second = InvalidVA;
     }
+  } else if (TargetArch == Arch::SPU && Insn.Raw) {
+    spu::lift(*Insn.Raw, Ops);
   } else if (TargetArch == Arch::M68K && Insn.Raw) {
     m68k::lift(*Insn.Raw, Ops, UndefinedEffects, m68kCore(CurrentMode),
                ScalarRelocs);

@@ -1,0 +1,288 @@
+//===- Frame.cpp - Cell SPU source frames -------------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Prove local-store frame bounds and private quadword transfers before
+/// replacing a restore by its saved SSA value in source views.
+///
+//===----------------------------------------------------------------------===//
+
+#include "Frame.h"
+
+#include "neverd/ir/Limits.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/lift/SPU/SPURegisters.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+namespace neverd::spu {
+namespace {
+
+using Functions = std::map<va_t, const LowFunc *>;
+
+bool localOperation(NdOp Code) {
+  switch (Code) {
+  case NdOp::NOP:
+  case NdOp::COPY:
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+  case NdOp::CONCAT:
+  case NdOp::SUBBYTES:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Even a direct call can read the caller's back chain. Only cross one
+// whose complete body uses neither memory nor a stack pointer.
+bool independentLeaf(const MedOp &Call, const Functions *Callees,
+                     size_t &Budget) {
+  if (!Callees || Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+      Call.SourceCallHint || Call.DoesNotReturn)
+    return false;
+  auto Found = Callees->find(Call.Inputs[0].ConstVal);
+  if (Found == Callees->end() || !Found->second)
+    return false;
+  const auto &Body = *Found->second;
+  if (Body.Blocks.size() != 1 || !Body.hasCompleteLiftCoverage())
+    return false;
+  const auto &Ops = Body.Blocks.front().Ops;
+  if (Ops.empty() || Ops.size() > Budget || Ops.back().Opcode != NdOp::RETURN)
+    return false;
+  Budget -= Ops.size();
+  for (const auto &Op : Ops) {
+    if ((&Op != &Ops.back() && !localOperation(Op.Opcode)) ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].isReg() && Op.Inputs[I].Offset == word(kStackRegister))
+        return false;
+  }
+  return true;
+}
+
+using Definitions = MedValueMap<const MedOp *>;
+
+const MedOp *definition(const Definitions &Defs, const MedVar &V, NdOp Code) {
+  if (V.Kind != MedVar::Temp)
+    return nullptr;
+  const auto *D = Defs.lookup(medValueKey(V));
+  if (!D || D->Dead || D->Opcode != Code || D->Output.Size != V.Size ||
+      D->NumInputs != 2 || D->MemoryOrdering != NdMemoryOrdering::None ||
+      D->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !D->IntrinsicOutputs.empty())
+    return nullptr;
+  return D;
+}
+
+struct Access {
+  MedOp *Op;
+  MedVar Base;
+  int64_t Offset;
+};
+
+// Masking a stack address to local-store size is redundant within a
+// proven frame. Truncating the corresponding host pointer would lose it.
+std::optional<Access> frameAccess(MedOp &Op, const Definitions &Defs,
+                                  EntryStackOffsetProof &Proof,
+                                  int64_t FrameBytes) {
+  const bool Load = Op.Opcode == NdOp::LOAD && Op.NumInputs == 1;
+  const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+  if ((!Load && !Store) || Op.Dead || Op.SourceObserved ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      !Op.IntrinsicOutputs.empty() ||
+      (Load ? Op.Output.Size : Op.Inputs[1].Size) != kQuadwordBytes ||
+      Op.Inputs[0].Size != kWordBytes)
+    return std::nullopt;
+  const auto *Mask = definition(Defs, Op.Inputs[0], NdOp::INT_AND);
+  if (!Mask || Mask->Addr != Op.Addr || Mask->Inputs[0].Size != kWordBytes ||
+      !Mask->Inputs[1].isConst() || Mask->Inputs[1].Size != kWordBytes ||
+      Mask->Inputs[1].ConstVal != kQuadwordMask ||
+      isAddressProvenance(Mask->Inputs[1].Provenance))
+    return std::nullopt;
+  const auto At = Proof.offset(Mask->Inputs[0]);
+  if (!At || !inFrame(*At, FrameBytes))
+    return std::nullopt;
+  return Access{&Op, Mask->Inputs[0], *At};
+}
+
+const MedVar *savedWord(const Definitions &Defs, const MedVar &Value,
+                        unsigned Index) {
+  const auto *Whole = definition(Defs, Value, NdOp::CONCAT);
+  if (!Whole || Value.Size != kQuadwordBytes)
+    return nullptr;
+  const auto &Half = Whole->Inputs[Index / 2];
+  const auto *Pair = definition(Defs, Half, NdOp::CONCAT);
+  if (!Pair || Half.Size != kQuadwordBytes / 2 ||
+      Pair->Inputs[Index % 2].Size != kWordBytes)
+    return nullptr;
+  return &Pair->Inputs[Index % 2];
+}
+
+bool linkSave(const MedFunc &Func, const Definitions &Defs,
+              const MedVar &Value) {
+  for (unsigned I = 0; I < kWordsPerRegister; ++I) {
+    const auto *V = savedWord(Defs, Value, I);
+    if (!V || V->Kind != MedVar::Reg || V->RegOff != word(kLinkRegister, I) ||
+        !isEntryLiveInValue(Func, *V, V->RegOff))
+      return false;
+  }
+  return true;
+}
+
+// Prove every memory access belongs to the same straight-line frame
+// before forwarding a single word. A partial access, escaping frame
+// address or an opaque call keeps the complete save and restore.
+bool privateTransfers(const MedFunc &Func, const Definitions &Defs,
+                      llvm::ArrayRef<Access> Accesses, const Functions *Callees,
+                      MedValueMap<MedVar> &Reloads) {
+  const auto &First = Func.Blocks.front();
+  const auto &Last = Func.Blocks.back();
+  if (Func.AnalystStackFrame || Func.ExceptionMetadata ||
+      !First.isFunctionEntry(Func.Entry) || !First.Preds.empty() ||
+      !Last.Succs.empty() || Last.Ops.empty() ||
+      Last.Ops.back().Opcode != NdOp::RETURN)
+    return false;
+  // A returning call can end a block. Its sole continuation must be
+  // entered only through that call, without a join or landing pad.
+  const MedBlock *Prev = nullptr;
+  for (const auto &B : Func.Blocks) {
+    if (!B.Phis.empty() || !B.ExceptionalPreds.empty() ||
+        !B.ExceptionalSuccs.empty() ||
+        (Prev && (Prev->Succs.size() != 1 || Prev->Succs.front() != B.Id ||
+                  B.Preds.size() != 1 || B.Preds.front() != Prev->Id)))
+      return false;
+    Prev = &B;
+  }
+  llvm::DenseMap<int64_t, MedVar> Slots;
+  MedValueMap<bool> Derived;
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  for (const auto &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (!Budget || Op.SourceObserved ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Op.IntrinsicOutputs.empty())
+        return false;
+      --Budget;
+      if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::LOAD) {
+        if (Accesses.empty() || Accesses.front().Op != &Op)
+          return false;
+        const int64_t At = Accesses.front().Offset;
+        Accesses = Accesses.drop_front();
+        if (Op.Opcode == NdOp::STORE) {
+          const MedVar &Value = Op.Inputs[1];
+          if (At >= 0 && (At != kQuadwordBytes || !linkSave(Func, Defs, Value)))
+            return false;
+          Slots[At] = Value;
+        } else {
+          auto It = Slots.find(At);
+          if (It == Slots.end() || Op.Output.Kind != MedVar::Temp)
+            return false;
+          Reloads[medValueKey(Op.Output)] = It->second;
+          if (Derived.lookup(medValueKey(It->second)))
+            Derived[medValueKey(Op.Output)] = true;
+        }
+        continue;
+      }
+      if (Op.Opcode == NdOp::CALL) {
+        if (!independentLeaf(Op, Callees, Budget))
+          return false;
+        continue;
+      }
+      if (!localOperation(Op.Opcode) && &Op != &Last.Ops.back())
+        return false;
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const MedVar &V = Op.Inputs[I];
+        if (V.isConst() ||
+            !((V.Kind == MedVar::Reg && V.RegOff == word(kStackRegister)) ||
+              Derived.lookup(medValueKey(V))))
+          continue;
+        if (Op.Opcode == NdOp::RETURN ||
+            (Op.Output.Kind == MedVar::Reg &&
+             Op.Output.RegOff != word(kStackRegister)))
+          return false;
+        Derived[medValueKey(Op.Output)] = true;
+      }
+    }
+  return Accesses.empty();
+}
+
+} // namespace
+
+bool projectFrame(MedFunc &Func, const Functions *Callees) {
+  if (Func.SkippedSSA || Func.AnalysisOnly || Func.Blocks.empty())
+    return false;
+  Definitions Defs;
+  for (const auto &B : Func.Blocks)
+    for (const auto &Op : B.Ops)
+      if (Op.Output.Kind == MedVar::Temp && Op.Output.Size &&
+          !Defs.try_emplace(medValueKey(Op.Output), &Op).second)
+        return false;
+  llvm::SmallVector<Access, 8> Accesses;
+  {
+    EntryStackOffsetProof Proof(Func, Arch::SPU, BinaryFormat::ELF,
+                                Func.EntryKind);
+    for (auto &B : Func.Blocks)
+      for (auto &Op : B.Ops)
+        if (auto A = frameAccess(Op, Defs, Proof, Func.FrameSize))
+          Accesses.push_back(*A);
+  }
+  if (Accesses.empty())
+    return false;
+  MedValueMap<MedVar> Reloads;
+  const bool Private = privateTransfers(Func, Defs, Accesses, Callees, Reloads);
+  for (const Access &A : Accesses) {
+    auto &Op = *A.Op;
+    Op.Inputs[0] = A.Base;
+    if (Private && Op.Opcode == NdOp::LOAD) {
+      Op.Opcode = NdOp::COPY;
+      Op.Inputs[0] = Reloads.lookup(medValueKey(Op.Output));
+    }
+  }
+  if (Private)
+    for (auto &B : Func.Blocks)
+      for (auto &Op : B.Ops) {
+        if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+            Op.Output.Size != kWordBytes || !Op.Inputs[1].isConst() ||
+            Op.Inputs[0].Kind != MedVar::Temp)
+          continue;
+        const uint64_t At = Op.Inputs[1].ConstVal;
+        const auto It = Reloads.find(medValueKey(Op.Inputs[0]));
+        if (It == Reloads.end() || At >= kQuadwordBytes || At % kWordBytes)
+          continue;
+        if (const auto *V = savedWord(
+                Defs, It->second, kWordsPerRegister - 1 - At / kWordBytes)) {
+          Op.Opcode = NdOp::COPY;
+          Op.NumInputs = 1;
+          Op.Inputs[0] = *V;
+        }
+      }
+  // The complete access proof applies to every store. Remove them only
+  // after resolving all uses of the definitions in these blocks.
+  if (Private)
+    for (auto &B : Func.Blocks)
+      std::erase_if(B.Ops,
+                    [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  return true;
+}
+
+} // namespace neverd::spu

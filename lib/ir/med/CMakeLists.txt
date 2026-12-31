@@ -95,6 +95,7 @@ add_neverd_component_library(NeverDIRMed
   abi/ARM/MedSavedArgumentRegisters.cpp
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
+  abi/SPU/Arguments.cpp
   abi/X86/PushedCallWords.cpp
   abi/X86/ReservedPushes.cpp
   abi/X86/StackArgumentReach.cpp
@@ -103,6 +104,7 @@ add_neverd_component_library(NeverDIRMed
   flags/ARM/MedFlagsARM.cpp
   flags/X86/MedFlagsX86.cpp
   lower/LowToMed.cpp
+  lower/SPU/Frame.cpp
   lower/PowerPC/ELFCalls.cpp
   lower/PowerPC/ELF32Calls.cpp
   lower/IndexedMemory.cpp

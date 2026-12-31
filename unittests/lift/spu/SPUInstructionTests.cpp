@@ -1,0 +1,303 @@
+//===- SPUInstructionTests.cpp - Cell SPU instruction semantics ---------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Execute physical SPU words through the LowIR emulator, including overlapping
+/// operands, memory alignment and local-store boundary cases.
+///
+//===----------------------------------------------------------------------===//
+
+#include "../../../lib/decode/SPU/SPUDecoder.h"
+#include "gtest/gtest.h"
+
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/NdOpEmulator.h"
+#include "neverd/lift/SPU/SPULifter.h"
+#include "neverd/lift/SPU/SPURegisters.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "capstone/capstone.h"
+#include "llvm/Support/Endian.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace {
+
+using namespace neverd;
+using Words = std::array<uint32_t, 4>;
+
+class SPUInstruction : public testing::Test {
+protected:
+  BinaryImage Image;
+  NdOpEmulator CPU{Image};
+  std::vector<LowOp> Ops;
+  cs_insn I{};
+
+  void SetUp() override {
+    Image.Arch = Arch::SPU;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    CPU.setStrictMode(true);
+  }
+
+  void set(unsigned R, Words Contents) {
+    for (unsigned L = 0; L < Contents.size(); ++L)
+      CPU.setRegister(spu::word(R, L), Contents[L]);
+  }
+
+  void expect(unsigned R, Words Contents) {
+    for (unsigned L = 0; L < Contents.size(); ++L)
+      EXPECT_EQ(CPU.getRegister(spu::word(R, L)), Contents[L]) << L;
+  }
+
+  void translate(uint32_t Word, uint32_t PC = 0) {
+    Ops.clear();
+    std::array<uint8_t, 4> Code;
+    llvm::support::endian::write32be(Code.data(), Word);
+    ASSERT_TRUE(spu::decode(Code, PC, I, false));
+    spu::lift(I, Ops);
+    ASSERT_FALSE(Ops.empty());
+  }
+
+  void expectTransfer(uint32_t Word, uint32_t PC, uint32_t Target) {
+    ASSERT_NO_FATAL_FAILURE(translate(Word, PC));
+    const auto Value = [&](const NdVar &V) -> std::optional<uint64_t> {
+      if (V.isConst())
+        return V.Offset;
+      return CPU.getRegister(V.Offset);
+    };
+    for (const LowOp &Op : Ops) {
+      if (Op.Opcode == NdOp::COND_BR) {
+        const auto Condition = Value(Op.Inputs[1]);
+        ASSERT_TRUE(Condition);
+        ASSERT_LE(*Condition, 1u);
+        if (!*Condition)
+          continue;
+      } else if (Op.Opcode != NdOp::INDIR_BR && Op.Opcode != NdOp::INDIR_CALL &&
+                 Op.Opcode != NdOp::RETURN) {
+        ASSERT_TRUE(CPU.step(Op));
+        continue;
+      }
+      EXPECT_EQ(Value(Op.Inputs[0]), Target);
+      return;
+    }
+    EXPECT_EQ(spu::nextPC(PC), Target);
+  }
+
+  void execute(uint32_t Word, uint32_t PC = 0) {
+    ASSERT_NO_FATAL_FAILURE(translate(Word, PC));
+    for (const auto &Op : Ops)
+      ASSERT_TRUE(CPU.step(Op)) << static_cast<unsigned>(Op.Opcode);
+  }
+};
+
+TEST_F(SPUInstruction, IntegerWordsWrapIndependently) {
+  set(4, {0xffffffffu, 2, 0x80000000, 0});
+  set(5, {1, 1, 0x80000000, 3});
+  execute(0x18014203); // a $3,$4,$5
+  expect(3, {0, 3, 0, 3});
+  execute(0x08014203); // sf $3,$4,$5
+  expect(3, {2, 0xffffffffu, 0, 3});
+  execute(0x48014203); // cgt $3,$4,$5
+  expect(3, {0, 0xffffffffu, 0, 0});
+  execute(0x78014203); // ceq $3,$4,$5
+  expect(3, {0, 0, 0xffffffffu, 0});
+  execute(0x1cff4204); // ai $4,$4,-3
+  expect(4, {0xfffffffc, 0xffffffff, 0x7ffffffd, 0xfffffffd});
+}
+
+TEST_F(SPUInstruction, ExtendedArithmeticReadsTheOldDestinationsCarryBit) {
+  set(4, {0xffffffff, 7, 0x80000000, 0});
+  set(5, {1, 7, 0x80000000, 0});
+  execute(0x18414203); // cg $3,$4,$5
+  expect(3, {1, 0, 1, 0});
+  execute(0x08414203); // bg $3,$4,$5
+  expect(3, {0, 1, 1, 1});
+  set(3, {0, 1, 2, 3});
+  execute(0x68014203); // addx $3,$4,$5
+  expect(3, {0, 15, 0, 1});
+  set(3, {0, 1, 2, 3});
+  execute(0x68214203); // sfx $3,$4,$5
+  expect(3, {1, 0, 0xffffffff, 0});
+}
+
+TEST_F(SPUInstruction, SignedAndUnsignedProductsUseTheLowHalfwords) {
+  set(4, {0x1234ffff, 0xffff8000, 0x80000000, 7});
+  set(5, {0x01000002, 0x7fff8000, 0xffffffff, 0xfffe});
+  set(6, {2, 1, 0xffffffff, 14});
+  execute(0x78814203); // mpy $3,$4,$5
+  expect(3, {0xfffffffe, 0x40000000, 0, 0xfffffff2});
+  execute(0x79814203); // mpyu $3,$4,$5
+  expect(3, {0x1fffe, 0x40000000, 0, 0x6fff2});
+  execute(0xc0614206); // mpya $3,$4,$5,$6
+  expect(3, {0, 0x40000001, 0xffffffff, 0});
+}
+
+TEST_F(SPUInstruction, RegisterCountsDoNotWrapAtTheWordWidth) {
+  set(4, {1, 1, 0xffffffff, 0x80000000});
+  set(5, {31, 32, 63, 64});
+  execute(0x0b614203); // shl $3,$4,$5
+  expect(3, {0x80000000, 0, 0, 0x80000000});
+  execute(0x0f5f4203); // rotmai $3,$4,-3
+  expect(3, {0, 0, 0xffffffff, 0xf0000000});
+  execute(0x0f00c203); // roti $3,$4,3
+  expect(3, {8, 8, 0xffffffff, 4});
+}
+
+TEST_F(SPUInstruction, InsertionControlsSelectThePreferredElement) {
+  set(4, {8, 0, 0, 0});
+  set(5, {0xfffffffb, 0, 0, 0});
+  execute(0x3e9f4203); // cbd $3,-3($4)
+  expect(3, {0x10111213, 0x14031617, 0x18191a1b, 0x1c1d1e1f});
+  execute(0x3aa14203); // chx $3,$4,$5
+  expect(3, {0x10110203, 0x14151617, 0x18191a1b, 0x1c1d1e1f});
+  execute(0x3edf4203); // cwd $3,-3($4)
+  expect(3, {0x10111213, 0x00010203, 0x18191a1b, 0x1c1d1e1f});
+  execute(0x3ae14203); // cdx $3,$4,$5
+  expect(3, {0x00010203, 0x04050607, 0x18191a1b, 0x1c1d1e1f});
+}
+
+TEST_F(SPUInstruction, QuadwordCountsComeFromOneWordAndIncludeSaturation) {
+  set(4, {0x80000000, 0x00000001, 0x7fffffff, 0x40000000});
+  set(5, {1, 4, 8, 12});
+  execute(0x3b014203); // rotqbi $3,$4,$5
+  expect(3, {0, 2, 0xfffffffe, 0x80000001});
+  execute(0x3b614203); // shlqbi $3,$4,$5
+  expect(3, {0, 2, 0xfffffffe, 0x80000000});
+  set(5, {0xffffffff, 0, 0, 0});
+  execute(0x3b214203); // rotqmbi $3,$4,$5
+  expect(3, {0x40000000, 0, 0xbfffffff, 0xa0000000});
+  set(5, {16, 0, 0, 0});
+  execute(0x3be14203); // shlqby $3,$4,$5
+  expect(3, {0, 0, 0, 0});
+  execute(0x3ba14203); // rotqmby $3,$4,$5
+  expect(3, {0, 0, 0, 0});
+  execute(0x3b814203); // rotqby $3,$4,$5
+  expect(3, {0x80000000, 1, 0x7fffffff, 0x40000000});
+  set(5, {39, 0, 0, 0});
+  execute(0x39814204); // rotqbybi $4,$4,$5
+  expect(4, {1, 0x7fffffff, 0x40000000, 0x80000000});
+}
+
+TEST_F(SPUInstruction, CarryAndBorrowTestTheCompleteExtendedResult) {
+  set(3, {1, 0, 3, 2});
+  set(4, {0xffffffff, 0xffffffff, 4, 5});
+  set(5, {0, 0, 4, 5});
+  execute(0x68414203); // cgx $3,$4,$5
+  expect(3, {1, 0, 0, 0});
+  set(3, {1, 0, 3, 2});
+  execute(0x68614203); // bgx $3,$4,$5
+  expect(3, {0, 0, 1, 0});
+}
+
+TEST_F(SPUInstruction, MultiplyHighAccumulatesAndByteSumsKeepOperandOrder) {
+  set(3, {10, 10, 10, 10});
+  set(4, {0xffff8000, 0x0002ffff, 0x00010001, 0});
+  set(5, {0x00020002, 0xffff0002, 0x0003ffff, 0});
+  execute(0x68c14203); // mpyhha $3,$4,$5
+  expect(3, {8, 8, 13, 10});
+  execute(0x78e14203); // mpys $3,$4,$5
+  expect(3, {0xffffffff, 0xffffffff, 0xffffffff, 0});
+  set(4, {0xffffffff, 0x01020304, 0, 1});
+  set(5, {0, 0x10203040, 0xffffffff, 2});
+  execute(0x4a614203); // sumb $3,$4,$5
+  expect(3, {0x000003fc, 0x00a0000a, 0x03fc0000, 0x00020001});
+}
+
+TEST_F(SPUInstruction, ShuffleReadsBothSourcesBeforeOverwritingEither) {
+  set(4, {0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f});
+  set(5, {0x10111213, 0x14151617, 0x18191a1b, 0x1c1d1e1f});
+  set(6, {0x1f10030c, 0x00010203, 0x80c0e0ff, 0x7f210804});
+  execute(0xb0814206); // shufb $4,$4,$5,$6
+  expect(4, {0x1f10030c, 0x00010203, 0x00ff8080, 0x1f010804});
+}
+
+TEST_F(SPUInstruction, GatherAndFormMaskKeepTheFirstByteMostSignificant) {
+  set(4, {0x01000100, 0x00000000, 0xfffffffe, 0x02020203});
+  execute(0x36400203); // gbb $3,$4
+  expect(3, {0xa0e1, 0, 0, 0});
+  set(4, {0xffffa0e1, 1, 2, 3});
+  execute(0x36c00203); // fsmb $3,$4
+  expect(3, {0xff00ff00, 0, 0xffffff00, 0x000000ff});
+}
+
+TEST_F(SPUInstruction, QuadwordRotationsMoveBytesAcrossWordBoundaries) {
+  set(4, {0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f});
+  execute(0x3f80c204); // rotqbyi $4,$4,3
+  expect(4, {0x03040506, 0x0708090a, 0x0b0c0d0e, 0x0f000102});
+  execute(0x3fbf4204); // rotqmbyi $4,$4,-3
+  expect(4, {0x00000003, 0x04050607, 0x08090a0b, 0x0c0d0e0f});
+}
+
+TEST_F(SPUInstruction, QuadwordTransfersAlignAndWrapTheLocalAddress) {
+  auto &M = Image.addSegment(".data", 0x3fff0, 16,
+                             SegmentFlags::Readable | SegmentFlags::Writable);
+  M.Data.resize(M.Size);
+  for (unsigned J = 0; J < M.Data.size(); ++J)
+    M.Data[J] = J;
+  set(4, {0x2f, 1, 2, 3});
+  execute(0x34ff4203); // lqd $3,-48($4)
+  expect(3, {0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f});
+  set(3, {0x89abcdef, 0x12345678, 0, 0xff00ff00});
+  execute(0x24ff4203); // stqd $3,-48($4)
+  set(5, {0xffffffc3, 0, 0, 0});
+  execute(0x38814204); // lqx $4,$4,$5
+  expect(4, {0x89abcdef, 0x12345678, 0, 0xff00ff00});
+}
+
+TEST_F(SPUInstruction, TransfersUseTheLinkAndPreferredWord) {
+  translate(0x337fff80, 0); // brsl $0,-4
+  auto C = spu::control(I);
+  ASSERT_EQ(C.Opcode, NdOp::CALL);
+  EXPECT_EQ(C.Target, 0x3fffcu);
+  ASSERT_EQ(Ops.back().Opcode, NdOp::CALL);
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, C.Target);
+  for (auto It = Ops.begin(); It != Ops.end() - 1; ++It)
+    ASSERT_TRUE(CPU.step(*It));
+  expect(0, {4, 0, 0, 0});
+  translate(0x33000080, 0x3fffc); // brsl $0,.+4 materializes the PC
+  EXPECT_EQ(spu::control(I).Opcode, NdOp::COPY);
+  for (const auto &Op : Ops)
+    ASSERT_TRUE(CPU.step(Op));
+  expect(0, {0, 0, 0, 0});
+  translate(0x35000000); // bi $0
+  EXPECT_EQ(Ops.back().Opcode, NdOp::RETURN);
+  translate(0x35000200); // bi $4
+  EXPECT_EQ(Ops.back().Opcode, NdOp::INDIR_BR);
+  translate(0x20000683, 0x3fff0); // brz $3,.+52
+  EXPECT_EQ(spu::control(I).Target, 0x24u);
+  EXPECT_EQ(Ops.back().Opcode, NdOp::COND_BR);
+}
+
+TEST_F(SPUInstruction, ConditionalTransfersTestOnlyTheSpecifiedSlot) {
+  set(3, {0x10000, 0, 0, 0});
+  set(4, {0x40043, 1, 2, 3});
+  expectTransfer(0x20000683, 0x3fffc, 0);    // brz $3,.+52
+  expectTransfer(0x21000683, 0x3fffc, 48);   // brnz $3,.+52
+  expectTransfer(0x22000683, 0x3fffc, 48);   // brhz $3,.+52
+  expectTransfer(0x25400203, 0x3fffc, 0x40); // bihz $3,$4
+  set(3, {1, 0, 0, 0});
+  expectTransfer(0x25400203, 0x3fffc, 0); // bihz $3,$4
+  set(0, {0xfff80123, 0, 0, 0});
+  expectTransfer(0x35200000, 0x100, 0x120); // bisl $0,$0
+  expect(0, {0x104, 0, 0, 0});
+}
+
+TEST_F(SPUInstruction, RejectsStaleIdentitiesWithoutPartialOperations) {
+  translate(0x18014203);
+  const size_t Count = Ops.size();
+  I.bytes[0] = 0x08;
+  EXPECT_THROW(spu::lift(I, Ops), UnliftedInstruction);
+  EXPECT_EQ(Ops.size(), Count);
+  I.size = 0;
+  EXPECT_THROW(spu::lift(I, Ops), UnliftedInstruction);
+  EXPECT_EQ(Ops.size(), Count);
+}
+
+} // namespace

@@ -14,6 +14,7 @@
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/DenseMapInfo.h"
@@ -519,7 +520,8 @@ IntegerArgumentLayout TargetRegInfo::integerArgumentLayout(bool IsWin64) const {
   const bool Win64 = TheArch == Arch::X64 && IsWin64 && !Win64ParamRegs.empty();
   IntegerArgumentLayout Layout;
   Layout.Registers = Win64 ? Win64ParamRegs : IntParamRegs;
-  Layout.SlotBytes = integerReturnWordBytes();
+  Layout.SlotBytes =
+      TheArch == Arch::SPU ? spu::kQuadwordBytes : integerRegisterWordBytes();
   Layout.CallStackBase = Win64 ? int64_t(Layout.Registers.size()) * PointerSize
                                : CallStackArgumentBase;
   Layout.EntryStackBase =

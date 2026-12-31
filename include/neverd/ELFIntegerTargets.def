@@ -38,6 +38,14 @@ NEVERD_ELF_INTEGER_ABI_TARGET(XTENSACALL0, xtensa, "xtensa", "-call0")
 #endif
 NEVERD_ELF_INTEGER_APPENDED_TARGET(AVR, avr, "avr")
 NEVERD_ELF_INTEGER_APPENDED_TARGET(M68K, m68k, "m68k")
+// An ELF machine can have a native decoder without an LLVM triple.
+// Keep its identity in the appended range, after the existing public IDs.
+#ifndef NEVERD_ELF_INTEGER_BUILTIN_TARGET
+#define NEVERD_ELF_INTEGER_BUILTIN_TARGET(Name, Spelling) \
+  NEVERD_ELF_INTEGER_APPENDED_TARGET(Name, UnknownArch, Spelling)
+#endif
+NEVERD_ELF_INTEGER_BUILTIN_TARGET(SPU, "spu")
+#undef NEVERD_ELF_INTEGER_BUILTIN_TARGET
 #undef NEVERD_ELF_INTEGER_APPENDED_TARGET
 #undef NEVERD_ELF_INTEGER_ABI_TARGET
 #undef NEVERD_ELF_INTEGER_TARGET

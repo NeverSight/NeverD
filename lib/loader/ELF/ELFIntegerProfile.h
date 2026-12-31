@@ -28,6 +28,10 @@ class ObjectFile;
 namespace neverd {
 struct BinaryImage;
 namespace elf_loader {
+
+/// The SPU linker marks the identifier as executable alongside .text.
+inline constexpr llvm::StringLiteral kSPUIdentifierSection(".SpuGUID");
+
 struct PPC64LinkageTables {
   va_t Address = 0;
   uint64_t Size = 0;

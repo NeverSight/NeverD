@@ -2890,7 +2890,7 @@ const PhiNode *argPhiReachingCall(const MedFunc &Func, const MedBlock &Block,
   if (ArgIdx < 0 || ArgIdx >= static_cast<int>(Layout.Registers.size()))
     return nullptr;
   const uint64_t ArgReg = Layout.Registers[ArgIdx];
-  const auto ArgBytes = Layout.SlotBytes;
+  const auto ArgBytes = TRI.integerRegisterWordBytes();
   auto writesArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.Size > 0 &&
            Layout.registerIndex(V.RegOff) == ArgIdx;
@@ -2930,8 +2930,8 @@ argRegValueBefore(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
           Layout.registerIndex(Aux.RegOff) == ArgIdx)
         return Aux;
     if (ArgReg)
-      if (auto Value = valueLeftByCall(Func, Op, ArgReg, Layout.SlotBytes, TRI,
-                                       Format)) {
+      if (auto Value = valueLeftByCall(
+              Func, Op, ArgReg, TRI.integerRegisterWordBytes(), TRI, Format)) {
         Left = true;
         return Value;
       }
@@ -2967,7 +2967,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   std::optional<MedBlockIdIndex> OwnBlocks;
   const MedBlockIdIndex &ById = Blocks ? *Blocks : OwnBlocks.emplace(Func);
 
-  const auto ArgBytes = Layout.SlotBytes;
+  const auto ArgBytes = TRI.integerRegisterWordBytes();
   auto scanOps = [&](const MedBlock &B, int UpTo, bool &Left,
                      bool CallBlock = false) {
     return argRegValueBefore(Func, TRI, TheArch, B, UpTo, ArgIdx, Layout,
@@ -3072,7 +3072,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
         V.Id = -1;
         V.RegOff = Reg;
         V.SSAVer = 0;
-        V.Size = P.Size > 0 ? P.Size : Layout.SlotBytes;
+        V.Size = P.Size > 0 ? P.Size : ArgBytes;
         V.TheArch = TheArch;
         return V;
       }
@@ -3081,7 +3081,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       V.Kind = MedVar::Reg;
       V.RegOff = Reg;
       V.SSAVer = 0;
-      V.Size = Layout.SlotBytes;
+      V.Size = ArgBytes;
       V.TheArch = TheArch;
       if (FromLiveIn)
         *FromLiveIn = true;

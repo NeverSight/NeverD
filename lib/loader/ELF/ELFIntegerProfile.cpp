@@ -15,6 +15,7 @@
 #include "ELFLoaderDetail.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -22,6 +23,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/RISCVAttributeParser.h"
 #include "llvm/TargetParser/RISCVISAInfo.h"
 
@@ -345,12 +347,148 @@ checkM68KObject(const llvm::object::ELF32BEFile &File,
 }
 
 // Identify and load must agree even when ELF machine, class and flags conflict.
+/// Admit a static, locally resident SPU image. A second overlay at an
+/// address would require execution state the image cannot describe.
+/// The SPU ABI, sections 3.2 and 3.4, rounds loads to quadwords.
+/// Only instruction sections can establish an entry point.
+llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File) {
+  using namespace llvm::ELF;
+  const auto &Header = File.getHeader();
+  if (Header.e_machine != EM_SPU || Header.e_type != ET_EXEC ||
+      Header.e_ident[EI_OSABI] != ELFOSABI_NONE ||
+      Header.e_ident[EI_ABIVERSION] || Header.e_flags ||
+      !spu::validPC(Header.e_entry))
+    return llvm::createStringError("elf: unsupported SPU executable profile");
+
+  auto Programs = File.program_headers();
+  if (!Programs)
+    return Programs.takeError();
+  constexpr unsigned Alignment = spu::kQuadwordBytes;
+  const auto Aligned = [](uint64_t Value, uint64_t Bytes) {
+    return !Bytes || (llvm::isPowerOf2_64(Bytes) && Value % Bytes == 0);
+  };
+  using Load = llvm::object::ELF32BE::Phdr;
+  std::map<uint64_t, const Load *> Loads;
+  for (const auto &P : *Programs) {
+    if (P.p_type == PT_NULL || P.p_type == PT_NOTE || P.p_type == PT_PHDR ||
+        P.p_type == PT_GNU_STACK)
+      continue;
+    const uint64_t Start = P.p_vaddr, Size = P.p_memsz;
+    if (P.p_type != PT_LOAD || P.p_paddr != Start || !(P.p_flags & PF_R) ||
+        (P.p_flags & ~(PF_R | PF_W | PF_X)) || !Aligned(Start, Alignment) ||
+        !Aligned(P.p_offset, Alignment) || !Aligned(Size, Alignment) ||
+        !Aligned(P.p_filesz, Alignment) ||
+        (P.p_align && (!llvm::isPowerOf2_64(P.p_align) ||
+                       Start % P.p_align != P.p_offset % P.p_align)) ||
+        P.p_filesz > Size ||
+        !rangeInBounds(P.p_offset, P.p_filesz, File.getBufSize()) ||
+        !rangeInBounds(Start, Size, spu::kLocalStoreBytes))
+      return llvm::createStringError("elf: invalid SPU load segment");
+    if (!Size)
+      continue;
+    auto Next = Loads.lower_bound(Start);
+    if ((Next != Loads.end() && Next->first < Start + Size) ||
+        (Next != Loads.begin() &&
+         std::prev(Next)->second->p_memsz > Start - std::prev(Next)->first))
+      return llvm::createStringError("elf: overlapping SPU load segments");
+    Loads.emplace_hint(Next, Start, &P);
+  }
+
+  auto Sections = File.sections();
+  if (!Sections)
+    return Sections.takeError();
+  auto Names = File.getSectionStringTable(*Sections);
+  if (!Names)
+    return Names.takeError();
+  bool EntryInCode = false;
+  using Section = llvm::object::ELF32BE::Shdr;
+  std::map<uint64_t, const Section *> Placed;
+  std::set<const Load *> CodeLoads;
+  for (const auto &S : *Sections) {
+    if (S.sh_type == SHT_DYNAMIC || S.sh_type == SHT_DYNSYM ||
+        S.sh_type == SHT_RELA || S.sh_type == SHT_REL || S.sh_type == SHT_RELR)
+      return llvm::createStringError("elf: unresolved SPU linkage");
+    if (!S.sh_size || !(S.sh_flags & SHF_ALLOC))
+      continue;
+    const uint64_t Start = S.sh_addr, Size = S.sh_size;
+    const bool Execute = S.sh_flags & SHF_EXECINSTR;
+    const bool ZeroFill = S.sh_type == SHT_NOBITS;
+    const auto After = Loads.upper_bound(Start);
+    if (After == Loads.begin() || !Aligned(Start, S.sh_addralign) ||
+        (!ZeroFill && S.sh_type != SHT_PROGBITS && S.sh_type != SHT_NOTE) ||
+        (S.sh_flags & (SHF_TLS | SHF_COMPRESSED)))
+      return llvm::createStringError("elf: invalid SPU local-store section");
+    const auto &P = *std::prev(After)->second;
+    const uint64_t Offset = Start - P.p_vaddr;
+    if (!rangeInBounds(Offset, Size, P.p_memsz) ||
+        ((S.sh_flags & SHF_WRITE) && !(P.p_flags & PF_W)) ||
+        (ZeroFill && Offset < P.p_filesz) ||
+        (!ZeroFill && (P.p_offset + Offset != S.sh_offset ||
+                       !rangeInBounds(Offset, Size, P.p_filesz))))
+      return llvm::createStringError(
+          "elf: SPU section disagrees with its segment");
+
+    if (!Placed.emplace(Start, &S).second)
+      return llvm::createStringError("elf: overlapping SPU sections");
+    if (!Execute)
+      continue;
+    auto Name = File.getSectionName(S, *Names);
+    if (!Name)
+      return Name.takeError();
+    if (*Name == kSPUIdentifierSection) {
+      if (S.sh_type != SHT_PROGBITS || Size != spu::kQuadwordBytes ||
+          (S.sh_flags & SHF_WRITE))
+        return llvm::createStringError("elf: invalid SPU identifier");
+      continue;
+    }
+    if (S.sh_type != SHT_PROGBITS || (S.sh_flags & SHF_WRITE) ||
+        !spu::validPC(Start) || !Aligned(Size, spu::kInstructionBytes) ||
+        !(P.p_flags & PF_X) ||
+        (*Name != ".text" && *Name != ".init" && *Name != ".fini"))
+      return llvm::createStringError("elf: unsupported SPU code section");
+    CodeLoads.insert(&P);
+    EntryInCode |= Header.e_entry >= Start && Header.e_entry - Start < Size;
+  }
+  // A linker can put .fini immediately after .text, or .dtors after
+  // .ctors, within one quadword. Only unoccupied tail bytes are padding.
+  uint64_t End = 0;
+  for (auto It = Placed.begin(); It != Placed.end(); ++It) {
+    const auto &[Start, S] = *It;
+    if (Start < End || (Start != End && !Aligned(Start, Alignment)))
+      return llvm::createStringError(
+          "elf: overlapping or unaligned SPU sections");
+    End = Start + S->sh_size;
+    if (S->sh_type == SHT_NOBITS)
+      continue;
+    const auto Next = std::next(It);
+    if (Next != Placed.end() && Next->first == End)
+      continue;
+    // The containing file span ends on a quadword boundary.
+    for (uint64_t I = End; I < llvm::alignTo(End, Alignment); ++I)
+      if (File.base()[S->sh_offset + (I - Start)])
+        return llvm::createStringError("elf: nonzero SPU section padding");
+  }
+  for (const auto &[Address, P] : Loads)
+    if ((P->p_flags & PF_X) && !CodeLoads.count(P))
+      return llvm::createStringError(
+          "elf: SPU executable load has no code section");
+  if (!EntryInCode)
+    return llvm::createStringError(
+        "elf: SPU entry has no file-backed instruction");
+  return llvm::Error::success();
+}
+
 template <typename ELFT>
 llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
                         RISCVProfile &RV, PPC64LinkageTables *Linkage) {
   using namespace llvm::ELF;
   const auto &File = Obj.getELFFile();
   const auto &Header = File.getHeader();
+  if (A == Arch::SPU) {
+    if constexpr (!ELFT::Is64Bits && ELFT::Endianness == llvm::endianness::big)
+      return checkSPUProfile(File);
+    return llvm::createStringError("elf: SPU requires big-endian ELF32");
+  }
   if ((isRISCV64(A) || isPowerPC64(A) || A == Arch::SPARC64) != ELFT::Is64Bits)
     return llvm::createStringError("elf: machine and ELF class disagree");
   if (Header.e_type != ET_EXEC && Header.e_type != ET_DYN &&

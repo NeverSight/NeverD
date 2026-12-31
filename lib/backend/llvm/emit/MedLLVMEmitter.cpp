@@ -1347,6 +1347,10 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
   if (PortableBody) {
     Mod_->setTargetTriple(llvm::Triple(PortableOutputTriple));
     Mod_->setDataLayout(Mod_->getTargetTriple().computeDataLayout());
+  } else if (TheArch == Arch::SPU) {
+    // LLVM has no SPU TargetMachine. Keep the ABI layout during IR
+    // analysis without borrowing another processor's instruction set.
+    Mod_->setDataLayout("E-p:32:32-i64:64-i128:128-v128:128-n32-S128");
   } else if (const char *Triple = llvmEmitTriple(TheArch, Fmt)) {
     Mod_->setTargetTriple(llvm::Triple(Triple));
     // Address folding, aggregate layout and C projection run before native

@@ -19,6 +19,7 @@
 #include "X86/RegistrationSEHControl.h"
 #include "X86/RegistrationTryLevel.h"
 
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFCxxEpilogue.h"
@@ -39,6 +40,8 @@
 namespace neverd {
 
 static va_t runtimeFallthrough(const BinaryImage *Image, va_t PhysicalEnd) {
+  if (Image && Image->Arch == Arch::SPU && PhysicalEnd == spu::kLocalStoreBytes)
+    return 0;
   if (Image)
     if (const auto &Kernel = Image->AArch64LinuxKernel)
       if (const auto At = Kernel->ReplacementContinuations.find(PhysicalEnd);

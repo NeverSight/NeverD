@@ -1799,6 +1799,13 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         if (Jump.Kind == JumpKind::Table || Jump.Kind == JumpKind::Runtime)
           S.B = Jump.Index;
       }
+      if (Image.Arch == Arch::SPU) {
+        Flow.analyze(Graph, Body, &Facts);
+        if (readsUnlistedSPUArgument(Registers, Flow, Graph.Entry)) {
+          Function.Refusal = "it reads words outside the scalar SPU arguments";
+          break;
+        }
+      }
       JumpsSettled = Grows;
       if (Names.Fixed)
         Names.Fixed->mark(Values, Body);
@@ -8088,8 +8095,15 @@ llvm::Error run(const BinaryImage &Image,
           Page->Partial = IsPartial;
         if (First && IsPartial)
           Partial.fetch_add(1, std::memory_order_relaxed);
-        Insns +=
-            W.function().Instructions.size() - W.function().MissingInstructions;
+        if (First) {
+          const auto &Code = W.function().Instructions;
+          Insns += Code.size() - W.function().MissingInstructions;
+          // A guard and the operations it skips share one encoding.
+          if (Registers.GuardsInstructions)
+            Insns -= llvm::count_if(Code, [](const ExploredInstruction &Part) {
+              return Part.GuardsNext;
+            });
+        }
         if (Walk)
           W.walk(Output);
         // The operations of a body that was kept are gone already.

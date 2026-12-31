@@ -14,6 +14,7 @@ add_neverd_component_library(NeverDLift
   AVR/AVRInstruction.cpp
   AVR/AVRLifter.cpp
   SPARC/SPARCLifter.cpp
+  SPU/SPULifter.cpp
   Xtensa/XtensaLifter.cpp
   MIPS/MIPSLifter.cpp
   MIPS/MIPSLiftR5900.cpp
