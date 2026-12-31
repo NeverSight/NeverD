@@ -7417,6 +7417,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
     VaListName = MemoryIdentifiers.allocate(Name, "arguments");
   }
   Analysis = {};
+  Analysis.RecordVariableUses =
+      Opts.SourceMap ||
+      (Opts.VariableTypes && !Opts.VariableTypes->Locals.empty());
   // The passes below ask which statements C hides, and a copy of a frame
   // address into a name that is an alias of it is one.  They run before this
   // definition collects its frame slots, so they read the aliases the

@@ -1000,6 +1000,91 @@ TEST(MedToHighMemoryAddress, NarrowsOnlyProvenZeroExtendedPointerCarriers) {
   }
 }
 
+TEST(HighCStoreForwarding, LivenessVisitsUsesOnlyForLiveCandidates) {
+  MedVar Input;
+  Input.Kind = MedVar::Param;
+  Input.Size = 4;
+  auto Value = HighExpr::makeVar(Input, NdType::makeInt(4));
+  HighFunc Function;
+  HighStmt Block;
+  Block.Kind = StmtKind::Block;
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  MedVar Local;
+  Local.Kind = MedVar::Temp;
+  Local.Id = 7;
+  Local.Size = 4;
+  Assign.Dst = HighExpr::makeVar(Local, Value->Type);
+  Assign.Val = Value;
+  Block.Body.push_back(Assign);
+  Function.Body.push_back(std::move(Block));
+  Function.Body.push_back(ret(Value));
+  HighStmt &Definition = Function.Body.front().Body.front();
+  unsigned Visits = 0;
+  const auto VarFn = [&](const MedVar &Var) {
+    ++Visits;
+    return "t" + std::to_string(Var.Id);
+  };
+  const auto AllArgs = [](const HighExpr &Call) {
+    return Call.Operands.size();
+  };
+  HighCAnalysisState State;
+  State.DeadStmts.insert(&Definition);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+
+  State.RecordVariableUses = true;
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  State.RecordVariableUses = false;
+  State.DeadStmts.clear();
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.DeadStmts.count(&Definition));
+
+  State.DeadStmts.clear();
+  Definition.Val = HighExpr::makeCall("produce_value", 0x2000, {Value});
+  Definition.Val->Type = Value->Type;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.OmittedCallResults.count(&Definition));
+}
+
+TEST(HighCStoreForwarding, CleanupReturnDoesNotKeepNestedCallResult) {
+  MedVar Result;
+  Result.Kind = MedVar::Temp;
+  Result.Size = 4;
+  auto Type = NdType::makeInt(4);
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeVar(Result, Type);
+  Assign.Val = HighExpr::makeCall("release_value", 0x2000, {});
+  Assign.Val->Type = Type;
+  HighFunc Function;
+  HighStmt &Block = Function.Body.emplace_back();
+  Block.Kind = StmtKind::Block;
+  HighStmt &Region = Block.Body.emplace_back();
+  Region.Kind = StmtKind::CxxTry;
+  auto &Clause = Region.EHClauses.emplace_back();
+  auto &Body = Region.EHClauseBodies.emplace_back();
+  Body.push_back(Assign);
+  Body.push_back(ret(Assign.Dst));
+
+  const auto VarFn = [](const MedVar &) { return std::string("result"); };
+  for (auto Kind : {HighEHClauseKind::CxxCatch, HighEHClauseKind::CxxCleanup}) {
+    Clause.Kind = Kind;
+    HighCAnalysisState State;
+    analyzeUnusedCallResults(State, Function, VarFn);
+    EXPECT_EQ(State.OmittedCallResults.count(&Body.front()),
+              Kind == HighEHClauseKind::CxxCleanup ? 1u : 0u);
+  }
+}
+
 TEST(HighCStoreForwarding, CallResultsFollowRenderedLoadsAndCallArity) {
   // Exercise the liveness boundary with a certified cached value. The current
   // store producer conservatively excludes calls; this verifies the consumer
