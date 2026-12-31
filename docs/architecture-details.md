@@ -766,6 +766,10 @@ The x86 scalar concrete emulator commits memory before publishing the old
 exchange value; unsupported exchanges still stop explicitly. LLVMC
 materializes generic atomic RMW results at their original statement, so a
 single-use snapshot cannot delay the transaction across a later load or call.
+Integer RMW builtins take their width from the pointee. LLVMC uses the
+writable integer member at the recorded offset, descending through a wrapper
+at offset zero. If no matching integer is named, including for a byte array,
+the pointer cast retains the LLVM access width.
 
 `X86APXAtomic.h` owns the APX and legacy atomic native API names, operand widths,
 condition/segment controls and exact assembly fallback.

@@ -5461,11 +5461,14 @@ std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
   if (AI.getType()->isIntegerTy()) {
     const uint16_t Width =
         static_cast<uint16_t>(AI.getType()->getIntegerBitWidth() / 8);
+    // An RMW needs the writable integer at this offset, not the address
+    // of a same-sized wrapper. An array still needs the IR-width cast.
     if (auto Acc = typedRecordAccess(AI.getPointerOperand(), Width,
-                                     /*EnterNestedAtZero=*/false,
-                                     NdAccessClass::Integer)) {
+                                     /*EnterNestedAtZero=*/true,
+                                     NdAccessClass::Integer, /*Store=*/true)) {
       Ptr = "&" + Acc->Text;
-      TypedPointer = true;
+      TypedPointer = Acc->Type && Acc->Type->Kind == NdTypeKind::Int &&
+                     Acc->Type->Size == Width;
     }
   }
   std::string Val = integerPointerOperandStr(AI.getValOperand());

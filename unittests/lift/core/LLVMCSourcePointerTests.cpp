@@ -491,6 +491,73 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, AtomicWordsInsideARecordKeepTheirIntegerWidth) {
+  // One word is a complete wrapper record, the other an array of bytes.
+  // Neither enclosing type is an operand type for an integer atomic builtin.
+  auto Word = NdType::makeInt(4, false);
+  auto Counter = NdType::makeNamedRecord("Counter", 4);
+  Counter->FieldDisplayNames = {"value"};
+  Counter->FieldDisplayOffsets = {0};
+  Counter->FieldDisplayTypes = {Word};
+  auto Slot = NdType::makeNamedRecord("Slot", 12);
+  Slot->FieldDisplayNames = {"refs", "bytes", "guard"};
+  Slot->FieldDisplayOffsets = {0, 4, 8};
+  Slot->FieldDisplayTypes = {
+      Counter, NdType::makeArray(NdType::makeInt(1, false), 4, 4), Word};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "update_words";
+  Signature.Params = {{"slot", NdType::makePtr(Slot)}, {"delta", Word}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Counter { uint32_t value; };\n"
+                       "struct Slot { struct Counter refs; "
+                       "uint8_t bytes[4]; uint32_t guard; };\n";
+    Definitions.Records =
+        Definitions.Tags = {{"Counter", false}, {"Slot", false}};
+    return Definitions;
+  };
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i32 @update_words(ptr %slot, i32 %delta) {
+      %old = atomicrmw add ptr %slot, i32 %delta monotonic, align 4
+      %next = getelementptr i8, ptr %slot, i64 4
+      %prior = atomicrmw xchg ptr %next, i32 %old acq_rel, align 4
+      ret i32 %prior
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("update_words"), 0x1000);
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_NE(Source.find("->refs.value"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__ATOMIC_RELAXED"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__ATOMIC_ACQ_REL"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  struct Slot slot = {{0xfffffffeu}, {0}, 0x11223344};
+  uint32_t before = 0x72836415, after;
+  __builtin_memcpy(slot.bytes, &before, sizeof(before));
+  uint32_t result = update_words(&slot, 7);
+  __builtin_memcpy(&after, slot.bytes, sizeof(after));
+  return result != before || slot.refs.value != 5 ||
+         after != 0xfffffffeu || slot.guard != 0x11223344;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
+}
+
 TEST(LLVMCSourcePointers, APrototypeParameterCannotHideALaterTypeName) {
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
