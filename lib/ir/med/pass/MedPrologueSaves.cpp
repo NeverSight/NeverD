@@ -1601,9 +1601,9 @@ bool isSpillScalarStep(NdOp Opcode) {
 /// An exact mapped data object is separate from the invocation's source
 /// frame. Read the complete span from one current owner; an equal scalar,
 /// code address, fragment or truncated mapping supplies no separation fact.
-bool isCompleteSourceImageRead(const BinaryImage &Image, va_t Address,
-                               ConstantAddressProvenance Provenance, va_t Owner,
-                               uint16_t Bytes) {
+bool isCompleteSourceImageAccess(const BinaryImage &Image, va_t Address,
+                                 ConstantAddressProvenance Provenance,
+                                 va_t Owner, uint16_t Bytes) {
   if (!Bytes || !isExactAddressProvenance(Provenance) ||
       isCodeAddressProvenance(Provenance))
     return false;
@@ -1618,16 +1618,139 @@ bool isCompleteSourceImageRead(const BinaryImage &Image, va_t Address,
          Image.readVA(Address, Bytes);
 }
 
+/// An absolute Win32 data operand can carry a full va_t. Check its entire
+/// extent in the machine address space before testing image ownership.
+bool isWin32ImageAccess(const BinaryImage &Image, const MedVar &Address,
+                        uint16_t Bytes) {
+  return Address.isConst() && Bytes &&
+         (Address.Size == sizeof(uint32_t) || Address.Size == sizeof(va_t)) &&
+         Address.ConstVal <= UINT32_MAX - uint64_t(Bytes - 1) &&
+         isCompleteSourceImageAccess(Image, Address.ConstVal,
+                                     Address.Provenance, Address.AddressOwnerVA,
+                                     Bytes);
+}
+
+/// A Win32 leaf with no incoming words may have a frame of its own. Verify
+/// every access, including a load whose result is unused. Merely finding an
+/// empty recovered argument list does not rule out a stack read.
+bool usesOnlyOwnFrameAndImage(const MedFunc &Leaf, const BinaryImage &Image,
+                              size_t &Budget) {
+  if (Leaf.Blocks.size() != 1 || Leaf.SkippedSSA || Leaf.AnalystStackFrame ||
+      Leaf.EntryKind != StackEntryKind::Call || Leaf.IsVariadic ||
+      !Leaf.Params.empty() || !Leaf.CallInfos.empty() ||
+      Leaf.ExceptionMetadata || Leaf.FrameSize < 0 ||
+      Leaf.SourceParametersBound)
+    return false;
+  const auto &B = Leaf.Blocks.front();
+  if (B.StartAddr != Leaf.Entry || !B.Preds.empty() || !B.Succs.empty() ||
+      !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
+      !B.Phis.empty() || B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN ||
+      B.Ops.size() > Budget)
+    return false;
+  Budget -= B.Ops.size();
+  std::vector<MedVar> Addresses;
+  std::vector<uint16_t> Widths;
+  for (const MedOp &Op : B.Ops) {
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].Kind == MedVar::Stack ||
+          Op.Inputs[I].Kind == MedVar::Param)
+        return false;
+    if (isSpillScalarStep(Op.Opcode) || &Op == &B.Ops.back())
+      continue;
+    const bool Read = Op.Opcode == NdOp::LOAD;
+    if ((!Read && Op.Opcode != NdOp::STORE) || Op.NumInputs != (Read ? 1 : 2))
+      return false;
+    const MedVar &Address = Op.Inputs[0];
+    const auto Bytes = Read ? Op.Output.Size : Op.Inputs[1].Size;
+    if (Address.isConst()) {
+      if (!isWin32ImageAccess(Image, Address, Bytes))
+        return false;
+      continue;
+    }
+    if (!Bytes || Address.Size != Image.getPointerSize())
+      return false;
+    Addresses.push_back(Address);
+    Widths.push_back(Bytes);
+  }
+  const auto Offsets = entryStackOffsets(Leaf, Addresses, Image.Arch,
+                                         Image.abiFormat(), Leaf.EntryKind);
+  for (size_t I = 0; I < Addresses.size(); ++I)
+    if (!Offsets[I] || *Offsets[I] < -Leaf.FrameSize ||
+        *Offsets[I] > -int64_t(Widths[I]))
+      return false;
+  return true;
+}
+
+/// The leaf's private frame is separate from a pushed word only while
+/// the caller's stack pointer is at or below that word. Locate each call
+/// before marking stores, while the stack proof is still current.
+std::map<const MedOp *, int64_t>
+win32LeafStackOffsets(const MedFunc &Func, const BinaryImage &Image,
+                      const std::map<va_t, const MedFunc *> &Callees) {
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  const auto Pointers = sourceCallStackPointers(Func, Image.Arch, Budget);
+  if (Pointers.empty() || Func.CallInfos.size() > Budget)
+    return {};
+  Budget -= Func.CallInfos.size();
+  std::map<std::pair<int, int>, const MedCallInfo *> Calls;
+  for (const auto &Info : Func.CallInfos)
+    if (!Calls.emplace(std::pair{Info.BlockId, Info.OpIdx}, &Info).second)
+      return {};
+  EntryStackOffsetProof Proof(Func, Image.Arch, Image.abiFormat(),
+                              Func.EntryKind);
+  std::map<const MedOp *, int64_t> Stacks;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Ops.size() > Budget || !Block.ExceptionalPreds.empty() ||
+        !Block.ExceptionalSuccs.empty())
+      return {};
+    Budget -= Block.Ops.size();
+    // A promoted stack variable can observe the word without a LOAD.
+    for (const auto &Phi : Block.Phis)
+      for (const auto &[Pred, Arg] : Phi.Args)
+        if (Arg.Kind == MedVar::Stack)
+          return {};
+    for (auto [Index, Op] : llvm::enumerate(Block.Ops)) {
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].Kind == MedVar::Stack)
+          return {};
+      if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst() || Op.IsTailCall || Op.DoesNotReturn ||
+          Op.SourceCallHint || Op.CalleeStackArgs > 0 ||
+          Op.CalleeVariadicFrom >= 0)
+        continue;
+      const auto Site = Calls.find({Block.Id, int(Index)});
+      if (Site == Calls.end() || Site->second->IsIndirect ||
+          Site->second->SourceCallHint || !Site->second->Args.empty() ||
+          Site->second->TargetAddr != Op.Inputs[0].ConstVal)
+        continue;
+      const auto Pointer = Pointers.find(&Op);
+      const auto Callee = Callees.find(Site->second->TargetAddr);
+      if (Pointer == Pointers.end() || Callee == Callees.end() ||
+          !Callee->second || Callee->second->Entry != Callee->first)
+        continue;
+      if (const auto At = Proof.offset(Pointer->second);
+          At && usesOnlyOwnFrameAndImage(*Callee->second, Image, Budget))
+        Stacks.emplace(&Op, *At);
+    }
+  }
+  return Stacks;
+}
+
 /// Saving a scalar into scratch storage does not read its value
 /// when every path overwrites the bytes before observing them. Keep the proof
-/// in source preparation so HighC and LLVMC discard the same transport. Calls,
-/// opaque memory accesses and exceptional edges stop the proof; a partial
-/// overwrite kills only its own bytes. Operation positions remain unchanged.
+/// in source preparation so HighC and LLVMC discard the same transport.
+/// Opaque memory accesses, exceptional edges and calls stop the proof.
+/// For an entry push the final Win32 pass can prove a direct leaf uses
+/// only its own frame and image data. Require a full overwrite even then.
 void markUnobservedStackSpills(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     llvm::ArrayRef<FrameAccess> Loads, llvm::ArrayRef<FrameAccess> Stores,
     const ValueReads &Reads, const BinaryImage *Image,
-    std::set<const MedOp *> *Overwritten, bool SettledReturns) {
+    std::set<const MedOp *> *Overwritten, bool SettledReturns,
+    const std::map<const MedOp *, int64_t> *Leaves = nullptr) {
   if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame)
     return;
   const auto &TRI = getTargetRegInfo(Architecture);
@@ -1661,8 +1784,15 @@ void markUnobservedStackSpills(
     for (size_t I = 0; I < Func.Blocks[B].Ops.size(); ++I) {
       const MedOp &Op = Func.Blocks[B].Ops[I];
       Positions.emplace(&Op, std::pair{B, I});
-      if (!Image || Op.Opcode != NdOp::LOAD || !Op.NumInputs ||
-          !Op.Output.Size || Op.Inputs[0].Size != TRI.PointerSize)
+      if (!Image || Op.Opcode != NdOp::LOAD || !Op.NumInputs || !Op.Output.Size)
+        continue;
+      if (Leaves && Op.Inputs[0].isConst()) {
+        if (Op.NumInputs == 1 &&
+            isWin32ImageAccess(*Image, Op.Inputs[0], Op.Output.Size))
+          ImageReads.insert(&Op);
+        continue;
+      }
+      if (Op.Inputs[0].Size != TRI.PointerSize)
         continue;
       const MedVar *Pointer = &Op.Inputs[0];
       if (!Pointer->isConst()) {
@@ -1671,9 +1801,9 @@ void markUnobservedStackSpills(
           continue;
         Pointer = Found->second;
       }
-      if (isCompleteSourceImageRead(*Image, Pointer->ConstVal,
-                                    Pointer->Provenance,
-                                    Pointer->AddressOwnerVA, Op.Output.Size))
+      if (isCompleteSourceImageAccess(*Image, Pointer->ConstVal,
+                                      Pointer->Provenance,
+                                      Pointer->AddressOwnerVA, Op.Output.Size))
         ImageReads.insert(&Op);
     }
   }
@@ -1837,6 +1967,14 @@ void markUnobservedStackSpills(
       continue;
     const bool BackChain = PrivateBackChain(Save);
     const auto [FirstBlock, FirstOp] = Positions.at(Save.Op);
+    if (Leaves &&
+        (FirstBlock || Value.Kind != MedVar::Reg ||
+         !isStackPush(Func.Blocks.front(), Save, TRI) ||
+         !isEntryLiveInValue(Func, Value, Value.RegOff) ||
+         !isUnknownSourceInput(Func, TRI, Architecture, Format, Value) ||
+         !TRI.isGeneralReg(Value.RegOff) ||
+         TRI.isCallPreserved(Value.RegOff, Value.Size, Format)))
+      continue;
     const uint64_t All = (uint64_t{1} << Value.Size) - 1;
     using State = std::tuple<size_t, size_t, uint64_t>;
     std::vector<State> Work{{FirstBlock, FirstOp + 1, All}};
@@ -1903,6 +2041,12 @@ void markUnobservedStackSpills(
           }
           if (Op.Opcode == NdOp::STORE && !Op.PrologueSave)
             Pending &= ~Overlap;
+        } else if (Leaves && Op.Opcode == NdOp::CALL) {
+          const auto Stack = Leaves->find(&Op);
+          if (Stack == Leaves->end() || Stack->second > Save.Offset) {
+            Safe = false;
+            break;
+          }
         } else if (Op.Opcode == NdOp::INTRINSIC &&
                    isExplicitFlagsTransfer(Op, Architecture)) {
           continue;
@@ -1949,7 +2093,7 @@ void markUnobservedStackSpills(
         Work.emplace_back(Next->second, 0, Pending);
       }
     }
-    if (Safe) {
+    if (Safe && (!Leaves || FullyOverwritten)) {
       Save.Op->PrologueSave = true;
       if (Overwritten && FullyOverwritten)
         Overwritten->insert(Save.Op);
@@ -2928,13 +3072,14 @@ private:
                        At->second->Offset + At->second->Size};
     if (const auto Constant = constantAddressOf(Op.Inputs[0])) {
       const va_t Address = Constant->ConstVal;
-      Proven = Op.Opcode == NdOp::LOAD && Image && Size &&
-               Constant->Size == TRI.PointerSize &&
-               isExactAddressProvenance(Constant->Provenance) &&
-               (isCompleteSourceImageRead(*Image, Address, Constant->Provenance,
-                                          Constant->AddressOwnerVA, Size) ||
-                (Image->readOnlyAfterRelocations(Address, Size) &&
-                 Image->readVA(Address, Size)));
+      Proven =
+          Op.Opcode == NdOp::LOAD && Image && Size &&
+          Constant->Size == TRI.PointerSize &&
+          isExactAddressProvenance(Constant->Provenance) &&
+          (isCompleteSourceImageAccess(*Image, Address, Constant->Provenance,
+                                       Constant->AddressOwnerVA, Size) ||
+           (Image->readOnlyAfterRelocations(Address, Size) &&
+            Image->readVA(Address, Size)));
       return std::nullopt;
     }
     if (!isFrameAddress(Op.Inputs[0])) {
@@ -3082,6 +3227,37 @@ void markCalleeSavePrologueSaves(MedFunc &Func, Arch Architecture,
 void markCalleeSavesNoCalleeReads(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees, const BinaryImage *Image) {
+  if (Architecture == Arch::X86 && Format == BinaryFormat::COFF && Image &&
+      Image->Arch == Architecture && Image->abiFormat() == Format &&
+      Image->getPointerSize() == sizeof(uint32_t) &&
+      Func.CC == CallingConv::CDECL && !Func.CallInfos.empty() &&
+      !Func.SourceParametersBound && !Func.RegistrationPhysicalFrame &&
+      !Func.RegistrationSEH4PhysicalFrame && Func.FrameSize > 0 &&
+      !Func.Blocks.empty() && !Callees.empty() &&
+      Func.EntryKind == StackEntryKind::Call && !Func.ExceptionMetadata &&
+      !Func.SkippedSSA && !Func.AnalystStackFrame && !Func.IsVariadic &&
+      Func.Blocks.front().StartAddr == Func.Entry &&
+      Func.Blocks.front().Preds.empty() &&
+      Func.Blocks.front().ExceptionalPreds.empty()) {
+    const auto &TRI = getTargetRegInfo(Architecture);
+    if (llvm::none_of(Func.Blocks.front().Ops, [&](const MedOp &Op) {
+          return Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && !Op.Dead &&
+                 !Op.PrologueSave && Op.Inputs[1].Kind == MedVar::Reg &&
+                 isUnknownSourceInput(Func, TRI, Architecture, Format,
+                                      Op.Inputs[1]);
+        }))
+      return;
+    const auto Leaves = win32LeafStackOffsets(Func, *Image, Callees);
+    if (Leaves.empty())
+      return;
+    std::vector<FrameAccess> Loads, Stores;
+    frameAccessesOf(Func, Architecture, Format, Func.EntryKind, Loads, Stores);
+    const ValueReads Reads(Func);
+    markUnobservedStackSpills(Func, Architecture, Format, Loads, Stores, Reads,
+                              Image, nullptr, /*SettledReturns=*/false,
+                              &Leaves);
+    return;
+  }
   if (Architecture != Arch::X64 || Format != BinaryFormat::COFF ||
       Func.CC != CallingConv::Win64 || Func.SkippedSSA ||
       Func.AnalystStackFrame || Func.EntryKind != StackEntryKind::Call ||
@@ -3886,9 +4062,9 @@ std::set<unsigned> unobservedSourceStackParametersDeclaredBy(
           const bool ImageRead =
               Op.Opcode == NdOp::LOAD && Image && ImageAddress &&
               Op.Inputs[0].Size == TRI.PointerSize &&
-              isCompleteSourceImageRead(*Image, ImageAddress->Offset,
-                                        ImageAddress->Provenance,
-                                        ImageAddress->AddressOwnerVA, Bytes);
+              isCompleteSourceImageAccess(*Image, ImageAddress->Offset,
+                                          ImageAddress->Provenance,
+                                          ImageAddress->AddressOwnerVA, Bytes);
           if (!ImageRead &&
               (!Address || !Bytes || !End ||
                (Op.Opcode == NdOp::STORE && Read(Op.Inputs[1]).Derived)))

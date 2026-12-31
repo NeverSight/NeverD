@@ -17028,6 +17028,13 @@ pushes a value to align the stack: the calls made while the word stands read as
 many stack words as their callees take, any number where that is unknown,
 variadic or the callee comes from a pointer, and a return, tail call or
 untracked jump leaves the word to its target.
+`UnreadPushes.Win32AllocationCanCrossAProvenLeaf` checks a local
+reserved by a prologue push. Replace every byte after a direct leaf
+call. Keep the push for a missing, indirect or nested callee, a released
+word, an earlier read, partial replacement, an escape or an exceptional
+edge. A mapped absolute address can occupy four or eight bytes. A
+truncated address, an out-of-range address and a numeric coincidence
+cannot establish separate storage.
 `SysVCallContract.AWordPushedToAlignTheStackReadsNoResult` runs the C of a
 function that pushes what a `void` routine left in RAX, with a word that is
 popped and returned as the negative control. Where the pushed word is the room

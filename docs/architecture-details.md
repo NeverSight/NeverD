@@ -18496,6 +18496,16 @@ the caller takes no parameter in it (the alignment `push eax` above the
 arguments). Such a slot is dropped above the arguments, and below one it
 passes zero.
 
+On Win32 the same push can reserve a local in the prologue. An incoming
+scratch register can carry a real value. At source preparation, follow
+the bytes of the push until every path overwrites them. A direct call
+can be crossed when its single-block body uses only its own private
+frame and mapped image objects. Check that the caller still has the
+word allocated at the call. An empty argument list alone proves neither
+fact. Absolute operands stored as a full `va_t` still have to name
+complete objects within the 32-bit address space. The call, any reads
+of image data and all later writes stay in place.
+
 `PipelineWideIntReturnEvidence` checks the high-word carrier on every return
 before the shared pipeline widens an x86/ARM32 function to a register-pair
 result. Caller liveness only proposes candidates. Independent entries, unknown
