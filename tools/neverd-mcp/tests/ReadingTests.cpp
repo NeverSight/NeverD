@@ -118,6 +118,32 @@ MCP_TEST(StackFillRequiresWholeOrdinaryFields) {
   Check("uint64_t *var_m10", "0", 16, "", false);
 }
 
+MCP_TEST(CompactStackAlignmentKeepsTheRecordSize) {
+  using neverd::reading::compactStacks;
+  const std::string Prefix = R"(void f(void) {
+    _Alignas(16) struct frame_1 {
+        uint32_t var_m18;
+        uint8_t gap4[4];
+        uint64_t var_m10;
+)";
+  const std::string Suffix = R"(    } stack_storage;
+    stack_storage.var_m18 = 7;
+    use(&stack_storage.var_m10);
+}
+)";
+  const auto Known =
+      compactStacks(Prefix + "        uint64_t var_m8;\n" + Suffix);
+  require(Known && contains(*Known, "_Alignas(16) struct frame_1") &&
+              contains(*Known, "_Alignas(8) uint64_t var_m10;") &&
+              !contains(*Known, "gap4"),
+          "an eight-byte member alignment keeps both the offset and extent");
+  const auto Opaque =
+      compactStacks(Prefix + "        Other var_m8;\n" + Suffix);
+  require(Opaque && contains(*Opaque, "_Alignas(16) struct frame_1") &&
+              contains(*Opaque, "uint8_t gap4[4];"),
+          "an unknown tail cannot justify changing the type alignment");
+}
+
 MCP_TEST(CompactStackKeepsDeclarationRunsLocal) {
   const auto Compact = neverd::reading::compactStacks(R"(#define PTR uint64_t *
 void f(void) {

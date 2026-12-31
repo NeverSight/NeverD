@@ -16905,13 +16905,15 @@ One unresolved use of the base keeps the whole record, including padding
 and qualifications on earlier statements. An implicit alignment gap is
 not an explicit declaration: stop the offset proof rather than guess it.
 
-Where unused padding before an integer ends at exactly the next boundary
-of the object's explicit alignment, the view can move that alignment to
-the member. For example, placing `_Alignas(16)` on the second member after
-a `uint16_t` keeps it at byte 16 without a 14-byte array. This preserves
-the object's alignment and all member offsets but can round up the local
-record type's size. Do not make this change if the code observes the
-record itself (including `sizeof`), the gap or the type. Never substitute
+The view can express unused padding before an integer as member alignment
+when the next alignment boundary is exactly the member's offset. The
+alignment must divide the full known extent. For example, placing
+`_Alignas(16)` after a `uint16_t` can keep a member at byte 16 without a
+14-byte array in a 288-byte record. Keep the gap in a 280-byte record
+because that member alignment would also round the size up to 288.
+A smaller alignment that preserves both offset and size leaves the
+object's own alignment in place. Keep the original declarations if the
+code observes the record itself, the gap or the type. Never substitute
 alignment for bytes the writer has marked as reachable.
 
 Taking a member's address or letting an array decay can also expose other

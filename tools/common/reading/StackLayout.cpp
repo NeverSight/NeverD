@@ -1007,7 +1007,6 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   Frame.Storage = Close;
   bool Generated = !Tag.empty(), Automatic = true;
   size_t Exposures = 0;
-  std::set<size_t> AlignmentGaps;
   std::map<Text, uint64_t> Buffers;
   std::map<Text, size_t> Members;
   std::vector<Field> Fields;
@@ -1039,12 +1038,6 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     ++Known;
     F.Offset = *Offset;
     *Offset += F.Bytes;
-    if (!F.Array && Align.Bytes >= F.Bytes && F.Offset % Align.Bytes == 0 &&
-        Fields.size() > 1) {
-      const auto &Prev = Fields[Fields.size() - 2];
-      if (Prev.Gap && Prev.Bytes < Align.Bytes)
-        AlignmentGaps.insert(Prev.Row);
-    }
   }
   if (!Generated)
     return std::nullopt;
@@ -1229,6 +1222,21 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       if (Use.ZeroEnd)
         expandZero(Code, Use, Fields, Indent, Frame);
 
+  // Aligning the object does not round its size. Aligning a member
+  // rounds the whole record, so use only an alignment that divides
+  // the known extent. A smaller one leaves the object qualifier in place.
+  unsigned MemberAlignment =
+      Frame.KeepStorage && Offset && !Unbounded ? Align.Bytes : 0;
+  while (MemberAlignment && *Offset % MemberAlignment)
+    MemberAlignment /= 2;
+  const auto ReplacesGap = [&](size_t I) {
+    if (!MemberAlignment || I + 1 == Fields.size() ||
+        Fields[I].Bytes >= MemberAlignment)
+      return false;
+    const auto &Next = Fields[I + 1];
+    return !Next.Array && Next.Bytes <= MemberAlignment &&
+           Next.Offset % MemberAlignment == 0 && !Buffers.contains(Next.Name);
+  };
   bool HasMember = Frame.KeepStorage, MovedAlignment = false;
   Text RunType;
   size_t Columns = 0;
@@ -1286,20 +1294,16 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                              "[" + std::to_string(Buffer->second) + "];"});
       removeLine(Fields[++I].Row);
     } else if (Frame.KeepStorage) {
-      // Only an unused gap with a proven prefix may be expressed by
-      // placing the qualifier on the following member. This can round
-      // up sizeof, so any whole-record use precludes it.
-      if (Gap && !Unbounded && AlignmentGaps.contains(Row) &&
-          !Buffers.contains(Fields[I + 1].Name)) {
-        MovedAlignment = true;
+      if (Gap && ReplacesGap(I)) {
+        MovedAlignment = MemberAlignment == Align.Bytes;
         removeLine(Row);
         const auto Next = Fields[++I].Row;
         const auto Spaces = Code[Next].substr(
             0, Code[Next].size() - leftTrim(Code[Next]).size());
         const size_t At = Code.Starts[Next];
-        Frame.Edits.push_back(
-            {At, At + Spaces.size(),
-             std::string(Spaces) + std::string(Align.Spelling)});
+        Frame.Edits.push_back({At, At + Spaces.size(),
+                               std::string(Spaces) + Align.with(std::to_string(
+                                                         MemberAlignment))});
         continue;
       }
       if (Gap && I) {

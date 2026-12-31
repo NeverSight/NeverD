@@ -314,7 +314,7 @@ private slots:
                                           "    uint16_t var_m158;\n"
                                           "    uint8_t gap2[14];\n"
                                           "    uint64_t var_m148;\n"
-                                          "    uint8_t var_m140[256];\n"
+                                          "    uint8_t var_m140[264];\n"
                                           "  } %2;\n"
                                           "  %2.var_m158 = n;\n"
                                           "  fill(&%2.var_m148);\n"
@@ -342,7 +342,29 @@ private slots:
     view.setStackLayoutVisible(false);
     QCOMPARE(view.text(), expected);
 
-    // Moving the alignment to a member can round up the record's size.
+    // Check the projected type after the edit. Adding sizeof to the input
+    // would require the reader to preserve the whole record anyway.
+    const auto checkSize = [&](unsigned bytes) {
+      auto checked = view.text();
+      checked.replace(
+          "  frame.var_m158 = n;",
+          QString("  typedef char size_check[sizeof(frame) == %1 ? 1 : -1];\n"
+                  "  frame.var_m158 = n;")
+              .arg(bytes));
+      QVERIFY(checked.contains("size_check"));
+      compileSource(checked, header.startsWith("alignas"));
+    };
+    checkSize(288);
+    const auto shorter = QString(source).replace("[264]", "[256]");
+    view.reset(shorter, {}, {}, 0, false, true);
+    QCOMPARE(view.text(), QString(shorter)
+                              .replace(storage, "frame")
+                              .replace(";\n    uint8_t gap", ";  uint8_t gap"));
+    QCOMPARE(view.originalSelection(0, view.text().size()), shorter);
+    QCOMPARE(view.originalPosition(view.text().indexOf("var_m148")),
+             shorter.indexOf("var_m148"));
+    checkSize(280);
+
     // Keep the exact declarations if the record itself is observable.
     for (const auto &other :
          {QString(source).replace("  return ", "  (void)sizeof(" + storage +

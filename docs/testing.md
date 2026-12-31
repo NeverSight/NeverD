@@ -8582,6 +8582,11 @@ load and store and rejects a crossing range or escaping frame base.
 `memberAddressKeepsBackingBytes`, `memberPointerCanReachItsNeighbours`
 and `sharedBuffersRetainTheirOffsets` cover a copy larger than the first
 field, escaped member addresses, array decay and natural member alignment.
+`explicitAlignmentMayStandForUnusedPadding` compiles the projected C and
+C++ with size checks added after compaction. It checks both a 288-byte
+record and a 280-byte record with the same interior gap.
+`CompactStackAlignmentKeepsTheRecordSize` covers a smaller member
+alignment than the object's and an unknown trailing type.
 `aNamedReachableTailIsNotPadding` keeps a named tail when only the
 preceding member's address is known. `sharedIntegerViews` checks HighC
 and LLVM C forms of the same storage, including the full byte extent,
