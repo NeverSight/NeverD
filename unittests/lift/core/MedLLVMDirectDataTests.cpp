@@ -2378,6 +2378,135 @@ TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
       }
 }
 
+TEST(MedLLVMDirectData, SourceIndexesOnlyTheDeclaredCallableArray) {
+  // A data pointer outside a mutable callback array says nothing about its
+  // elements. The declaration supplies the extent, never a static target.
+  constexpr va_t Target = 0x1888;
+  struct TableDebug : NullDebugContext {
+    DataObjectSym Table;
+    std::optional<DataObjectSym> resolveDataObject(va_t VA) const override {
+      return Table.Addr == VA ? std::optional(Table) : std::nullopt;
+    }
+  } Debug;
+  enum Case {
+    Declared,
+    ShiftScale,
+    Native,
+    Missing,
+    DataArray,
+    WrongSize,
+    Interior,
+    Conflicting,
+    MissingSlot,
+    Strided,
+    Shifted
+  };
+  for (Case C : {Declared, ShiftScale, Native, Missing, DataArray, WrongSize,
+                 Interior, Conflicting, MissingSlot, Strided, Shifted}) {
+    SCOPED_TRACE(C);
+    BinaryImage Image = image();
+    Image.LoadsAtLinkAddress = false;
+    Segment &Data = Image.Segments.back();
+    Section Records;
+    Records.Name = ".data";
+    Records.VA = Data.VA;
+    Records.Size = Records.FileSz = Data.Size;
+    Records.Flags = Data.Flags;
+    Image.Sections.push_back(Records);
+    auto Put = [&](va_t Slot, va_t Value) {
+      for (unsigned I = 0; I != 8; ++I)
+        Data.Data[Slot - DataVA + I] = static_cast<uint8_t>(Value >> (8 * I));
+    };
+    for (va_t Slot : {FlagVA, FlagVA + 8}) {
+      Put(Slot, Target);
+      Image.CodePtrRelocSlots.insert(Slot);
+    }
+    Put(FlagVA + 16, DataVA);
+    Image.DataPtrRelocSlots.insert(FlagVA + 16);
+    if (C == Conflicting)
+      Image.DataPtrRelocSlots.insert(FlagVA + 8);
+    if (C == MissingSlot)
+      Image.CodePtrRelocSlots.erase(FlagVA + 8);
+    auto Element = C == DataArray ? NdType::makeVoid()
+                                  : NdType::makeFunc(NdType::makeVoid());
+    Debug.Table.Name = "actions";
+    Debug.Table.Addr = FlagVA;
+    Debug.Table.Size = C == WrongSize ? 8 : 16;
+    Debug.Table.Type = NdType::makeArray(NdType::makePtr(Element), 2, 16);
+
+    MedFunc F = function(Image);
+    auto Temp = [](int Id) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Arch::X64;
+      V.Id = Id;
+      V.SSAVer = 1;
+      V.Size = 8;
+      return V;
+    };
+    auto Add = [&](NdOp Opcode, MedVar Output,
+                   std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Addr = F.Entry + F.Blocks.front().Ops.size();
+      Op.Output = Output;
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      F.Blocks.front().Ops.push_back(Op);
+    };
+    auto Number = [](uint64_t N) {
+      return MedVar::makeConst(N, 8, ConstantAddressProvenance::Scalar);
+    };
+    MedVar Index = Temp(1);
+    Index.Kind = MedVar::Reg;
+    Index.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params.push_back(Index);
+    if (C == Shifted) {
+      Add(NdOp::INT_ADD, Temp(2), {Index, Number(1)});
+      Index = Temp(2);
+    }
+    if (C == ShiftScale)
+      Add(NdOp::INT_LEFT, Temp(3), {Index, Number(3)});
+    else
+      Add(NdOp::INT_MULT, Temp(3), {Index, Number(C == Strided ? 24 : 8)});
+    Add(NdOp::INT_ADD, Temp(4),
+        {address(Image, C == Interior ? FlagVA + 8 : FlagVA), Temp(3)});
+    Add(NdOp::LOAD, Temp(5), {Temp(4)});
+    Add(NdOp::INDIR_CALL, {}, {Temp(5)});
+    finish(F, Image);
+    MedFunc Called = function(Image, Target);
+    finish(Called, Image);
+    MedLLVMEmitter Emitter;
+    if (C != Native) {
+      Emitter.setAnalysisRecoveryForSource(true);
+      Emitter.setPreserveUnknownSourceValues(true);
+    }
+    if (C != Missing)
+      Emitter.setDebugContext(&Debug);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit({F, Called}, Context, "callbacks", Image.Arch,
+                               {}, &Image, Image.Format);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (C != Declared && C != ShiftScale) {
+      EXPECT_EQ(Module, nullptr) << Diagnostic;
+      continue;
+    }
+    EXPECT_NE(Module, nullptr) << Diagnostic;
+    if (!Module)
+      continue;
+    EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    ASSERT_TRUE(Module->getFunction("probe"));
+    bool Indirect = false;
+    for (auto &Block : *Module->getFunction("probe"))
+      for (auto &I : Block)
+        if (auto *Call = llvm::dyn_cast<llvm::CallBase>(&I))
+          Indirect |= Call->isIndirectCall();
+    EXPECT_TRUE(Indirect);
+  }
+}
+
 TEST(MedLLVMDirectData, ASentinelWalkCallsOnlyTheRecordsBeforeTheSentinel) {
   // gawk calls each record's hook in a do-while walk, `do (p->hook) ();
   // while ((++p)->name);`, over records relocations fix. The walk reads the
