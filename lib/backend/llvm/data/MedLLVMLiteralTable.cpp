@@ -333,6 +333,26 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectBaseLitTable(
   return Builder.CreateSelect(Cond, PT, PF, "litselptr");
 }
 
+bool MedLLVMEmitter::isBoundEntryWord(const MedVar &V) const {
+  if ((V.Kind != MedVar::Param && !(V.Kind == MedVar::Reg && V.SSAVer == 0)) ||
+      V.TheArch != TargetArch || V.RegOff == kNoParamReg ||
+      V.Size != getTargetRegInfo(TargetArch).PointerSize || lookupPhi(V) ||
+      lookupCallClobber(V))
+    return false;
+  const auto It = ParamRegoffMap.find(V.RegOff);
+  if (It == ParamRegoffMap.end() || !llvm::isa<llvm::Argument>(It->second))
+    return false;
+  auto *Ty = It->second->getType();
+  if (!Ty->isPointerTy() && !Ty->isIntegerTy(V.Size * 8))
+    return false;
+  const MedOp *Def = lookupDef(V);
+  return !Def ||
+         (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+          addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V) &&
+          addressProvenanceVarKey(Def->Inputs[0]) ==
+              addressProvenanceVarKey(V));
+}
+
 llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
     const MedVar &AddrVar, uint16_t SizeHint, bool FailClosed,
     llvm::IRBuilder<> &Builder, bool *SawAmbiguous) {
@@ -1922,6 +1942,10 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
         return std::nullopt;
       --Budget;
       const MedOp *Def = V.isConst() ? nullptr : findDef(V);
+      // The audit treats a live-in's identity copy as a leaf. Following
+      // the same edge here would exhaust the budget on a valid argument.
+      if (Def && Def->Opcode == NdOp::COPY && isBoundEntryWord(V))
+        Def = nullptr;
       if (Def)
         if (auto Input = pointerPreservingInput(*Def))
           return plan(*Input, Depth + 1);

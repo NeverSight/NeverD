@@ -15244,6 +15244,11 @@ Subtracting two addresses gives a number and does not select a table.
 Each static arm of a choice needs its own address provenance. When an
 arm is a pointer-width scalar zero it stays null. A full-width result
 of a direct or indirect call keeps the SSA value produced by that call.
+A returned selection can also use the caller's argument as an alternative
+to a read-only default. The argument must still name a bound, pointer-sized
+entry value. An identity copy of the same register at entry preserves it.
+An unbound register, a narrower value or arithmetic on the argument gives
+no such evidence.
 Only the arm naming the image object moves with it. An explicit nonzero
 integer with the same bits as an address keeps its value. On targets
 where the return operand names the control destination, the result

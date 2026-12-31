@@ -57,3 +57,7 @@ const char *optional_text(unsigned Present) {
 const unsigned *optional_values(unsigned Present) {
   return Present ? Values + 2 : 0;
 }
+
+const unsigned *default_value(const unsigned *Other) {
+  return Other ? Other : Values + 2;
+}

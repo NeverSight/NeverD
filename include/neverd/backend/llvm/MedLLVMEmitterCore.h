@@ -652,6 +652,9 @@ private:
   llvm::Type *mapNdtype(const TypeRef &Ty);
   llvm::Value *getIncomingParameter(const MedVar &V,
                                     llvm::IRBuilder<> &Builder);
+  /// A pointer-sized value still supplied by a bound register argument.
+  /// The entry copy may name the same register on both sides.
+  bool isBoundEntryWord(const MedVar &V) const;
   /// Whether \p V, the function's incoming register, holds nothing its
   /// caller chose: a register the convention leaves unspecified at entry
   /// (TargetRegInfo::isUnspecifiedAtEntry) of a function whose debug

@@ -91,10 +91,32 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   const auto ReadOnlyReturn = [&](const MedVar &Returned) -> llvm::Value * {
     if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
         usesOriginalImageStorage() || Returned.Size != Img->getPointerSize() ||
-        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()) ||
-        summarizeConstantProvenance(Returned).Model !=
-            ConstantProvenanceSummary::ValueModel::Address)
+        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()))
       return nullptr;
+    using Model = ConstantProvenanceSummary::ValueModel;
+    const auto Source = summarizeConstantProvenance(Returned);
+    if (Source.Model != Model::Address) {
+      // A caller's pointer selected against a static default has mixed
+      // provenance. Only a bound, full-width argument can stand for the
+      // caller here. Arithmetic on it may already carry an address bias.
+      if (Source.Model != Model::Mixed || Source.SawAddressFragment)
+        return nullptr;
+      const MedOp *Select = lookupDef(Returned);
+      if (!Select || Select->NumInputs != 3 ||
+          !selectPreservesPointerValues(*Select) ||
+          addressProvenanceVarKey(Select->Output) !=
+              addressProvenanceVarKey(Returned))
+        return nullptr;
+      const auto &L = Select->Inputs[1];
+      const auto &R = Select->Inputs[2];
+      if ((isBoundEntryWord(L) &&
+           summarizeConstantProvenance(R).Model == Model::Address) ||
+          (isBoundEntryWord(R) &&
+           summarizeConstantProvenance(L).Model == Model::Address))
+        return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
+      return nullptr;
+    }
     MedVar V = Returned;
     std::set<const MedOp *> Seen;
     while (!V.isConst()) {

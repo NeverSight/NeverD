@@ -27351,6 +27351,12 @@ call and substitutes a static string for missing text. A counter checks
 that the direct and indirect calls each run once, even when their result
 selects the fallback string.
 
+The caller also asks for a default word twice. Passing null must return an
+interior word of the rebuilt array. Passing the address of a local must
+return that same address and expose a subsequent change to the local.
+The IR tests cover a bound argument and its identity copy, an unbound
+register, an overwritten argument register and integers with the same bits.
+
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on

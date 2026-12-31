@@ -141,6 +141,16 @@ APART void show_indirect(const char *(*Read)(unsigned), unsigned Present) {
   printf("chosen %s %u\n", Text ? Text : "other", queries());
 }
 
+extern const unsigned *default_value(const unsigned *Other);
+
+APART void show_default(void) {
+  unsigned Local = 88;
+  const unsigned *A = default_value(0);
+  const unsigned *B = default_value(&Local);
+  Local += 5;
+  printf("default %d %u %d %u\n", A == values() + 1, *A, B == &Local, *B);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -156,6 +166,7 @@ int main(void) {
   show_choice(0);
   show_choice(1);
   show_returns();
+  show_default();
   show_part(0, 0);
   show_part(0, 2);
   show_part(1, 1);
