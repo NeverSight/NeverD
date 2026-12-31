@@ -11,11 +11,17 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/FastBytecode.h"
+#include "neverd/fast/FastPrototype.h"
+#include "neverd/lift/SPU/SPURegisters.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -77,23 +83,82 @@ TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {
   EXPECT_NE(Out.find(" < "), std::string::npos) << Out;
 }
 
-TEST(FastSPU, DeclinesAnUntrackedArgumentInsteadOfReturningZero) {
+TEST(FastSPU, UsesTheLastScalarArgumentAtItsABIPosition) {
   // a $3,$3,$74; bi $0
-  const uint8_t Code[] = {0x18, 0x12, 0x81, 0x83, 0x35, 0, 0, 0};
-  const auto Image = spuImage(Code);
+  const auto Image = spuWords({0x18128183, 0x35000000});
   fast::FastDecompileStats Stats;
   const std::string Out = fasttest::decompile(Image, {{0, "wide"}}, &Stats);
-  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
-  EXPECT_EQ(Out.find("return 0;"), std::string::npos) << Out;
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Wide = fasttest::functionText(Out, "wide");
+  ASSERT_NE(Wide.find("uint32_t r74)"), std::string::npos) << Out;
+  const auto Header = Wide.substr(0, Wide.find(')'));
+  EXPECT_EQ(std::count(Header.begin(), Header.end(), ','), 71) << Out;
+  EXPECT_NE(Wide.find("return r3 + r74;"), std::string::npos) << Out;
+  EXPECT_EQ(Wide.find("__spu_entry_word"), std::string::npos) << Out;
 }
 
-TEST(FastSPU, DeclinesAnIncomingVectorInsteadOfClearingItsOtherWords) {
+TEST(FastSPU, PackedInputSuppliesAllFourWordsInOrder) {
   // orx $3,$3; bi $0
-  const uint8_t Code[] = {0x3e, 0, 0x01, 0x83, 0x35, 0, 0, 0};
-  const auto Image = spuImage(Code);
+  const auto Image = spuWords({0x3e000183, 0x35000000});
   fast::FastDecompileStats Stats;
   const std::string Out = fasttest::decompile(Image, {{0, "reduce"}}, &Stats);
-  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Reduce = fasttest::functionText(Out, "reduce");
+  EXPECT_NE(Reduce.find("reduce(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  for (const char *Part :
+       {"r3 = (uint32_t)(r3_in >> 96)", "r3_1 = (uint32_t)(r3_in >> 64)",
+        "r3_2 = (uint32_t)(r3_in >> 32)", "r3_3 = (uint32_t)r3_in"})
+    EXPECT_NE(Reduce.find(Part), std::string::npos) << Out;
+  EXPECT_EQ(Reduce.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ScalarAndPackedInputsKeepTheirPositions) {
+  // orx $5,$4; a $3,$3,$5; bi $0
+  const auto Image = spuWords({0x3e000205, 0x18014183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "both"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("both(uint32_t r3, unsigned __int128 r4_in)"),
+            std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("r3_in"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AStatedScalarDoesNotBecomeAVector) {
+  const auto Image = spuWords({0x3e000183, 0x35000000});
+  fast::StatedFunction Signature;
+  Signature.Returns = fast::StatedFunction::Result::Integer;
+  Signature.ResultBytes = spu::kWordBytes;
+  fast::StatedArgument Arg;
+  Arg.At = spu::word(spu::kFirstArgument);
+  Arg.Bytes = spu::kWordBytes;
+  Signature.Arguments.push_back(Arg);
+  fast::StatedFunctions Stated;
+  Stated.add(0, Signature);
+
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  fast::FastDecompileStats Stats;
+  llvm::Error Error =
+      fast::fastDecompile(Image, {{0, "one"}}, OS, &Stats, nullptr, &Stated);
+  ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+  EXPECT_EQ(Stats.LeftOut, 1u) << Text;
+  EXPECT_EQ(Text.find("unsigned __int128"), std::string::npos) << Text;
+}
+
+TEST(FastSPU, AWordRotationReadsTheSecondIncomingWord) {
+  // rotqbyi $3,$3,4; bi $0
+  const auto Image = spuWords({0x3f810183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "next"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("next(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("r3_1 = (uint32_t)(r3_in >> 64)"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
 }
 
 TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
@@ -141,6 +206,18 @@ BinaryImage callFromSPUFrame(uint32_t First) {
   // bytes, calls address zero, adds one and restores the old link.
   return spuWords({First, 0x35000000, 0x24004080, 0x24ff8081, 0x1cf80081,
                    0x337ffd80, 0x1c004183, 0x3400c080, 0x1c080081, 0x35000000});
+}
+
+TEST(FastSPU, ACallerKeepsTheScalarContract) {
+  for (uint32_t First : {0x3e000183u, 0x18128183u}) {
+    const auto Image = callFromSPUFrame(First);
+    fast::FastDecompileStats Stats;
+    const std::string Out =
+        fasttest::decompile(Image, {{0, "wide"}, {8, "caller"}}, &Stats);
+    EXPECT_TRUE(fasttest::functionText(Out, "wide").empty()) << Out;
+    EXPECT_NE(Out.find("wide at 0x0 is left out"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("unsigned __int128"), std::string::npos) << Out;
+  }
 }
 
 TEST(FastSPU, PrivateLinkAndBackChainDoNotBecomeFreeVariables) {

@@ -14,6 +14,7 @@
 #include "FastFixedAddresses.h"
 #include "FastImageBytes.h"
 #include "FastPrototype.h"
+#include "SPU/FastSPUArguments.h"
 
 #include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
@@ -8625,6 +8626,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
+  const SPUArguments Incoming =
+      Image.Arch == Arch::SPU ? spuArguments(Fl, G.Entry) : SPUArguments{};
+  const bool Wider = Incoming.needsWiderSignature(Registers);
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
   bool Unprototyped = false;
@@ -8640,7 +8644,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   } else if (Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.
-    Unprototyped = true;
+    Unprototyped = !Wider;
     Takes = {};
   }
   // The integer argument registers the heading lists, by position: the
@@ -8835,11 +8839,27 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // A function with a variable argument list names the ones its facts
   // count, then the variable ones. Where words on the stack are named too,
   // they come first.
-  forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
-                          [&](bool Floating, unsigned I) {
-                            Parameter(Floating ? Registers.FloatArguments[I]
-                                               : Registers.IntegerArguments[I]);
-                          });
+  if (Wider) {
+    for (unsigned I = 0; I < Incoming.Count; ++I) {
+      const uint32_t Cell = SPUArguments::firstWord(I);
+      if (!Incoming.Packed.test(I)) {
+        Parameter(Cell);
+        continue;
+      }
+      if (!First)
+        Text.append(", ");
+      First = false;
+      Text.append("unsigned __int128 ");
+      Text.append(registerName(Cell));
+      Text.append("_in");
+    }
+  } else
+    forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
+                            [&](bool Floating, unsigned I) {
+                              Parameter(Floating
+                                            ? Registers.FloatArguments[I]
+                                            : Registers.IntegerArguments[I]);
+                            });
   if (Variadic && Known->Arguments.Stack == 0)
     Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
@@ -9012,6 +9032,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
     Declarations.push_back(' ');
     Declarations.append(registerName(Cell));
+    if (Incoming.packedWord(Cell)) {
+      const unsigned Lane = Cell % spu::kWordsPerRegister;
+      const unsigned Shift =
+          (spu::kWordsPerRegister - 1 - Lane) * spu::kWordBytes * kBitsPerByte;
+      Declarations.append(" = (uint32_t)");
+      if (Shift)
+        Declarations.push_back('(');
+      Declarations.append(registerName(Cell - Lane));
+      Declarations.append("_in");
+      if (Shift) {
+        Declarations.append(" >> ");
+        decimal(Shift);
+        Declarations.push_back(')');
+      }
+      Declarations.append(";\n");
+      continue;
+    }
     Declarations.append(" = __spu_entry_word(");
     decimal(Cell / spu::kWordsPerRegister);
     Declarations.append(", ");

@@ -39,6 +39,7 @@
 #include "FastValue.h"
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "SPU/FastSPUArguments.h"
 #include "X86/FastWin64Arguments.h"
 #include "X86/FastX86Gaps.h"
 
@@ -1801,7 +1802,12 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       }
       if (Image.Arch == Arch::SPU) {
         Flow.analyze(Graph, Body, &Facts);
-        if (readsUnlistedSPUArgument(Registers, Flow, Graph.Entry)) {
+        // A listing can expose packed or late arguments on an independent
+        // leaf. Never publish a truncated summary to its callers.
+        if (spuArguments(Flow, Graph.Entry).needsWiderSignature(Registers) &&
+            (Use != Purpose::Listing || Facts.find(Function.Entry, false) ||
+             Facts.ScalarSPUCallees.contains(Function.Entry) ||
+             !isSPUArgumentLeaf(Function, Graph))) {
           Function.Refusal = "it reads words outside the scalar SPU arguments";
           break;
         }
@@ -7910,6 +7916,9 @@ llvm::Error run(const BinaryImage &Image,
     llvm::SmallVector<std::pair<va_t, bool>, 0> Narrowed;
   };
   std::vector<PrintCalls> Calls(Count);
+  if (Image.Arch == Arch::SPU)
+    for (const Summary &S : Summaries)
+      Facts.ScalarSPUCallees.insert(S.Callees.begin(), S.Callees.end());
   if (Registers.ArgumentsOnStack)
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)

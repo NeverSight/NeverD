@@ -881,11 +881,6 @@ RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel m68kRegisterModel(const BinaryImage &Image);
 RegisterModel spuRegisterModel(const BinaryImage &Image);
-
-class FunctionFlow;
-/// Whether an incoming word lies outside the scalar SPU signature.
-bool readsUnlistedSPUArgument(const RegisterModel &Model,
-                              const FunctionFlow &Flow, uint32_t Entry);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
 RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,

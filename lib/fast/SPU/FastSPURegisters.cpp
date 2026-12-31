@@ -15,6 +15,7 @@
 #include "../FastGraph.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
+#include "FastSPUArguments.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/Limits.h"
@@ -263,17 +264,44 @@ RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   return Model;
 }
 
-bool neverd::fast::readsUnlistedSPUArgument(const RegisterModel &Model,
-                                            const FunctionFlow &Flow,
-                                            uint32_t Entry) {
-  // The lifter computes every word of a vector instruction even for scalar
-  // arithmetic. Only words demanded on entry need a parameter.
+bool SPUArguments::needsWiderSignature(const RegisterModel &Registers) const {
+  return Count > Registers.IntegerArguments.size() || Packed.any();
+}
+
+SPUArguments neverd::fast::spuArguments(const FunctionFlow &Flow,
+                                        uint32_t Entry) {
+  SPUArguments Args;
+  // The lifter computes all words even for scalar arithmetic. Only a
+  // word demanded on entry contributes to the function's interface.
   for (unsigned I = 0; I < spu::kArgumentCount; ++I) {
-    const unsigned First = (spu::kFirstArgument + I) * spu::kWordsPerRegister;
-    for (unsigned L = I < Model.IntegerArguments.size() ? 1 : 0;
-         L < spu::kWordsPerRegister; ++L)
-      if (Flow.liveIn(Entry, First + L))
-        return true;
+    const unsigned First = SPUArguments::firstWord(I);
+    for (unsigned L = 0; L < spu::kWordsPerRegister; ++L) {
+      if (!Flow.liveIn(Entry, First + L))
+        continue;
+      Args.Count = I + 1;
+      if (L)
+        Args.Packed.set(I);
+    }
   }
-  return false;
+  return Args;
+}
+
+bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
+                                     const FunctionGraph &G) {
+  if (G.Blocks.size() != 1 || F.Instructions.empty() || !F.Gaps.empty() ||
+      !F.RuntimeNotes.empty() || !F.ExceptionEntries.empty() ||
+      !F.FrameEntries.empty() || !F.LandingRanges.empty() ||
+      F.Instructions.front().Address != F.Entry ||
+      F.Instructions.back().Leaves != Transfer::Return)
+    return false;
+  for (const auto &I : F.Instructions) {
+    if (I.Calls || I.Gap || I.FallsIntoEntry || I.Threaded ||
+        (&I != &F.Instructions.back() && I.Leaves != Transfer::None))
+      return false;
+    for (const auto &Op : F.Ops[I])
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::STORE)
+        return false;
+  }
+  return true;
 }
