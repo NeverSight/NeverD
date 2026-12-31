@@ -33,6 +33,15 @@ NOINLINE Word report(Word A, Word B, Word C, Word D, Routine Fn) {
   return Result - 7;
 }
 
+NOINLINE Word record(Word Value) {
+  Saved = Value;
+  return Value + 0x100000001ULL;
+}
+
+NOINLINE Word deliver(Word A, Word B, Word C, Word D, Routine Fn) {
+  return record(Fn(A, B, C, D)) + 9;
+}
+
 NOINLINE unsigned keep(unsigned A, unsigned B, unsigned C, unsigned D,
                        Action Fn) {
   unsigned Result = Fn(A, B, C, D);
@@ -62,6 +71,10 @@ int main(void) {
   Word Unchanged = report(0x8000000000000001ULL, 2, 3, 4, combine);
   printf("%u %u %u %u\n", (unsigned)Adjusted, (unsigned)Unchanged,
          (unsigned)(Unchanged >> 32), (unsigned)Saved);
+  Word Sent = deliver(0x100000003ULL, 0x300000005ULL, 0x500000007ULL,
+                      0x70000000bULL, combine);
+  printf("%u %u %u %u\n", (unsigned)Sent, (unsigned)(Sent >> 32),
+         (unsigned)Saved, (unsigned)(Saved >> 32));
   return 0;
 }
 

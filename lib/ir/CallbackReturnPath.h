@@ -9,13 +9,63 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
 
+#include <cstddef>
 #include <optional>
 #include <utility>
 
 namespace neverd::detail {
+
+/// The only argument-register write in this sequence sets the next
+/// call's first word from the callback's full result. Check the same
+/// three operations before and after SSA, including the value version.
+template <class Block, class InRegister, class Address>
+bool callsWithCallbackResult(const BinaryImage &Img, const Block &B,
+                             size_t Next, const InRegister &In,
+                             const Address &AddressOf,
+                             bool MayBindResult = false) {
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
+      Next < 2 || Next >= B.Ops.size() || !B.Preds.empty() ||
+      !B.Succs.empty() || !B.ExceptionalPreds.empty() ||
+      !B.ExceptionalSuccs.empty())
+    return false;
+  const auto &Callback = B.Ops[Next - 2];
+  const auto &Copy = B.Ops[Next - 1];
+  const auto &Call = B.Ops[Next];
+  if (Callback.Opcode != NdOp::INDIR_CALL || Callback.NumInputs != 1 ||
+      Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+      Copy.Inputs[0] != Callback.Output || Call.Opcode != NdOp::CALL ||
+      !Call.NumInputs || !Call.Inputs[0].isConst())
+    return false;
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  const auto First =
+      TRI.integerArgumentLayout(Img.abiFormat()).Registers.front();
+  const va_t Target = AddressOf(Call.Inputs[0]);
+  // SSA may already have bound the first argument and propagated its
+  // copy. Only the two definitions above can account for that input.
+  if (Call.NumInputs != 1) {
+    if (!MayBindResult || Call.NumInputs != 2)
+      return false;
+    const auto &Arg = Call.Inputs[1];
+    if (!(Arg == Callback.Output &&
+          In(Arg, TRI.IntReturnReg, TRI.PointerSize)) &&
+        !(Arg == Copy.Output && In(Arg, First, TRI.PointerSize)))
+      return false;
+  }
+  return Callback.Inputs[0].Size == TRI.PointerSize &&
+         Call.Inputs[0].Size == TRI.PointerSize &&
+         In(Callback.Output, TRI.IntReturnReg, TRI.PointerSize) &&
+         In(Copy.Inputs[0], TRI.IntReturnReg, TRI.PointerSize) &&
+         In(Copy.Output, First, TRI.PointerSize) &&
+         In(Call.Output, TRI.IntReturnReg, TRI.PointerSize) &&
+         Target != B.StartAddr &&
+         (Target < B.StartAddr || Target >= B.EndAddr) &&
+         Img.isCodeAddress(Target);
+}
 
 template <class Block> struct CallbackReturnPath {
   const Block &Update;

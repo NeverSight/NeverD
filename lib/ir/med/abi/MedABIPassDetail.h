@@ -256,8 +256,8 @@ bool incomingArgumentOnPhiEdge(const MedFunc &Func, const MedBlock &Block,
 
 /// Whether \p Func, on x86-64 System V or Windows, passes the integer
 /// arguments it is entered with on to a routine one of them names. It writes
-/// no argument register and returns after its one indirect call, possibly
-/// adjusting the integer result by a constant. The target comes from
+/// no argument register before that indirect call. A Win64 wrapper may
+/// pass its result on to a direct callee. The indirect target comes from
 /// an argument register or a stack parameter through loads, constant offsets
 /// and copies.  sqlite's `sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`,
 /// and `sqlite3OsDelete` jumps only where the pointer it loads is set; a

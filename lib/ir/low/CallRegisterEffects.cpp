@@ -2990,19 +2990,35 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
     }
   }
   Effect.OnlyResumesContext = Resumes && !LeavesOtherwise;
-  // A function whose one call is such a jump or a call followed only by
-  // the return sequence, through a pointer it takes from an argument,
-  // passes its integer arguments on when it writes no argument register.
+  // A call through a pointer from an argument passes the entry integer
+  // registers on when the body leaves them alone until the call.
   if (UnknownTailJumps.size() + LastCalls.size() == 1 &&
       Effect.NoReturnCallees.empty() && !Effect.CallsFixedContract &&
       !Effect.UnknownObservers) {
     const auto [SiteBlock, SiteOp] =
         UnknownTailJumps.empty() ? LastCalls.front() : UnknownTailJumps.front();
-    const LowOp &Site = F.Blocks[SiteBlock].Ops[SiteOp];
+    const LowBlock &Block = F.Blocks[SiteBlock];
+    const LowOp &Site = Block.Ops[SiteOp];
+    const auto &Steps = Effect.Blocks[SiteBlock].Steps;
     // A direct call may be of a dispatcher, which jumps to the routine the
     // result register names.
     const bool Direct = Site.Opcode == NdOp::CALL;
     const va_t Through = Direct ? Site.Inputs[0].Offset : InvalidVA;
+    // A direct call can consume the result of the forwarding call.
+    // Its setup happens after the callback took the entry registers.
+    const bool Consumes =
+        Direct && F.Blocks.size() == 1 &&
+        detail::callsWithCallbackResult(
+            Img, Block, SiteOp,
+            [](const NdVar &V, uint64_t Reg, unsigned Size) {
+              return V.isReg() && V.Offset == Reg && V.Size == Size;
+            },
+            [](const NdVar &V) { return V.Offset; }) &&
+        Steps[SiteOp - 2].UnknownCall &&
+        Steps[SiteOp - 2].ImportCallee == InvalidVA &&
+        Steps[SiteOp - 2].ArgumentsFrom == InvalidVA;
+    const size_t Forward = Consumes ? SiteOp - 2 : SiteOp;
+    const bool Dispatcher = Direct && !Consumes;
     const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
     GPRFamilyMask Arguments = 0;
     for (const uint64_t Register :
@@ -3010,21 +3026,22 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       if (const std::optional<unsigned> Family =
               gprFamilyOf(Img.Arch, Register))
         Arguments |= GPRFamilyMask(1) << *Family;
-    const RegisterStep *Hands = &Effect.Blocks[SiteBlock].Steps[SiteOp];
+    const RegisterStep *Hands = &Steps[Forward];
     const bool Passes =
         Arguments &&
         (Direct ? Effect.Callees == std::set<va_t>{Through}
                 : Effect.Callees.empty()) &&
         llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
           return llvm::all_of(B.Steps, [&](const RegisterStep &Step) {
+            if (Consumes && &Step == &Steps[SiteOp - 1])
+              return true; // The checked copy of the result.
             if (Step.Kills & Arguments)
               return false;
             for (unsigned Family = 0; Family < kX64VectorFamilyBase; ++Family)
               if (((Arguments >> Family) & 1) && Step.LowWrites[Family])
                 return false;
-            // No call but the one: no other routine, import or resumed
-            // state reads what the function was entered with.
-            return &Step == Hands ||
+            // No other call, import or resumed state may intervene.
+            return &Step == Hands || (Consumes && &Step == &Steps[SiteOp]) ||
                    (Step.Callee == InvalidVA && !Step.UnknownCall &&
                     Step.ImportCallee == InvalidVA &&
                     Step.ArgumentsFrom == InvalidVA && !Step.ResumesContext);
@@ -3032,11 +3049,11 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         });
     const bool FromArgument =
         Passes && comesFromArgument(
-                      Img, F, Blocks, SiteBlock, SiteOp,
-                      Direct ? NdVar::reg(TRI.IntReturnReg, TRI.PointerSize)
-                             : Site.Inputs[0],
+                      Img, F, Blocks, SiteBlock, Forward,
+                      Dispatcher ? NdVar::reg(TRI.IntReturnReg, TRI.PointerSize)
+                                 : Block.Ops[Forward].Inputs[0],
                       Arguments, TRI.integerArgumentLayout(Img.abiFormat()));
-    if (Direct)
+    if (Dispatcher)
       Effect.ForwardsThrough = FromArgument ? Through : InvalidVA;
     else
       Effect.ForwardsArguments = FromArgument;

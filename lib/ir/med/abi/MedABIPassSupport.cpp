@@ -85,11 +85,10 @@ static bool callKeepsArgumentRegister(const AbiCallContext &C, const MedOp &Op,
 }
 
 namespace {
-/// The shape forwardsIndirectly takes, over the argument registers of
-/// \p Layout: no write to one of them, and one call, an indirect one the
-/// function returns from, whose target comes from one of them or
-/// from a parameter through loads, constant offsets and copies.
-bool forwardsThroughArgument(const MedFunc &Func,
+/// The indirect call takes the entry registers. Its target comes from
+/// one of them or from a parameter through loads, constant offsets
+/// and copies. A subsequent direct call may take its result.
+bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
                              const IntegerArgumentLayout &Layout) {
   if (Func.SourceTypeHint || Func.ExactRegisterParameters)
     return false;
@@ -100,14 +99,15 @@ bool forwardsThroughArgument(const MedFunc &Func,
   const auto IsArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && Layout.registerIndex(V.RegOff) >= 0;
   };
-  // Where the function defines each value, and its one call.
+  // Where the function defines each value, and its one indirect call.
   std::map<Key, const MedOp *> Defs;
   const MedOp *Call = nullptr;
   for (const MedBlock &Block : Func.Blocks) {
     if (llvm::any_of(Block.Phis,
                      [&](const auto &Phi) { return IsArgument(Phi.Output); }))
       return false;
-    for (const MedOp &Op : Block.Ops) {
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
       if (Op.Opcode == NdOp::CALL)
         return false;
       if (Op.Opcode == NdOp::INDIR_CALL) {
@@ -127,6 +127,22 @@ bool forwardsThroughArgument(const MedFunc &Func,
             return false;
         }
         Call = &Op;
+        // A copy to RCX for the next call is not a definition of an
+        // incoming argument of this one. Check both calls and the copy
+        // before skipping over the result's use.
+        const size_t Next = I + 2;
+        if (Func.Blocks.size() == 1 && Last.Opcode == NdOp::RETURN &&
+            !Block.isRuntimeEntry() && !Op.IsTailCall &&
+            detail::callsWithCallbackResult(
+                Img, Block, Next,
+                [](const MedVar &V, uint64_t Reg, unsigned Size) {
+                  return V.Kind == MedVar::Reg && V.RegOff == Reg &&
+                         V.Size == Size;
+                },
+                [](const MedVar &V) { return V.ConstVal; },
+                /*MayBindResult=*/true) &&
+            !Block.Ops[Next].IsTailCall)
+          I = Next;
         continue;
       }
       // Only the entry's copy of an argument register to itself.
@@ -306,7 +322,8 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
       Img.ExceptionMetadata.GoModule)
     return false;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  return forwardsThroughArgument(Func, TRI.integerArgumentLayout(Format)) &&
+  return forwardsThroughArgument(Func, Img,
+                                 TRI.integerArgumentLayout(Format)) &&
          !Img.findImportAt(Func.Entry);
 }
 

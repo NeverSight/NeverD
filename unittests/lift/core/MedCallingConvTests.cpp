@@ -604,6 +604,54 @@ TEST(MedCallABI, BodyCopiesRetainEveryWideCallOperand) {
   }
 }
 
+TEST(MedCallABI, ASecondCallMustTakeTheSameVersionOfTheCallbackResult) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  auto &Text = Image.Segments.emplace_back();
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Executable | SegmentFlags::Readable;
+  const auto Target = reg(1, 0, 8, x86reg::RDX, Arch::X64);
+  const auto Result = reg(2, 1, 8, x86reg::RAX, Arch::X64);
+  const auto Copy = reg(3, 1, 8, x86reg::RCX, Arch::X64);
+  const auto Final = reg(2, 2, 8, x86reg::RAX, Arch::X64);
+  const auto Callee = MedVar::makeConst(0x1080, 8);
+
+  MedFunc F;
+  F.Entry = Text.VA;
+  F.ForwardsArguments = true;
+  auto &B = F.Blocks.emplace_back();
+  B.Id = 0;
+  B.StartAddr = F.Entry;
+  B.EndAddr = F.Entry + 12;
+  B.Ops = {unary(NdOp::INDIR_CALL, Result, Target),
+           unary(NdOp::COPY, Copy, Result), unary(NdOp::CALL, Final, Callee),
+           unary(NdOp::RETURN, {}, Final)};
+  EXPECT_TRUE(forwardsIndirectly(F, Image));
+  for (auto Arg : {Result, Copy}) {
+    // Copy propagation can replace the register passed to the consumer.
+    auto &Call = B.Ops[2];
+    Call = binary(NdOp::CALL, Final, Callee, Arg);
+    EXPECT_TRUE(forwardsIndirectly(F, Image));
+    --Call.Inputs[1].SSAVer;
+    EXPECT_FALSE(forwardsIndirectly(F, Image));
+    Call.Inputs[1] = Arg;
+    Call.Inputs[1].Size = 4;
+    EXPECT_FALSE(forwardsIndirectly(F, Image));
+    Call.Inputs[1] = Arg;
+    Call.Inputs[1].RegOff = x86reg::RDX;
+    EXPECT_FALSE(forwardsIndirectly(F, Image));
+  }
+  B.Ops[2] = binary(NdOp::CALL, Final, Callee, Copy);
+  --B.Ops[1].Inputs[0].SSAVer;
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+  B.Ops[1].Inputs[0] = Result;
+  B.Ops[2].addInput(Target);
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+}
+
 TEST(MedCallABI, CallbackTableAddressDoesNotReplaceTheActualFirstArgument) {
   for (Arch A : {Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

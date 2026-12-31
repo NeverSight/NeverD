@@ -2666,8 +2666,8 @@ void recoverCallAbi(
       SummaryKeysRead->push_back(Key);
   };
   noteRead(Func.Entry);
-  // A function that only passes the arguments it is entered with on through
-  // its one call, an indirect one, passes all it takes (forwardsIndirectly).
+  // Only the forwarding indirect call gets the wrapper's incoming
+  // arguments. A direct call consuming its result has its own contract.
   const bool ForwardsIndirectly = Img && forwardsIndirectly(Func, *Img);
 
   const auto &TRI = getTargetRegInfo(TheArch);

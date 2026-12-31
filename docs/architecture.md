@@ -8430,9 +8430,18 @@ other register. Both C views keep the store and any adjustment to the
 result. A Win64 branch can skip an update if it tests the integer
 result and both paths reach the same return. LowIR checks the effects
 on both paths. ABI recovery checks that the same branch and return
-still surround the update after SSA. An indirect store, a load,
-an atomic operation, another call, other branches or a write to another
-general register ends this proof.
+still surround the update after SSA.
+
+A straight-line Win64 wrapper can also copy the callback's full RAX to
+RCX and call a local routine directly. This write sets the argument of
+the second call after the callback has read the incoming registers.
+Both IRs check the consecutive call, copy and call. In MedIR the copy
+must read the same SSA version the callback defines. If the second
+call already has an explicit argument, it must be the callback result
+or that copy, with the same version and width. The direct callee keeps
+its own call contract. An indirect store, a load, an atomic
+operation, other calls, other branches or unrelated general-register
+writes end the proof.
 
 The routine may come from a stack argument as well as from a register, which
 the walk tells by the entry's stack pointer: the function must leave that

@@ -2502,6 +2502,81 @@ TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
   }));
 }
 
+TEST(Win64CallContract, ADirectCallCanTakeTheWholeResultOfACallback) {
+  constexpr va_t Target = Text + 0x80;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  auto &Code = Image.Segments.emplace_back();
+  Code.VA = Text;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Size = 0x100;
+  Code.Data.assign(Code.Size, 0xC3);
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto RDX = NdVar::reg(x86reg::RDX, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  auto &B = Func.Blocks.emplace_back();
+  B.Id = 0;
+  B.StartAddr = Text;
+  B.EndAddr = Text + 11;
+  B.Ops = {{.Opcode = NdOp::INDIR_CALL,
+            .Output = RAX,
+            .Inputs = {RDX},
+            .NumInputs = 1,
+            .Addr = Text},
+           {.Opcode = NdOp::COPY,
+            .Output = RCX,
+            .Inputs = {RAX},
+            .NumInputs = 1,
+            .Addr = Text + 2},
+           {.Opcode = NdOp::CALL,
+            .Output = RAX,
+            .Inputs = {NdVar::address(Target, 8)},
+            .NumInputs = 1,
+            .Addr = Text + 5},
+           {.Opcode = NdOp::RETURN,
+            .Inputs = {RAX},
+            .NumInputs = 1,
+            .Addr = Text + 10}};
+  const auto Effect = localRegisterEffect(Image, Func);
+  EXPECT_TRUE(Effect.ForwardsArguments);
+  EXPECT_EQ(Effect.Callees, std::set<va_t>{Target});
+  EXPECT_EQ(Effect.ForwardsThrough, InvalidVA);
+  const auto Reject = [&](auto Change) {
+    auto Other = Func;
+    Change(Other.Blocks.front());
+    return !localRegisterEffect(Image, Other).ForwardsArguments;
+  };
+  EXPECT_TRUE(Reject([&](LowBlock &A) { A.Ops[1].Inputs[0] = RDX; }));
+  EXPECT_TRUE(Reject([&](LowBlock &A) { A.Ops[1].Output = RDX; }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.Ops[1].Inputs[0].Size = 4; }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.Ops[1].Output.Size = 4; }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.Ops[0].Output.Size = 4; }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.Ops[0].Inputs[0].Size = 4; }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.Ops[2].Inputs[0].Size = 4; }));
+  EXPECT_TRUE(Reject([&](LowBlock &A) { A.Ops[2].addInput(RDX); }));
+  EXPECT_TRUE(Reject([&](LowBlock &A) { A.Ops[2].addInput(RAX); }));
+  EXPECT_TRUE(Reject([&](LowBlock &A) {
+    A.Ops[2].Opcode = NdOp::INDIR_CALL;
+    A.Ops[2].Inputs[0] = RAX;
+  }));
+  EXPECT_TRUE(Reject(
+      [](LowBlock &A) { A.Ops[2].Inputs[0] = NdVar::address(Text, 8); }));
+  EXPECT_TRUE(Reject(
+      [](LowBlock &A) { A.Ops[2].Inputs[0] = NdVar::address(Text + 2, 8); }));
+  EXPECT_TRUE(Reject([](LowBlock &A) {
+    A.Ops[2].Inputs[0] = NdVar::address(Text + 0x100, 8);
+  }));
+  EXPECT_TRUE(Reject([](LowBlock &A) { A.ExceptionalSuccs.emplace_back(); }));
+  EXPECT_TRUE(Reject([](LowBlock &A) {
+    const LowOp Set = A.Ops[1];
+    A.Ops.insert(A.Ops.begin(), Set);
+  }));
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})
