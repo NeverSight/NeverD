@@ -31,6 +31,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -142,21 +143,24 @@ struct AddressedSlotRead {
   bool operator==(const AddressedSlotRead &) const = default;
 };
 
-/// A push of an argument register into this function's own frame that no
-/// code of the function loads back and that no frame address the function
-/// lets out can reach: GCC's alignment `push %r8`.  It reads the register
-/// only where a call made while the slot lies at or above the call's stack
-/// pointer may read the slot as a stack argument; a push no call can read
-/// passes on nothing a caller set.
+/// A push of an argument register into a private slot, e.g. for alignment.
+/// If the body has no use for its value, only calls that can see the slot
+/// or a register reloaded from it can require the incoming argument.
 struct StackSlotArgumentRead {
   uint8_t Family = 0;
   uint8_t Width = 0;
-  /// Each such call: the routine whose stack-argument count
-  /// (CallRegisterSummaries::EntryStackArgs) bounds what it reads, keyed as
-  /// that count is (a callee's entry, an import's stub or slot, or the
-  /// routine a function-pointer variable starts at), or InvalidVA where no
-  /// count does; and the positional argument the slot would be to it.
-  std::vector<std::pair<va_t, int>> Observers;
+  struct Observer {
+    /// Keyed as CallRegisterSummaries::EntryStackArgs, or InvalidVA if
+    /// nothing bounds the call's reads.
+    va_t Callee;
+    /// The slot's positional index at the call, unless Restored is set.
+    int Position;
+    /// A direct tail call receives the value in this register family.
+    std::optional<uint8_t> Restored = std::nullopt;
+
+    auto operator<=>(const Observer &) const = default;
+  };
+  std::vector<Observer> Observers;
   /// A spill to the register's own home slot instead (x64HomeSpills): the
   /// routines this function hands an address of the caller's argument area,
   /// any of which may read what is left of the register there.  The pipeline
@@ -181,6 +185,14 @@ struct RegisterStep {
   /// Low bytes of a family this step writes without redefining the rest (1
   /// for DL, 2 for DX). A later read no wider than that is satisfied here.
   GPRReadWidths LowWrites{};
+  /// An x64 transfer or update whose low byte depends only on a byte
+  /// already written on every path. Reads still records the
+  /// instruction's full source access for physical observation proofs.
+  struct ByteTransfer {
+    uint8_t Source;
+    uint8_t Output;
+  };
+  std::optional<ByteTransfer> LocalByte;
   /// A direct call or branch into another function's entry.
   va_t Callee = InvalidVA;
   /// \p Callee is entered by a tail call (a branch into its entry or a
@@ -292,6 +304,9 @@ struct LocalRegisterEffect {
   /// No original-body proof unless localRegisterEffect establishes one.
   /// Opaque operations, contract-only calls and exceptional entries forbid it.
   bool BodyUnknown = true;
+  /// Destinations for which liveness must also track implicit observations
+  /// on return and at calls (RegisterStep::LocalByte).
+  GPRFamilyMask ByteTransferTargets = 0;
   GPRExitConstants ExitConstants;
   /// Complete, bounded straight-line scalar/CPUID body with an ordinary RET.
   /// Source call recovery may expand it after checking the caller's physical

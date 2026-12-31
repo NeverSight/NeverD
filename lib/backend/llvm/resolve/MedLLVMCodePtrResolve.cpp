@@ -22,6 +22,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
@@ -3443,6 +3444,29 @@ MedLLVMEmitter::tryResolveCodeIdentityOperand(const MedVar &V,
   return tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder);
 }
 
+MedVar MedLLVMEmitter::phiEdgeIdentity(MedVar V, uint16_t OutputSize) {
+  // An x64 LEA supplies a complete address without classifying it as
+  // code or data. A source selection can include one callback but leave
+  // another out. Each predecessor must supply its own relocated entry.
+  if (!V.isConst() || V.Provenance != ConstantAddressProvenance::Address ||
+      TargetArch != Arch::X64 || !PreserveUnknownSourceValues || !Img ||
+      V.Size != Img->getPointerSize() || OutputSize != V.Size ||
+      usesOriginalImageStorage() || EmittedFuncNames.count(V.ConstVal) ||
+      ConflictingLiftedCodeBlocks.count(V.ConstVal) ||
+      LiftedCodeBlocks.count(V.ConstVal) || !Img->isCodeAddress(V.ConstVal) ||
+      currentJumpTableOwnsStorageAddress(V.ConstVal) ||
+      isSlotTableInCode(V.ConstVal) ||
+      !Img->hasAuthenticatedFunctionEntryAt(V.ConstVal))
+    return V;
+  // A declaration for an omitted image entry has no translated body.
+  // A selected function with the same spelling already has its own VA.
+  if (auto *Entry = resolveImageFunctionEntry(V.ConstVal);
+      Entry && Entry->isDeclaration() &&
+      !Entry->getMetadata(rewrite_source::FunctionAttachment))
+    V.Provenance = ConstantAddressProvenance::CodeAddress;
+  return V;
+}
+
 llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     const MedVar &V, bool RequireCodeRole, llvm::IRBuilder<> &Builder) {
   if (!Img || !CurMedFunc)
@@ -3856,7 +3880,8 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
           }
           continue;
         }
-        CodeProofResult Arm = proveCodeValue(Arg, IncludeLayoutCodeOwners);
+        CodeProofResult Arm = proveCodeValue(
+            phiEdgeIdentity(Arg, Phi->Output.Size), IncludeLayoutCodeOwners);
         Combined = mergeProof(std::move(Combined), Arm.Proof);
         Complete &= Arm.Complete;
         SawArm = true;
@@ -4174,7 +4199,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
           Recurrent = true;
           break;
         }
-        Arms.push_back(Arg);
+        Arms.push_back(phiEdgeIdentity(Arg, Phi->Output.Size));
       }
     } else if (const MedOp *Def = lookupDef(Merged)) {
       MedVar Condition, TrueValue, FalseValue;

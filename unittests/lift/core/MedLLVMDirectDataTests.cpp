@@ -704,6 +704,75 @@ MedFunc runtimeMirrorMerge(const BinaryImage &Image, MirrorPointerForm Form,
   return F;
 }
 
+TEST(MedLLVMDirectData, CallbackAtAnOmittedEntryCanJoinTheSelectedEntry) {
+  constexpr va_t Other = CodeVA + 0x500;
+  enum Evidence { Named, KnownRange, Bytes, Interior, Collision, Narrow };
+  for (Evidence E : {Named, KnownRange, Bytes, Interior, Collision, Narrow})
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(E);
+      SCOPED_TRACE(Reverse);
+      BinaryImage Image = image(Arch::X64, BinaryFormat::ELF);
+      MedFunc F =
+          runtimeMirrorMerge(Image, MirrorPointerForm::DirectPhi, false, false);
+      if (E == KnownRange)
+        Image.KnownCodeRanges.push_back({Other, Other + 0x10});
+      else if (E != Bytes) {
+        Symbol S = Symbol::makeFunc(Other, 0x10);
+        S.Name = E == Collision ? F.Name : "alternate";
+        Image.Symbols.push_back(std::move(S));
+      }
+      auto &Join = F.Blocks[3];
+      auto &Phi = Join.Phis.front();
+      Phi.Args[0].second =
+          MedVar::makeConst(F.Entry, 8, ConstantAddressProvenance::Address);
+      Phi.Args[1].second = MedVar::makeConst(
+          E == Interior ? Other + 3 : Other, E == Narrow ? 4 : 8,
+          ConstantAddressProvenance::Address);
+      if (Reverse)
+        std::reverse(Phi.Args.begin(), Phi.Args.end());
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = Join.StartAddr;
+      Return.addInput(Phi.Output);
+      Join.Ops.clear();
+      Join.Ops.push_back(Return);
+      llvm::LLVMContext Context;
+      MedLLVMEmitter Emitter;
+      Emitter.setPreserveUnknownSourceValues(true);
+      auto Module = Emitter.emit({F}, Context, "callback", Image.Arch, {},
+                                 &Image, Image.Format);
+      if (E != Named && E != KnownRange) {
+        EXPECT_FALSE(Module);
+        continue;
+      }
+      ASSERT_TRUE(Module);
+      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      auto *Selected = Module->getFunction(F.Name);
+      ASSERT_NE(Selected, nullptr);
+      // The actual predecessor stores must name both functions. Seeing
+      // a declaration alone would miss a raw VA stored on either edge.
+      unsigned Here = 0, Away = 0;
+      for (const auto &B : *Selected)
+        for (const auto &I : B) {
+          const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I);
+          if (!Store)
+            continue;
+          const auto *Ptr =
+              llvm::dyn_cast<llvm::ConstantExpr>(Store->getValueOperand());
+          if (!Ptr || Ptr->getOpcode() != llvm::Instruction::PtrToInt)
+            continue;
+          const auto *Fn = llvm::dyn_cast<llvm::Function>(Ptr->getOperand(0));
+          if (!Fn)
+            continue;
+          Here += Fn == Selected;
+          Away += Fn->isDeclaration() &&
+                  (E == KnownRange || Fn->getName() == "alternate");
+        }
+      EXPECT_EQ(Here, 1u);
+      EXPECT_EQ(Away, 1u);
+    }
+}
+
 TEST(MedLLVMDirectData, RuntimeMirrorMergePreservesOnlyCompletePointers) {
   for (Arch A : {Arch::AArch64, Arch::X64})
     for (BinaryFormat Format :

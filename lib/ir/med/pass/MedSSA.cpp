@@ -14,6 +14,7 @@
 #include "../X86/RegistrationRoots.h"
 #include "../X86/SEHFrame.h"
 #include "../X86/SEHSourceRoots.h"
+#include "../X86/X64LandingPadReads.h"
 #include "MedHandlerResumes.h"
 
 #include "neverd/Limits.h"
@@ -736,6 +737,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           SEHFuncletTrackedIds.insert(Id);
   }
 
+  X64LandingPadReads PadReads;
+  if (UseItaniumExceptionalFlow && TargetArch == Arch::X64)
+    PadReads.collect(Func, TRI, TargetFormat);
+
   // Step 0: Insert implicit definitions for live-in variables in the entry
   // block.  A variable is live-in to the function when some path from entry
   // uses it before any definition — exactly the values the caller supplies.
@@ -859,8 +864,17 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         Pending.pop();
         for (int P : FlowPreds[B]) {
           // The synthetic root joins dominance, not machine-entry values.
-          if (P != VirtualRoot && !VarKill[P].count(Id) &&
-              LiveIn[P].insert(Id).second)
+          if (P == VirtualRoot)
+            continue;
+          // A write after the first fault kills only the ordinary live-in.
+          if (VarKill[P].count(Id)) {
+            if (PadReads.empty() || !IsExceptionalTarget[B])
+              continue;
+            const auto *Read = PadReads.read(P, B, Id);
+            if (!Read || Read->DefinedBefore || Read->Ambiguous)
+              continue;
+          }
+          if (LiveIn[P].insert(Id).second)
             Pending.emplace(P, Id);
         }
       }
@@ -1499,6 +1513,27 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     }
   }
 
+  // Even a single predecessor has two outgoing values when the fault
+  // precedes a write. Give the pad its own definition so ordinary users
+  // continue to see the last write of the block.
+  if (!PadReads.empty())
+    for (int B = 0; B < N; ++B) {
+      if (!IsExceptionalTarget[B])
+        continue;
+      for (int Id : PhiLiveIn[B]) {
+        if (!llvm::any_of(FlowPreds[B],
+                          [&](int P) { return PadReads.read(P, B, Id); }))
+          continue;
+        PhiNode Phi;
+        Phi.Output = RegVarOfId.at(Id);
+        for (int P : FlowPreds[B])
+          if (P != VirtualRoot)
+            Phi.Args.emplace_back(P, Phi.Output);
+        Func.Blocks[B].Phis.push_back(std::move(Phi));
+        recordDef(B, Id);
+      }
+    }
+
   // Step 3b: at a handler block ordinary flow also enters, each RAX view is
   // a PHI of the ordinary predecessors' values that takes the exception code
   // on the dispatcher's entry. It defines the view there, so the iterated
@@ -1541,8 +1576,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   // already present above. Keep the original FIFO order of definition blocks.
   std::vector<int> LastVisitedVariable(N, -1);
   llvm::SmallVector<int, 16> Worklist;
-  const bool HasHandlerDefs =
-      !SharedHandlerCodes.empty() || !SharedSourceSPRoots.empty();
+  const bool HasHandlerDefs = !SharedHandlerCodes.empty() ||
+                              !SharedSourceSPRoots.empty() || !PadReads.empty();
   for (const auto &[VarId, Defs] : VarDefs) {
     const auto Reg = RegVarOfId.find(VarId);
     const MedVar *Var =
@@ -1722,6 +1757,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     if (SEHFuncletBlocks.count(F.B))
       for (int Id : SEHFuncletTrackedIds)
         SEHFuncletEntryVersions[F.B][Id] = CurrentVersion(Id);
+    auto *Fault = PadReads.empty() ? nullptr : PadReads.source(F.B);
     const auto Restores = SharedStackFrames.find(F.B);
     const size_t RestoreCount =
         Restores == SharedStackFrames.end() ? 0 : Restores->second.size();
@@ -1734,6 +1770,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           Op.NumInputs == 1 && Op.Output.Kind == MedVar::Reg &&
           Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].Id == Op.Output.Id &&
           Op.Inputs[0].RegOff == Op.Output.RegOff;
+      if (Fault && !EntryIdentity && Op.Addr == Fault->First) {
+        for (auto &[Id, Read] : Fault->Reads)
+          if (const int Current = CurrentVersion(Id);
+              !Read.Ambiguous && Current >= 0)
+            Read.Version = Current;
+        Fault = nullptr;
+      }
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
           CxxThrowingCalls.count({F.B, Op.Addr}))
         for (int Id : SEHTrackedIds)
@@ -1808,6 +1851,14 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           [](const PhiEdgeArg &E, int Pred) { return E.Pred < Pred; });
       for (auto It = First; It != EdgeArgs.end() && It->Pred == F.B; ++It) {
         MedVar &Arg = Func.Blocks[S].Phis[It->Phi].Args[It->Arg].second;
+        if (!PadReads.empty() && IsExceptionalTarget[S])
+          if (const auto *Read = PadReads.read(F.B, S, Arg.Id)) {
+            if (Read->Version)
+              Arg.SSAVer = *Read->Version;
+            else
+              Arg = MedVar::makeUnspecified(Arg.Size, TargetArch);
+            continue;
+          }
         // A PHI can be placed for a register that no instruction reads on
         // this edge. With no reaching definition, version zero may name a
         // sibling's first write; publishing it would let propagation borrow
@@ -2368,6 +2419,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       Low.RegistrationStates->Display)
     settleRegistrationDisplayJoins(Func);
   foldSEHHandlerResumeJoins(Func);
+  if (!PadReads.empty())
+    PadReads.lowerSingleInputs(Func);
 }
 
 } // namespace neverd

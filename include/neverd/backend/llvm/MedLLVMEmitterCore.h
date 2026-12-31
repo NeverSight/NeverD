@@ -711,6 +711,10 @@ private:
   llvm::Value *getPhiIncomingConstant(const MedVar &V, uint16_t OutputSize,
                                       llvm::IRBuilder<> &Builder);
 
+  /// Use the same entry evidence when copying a constant on an edge and
+  /// when proving the identity of the value at the join.
+  MedVar phiEdgeIdentity(MedVar V, uint16_t OutputSize);
+
   /// Materialize one PHI-edge value using the same occurrence policy for
   /// ordinary and exceptional edges.  Exact code identities are rebuilt at
   /// the edge, while already relocation-aware dynamic relations keep their

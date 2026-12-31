@@ -6287,9 +6287,7 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   if (DebugFn)
     for (const auto &Param : DebugFn->Params)
       HasRecordParamTypes |= MayBeRecord(Param.second);
-  if (!DebugFn || Func.SourceTypeHint ||
-      (!DebugFn->PlatformConvention &&
-       DebugFn->CallConv != DebugCallConv::GoRegisterABI))
+  if (!DebugFn || Func.SourceTypeHint || !hasDebugParamConvention(*DebugFn))
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {

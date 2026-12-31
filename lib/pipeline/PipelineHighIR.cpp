@@ -120,6 +120,13 @@ bool handsFloatRegisterBack(const MedFunc &Caller, const MedBlock &Block,
   return false;
 }
 
+bool inferredFloatResult(const MedFunc &MF, const PipelineResult &Result) {
+  return floatReturnBytes(MF) && !MF.SourceTypeHint &&
+         !MF.SourceParametersBound && !MF.CallersReadIntegerResult &&
+         !MF.DeclaredFloatReturnBytes &&
+         !Result.CallFloatReturns.get().count(MF.Entry);
+}
+
 /// A body that holds a floating value in the vector return register and an
 /// integer in the integer one at its returns shows little of which is its
 /// result: the type pass chooses by what the body does with each
@@ -139,23 +146,13 @@ bool handsFloatRegisterBack(const MedFunc &Caller, const MedBlock &Block,
 /// like any other.  Elsewhere the arguments are bound later and such a read
 /// is not to be seen yet, so nothing is settled here.
 ///
-/// \p Bodies are the run's functions and those of the callees it leaves out
-/// that it reads for their results; only the run's functions are callers.
-void settleFloatReturnsByCallers(const BinaryImage &Img,
-                                 const PipelineResult &Result,
-                                 llvm::ArrayRef<MedFunc *> Bodies,
-                                 const TargetRegInfo &TRI) {
-  if (Img.Arch != Arch::X64)
-    return;
-  std::map<va_t, MedFunc *> Inferred;
-  for (MedFunc *MF : Bodies)
-    if (floatReturnBytes(*MF) && !MF->SourceTypeHint &&
-        !MF->SourceParametersBound && !MF->CallersReadIntegerResult &&
-        !MF->DeclaredFloatReturnBytes &&
-        !Result.CallFloatReturns.get().count(MF->Entry))
-      Inferred.emplace(MF->Entry, MF);
+/// \p Inferred may include callees the run leaves out. Only the run's
+/// functions are callers.
+std::set<va_t> integerResultsByCallers(const PipelineResult &Result,
+                                       const std::set<va_t> &Inferred,
+                                       const TargetRegInfo &TRI) {
   if (Inferred.empty())
-    return;
+    return {};
   // What the callers of a function show of each register after a call.
   struct Evidence {
     bool Integer = false, Float = false;
@@ -165,13 +162,8 @@ void settleFloatReturnsByCallers(const BinaryImage &Img,
   // The functions whose calls are looked at: the inferred ones, then each
   // caller that hands the vector register back, whose own callers may read
   // it.
-  std::set<va_t> Asked;
-  std::vector<va_t> Wanted;
-  for (const auto &[Entry, MF] : Inferred) {
-    (void)MF;
-    Asked.insert(Entry);
-    Wanted.push_back(Entry);
-  }
+  std::set<va_t> Asked = Inferred;
+  std::vector<va_t> Wanted(Inferred.begin(), Inferred.end());
   while (!Wanted.empty()) {
     const std::set<va_t> Round(Wanted.begin(), Wanted.end());
     Wanted.clear();
@@ -210,7 +202,7 @@ void settleFloatReturnsByCallers(const BinaryImage &Img,
           for (const MedCallClobber &Clobber : Caller.CallClobbers)
             Of.Float |= Clobber.CallSiteId == Call.CallSiteId &&
                         Reads(Clobber.Value, TRI.FPReturnReg);
-          if (handsFloatRegisterBack(Caller, Block, I, TRI, Img.Arch)) {
+          if (handsFloatRegisterBack(Caller, Block, I, TRI, TRI.TheArch)) {
             Of.HandedBackBy.insert(Caller.Entry);
             if (Asked.insert(Caller.Entry).second)
               Wanted.push_back(Caller.Entry);
@@ -231,9 +223,29 @@ void settleFloatReturnsByCallers(const BinaryImage &Img,
       Changed |= Of.Float;
     }
   }
-  for (const auto &[Entry, MF] : Inferred)
+  std::set<va_t> Integer;
+  for (const va_t Entry : Inferred)
     if (const auto Of = Shown.find(Entry);
-        Of != Shown.end() && Of->second.Integer && !Of->second.Float) {
+        Of != Shown.end() && Of->second.Integer && !Of->second.Float)
+      Integer.insert(Entry);
+  return Integer;
+}
+
+void settleFloatReturnsByCallers(const BinaryImage &Img,
+                                 const PipelineResult &Result,
+                                 llvm::ArrayRef<MedFunc *> Bodies,
+                                 const TargetRegInfo &TRI) {
+  if (Img.Arch != Arch::X64)
+    return;
+  std::set<va_t> Inferred;
+  for (const MedFunc *MF : Bodies)
+    if (inferredFloatResult(*MF, Result))
+      Inferred.insert(MF->Entry);
+  const auto Integer = integerResultsByCallers(Result, Inferred, TRI);
+  if (Integer.empty())
+    return;
+  for (MedFunc *MF : Bodies)
+    if (Integer.contains(MF->Entry)) {
       MF->CallersReadIntegerResult = true;
       inferMedTypes(*MF, Img.Arch, &Result.CallFloatReturns.get());
     }
@@ -1056,6 +1068,29 @@ static std::vector<va_t> floatingCalleesLeftOut(const BinaryImage &Img,
       }
   }
   return Callees;
+}
+
+std::map<va_t, uint16_t>
+omittedFloatResults(const BinaryImage &Img, const PipelineResult &Result,
+                    const OmittedCalleeBodies &Omitted) {
+  auto Settled = Omitted.FloatResults;
+  if (Img.Arch != Arch::X64 || !Omitted.IncludesSourceParameterReads)
+    return Settled;
+  // An integer-only caller need not have asked for a float signature.
+  // The ABI pass may still have read the body for its arguments. Apply
+  // the same evidence here without retyping a shared conversion.
+  std::set<va_t> Inferred;
+  for (const auto &MF : Omitted.Bodies)
+    if (inferredFloatResult(*MF, Result) && !MF->CallersReadFloatResult &&
+        !Settled.contains(MF->Entry) &&
+        !Result.CallPrototypeArguments.count(MF->Entry) &&
+        !Result.CallUserPrototypes.count(MF->Entry) &&
+        !Result.CallEntryFloatingArguments.count(MF->Entry))
+      Inferred.insert(MF->Entry);
+  for (va_t Entry :
+       integerResultsByCallers(Result, Inferred, getTargetRegInfo(Img.Arch)))
+    Settled.emplace(Entry, 0);
+  return Settled;
 }
 
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,

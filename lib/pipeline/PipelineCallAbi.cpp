@@ -3342,8 +3342,9 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         KeptBodies[I] = nullptr;
   // What the calls to a callee showed of its result outranks what its body
   // shows alone, or passes on.
+  const auto FloatResults = omittedFloatResults(Img, Result, OmittedBodies);
   const auto SettleFloatResults = [&] {
-    for (const auto &[Entry, Bytes] : OmittedBodies.FloatResults)
+    for (const auto &[Entry, Bytes] : FloatResults)
       CalleeFPReturnSize[Entry] = Bytes;
   };
   SettleFloatResults();
@@ -4039,8 +4040,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   for (size_t I = 0; I < OmittedCallees.size(); ++I) {
     const MedFunc &F = *OmittedCallees[I];
     std::optional<uint16_t> FloatResult;
-    if (const auto Settled = OmittedBodies.FloatResults.find(F.Entry);
-        Settled != OmittedBodies.FloatResults.end())
+    if (const auto Settled = FloatResults.find(F.Entry);
+        Settled != FloatResults.end())
       FloatResult = Settled->second;
     // A memo hit retains the final arity. Only publish types when recovery
     // kept the original complete carrier list; inserted forwarder operands

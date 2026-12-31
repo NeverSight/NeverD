@@ -5789,6 +5789,95 @@ TEST(SysVCallContract, AnAlignmentSlotPoppedBeforeReturningReadsNothing) {
   EXPECT_EQ(declaredParameters(Source, "outer"), 2u) << Source;
 }
 
+TEST(SysVCallContract, AJumpCanPassOnARegisterPoppedAfterACall) {
+  constexpr va_t Inc = Text, One = Text + 0x10, Two = Text + 0x20,
+                 Four = Text + 0x30, Align = Text + 0x40, Same = Text + 0x50,
+                 Other = Text + 0x60;
+  std::vector<uint8_t> Code(0x70, 0xcc);
+  put(Code, Inc, {0x8d, 0x47, 1, 0xc3});     // eax = edi + 1
+  put(Code, One, {0x8d, 0x47, 3, 0xc3});     // eax = edi + 3
+  put(Code, Two, {0x8d, 0x04, 0x37, 0xc3});  // eax = edi + esi
+  put(Code, Four, {0x8d, 0x04, 0x0f, 0xc3}); // eax = edi + ecx
+  auto Wrapper = [&](va_t At, uint8_t Pop, va_t Target) {
+    std::vector<uint8_t> Body{0x51, 0xe8}; // push rcx, call inc
+    for (uint8_t B : rel32(At + 6, Inc))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0x89, 0xc7, Pop, 0xe9}); // mov edi, eax, pop, jmp
+    for (uint8_t B : rel32(At + 14, Target))
+      Body.push_back(B);
+    put(Code, At, Body);
+  };
+  Wrapper(Align, 0x59, One); // RCX used only for alignment
+  Wrapper(Same, 0x59, Four); // RCX is passed to the last routine
+  Wrapper(Other, 0x5e, Two); // the saved RCX is passed in RSI
+  const auto Img = makeImportImage(Code,
+                                   {{Inc, "increment"},
+                                    {One, "one_arg"},
+                                    {Two, "two_args"},
+                                    {Four, "four_args"},
+                                    {Align, "align_only"},
+                                    {Same, "pass_saved"},
+                                    {Other, "pass_other"}},
+                                   {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = liftWhole(Img, LLVM);
+    ASSERT_EQ(declaredParameters(Source, "align_only"), 1u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "pass_saved"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "pass_other"), 4u) << Source;
+    ASSERT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  if (align_only(11) != 15) return 1;
+  if (pass_saved(11, 7, 3, 23) != 35) return 2;
+  if (pass_other(11, 7, 3, 23) != 35) return 3;
+  return 0;
+}
+)");
+  }
+}
+
+TEST(SysVCallContract, APartialWriteLeavesOtherBytesOfAPoppedArgument) {
+  constexpr va_t Low = Text, High = Text + 0x10, Half = Text + 0x20,
+                 Byte = Text + 0x30, Dword = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xcc);
+  // push rcx, pop rdx. A later read of RDX still sees whatever part of
+  // RCX the write to DL, DH or DX did not replace.
+  put(Code, Low, {0x51, 0x5a, 0xb2, 35, 0x48, 0x89, 0xd0, 0xc3});
+  put(Code, High, {0x51, 0x5a, 0xb6, 35, 0x48, 0x89, 0xd0, 0xc3});
+  put(Code, Half, {0x51, 0x5a, 0x66, 0xba, 35, 0, 0x48, 0x89, 0xd0, 0xc3});
+  // movzx eax, dl reads only the new byte. A write to EDX replaces all
+  // eight bytes of RDX, including the four it clears.
+  put(Code, Byte, {0x51, 0x5a, 0xb2, 35, 0x0f, 0xb6, 0xc2, 0xc3});
+  put(Code, Dword, {0x51, 0x5a, 0xba, 35, 0, 0, 0, 0x48, 0x89, 0xd0, 0xc3});
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Low, "replace_low"},
+                                           {High, "replace_high"},
+                                           {Half, "replace_half"},
+                                           {Byte, "new_byte"},
+                                           {Dword, "new_word"}},
+                                          {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = liftWhole(Img, LLVM);
+    ASSERT_EQ(declaredParameters(Source, "replace_low"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "replace_high"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "replace_half"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "new_byte"), 0u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "new_word"), 0u) << Source;
+    ASSERT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  const uint64_t value = 0x123456789abcdef0ULL;
+  if (replace_low(0, 0, 0, value) != 0x123456789abcde23ULL) return 1;
+  if (replace_high(0, 0, 0, value) != 0x123456789abc23f0ULL) return 2;
+  if (replace_half(0, 0, 0, value) != 0x123456789abc0023ULL) return 3;
+  return new_byte() != 35 || new_word() != 35;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {
   // pushkill pushes R8 to align its call to kill, whose prototype fixes
   // two register arguments and no stack ones: R8 is no parameter.
@@ -5982,6 +6071,173 @@ int main(void) {
     const std::string Body = body(Source, "masked");
     EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
     EXPECT_EQ(Body.find("unknown"), std::string::npos) << Source;
+  }
+}
+
+TEST(SysVCallContract, OnlyTheLocalByteOfTheSumAndMoveReachesTheReturn) {
+  constexpr va_t Sum = Text, Pick = Text + 0x20, Wide = Text + 0x40;
+  std::vector<uint8_t> Code(0x60, 0xCC);
+  put(Code, Sum,
+      {0x40, 0x88, 0xfa,       // mov dl, dil
+       0x8d, 0x72, 5,          // lea esi, [rdx + 5]
+       0x40, 0x0f, 0xb6, 0xc6, // movzx eax, sil
+       0xc3});
+  put(Code, Pick, {0x85, 0xff,             // test edi, edi
+                   0x74, 5,                // jz zero
+                   0x41, 0xb1, 29,         // mov r9b, 29
+                   0xeb, 3,                // jmp copy
+                   0x41, 0xb1, 249,        // zero: mov r9b, 249
+                   0x44, 0x89, 0xce,       // copy: mov esi, r9d
+                   0x40, 0x0f, 0xb6, 0xc6, // movzx eax, sil
+                   0xc3});
+  put(Code, Wide,
+      {0x40, 0x88, 0xfa, // mov dl, dil
+       0x8d, 0x72, 5,    // lea esi, [rdx + 5]
+       0x89, 0xf0,       // mov eax, esi
+       0xc3});
+  const BinaryImage Img = makeImportImage(
+      Code, {{Sum, "byte_sum"}, {Pick, "pick_byte"}, {Wide, "wide_sum"}}, {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = liftWhole(Img, LLVM);
+    ASSERT_EQ(declaredParameters(Source, "byte_sum"), 1u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "pick_byte"), 1u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "wide_sum"), 3u) << Source;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  for (unsigned x = 0; x < 256; ++x) {
+    if (byte_sum(x) != ((x + 5) & 255)) return 1;
+    if (pick_byte(x) != (x ? 29 : 249)) return 2;
+    if ((unsigned)wide_sum(x, 0, 0x123456ff) != 0x12345600 + x + 5) return 3;
+  }
+  return 0;
+}
+)");
+  }
+}
+
+TEST(SysVCallContract, AConditionByteCopiedThroughASavedRegister) {
+  // SETNE merges its byte with the old high bytes of R9. A copy to EBX
+  // followed by a read of BL does not observe those bytes. Returning EBX
+  // whole needs them. Skipping the SETNE needs the old low byte instead.
+  constexpr va_t Byte = Text, Whole = Text + 0x20, Skip = Text + 0x40;
+  std::vector<uint8_t> Code(0x60, 0xCC);
+  put(Code, Byte,
+      {0x53,                   // push rbx
+       0x85, 0xff,             // test edi, edi
+       0x41, 0x0f, 0x95, 0xc1, // setne r9b
+       0x44, 0x89, 0xcb,       // mov ebx, r9d
+       0x0f, 0xb6, 0xc3,       // movzx eax, bl
+       0x5b, 0xc3});           // pop rbx, ret
+  put(Code, Whole,
+      {0x53, 0x85, 0xff, 0x41, 0x0f, 0x95, 0xc1, 0x44, 0x89, 0xcb, 0x89,
+       0xd8, // mov eax, ebx
+       0x5b, 0xc3});
+  put(Code, Skip,
+      {0x53, 0x85, 0xff, 0x74, 0x04, // jz copy
+       0x41, 0x0f, 0x95, 0xc1, 0x44, 0x89, 0xcb, 0x0f, 0xb6, 0xc3, 0x5b, 0xc3});
+  const BinaryImage Img = makeImportImage(
+      Code, {{Byte, "flag_byte"}, {Whole, "flag_word"}, {Skip, "old_byte"}},
+      {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = liftWhole(Img, LLVM);
+    ASSERT_EQ(declaredParameters(Source, "flag_byte"), 1u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "flag_word"), 6u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "old_byte"), 6u) << Source;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  for (unsigned x = 0; x < 256; ++x) {
+    if (flag_byte(x) != (x != 0)) return 1;
+    if ((unsigned)flag_word(x, 0, 0, 0, 0, 0x123456ab) !=
+        (0x12345600u | (x != 0))) return 2;
+    if (old_byte(x, 0, 0, 0, 0, 0x123456ab) != (x ? 1 : 0xab)) return 3;
+  }
+  return 0;
+}
+)");
+  }
+}
+
+TEST(SysVCallContract, ABitwiseChangeCanExposeTheOtherBytesThroughItsFlags) {
+  constexpr va_t Byte = Text, Word = Text + 0x20, Sign = Text + 0x40,
+                 Zero = Text + 0x60, Update = Text + 0x80, Read = Text + 0xa0,
+                 Join = Text + 0xc0, Test = Text + 0xe0;
+  std::vector<uint8_t> Code(0x100, 0xcc);
+  // The same OR can be observed through the low byte, the full result or
+  // the sign flag. Only the first of these is independent of incoming ECX.
+  for (const auto At : {Byte, Word, Sign})
+    put(Code, At,
+        {0x40, 0x88, 0xf9,                       // mov cl, dil
+         0x83, 0xc9, 0x40});                     // or ecx, 64
+  put(Code, Byte + 6, {0x0f, 0xb6, 0xc1, 0xc3}); // movzx eax, cl
+  put(Code, Word + 6, {0x89, 0xc8, 0xc3});       // mov eax, ecx
+  put(Code, Sign + 6,
+      {0x0f, 0x98, 0xc0,         // sets al
+       0x0f, 0xb6, 0xc0, 0xc3}); // movzx eax, al
+  put(Code, Zero,
+      {0x40, 0x88, 0xf9,         // mov cl, dil
+       0x83, 0xf1, 0x40,         // xor ecx, 64
+       0x0f, 0x94, 0xc0,         // sete al
+       0x0f, 0xb6, 0xc0, 0xc3}); // movzx eax, al
+  // The callee preserves RCX. Only CL is stored after the call.
+  put(Code, Update, {0x53, 0x48, 0x89, 0xfb,    // push rbx, mov rbx, rdi
+                     0xe8, 0x17, 0,    0,    0, // call read_word
+                     0x8a, 0x4b, 8,             // mov cl, [rbx + 8]
+                     0x83, 0xc9, 0x40,          // or ecx, 64
+                     0x88, 0x4b, 8,             // mov [rbx + 8], cl
+                     0x5b, 0xc3});
+  put(Code, Read, {0x8b, 7, 0x01, 0xf0, 0xc3}); // eax = [rdi] + esi
+  // The reader of CL or SF can be in a common epilogue.
+  for (const auto At : {Join, Test})
+    put(Code, At,
+        {0x85, 0xf6, 0x75, 4,                     // test esi, esi; jne clear
+         0xb1, 5, 0xeb, 6,                        // mov cl, 5; jmp done
+         0x40, 0x88, 0xf9,                        // clear: mov cl, dil
+         0x83, 0xe1, 0xbf});                      // and ecx, -65
+  put(Code, Join + 14, {0x0f, 0xb6, 0xc1, 0xc3}); // movzx eax, cl
+  put(Code, Test + 14, {0x0f, 0x98, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3}); // sets al
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Byte, "mark_byte"},
+                                           {Word, "mark_word"},
+                                           {Sign, "sign_bit"},
+                                           {Zero, "xor_dword_zero"},
+                                           {Update, "update_byte"},
+                                           {Read, "read_word"},
+                                           {Join, "clear_byte"},
+                                           {Test, "test_sign"}},
+                                          {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Source = liftWhole(Img, LLVM);
+    ASSERT_EQ(declaredParameters(Source, "mark_byte"), 1u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "mark_word"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "sign_bit"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "xor_dword_zero"), 4u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "update_byte"), 2u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "clear_byte"), 2u) << Source;
+    ASSERT_EQ(declaredParameters(Source, "test_sign"), 4u) << Source;
+    ASSERT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  for (unsigned x = 0; x < 256; ++x) {
+    unsigned data[3] = {11, 19, x};
+    if (mark_byte(x) != (x | 64)) return 1;
+    if ((unsigned)mark_word(x, 0, 0, 0x12345678) !=
+        (0x12345600u | x | 64)) return 2;
+    if (sign_bit(x, 0, 0, 0) || !sign_bit(x, 0, 0, 0x80000000u)) return 3;
+    if (xor_dword_zero(x, 0, 0, 0) != (x == 64) ||
+        xor_dword_zero(x, 0, 0, 0x100)) return 4;
+    if (update_byte(data, 7) != 18 || data[2] != (x | 64)) return 5;
+    if (clear_byte(x, 0) != 5 || clear_byte(x, 1) != (x & ~64u)) return 6;
+    if (test_sign(x, 0, 0, 0x80000000u) || test_sign(x, 1, 0, 0) ||
+        !test_sign(x, 1, 0, 0x80000000u)) return 7;
+  }
+  return 0;
+}
+)");
   }
 }
 

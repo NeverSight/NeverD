@@ -8254,7 +8254,7 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
     return FromDecl;
   if (TypeRef FromDbg = PointedRecord(debugParamType(Base.Var)))
     return FromDbg;
-  const std::string Printed = copyForwardName(varName(Base.Var));
+  const std::string &Printed = CfName;
   if (!Printed.empty() || !FwdName.empty()) {
     if (FrameSlotOffsetsByName) {
       std::optional<int64_t> First;
@@ -8300,7 +8300,7 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
       return PointedRecord(EmittedParamTypes[I]);
   for (size_t I = 0; I < CurrentFunc->Params.size(); ++I) {
     if (CurrentFunc->Params[I].Name == Printed)
-      return RecordFrom(CurrentFunc->Params[I].Type);
+      return PointedRecord(EmittedParamTypes[I]);
     MedVar ParamVar;
     ParamVar.Kind = MedVar::Param;
     ParamVar.Id = static_cast<int>(I);
@@ -8308,7 +8308,25 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
     if (copyForwardName(varName(ParamVar)) == Printed)
       return PointedRecord(debugParamType(ParamVar));
   }
-  return nullptr;
+  // A copy can already name a source pointer even when no convention
+  // places the parameters. This identifies only that forwarded name.
+  // Never infer a machine parameter or an address for a by-value record.
+  if (IsParam || Printed == FwdName || DeclaredCTypes.count(Printed) ||
+      CurrentFunc->SourceTypeHint || ParamsPlaced)
+    return nullptr;
+  const auto &Function = resolvedFunction(*CurrentFunc);
+  if (!Function || !Function->enteredAt(CurrentFunc->Entry) ||
+      hasDebugParamConvention(*Function))
+    return nullptr;
+  const TypeRef *Found = nullptr;
+  for (const auto &[Name, Type] : Function->Params) {
+    if (Name != Printed)
+      continue;
+    if (Found)
+      return nullptr;
+    Found = &Type;
+  }
+  return Found ? PointedRecord(*Found) : nullptr;
 }
 
 std::optional<std::pair<const HighExpr *, uint64_t>>

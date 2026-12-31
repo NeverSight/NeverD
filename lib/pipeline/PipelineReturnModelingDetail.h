@@ -36,6 +36,7 @@ struct MedFunc;
 struct MedReturnReg;
 struct MedOp;
 struct MedVar;
+struct OmittedCalleeBodies;
 struct PipelineResult;
 class DebugContext;
 
@@ -207,6 +208,12 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
                           const DebugContext *Dbg = nullptr,
                           bool SourceDeclarations = false,
                           bool SourceParameterReads = false);
+
+/// Scalar floating widths settled by this selection, including zero for
+/// inferred floating results only observed in the x64 integer register.
+std::map<va_t, uint16_t>
+omittedFloatResults(const BinaryImage &Img, const PipelineResult &Result,
+                    const OmittedCalleeBodies &Omitted);
 
 /// After binding float and record results, keep the caller's value where
 /// a callee preserves RAX (x86-64 register summary) or an argument word (ARM

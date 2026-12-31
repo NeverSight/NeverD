@@ -2449,6 +2449,10 @@ public:
   /// One of the cached function's recovered parameters is its MSVC hidden
   /// result pointer, found where it arrives (bindIndirectReturnByLocation).
   mutable bool IndirectReturnPlaced = false;
+  static bool hasDebugParamConvention(const FunctionSym &Function) {
+    return Function.PlatformConvention ||
+           Function.CallConv == DebugCallConv::GoRegisterABI;
+  }
   /// Fills the cache for \p Func.
   void bindParams(const HighFunc &Func) const;
   /// Binds \p Func's parameters where each arrives under \p FS with its

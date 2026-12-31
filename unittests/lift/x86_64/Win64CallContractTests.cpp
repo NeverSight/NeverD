@@ -1184,6 +1184,98 @@ PipelineResult run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   return Result;
 }
 
+// The last scalar computed in XMM0 is stored through the argument. The
+// caller consumes RAX, even when the callee is outside the selection.
+TEST(Win64CallContract, AStoredFloatDoesNotDisplaceTheObservedInteger) {
+  constexpr va_t UseFloat = Text + 0x20;
+  constexpr va_t Target = Text + 0x80;
+  std::vector<uint8_t> Code(0xa0);
+  put(Code, Text,
+      {0x48, 0x83, 0xec, 0x28, // sub rsp, 40
+       0xe8, 0x77, 0, 0, 0,    // call worker
+       0x48, 0x83, 0xc0, 3,    // add rax, 3
+       0x48, 0x83, 0xc4, 0x28, 0xc3});
+  put(Code, UseFloat,
+      {0x48, 0x83, 0xec, 0x28, 0xe8, 0x57, 0, 0, 0, // call worker
+       0xf3, 0x0f, 0x58, 0xc0,                      // addss xmm0, xmm0
+       0x48, 0x83, 0xc4, 0x28, 0xc3});
+  put(Code, Target,
+      {0x48, 0x8b, 0x41, 8,       // mov rax, [rcx+8]
+       0xf3, 0x0f, 0x10, 1,       // movss xmm0, [rcx]
+       0xf3, 0x0f, 0x58, 0xc0,    // addss xmm0, xmm0
+       0xf3, 0x0f, 0x11, 0x41, 4, // movss [rcx+4], xmm0
+       0xc3});
+  auto Image = makeImage(Code,
+                         {{Text, "take_word"},
+                          {UseFloat, "take_scalar"},
+                          {Target, "store_scaled"}},
+                         {});
+  const auto &Regs = getTargetRegInfo(Image.Arch);
+  for (bool LLVM : {false, true}) {
+    PipelineAnalysisCache Cache;
+    // Reuse the same conversion across two different caller selections.
+    enum Selection { Together, IntegerOnly, FloatOnly, ReuseInteger };
+    for (Selection Run : {Together, IntegerOnly, FloatOnly, ReuseInteger}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(Run);
+      const bool Floating = Run == FloatOnly;
+      const va_t Entry = Floating ? UseFloat : Text;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      Options.AnalysisCache = &Cache;
+      Options.OnlyFunctionEntries = {Entry};
+      if (Run == Together)
+        Options.OnlyFunctionEntries.insert(Target);
+      auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      bool Checked = false;
+      for (const MedFunc &Function : Result.MedFuncs)
+        if (Function.Entry == Entry)
+          for (const MedBlock &Block : Function.Blocks)
+            for (const MedOp &Op : Block.Ops)
+              if (Op.Opcode == NdOp::CALL) {
+                Checked = true;
+                EXPECT_EQ(Op.CalleeFloatReturnBytes, Floating ? 4u : 0u);
+                EXPECT_EQ(Op.Output.RegOff,
+                          Floating ? Regs.FPReturnReg : Regs.IntReturnReg);
+              }
+      EXPECT_TRUE(Checked);
+      std::string Source;
+      llvm::raw_string_ostream Output(Source);
+      CEmitterOptions COptions;
+      COptions.TheArch = Image.Arch;
+      COptions.Format = Image.Format;
+      COptions.Image = &Image;
+      if (LLVM) {
+        ASSERT_TRUE(Result.LlvmModule);
+        ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
+      } else {
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+      }
+      EXPECT_EQ(Source.find("__builtin_trap("), std::string::npos) << Source;
+      if (Run == ReuseInteger)
+        source_call_execution_test::compileAndRun(Source + R"C(
+struct input { float value, doubled; uint64_t number; };
+__typeof__(store_scaled(0)) store_scaled(void *p) {
+    struct input *in = p;
+    in->doubled = in->value * 2;
+    return in->number;
+}
+int main(void) {
+    struct input arg = {1.75f, 0, UINT64_C(0x123456789abcdef)};
+    uint64_t got = take_word((uintptr_t)&arg);
+    return got != arg.number + 3 || arg.doubled != 3.5f;
+}
+)C",
+                                                  {"-O2"});
+    }
+  }
+}
+
 TEST(Win64CallContract, ATableCallForwardsAnUntouchedScalarInItsOwnSlot) {
   // The fifth argument establishes all four register positions. There
   // is no instruction that reads the floating input before the call.

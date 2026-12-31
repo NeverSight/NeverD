@@ -11,6 +11,7 @@
 #include "BodyBlockIndex.h"
 #include "NumberResult.h"
 #include "StackAddressFlow.h"
+#include "X86/X64ArgumentBytes.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -652,30 +653,57 @@ void findLaneMerges(Arch A, const LowBlock &Block,
   }
 }
 
-/// Whether what the load at Ops[\p Load] of \p Block reads, or the one
-/// register it is copied into whole, is read by nothing before the block's
-/// RETURN, which hands back only the return register and reads no argument:
-/// GCC pops the slot it pushed a dead register into for alignment (`push
-/// %rcx` ... `pop %rdx`, or `pop %rax` where it returns no value) just
-/// before it returns.  A value a call, an intrinsic or any other operation
-/// reads goes somewhere.
-bool loadReadOnlyByReturn(const LowBlock &Block, size_t Load) {
+/// A pop of an alignment slot may be unused up to a return, or up to a
+/// direct tail call. Record the restored register in the latter case so
+/// the target must prove it reads none of the value. Follow just one whole
+/// copy out of the pop's temporary.
+bool loadUsedOnlyAtExit(const LowBlock &Block, size_t Load,
+                        const RegisterBlock &Summary,
+                        const IntegerArgumentLayout &Layout,
+                        std::optional<StackSlotArgumentRead::Observer> &Tail) {
   const std::vector<LowOp> &Ops = Block.Ops;
-  if (Ops.empty() || Ops.back().Opcode != NdOp::RETURN ||
-      Load + 1 >= Ops.size())
+  if (Load + 1 >= Ops.size() || Summary.Steps.size() != Ops.size())
+    return false;
+  size_t Exit = Ops.size() - 1;
+  // A rewritten tail jump has a synthetic return in the same instruction.
+  if (Ops[Exit].Opcode == NdOp::RETURN && Ops[Exit - 1].Opcode == NdOp::CALL &&
+      Ops[Exit - 1].Addr == Ops[Exit].Addr && Ops[Exit].NumInputs == 1 &&
+      Ops[Exit].Inputs[0] == Ops[Exit - 1].Output)
+    --Exit;
+  const auto &End = Ops[Exit];
+  const bool Returns = End.Opcode == NdOp::RETURN;
+  if (!Returns &&
+      ((End.Opcode != NdOp::BRANCH && End.Opcode != NdOp::CALL) ||
+       End.NumInputs != 1 || !End.Inputs[0].isConst() || !Block.Succs.empty() ||
+       !Block.ExceptionalSuccs.empty() || !Summary.Steps[Exit].TailCallee ||
+       Summary.Steps[Exit].Callee != End.Inputs[0].Offset))
     return false;
   NdVar Holder = Ops[Load].Output;
-  if (!Holder.isTemp() && !Holder.isReg())
+  if ((!Holder.isTemp() && !Holder.isReg()) || !Holder.Size ||
+      Holder.Size > std::numeric_limits<uint64_t>::digits)
     return false;
+  // One bit per byte of the load that can still reach a reader. A write
+  // to DH, for instance, leaves both DL and the upper six bytes of RDX.
+  uint64_t Remaining = llvm::maskTrailingOnes<uint64_t>(Holder.Size);
+  auto Bytes = [&](const NdVar &V) -> uint64_t {
+    if (!sharesBytes(V, Holder))
+      return 0;
+    const uint64_t Begin = std::max(Holder.Offset, V.Offset);
+    const uint64_t End =
+        std::min(Holder.Offset + Holder.Size, V.Offset + V.Size);
+    return llvm::maskTrailingOnes<uint64_t>(End - Begin)
+           << (Begin - Holder.Offset);
+  };
   bool Copied = Holder.isReg();
-  for (size_t K = Load + 1; K + 1 < Ops.size(); ++K) {
+  for (size_t K = Load + 1; K < Exit; ++K) {
     const LowOp &Op = Ops[K];
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-        Op.Opcode == NdOp::INTRINSIC)
+        Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::BRANCH ||
+        Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::INDIR_BR ||
+        Op.Opcode == NdOp::RETURN)
       return false;
-    if (llvm::any_of(
-            llvm::ArrayRef(Op.Inputs, Op.NumInputs),
-            [&](const NdVar &In) { return sharesBytes(In, Holder); })) {
+    if (llvm::any_of(llvm::ArrayRef(Op.Inputs, Op.NumInputs),
+                     [&](const NdVar &In) { return Bytes(In) & Remaining; })) {
       // The pop's one whole copy into its register.
       if (!Copied && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
           Op.Inputs[0] == Holder && Op.Output.isReg() &&
@@ -686,10 +714,17 @@ bool loadReadOnlyByReturn(const LowBlock &Block, size_t Load) {
       }
       return false;
     }
-    // Written over before anything reads it: the value goes nowhere.
-    if (sharesBytes(Op.Output, Holder))
+    Remaining &= ~Bytes(Op.Output);
+    if (!Remaining)
       return true;
   }
+  if (Returns)
+    return true;
+  if (!Holder.isReg() || Holder.Size != sizeof(uint64_t) ||
+      !llvm::is_contained(Layout.Registers, Holder.Offset))
+    return false;
+  Tail = StackSlotArgumentRead::Observer{
+      End.Inputs[0].Offset, 0, static_cast<uint8_t>(Holder.Offset / 8)};
   return true;
 }
 
@@ -834,7 +869,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     size_t Register;
     bool Read = false;
     bool Overwritten = false;
-    std::set<std::pair<va_t, int>> Observers;
+    std::set<StackSlotArgumentRead::Observer> Observers;
   };
   std::vector<PushedArgument> Pushed;
   const int64_t SlotLast = static_cast<int64_t>(TRI.PointerSize) - 1;
@@ -855,7 +890,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   bool ReturnsIncomingAddress = false;
   int StackArgs = 0, ExactStackArgs = 0;
   StackWordMask StackWordsRead = 0;
-  auto ReadRange = [&](const StackValue &A, unsigned Bytes) {
+  auto ReadRange = [&](const StackValue &A, unsigned Bytes,
+                       const LowBlock &Block, size_t I) {
     if (A.K == StackValue::Unknown) {
       ObserveSpills();
       Unknown = true;
@@ -871,10 +907,30 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       Unknown = true;
       return;
     }
-    if (Collecting)
-      for (PushedArgument &P : Pushed)
-        if (A.Lo <= P.Slot + SlotLast && P.Slot <= Last)
+    if (Collecting) {
+      // Follow a load to the exit only if it overlaps a live push. A
+      // single slot may have been pushed on several incoming paths.
+      bool Check =
+          A.Lo == A.Hi && Last < 0 && Block.Ops[I].Opcode == NdOp::LOAD;
+      std::optional<StackSlotArgumentRead::Observer> Tail;
+      for (PushedArgument &P : Pushed) {
+        if (P.Read || P.Overwritten || A.Lo > P.Slot + SlotLast ||
+            P.Slot > Last)
+          continue;
+        if (Check) {
+          const auto &Steps = Effect.Blocks[&Block - F.Blocks.data()];
+          if (loadUsedOnlyAtExit(Block, I, Steps, Layout, Tail) && !Tail)
+            return;
+          Check = false;
+        }
+        if (Tail)
+          P.Observers.insert(*Tail);
+        else
           P.Read = true;
+      }
+    }
+    if (Last < 0)
+      return;
     for (size_t K = 0; K < NumArgRegs; ++K)
       if (A.Lo < HomeSlot(K) + static_cast<int64_t>(Layout.SlotBytes) &&
           HomeSlot(K) <= Last) {
@@ -945,21 +1001,11 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_ADD:
       case NdOp::ATOMIC_CMPXCHG: {
-        // A pop of an alignment slot that nothing reads before the function
-        // returns reads none of the slots below the entry stack pointer: the
-        // register pushed there is read only where a call may read the slot
-        // (the pushes below).
         const StackValue Address = In(0);
         if (Op.Opcode != NdOp::LOAD || Address.K != StackValue::Unrelated)
           PendingPush = false;
-        const bool HandedBack =
-            Op.Opcode == NdOp::LOAD && Address.K == StackValue::Range &&
-            Address.Lo == Address.Hi &&
-            Address.Hi <= -static_cast<int64_t>(Op.Output.Size) &&
-            loadReadOnlyByReturn(Block, I);
-        if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            !HandedBack)
-          ReadRange(Address, Op.Output.Size);
+        if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+          ReadRange(Address, Op.Output.Size, Block, I);
         // An atomic also stores its value operands.
         for (unsigned K = 1; K < Op.NumInputs; ++K)
           LetOut(K);
@@ -1096,7 +1142,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
               FPRead = Bytes;
         }
         if (FPRead)
-          ReadRange(In(1), *FPRead);
+          ReadRange(In(1), *FPRead, Block, I);
         // An operation that may dereference a pointer into the incoming
         // slots is a read this summary cannot bound. Whole-word arithmetic
         // can still yield an address (masking alignment bits, for example);
@@ -1967,9 +2013,9 @@ namespace {
 bool isPlainStep(const RegisterStep &Step) {
   return Step.Callee == InvalidVA && !Step.TailCallee &&
          !Step.UnknownTailCall && !Step.VectorCopy && !Step.Bitwise &&
-         !Step.UnknownCall && Step.ImportCallee == InvalidVA &&
-         Step.ArgumentsFrom == InvalidVA && !Step.Exits &&
-         !Step.FixedArguments && !Step.FixedTailCall &&
+         !Step.LocalByte && !Step.UnknownCall &&
+         Step.ImportCallee == InvalidVA && Step.ArgumentsFrom == InvalidVA &&
+         !Step.Exits && !Step.FixedArguments && !Step.FixedTailCall &&
          !Step.CpuidIgnoresSubleaf && Step.SlotRead < 0;
 }
 
@@ -2089,7 +2135,7 @@ GPRFamilyMask guardedLeafArgumentWrites(const BinaryImage &Img,
   for (const RegisterBlock &B : Effect.Blocks) {
     auto &D = Demand.emplace_back();
     for (const RegisterStep &S : B.Steps) {
-      if (!isPlainStep(S) && !S.Exits)
+      if (!isPlainStep(S) && !S.LocalByte && !S.Exits)
         return 0;
       for (uint64_t Reg : Args) {
         const unsigned Family = Reg / 8;
@@ -3183,6 +3229,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   // The indirect tail jumps that leave for code whose reads are unknown, by
   // block and op, and the calls followed only by the return sequence.
   std::vector<std::pair<size_t, size_t>> UnknownTailJumps, LastCalls;
+  GPRFamilyMask PartialRegisters = 0;
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI) {
     const LowBlock &Block = F.Blocks[BI];
     Effect.BodyUnknown |=
@@ -3352,31 +3399,37 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         // A 32- or 64-bit write defines the whole register; a byte or word
         // write keeps the rest of the old value, which stays live exactly as
         // wide as a later read needs it.
-        const auto VectorOut = registerFamilyOf(Img.Arch, Op.Output.Offset);
-        const bool Vector =
-            VectorOut && VectorOut->first >= kX64VectorFamilyBase;
+        const auto Family = registerFamilyOf(Img.Arch, Op.Output.Offset);
+        const bool Vector = Family && Family->first >= kX64VectorFamilyBase;
         if (auto Merge = MergeWrites.find(I); Merge != MergeWrites.end()) {
-          if (auto Family = registerFamilyOf(Img.Arch, Op.Output.Offset))
+          if (Family) {
             Step.LowWrites[Family->first] =
                 std::max(Step.LowWrites[Family->first], Merge->second);
+            // SETcc can write its byte by merging it into the whole GPR.
+            // Track that byte just as for an explicit subregister write.
+            if (!Vector)
+              PartialRegisters |= Bit;
+          }
         } else if (Vector) {
           // A vector register is defined whole only by a write of all its
           // bytes; a narrower one at its start keeps the rest.
-          if (VectorOut->second == 0 && Op.Output.Size >= 16) {
+          if (Family->second == 0 && Op.Output.Size >= 16) {
             Step.Kills |= Bit;
             // Beside lanes of another register, the low bytes are a scalar's.
             if (Step.VectorCopy)
-              Step.LowWrites[VectorOut->first] = Step.VectorCopy->Computed;
-          } else if (VectorOut->second == 0)
-            Step.LowWrites[VectorOut->first] =
-                std::max(Step.LowWrites[VectorOut->first],
+              Step.LowWrites[Family->first] = Step.VectorCopy->Computed;
+          } else if (Family->second == 0)
+            Step.LowWrites[Family->first] =
+                std::max(Step.LowWrites[Family->first],
                          static_cast<uint8_t>(Op.Output.Size));
         } else if (Op.Output.Size >= 4)
           Step.Kills |= Bit;
-        else if (auto Family = gprFamilyOf(Img.Arch, Op.Output.Offset);
-                 Family && Op.Output.Offset % 8 == 0)
-          Step.LowWrites[*Family] = std::max<uint8_t>(
-              Step.LowWrites[*Family], static_cast<uint8_t>(Op.Output.Size));
+        else if (Family && Family->second == 0) {
+          Step.LowWrites[Family->first] =
+              std::max<uint8_t>(Step.LowWrites[Family->first],
+                                static_cast<uint8_t>(Op.Output.Size));
+          PartialRegisters |= Bit;
+        }
       }
       // A call whose arguments a contract at this site fixes reads exactly
       // those; it calls no function a summary describes.
@@ -3585,6 +3638,10 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   }
   summarizeIncomingStackReads(Img, F, Blocks, ArgumentSources, StackProbes,
                               Effect);
+  if (PartialRegisters && Img.Arch == Arch::X64 && lowBlocksShowEveryEntry(F) &&
+      !Effect.UnknownObservers && !Effect.BodyUnknown &&
+      !isGoCode(Img, F.Blocks.front().StartAddr))
+    markX64ArgumentBytes(Img, F, PartialRegisters, Effect);
   joinPlainSteps(Effect);
   if (!Effect.Unknown && !Effect.Incomplete &&
       ((Effect.Writes & kFPReturnWriteBit) || !Effect.Callees.empty())) {
@@ -3679,15 +3736,33 @@ static GPRReadWidths returnedVectorCopies(const RegisterBlock &Block) {
 /// bounds, a variadic import's, or one whose callee reads that position, or
 /// through an address.
 bool slotReadObserved(const StackSlotArgumentRead &Read,
-                      const std::map<va_t, int> &StackArgs,
+                      const CallRegisterSummaries &Summary,
+                      const std::set<va_t> &DispatchThunks,
                       const std::set<va_t> &VariadicImports) {
-  return (!Read.Unset && !Read.Readers.empty()) ||
-         llvm::any_of(Read.Observers, [&](const std::pair<va_t, int> &Call) {
-           if (Call.first == InvalidVA || VariadicImports.count(Call.first))
-             return true;
-           const auto Count = StackArgs.find(Call.first);
-           return Count == StackArgs.end() || Count->second > Call.second;
-         });
+  if (!Read.Unset && !Read.Readers.empty())
+    return true;
+  for (const auto &Call : Read.Observers) {
+    if (Call.Callee == InvalidVA || VariadicImports.count(Call.Callee))
+      return true;
+    if (Call.Restored) {
+      // A stated argument or an implicit observer is enough to keep the
+      // push. Missing proof and open-ended contracts keep it too.
+      const auto Proof = Summary.Unread.find(Call.Callee);
+      const auto Reads = Summary.EntryReads.find(Call.Callee);
+      if (*Call.Restored >= kX64VectorFamilyBase ||
+          DispatchThunks.count(Call.Callee) ||
+          Summary.VariadicFrom.count(Call.Callee) ||
+          Proof == Summary.Unread.end() ||
+          !provesUnread(Proof->second, *Call.Restored, Read.Width) ||
+          Reads == Summary.EntryReads.end() || Reads->second[*Call.Restored])
+        return true;
+      continue;
+    }
+    const auto Count = Summary.EntryStackArgs.find(Call.Callee);
+    if (Count == Summary.EntryStackArgs.end() || Count->second > Call.Position)
+      return true;
+  }
+  return false;
 }
 
 // One lookup per direct call, including calls to a partial summary.
@@ -3705,7 +3780,7 @@ struct ReadTarget {
 /// A partial target has only the reads certain before control leaves it.
 /// With \p Certain compute those reads for \p F itself, omitting what
 /// the code it leaves for may read.
-/// \p StackArgs and \p VariadicImports say which pushed arguments a call
+/// \p Summary and \p VariadicImports say which pushed arguments a call
 /// reads (RegisterStep::SlotRead).
 GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const llvm::DenseMap<va_t, ReadTarget> &Targets,
@@ -3713,7 +3788,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               GPRFamilyMask ArgumentFamilies,
                               const std::set<va_t> &DispatchThunks,
                               bool Certain,
-                              const std::map<va_t, int> &StackArgs,
+                              const CallRegisterSummaries &Summary,
                               const std::set<va_t> &VariadicImports) {
   const GPRFamilyMask VolatileFamilies =
       F.CallClobbers.value_or(ConventionVolatile);
@@ -3724,6 +3799,9 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
   struct LiveFamilies {
     GPRReadWidths Widths{};
     GPRFamilyMask Whole = 0;
+    // A return promises to preserve these registers. An unknown observer
+    // could also read an argument at full width. Neither is an entry read.
+    uint16_t Escapes = 0;
     bool ReturnsVector = false;
     bool operator==(const LiveFamilies &) const = default;
   };
@@ -3737,6 +3815,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
     if (writesVectorResult(Step))
       Live.ReturnsVector = false;
     Clear(Live, Step.Kills);
+    Live.Escapes &= ~Step.Kills;
     for (size_t I = 0; I < Live.Widths.size(); ++I) {
       if (Step.LowWrites[I] && Live.Widths[I] <= Step.LowWrites[I])
         Live.Widths[I] = 0;
@@ -3790,18 +3869,27 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
         State = {};
         if (ImportReads)
           joinReads(Live, *ImportReads);
-        else if (!Step.ResumesContext && !Certain)
-          for (size_t I = 0; I < Live.size(); ++I)
-            if ((ArgumentFamilies >> I) & 1)
-              Live[I] = 8;
+        else {
+          State.Escapes = F.ByteTransferTargets;
+          if (!Step.ResumesContext && !Certain)
+            for (size_t I = 0; I < Live.size(); ++I)
+              if ((ArgumentFamilies >> I) & 1)
+                Live[I] = 8;
+        }
       } else if (Step.UnknownCall || (Step.Callee != InvalidVA &&
                                       DispatchThunks.count(Step.Callee))) {
         Clear(State, VolatileFamilies);
         if (ImportReads)
           joinReads(Live, *ImportReads);
+        else
+          State.Escapes = F.ByteTransferTargets;
       } else if (Step.Callee != InvalidVA) {
         const auto Target = Targets.lookup(Step.Callee);
         Clear(State, Target.Writes.value_or(VolatileFamilies));
+        // Partial targets still contribute their certain reads. The
+        // unobserved part could consume any of the forwarded bytes.
+        if (!Target.Widths || Target.Partial)
+          State.Escapes = F.ByteTransferTargets;
         if (Target.Widths) {
           joinReads(Live, *Target.Widths);
           // The callee's summary leaves out the vector registers it saves
@@ -3831,13 +3919,21 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
           Copy->Output == kX64VectorFamilyBase)
         Copied = ResultBytes();
       const bool CopiedWhole = CopiesLow && ((State.Whole >> Copy->Output) & 1);
+      const auto &Byte = Step.LocalByte;
+      const bool OnlyLocalByte = Byte && Live[Byte->Output] <= 1 &&
+                                 !((State.Escapes >> Byte->Output) & 1);
       if (!CallsFirst)
         EndLives(State, Step);
       const uint8_t Subleaf = Live[x86reg::RCX / 8];
+      // The source's low byte is local. A separate later read of that
+      // source must still reach the entry at its own width.
+      const uint8_t Source = OnlyLocalByte ? Live[Byte->Source] : 0;
       joinReads(Live, Step.Reads);
+      if (OnlyLocalByte)
+        Live[Byte->Source] = Source;
       if (Step.SlotRead >= 0) {
         const StackSlotArgumentRead &Read = F.SlotReads[Step.SlotRead];
-        if (slotReadObserved(Read, StackArgs, VariadicImports))
+        if (slotReadObserved(Read, Summary, DispatchThunks, VariadicImports))
           Live[Read.Family] = std::max(Live[Read.Family], Read.Width);
       }
       if (Step.CpuidIgnoresSubleaf)
@@ -3888,10 +3984,12 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
         if (S < State.size()) {
           joinReads(Out.Widths, State[S].In.Widths);
           Out.Whole |= State[S].In.Whole;
+          Out.Escapes |= State[S].In.Escapes;
           Out.ReturnsVector |= State[S].In.ReturnsVector;
         }
       if (Block.Succs.empty()) {
         Out.Widths = returnedVectorCopies(Block);
+        Out.Escapes = F.ByteTransferTargets & ~VolatileFamilies;
         Out.ReturnsVector = true;
         if (Out.Widths[kX64VectorFamilyBase] &&
             !Out.Widths[kX64VectorFamilyBase + 1])
@@ -3916,6 +4014,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       Entry.Widths[I] = familyBytes(I);
   return Entry.Widths;
 }
+
 } // namespace
 
 std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
@@ -4218,6 +4317,7 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
              CallRegisterOutput Output) {
   const bool All = Output == CallRegisterOutput::All;
   bool NeedStack = All;
+  bool NeedUnread = All;
   // A Go function reads at entry exactly the register arguments its
   // stack-growth path spills, as a prototype fixes an import's reads.
   std::map<va_t, GPRReadWidths> WithGoArguments;
@@ -4229,6 +4329,12 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
   for (const auto &[Entry, Effect] : Funcs) {
     Ordered.emplace_back(Entry, Effect);
     NeedStack |= !Effect->SlotReads.empty();
+    if (!NeedUnread)
+      NeedUnread = llvm::any_of(Effect->SlotReads, [](const auto &Read) {
+        return llvm::any_of(Read.Observers, [](const auto &Call) {
+          return Call.Restored.has_value();
+        });
+      });
     if (Effect->GoArgumentReads && !PrototypeEntryReads.count(Entry)) {
       if (Fixed != &WithGoArguments) {
         WithGoArguments = PrototypeEntryReads;
@@ -4239,8 +4345,10 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
   }
   const std::map<va_t, GPRReadWidths> &FixedEntryReads = *Fixed;
   CallRegisterSummaries Result;
-  if (All) {
+  // A restored slot requires the same proof in an intermediate solve.
+  if (NeedUnread)
     Result.Unread = proveUnreadCallRegisters(Funcs, Stated);
+  if (All) {
     for (const auto &[Entry, Effect] : Ordered)
       if (!Effect->Incomplete && !Effect->ExitConstants.empty() &&
           !DispatchThunks.count(Entry))
@@ -4264,7 +4372,7 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
       const auto Known = Stated.find(Entry);
       const int From = Known == Stated.end() ? Effect->VariadicFrom
                                              : Known->second.VariadicFrom;
-      if (All && From >= 0)
+      if (NeedUnread && From >= 0)
         Result.VariadicFrom.emplace_hint(Result.VariadicFrom.end(), Entry,
                                          From);
       if (Effect->UnknownStackReads || (Known != Stated.end() && From >= 0) ||
@@ -4359,6 +4467,12 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
         continue;
       }
     }
+    // A restored register can be read through its stack slot even
+    // without a direct call step naming the same target.
+    for (const auto &Read : Effect->SlotReads)
+      for (const auto &Call : Read.Observers)
+        if (Call.Restored && Call.Callee != InvalidVA)
+          Dependencies.push_back(Call.Callee);
     const bool Partial = Declared || Effect->UnknownEntryReads;
     for (const RegisterBlock &Block : Effect->Blocks)
       for (const RegisterStep &Step : Block.Steps) {
@@ -4589,7 +4703,7 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
               entryLiveWidths(*Solved[I].Effect, Targets, VolatileFamilies,
                               ArgumentFamilies, DispatchThunks,
                               Solved[I].Partial || Known != Stated.end(),
-                              Result.EntryStackArgs, VariadicImports));
+                              Result, VariadicImports));
     if (Known != Stated.end())
       OmitVariable(Next, Known->second.Variable);
     if (Next == Widths)

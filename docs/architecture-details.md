@@ -32467,6 +32467,17 @@ registers flow over the exceptional edges. A pad reads any other register only
 where its value does not matter, so 0 stands for it. The fast route reads the
 same definition.
 
+On x64 a protected instruction can fault before a write in the same block.
+If a load writes RBX, the pad sees the RBX from before the load and the
+ordinary continuation sees the loaded value. For each preserved integer
+register the pad reads, `X64LandingPadReads` identifies writes at or after
+the first possible fault. `MedSSA` keeps the earlier value live on the
+exceptional edge and takes its version before the instruction starts.
+A write between two possible faults leaves the value on that edge unknown.
+The same holds if an ordinary branch from that block reaches the pad
+after the write. Both paths share one SSA argument for that predecessor.
+When the pad has a single incoming value it gets an explicit copy there.
+
 A Windows x64, ARM or AArch64 SEH handler root gives each nonvolatile register
 the one SSA version it has on entry to every protected block when no protected
 operation writes it, and an unknown value otherwise (`MedSSA`). ARM and AArch64
@@ -35708,6 +35719,15 @@ that floating-result evidence still cannot borrow the declaration. Recovery
 compares types with the shared structural source-type equality and checks
 parameter carrier widths and registers explicitly. Recreating the same type
 while recovering a recursive call does not invalidate a fixed prototype.
+
+On x64, source call recovery also checks a scalar floating result inferred
+from a body already read for its arguments. If a selected caller consumes
+the integer result and no caller consumes the floating result, the same
+byte-demand analysis used for a selected body settles the call and its
+declaration together. A wrapper can forward a floating result to another
+reader. A plain return alone supplies no evidence. This decision belongs to
+the current selection and leaves the cached body and explicit prototypes
+unchanged.
 
 The shared MBA mask partition owner retains complementary XOR words after
 opposite modular offsets. It can reduce `M-(M&Q)` without borrowing and combine
