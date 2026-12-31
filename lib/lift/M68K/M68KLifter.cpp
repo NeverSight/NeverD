@@ -44,13 +44,30 @@ bool isBitOperation(unsigned Id) {
 
 uint32_t relative(const cs_insn &I, int32_t Displacement) {
   // A branch counts from the next word. A PC-relative operand counts from
-  // its own extension word. A register mask (MOVEM) or immediate bit number
-  // (BTST) precedes it, while later destination words do not affect the base.
-  const bool Prefix =
-      I.id == M68K_INS_MOVEM ||
-      (I.id == M68K_INS_BTST && I.detail->m68k.operands[0].type == M68K_OP_IMM);
-  return uint32_t(I.address) + (Prefix ? 2 * Word : Word) +
-         uint32_t(Displacement);
+  // its own extension word. Account for fields before that word, never for
+  // a MOVE destination that follows the source.
+  const auto &D = I.detail->m68k;
+  const auto &First = D.operands[0];
+  const bool LongMath = D.op_size.cpu_size == M68K_CPU_SIZE_LONG &&
+                        (I.id == M68K_INS_MULU || I.id == M68K_INS_MULS ||
+                         I.id == M68K_INS_DIVU || I.id == M68K_INS_DIVS ||
+                         I.id == M68K_INS_DIVUL || I.id == M68K_INS_DIVSL);
+  unsigned Prefix = 0;
+  if (I.id == M68K_INS_CMPI)
+    Prefix = D.op_size.cpu_size == M68K_CPU_SIZE_LONG ? Long : Word;
+  else if (I.id == M68K_INS_MOVEM || I.id == M68K_INS_CALLM ||
+           I.id == M68K_INS_CMP2 || I.id == M68K_INS_CHK2 || LongMath ||
+           First.mem.bitfield ||
+           (I.id == M68K_INS_BTST && First.type == M68K_OP_IMM))
+    Prefix = Word;
+  return uint32_t(I.address) + Word + Prefix + uint32_t(Displacement);
+}
+
+bool pcRelative(m68k_address_mode Mode) {
+  return Mode == M68K_AM_PCI_DISP || Mode == M68K_AM_PCI_INDEX_8_BIT_DISP ||
+         Mode == M68K_AM_PCI_INDEX_BASE_DISP ||
+         Mode == M68K_AM_PC_MEMI_PRE_INDEX ||
+         Mode == M68K_AM_PC_MEMI_POST_INDEX;
 }
 
 std::optional<uint32_t> staticAddress(const cs_insn &I, const Operand &O) {
@@ -59,6 +76,15 @@ std::optional<uint32_t> staticAddress(const cs_insn &I, const Operand &O) {
   switch (O.address_mode) {
   case M68K_AM_PCI_DISP:
     return relative(I, O.mem.disp);
+  case M68K_AM_PCI_INDEX_BASE_DISP:
+  case M68K_AM_AREGI_INDEX_BASE_DISP:
+    if (O.mem.index_reg != M68K_REG_INVALID)
+      return std::nullopt;
+    if (O.mem.base_reg == M68K_REG_INVALID)
+      return uint32_t(O.mem.in_disp);
+    if (O.mem.base_reg == M68K_REG_PC)
+      return relative(I, O.mem.in_disp);
+    return std::nullopt;
   case M68K_AM_ABSOLUTE_DATA_LONG:
     return uint32_t(O.mem.address);
   case M68K_AM_ABSOLUTE_DATA_SHORT:
@@ -258,32 +284,70 @@ struct State : IntegerLiftState {
     return Displacement ? op(NdOp::INT_ADD, Base, imm(Displacement)) : Base;
   }
 
+  enum class IndexForm { Brief, Full, Preindexed, Postindexed };
+
+  NdVar indexed(const Operand &O, IndexForm Form) {
+    const bool Brief = Form == IndexForm::Brief;
+    const bool Post = Form == IndexForm::Postindexed;
+    const bool Indirect = Post || Form == IndexForm::Preindexed;
+    const auto &M = O.mem;
+    if ((!Brief || M.scale > 1) && CPU != Core::M68020)
+      refuse();
+    const int32_t Displacement = Brief ? M.disp : M.in_disp;
+    NdVar Base;
+    if (M.base_reg == M68K_REG_PC && pcRelative(O.address_mode))
+      Base = NdVar::dataAddress(relative(I, Displacement), Long);
+    else if (isAddress(M.base_reg))
+      Base = add(full(M.base_reg), Displacement);
+    else if (M.base_reg == M68K_REG_INVALID && !Brief)
+      Base = NdVar::dataAddress(uint32_t(Displacement), Long);
+    else
+      refuse();
+
+    // The index is part of the pointer address for preindexing, and part
+    // of the final address for postindexing. Apply the outer displacement last.
+    if (Post)
+      Base = load(Base, Long);
+    if (M.index_reg != M68K_REG_INVALID) {
+      auto Index = full(M.index_reg);
+      if (!M.index_size)
+        Index = resize(resize(Index, Word), Long, true);
+      if (M.scale > 1)
+        Index = op(NdOp::INT_MULT, Index, imm(M.scale));
+      Base = op(NdOp::INT_ADD, Base, Index);
+    } else if (Brief || Post) {
+      refuse();
+    }
+    if (Form == IndexForm::Preindexed)
+      Base = load(Base, Long);
+    return Indirect ? add(Base, M.out_disp) : Base;
+  }
+
   NdVar addressOf(const Operand &O) {
-    if (const auto A = staticAddress(I, O))
-      return NdVar::dataAddress(*A, Long);
     if (O.type != M68K_OP_MEM || O.mem.bitfield)
       refuse();
-    const bool PC = O.address_mode == M68K_AM_PCI_INDEX_8_BIT_DISP;
-    if (!PC && !isAddress(O.mem.base_reg))
-      refuse();
+    if (const auto A = staticAddress(I, O))
+      return NdVar::dataAddress(*A, Long);
     switch (O.address_mode) {
     case M68K_AM_REGI_ADDR:
     case M68K_AM_REGI_ADDR_POST_INC:
     case M68K_AM_REGI_ADDR_PRE_DEC:
-      return full(O.mem.base_reg);
     case M68K_AM_REGI_ADDR_DISP:
+      if (!isAddress(O.mem.base_reg))
+        refuse();
       return add(full(O.mem.base_reg), O.mem.disp);
     case M68K_AM_PCI_INDEX_8_BIT_DISP:
-    case M68K_AM_AREGI_INDEX_8_BIT_DISP: {
-      if (O.mem.scale > 1)
-        refuse();
-      auto Index = full(O.mem.index_reg);
-      if (!O.mem.index_size)
-        Index = resize(resize(Index, Word), Long, true);
-      const auto Base = PC ? NdVar::dataAddress(relative(I, O.mem.disp), Long)
-                           : add(full(O.mem.base_reg), O.mem.disp);
-      return op(NdOp::INT_ADD, Base, Index);
-    }
+    case M68K_AM_AREGI_INDEX_8_BIT_DISP:
+      return indexed(O, IndexForm::Brief);
+    case M68K_AM_PCI_INDEX_BASE_DISP:
+    case M68K_AM_AREGI_INDEX_BASE_DISP:
+      return indexed(O, IndexForm::Full);
+    case M68K_AM_PC_MEMI_PRE_INDEX:
+    case M68K_AM_MEMI_PRE_INDEX:
+      return indexed(O, IndexForm::Preindexed);
+    case M68K_AM_PC_MEMI_POST_INDEX:
+    case M68K_AM_MEMI_POST_INDEX:
+      return indexed(O, IndexForm::Postindexed);
     default:
       refuse();
     }
@@ -352,8 +416,7 @@ struct State : IntegerLiftState {
   void write(const Place &P, NdVar Value) {
     if (P.O.type == M68K_OP_REG)
       writeData(P.O.reg, Value);
-    else if (P.O.type == M68K_OP_MEM && P.O.address_mode != M68K_AM_PCI_DISP &&
-             P.O.address_mode != M68K_AM_PCI_INDEX_8_BIT_DISP)
+    else if (P.O.type == M68K_OP_MEM && !pcRelative(P.O.address_mode))
       emit(NdOp::STORE, {}, {P.EA, Value});
     else
       refuse();

@@ -170,6 +170,85 @@ TEST_F(M68KInstruction, KeepsLaterModeTargetsEvenAndWithinTheAddressSpace) {
   }
 }
 
+TEST_F(M68KInstruction, LaterScaledIndexesExtendBeforeScaling) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  CPU.setRegister(A0, Base);
+  CPU.setRegister(D1, 0x8000fffe);
+  const auto A1 = m68k::address(1);
+  ASSERT_TRUE(execute({0x43, 0xf0, 0x14, 3})); // 3(A0,D1.W*4)
+  EXPECT_EQ(CPU.getRegister(A1), Base - 5);
+  ASSERT_TRUE(execute({0x45, 0xf0, 0x1b, 0x20, 0, 4}));
+  EXPECT_EQ(CPU.getRegister(m68k::address(2)), Base + 0x20000);
+  ASSERT_TRUE(execute({0x43, 0xfb, 0x13, 0x20, 0, 8}));
+  EXPECT_EQ(CPU.getRegister(A1), PC + 6);
+  CPU.setRegister(D1, 4);
+  ASSERT_TRUE(execute({0x43, 0xf0, 0x1d, 0xa0, 0, 32}));
+  EXPECT_EQ(CPU.getRegister(A1), 48u);
+}
+
+TEST_F(M68KInstruction, FullIndirectModesReadThePointerAtDifferentOffsets) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data() + 4, Base + 24);
+  llvm::support::endian::write32be(Data.data() + 12, Base + 48);
+  llvm::support::endian::write32be(Data.data() + 40, 0x12345678);
+  CPU.setRegister(A0, Base);
+  CPU.setRegister(D1, 2);
+  const auto A1 = m68k::address(1);
+  // LEA itself reads the 32-bit pointer. The outer displacement is -8.
+  ASSERT_TRUE(execute({0x43, 0xf0, 0x1d, 0x22, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(A1), Base + 40);
+  ASSERT_TRUE(execute({0x43, 0xf0, 0x1d, 0x26, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(A1), Base + 24);
+  ASSERT_TRUE(execute({0x43, 0xf0, 1, 0x62, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(A1), Base + 16);
+  ASSERT_TRUE(execute({0x43, 0xfb, 0x1d, 0x26, 0x10, 2, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(A1), Base + 24);
+  ASSERT_TRUE(execute({0x20, 0x30, 0x1d, 0x22, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x12345678u);
+}
+
+TEST_F(M68KInstruction, PCRelativeOperandFollowsEveryPrefixWord) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  Data[4] = 0x33;
+  llvm::support::endian::write32be(Data.data() + 6, 0x12345678);
+  llvm::support::endian::write32be(Data.data() + 12, 0xfeedface);
+  ASSERT_TRUE(execute({0x0c, 0x3a, 0, 0x33, 0x10, 0}));
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  ASSERT_TRUE(execute({0x0c, 0xba, 0x12, 0x34, 0x56, 0x78, 0x10, 0}));
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  CPU.setRegister(D1, 2);
+  ASSERT_TRUE(execute({0x4c, 0xfb, 0, 1, 0x1d, 0x20, 0x10, 0}));
+  EXPECT_EQ(CPU.getRegister(D0), 0xfeedfaceu);
+}
+
+TEST_F(M68KInstruction, FullModeSuppressionCanRecoverDirectJumpTargets) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0xfb, 1, 0x60, 0, 32}));
+  EXPECT_EQ(Ops.back().Opcode, NdOp::BRANCH);
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, PC + 34);
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0xf0, 1, 0xf0, 0, 0, 0x20, 0}));
+  EXPECT_EQ(Ops.back().Opcode, NdOp::BRANCH);
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, Base);
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0xf0, 0x1d, 0x26, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(Ops.back().Opcode, NdOp::INDIR_BR);
+}
+
+TEST_F(M68KInstruction, PostincrementPrecedesIndirectDestinationEvaluation) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data(), 0x10203040);
+  llvm::support::endian::write32be(Data.data() + 12, Base + 40);
+  llvm::support::endian::write32be(Data.data() + 16, Base + 56);
+  CPU.setRegister(A0, Base);
+  CPU.setRegister(D1, 2);
+  ASSERT_TRUE(execute({0x21, 0x98, 0x1d, 0x22, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(CPU.getRegister(A0), Base + 4);
+  EXPECT_EQ(read(NdVar::cst(Base + 48, 4), 4), 0x10203040u);
+  EXPECT_EQ(read(NdVar::cst(Base + 32, 4), 4), 0u);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
