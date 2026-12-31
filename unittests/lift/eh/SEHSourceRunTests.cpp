@@ -497,6 +497,17 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
   }
 }
 
+/// A byte result can follow a call that did not define RAX. The same byte
+/// write on a word result must preserve everything above it.
+TEST(SEHSourceRuns, AByteWriteKeepsExactlyTheResultItsCallerReads) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"result_byte.c", "result_byte.s"},
+                                "views 13 13 1805 3 2829 5 4",
+                                Level});
+  }
+}
+
 /// Both the guarded read and the handler hand four integers and a callback
 /// to a function that uses the return value of its one indirect call.
 TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {

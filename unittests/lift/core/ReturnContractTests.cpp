@@ -882,6 +882,103 @@ TEST(ReturnContracts, AnUnreadViewOfTheReturnRegisterReadsNothing) {
   EXPECT_EQ(settle({releasing(), Caller}), (std::vector<bool>{true, false}));
 }
 
+TEST(ReturnContracts, APartialWriteKeepsTheCallBytesReadByAnOuterCaller) {
+  constexpr va_t Inner = 0x3000;
+  enum Source {
+    Whole,
+    Unrelated,
+    UpperOnly,
+    Short,
+    Unwritten,
+    Declared,
+    Unknown,
+    Partial,
+    Conflicting,
+    Unobserved,
+    NoSSA,
+    Opaque,
+    Recursive
+  };
+  for (bool Mask : {false, true})
+    for (Source Kind :
+         {Whole, Unrelated, UpperOnly, Short, Unwritten, Declared, Unknown,
+          Partial, Conflicting, Unobserved, NoSSA, Opaque, Recursive})
+      for (uint16_t Read : {1, 2, 4, 8}) {
+        SCOPED_TRACE(testing::Message() << Mask << ':' << Kind << ':' << Read);
+        const auto N = MedVar::makeConst(13, 1);
+        const auto High = sized(temporary(2), 7);
+        auto Call = callTo(Kind == Recursive ? CalleeEntry : Inner, 1);
+        if (Kind == Unknown)
+          Call = operation(NdOp::INDIR_CALL, rax(1), {temporary(7)});
+        std::vector<MedOp> Ops{Call};
+        if (Mask) {
+          Ops.push_back(operation(NdOp::INT_AND, temporary(2),
+                                  {rax(1), MedVar::makeConst(~0xffULL, 8)}));
+          Ops.push_back(operation(NdOp::INT_OR, rax(2),
+                                  {temporary(2), MedVar::makeConst(13, 8)}));
+        } else {
+          Ops.push_back(operation(NdOp::SUBBYTES, High,
+                                  {rax(1), MedVar::makeConst(1, 8)}));
+          Ops.push_back(operation(NdOp::CONCAT, rax(2), {High, N}));
+        }
+        Ops.push_back(returning(rax(2)));
+        auto Wrapper = function(CalleeEntry, {block(std::move(Ops))});
+        Wrapper.ReturnType = NdType::makeInt(1);
+        Wrapper.DefinedReturnBytes = 1;
+        Wrapper.SourceParametersBound = Kind == Declared;
+        auto Body = function(
+            Inner, {block({operation(NdOp::COPY, rax(1),
+                                     {MedVar::makeConst(0x123456789ULL, 8)}),
+                           returning(rax(1))})});
+        if (Kind == Unwritten)
+          Body = function(Inner, {block({seed(), returning(rax(0))})});
+        if (Kind == Short)
+          Body.ReturnType = NdType::makeInt(1);
+        if (Kind == Partial)
+          Body.Blocks.push_back(block({returning(rax(0))}));
+        if (Kind == NoSSA)
+          Body.SkippedSSA = true;
+        if (Kind == Opaque)
+          Body = function(
+              Inner,
+              {block({operation(NdOp::INDIR_CALL, rax(1), {temporary(7)}),
+                      operation(NdOp::INT_ADD, rax(2),
+                                {rax(1), MedVar::makeConst(1, 8)}),
+                      returning(rax(2))})});
+        if (Kind == Unrelated || Kind == Conflicting) {
+          // A flag and its temporary can share the same ID and version.
+          // A collision on the returned value itself has no unique proof.
+          auto &B = Body.Blocks.front().Ops;
+          const auto T = sized(temporary(Kind == Unrelated ? 7 : 0), 1);
+          auto Flag = T;
+          Flag.Kind = MedVar::Flag;
+          const auto Zero = MedVar::makeConst(0, 1);
+          B.insert(B.begin(), operation(NdOp::INT_EQUAL, T, {Zero, Zero}));
+          B.insert(B.begin(), operation(NdOp::INT_EQUAL, Flag, {Zero, Zero}));
+        }
+        const auto Slice = sized(temporary(3), Kind == UpperOnly ? 1 : Read);
+        const auto Offset =
+            MedVar::makeConst(Kind == UpperOnly ? Read - 1 : 0, 8);
+        auto Caller =
+            callerRunning({operation(NdOp::SUBBYTES, Slice, {rax(1), Offset}),
+                           operation(NdOp::STORE, {}, {temporary(4), Slice})});
+        if (Kind == Unobserved)
+          Caller = callerRunning({});
+        const auto R =
+            Mask ? settled({Caller, Wrapper, Body}, BinaryFormat::COFF)
+                 : settled({Body, Wrapper, Caller}, BinaryFormat::COFF);
+        const auto &After = R.MedFuncs[1];
+        const bool Complete =
+            Kind == Whole || Kind == Unrelated || Kind == UpperOnly;
+        const unsigned Width = Complete ? Read : 1;
+        ASSERT_TRUE(After.ReturnType);
+        EXPECT_EQ(After.ReturnType->Size, Width);
+        EXPECT_EQ(After.DefinedReturnBytes, Width == 8 ? 0u : Width);
+        if (Width > 1)
+          EXPECT_FALSE(R.MedFuncs[Mask ? 2 : 0].ReturnsNoValue);
+      }
+}
+
 TEST(ReturnContracts, TheBytesASetccMergesOverReadNothing) {
   // `call release; setne %al; mov %al, (%rbx)`: the store reads the byte
   // written, not what the call left above it.  The merge then reads zero in

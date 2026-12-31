@@ -838,6 +838,7 @@ class DefinedLowBytes {
   mutable std::set<Key> *Unsolved = nullptr;
   const TargetRegInfo &TRI;
   const std::map<va_t, uint16_t> *FloatReturns;
+  const std::map<va_t, uint16_t> *IntegerReturns;
 
   /// The value \p K names in the solve: its last clobber's, else its PHI's,
   /// else its definition's output; null where none defines it.
@@ -963,9 +964,12 @@ class DefinedLowBytes {
 
   /// Whether \p V is what a call left as its integer result, or bytes of
   /// it, on every path: the upper bytes a write of the low ones keeps after
-  /// `call g; mov al, 1; ret` are no bytes the function defines, whatever g
-  /// returns.
+  /// `call g; mov al, 1; ret` do not by themselves establish a wide result.
   bool callResult(const MedVar &V) const {
+    // An observed wide result has a separate proof in evaluate. Let the
+    // ordinary byte transfers carry those known widths through the merge.
+    if (IntegerReturns)
+      return false;
     std::set<Key> Seen;
     std::vector<MedVar> Work{V};
     bool Called = false;
@@ -1013,6 +1017,8 @@ class DefinedLowBytes {
       return std::min(C->second->PreservedPrefixSize,
                       (*this)(C->second->PreservedInput));
     if (const auto P = Phis.find(K); P != Phis.end()) {
+      if (IntegerReturns && P->second->Args.empty())
+        return 0;
       uint16_t Result = Value.Size;
       for (const auto &[Pred, Input] : P->second->Args)
         Result = std::min(Result, (*this)(Input));
@@ -1024,6 +1030,21 @@ class DefinedLowBytes {
     if (It == Defs.end())
       return 0;
     const MedOp &Op = *It->second;
+    if (IntegerReturns && Op.Dead)
+      return 0;
+    if (IntegerReturns &&
+        (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
+      if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst() ||
+          Op.Output.Kind != MedVar::Reg ||
+          Op.Output.RegOff != TRI.IntReturnReg || Op.SourceCallHint ||
+          Op.ScalarCallSignature || Op.CalleeFloatReturnBytes ||
+          Op.RegisterContract != CallRegisterContract::Platform)
+        return 0;
+      const auto Found = IntegerReturns->find(Op.Inputs[0].ConstVal);
+      return Found == IntegerReturns->end()
+                 ? 0
+                 : std::min(Value.Size, Found->second);
+    }
     if (mipsScalarMedShapeIsValid(Op) &&
         static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
             Intrinsic::MIPSUnpredictable)
@@ -1090,16 +1111,19 @@ class DefinedLowBytes {
                                                                  : Low;
       }
     }
-    return Value.Size;
+    // The ordinary type pass takes a computation at its result width.
+    // A wider caller contract needs an actual proof through its operands.
+    return IntegerReturns ? 0 : Value.Size;
   }
 
 public:
   DefinedLowBytes(const MedFunc &Func, const std::map<Key, const MedOp *> &Defs,
                   const std::map<Key, const PhiNode *> &Phis,
                   const TargetRegInfo &TRI,
-                  const std::map<va_t, uint16_t> *FloatReturns)
+                  const std::map<va_t, uint16_t> *FloatReturns,
+                  const std::map<va_t, uint16_t> *IntegerReturns = nullptr)
       : Func(Func), Defs(Defs), Phis(Phis), TRI(TRI),
-        FloatReturns(FloatReturns) {
+        FloatReturns(FloatReturns), IntegerReturns(IntegerReturns) {
     for (const MedCallClobber &Clobber : Func.CallClobbers)
       Clobbers[{Clobber.Value.Id, Clobber.Value.SSAVer}] = &Clobber;
     for (const MedBlock &Block : Func.Blocks)
@@ -1115,6 +1139,9 @@ public:
     if (V.Kind == MedVar::Unspecified)
       return 0;
     const Key K{V.Id, V.SSAVer};
+    if (IntegerReturns)
+      if (const auto *Def = valueOf(K); Def && Def->Kind != V.Kind)
+        return 0;
     if (V.Kind == MedVar::Reg && V.SSAVer == 0 && !Phis.count(K)) {
       const auto Op = Defs.find(K);
       const bool EntryCopy =
@@ -1144,6 +1171,41 @@ public:
     return It == Bytes.end() ? 0 : std::min(V.Size, It->second);
   }
 };
+
+uint16_t
+definedIntegerResultBytes(const MedFunc &Func, Arch TheArch,
+                          llvm::ArrayRef<MedVar> Exits,
+                          const std::map<va_t, uint16_t> &CalleeBytes) {
+  if (Func.SkippedSSA || Exits.empty())
+    return 0;
+  using Key = std::pair<int, int>;
+  std::map<Key, const MedOp *> Defs;
+  std::map<Key, const PhiNode *> Phis;
+  std::set<Key> Ambiguous;
+  for (const auto &Block : Func.Blocks) {
+    for (const auto &Op : Block.Ops)
+      if (Op.Output.Size &&
+          !Defs.emplace(Key{Op.Output.Id, Op.Output.SSAVer}, &Op).second)
+        Ambiguous.emplace(Op.Output.Id, Op.Output.SSAVer);
+    for (const auto &Phi : Block.Phis)
+      if (Phi.Output.Size &&
+          !Phis.emplace(Key{Phi.Output.Id, Phi.Output.SSAVer}, &Phi).second)
+        return 0;
+  }
+  // A flag and a temporary for the same test can share a key. Neither
+  // supplies a known value, but a separate return PHI can still do so.
+  for (const auto &K : Ambiguous)
+    Defs.erase(K);
+  for (const auto &[K, Phi] : Phis)
+    if (Defs.contains(K) || Ambiguous.contains(K))
+      return 0;
+  const auto &TRI = getTargetRegInfo(TheArch);
+  DefinedLowBytes Defined(Func, Defs, Phis, TRI, nullptr, &CalleeBytes);
+  uint16_t Bytes = TRI.FullRegWidth;
+  for (const auto &Value : Exits)
+    Bytes = std::min(Bytes, Defined(Value));
+  return Bytes;
+}
 
 /// The width of the floating member \p Slice takes whole from a record a call
 /// returns in registers (MedOp::RegisterReturnFields), or 0.

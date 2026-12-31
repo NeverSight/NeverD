@@ -11012,6 +11012,14 @@ result a caller reads; and
 `AConstantTheCodeHeldIsNoResult` and
 `AFloatResultReadsNoIntegerItsFunctionHandsBack` compile and run the C of
 such functions, which a null argument must not trap.
+
+`ReturnContracts.APartialWriteKeepsTheCallBytesReadByAnOuterCaller`
+checks a Win64 byte write over a direct call result. It varies the read
+width, the definition on each exit and whether the caller reads only
+an upper byte. `SEHSourceRuns.AByteWriteKeepsExactlyTheResultItsCallerReads`
+runs two entry points that both write AL. One returns a byte. The other
+must return the remaining bytes of the selected 64-bit value as well.
+
 `ReturnContracts.OnlyAProvenChoiceOfReturnValuesOutweighsABareReturn`
 checks distinct scalar results at their inferred width, incidental stores,
 disconnected blocks and the provenance of indirect edges.

@@ -15,6 +15,7 @@
 
 #include "neverd/ir/med/MedIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <map>
@@ -34,6 +35,13 @@ bool visitOriginalMemoryPointerInputs(
 void inferMedTypes(
     MedFunc &Func, Arch TheArch,
     const std::map<va_t, uint16_t> *CalleeFloatReturns = nullptr);
+
+/// Recheck an integer result against actual call widths. A call absent
+/// from the map supplies no defined bytes. All exits must agree on the
+/// low prefix, including bytes retained through sub-register writes.
+uint16_t definedIntegerResultBytes(const MedFunc &Func, Arch TheArch,
+                                   llvm::ArrayRef<MedVar> Exits,
+                                   const std::map<va_t, uint16_t> &CalleeBytes);
 
 /// Refresh inferred parameter types after call recovery changes the carrier
 /// list. Preserve explicit source signatures and the return/local types.

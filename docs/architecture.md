@@ -7241,10 +7241,10 @@ unknown. The values an operation defines beside its output
 (`MedOp::IntrinsicOutputs`) are defined whole: taken for values nothing
 defines, the pointers a `rep movsq` leaves made a later byte write the whole
 of Go's `memmove` result.
-The bytes a write keeps above a call's integer result are no bytes the
-function defines either (`DefinedLowBytes::callResult`): after `call g; mov
-al, [rbx]; ret` the function returns a byte, whatever g returns, also where
-the calls of several paths join before the write. Such a function's return
+By default a write that leaves the upper bytes of a call result in place
+does not define them (`DefinedLowBytes::callResult`). After `call g; mov
+al, [rbx]; ret` the function returns a byte, also where the calls of
+several paths join before the write. Such a function's return
 needs only the bytes it defines (`MedFunc::DefinedReturnBytes`, recorded
 wherever every return defines fewer than the register holds), so no call's
 result is read by the return contracts for the bytes above
@@ -7253,6 +7253,16 @@ calls to `print` and to a drop glue whose tail calls end in
 `RawVecInner::deallocate`; the bytes above made each of those return a
 value, and `deallocate`'s tail call of `__rust_dealloc`, which returns
 nothing, a trap on the path that frees.
+
+On Win64 a direct caller can read some of those upper bytes. Before
+settling the call graph, `keepObservedCallBytes` checks the observed width
+against every return of the wrapper and its local callees. The inner
+proof starts with no call supplying any defined bytes. The wrapper can
+then use those proved widths through copies, masks, byte slices and
+joins. A wider result needs both a read and a definition. A declaration,
+an unknown callee or an unwritten return cannot provide that proof.
+The pass rechecks byte demand only for the wrappers whose widths changed.
+
 Where a return's operand is the address it returns to
 (`TargetRegInfo::ReturnOperandIsValue` false: AArch64's `ret` reads the link
 register), the result is the register's last whole write or whole PHI, in the

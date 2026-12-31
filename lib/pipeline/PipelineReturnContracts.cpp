@@ -89,6 +89,7 @@
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
+#include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -114,6 +115,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cassert>
 #include <map>
@@ -269,6 +271,8 @@ struct FunctionFacts {
     /// A return hands one back: directly, through the PHIs that merge it,
     /// or as the narrower or wider view of it a return reads.
     bool Returned = false;
+    /// Bytes of a direct integer result actually consumed here.
+    MedByteMask IntegerBytes = 0;
   };
   std::map<va_t, ResultUse> CallResults;
   /// The block and the value found by the shared return-register lookup.
@@ -843,6 +847,15 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
     FunctionFacts::ResultUse &Use = Facts.CallResults[*Callee];
     Use.Read |= Demand.reads(Call->Output);
     Use.Returned |= Demand.handsBack(Call->Output);
+    if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
+        !OmittedBodyDemand && !Func.SkippedSSA && !Call->Dead &&
+        Call->Opcode == NdOp::CALL && Call->NumInputs &&
+        Call->RegisterContract == CallRegisterContract::Platform &&
+        Call->Inputs[0].isConst() && Call->Inputs[0].ConstVal == *Callee &&
+        Call->Output.Kind == MedVar::Reg &&
+        Call->Output.RegOff == TRI.IntReturnReg && !Call->SourceCallHint &&
+        !Call->ScalarCallSignature && !Call->CalleeFloatReturnBytes)
+      Use.IntegerBytes |= Demand.bytesRead(Call->Output);
   }
   return Facts;
 }
@@ -1680,6 +1693,9 @@ public:
         States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
                                        ArgumentSources, OmittedBodyDemand);
     });
+    if (!OmittedBodyDemand && Img.Arch == Arch::X64 &&
+        Img.abiFormat() == BinaryFormat::COFF)
+      keepObservedCallBytes(ArgumentSources);
     if (Projection == MedStackProjection::Source)
       bindEmbeddedReturns();
     for (size_t I = 0; I < States.size(); ++I) {
@@ -1857,6 +1873,76 @@ private:
   std::set<va_t> TerminationHandlers;
   std::set<va_t> ExceptionFilters;
   std::set<va_t> CxxUnwindFunclets;
+
+  /// MOV AL after a call normally establishes a byte result. A wider
+  /// use outside the wrapper also needs the bytes the call supplied.
+  /// Check both boundaries before discounting any such call as unread.
+  void keepObservedCallBytes(const std::map<va_t, va_t> &ArgumentSources) {
+    std::map<va_t, MedByteMask> Observed;
+    for (const auto &S : States)
+      for (const auto &[Target, Use] : S.Facts.CallResults)
+        if (Use.IntegerBytes)
+          Observed[Target] |= Use.IntegerBytes;
+    const auto Defined =
+        [&](const State &S,
+            const std::map<va_t, uint16_t> &Callees) -> uint16_t {
+      if (!S.Settles || !S.IntegerResult || !S.Func->ReturnType ||
+          S.Func->DoesNotReturn || S.Func->ReturnsNoValue)
+        return 0;
+      llvm::SmallVector<MedVar, 4> Values;
+      for (const auto &Ret : S.Facts.Returns) {
+        if (!Ret.Value || Ret.Origin != ReturnRegister::Origin::Definition)
+          return 0;
+        Values.push_back(*Ret.Value);
+      }
+      return definedIntegerResultBytes(*S.Func, Img.Arch, Values, Callees);
+    };
+
+    // A call cannot justify its own width around a cycle. Establish
+    // each inner result with all calls contributing zero known bytes.
+    std::map<va_t, uint16_t> Proven;
+    std::vector<std::pair<size_t, uint16_t>> Wider;
+    for (const auto &[Entry, Mask] : Observed) {
+      const auto Target = IndexOf.find(Entry);
+      if (Target == IndexOf.end())
+        continue;
+      const auto &S = States[Target->second];
+      const auto &F = *S.Func;
+      const auto Low = F.DefinedReturnBytes;
+      if (!Low || !S.Settles || !F.ReturnType || F.ReturnType->Size != Low ||
+          Low >= TRI.FullRegWidth || !(Mask >> Low) ||
+          S.Facts.CallResults.empty())
+        continue;
+      const uint16_t Width = std::bit_ceil(unsigned(std::bit_width(Mask)));
+      if (Width > TRI.FullRegWidth || Defined(S, {}) >= Width)
+        continue;
+      std::map<va_t, uint16_t> Inputs;
+      for (const auto &[Callee, Use] : S.Facts.CallResults) {
+        const auto Inner = IndexOf.find(Callee);
+        if (Inner == IndexOf.end() || Callee == Entry)
+          continue;
+        auto [It, New] = Proven.try_emplace(Callee, 0);
+        if (New) {
+          const State &Body = States[Inner->second];
+          if (const auto Bytes = Defined(Body, {}))
+            It->second = std::min(Bytes, Body.Func->ReturnType->Size);
+        }
+        if (It->second)
+          Inputs.emplace(Callee, It->second);
+      }
+      if (!Inputs.empty() && Defined(S, Inputs) >= Width)
+        Wider.emplace_back(Target->second, Width);
+    }
+    // Decide against one snapshot, then recompute the byte demand of
+    // every changed wrapper before constructing the call graph.
+    for (const auto &[Index, Width] : Wider) {
+      auto &S = States[Index];
+      auto &F = Result.MedFuncs[S.Function];
+      F.DefinedReturnBytes = Width == TRI.FullRegWidth ? 0 : Width;
+      F.ReturnType = NdType::makeInt(Width);
+      S.Facts = collectFacts(F, TRI, Img, ArgumentSources, nullptr);
+    }
+  }
 
   // The first regparm argument can reach RET in EAX unchanged while another
   // edge leaves scratch data. A join on AMD64 can likewise merge unrelated
