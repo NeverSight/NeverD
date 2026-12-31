@@ -92,6 +92,8 @@
 
 주소 0의 진입점, 잘못된 세그먼트, 예약된 인코딩과 네 워드의 순서를 검사합니다. 호출 대상이 스택을 읽을 수 있을 때 저장한 값이 직접 전달되지 않는지, Fast가 지원하지 않는 입력을 명시하는지 확인합니다.
 
+반올림 모드, 예외 플래그와 메일박스의 비트 폭을 확인합니다. 조건 분기의 두 경로를 모두 테스트합니다. 분기 대상과 링크가 같은 레지스터를 사용해도 링크를 쓰기 전의 대상이 유지되어야 합니다. `iret`가 장치 상태를 통해 실행을 재개하는지 확인합니다.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

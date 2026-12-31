@@ -6200,6 +6200,10 @@ order of all four words. Check that a call that can read the stack prevents
 a saved value from being forwarded. Verify that Fast reports unsupported
 inputs explicitly.
 
+Check rounding modes, exception flags and mailbox widths. Test both outcomes
+of a conditional branch. A link write must preserve the old destination if
+the registers overlap. Check that `iret` resumes through the device state.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

@@ -2399,10 +2399,15 @@ argument occupies one register slot even if several words are read. The
 analysis can forward a saved stack value only when the slot is private and
 no callee can observe it.
 
-The decoder recognizes more instructions than the lifter can translate. The
-lifter handles integer operations and four extended single-precision
-comparisons. Unsupported effects such as channel I/O produce a diagnostic.
-Fast marks the affected function as omitted.
+The lifter handles integer operations, extended single precision, double
+precision and conversions. Floating-point helpers preserve the order of
+FPSCR reads and updates. Channel access and interrupt handling require a
+device model. The helper signatures are defined in
+`include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast can show a register save area even when the parameter count is unknown.
+In that case it marks the listing as partial and reads words from the entry
+registers. Saved words alone do not establish a variadic prototype.
 
 ## Mach-O object addresses
 

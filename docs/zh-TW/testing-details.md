@@ -92,6 +92,8 @@
 
 檢查位址零的進入點、格式錯誤的區段、保留編碼和四個字的順序。確認被呼叫的函式可以讀取堆疊時，不會直接轉送保存值。確認 Fast 明確指出不支援的輸入。
 
+檢查捨入模式、例外旗標和信箱位元寬度。測試條件分支的兩條路徑。目標暫存器與連結暫存器重疊時，寫入連結仍須保留原目標。檢查 `iret` 是否透過裝置狀態恢復執行。
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
