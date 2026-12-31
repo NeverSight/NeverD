@@ -200,6 +200,15 @@ APART void show_exchanged(void) {
          B == &First, *B, C == &Second, *C, D == &Last, *D, Fetched);
 }
 
+extern const unsigned *after_request(unsigned UseResult);
+APART void show_after_request(void) {
+  const unsigned *A = after_request(0);
+  const unsigned *B = after_request(1);
+  Last += 7;
+  printf("after %d %u %d %u %u\n", A == values() + 1, *A, B == &Last, *B,
+         Fetched);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -235,6 +244,7 @@ int main(void) {
   show_requests();
   show_replaced();
   show_exchanged();
+  show_after_request();
   show_index(0);
   show_index(2);
   show_index(3);

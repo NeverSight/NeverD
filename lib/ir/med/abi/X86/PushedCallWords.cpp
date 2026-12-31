@@ -61,8 +61,8 @@ void PushedCallWords::invalidate() {
 // Events
 //===----------------------------------------------------------------------===//
 
-static bool isStackPointer(const MedVar &V, const TargetRegInfo &TRI) {
-  return V.Kind == MedVar::Reg && V.Size == TRI.PointerSize &&
+bool PushedCallWords::isStackPointer(const MedVar &V) const {
+  return V.Kind == MedVar::Reg && V.Size == Word &&
          TRI.isStackPointer(V.RegOff);
 }
 
@@ -80,13 +80,12 @@ void PushedCallWords::collectEvents() {
   for (const MedBlock &Block : Func.Blocks) {
     const size_t At = position(Block);
     for (const MedOp &Op : llvm::reverse(Block.Ops))
-      if (isStackPointer(Op.Output, TRI)) {
+      if (isStackPointer(Op.Output)) {
         Leaves[At] = Deltas.query(Op.Output);
         break;
       }
-    const auto Phi = llvm::find_if(Block.Phis, [&](const PhiNode &P) {
-      return isStackPointer(P.Output, TRI);
-    });
+    const auto Phi = llvm::find_if(
+        Block.Phis, [&](const PhiNode &P) { return isStackPointer(P.Output); });
     if (Phi != Block.Phis.end())
       Entries[At].Stack = Deltas.query(Phi->Output);
     else if (Block.isFunctionEntry(Func.Entry) && Block.Preds.empty())
@@ -144,7 +143,7 @@ void PushedCallWords::collectEvents() {
         List.push_back({Anywhere ? EventKind::Barrier : EventKind::Store, I,
                         Stack, Place});
       }
-      if (isStackPointer(Op.Output, TRI)) {
+      if (isStackPointer(Op.Output)) {
         const auto Left = Deltas.query(Op.Output);
         List.push_back({EventKind::Stack, I, Stack, Left});
         Stack = Left;
@@ -342,11 +341,12 @@ PushedCallWords::Held PushedCallWords::before(size_t Block, size_t End, Query Q,
           break;
         if (Op.Opcode != NdOp::STORE ||
             Op.MemoryOrdering != NdMemoryOrdering::None || *E.Place > Q.Place ||
-            *E.Place + Bytes < Q.Place + Word ||
-            // A frame-relative spill can alias the top of the frame.
-            // Only a store through SP proves a push for an uncounted word.
-            (Q.Pushed &&
-             (E.Place != E.Stack || !isStackPointer(Op.Inputs[0], TRI))))
+            *E.Place + Bytes < Q.Place + Word)
+          return {};
+        // A spill through the frame pointer can coincide with SP just
+        // above a chain of pushes. Where a push is required, its store
+        // must use the stack pointer itself.
+        if (Q.Pushed && (E.Place != E.Stack || !isStackPointer(Op.Inputs[0])))
           return {};
         return Stored{Op.Inputs[1], static_cast<uint16_t>(Q.Place - *E.Place)};
       }

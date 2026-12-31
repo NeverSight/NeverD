@@ -205,10 +205,19 @@ struct VariableSym {
 /// extent is known; non-buffer objects are retained so an equal/overlapping
 /// address cannot silently borrow array capacity.
 struct DataObjectSym {
+  DataObjectSym() = default;
+  DataObjectSym(std::string Name, va_t Addr, uint64_t Size = 0,
+                bool IsBuffer = false, TypeRef Type = {})
+      : Name(std::move(Name)), Addr(Addr), Size(Size), IsBuffer(IsBuffer),
+        Type(std::move(Type)) {}
+
   std::string Name;
   va_t Addr = InvalidVA;
   uint64_t Size = 0;
   bool IsBuffer = false;
+  /// A unique public data symbol names this storage at link time. A local
+  /// variable with a source spelling alone does not provide this evidence.
+  bool HasLinkerName = false;
   /// Source declaration of this exact object, when the provider has one.
   /// Public symbols and unknown or conflicting declarations carry no type.
   TypeRef Type;
@@ -261,6 +270,13 @@ public:
   virtual ~DebugContext() = default;
 
   virtual std::optional<FunctionSym> resolveFunction(va_t Addr) const = 0;
+  /// The declaration of the function at \p Entry as a call of it knows it.
+  /// Where a linker gave several functions that compile alike one entry,
+  /// resolveFunction() describes the one of them the code is shown as; a call
+  /// may be of any, and has the types that all of them name.
+  virtual std::optional<FunctionSym> resolveCallee(va_t Entry) const {
+    return resolveFunction(Entry);
+  }
   /// The prototype of the routine named \p Name, by its C name, as the
   /// program's types declare it: a header library's for a routine another
   /// module exports, as the Windows kernel's headers declare what drivers
@@ -394,9 +410,11 @@ public:
   readOnlyDataRegion(va_t Addr) const {
     return std::nullopt;
   }
-  /// Name a data public at exactly \p Addr.  The default walks
-  /// allDataObjects(); providers that keep an uningested publics index
-  /// override this so `--func` does not have to materialize every S_PUB32.
+  /// The data object at exactly \p Addr, with the size and the type it is
+  /// declared with where the provider has them.  The default walks
+  /// allDataObjects(), which may leave both out; providers that keep an
+  /// uningested publics index override this so `--func` does not have to
+  /// materialize every S_PUB32.
   virtual std::optional<DataObjectSym> resolveDataObject(va_t Addr) const {
     for (const DataObjectSym &Object : allDataObjects()) {
       if (Object.Addr == Addr && !Object.Name.empty())
@@ -429,6 +447,15 @@ public:
     (void)Addr;
     return std::nullopt;
   }
+  /// The last object of \p Addr's section that begins at or before it: where
+  /// it begins and how many bytes its declared type takes. It answers for
+  /// objects allDataObjects() lists without a size or not at all, as reading
+  /// every object's type to list it would cost each load.
+  virtual std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const {
+    (void)Addr;
+    return std::nullopt;
+  }
 
   virtual bool hasInfo() const = 0;
 
@@ -451,6 +478,15 @@ public:
   /// place, and for an entry of functions that take different arguments.
   virtual std::optional<FunctionSym> resolveCallSignature(va_t Entry) const {
     (void)Entry;
+    return std::nullopt;
+  }
+
+  /// How the function is called that the instruction at \p Call reaches
+  /// through a pointer, where the debug information of this image states the
+  /// pointer's type for the call itself, in the form of resolveCallSignature.
+  /// It names no function.
+  virtual std::optional<FunctionSym> resolveCallSite(va_t Call) const {
+    (void)Call;
     return std::nullopt;
   }
 
@@ -489,6 +525,17 @@ public:
                       llvm::function_ref<void(llvm::StringRef)> Visit) const {
     (void)FuncAddr;
     (void)Visit;
+  }
+
+  /// The bits [first, second) each union without a name takes in \p Record,
+  /// the outermost ones alone, as the definition a unit gives the record has
+  /// them: a list of the members (NdType::FieldDisplayNames) does not tell
+  /// which of them exclude each other.  None where no such definition is
+  /// known.
+  virtual std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+  unnamedUnions(const TypeRef &Record) const {
+    (void)Record;
+    return std::nullopt;
   }
 };
 

@@ -25,6 +25,34 @@
 
 namespace {
 
+TEST(CalleeSignatureMemo, StandaloneAdoptionRereadsChangedPointerVariables) {
+  using namespace neverd;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.IsRelocatable = true;
+  Image.ObjectExternFunctionPointers.emplace(0x3200, "first_target");
+  Image.Symbols.push_back(Symbol::makeFunc(0x1100));
+  Image.Symbols.back().Name = "first_handler";
+  PipelineResult Run;
+  OmittedCalleeMemo Memo;
+  Memo.adopt(Image, Run);
+  EXPECT_EQ(Memo.pointerCallees().at(0x3200).ImportName, "first_target");
+  EXPECT_EQ(Memo.functionNames().at(0x1100), "first_handler");
+
+  // Without a shared inventory a new adoption owns a fresh read, even
+  // when the symbol table's address and size stayed the same.
+  Image.ObjectExternFunctionPointers.clear();
+  Image.ObjectExternFunctionPointers.emplace(0x3400, "next_target");
+  Image.Symbols.back().Name = "next_handler";
+  Run.CallArgumentSources[0x3400] = 0x1100;
+  Memo.adopt(Image, Run);
+  EXPECT_EQ(Memo.functionNames().at(0x1100), "next_handler");
+  EXPECT_EQ(Memo.pointerCallees().count(0x3200), 0u);
+  ASSERT_EQ(Memo.pointerCallees().count(0x3400), 1u);
+  EXPECT_EQ(Memo.pointerCallees().at(0x3400).ImportName, "next_target");
+}
+
 TEST(CalleeSignatureMemo, NoReturnNamesFollowTheAdoptedImage) {
   using namespace neverd;
   BinaryImage Image, Other;

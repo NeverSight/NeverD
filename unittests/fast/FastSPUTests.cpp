@@ -11,11 +11,17 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/FastBytecode.h"
+#include "neverd/fast/FastPrototype.h"
+#include "neverd/lift/SPU/SPURegisters.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -66,6 +72,141 @@ TEST(FastSPU, ScalarRoutinesUseOnlyPreferredWords) {
   EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
 }
 
+TEST(FastSPU, ShiftsMakeTheOrderOfWordArithmeticExplicit) {
+  const auto Image = spuWords({
+      0x1cfe4183, 0x0f608183, 0x35000000, // ai $3,$3,-7; shli $3,$3,2; bi $0
+      0x1c004183, 0x0f3f4183, 0x35000000  // ai $3,$3,1; rotmi $3,$3,-3; bi $0
+  });
+  fast::FastDecompileStats Stats;
+  const auto Text =
+      fasttest::decompile(Image, {{0, "scale"}, {12, "shrink"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("(r3 - 7) << 2"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(r3 + 1) >> 3"), std::string::npos) << Text;
+}
+
+TEST(FastSPU, ChannelEffectsKeepTheirOrderAndWidth) {
+  // rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
+  const auto Image = spuWords({0x01a00e83, 0x21a00e03, 0x01e00c03, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "transfer"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Read = Out.find("neverd_spu_rdch(");
+  const auto Write = Out.find("neverd_spu_wrch(");
+  const auto Count = Out.find("neverd_spu_rchcnt(");
+  EXPECT_LT(Read, Write) << Out;
+  EXPECT_LT(Write, Count) << Out;
+  EXPECT_NE(Count, std::string::npos) << Out;
+  EXPECT_NE(Out.find("uint128_t"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_rdch(", Read + 1), std::string::npos) << Out;
+}
+
+TEST(FastSPU, StatusAccessSurvivesEvenIfOnlyOneWordIsReturned) {
+  // fscrwr $5,$3; fscrrd $3; bi $0
+  const auto Image = spuWords({0x77400185, 0x73000003, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "status"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_LT(Out.find("neverd_spu_fscrwr("), Out.find("neverd_spu_fscrrd("))
+      << Out;
+  EXPECT_NE(Out.find("neverd_spu_fscrrd("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("status(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+}
+
+TEST(FastSPU, DiscardingAFusedResultStillReadsTheOldDestination) {
+  // dfma $3,$4,$5; il $3,42; bi $0
+  const auto Image = spuWords({0x6b814203, 0x40801503, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "discard"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r3_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r4_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r5_in"), std::string::npos) << Out;
+  const auto Call = Out.find("neverd_spu_dfma(");
+  ASSERT_NE(Call, std::string::npos) << Out;
+  EXPECT_LT(Call, Out.find("return ")) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_dfma(", Call + 1), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ControlEffectsKeepDistinctSynchronizationsAndRegisterNumbers) {
+  // mfspr $3,$sp5; sync; syncc; dsync; mtspr $sp5,$3; bi $0
+  const auto Image = spuWords(
+      {0x01800283, 0x00400000, 0x00500000, 0x00600000, 0x21800283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "transfer"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Read = Out.find("neverd_spu_mfspr(5)");
+  const auto Sync = Out.find("neverd_spu_sync()");
+  const auto WithChannels = Out.find("neverd_spu_syncc()");
+  const auto Data = Out.find("neverd_spu_dsync()");
+  const auto Write = Out.find("neverd_spu_mtspr(5, ");
+  EXPECT_LT(Read, Sync) << Out;
+  EXPECT_LT(Sync, WithChannels) << Out;
+  EXPECT_LT(WithChannels, Data) << Out;
+  EXPECT_LT(Data, Write) << Out;
+  EXPECT_NE(Write, std::string::npos) << Out;
+}
+
+TEST(FastSPU, ControlEffectsStopBeforeAnUnreachableInstruction) {
+  for (uint32_t Word : {0x00000102u, 0x28014203u}) {
+    // The second word is illegal and must never enter this function.
+    const auto Image = spuWords({Word, 0x01a04000u, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const std::string Out =
+        fasttest::decompile(Image, {{0, "stopped"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    EXPECT_EQ(Stats.Instructions, 1u) << Out;
+    EXPECT_NE(Out.find(Word == 0x00000102u ? "neverd_spu_stop(0x102)"
+                                           : "neverd_spu_stopd()"),
+              std::string::npos)
+        << Out;
+    EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+  }
+}
+
+TEST(FastSPU, AConditionalHaltDoesNotEndItsSuccessfulPath) {
+  // heq $3,$3,$4; ai $3,$3,9; bi $0
+  const auto Image = spuWords({0x7b010183, 0x1c024183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "check"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 3u) << Out;
+  EXPECT_NE(Out.find("check(uint32_t r3, uint32_t r4)"), std::string::npos)
+      << Out;
+  const auto Return = Out.find("return ");
+  ASSERT_NE(Return, std::string::npos) << Out;
+  EXPECT_LT(Out.find("neverd_spu_halt_if("), Return) << Out;
+}
+
+TEST(FastSPU, AnUnspecifiedChannelWidthKeepsTheWholeRegister) {
+  // wrch $ch126,$3; stop 0x102; invalid encoding
+  const auto Image = spuWords({0x21a03f03, 0x00000102, 0x01a04000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "finish"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 2u) << Out;
+  EXPECT_NE(Out.find("finish(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  const auto End = Out.find("neverd_spu_stop(0x102)");
+  ASSERT_NE(End, std::string::npos) << Out;
+  EXPECT_LT(Out.find("neverd_spu_wrch("), End) << Out;
+  EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+}
+
+TEST(FastSPU, BothOutboundMailboxesTakeOnlyThePreferredWord) {
+  // wrch $ch28,$3 or wrch $ch30,$3; stop 0x102
+  for (uint32_t Word : {0x21a00e03u, 0x21a00f03u}) {
+    SCOPED_TRACE(Word);
+    const auto Image = spuWords({Word, 0x00000102});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "finish"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    EXPECT_NE(Out.find("finish(uint32_t r3)"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("neverd_spu_wrch("), std::string::npos) << Out;
+  }
+}
+
 TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {
   // cg $3,$3,$4; bi $0
   const uint8_t Code[] = {0x18, 0x41, 0x01, 0x83, 0x35, 0, 0, 0};
@@ -77,23 +218,176 @@ TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {
   EXPECT_NE(Out.find(" < "), std::string::npos) << Out;
 }
 
-TEST(FastSPU, DeclinesAnUntrackedArgumentInsteadOfReturningZero) {
+TEST(FastSPU, UsesTheLastScalarArgumentAtItsABIPosition) {
   // a $3,$3,$74; bi $0
-  const uint8_t Code[] = {0x18, 0x12, 0x81, 0x83, 0x35, 0, 0, 0};
-  const auto Image = spuImage(Code);
+  const auto Image = spuWords({0x18128183, 0x35000000});
   fast::FastDecompileStats Stats;
   const std::string Out = fasttest::decompile(Image, {{0, "wide"}}, &Stats);
-  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
-  EXPECT_EQ(Out.find("return 0;"), std::string::npos) << Out;
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Wide = fasttest::functionText(Out, "wide");
+  ASSERT_NE(Wide.find("uint32_t r74)"), std::string::npos) << Out;
+  const auto Header = Wide.substr(0, Wide.find(')'));
+  EXPECT_EQ(std::count(Header.begin(), Header.end(), ','), 71) << Out;
+  EXPECT_NE(Wide.find("return r3 + r74;"), std::string::npos) << Out;
+  EXPECT_EQ(Wide.find("__spu_entry_word"), std::string::npos) << Out;
 }
 
-TEST(FastSPU, DeclinesAnIncomingVectorInsteadOfClearingItsOtherWords) {
+TEST(FastSPU, PackedInputSuppliesAllFourWordsInOrder) {
   // orx $3,$3; bi $0
-  const uint8_t Code[] = {0x3e, 0, 0x01, 0x83, 0x35, 0, 0, 0};
-  const auto Image = spuImage(Code);
+  const auto Image = spuWords({0x3e000183, 0x35000000});
   fast::FastDecompileStats Stats;
   const std::string Out = fasttest::decompile(Image, {{0, "reduce"}}, &Stats);
-  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Reduce = fasttest::functionText(Out, "reduce");
+  EXPECT_NE(Reduce.find("reduce(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  for (const char *Part :
+       {"r3 = (uint32_t)(r3_in >> 96)", "r3_1 = (uint32_t)(r3_in >> 64)",
+        "r3_2 = (uint32_t)(r3_in >> 32)", "r3_3 = (uint32_t)r3_in"})
+    EXPECT_NE(Reduce.find(Part), std::string::npos) << Out;
+  EXPECT_EQ(Reduce.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ScalarAndPackedInputsKeepTheirPositions) {
+  // orx $5,$4; a $3,$3,$5; bi $0
+  const auto Image = spuWords({0x3e000205, 0x18014183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "both"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("both(uint32_t r3, unsigned __int128 r4_in)"),
+            std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("r3_in"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, BranchesReadWordsFromTheSameIncomingRegister) {
+  // brz $3,other; rotqbyi $3,$4,4; bi $0; other: rotqbyi $3,$4,8; bi $0
+  const auto Image =
+      spuWords({0x20000183, 0x3f810203, 0x35000000, 0x3f820203, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "pick"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("pick(uint32_t r3, unsigned __int128 r4_in)"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("(uint32_t)(r4_in >> 64)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("(uint32_t)(r4_in >> 32)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ABranchToAnotherFunctionKeepsTheScalarContract) {
+  // brz $3,other; rotqbyi $3,$4,4; bi $0; other: il $3,42; bi $0
+  const auto Image =
+      spuWords({0x20000183, 0x3f810203, 0x35000000, 0x40801503, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{0, "pick"}, {12, "other"}}, &Stats);
+  EXPECT_TRUE(fasttest::functionText(Out, "pick").empty()) << Out;
+  EXPECT_FALSE(fasttest::functionText(Out, "other").empty()) << Out;
+  EXPECT_EQ(Out.find("unsigned __int128"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AConditionalReturnAndAnOpenTransferHaveDifferentInputs) {
+  // biz $4,$0; rotqbyi $3,$3,4; bi $0
+  const auto Closed = spuWords({0x25000004, 0x3f810183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Text = fasttest::decompile(Closed, {{0, "guarded"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("guarded(unsigned __int128 r3_in, uint32_t r4)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("(uint32_t)(r3_in >> 96)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(uint32_t)(r3_in >> 64)"), std::string::npos) << Text;
+
+  // Reversing the operands jumps to r4. Its callee's inputs are unknown.
+  const auto Open = spuWords({0x25000200, 0x3f810183, 0x35000000});
+  fast::FastDecompileStats Skipped;
+  const auto Partial = fasttest::decompile(Open, {{0, "guarded"}}, &Skipped);
+  EXPECT_EQ(Skipped.LeftOut, 1u) << Partial;
+  EXPECT_TRUE(fasttest::functionText(Partial, "guarded").empty()) << Partial;
+}
+
+TEST(FastSPU, AStatedScalarDoesNotBecomeAVector) {
+  const auto Image = spuWords({0x3e000183, 0x35000000});
+  fast::StatedFunction Signature;
+  Signature.Returns = fast::StatedFunction::Result::Integer;
+  Signature.ResultBytes = spu::kWordBytes;
+  fast::StatedArgument Arg;
+  Arg.At = spu::word(spu::kFirstArgument);
+  Arg.Bytes = spu::kWordBytes;
+  Signature.Arguments.push_back(Arg);
+  fast::StatedFunctions Stated;
+  Stated.add(0, Signature);
+
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  fast::FastDecompileStats Stats;
+  llvm::Error Error =
+      fast::fastDecompile(Image, {{0, "one"}}, OS, &Stats, nullptr, &Stated);
+  ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+  EXPECT_EQ(Stats.LeftOut, 1u) << Text;
+  EXPECT_EQ(Text.find("unsigned __int128"), std::string::npos) << Text;
+}
+
+TEST(FastSPU, AWordRotationReadsTheSecondIncomingWord) {
+  // rotqbyi $3,$3,4; bi $0
+  const auto Image = spuWords({0x3f810183, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "next"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("next(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("r3_1 = (uint32_t)(r3_in >> 64)"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AWordInsertionDoesNotConsumeTheRestOfTheSourceRegister) {
+  // il $5,0; cwd $6,0($4); shufb $3,$3,$5,$6; bi $0
+  const auto Image = spuWords({0x40800005, 0x3ec00206, 0xb0614186, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "inserted"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("inserted(uint32_t r3, uint32_t r4)"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("r3_in"), std::string::npos) << Out;
+  EXPECT_EQ(Stats.Instructions, 4u);
+}
+
+TEST(FastSPU, AReplacedInsertionMaskRetainsTheFullShuffle) {
+  // ori $6,$3,0 overwrites the word mask before the shuffle.
+  const auto Image = spuWords({0x3ec00206, 0x04000186, 0xb0614186, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "bytes"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r3_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r5_in"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AJumpIntoTheShuffleCanBypassItsControl) {
+  // brz $8,join; cwd $6,0($4); join: shufb $3,$3,$5,$6
+  const auto Direct =
+      spuWords({0x40800005, 0x20000108, 0x3ec00206, 0xb0614186, 0x35000000});
+  // brnz $8,setup; ila $9,20; bi $9; setup: cwd; shufb
+  const auto Indirect =
+      spuWords({0x40800005, 0x21000188, 0x42000a09, 0x35000480, 0x3ec00206,
+                0xb0614186, 0x35000000});
+  // The direct edge can take the incoming control word instead of the
+  // insertion mask. The general shuffle needs all four words of r3.
+  fast::FastDecompileStats Stats;
+  const auto Text = fasttest::decompile(Direct, {{0, "joined"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Text;
+  EXPECT_NE(Text.find("joined(unsigned __int128 r3_in"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("uint32_t r6,"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(uint8_t)r6"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("if (r8 != 0)"), std::string::npos) << Text;
+
+  fast::FastDecompileStats Open;
+  const auto Partial = fasttest::decompile(Indirect, {{0, "joined"}}, &Open);
+  EXPECT_EQ(Open.LeftOut, 1u) << Partial;
+  EXPECT_TRUE(fasttest::functionText(Partial, "joined").empty()) << Partial;
 }
 
 TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
@@ -106,6 +400,96 @@ TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
   EXPECT_EQ(Stats.LeftOut, 0u) << Out;
   EXPECT_NE(Out.find("r3 + r4"), std::string::npos) << Out;
   EXPECT_EQ(Out.find("r74"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, EventBranchCanReachACodeWordInTheLocalStore) {
+  // ila $4,19; bislede $5,$4; or $3,$5,$5; bi $0
+  // at 16: ai $3,$5,9; bi $0
+  const auto Image = spuWords(
+      {0x42000984, 0x35640205, 0x08214283, 0x35000000, 0x1c024283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "choose"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 6u) << Out;
+  EXPECT_NE(Out.find("neverd_spu_external_event("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("neverd_spu_set_interrupts(1)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("runtime target"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("jumps there"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ALocalStoreOffsetNeedsCodeAtTheDestination) {
+  // ila $4,16; bi $4. No mapping at 16.
+  const auto Image = spuWords({0x42000804, 0x35000200});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "outside"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_EQ(Out.find("jumps there"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, LocalStoreBranchCannotTargetZeroFill) {
+  // ila $4,8; bi $4. Only the first byte of the word at 8 is in the file.
+  auto Image = spuWords({0x42000404, 0x35000200, 0});
+  Image.Segments.front().FileSz = 9;
+  Image.Sections.front().FileSz = 9;
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "short_file"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_stop("), std::string::npos) << Out;
+}
+
+TEST(FastSPU, InterruptEventUsesTheTargetFromBeforeTheLink) {
+  for (uint32_t Word : {0x35600183u, 0x35640183u, 0x35680183u}) {
+    SCOPED_TRACE(Word);
+    // bisled $3,$3; bi $0. An open target is a runtime jump. The
+    // other path returns the newly written link.
+    const auto Image = spuWords({Word, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "resume"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Test = Out.find("neverd_spu_external_event()");
+    const auto Branch = Out.find("goto *branch_target;");
+    ASSERT_NE(Branch, std::string::npos) << Out;
+    EXPECT_LT(Test, Branch) << Out;
+    const auto Capture = Out.find("branch_target = r3 & 0x3fffc");
+    ASSERT_LT(Capture, Branch) << Out;
+    EXPECT_LT(Out.find("r3 = ", Capture), Branch) << Out;
+    EXPECT_NE(Out.find("return "), std::string::npos) << Out;
+    const auto Change = Out.find("neverd_spu_set_interrupts(");
+    if (Word == 0x35600183)
+      EXPECT_EQ(Change, std::string::npos) << Out;
+    else {
+      EXPECT_LT(Test, Change) << Out;
+      EXPECT_LT(Change, Branch) << Out;
+    }
+  }
+}
+
+TEST(FastSPU, InterruptReturnRequiresNoCallerSignature) {
+  // iretd $6; invalid word
+  const auto Image = spuWords({0x35480300, 0x01a04000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "resume"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 1u) << Out;
+  EXPECT_NE(Out.find("neverd_spu_iret(2)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return (*"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("r6"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, InterruptStateChangesOnTheTakenPathOnly) {
+  // bize $3,$0; ai $3,$4,9; bid $0
+  const auto Image = spuWords({0x25040003, 0x1c024203, 0x35080000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "choose"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 3u) << Out;
+  const auto Guard = Out.find("if (");
+  const auto First = Out.find("neverd_spu_set_interrupts(");
+  ASSERT_NE(First, std::string::npos) << Out;
+  const auto Second = Out.find("neverd_spu_set_interrupts(", First + 1);
+  EXPECT_NE(Second, std::string::npos) << Out;
+  EXPECT_LT(Guard, First) << Out;
+  EXPECT_NE(Out.find("r4 + 9"), std::string::npos) << Out;
 }
 
 TEST(FastSPU, ConditionalLinkReturnKeepsItsFallthrough) {
@@ -141,6 +525,113 @@ BinaryImage callFromSPUFrame(uint32_t First) {
   // bytes, calls address zero, adds one and restores the old link.
   return spuWords({First, 0x35000000, 0x24004080, 0x24ff8081, 0x1cf80081,
                    0x337ffd80, 0x1c004183, 0x3400c080, 0x1c080081, 0x35000000});
+}
+
+TEST(FastSPU, LocalCallsDistinguishUnknownArgumentsFromStatedCounts) {
+  const std::vector<std::pair<va_t, std::string>> Names = {{0, "callee"},
+                                                           {8, "caller"}};
+  for (bool Tail : {false, true}) {
+    SCOPED_TRACE(Tail);
+    const auto Image =
+        Tail ? spuWords({0x18010183, 0x35000000, 0x1c00c183, 0x327ffe80})
+             : callFromSPUFrame(0x18010183);
+    auto Read = [&](const fast::StatedFunctions *Stated) {
+      fast::FastViewReader Reader(Image, Names, Stated);
+      fast::FastDecompileOutput Output;
+      llvm::cantFail(Reader.readLocal(8, Output));
+      return Output.Functions.front().Text;
+    };
+    const auto Unknown = Read(nullptr);
+    EXPECT_NE(Unknown.find(Tail ? "callee(r3 + 3 /* argument count unknown */)"
+                                : "callee(/* argument count unknown */)"),
+              std::string::npos)
+        << Unknown;
+    fast::StatedFunctions Stated;
+    fast::StatedFunction Signature;
+    Signature.Returns = fast::StatedFunction::Result::Integer;
+    Signature.ResultBytes = spu::kWordBytes;
+    Stated.add(0, Signature);
+    const auto Empty = Read(&Stated);
+    EXPECT_NE(Empty.find("callee()"), std::string::npos) << Empty;
+    for (unsigned I = 0; I < 2; ++I) {
+      fast::StatedArgument Arg;
+      Arg.At = spu::word(spu::kFirstArgument + I);
+      Arg.Bytes = spu::kWordBytes;
+      Signature.Arguments.push_back(Arg);
+    }
+    Stated.add(0, Signature);
+    const auto Known = Read(&Stated);
+    EXPECT_NE(Known.find(Tail ? "callee(r3 + 3, r4)" : "callee(r3, r4)"),
+              std::string::npos)
+        << Known;
+  }
+}
+
+TEST(FastSPU, ARegisterSaveAreaDoesNotDeclareEverySlotAsAnArgument) {
+  // Save r4 and r5 below the entry SP, publish the address and exchange
+  // mailbox words. A tail caller sets only r3 and r4.
+  const auto Image = spuWords({0x24ff8084, 0x24ffc085, 0x1cf80082, 0x21a00e02,
+                               0x00600000, 0x21a00f03, 0x01a00e83, 0x35000000,
+                               0x40800883, 0x40800484, 0x327ffb00});
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<std::pair<va_t, std::string>> Entries = {{0, "publish"}};
+    if (Called)
+      Entries.emplace_back(32, "send");
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, Entries, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Save = fasttest::functionText(Out, "publish");
+    EXPECT_NE(Save.find("Prototype unknown"), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("_in)"), std::string::npos) << Out;
+    for (unsigned R : {4u, 5u})
+      for (unsigned L = 0; L < spu::kWordsPerRegister; ++L)
+        EXPECT_NE(Save.find("__spu_entry_word(" + std::to_string(R) + ", " +
+                            std::to_string(L) + ")"),
+                  std::string::npos)
+            << Out;
+    EXPECT_NE(Save.find("__spu_entry_word(1, 0)"), std::string::npos) << Out;
+    EXPECT_NE(Save.find("__spu_local_store("), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("local_20"), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("&stack_0"), std::string::npos) << Out;
+    auto First = Save.find("*(uint128_t *)");
+    ASSERT_NE(First, std::string::npos) << Out;
+    auto Second = Save.find("*(uint128_t *)", First + 1);
+    ASSERT_NE(Second, std::string::npos) << Out;
+    auto Address = Save.find("neverd_spu_wrch(");
+    auto Sync = Save.find("neverd_spu_dsync()");
+    auto Signal = Save.find("neverd_spu_wrch(", Address + 1);
+    EXPECT_LT(Second, Address) << Out;
+    EXPECT_LT(Address, Sync) << Out;
+    EXPECT_LT(Sync, Signal) << Out;
+    EXPECT_LT(Signal, Save.find("neverd_spu_rdch(")) << Out;
+    if (Called) {
+      const auto Send = fasttest::functionText(Out, "send");
+      EXPECT_NE(Send.find("argument count unknown"), std::string::npos) << Out;
+      EXPECT_EQ(Send.find("__spu_entry_word(5,"), std::string::npos) << Out;
+    }
+  }
+}
+
+TEST(FastSPU, ARegisterSaveDoesNotCloseAnUnknownSuccessor) {
+  // stqd $4,-16($1); bi $7
+  const auto Image = spuWords({0x24ffc084, 0x35000380});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "open"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_TRUE(fasttest::functionText(Out, "open").empty()) << Out;
+}
+
+TEST(FastSPU, ACallerKeepsTheScalarContract) {
+  for (uint32_t First : {0x3e000183u, 0x18128183u}) {
+    const auto Image = callFromSPUFrame(First);
+    fast::FastDecompileStats Stats;
+    const std::string Out =
+        fasttest::decompile(Image, {{0, "wide"}, {8, "caller"}}, &Stats);
+    EXPECT_TRUE(fasttest::functionText(Out, "wide").empty()) << Out;
+    EXPECT_NE(Out.find("wide at 0x0 is left out"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("unsigned __int128"), std::string::npos) << Out;
+  }
 }
 
 TEST(FastSPU, PrivateLinkAndBackChainDoNotBecomeFreeVariables) {
@@ -232,6 +723,18 @@ TEST(FastSPU, AMultiBlockFrameStillHasAllPhysicalInputWords) {
       << Out;
   EXPECT_NE(Out.find("*(uint128_t *)"), std::string::npos) << Out;
   EXPECT_EQ(Out.find("r3 = __spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ARegisterSaveRequiresAnUnchangedStackAndNegativeOffset) {
+  // Adjust r1 before a negative displacement, or store directly into
+  // the back chain of the caller. Neither identifies an entry save.
+  for (bool Adjust : {false, true}) {
+    const auto Image = Adjust ? spuWords({0x1cf44081, 0x24ffc084, 0x35000000})
+                              : spuWords({0x24000084, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "other"}}, &Stats);
+    EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  }
 }
 
 TEST(FastSPU, UnalignedOrCallerOwnedSlotsCannotJustBeForwarded) {

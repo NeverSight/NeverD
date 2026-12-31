@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -2794,14 +2795,26 @@ bool isEntryValueOf(const MedFunc &Func, const MedVar &V, uint64_t Reg,
   return V.SSAVer == 0 && !Site.Op && !Site.Phi && !Site.Ambiguous;
 }
 
+const PhiNode *MedDefSiteIndex::argumentPhi(const MedVar &V) {
+  if (!ArgumentPhis) {
+    // The entry-value check normally already looked up this register.
+    // A unique definition of the same width needs no second index.
+    if (Built && V.Kind == MedVar::Reg) {
+      const auto Site = find(V);
+      if (!Site.Ambiguous)
+        return Site.Phi && Site.Phi->Output.Size == V.Size ? Site.Phi : nullptr;
+    }
+    ArgumentPhis = std::make_unique<PhiMap>();
+    for (const MedBlock &Block : Func.Blocks)
+      for (const PhiNode &Phi : Block.Phis)
+        ArgumentPhis->try_emplace(argumentKey(Phi.Output), &Phi);
+  }
+  return ArgumentPhis->lookup(argumentKey(V));
+}
+
 bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
                    const ValuesLeftByCalls &LeftByCalls,
                    MedDefSiteIndex &Definitions) {
-  using Key = std::tuple<int, int, int, uint64_t, uint16_t>;
-  auto keyOf = [](const MedVar &Value) {
-    return Key{static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
-               Value.Kind == MedVar::Reg ? Value.RegOff : 0, Value.Size};
-  };
   auto unset = [&](const MedVar &Value) {
     if (Value.Kind == MedVar::Unspecified || LeftByCalls.contains(Value))
       return true;
@@ -2812,29 +2825,21 @@ bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
                          }) &&
            isEntryValueOf(Func, Value, Value.RegOff, Definitions);
   };
-  // The PHIs, by the value each defines, once a value may be one.
-  std::map<Key, const PhiNode *> Joins;
-  bool Indexed = false;
-  std::set<Key> Seen;
+  llvm::SmallDenseSet<MedDefSiteIndex::ArgumentKey, 4> Seen;
   llvm::SmallVector<MedVar, 8> Work{V};
   while (!Work.empty()) {
     const MedVar Value = Work.pop_back_val();
     if (unset(Value))
       return false;
-    if ((Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp) ||
-        !Seen.insert(keyOf(Value)).second)
+    if (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp)
       continue;
-    if (!Indexed) {
-      for (const MedBlock &Block : Func.Blocks)
-        for (const PhiNode &Phi : Block.Phis)
-          Joins.emplace(keyOf(Phi.Output), &Phi);
-      Indexed = true;
-    }
-    if (const auto It = Joins.find(keyOf(Value)); It != Joins.end()) {
-      for (const auto &Arm : It->second->Args)
+    if (!Seen.insert(MedDefSiteIndex::argumentKey(Value)).second)
+      continue;
+    if (const auto *Phi = Definitions.argumentPhi(Value)) {
+      for (const auto &Arm : Phi->Args)
         Work.push_back(Arm.second);
-      if (It->second->ExceptionalEntry)
-        Work.push_back(*It->second->ExceptionalEntry);
+      if (Phi->ExceptionalEntry)
+        Work.push_back(*Phi->ExceptionalEntry);
     }
   }
   return true;

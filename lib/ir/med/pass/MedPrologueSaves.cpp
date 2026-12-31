@@ -1688,12 +1688,155 @@ bool usesOnlyOwnFrameAndImage(const MedFunc &Leaf, const BinaryImage &Image,
   return true;
 }
 
-/// The leaf's private frame is separate from a pushed word only while
-/// the caller's stack pointer is at or below that word. Locate each call
-/// before marking stores, while the stack proof is still current.
-std::map<const MedOp *, int64_t>
-win32LeafStackOffsets(const MedFunc &Func, const BinaryImage &Image,
-                      const std::map<va_t, const MedFunc *> &Callees) {
+/// A complete call either touches only its own frame and the image, or
+/// also reads a bounded prefix of the outgoing argument area.
+struct Win32StackIsolation {
+  std::map<const MedOp *, int64_t> ArgumentEnds;
+  std::set<const MedOp *> ImageAccesses;
+};
+
+struct Win32ImageChoice {
+  MedVar Result;
+  MedVar Fixed;
+  MedVar FromCall;
+};
+
+bool win32ReturnWord(const MedVar &V) {
+  return V.Kind == MedVar::Reg &&
+         V.RegOff == getTargetRegInfo(Arch::X86).IntReturnReg &&
+         V.Size == sizeof(uint32_t);
+}
+
+bool win32DirectCall(const MedCallInfo &Site, const MedOp &Op, int Words) {
+  return Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+         Op.Inputs[0].isConst() && !Op.IsTailCall && !Op.DoesNotReturn &&
+         !Op.SourceCallHint && !Op.Dead && Op.CalleeStackArgs <= Words &&
+         Op.CalleeRegisterArgs <= 0 && Op.CalleeVectorArgs <= 0 &&
+         !Site.IndirectResultArgument && !Site.StackAddressSetup &&
+         Op.CalleeVariadicFrom < 0 && !Site.IsIndirect &&
+         !Site.SourceCallHint && Site.TargetAddr == Op.Inputs[0].ConstVal &&
+         Site.Args.size() == size_t(Words);
+}
+
+/// A single stack word can select the result of an unconditional leaf
+/// call or a fixed address. Check the actual accesses and both returned
+/// objects before treating a later dereference as disjoint from the push.
+std::optional<Win32ImageChoice> win32ReturnedImageChoice(
+    const MedVar &Result, const MedFunc &F, const BinaryImage &Image,
+    const std::map<va_t, const MedFunc *> &Callees, size_t &Budget) {
+  constexpr uint16_t Word = sizeof(uint32_t);
+  if (F.Blocks.size() != 1 || F.SkippedSSA || F.AnalystStackFrame ||
+      F.EntryKind != StackEntryKind::Call || F.IsVariadic ||
+      F.Params.size() != 1 || F.CallInfos.size() != 1 || F.ExceptionMetadata ||
+      F.FrameSize || F.SourceParametersBound || F.SourceTypeHint ||
+      !F.MutableStackParamHomes.empty() || F.CC != CallingConv::CDECL)
+    return {};
+  const auto &P = F.Params.front();
+  if (P.Kind != MedVar::Param || P.Id || P.RegOff != kNoParamReg ||
+      P.Size != Word)
+    return {};
+  const auto &B = F.Blocks.front();
+  const auto &Site = F.CallInfos.front();
+  if (B.StartAddr != F.Entry || !B.Preds.empty() || !B.Succs.empty() ||
+      !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
+      !B.Phis.empty() || B.Ops.size() < 3 || B.Ops.size() > Budget ||
+      Site.BlockId != B.Id || Site.OpIdx < 0 ||
+      size_t(Site.OpIdx) >= B.Ops.size() - 2)
+    return {};
+  Budget -= B.Ops.size();
+  const auto &Call = B.Ops[Site.OpIdx];
+  const auto &Select = B.Ops[B.Ops.size() - 2];
+  const auto &Return = B.Ops.back();
+  if (!win32DirectCall(Site, Call, 0) || !win32ReturnWord(Call.Output) ||
+      Select.Opcode != NdOp::SELECT || Select.NumInputs != 3 || Select.Dead ||
+      !win32ReturnWord(Select.Output) || Select.Output == Call.Output ||
+      Return.Opcode != NdOp::RETURN || Return.NumInputs != 1 || Return.Dead ||
+      !win32ReturnWord(Return.Inputs[0]) || Return.Inputs[0] != Select.Output)
+    return {};
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  for (const auto &Op : B.Ops) {
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        (&Op != &Call && &Op != &Return && !isSpillScalarStep(Op.Opcode)))
+      return {};
+    if (Op.Output.Kind == MedVar::Reg && TRI.isStackPointer(Op.Output.RegOff) &&
+        (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+         Op.Inputs[0] != Op.Output || Op.Output.Size != Word ||
+         Op.Inputs[0].Size != Word || Op.Inputs[0].RegOff != Op.Output.RegOff))
+      return {};
+    for (unsigned I = 0; I < Op.NumInputs; ++I) {
+      const auto &V = Op.Inputs[I];
+      if (V.Kind == MedVar::Stack ||
+          (V.Kind == MedVar::Param &&
+           (V != P || V.Size != Word || V.RegOff != kNoParamReg)))
+        return {};
+    }
+  }
+  const unsigned FromCall = Select.Inputs[1] == Call.Output ? 1 : 2;
+  const auto &Runtime = Select.Inputs[FromCall];
+  const auto &Fixed = Select.Inputs[3 - FromCall];
+  if (!win32ReturnWord(Runtime) || Runtime != Call.Output ||
+      Fixed.Size != Word || !isWin32ImageAccess(Image, Fixed, Word))
+    return {};
+  const auto Found = Callees.find(Site.TargetAddr);
+  if (Found == Callees.end() || !Found->second ||
+      Found->second->Entry != Found->first ||
+      !usesOnlyOwnFrameAndImage(*Found->second, Image, Budget))
+    return {};
+  const auto &Ret = Found->second->Blocks.front().Ops.back();
+  if (Ret.NumInputs != 1 || Ret.Inputs[0].Size != Word ||
+      !isWin32ImageAccess(Image, Ret.Inputs[0], Word))
+    return {};
+  return Win32ImageChoice{Result, Fixed, Ret.Inputs[0]};
+}
+
+/// Only a scalar update of the object just loaded. In particular a
+/// store of a pointer into the caller's frame still stops the proof.
+bool win32ImageUpdate(const BinaryImage &Image, llvm::ArrayRef<MedOp> Ops,
+                      size_t I) {
+  const MedOp &Store = Ops[I];
+  if (I < 2 || Store.NumInputs != 2 || Store.Output.Size ||
+      !isWin32ImageAccess(Image, Store.Inputs[0], Store.Inputs[1].Size))
+    return false;
+  const auto &Add = Ops[I - 1];
+  const auto &Read = Ops[I - 2];
+  return Read.Opcode == NdOp::LOAD && Read.NumInputs == 1 &&
+         Read.Inputs[0] == Store.Inputs[0] &&
+         Read.Output.Kind == MedVar::Temp && Add.Opcode == NdOp::INT_ADD &&
+         Add.NumInputs == 2 && Add.Inputs[0] == Read.Output &&
+         Add.Inputs[1].isConst() &&
+         Add.Inputs[1].Provenance == ConstantAddressProvenance::Scalar &&
+         Add.Output.Kind == MedVar::Temp && Add.Output == Store.Inputs[1] &&
+         Add.Output.Size == Store.Inputs[1].Size &&
+         Read.Output.Size == Add.Output.Size &&
+         Add.Inputs[0].Size == Add.Output.Size &&
+         Add.Inputs[1].Size == Add.Output.Size;
+}
+
+/// On Win32 a full address in EAX is widened before memory operations.
+/// Only follow the current call result through its exact zero extension.
+bool readsWin32ImageChoice(const BinaryImage &Image, llvm::ArrayRef<MedOp> Ops,
+                           size_t I, const Win32ImageChoice &Choice) {
+  const auto &Read = Ops[I];
+  if (!I || Read.NumInputs != 1 || Read.Inputs[0].Kind != MedVar::Temp ||
+      Read.Inputs[0].Size != sizeof(va_t))
+    return false;
+  const auto &Extend = Ops[I - 1];
+  return Extend.Opcode == NdOp::INT_ZEXT && Extend.NumInputs == 1 &&
+         Extend.Output == Read.Inputs[0] &&
+         Extend.Output.Size == sizeof(va_t) && !Extend.Dead &&
+         win32ReturnWord(Extend.Inputs[0]) &&
+         Extend.Inputs[0] == Choice.Result &&
+         isWin32ImageAccess(Image, Choice.Fixed, Read.Output.Size) &&
+         isWin32ImageAccess(Image, Choice.FromCall, Read.Output.Size);
+}
+
+/// A push must be above the entire argument range that the callee can read.
+/// Prove this before changing any of the caller's stack accesses.
+Win32StackIsolation
+win32StackIsolation(const MedFunc &Func, const BinaryImage &Image,
+                    const std::map<va_t, const MedFunc *> &Callees) {
+  constexpr uint16_t Word = sizeof(uint32_t);
   size_t Budget = limits::ir::kSourceEntrySpillWork;
   const auto Pointers = sourceCallStackPointers(Func, Image.Arch, Budget);
   if (Pointers.empty() || Func.CallInfos.size() > Budget)
@@ -1705,7 +1848,7 @@ win32LeafStackOffsets(const MedFunc &Func, const BinaryImage &Image,
       return {};
   EntryStackOffsetProof Proof(Func, Image.Arch, Image.abiFormat(),
                               Func.EntryKind);
-  std::map<const MedOp *, int64_t> Stacks;
+  Win32StackIsolation Isolation;
   for (const auto &Block : Func.Blocks) {
     if (Block.Ops.size() > Budget || !Block.ExceptionalPreds.empty() ||
         !Block.ExceptionalSuccs.empty())
@@ -1716,45 +1859,65 @@ win32LeafStackOffsets(const MedFunc &Func, const BinaryImage &Image,
       for (const auto &[Pred, Arg] : Phi.Args)
         if (Arg.Kind == MedVar::Stack)
           return {};
+    std::optional<Win32ImageChoice> Returned;
     for (auto [Index, Op] : llvm::enumerate(Block.Ops)) {
       for (unsigned I = 0; I < Op.NumInputs; ++I)
         if (Op.Inputs[I].Kind == MedVar::Stack)
           return {};
-      if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 ||
-          !Op.Inputs[0].isConst() || Op.IsTailCall || Op.DoesNotReturn ||
-          Op.SourceCallHint || Op.CalleeStackArgs > 0 ||
-          Op.CalleeVariadicFrom >= 0)
+      if (Op.Opcode == NdOp::STORE && win32ImageUpdate(Image, Block.Ops, Index))
+        Isolation.ImageAccesses.insert(&Op);
+      if (Op.Opcode == NdOp::LOAD && Returned &&
+          readsWin32ImageChoice(Image, Block.Ops, Index, *Returned))
+        Isolation.ImageAccesses.insert(&Op);
+      if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
+      Returned.reset();
       const auto Site = Calls.find({Block.Id, int(Index)});
-      if (Site == Calls.end() || Site->second->IsIndirect ||
-          Site->second->SourceCallHint || !Site->second->Args.empty() ||
-          Site->second->TargetAddr != Op.Inputs[0].ConstVal)
+      if (Site == Calls.end())
         continue;
+      const auto &Info = *Site->second;
       const auto Pointer = Pointers.find(&Op);
-      const auto Callee = Callees.find(Site->second->TargetAddr);
+      const auto Callee = Callees.find(Info.TargetAddr);
       if (Pointer == Pointers.end() || Callee == Callees.end() ||
           !Callee->second || Callee->second->Entry != Callee->first)
         continue;
-      if (const auto At = Proof.offset(Pointer->second);
-          At && usesOnlyOwnFrameAndImage(*Callee->second, Image, Budget))
-        Stacks.emplace(&Op, *At);
+      const auto At = Proof.offset(Pointer->second);
+      if (!At)
+        continue;
+      if (win32DirectCall(Info, Op, 0) &&
+          usesOnlyOwnFrameAndImage(*Callee->second, Image, Budget)) {
+        Isolation.ArgumentEnds.emplace(&Op, *At);
+        continue;
+      }
+      if (*At > -int64_t(Word) || !win32DirectCall(Info, Op, 1) ||
+          !win32ReturnWord(Op.Output) || !Info.StackArgumentsCounted ||
+          Info.IntegerRegisterArgCount || Info.FloatingRegisterArgCount ||
+          !Info.Args.front().isConst() || Info.Args.front().Size != Word ||
+          Info.StackArgumentSlotBytes != Word ||
+          Info.StackArgumentOffsets.size() != 1 ||
+          Info.StackArgumentOffsets.front() != 0)
+        continue;
+      Returned = win32ReturnedImageChoice(Op.Output, *Callee->second, Image,
+                                          Callees, Budget);
+      if (Returned)
+        Isolation.ArgumentEnds.emplace(&Op, *At + Word);
     }
   }
-  return Stacks;
+  return Isolation;
 }
 
 /// Saving a scalar into scratch storage does not read its value
 /// when every path overwrites the bytes before observing them. Keep the proof
 /// in source preparation so HighC and LLVMC discard the same transport.
 /// Opaque memory accesses, exceptional edges and calls stop the proof.
-/// For an entry push the final Win32 pass can prove a direct leaf uses
-/// only its own frame and image data. Require a full overwrite even then.
+/// The final Win32 pass can bound a direct callee's stack reads and
+/// separate image objects. Require a full overwrite even then.
 void markUnobservedStackSpills(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     llvm::ArrayRef<FrameAccess> Loads, llvm::ArrayRef<FrameAccess> Stores,
     const ValueReads &Reads, const BinaryImage *Image,
     std::set<const MedOp *> *Overwritten, bool SettledReturns,
-    const std::map<const MedOp *, int64_t> *Leaves = nullptr) {
+    const Win32StackIsolation *Isolation = nullptr) {
   if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame)
     return;
   const auto &TRI = getTargetRegInfo(Architecture);
@@ -1790,7 +1953,7 @@ void markUnobservedStackSpills(
       Positions.emplace(&Op, std::pair{B, I});
       if (!Image || Op.Opcode != NdOp::LOAD || !Op.NumInputs || !Op.Output.Size)
         continue;
-      if (Leaves && Op.Inputs[0].isConst()) {
+      if (Isolation && Op.Inputs[0].isConst()) {
         if (Op.NumInputs == 1 &&
             isWin32ImageAccess(*Image, Op.Inputs[0], Op.Output.Size))
           ImageReads.insert(&Op);
@@ -1971,7 +2134,7 @@ void markUnobservedStackSpills(
       continue;
     const bool BackChain = PrivateBackChain(Save);
     const auto [FirstBlock, FirstOp] = Positions.at(Save.Op);
-    if (Leaves &&
+    if (Isolation &&
         (FirstBlock || Value.Kind != MedVar::Reg ||
          !isStackPush(Func.Blocks.front(), Save, TRI) ||
          !isEntryLiveInValue(Func, Value, Value.RegOff) ||
@@ -2017,11 +2180,11 @@ void markUnobservedStackSpills(
           break;
         }
         if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::LOAD) {
-          // This exact image object is separate from the invocation's source
-          // frame. Its read stays observable, including its loaded value;
-          // neither an arbitrary numeric pointer nor an external store gets
-          // this permission to cross the private-byte overwrite proof.
-          if (ImageReads.count(&Op))
+          // These image objects are separate from the frame. Keep all
+          // reads and updates. Unknown stores can still make a pointer
+          // into the caller's frame visible elsewhere.
+          if (ImageReads.count(&Op) ||
+              (Isolation && Isolation->ImageAccesses.count(&Op)))
             continue;
           const auto At = Accesses.find(&Op);
           if (At == Accesses.end() ||
@@ -2045,9 +2208,10 @@ void markUnobservedStackSpills(
           }
           if (Op.Opcode == NdOp::STORE && !Op.PrologueSave)
             Pending &= ~Overlap;
-        } else if (Leaves && Op.Opcode == NdOp::CALL) {
-          const auto Stack = Leaves->find(&Op);
-          if (Stack == Leaves->end() || Stack->second > Save.Offset) {
+        } else if (Isolation && Op.Opcode == NdOp::CALL) {
+          const auto Stack = Isolation->ArgumentEnds.find(&Op);
+          if (Stack == Isolation->ArgumentEnds.end() ||
+              Stack->second > Save.Offset) {
             Safe = false;
             break;
           }
@@ -2097,7 +2261,7 @@ void markUnobservedStackSpills(
         Work.emplace_back(Next->second, 0, Pending);
       }
     }
-    if (Safe && (!Leaves || FullyOverwritten)) {
+    if (Safe && (!Isolation || FullyOverwritten)) {
       Save.Op->PrologueSave = true;
       if (Overwritten && FullyOverwritten)
         Overwritten->insert(Save.Op);
@@ -3234,10 +3398,12 @@ void markCalleeSavesNoCalleeReads(
   if (Architecture == Arch::X86 && Format == BinaryFormat::COFF && Image &&
       Image->Arch == Architecture && Image->abiFormat() == Format &&
       Image->getPointerSize() == sizeof(uint32_t) &&
-      Func.CC == CallingConv::CDECL && !Func.CallInfos.empty() &&
-      !Func.SourceParametersBound && !Func.RegistrationPhysicalFrame &&
-      !Func.RegistrationSEH4PhysicalFrame && Func.FrameSize > 0 &&
-      !Func.Blocks.empty() && !Callees.empty() &&
+      (Func.CC == CallingConv::CDECL ||
+       (Func.CC == CallingConv::Unknown && Func.Params.empty() &&
+        !Func.SourceTypeHint)) &&
+      !Func.CallInfos.empty() && !Func.SourceParametersBound &&
+      !Func.RegistrationPhysicalFrame && !Func.RegistrationSEH4PhysicalFrame &&
+      Func.FrameSize > 0 && !Func.Blocks.empty() && !Callees.empty() &&
       Func.EntryKind == StackEntryKind::Call && !Func.ExceptionMetadata &&
       !Func.SkippedSSA && !Func.AnalystStackFrame && !Func.IsVariadic &&
       Func.Blocks.front().StartAddr == Func.Entry &&
@@ -3251,15 +3417,15 @@ void markCalleeSavesNoCalleeReads(
                                       Op.Inputs[1]);
         }))
       return;
-    const auto Leaves = win32LeafStackOffsets(Func, *Image, Callees);
-    if (Leaves.empty())
+    const auto Isolation = win32StackIsolation(Func, *Image, Callees);
+    if (Isolation.ArgumentEnds.empty())
       return;
     std::vector<FrameAccess> Loads, Stores;
     frameAccessesOf(Func, Architecture, Format, Func.EntryKind, Loads, Stores);
     const ValueReads Reads(Func);
     markUnobservedStackSpills(Func, Architecture, Format, Loads, Stores, Reads,
                               Image, nullptr, /*SettledReturns=*/false,
-                              &Leaves);
+                              &Isolation);
     return;
   }
   if (Architecture != Arch::X64 || Format != BinaryFormat::COFF ||

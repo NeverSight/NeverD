@@ -46,6 +46,22 @@ inline std::string cVariableName(llvm::StringRef Name) {
   return Spelled ? Name.str() : canonicalizeCProjectionIdentifier(Name, "var");
 }
 
+/// A parameter name enters prototype scope immediately. A later parameter
+/// may therefore lose its typedef, even inside a callback declarator. Keep
+/// the identifiers in the emitted types available for the whole prototype.
+inline void reservePrototypeTypeNames(CProjectionIdentifierAllocator &Names,
+                                      llvm::StringRef Spelling) {
+  while (!Spelling.empty()) {
+    Spelling = Spelling.drop_until(isCProjectionIdentifierByte);
+    llvm::StringRef Token = Spelling.take_while(isCProjectionIdentifierByte);
+    if (Token.empty())
+      break;
+    if (!llvm::isDigit(Token.front()) && !isCProjectionKeyword(Token))
+      Names.reserveName(Token);
+    Spelling = Spelling.drop_front(Token.size());
+  }
+}
+
 /// \p Name, followed by `_` as often as it takes to be none of the names
 /// \p IsTaken knows.
 inline std::string

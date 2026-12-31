@@ -7,11 +7,13 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <vector>
 
 namespace neverd {
@@ -26,6 +28,67 @@ void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
 namespace {
 
 using namespace neverd;
+
+TEST(MedVariadic, EveryIterationMustSetTheOptionalArgument) {
+  // The first trip passes a second argument. On the next trip the call
+  // either receives a new value or finds only what it clobbered itself.
+  const auto &Regs = getTargetRegInfo(Arch::X64);
+  const auto Result = NdVar::reg(Regs.IntReturnReg, 8);
+  const std::map<va_t, std::vector<uint16_t>> Named{{0x2000, {8}}};
+  for (auto Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    const auto Args = Regs.integerParamRegs(Format);
+    for (bool Renew : {false, true}) {
+      SCOPED_TRACE(unsigned(Format));
+      SCOPED_TRACE(Renew);
+      LowFunc Low;
+      Low.Entry = 0x1000;
+      Low.Blocks.resize(4);
+      for (size_t I = 0; I < Low.Blocks.size(); ++I) {
+        auto &Block = Low.Blocks[I];
+        Block.Id = I;
+        Block.StartAddr = Low.Entry + I * 0x10;
+        Block.EndAddr = Block.StartAddr + 0x10;
+      }
+      const auto Add = [&](size_t I, NdOp Opcode, NdVar Out,
+                           std::initializer_list<NdVar> Inputs) {
+        auto &Block = Low.Blocks[I];
+        LowOp &Op = Block.Ops.emplace_back();
+        Op.Addr = Block.StartAddr + Block.Ops.size() - 1;
+        Op.Opcode = Opcode;
+        Op.Output = Out;
+        for (NdVar V : Inputs)
+          Op.addInput(V);
+      };
+      Low.Blocks[0].Succs = {1};
+      Low.Blocks[1].Preds = {0, 3};
+      Low.Blocks[1].Succs = {3, 2};
+      Low.Blocks[2].Preds = {1};
+      Low.Blocks[3].Preds = {1};
+      Low.Blocks[3].Succs = {1};
+      Add(0, NdOp::COPY, NdVar::reg(Args[1], 8), {NdVar::cst(23, 8)});
+      Add(1, NdOp::COPY, NdVar::reg(Args[0], 8), {NdVar::cst(7, 8)});
+      Add(1, NdOp::CALL, Result, {NdVar::cst(0x2000, 8)});
+      Add(1, NdOp::INT_NOTEQUAL, NdVar::tmp(0, 1), {Result, NdVar::cst(0, 8)});
+      Add(1, NdOp::COND_BR, {}, {NdVar::cst(0x1030, 8), NdVar::tmp(0, 1)});
+      Add(2, NdOp::RETURN, {}, {Result});
+      if (Renew)
+        Add(3, NdOp::COPY, NdVar::reg(Args[1], 8), {NdVar::cst(29, 8)});
+      Add(3, NdOp::BRANCH, {}, {NdVar::cst(0x1010, 8)});
+      LowToMedConverter Converter;
+      Converter.setCallEntryVariadicArguments(&Named);
+      const auto Function = Converter.convert(Low, Arch::X64, Format);
+      const MedOp *Call = nullptr;
+      for (const auto &Block : Function.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL)
+            Call = &Op;
+      ASSERT_NE(Call, nullptr);
+      EXPECT_EQ(Call->CalleeVariadicFrom, 1);
+      EXPECT_EQ(Call->CalleeRegisterArgs, Renew ? 2 : 1);
+      EXPECT_EQ(Call->NumInputs, Renew ? 3 : 2);
+    }
+  }
+}
 
 MedVar reg(int Id, int Version, uint16_t Size, uint64_t Offset) {
   MedVar V;
@@ -229,6 +292,48 @@ TEST(MedVariadic, DefinitionLookupIsFreshForEachFunctionAndEdit) {
     classify(F, TheArch);
     EXPECT_TRUE(F.IsVariadic);
     EXPECT_EQ(F.VariadicOverflowBase, 2 * Size);
+  }
+}
+
+TEST(MedVariadic, AnAdvancingOverflowPointerDoesNotMoveTheRegisterSaves) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  enum Case { Forward, Advance, ChangedSave, MissingStart, TwoLists };
+  for (Case C : {Forward, Advance, ChangedSave, MissingStart, TwoLists}) {
+    SCOPED_TRACE(C);
+    MedFunc F;
+    F.Blocks.resize(1);
+    auto &Ops = F.Blocks.front().Ops;
+    const MedVar SP = reg(100, 0, 8, TRI.StackPointer);
+    const auto Address = [&](int Id, int64_t At) {
+      MedVar V = temp(Id);
+      Ops.push_back(op(NdOp::INT_ADD, V, {SP, MedVar::makeConst(At, 8)}));
+      return V;
+    };
+    const auto Store = [&](MedVar At, MedVar Value) {
+      Ops.push_back(op(NdOp::STORE, {}, {At, Value}));
+    };
+    const auto Word = MedVar::makeConst((uint64_t{48} << 32) | 8, 8);
+    Store(Address(1, -184), reg(20, 0, 8, TRI.IntParamRegs[1]));
+    Store(Address(2, -224), Word);
+    const auto Overflow = Address(3, -216);
+    const auto Save = Address(4, -208);
+    if (C != MissingStart)
+      Store(Overflow, Address(5, 8));
+    Store(Save, Address(6, -192));
+    if (C != Forward)
+      Store(Overflow, C == MissingStart ? reg(21, 0, 8, TRI.IntParamRegs[2])
+                                        : Address(7, 16));
+    if (C == ChangedSave)
+      Store(Save, Address(8, -200));
+    if (C == TwoLists)
+      Store(Address(9, -256), Word);
+    classify(F, Arch::X64);
+    ASSERT_TRUE(F.IsVariadic);
+    EXPECT_EQ(F.VaStartNamedGPRs, 1);
+    EXPECT_EQ(F.VaListDisplacement.has_value(), C == Forward);
+    EXPECT_EQ(F.VaRegisterSaveArea.has_value(), C == Forward || C == Advance);
+    if (F.VaRegisterSaveArea)
+      EXPECT_EQ(*F.VaRegisterSaveArea, -192);
   }
 }
 

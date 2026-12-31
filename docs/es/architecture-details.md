@@ -76,7 +76,9 @@ El cargador acepta ejecutables `EM_SPU` big-endian con enlace estático que cabe
 
 Cada registro contiene cuatro palabras de 32 bits. Los escalares usan la palabra cero. Un argumento vectorial ocupa un solo registro aunque se lean varias palabras. Solo se puede reenviar directamente un valor guardado en la pila si es privado y ninguna función llamada puede observarlo.
 
-El decodificador también reconoce instrucciones que todavía no se pueden traducir. Se admiten operaciones enteras y cuatro comparaciones de precisión simple extendida. Los efectos no admitidos, como la entrada y salida por canales, generan un diagnóstico. Fast indica qué función se ha omitido.
+La traducción cubre enteros, precisión simple extendida, doble precisión y conversiones. Las funciones auxiliares de coma flotante conservan el orden de lectura y actualización del FPSCR. Los canales y las interrupciones requieren un modelo de dispositivo. Las firmas de las funciones auxiliares se definen en `include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast puede mostrar el área de guardado de registros aunque se desconozca el número de parámetros. En ese caso indica que la recuperación es parcial y lee las palabras de los registros a la entrada de la función. Las palabras guardadas por sí solas no permiten deducir un prototipo variádico.
 
 ## Recuperación de valores de pila de entrada
 

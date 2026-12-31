@@ -1408,16 +1408,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         // An x86 RET's jump to a computed word (X86ReturnSlot.h) may reach
         // the caller again: the path returns after it, so LLVM keeps the
         // caller's continuation, and LLVMC prints nothing after the jump.
-        const auto ReturnTransfer = [&] {
+        const auto EndsWith = [&](Intrinsic Id) {
+          if (Blk.Ops.empty())
+            return false;
           const MedOp &Last = Blk.Ops.back();
-          return Last.NumInputs >= 1 && Last.Inputs[0].isConst() &&
-                 Last.Inputs[0].ConstVal ==
-                     static_cast<uint64_t>(Intrinsic::X86ReturnTransfer);
+          return Last.Opcode == NdOp::INTRINSIC && Last.NumInputs >= 1 &&
+                 Last.Inputs[0].isConst() &&
+                 Last.Inputs[0].ConstVal == static_cast<uint64_t>(Id);
         };
         if (Func.DoesNotReturn)
           Builder.CreateUnreachable();
-        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC &&
-                 ReturnTransfer()) {
+        else if (EndsWith(Intrinsic::X86ReturnTransfer)) {
           // What reaches a caller after the jump, if anything does, is no
           // value it could know: an unrecovered one, which its code cannot
           // fold.
@@ -1428,7 +1429,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             EmitDefaultRet();
         } else if (RunsOff)
           EmitLeftImage(Builder, RunsOffSite(), Blk.EndAddr);
-        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC)
+        else if ((EndsWith(Intrinsic::Int3) || EndsWith(Intrinsic::Int1)) &&
+                 !Blk.Ops.back().DoesNotReturn &&
+                 Blk.Ops.back().NumInputs == 1 && Blk.EndAddr != InvalidVA &&
+                 Blk.EndAddr > Blk.Ops.back().Addr) {
+          // The CFG stopped at the function boundary. Keep the actual
+          // continuation: a long or prefixed INT 3 takes more than one byte.
+          llvm_control_flow_failure::create(
+              Builder, llvm_control_flow_failure::Reason::ResumeOutside,
+              Blk.Ops.back().Addr, Blk.EndAddr);
+          Builder.CreateUnreachable();
+        } else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC)
           EmitLeftImage(Builder);
         else
           EmitDefaultRet();

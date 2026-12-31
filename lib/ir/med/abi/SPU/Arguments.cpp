@@ -12,8 +12,12 @@
 
 #include "neverd/ir/med/SPU/Arguments.h"
 
+#include "../MedABIPassDetail.h"
+
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
+#include "neverd/ir/med/MedDCE.h"
 #include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
@@ -45,21 +49,68 @@ unsigned position(uint64_t Reg) {
   return (Reg - word(kFirstArgument)) / kQuadwordBytes;
 }
 
+// Follow the same edges and return definitions as byte demand. A transfer
+// outside the graph could read arguments we cannot see here.
+bool leafBody(const MedFunc &Func, size_t &Definitions, bool &Returns) {
+  const MedBlockIdIndex Index(Func);
+  if (!Index.unique())
+    return false;
+
+  bool Stops = false;
+  for (const auto &B : Func.Blocks) {
+    if (B.isRuntimeEntry() || !B.ExceptionalSuccs.empty() ||
+        (&B != &Func.Blocks.front() && B.Preds.empty()))
+      return false;
+    Definitions += B.Phis.size() + B.Ops.size();
+    bool Exits = false;
+    for (const auto &Op : B.Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INDIR_BR)
+        return false;
+      if (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) {
+        if (!Op.NumInputs || !Op.Inputs[0].isConst() ||
+            llvm::none_of(B.Succs, [&](int Id) {
+              const auto *Target = Index.first(Id);
+              return Target && Target->StartAddr == Op.Inputs[0].ConstVal;
+            }))
+          return false;
+      } else if (Op.Opcode == NdOp::RETURN) {
+        if (Func.ReturnsNoValue || &Op != &B.Ops.back())
+          return false;
+        Exits = Returns = true;
+      } else if (Op.Opcode == NdOp::INTRINSIC) {
+        if (!hasValidMedIntrinsicId(Op))
+          return false;
+        const auto E = effect(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
+        if (!E || !spuEffectMedShapeIsValid(Op, Arch::SPU, *E))
+          return false;
+        if (E->terminates()) {
+          if (&Op != &B.Ops.back() || !B.Succs.empty())
+            return false;
+          Exits = Stops = true;
+        }
+      }
+    }
+    // Conditional returns have a successor on their fallthrough path.
+    if (!Exits && B.Succs.empty())
+      return false;
+  }
+  return Stops || Returns;
+}
+
 void recoverLeaf(MedFunc &Func) {
-  if (Func.Blocks.size() != 1 || Func.AnalysisOnly || Func.SkippedSSA ||
+  if (Func.Blocks.empty() || Func.AnalysisOnly || Func.SkippedSSA ||
       Func.Params.empty() || Func.Params.size() > kArgumentCount ||
       Func.ExactRegisterParameters || Func.StackArgumentsOnly ||
       !Func.IntegerArgumentRegisters.empty() || Func.SourceTypeHint ||
       Func.SourceParametersBound || Func.IsVariadic ||
-      !Func.CallInfos.empty() || Func.ReturnsNoValue ||
-      !Func.MultiReturn.empty() ||
+      !Func.CallInfos.empty() || !Func.MultiReturn.empty() ||
       Func.TypedParams.size() != Func.Params.size())
     return;
   auto &Block = Func.Blocks.front();
   auto &Ops = Block.Ops;
-  if (Ops.empty() || Ops.back().Opcode != NdOp::RETURN || !Block.Phis.empty() ||
-      !Block.Preds.empty() || !Block.Succs.empty() ||
-      !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+  if (!Block.isFunctionEntry(Func.Entry) || Ops.empty() ||
+      !Block.Phis.empty() || !Block.Preds.empty())
     return;
   const auto End = llvm::find_if_not(Ops, entryWord);
   auto Entries = llvm::make_range(Ops.begin(), End);
@@ -73,26 +124,44 @@ void recoverLeaf(MedFunc &Func) {
   if (llvm::none_of(Entries, Nonpreferred))
     return;
 
+  size_t Definitions = 0;
+  bool Returns = false;
+  if (!leafBody(Func, Definitions, Returns))
+    return;
   const auto &TRI = getTargetRegInfo(Arch::SPU);
   MedByteDemand Demand(TRI, false);
-  // RETURN still carries the link here. The caller observes the preferred
-  // result word. The other three computations can be dead.
+  // RETURN still carries the link. The preferred word reaching each exit
+  // may be a phi or a value left by an earlier block. Effects such as a
+  // channel write before STOP separately demand all their operand bytes.
   bool Result = false;
-  for (const auto &Op : llvm::reverse(Ops)) {
-    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-        Op.Opcode == NdOp::INTRINSIC)
-      return;
-    if (!Result && Op.Output.Kind == MedVar::Reg &&
-        Op.Output.RegOff == TRI.IntReturnReg) {
-      Demand.need(Op.Output, medBytesOf(Op.Output));
-      Result = true;
-    }
-  }
-  Demand.settle(Func, Ops.size());
+  visitReturnedRegisters(Func, TRI, [&](const MedVar &V) {
+    Demand.need(V, medBytesOf(V));
+    Result = true;
+  });
+  Demand.settle(Func, Definitions);
+  // Register discovery also sees the inputs of unused computations.
+  // Drop only a trailing run of dead positions. A gap before a later
+  // input still occupies an argument register, whatever its width.
   std::bitset<kArgumentCount> Packed;
-  for (const auto &Op : Entries)
-    if (Nonpreferred(Op) && Demand.reads(Op.Output))
-      Packed.set(position(Op.Output.RegOff));
+  unsigned Count = 0;
+  for (const auto &Op : Entries) {
+    const auto I = position(Op.Output.RegOff);
+    if (I >= Func.Params.size() || !Demand.reads(Op.Output))
+      continue;
+    Count = std::max(Count, I + 1);
+    if (Nonpreferred(Op))
+      Packed.set(I);
+  }
+  if ((!Returns || Result) && Count < Func.Params.size()) {
+    for (unsigned I = Count; I < Func.Params.size(); ++I) {
+      const auto &P = Func.Params[I];
+      if (P.RegOff != word(kFirstArgument + I) || P.Size != kWordBytes ||
+          Demand.reads(P))
+        return;
+    }
+    Func.Params.resize(Count);
+    Func.TypedParams.resize(Count);
+  }
   if (Packed.none())
     return;
   auto Next = freshMedIdentities(Func).first;

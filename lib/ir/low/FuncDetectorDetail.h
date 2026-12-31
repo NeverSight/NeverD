@@ -86,6 +86,9 @@ struct CallScanStep {
   va_t CodeTarget = InvalidVA;
 };
 
+/// Sort the destinations found across scan pieces and retain each once.
+void sortUniqueCallTargets(std::vector<va_t> &Targets);
+
 /// Bytes owned by one executable section of one executable segment, or
 /// by one section-less executable segment, with no intervening data. Thus
 /// BinaryImage::hasExecutableCodeOwnerRange accepts every byte range inside

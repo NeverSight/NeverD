@@ -215,6 +215,7 @@ public:
                    const BinaryImage &Image, const LoadProgress &Progress = {});
 
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
+  std::optional<FunctionSym> resolveCallee(va_t Entry) const override;
   std::optional<std::string> functionName(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
@@ -236,6 +237,8 @@ public:
   std::pair<std::optional<va_t>, std::optional<va_t>>
   dataSymbolsAround(va_t Addr) const override;
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override;
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override;
   bool hasInfo() const override;
   bool hasAuthenticatedFunctionSignatures() const override;
   bool hasAuthenticatedReturnDeclarations() const override;
@@ -249,12 +252,14 @@ public:
   std::optional<AuthenticatedRecordParameter>
   resolveAuthenticatedRecordReturn(va_t Addr) const override;
 
-  /// The signatures the PDB states of its procedures, all read when first
-  /// asked for: empty for one that is no evidence for analysis, and for a PDB
-  /// 2.00 file, whose functions resolveFunction() describes whole.
+  /// The signatures the PDB states of its procedures and of the calls in
+  /// them, all read when first asked for: empty for one that is no evidence
+  /// for analysis, and for a PDB 2.00 file, whose functions resolveFunction()
+  /// describes whole.
   const ProcedureSignatures &procedureSignatures() const;
   /// Of those, what the ones at \p Entry say of a call, on x64.
   std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
+  std::optional<FunctionSym> resolveCallSite(va_t Call) const override;
 
   /// Runs \p Use on the open PDB with its type streams to itself, for a
   /// reader that walks them whole, such as the local type import.  An error

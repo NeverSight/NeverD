@@ -3763,6 +3763,11 @@ private:
       if (intrinsicReturnsSystemCallResult(Id)) {
         return Record(ReturnedValue::SystemCallResult);
       }
+      if (const auto E = spu::effect(Id))
+        return Record(E->ResultBytes &&
+                              spuEffectMedShapeIsValid(Op, Img.Arch, *E)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (const auto D = ppc::fixedPoint(Id)) {
         return Record(powerPCFixedPointMedShapeIsValid(Op, Img.Arch, *D)
                           ? ReturnedValue::Other

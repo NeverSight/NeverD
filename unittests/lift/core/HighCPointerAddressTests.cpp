@@ -891,6 +891,11 @@ TEST(NdTypeDisplayPaths, ArrayMembersNameTheirElements) {
   EXPECT_EQ(path(48, 0), "Items[1].a");
   EXPECT_EQ(Record->displayFieldPathAt(48, 0, /*EnterNestedAtZero=*/false),
             "Items[1]");
+  EXPECT_EQ(Record->displayFieldTypeAt(48, 0), Pair->FieldDisplayTypes[0]);
+  EXPECT_EQ(Record->displayFieldTypeAt(48, 0, /*ArrayElements=*/true,
+                                       NdAccessClass::Unknown,
+                                       /*EnterNestedAtZero=*/false),
+            Pair);
   // A writer that names no elements keeps the array one member.
   EXPECT_EQ(Record->displayFieldPathAt(24, 8, true, /*ArrayElements=*/false),
             std::nullopt);
@@ -1746,6 +1751,9 @@ BinaryImage makeImageObjectFixture(va_t Addr, std::vector<uint8_t> Bytes,
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::COFF;
   Img.Base = 0x140000000;
+  // The tests write an address as the number it is, which only the code of an
+  // image that stays where it was linked may do.
+  Img.LoadsAtLinkAddress = true;
   Segment Seg;
   Seg.Name = Writable ? ".data" : ".rdata";
   Seg.VA = Addr;
@@ -2908,6 +2916,83 @@ TEST(HighCPointerAddresses, ScalarCollidingWithImageStringStaysNumeric) {
   EXPECT_EQ(Source.find("\"hi\""), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, NumbersOfAMovedImageAreNoAddresses) {
+  // Code its loader moves computes every address it uses, and the lifter says
+  // so. A number nothing says that of is a size, an offset or a flag, also
+  // where the image has a string or a table at that offset; the code of an
+  // image that stays where it was linked may name them by it.
+  constexpr va_t Value = 0x4c8;
+  using P = ConstantAddressProvenance;
+  const auto Word = NdType::makeInt(8, false);
+  const auto Returns = [&](const char *Name, ExprPtr Result) {
+    HighFunc Func;
+    Func.Name = Name;
+    Func.ReturnType = Word;
+    Func.Params = {{"arg0", Word}};
+    returnValue(Func, std::move(Result));
+    return Func;
+  };
+  const auto BodyOf = [](const std::string &Source, const std::string &Name) {
+    const auto Start = Source.find(Name + "(uint64_t arg0) {");
+    return Start == std::string::npos
+               ? std::string()
+               : Source.substr(Start, Source.find("\n}", Start) - Start);
+  };
+  for (const BinaryFormat Format :
+       {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+    for (const auto [Fixed, Tail] : {std::pair{false, false},
+                                     {true, false},
+                                     {false, true},
+                                     {true, true}}) {
+      SCOPED_TRACE(::testing::Message()
+                   << unsigned(Format) << ':' << Fixed << ':' << Tail);
+      std::vector<uint8_t> Bytes{'G', 'N', 'U', 0};
+      if (Tail)
+        Bytes.insert(Bytes.end(), {1, 2, 3, 0});
+      BinaryImage Img = makeImageObjectFixture(Value, std::move(Bytes), false);
+      Img.Format = Format;
+      Img.Base = 0;
+      Img.LoadsAtLinkAddress = Fixed;
+      std::vector<HighFunc> Functions = {
+          Returns("size", HighExpr::makeConst(Value, 8)),
+          Returns("passes", HighExpr::makeCall(
+                                "keep", 0, {HighExpr::makeConst(Value, 8)})),
+          Returns("names", HighExpr::makeConst(Value, 8, P::DataAddress))};
+      // Where the image may be named by the number, this reads its table.
+      if (!Fixed)
+        Functions.push_back(Returns(
+            "member", HighExpr::makeLoad(
+                          HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
+                                              HighExpr::makeConst(Value, 8)),
+                          Word)));
+      const std::string Source = emitFunctions(Functions, Arch::X64, &Img);
+      // An escaping pointer to the start of a larger object must keep
+      // its tail. A complete string can stand on its own.
+      const auto Address = Tail ? "&g_4C8_bytes[0]" : "\"GNU\"";
+      for (const char *Name : {"size", "passes"}) {
+        const std::string Body = BodyOf(Source, Name);
+        EXPECT_EQ(Body.find("0x4C8") != std::string::npos, !Fixed) << Source;
+        EXPECT_EQ(Body.find(Address) != std::string::npos, Fixed) << Source;
+      }
+      EXPECT_NE(BodyOf(Source, "names").find(Address), std::string::npos)
+          << Source;
+      if (Tail && !Fixed)
+        compileAndRunCallOrdering(Source + R"c(
+int64_t keep(uint64_t x) { return (int64_t)x; }
+int main(void) {
+  const unsigned char *p = (const unsigned char *)(uintptr_t)names(0);
+  return size(0) != 0x4c8 || passes(0) != 0x4c8 ||
+         p[0] != 'G' || p[3] != 0 || p[4] != 1 || p[6] != 3;
+}
+)c",
+                                  /*TrapUndefined=*/true);
+      if (!Fixed)
+        EXPECT_NE(BodyOf(Source, "member").find("arg0 + 0x4C8"),
+                  std::string::npos)
+            << Source;
+    }
+}
+
 TEST(HighCPointerAddresses, NarrowConstantsDoNotBecomeImageStringPointers) {
   for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
     const auto PointerBytes = getTargetRegInfo(Architecture).PointerSize;
@@ -3618,11 +3703,16 @@ ExprPtr temp(int Id) {
 /// \p Definitions does, as a unit's record definitions follow its includes.
 std::string emit(const std::vector<HighFunc> &Functions, FunctionsDbg &Dbg,
                  const std::string &Definitions,
-                 const std::vector<std::string> &Records) {
+                 const std::vector<std::string> &Records,
+                 const BinaryImage *Image = nullptr) {
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.TheArch = Arch::X64;
+  if (Image) {
+    Options.Image = Image;
+    Options.Format = Image->Format;
+  }
   Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
     CRecordDefinitions Defined;
     Defined.Text = Definitions;
@@ -4085,6 +4175,344 @@ int main(void) {
              : 1;
 }
 )c");
+}
+
+TEST(HighCPointerAddresses, AMemberReadsThroughAnIntegerLocalsPointer) {
+  // The definitions of a cursor over a list may be plain integers, which
+  // declares it one, and a single use tell which record it points to.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Node =
+      record("node", {"next", "value"},
+             {NdType::makePtr(NdType::makeVoid()), NdType::makeInt(8, false)});
+  ASSERT_TRUE(Node);
+  FunctionsDbg Dbg;
+  HighFunc Behind = machineFunction("value_behind", 0x401000, 2);
+  Behind.ReturnType = U64;
+  const auto assign = [](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    return Assign;
+  };
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, word(1),
+                                    HighExpr::makeConst(0, 8));
+  Branch.Body = {assign(1, HighExpr::makeBinop(NdOp::INT_AND, word(0),
+                                               HighExpr::makeConst(-8, 8)))};
+  Branch.ElseBody = {
+      assign(1, HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                    HighExpr::makeConst(15, 8)))};
+  Behind.Body.push_back(std::move(Branch));
+  auto Cursor = temp(1);
+  Cursor->Type = NdType::makePtr(Node);
+  Behind.Body.push_back(assign(
+      2, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, Cursor,
+                                                HighExpr::makeConst(8, 8)),
+                            U64)));
+  returnValue(Behind, temp(2));
+  const std::string Source =
+      emit({Behind}, Dbg, "struct node { void *next; uint64_t value; };\n",
+           {"node"});
+  EXPECT_NE(Source.find("->value"), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  static struct node nodes[2] = {{0, 42}, {0, 73}};
+  const uint64_t tagged = (uintptr_t)nodes + 1;
+  return value_behind(tagged, 1) == 42 && value_behind(tagged, 0) == 73 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ACursorStaysARecordsPointer) {
+  // A list's link that shares its place with a number, as that of a string
+  // with its length (`union { size_t length; struct node *next; }`), is read
+  // as either. The cursor that takes it still points to the record: it is
+  // declared so, and converts the number.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Node = record("node", {"id", "length"}, {U64, U64});
+  ASSERT_TRUE(Node);
+  const TypeRef List = record("list", {"first"}, {NdType::makePtr(Node)});
+  ASSERT_TRUE(List);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("node_before", 0x401000, U64,
+               {{"l", NdType::makePtr(List)}, {"stop", U64}});
+  HighFunc Before = machineFunction("node_before", 0x401000, 2);
+  Before.ReturnType = U64;
+  const auto assign = [](int Id, ExprPtr Value) {
+    HighStmt Assign;
+    Assign.Kind = StmtKind::Assign;
+    Assign.Dst = temp(Id);
+    Assign.Val = std::move(Value);
+    return Assign;
+  };
+  const auto link = [&] {
+    return HighExpr::makeLoad(
+        HighExpr::makeBinop(NdOp::INT_ADD, temp(1), HighExpr::makeConst(8, 8)),
+        U64);
+  };
+  HighStmt Leave;
+  Leave.Kind = StmtKind::Break;
+  HighStmt Found;
+  Found.Kind = StmtKind::If;
+  Found.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, link(), word(1));
+  Found.Body = {Leave};
+  HighStmt Walk;
+  Walk.Kind = StmtKind::While;
+  Walk.Cond = HighExpr::makeConst(1, 1);
+  Walk.Body = {Found, assign(2, link()), assign(1, temp(2))};
+  Before.Body = {assign(1, HighExpr::makeLoad(word(0), U64)), Walk};
+  returnValue(Before, temp(1));
+  const std::string Source = emit({Before}, Dbg, R"c(
+struct node { uint64_t id; uint64_t length; };
+struct list { struct node *first; };
+)c",
+                                  {"node", "list"});
+  EXPECT_NE(Source.find("->length == "), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct node last = {3, 0}, middle = {2, (uintptr_t)&last},
+              first = {1, (uintptr_t)&middle};
+  struct list l = {&first};
+  return node_before(&l, (uintptr_t)&last) == (uintptr_t)&middle &&
+                 node_before(&l, (uintptr_t)&middle) == (uintptr_t)&first
+             ? 0
+             : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, AHeadersRecordIsPassedAsTheMemberItIs) {
+  // A program's lock begins with the C library's, which the machine passes by
+  // the lock's own address: `pthread_mutex_lock(&l->mutex)`. A pointer to a
+  // record that holds none passes through void *.
+  using namespace typed_conversion_test;
+  const auto I32 = NdType::makeInt(4);
+  const TypeRef Mutex = NdType::makeNamedRecord("pthread_mutex_t", 40);
+  // The system header owns the opaque member's layout. The debug record
+  // describes the two members and their offsets without laying out a copy
+  // of the system type for a by-value call.
+  const TypeRef Lock = NdType::makeNamedRecord("lock", 48);
+  Lock->FieldDisplayNames = {"mutex", "held"};
+  Lock->FieldDisplayOffsets = {0, Mutex->Size};
+  Lock->FieldDisplayTypes = {Mutex, I32};
+  const TypeRef Bytes = record("block", {"words"},
+                               {NdType::makeArray(NdType::makeInt(8), 5, 40)});
+  ASSERT_TRUE(Mutex && Lock && Bytes);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("take", 0x401000, I32, {{"l", NdType::makePtr(Lock)}});
+  Dbg.Functions[0x401100] =
+      function("take_block", 0x401100, I32, {{"b", NdType::makePtr(Bytes)}});
+  Dbg.Functions[0x401200] =
+      function("take_mutex", 0x401200, I32, {{"m", NdType::makePtr(Mutex)}});
+  Dbg.Functions[0x402000] = function("pthread_mutex_lock", 0x402000, I32,
+                                     {{"mutex", NdType::makePtr(Mutex)}});
+  Dbg.Functions[0x402000].PrototypeFromCLibrary = true;
+  const auto locks = [&](const char *Name, va_t Entry) {
+    HighFunc Take = machineFunction(Name, Entry, 1);
+    Take.ReturnType = I32;
+    auto Call = HighExpr::makeCall("pthread_mutex_lock", 0x402000, {word(0)});
+    Call->Type = I32;
+    returnValue(Take, Call);
+    return Take;
+  };
+  const std::string Source =
+      emit({locks("take", 0x401000), locks("take_block", 0x401100),
+            locks("take_mutex", 0x401200)},
+           Dbg, R"c(
+struct lock { pthread_mutex_t mutex; int32_t held; };
+struct block { int64_t words[5]; };
+)c",
+           {"lock", "block"});
+  EXPECT_NE(Source.find("pthread_mutex_lock(&l->mutex)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("pthread_mutex_lock((void*)b)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("pthread_mutex_lock(m)"), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnArrayMemberPassesAsItself) {
+  // The address of an array member is a pointer to the array: a parameter that
+  // points to its elements takes the array, as jmp_buf's does in Lua's
+  // `_longjmp(j->b, 1)`.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Item = record("item", {"weight", "count"}, {U64, U64});
+  ASSERT_TRUE(Item);
+  const TypeRef Shelf =
+      record("shelf", {"used", "items"}, {U64, NdType::makeArray(Item, 3, 48)});
+  ASSERT_TRUE(Shelf);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("second", 0x401000, U64, {{"s", NdType::makePtr(Shelf)}});
+  Dbg.Functions[0x402000] =
+      function("next_count", 0x402000, U64, {{"i", NdType::makePtr(Item)}});
+  HighFunc Second = machineFunction("second", 0x401000, 1);
+  Second.ReturnType = U64;
+  auto Call = HighExpr::makeCall(
+      "next_count", 0x402000,
+      {HighExpr::makeBinop(NdOp::INT_ADD, word(0), HighExpr::makeConst(8, 8))});
+  Call->Type = U64;
+  returnValue(Second, Call);
+  HighFunc Next = machineFunction("next_count", 0x402000, 1);
+  Next.ReturnType = U64;
+  returnValue(
+      Next, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                                   HighExpr::makeConst(24, 8)),
+                               U64));
+  const std::string Source = emit({Second, Next}, Dbg, R"c(
+struct item { uint64_t weight; uint64_t count; };
+struct shelf { uint64_t used; struct item items[3]; };
+)c",
+                                  {"item", "shelf"});
+  EXPECT_NE(Source.find("next_count(s->items)"), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct shelf s = {3, {{1, 10}, {2, 20}, {3, 30}}};
+  return second(&s) == 20 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, PointersInIntegerPlacesAreTheirAddresses) {
+  // An element of an array of pointers that an integer local takes, and a
+  // member's address an integer operator rounds down: C converts neither
+  // itself.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Char = NdType::makeInt(1);
+  const TypeRef State =
+      record("state", {"names", "mode", "next"},
+             {NdType::makePtr(NdType::makePtr(Char)), U64, U64});
+  ASSERT_TRUE(State);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function(
+      "mix", 0x401000, U64, {{"s", NdType::makePtr(State)}, {"i", U64}});
+  HighFunc Mix = machineFunction("mix", 0x401000, 2);
+  Mix.ReturnType = U64;
+  HighStmt Element;
+  Element.Kind = StmtKind::Assign;
+  Element.Dst = temp(1);
+  Element.Val = HighExpr::makeLoad(
+      HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeLoad(word(0), U64),
+                          HighExpr::makeBinop(NdOp::INT_LEFT, word(1),
+                                              HighExpr::makeConst(3, 8))),
+      U64);
+  HighStmt Twice = Element;
+  Twice.Val = HighExpr::makeBinop(NdOp::INT_ADD, temp(1), temp(1));
+  Mix.Body = {Element, Twice};
+  returnValue(Mix,
+              HighExpr::makeBinop(
+                  NdOp::INT_ADD, temp(1),
+                  HighExpr::makeBinop(
+                      NdOp::INT_AND,
+                      HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                          HighExpr::makeConst(8, 8)),
+                      HighExpr::makeConst(static_cast<uint64_t>(-16), 8))));
+  const std::string Source = emit({Mix}, Dbg, R"c(
+struct state { int8_t **names; uint64_t mode; uint64_t next; };
+)c",
+                                  {"state"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  int8_t *names[2] = {(int8_t *)0x1000, (int8_t *)0x2468};
+  struct state s = {names, 1, 2};
+  return mix(&s, 1) == 2 * 0x2468 + (((uintptr_t)&s + 8) & ~(uintptr_t)15) ? 0
+                                                                          : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ACharacterBeforeZerosIsTheTextItsParameterTakes) {
+  // `"x"` and the zeros after it read as `u"x"` too. The parameter says which
+  // it is, whether the unit defines the function or only declares it; the
+  // characters of any other wide string pass by a conversion.
+  using namespace typed_conversion_test;
+  constexpr va_t Letter = 0x6000, Wide = 0x6010;
+  std::vector<uint8_t> Bytes(0x20, 0);
+  Bytes[0] = 'x';
+  Bytes[0x10] = 'a', Bytes[0x12] = 'b', Bytes[0x14] = 'c';
+  BinaryImage Img = makeImageObjectFixture(Letter, Bytes, false);
+  Img.Format = BinaryFormat::ELF;
+  Img.Base = 0;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Char = NdType::makeInt(1);
+  Char->SourceName = "char";
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function("both", 0x401000, U64, {});
+  Dbg.Functions[0x402000] =
+      function("first_of", 0x402000, U64, {{"text", NdType::makePtr(Char)}});
+  const auto both = [&] {
+    HighFunc Both = machineFunction("both", 0x401000, 0);
+    Both.ReturnType = U64;
+    const auto first = [&](va_t Text) {
+      auto Call = HighExpr::makeCall(
+          "first_of", 0x402000,
+          {HighExpr::makeConst(Text, 8, ConstantAddressProvenance::Address)});
+      Call->Type = U64;
+      return Call;
+    };
+    returnValue(Both, HighExpr::makeBinop(
+                          NdOp::INT_ADD,
+                          HighExpr::makeBinop(NdOp::INT_MULT, first(Letter),
+                                              HighExpr::makeConst(256, 8)),
+                          first(Wide)));
+    return Both;
+  };
+  HighFunc First = machineFunction("first_of", 0x402000, 1);
+  First.ReturnType = U64;
+  auto Character = HighExpr::makeUnary(
+      NdOp::INT_ZEXT, HighExpr::makeLoad(word(0), NdType::makeInt(1, false)));
+  Character->Type = U64;
+  returnValue(First, Character);
+  // A char pointer alone does not bound storage. Keep the original
+  // buffer case as well as two sections known to end at their terminators.
+  for (const auto [Defined, Bounded] :
+       {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+    SCOPED_TRACE(::testing::Message() << Defined << ':' << Bounded);
+    BinaryImage Data = Img;
+    if (Bounded)
+      for (const auto Addr : {Letter, Wide}) {
+        Section Sec;
+        Sec.VA = Addr;
+        Sec.Size = Sec.FileSz = Addr == Letter ? 4 : 8;
+        Sec.Flags = SegmentFlags::Readable;
+        Data.Sections.push_back(Sec);
+      }
+    const std::string Source =
+        emit(Defined ? std::vector<HighFunc>{both(), First}
+                     : std::vector<HighFunc>{both()},
+             Dbg, "", {}, &Data);
+    EXPECT_EQ(Source.find("first_of(\"x\")") != std::string::npos, Bounded)
+        << Source;
+    if (!Bounded && !Defined)
+      compileAndRunCallOrdering(Source + R"c(
+uint64_t first_of(char *text) {
+  return text[0] == 'x' ? text[16] : text[0];
+}
+int main(void) { return both() == 'a' * 256 + 'a' ? 0 : 1; }
+)c",
+                                /*TrapUndefined=*/true);
+    expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types",
+                                      "-Werror=int-conversion"});
+    if (Defined)
+      compileAndRunCallOrdering(Source + R"c(
+int main(void) { return both() == 'x' * 256 + 'a' ? 0 : 1; }
+)c");
+  }
 }
 
 TEST(HighCPointerAddresses, AnIndexedRecordElementNeedsItsDefinition) {
@@ -4585,6 +5013,9 @@ TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {
   BinaryImage Img =
       makeImageObjectFixture(0x3000, std::vector<uint8_t>(48), true);
   Img.Format = BinaryFormat::ELF;
+  // This mirror belongs to a position-independent image. The loader moves
+  // the callback word, unlike the fixed addresses in the COFF fixture.
+  Img.LoadsAtLinkAddress = false;
   Img.Base = 0;
   auto &Seg = Img.Segments.front();
   Seg.FileSz = 32;
@@ -4892,9 +5323,11 @@ TEST(LLVMCPointerAddresses, CtorKeepsIntegerAddressSource) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, MgrOS, Options, nullptr, nullptr, Copy));
   MgrOS.flush();
-  EXPECT_NE(MgrSource.find("CStringT_ctor((void *)(uintptr_t)(arg0), "
-                           "GetManager((void *)(uintptr_t)(arg0)));"),
-            std::string::npos)
+  EXPECT_NE(
+      MgrSource.find(
+          "CStringT_ctor((void *)(uintptr_t)(arg0), "
+          "((uint64_t)(uintptr_t)(GetManager((void *)(uintptr_t)(arg0)))));"),
+      std::string::npos)
       << MgrSource;
   expectCSyntax("#include <stdint.h>\n" + MgrSource, "x86_64-pc-windows-msvc",
                 true);
@@ -5338,8 +5771,12 @@ TEST(LLVMCPointerAddresses, CtorResultLoadedFromHomeStaysAssigned) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, nullptr, nullptr, Function));
   OS.flush();
-  EXPECT_NE(Source.find("= CStringT_ctor("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("= ((uint64_t)(uintptr_t)(CStringT_ctor("),
+            std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("use_made("), std::string::npos) << Source;
+  expectCSyntax("#include <stdint.h>\n" + Source, "x86_64-pc-windows-msvc",
+                true);
 }
 
 TEST(LLVMCPointerAddresses, SingleUseCallInlinesThroughRegisterHome) {
@@ -26453,23 +26890,23 @@ TEST(HighCPointerAddresses, SingleQuestionMarkNameIsNotASpecialMember) {
 }
 
 TEST(HighCPointerAddresses, CalleeNamedLikeThisFunctionIsNotARecursion) {
-  // `SMKM_STORE_MGR<...>::SmPageRead` renders to the same identifier as the
-  // function being printed; the call must name a different function.
+  // The qualified template name renders to the definition's identifier.
+  // The call must still name a different function.
   HighFunc Func;
-  Func.Name = "SmPageRead";
+  Func.Name = "store_Shelf_sum";
   Func.Entry = 0x140001000;
   Func.ReturnType = NdType::makeInt(8);
   Func.Params = {{"arg0", NdType::makeInt(8)}};
   HighStmt Ret;
   Ret.Kind = StmtKind::Return;
-  Ret.RetVal = HighExpr::makeCall(
-      "?SmPageRead@?$SMKM_STORE_MGR@USM_TRAITS@@@@SAJPEAU1@@Z", 0x140002000,
-      {parameter(0)});
+  Ret.RetVal = HighExpr::makeCall("?sum@?$Shelf@H@store@@QEAAHXZ", 0x140002000,
+                                  {parameter(0)});
   Func.Body = {Ret};
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("SmPageRead_140002000(arg0)"), std::string::npos)
+  EXPECT_NE(Source.find("store_Shelf_sum_140002000(arg0)"), std::string::npos)
       << Source;
-  EXPECT_EQ(Source.find("return SmPageRead("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return store_Shelf_sum("), std::string::npos)
+      << Source;
 }
 
 TEST(HighCPointerAddresses, AtlUnaryThisPrototypesAreTyped) {
@@ -54258,6 +54695,76 @@ TEST(HighCPointerAddresses, ForwardedVaListsPassToPointerParameters) {
             std::string::npos)
       << Source;
   expectCSyntax(Source);
+}
+
+TEST(HighCPointerAddresses, AVariadicDeclarationMustFitTheSavedRegisters) {
+  const auto Int = NdType::makeInt(4);
+  HighFunc Consume;
+  Consume.Name = "consume";
+  Consume.Entry = 0x2000;
+  Consume.ReturnType = Int;
+  Consume.Params = {{"n", Int}, {"list", NdType::makePtr(NdType::makeVoid())}};
+  returnValue(Consume, parameter(0, Int));
+  HighFunc Relay;
+  Relay.Name = "relay";
+  Relay.Entry = 0x1000;
+  Relay.ReturnType = Int;
+  Relay.Params = {{"arg0", Int, x86reg::RDI, 0}, {"arg1", Int, x86reg::RSI, 1}};
+  HighFunc::VaStartForwarder Va;
+  Va.NamedParams = 2;
+  Va.Passes = {{0x1010, 1}};
+  Relay.VaStart = Va;
+  auto Call = HighExpr::makeCall(
+      "consume", 0x2000, {parameter(1, Int), HighExpr::makeConst(0, 8)});
+  Call->Type = Int;
+  Call->CallSiteAddr = 0x1010;
+  returnValue(Relay, std::move(Call));
+
+  class Declaration : public NullDebugContext {
+  public:
+    FunctionSym Signature;
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t Addr) const override {
+      if (Addr == Signature.Addr)
+        return Signature;
+      return std::nullopt;
+    }
+  } Debug;
+  auto &Signature = Debug.Signature;
+  Signature.Name = Relay.Name;
+  Signature.Addr = Relay.Entry;
+  Signature.ReturnType = Int;
+  Signature.Params = {{"va_result", Int}, {"arguments", Int}};
+  const auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    EXPECT_TRUE(HighCEmitter().emit({Consume, Relay}, OS, Options, &Debug));
+    OS.flush();
+    return Source;
+  };
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.IsVariadic = true;
+  // Neither the list nor the temporary that keeps the call ahead of va_end
+  // can hide a parameter in the call expression.
+  const std::string Source = Emit();
+  EXPECT_NE(Source.find("va_start(arguments_2, arguments);"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("va_result_2 = consume(arguments, arguments_2)"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("va_end(arguments_2);"), std::string::npos) << Source;
+  expectCSyntax(Source);
+
+  Signature.Params.pop_back();
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.Params.emplace_back("other", NdType::makeFloat(8));
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
+  Signature.Params.back().second = Int;
+  std::swap(Relay.Params[0].RegOff, Relay.Params[1].RegOff);
+  EXPECT_EQ(Emit().find("va_start("), std::string::npos);
 }
 
 TEST(HighCPointerAddresses, AAPCS64VaListCallsReadTheIndirectRecordOnce) {

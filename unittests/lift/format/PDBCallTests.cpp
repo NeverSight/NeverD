@@ -445,6 +445,231 @@ int main(void) {
   }
 }
 
+TEST_F(PDBCallTest, SharedCodeHasTheTypesAllItsFunctionsName) {
+  // The methods of the two classes are one code, shown as either.  What a call
+  // of it returns is a record of neither class before the call says which, and
+  // a number where one of the functions returns one.
+  build(R"(
+struct Fruit { int Seeds, Weight; };
+struct Stone { int Grams, Edges; };
+struct Basket { Fruit *Held; int Count; Fruit *at(int) const; };
+struct Quarry { Stone *Held; int Count; Stone *at(int) const; };
+struct Crate { Fruit A; int Rest; };
+struct Block { Stone A; int Rest; };
+__declspec(noinline) Fruit *Basket::at(int N) const { return Held + N; }
+__declspec(noinline) Stone *Quarry::at(int N) const { return Held + N; }
+__declspec(noinline) Crate packed(const Fruit *F) { return {*F, 3}; }
+__declspec(noinline) Block hewn(const Stone *S) { return {*S, 3}; }
+extern "C" __declspec(dllexport) int weigh(const Basket *B, const Quarry *Q) {
+  Fruit *F = B->at(1);
+  Stone *S = Q->at(2);
+  return F->Weight * 100 + S->Grams;
+}
+extern "C" __declspec(dllexport) int ship(const Fruit *F, const Stone *S) {
+  Crate C = packed(F);
+  Block B = hewn(S);
+  return C.A.Weight * 100 + B.A.Grams;
+}
+__declspec(noinline) Fruit *picked(Fruit *F, int N) { return F + N; }
+__declspec(noinline) long long counted(long long L, int N) {
+  return L + N * 8ll;
+}
+extern "C" __declspec(dllexport) long long tally(Fruit *F, long long L, int N) {
+  Fruit *Next = picked(F, N);
+  while (Next->Weight < 0)
+    Next = picked(Next, 1);
+  return counted(L, N) * 3 + Next->Weight;
+}
+struct Span { long long First, Last, Count; };
+struct Area { long long Left, Right, Sum; };
+__declspec(noinline) Span spanOf(const long long *P, int N) {
+  return {P[0], P[N], N};
+}
+__declspec(noinline) Area areaOf(const long long *P, int N) {
+  return {P[0], P[N], N};
+}
+extern "C" __declspec(dllexport) void keepSpan(Span *S, long long *P, int N) {
+  *S = spanOf(P, N);
+  S->Count--;
+}
+extern "C" __declspec(dllexport) void keepArea(Area *A, long long *P, int N) {
+  *A = areaOf(P, N);
+  A->Sum++;
+}
+)",
+        {"-ffunction-sections"}, "x86_64-pc-windows-msvc", "x64",
+        /*Folded=*/true);
+  if (HasFailure())
+    return;
+  const std::string Main = R"(
+struct Pair { int A, B; };
+struct List { struct Pair *Held; int Count; };
+struct Triple { struct Pair Of; int Rest; };
+struct Pair *at_basket(struct List *, int) __asm__("Basket::at");
+struct Pair *at_quarry(struct List *, int) __asm__("Quarry::at");
+struct Pair *at_basket(struct List *L, int N) { return L->Held + N; }
+struct Pair *at_quarry(struct List *L, int N) { return L->Held + N; }
+struct Triple packed(struct Pair *P) { return (struct Triple){*P, 3}; }
+struct Triple *hewn(struct Triple *T, struct Pair *P) {
+  T->Of = *P;
+  T->Rest = 3;
+  return T;
+}
+struct Pair *picked(struct Pair *P, int N) { return P + N; }
+long long counted(long long L, int N) { return L + N * 8; }
+long long *spanOf(long long *R, long long *P, int N) {
+  R[0] = P[0], R[1] = P[N], R[2] = N;
+  return R;
+}
+long long *areaOf(long long *R, long long *P, int N) { return spanOf(R, P, N); }
+int weigh(struct List *, struct List *);
+long long tally(struct Pair *, long long, int);
+void keepSpan(long long *, long long *, int);
+void keepArea(long long *, long long *, int);
+int main(void) {
+  struct Pair Pairs[3] = {{1, 2}, {3, 4}, {5, 6}};
+  long long Wide[2] = {8, 9}, One[3], Two[3];
+  keepSpan(One, Wide, 1);
+  keepArea(Two, Wide, 1);
+  if (One[0] != 8 || One[1] != 9 || One[2] != 0 || Two[0] != 8 ||
+      Two[1] != 9 || Two[2] != 2)
+    return 3;
+  struct List L = {Pairs, 3};
+  if (weigh(&L, &L) != 405)
+    return 1;
+  Pairs[1].B = -4;
+  return tally(Pairs, 5, 1) != 45;
+}
+)";
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    runViews({"weigh", "tally", "keepSpan", "keepArea"}, Main, Route);
+    image(Route);
+    // Room for a record of one class is none for a record of the other.
+    const std::string Span = body(view("keepSpan", Route)),
+                      Area = body(view("keepArea", Route));
+    for (const char *Wrong : {"Area", "Left", "Right", "Sum"})
+      EXPECT_EQ(Span.find(Wrong), std::string::npos) << Span;
+    for (const char *Wrong : {"Span", "First", "Last", "Count"})
+      EXPECT_EQ(Area.find(Wrong), std::string::npos) << Area;
+    for (const char *Function : {"weigh", "ship"}) {
+      const std::string Text = body(view(Function, Route));
+      // The members at the places read, by the names of the other class.
+      for (const char *Wrong : {"Seeds", "Edges"})
+        EXPECT_EQ(Text.find(Wrong), std::string::npos) << Text;
+    }
+  }
+}
+
+TEST_F(PDBCallTest, ACallPassesWhatFollowsTheRoomForItsResult) {
+  // The room for a result is where a number says, whose address looks like no
+  // object's.
+  build(R"(
+struct Wide { long long A, B; int C; };
+struct Shop {
+  int Stock;
+  __declspec(noinline) Wide made(int N) const { return {Stock, N, 7}; }
+};
+__declspec(noinline) Wide plain(int M, int N) { return {M, N, 5}; }
+inline void *operator new(decltype(sizeof(0)), void *At) noexcept { return At; }
+extern "C" {
+#define API __declspec(dllexport)
+API void fills(const Shop *S, long long Place) {
+  new (reinterpret_cast<void *>(Place + 8)) Wide(S->made(3));
+}
+API void lays(long long Place, int N) {
+  new (reinterpret_cast<void *>(Place + 16)) Wide(plain(N, 4));
+}
+}
+)");
+  const std::string Main = R"(
+typedef struct Wide { long long A, B; int C; } Wide;
+Wide *made(int *, Wide *, int) __asm__("?made@Shop@@QEBA?AUWide@@H@Z");
+Wide *plain(Wide *, int, int) __asm__("?plain@@YA?AUWide@@HH@Z");
+Wide *made(int *Stock, Wide *Result, int N) {
+  *Result = (Wide){*Stock, N, 7};
+  return Result;
+}
+Wide *plain(Wide *Result, int M, int N) {
+  *Result = (Wide){M, N, 5};
+  return Result;
+}
+void fills(int *, long long);
+void lays(long long, int);
+int main(void) {
+  int Stock = 6;
+  long long Room[6] = {0};
+  fills(&Stock, (long long)Room);
+  if (Room[0] != 0 || Room[1] != 6 || Room[2] != 3 || (int)Room[3] != 7)
+    return 1;
+  lays((long long)Room, 8);
+  return Room[1] != 6 || Room[2] != 8 || Room[3] != 4 || (int)Room[4] != 5;
+}
+)";
+  for (const std::string Route : Routes)
+    runViews({"fills", "lays"}, Main, Route);
+}
+
+TEST_F(PDBCallTest, AConstructorNamedInWordsTakesItsParameters) {
+  // No symbol states what the constructor of a class local to a function
+  // takes: only the PDB names it.
+  build(R"(
+extern "C" {
+#define API __declspec(dllexport)
+struct Shop { int Stock, Sold; };
+API int spends(Shop *S, long long N, int K) {
+  struct Local {
+    Shop *Of;
+    long long Step;
+    int Bias;
+    __declspec(noinline) Local(Shop *S, long long N, int K)
+        : Of(S), Step(N * 3), Bias(K) {}
+    __declspec(noinline) int left() const { return Of->Stock - Step + Bias; }
+  };
+  Local L(S, N + 1, K);
+  return L.left();
+}
+API int keeps(Shop *S, long long N) {
+  struct Local {
+    long long Step;
+    __declspec(noinline) Local(long long N) : Step(N * 3) {}
+    __declspec(noinline) int left(long long M) const { return Step + M; }
+  };
+  Local L(S->Sold * N);
+  return L.left(N);
+}
+}
+)");
+  const std::string Main = R"(
+struct First { int *Of; long long Step; int Bias; };
+void *first(struct First *, int *, long long, int)
+    __asm__("spends::Local::Local");
+int firstLeft(struct First *) __asm__("spends::Local::left");
+void *second(long long *, long long) __asm__("keeps::Local::Local");
+int secondLeft(long long *, long long) __asm__("keeps::Local::left");
+void *first(struct First *This, int *S, long long N, int K) {
+  *This = (struct First){S, N * 3, K};
+  return This;
+}
+int firstLeft(struct First *This) {
+  return *This->Of - This->Step + This->Bias;
+}
+void *second(long long *This, long long N) {
+  *This = N * 3;
+  return This;
+}
+int secondLeft(long long *This, long long M) { return *This + M; }
+int spends(int *, long long, int);
+int keeps(int *, long long);
+int main(void) {
+  int S[] = {100, 7};
+  return spends(S, 9, 5) != 75 || keeps(S, 2) != 44;
+}
+)";
+  for (const std::string Route : Routes)
+    runViews({"spends", "keeps"}, Main, Route);
+}
+
 TEST_F(PDBCallTest, FlagsNoDeclarationListsArePassedOn) {
   // A constructor of a class with virtual bases takes whether it constructs
   // those too, and a destructor may take whether it frees its object.
@@ -461,6 +686,11 @@ struct House : virtual Ground {
   int Rooms;
   __declspec(noinline) House(int R) : Ground(R + 5), Rooms(R) {}
 };
+struct Tower : House {
+  int Floors;
+  __declspec(noinline) Tower(int R, int F)
+      : Ground(F * 2), House(R), Floors(F) {}
+};
 struct Row : virtual Ground {
   int Sum;
   __declspec(noinline) Row(int Count, ...);
@@ -476,6 +706,10 @@ Row::Row(int Count, ...) : Ground(Count) {
 API int counts(int R) {
   House H(R);
   return H.Rooms * 100 + H.Depth;
+}
+API int stacks(int R, int F) {
+  Tower T(R, F);
+  return T.Rooms * 10000 + T.Floors * 100 + T.Depth;
 }
 API int lists(int A, int B) {
   Row R(3, A, B, 7);
@@ -502,20 +736,36 @@ API int keeps(int S) {
 #include <stdarg.h>
 typedef struct { const int *Bases; int Rooms, Rest[8]; } House;
 void *house(House *, int, int) __asm__("??0House@@QEAA@H@Z");
+void *tower(House *, int, int, int) __asm__("??0Tower@@QEAA@HH@Z");
 void *row(House *, int, int, ...) __asm__("??0Row@@QEAA@HZZ");
-static const int Bases[] = {0, 16};
+static const int Bases[] = {0, 24};
+static void ground(House *This, int Whole, int Depth) {
+  if (Whole != 1)
+    return;
+  This->Bases = Bases;
+  *(int *)((char *)This + Bases[1]) = Depth;
+}
 void *house(House *This, int R, int Whole) {
+  static const int Own[] = {0, 16};
   if (Whole == 1) {
-    This->Bases = Bases;
-    *(int *)((char *)This + Bases[1]) = R + 5;
+    This->Bases = Own;
+    *(int *)((char *)This + Own[1]) = R + 5;
   }
   This->Rooms = R;
   return This;
 }
+void *tower(House *This, int R, int F, int Whole) {
+  ground(This, Whole, F * 2);
+  This->Rooms = R;
+  This->Rest[0] = 0;
+  *(int *)((char *)This + 16) = F;
+  return This;
+}
 void *row(House *This, int Whole, int Count, ...) {
+  static const int Own[] = {0, 16};
   if (Whole == 1) {
-    This->Bases = Bases;
-    *(int *)((char *)This + Bases[1]) = Count;
+    This->Bases = Own;
+    *(int *)((char *)This + Own[1]) = Count;
   }
   va_list List;
   va_start(List, Count);
@@ -525,15 +775,22 @@ void *row(House *This, int Whole, int Count, ...) {
   va_end(List);
   return This;
 }
-int counts(int), lists(int, int);
-int main(void) { return counts(3) != 308 || lists(2, 5) != 2573; }
+int counts(int), stacks(int, int), lists(int, int);
+int main(void) {
+  if (counts(3) != 308)
+    return 1;
+  if (stacks(4, 9) != 40918)
+    return 2;
+  return lists(2, 5) != 2573;
+}
 )";
   const std::regex Headings[] = {
       std::regex(R"(House_ctor\(.* R, u?int32_t is_most_derived\) \{)"),
+      std::regex(R"(Tower_ctor\(.* F, u?int32_t is_most_derived\) \{)"),
       std::regex(R"(Row_ctor\(.* this, u?int32_t is_most_derived, .* Count,)"),
       std::regex(R"(\(Widget\* this, u?int\d+_t should_call_delete\) \{)")};
   for (const std::string Route : Routes) {
-    runViews({"counts", "lists"}, Main, Route);
+    runViews({"counts", "stacks", "lists"}, Main, Route);
     const std::string Text = image(Route);
     for (const std::regex &Heading : Headings)
       EXPECT_TRUE(std::regex_search(Text, Heading)) << Text;
@@ -1635,4 +1892,214 @@ int main(void) {
     EXPECT_NE(LLVM.find(std::string(Name) + "(uint64_t, uint64_t, ...);"),
               std::string::npos)
         << LLVM;
+}
+
+/// How often \p Text has \p Part.
+static size_t occurrences(const std::string &Text, const std::string &Part) {
+  size_t Count = 0;
+  for (size_t At = Text.find(Part); At != std::string::npos;
+       At = Text.find(Part, At + Part.size()))
+    ++Count;
+  return Count;
+}
+
+TEST_F(PDBCallTest, ACallThroughAPointerIsCalledAsItsTypeSays) {
+  // The code of such a call does not tell its arguments from what is left in
+  // the other registers, nor which register has the result, and the object it
+  // calls a method of has no type at a function of its own.  The PDB states the
+  // type of what is called.
+  StatedCalls = {{"sets", "(int, bool)", "Shape", ""},
+                 {"asks", "(Mode)", "Shape", ""},
+                 {"follows", "(int)", "Shape", "Shape*"},
+                 {"pairs", "(int)", "Shape", "Pair"},
+                 {"areas", "(double, int, float)", "Shape", ""},
+                 {"handles", "(void*, unsigned char, float)", "", ""},
+                 {"ends", "()", "", "void"}};
+  build(R"(
+enum Mode : unsigned char { Off, On, Other };
+struct Pair { int A, B; };
+struct Shape {
+  int Kind;
+  Shape *Next;
+  virtual void set(int Index, bool Last);
+  virtual Mode mode(Mode M);
+  virtual Shape *next(int Step);
+  virtual Pair pair(int V);
+  virtual double area(double Scale, int N, float Add);
+};
+struct Table {
+  int (*Handle)(void *Context, unsigned char Code, float Weight);
+  void (*Done)();
+};
+extern "C" {
+int _fltused = 1;
+#define API __declspec(dllexport)
+API void sets(Shape *S, int I, void *, void *) { S->set(I + 1, true); }
+API int asks(Shape *S, int, void *) { return S->mode(Other) == On; }
+API int follows(Shape *S, int N) { return S->next(N)->Kind; }
+API int pairs(Shape *S, int V) {
+  Pair P = S->pair(V);
+  return P.A * 100 + P.B;
+}
+API double areas(Shape *S, double D, int N) { return S->area(D, N, 2) * 2; }
+API int handles(Table *T, void *C, float W) { return T->Handle(C, 7, W) + 1; }
+API void ends(Table *T, int, int) { T->Done(); }
+}
+)");
+  const std::string Main = R"(
+#include <stdbool.h>
+typedef struct Shape Shape;
+struct Shape { void **Methods; int Kind; Shape *Next; };
+typedef struct { int A, B; } Pair;
+typedef struct { void *Handle, *Done; } Table;
+void sets(Shape *, int, void *, void *), ends(Table *, int, int);
+int asks(Shape *, int, void *), follows(Shape *, int), pairs(Shape *, int),
+    handles(Table *, void *, float);
+double areas(Shape *, double, int);
+static void set(Shape *S, int Index, bool Last) { S->Kind = Last ? Index : 0; }
+static unsigned char mode(Shape *S, unsigned char M) { return M - 1; }
+static Shape *next(Shape *S, int Step) { return Step ? S->Next : S; }
+static Pair *pair(Shape *S, Pair *P, int V) {
+  P->A = V;
+  P->B = S->Kind;
+  return P;
+}
+static double area(Shape *S, double Scale, int N, float Add) {
+  return Scale * N + Add + S->Kind;
+}
+static int handle(void *C, unsigned char Code, float Weight) {
+  return *(int *)C * Code + (int)(Weight * 2);
+}
+static int Ended;
+static void done(void) { ++Ended; }
+int main(void) {
+  void *Methods[] = {set, mode, next, pair, area};
+  Shape Last = {Methods, 40, 0}, S = {Methods, 0, &Last};
+  Table T = {handle, done};
+  int Factor = 3;
+  sets(&S, 4, 0, 0);
+  if (S.Kind != 5)
+    return 1;
+  if (!asks(&S, 0, 0))
+    return 2;
+  if (follows(&S, 1) != 40 || follows(&S, 0) != 5)
+    return 3;
+  if (pairs(&S, 7) != 705)
+    return 4;
+  if (areas(&S, 1.5, 4) != 26)
+    return 5;
+  if (handles(&T, &Factor, 2.5f) != 27)
+    return 6;
+  ends(&T, 1, 2);
+  return Ended == 1 ? 0 : 7;
+}
+)";
+  for (const char *Route : Routes) {
+    runViews({"sets", "asks", "follows", "pairs", "areas", "handles", "ends"},
+             Main, Route);
+    // The heading alone names what the calls do not pass on.
+    for (const char *Name : {"sets", "asks", "ends"}) {
+      const std::string Text = body(view(Name, Route));
+      EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+      EXPECT_LE(occurrences(Text, "arg2"), 1u) << Text;
+    }
+    EXPECT_LE(occurrences(body(view("sets", Route)), "arg3"), 1u);
+  }
+  // The types are those the source names.
+  EXPECT_NE(view("asks").find("(Mode (*)(Shape*, Mode))"), std::string::npos);
+  EXPECT_NE(view("follows").find("->Kind"), std::string::npos);
+  EXPECT_NE(view("pairs").find("(Pair* (*)(Shape*, Pair*, int32_t))"),
+            std::string::npos);
+}
+
+TEST_F(PDBCallTest, AVariadicPointerIsGivenEveryArgument) {
+  // The type of such a pointer names only some of the arguments.  The others
+  // are what the code sets for the call.
+  StatedCalls = {{"prints", "(const char*, <no type>)", "", ""},
+                 {"tells", "(const char*, <no type>)", "", ""}};
+  build(R"(
+struct Log { int (*Print)(const char *Format, ...); };
+#define API extern "C" __declspec(dllexport)
+API int prints(Log *L, const char *F, int A, long long B) {
+  return L->Print(F, A, B) + 1;
+}
+API int tells(Log *L, const char *F) { return L->Print(F) * 2; }
+)");
+  const std::string Main = R"(
+#include <stdarg.h>
+typedef struct { void *Print; } Log;
+int prints(Log *, const char *, int, long long), tells(Log *, const char *);
+static int print(const char *Format, ...) {
+  int Sum = 0;
+  va_list Rest;
+  va_start(Rest, Format);
+  for (; *Format; ++Format)
+    Sum = Sum * 100 + (*Format == 'd' ? va_arg(Rest, int)
+                                      : (int)(va_arg(Rest, long long) >> 32));
+  va_end(Rest);
+  return Sum;
+}
+int main(void) {
+  Log L = {print};
+  return prints(&L, "dl", 5, 7ll << 32) != 508 || tells(&L, "") != 0;
+}
+)";
+  for (const char *Route : Routes)
+    runViews({"prints", "tells"}, Main, Route);
+  EXPECT_NE(view("prints").find("(int32_t (*)(char*, ...))"),
+            std::string::npos);
+  EXPECT_NE(view("tells").find("(L->Print))(F)"), std::string::npos)
+      << view("tells");
+}
+
+TEST_F(PDBCallTest, FunctionsOfOneNameStayApart) {
+  // A PDB gives static functions no decorated name, so that overloads, or the
+  // functions of two modules, share one. The function list numbers them, and
+  // a view that calls one or takes its address names it as the list does.
+  build(R"(
+#define API extern "C" __declspec(dllexport)
+__declspec(noinline) static int step(int X) { return X * 3 + 1; }
+__declspec(noinline) static int step(int X, int Y) { return X * 5 - Y; }
+API int first(int N) { return step(N); }
+API int second(int N) { return step(N, 2) + 1; }
+API int (*held(void))(int) { return step; }
+API int (*other(void))(int, int) { return step; }
+)");
+  const std::string Main = R"(
+int first(int), second(int);
+int (*held(void))(int), (*other(void))(int, int);
+int main(void) {
+  if (first(4) != 13 || second(4) != 19)
+    return 1;
+  return held()(2) != 7 || other()(2, 3) != 7 || other()(3, 3) != 12;
+}
+)";
+  for (const char *Route : Routes)
+    runViews({"first", "second", "held", "other", "step", "step_0"}, Main,
+             Route);
+}
+
+TEST_F(PDBCallTest, ACallsOwnTypeOutranksThatOfItsPointer) {
+  // The source converts the member it calls through, whose own type names
+  // fewer arguments.
+  StatedCalls = {{"passes", "(void*, int)", "", ""}};
+  build(R"(
+struct Hook { void (*Call)(void *Object); void *Object; };
+extern "C" __declspec(dllexport) void passes(Hook *H, int *Value) {
+  reinterpret_cast<void (*)(void *, int)>(H->Call)(H->Object, *Value);
+}
+)");
+  const std::string Main = R"(
+typedef struct { void *Call, *Object; } Hook;
+void passes(Hook *, int *);
+static void take(void *Object, int Value) { *(int *)Object += Value; }
+int main(void) {
+  int Sum = 1, Value = 41;
+  Hook H = {take, &Sum};
+  passes(&H, &Value);
+  return Sum != 42;
+}
+)";
+  for (const char *Route : Routes)
+    runViews({"passes"}, Main, Route);
 }

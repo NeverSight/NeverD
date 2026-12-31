@@ -450,6 +450,45 @@ TypeRef recordOf(unsigned Bytes, NdRecordPassing Passing) {
   return Record;
 }
 
+TEST(FastPrototype, SharedDeclarationsHaveIndependentReplacements) {
+  StatedFunctions Table;
+  auto Original = prototype(Result::Integer, 4, {8, -4, 8, 4, 8});
+  std::string Label = "channel";
+  Original.Arguments.front().Name = Label;
+  Table.add(SaysWhether, Original);
+  ASSERT_TRUE(Table.share(ReadsThird, SaysWhether));
+  ASSERT_TRUE(Table.share(MixesKinds, ReadsThird));
+  Label.front() = 'x';
+  ASSERT_NE(Table.find(SaysWhether), nullptr);
+  ASSERT_EQ(Table.find(ReadsThird), Table.find(SaysWhether));
+  ASSERT_EQ(Table.find(MixesKinds), Table.find(SaysWhether));
+  EXPECT_EQ(Table.find(ReadsThird)->Arguments.front().Name, "channel");
+
+  const auto First = prototype(Result::Nothing, 0, {});
+  const auto Second = prototype(Result::Floating, 8, {-4});
+  Table.add(SaysWhether, First);
+  Table.add(ReadsThird, Second);
+  EXPECT_FALSE(Table.share(ReadsThird, SaysWhether));
+  EXPECT_FALSE(Table.share(TakesSix, ReadsMore));
+  EXPECT_FALSE(Table.share(InvalidVA, MixesKinds));
+  EXPECT_FALSE(Table.share(TakesSix, InvalidVA));
+  EXPECT_EQ(Table.size(), 3U);
+  EXPECT_EQ(Table.find(TakesSix), nullptr);
+  ASSERT_NE(Table.find(SaysWhether), nullptr);
+  ASSERT_NE(Table.find(ReadsThird), nullptr);
+  ASSERT_NE(Table.find(MixesKinds), nullptr);
+  EXPECT_EQ(*Table.find(SaysWhether), First);
+  EXPECT_EQ(*Table.find(ReadsThird), Second);
+  Original.Arguments.front().Name = "channel";
+  EXPECT_EQ(*Table.find(MixesKinds), Original);
+  size_t Seen = 0;
+  Table.forEach([&](va_t Entry, const StatedFunction &Function) {
+    EXPECT_EQ(&Function, Table.find(Entry));
+    ++Seen;
+  });
+  EXPECT_EQ(Seen, Table.size());
+}
+
 TEST(FastPrototype, DeclaredTypesArePlacedByTheConvention) {
   const auto Placed = [](Arch A, BinaryFormat F, const TypeRef &Returned,
                          std::vector<TypeRef> Parameters,

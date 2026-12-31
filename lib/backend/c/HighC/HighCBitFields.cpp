@@ -268,8 +268,8 @@ void HighCWriter::collectBitFieldStatements(const HighFunc &Function) {
         } else if (Candidates.count(&S) && llvm::isShiftedMask_64(Changed)) {
           const unsigned First = llvm::countr_zero(Changed);
           const unsigned Count = llvm::popcount(Changed);
-          if (auto Field =
-                  bitFieldAccess(*Address, width(Stored) / 8, First, Count)) {
+          if (auto Field = bitFieldAccess(*Address, width(Stored) / 8, First,
+                                          Count, /*Store=*/true)) {
             const Bit &Start = Result[First];
             const bool Constants =
                 llvm::all_of(llvm::ArrayRef(Result).slice(First, Count),

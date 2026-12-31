@@ -15,12 +15,15 @@
 #include "../FastGraph.h"
 #include "../FastRegisters.h"
 #include "../FastSummary.h"
+#include "FastSPUArguments.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/lift/SPU/SPUFrame.h"
+#include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -45,8 +48,11 @@ namespace {
 // They never name an incoming register or a physical operand. A cell is
 // available again after the last reload of its saved value.
 constexpr unsigned kMaxSaves = fast::limits::kMaxHeldSlots;
-constexpr uint64_t kSaved = spu::kPC + spu::kWordBytes;
+constexpr uint64_t kSaved = spu::kFPSCR + spu::kQuadwordBytes;
 constexpr unsigned kSavedCell = (kSaved - spu::word(0)) / spu::kWordBytes;
+// One value may have to cross the split inside an event branch. It is
+// only read within the same instruction and is never a physical input.
+constexpr uint64_t kBranchTarget = kSaved + kMaxSaves * spu::kQuadwordBytes;
 
 bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
   Decoder Dec;
@@ -203,8 +209,46 @@ bool collectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
   return true;
 }
 
-bool projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
-                  const BinaryImage &Image, std::string &) {
+void projectInsertions(ExploredFunction &Function, const FunctionGraph &Graph,
+                       const BinaryImage &Image) {
+  // Extending a walk can discover another entry between the mask
+  // and the shuffle. Keep the standalone lift in such a function.
+  if (!Function.Gaps.empty() ||
+      llvm::any_of(Function.Instructions, [](const auto &I) {
+        return I.Leaves == Transfer::IndirectJump;
+      }))
+    return;
+  for (const auto &B : Graph.Blocks) {
+    spu::InsertionShuffles Reader;
+    for (auto &I :
+         llvm::MutableArrayRef(Function.Instructions).slice(B.First, B.Count)) {
+      if (I.Template || I.Gap || I.Threaded || I.SlotAt || I.Calls ||
+          I.FallsIntoEntry || I.Leaves != Transfer::None ||
+          I.Size != spu::kInstructionBytes)
+        continue;
+      const auto *Bytes = Image.readVA(I.Address, I.Size);
+      if (!Bytes)
+        continue;
+      const auto Matches = [&](llvm::ArrayRef<LowOp> Original) {
+        const auto Ops = Function.Ops[I];
+        if (Original.size() != Ops.size())
+          return false;
+        for (size_t N = 0; N < Ops.size(); ++N)
+          if (Ops[N].Elements || Function.Ops.expand(I, Ops[N]) != Original[N])
+            return false;
+        return true;
+      };
+      const auto Short = Reader.read(
+          I.Address, llvm::support::endian::read32be(Bytes), Matches);
+      if (!Short.empty())
+        Function.Ops.fuse({&I, 1}, Short);
+    }
+  }
+}
+
+bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
+               const BinaryImage &Image, std::string &) {
+  projectInsertions(Function, Graph, Image);
   // Ordinary leaf arithmetic needs no frame analysis.
   if (!llvm::any_of(Function.Instructions, [&](const auto &I) {
         return !I.Template && llvm::any_of(Function.Ops[I], [](const auto &Op) {
@@ -241,18 +285,48 @@ bool projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
 
 } // namespace
 
+void neverd::fast::holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp> Ops) {
+  if (Ops.size() < 3)
+    return;
+  auto &Address = Ops.front();
+  auto &Transfer = Ops.back();
+  if ((Transfer.Opcode != NdOp::INDIR_BR &&
+       Transfer.Opcode != NdOp::INDIR_CALL) ||
+      Transfer.NumInputs != 1 || Address.Opcode != NdOp::INT_AND ||
+      !Address.Output.isTemp() || Address.Output.Size != spu::kWordBytes ||
+      Transfer.Inputs[0] != Address.Output || Address.NumInputs != 2 ||
+      !Address.Inputs[0].isReg() || Ops[1].Opcode != NdOp::COPY ||
+      Ops[1].Output != Address.Inputs[0])
+    return;
+  // BISLED can overwrite the target register with its link on both
+  // paths. Repeating the mask in the taken part would use the new PC.
+  // Give the old masked target its own cell across the guard.
+  for (const auto &Op : Ops.drop_front().drop_back()) {
+    if (Op.Output == Address.Output)
+      return;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I] == Address.Output)
+        return;
+  }
+  Address.Output = NdVar::reg(kBranchTarget, spu::kWordBytes);
+  Transfer.Inputs[0] = Address.Output;
+}
+
 RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Image.Arch);
   Model.Convention = Image.abiFormat();
-  Model.Ranges.push_back({spu::word(0),
-                          kSaved + kMaxSaves * spu::kQuadwordBytes, 0,
-                          spu::kWordBytes});
+  Model.Ranges.push_back(
+      {spu::word(0), kBranchTarget + spu::kWordBytes, 0, spu::kWordBytes});
   // A conditional indirect transfer jumps over its own return or branch
   // when the test fails.
   Model.GuardsInstructions = true;
-  Model.SettleGraph = projectFrame;
+  Model.SettleGraph = settleSPU;
   Model.bindConvention();
+  uint32_t Target;
+  unsigned Within;
+  if (Model.locate(kBranchTarget, Target, Within))
+    Model.CellNames.emplace_back(Target, "branch_target");
   for (unsigned L = 0; L < kMaxSaves * spu::kWordsPerRegister; ++L)
     Model.CallPreserved[kSavedCell + L] = 1;
   // A signature can name fewer arguments than the SPU can pass. Keep the
@@ -263,17 +337,98 @@ RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   return Model;
 }
 
-bool neverd::fast::readsUnlistedSPUArgument(const RegisterModel &Model,
-                                            const FunctionFlow &Flow,
-                                            uint32_t Entry) {
-  // The lifter computes every word of a vector instruction even for scalar
-  // arithmetic. Only words demanded on entry need a parameter.
+bool SPUArguments::needsWiderSignature(const RegisterModel &Registers) const {
+  return Count > Registers.IntegerArguments.size() || Packed.any();
+}
+
+SPUArguments neverd::fast::spuArguments(const FunctionFlow &Flow,
+                                        uint32_t Entry) {
+  SPUArguments Args;
+  // The lifter computes all words even for scalar arithmetic. Only a
+  // word demanded on entry contributes to the function's interface.
   for (unsigned I = 0; I < spu::kArgumentCount; ++I) {
-    const unsigned First = (spu::kFirstArgument + I) * spu::kWordsPerRegister;
-    for (unsigned L = I < Model.IntegerArguments.size() ? 1 : 0;
-         L < spu::kWordsPerRegister; ++L)
-      if (Flow.liveIn(Entry, First + L))
-        return true;
+    const unsigned First = SPUArguments::firstWord(I);
+    for (unsigned L = 0; L < spu::kWordsPerRegister; ++L) {
+      if (!Flow.liveIn(Entry, First + L))
+        continue;
+      Args.Count = I + 1;
+      if (L)
+        Args.Packed.set(I);
+    }
   }
-  return false;
+  return Args;
+}
+
+SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
+                                            const FunctionGraph &G,
+                                            const BinaryImage &Image) {
+  if (G.Entry == NoBlock || G.Order.size() != G.Blocks.size() ||
+      F.Instructions.empty() || !F.Gaps.empty() || !F.RuntimeNotes.empty() ||
+      !F.ExceptionEntries.empty() || !F.FrameEntries.empty() ||
+      !F.LandingRanges.empty() || F.Instructions.front().Address != F.Entry)
+    return SPUEntryView::Unavailable;
+  // Entry liveness already combines the paths through a branch or a loop.
+  // Use it only if every possible successor is in this graph, or is a
+  // return or a proved stopping instruction.
+  bool HasExit = false, SavesRegisters = false, WritesStack = false;
+  for (const auto &B : G.Blocks) {
+    if (B.Joined || B.ExceptionEntry || B.LandingPad || B.CaseCount || !B.Count)
+      return SPUEntryView::Unavailable;
+    const auto &Last = F.Instructions[B.First + B.Count - 1];
+    const bool Jumps = Last.Leaves == Transfer::Jump ||
+                       Last.Leaves == Transfer::ConditionalJump;
+    if (Jumps != (B.Taken != NoBlock) ||
+        Last.fallsThrough() != (B.Next != NoBlock))
+      return SPUEntryView::Unavailable;
+    HasExit |= Last.Leaves == Transfer::Return || Last.Leaves == Transfer::Stop;
+  }
+  for (const auto &I : F.Instructions) {
+    if (I.preventsIndependentRead() || I.CallNeverReturns || I.Gap ||
+        I.Threaded)
+      return SPUEntryView::Unavailable;
+    bool Stops = false;
+    for (const auto &Op : F.Ops[I]) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return SPUEntryView::Unavailable;
+      WritesStack |= spu::usesStackRegister(Op.Output.expand());
+      if (Op.Opcode == NdOp::STORE) {
+        // A register save area can include unused argument slots. Keep
+        // each store and read the register state without claiming a
+        // fixed count or a quadword parameter for every saved register.
+        if (I.Size != spu::kInstructionBytes || I.Template || I.SlotAt)
+          return SPUEntryView::Unavailable;
+        const auto *Raw = Image.readVA(I.Address, I.Size);
+        if (!Raw)
+          return SPUEntryView::Unavailable;
+        const spu::Instruction D(llvm::support::endian::read32be(Raw));
+        if (D.opcode() != spu::Opcode::STQD || D.ra() != spu::kStackRegister ||
+            D.displacement() >= 0 || D.rt() < spu::kFirstArgument ||
+            D.rt() > spu::kLastArgument)
+          return SPUEntryView::Unavailable;
+        SavesRegisters = true;
+      }
+      // SPU state accesses consume only their declared operands. They
+      // cannot call a function with an unknown argument list.
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        if (Op.Elements || !Op.NumInputs || !Op.Inputs[0].isConst())
+          return SPUEntryView::Unavailable;
+        const auto E = spu::effect(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+        if (!E || !E->matches(Arch::SPU, Op.expand(),
+                              [](const NdVar &V) { return V.Offset; }))
+          return SPUEntryView::Unavailable;
+        if (E->terminates()) {
+          if (I.Count != 1)
+            return SPUEntryView::Unavailable;
+          Stops = true;
+        }
+      }
+    }
+    if (Stops != (I.Leaves == Transfer::Stop))
+      return SPUEntryView::Unavailable;
+  }
+  // Even one assignment to r1 can move a negative store into the
+  // caller's frame or change which quadword the alignment mask selects.
+  if (!HasExit || (SavesRegisters && WritesStack))
+    return SPUEntryView::Unavailable;
+  return SavesRegisters ? SPUEntryView::Registers : SPUEntryView::Parameters;
 }

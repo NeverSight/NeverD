@@ -178,12 +178,13 @@ private:
       S.Values[{V.Space, V.Offset}] = {V.Size, *Holds};
   }
 
-  /// A partial reload of an opaque register can expose bits of the local
-  /// address. A partial write must not turn the rest into untracked data.
+  /// A partial reload of a saved register or parent pointer can expose
+  /// address bits. A partial write must not lose track of the other bytes.
   static bool splitsSavedWord(const State &S, int64_t At, uint16_t Size) {
     for (auto It = S.Words.lower_bound(At - kWord + 1);
          It != S.Words.end() && It->first < At + Size; ++It)
-      if (It->second.What == Held::Kind::Saved &&
+      if ((It->second.What == Held::Kind::Saved ||
+           It->second.What == Held::Kind::Frame) &&
           (It->first != At || Size != kWord))
         return true;
     return false;
@@ -266,20 +267,23 @@ private:
 
   bool runThrough(const LowBlock &Block, State &S,
                   std::vector<OutlinedFilterUse> *Uses) {
-    const auto Note = [&](OutlinedFilterUse::Kind What, const Held &Place,
-                          const LowOp &Op) {
-      if (Uses && Place.What == Held::Kind::Frame) {
-        uint16_t Size = 0;
-        if (What == OutlinedFilterUse::Kind::Write)
-          Size = Op.Inputs[1].Size;
-        else if (What == OutlinedFilterUse::Kind::Read)
-          Size = Op.Output.Size;
-        Uses->push_back({What, Place.At, Op.Addr, Size});
-      }
-    };
-    // A checked filter leaf takes two full outgoing words. Require both
-    // on this path, below the saved runtime EBP and free of local bases.
-    std::set<int64_t> Outgoing;
+    const auto Note =
+        [&](OutlinedFilterUse::Kind What, const Held &Place, const LowOp &Op,
+            std::optional<unsigned> StackArgument = std::nullopt) {
+          if (Uses && Place.What == Held::Kind::Frame) {
+            uint16_t Size = 0;
+            if (What == OutlinedFilterUse::Kind::Write)
+              Size = Op.Inputs[1].Size;
+            else if (What == OutlinedFilterUse::Kind::Read)
+              Size = Op.Output.Size;
+            Uses->push_back({What, Place.At, Op.Addr, Size, StackArgument});
+          }
+        };
+    // The filter can push pointers right to left or write them into
+    // reserved slots. Only the stack at the call fixes their order.
+    std::set<int64_t> Outgoing, Arguments;
+    const auto SP = NdVar::reg(x86reg::RSP, kWord);
+    size_t Cleanup = 0;
     for (const LowOp &Op : Block.Ops) {
       if (!Budget)
         return false;
@@ -287,8 +291,33 @@ private:
       if (Op.Opcode == NdOp::NOP || (PrivateLocals && Unused.count(&Op)))
         continue;
       if (PrivateLocals) {
-        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
           return false;
+        if (Cleanup) {
+          // The leaf must end in a plain return. Account for all its
+          // pointers before the filter uses the stack again.
+          if (Op.Opcode != NdOp::INT_ADD || Op.Output != SP ||
+              Op.NumInputs != 2 || Op.Inputs[0] != SP ||
+              !Op.Inputs[1].isConst() || Op.Inputs[1].Size != kWord ||
+              Op.Inputs[1].Offset != Cleanup)
+            return false;
+          Cleanup = 0;
+        }
+        if (!Arguments.empty() && Op.Opcode != NdOp::CALL &&
+            Op.Opcode != NdOp::STORE) {
+          // Between pointer stores only form the next slot's address or
+          // reserve one more word with a push.
+          const bool Push = Op.Output == SP && Op.Opcode == NdOp::INT_SUB &&
+                            Op.NumInputs == 2 && Op.Inputs[0] == SP &&
+                            Op.Inputs[1].isConst() &&
+                            Op.Inputs[1].Size == kWord &&
+                            Op.Inputs[1].Offset == kWord;
+          const auto Next = computed(S, Op);
+          if ((!Push && !Op.Output.isTemp()) || !Next ||
+              Next->What != Held::Kind::Own)
+            return false;
+        }
         for (unsigned I = 0; I <= Op.NumInputs; ++I) {
           const NdVar &V = I == Op.NumInputs ? Op.Output : Op.Inputs[I];
           if (!V.isReg() || !V.Size)
@@ -320,10 +349,19 @@ private:
                                  Place->At == -int32_t(kWord) &&
                                  Op.Inputs[1] == NdVar::reg(x86reg::RBP, kWord);
           const bool Save = Own && Stored && Stored->What == Held::Kind::Saved;
-          if (!EntrySave &&
-              ((!Save && Stored && Stored->What != Held::Kind::Number) ||
-               (Own &&
-                int64_t(Place->At) + Op.Inputs[1].Size > -int32_t(kWord))))
+          if (!EntrySave && Own &&
+              int64_t(Place->At) + Op.Inputs[1].Size > -int32_t(kWord))
+            return false;
+          if (!EntrySave && Own && Stored &&
+              Stored->What == Held::Kind::Frame && Op.Inputs[1].Size == kWord) {
+            const auto Stack = read(S, SP);
+            if (!Stack || Stack->What != Held::Kind::Own ||
+                Place->At < Stack->At ||
+                Arguments.size() >= limits::kMaxCallArgs ||
+                !Arguments.insert(Place->At).second)
+              return false;
+          } else if (!Arguments.empty() || (!EntrySave && !Save && Stored &&
+                                            Stored->What != Held::Kind::Number))
             return false;
         }
         if (Own) {
@@ -362,6 +400,11 @@ private:
           if (const auto It = S.Words.find(Place->At);
               It != S.Words.end() && Op.Output.Size == kWord)
             Loaded = It->second;
+          // Only the runtime's EBP can be read back. A pointer left
+          // below it by an earlier call cannot become a fresh argument.
+          if (PrivateLocals && Loaded && Loaded->What == Held::Kind::Frame &&
+              Place->At != -int32_t(kWord))
+            return false;
         } else if (Place) {
           Note(OutlinedFilterUse::Kind::Read, *Place, Op);
         }
@@ -374,20 +417,37 @@ private:
         if (PrivateLocals) {
           const auto Stack = read(S, NdVar::reg(x86reg::RSP, kWord));
           if (!Stack || Stack->What != Held::Kind::Own ||
-              Stack->At > -3 * int32_t(kWord) || !Outgoing.count(Stack->At) ||
-              !Outgoing.count(Stack->At + int32_t(kWord)))
+              !Outgoing.count(Stack->At))
+            return false;
+          if (!Arguments.empty()) {
+            int64_t Next = Stack->At;
+            for (const auto At : Arguments) {
+              if (At != Next || !Outgoing.count(At))
+                return false;
+              Next += kWord;
+            }
+            Cleanup = kWord * Arguments.size();
+          } else if (Stack->At > -3 * int32_t(kWord) ||
+                     !Outgoing.count(Stack->At + int32_t(kWord)))
             return false;
           Outgoing.clear();
         } else
           for (const uint64_t Register : {x86reg::RCX, x86reg::RDX})
             if (const auto Passed = read(S, NdVar::reg(Register, kWord)))
               Note(OutlinedFilterUse::Kind::Address, *Passed, Op);
-        for (const auto &[At, Passed] : S.Words)
-          if (At != -int32_t(kWord))
-            Note(OutlinedFilterUse::Kind::Address, Passed, Op);
-        // What it pops of its arguments nothing here says.
-        for (const uint64_t Register :
-             {x86reg::RAX, x86reg::RCX, x86reg::RDX, x86reg::RSP})
+        for (const auto &[At, Passed] : S.Words) {
+          if (At == -int32_t(kWord) || (PrivateLocals && !Arguments.count(At)))
+            continue;
+          std::optional<unsigned> Index;
+          if (Arguments.count(At))
+            Index = static_cast<unsigned>((At - *Arguments.begin()) / kWord);
+          Note(OutlinedFilterUse::Kind::Address, Passed, Op, Index);
+        }
+        Arguments.clear();
+        // Only a proved borrow is known to leave ESP unchanged.
+        if (!Cleanup)
+          write(S, SP, std::nullopt);
+        for (const uint64_t Register : {x86reg::RAX, x86reg::RCX, x86reg::RDX})
           write(S, NdVar::reg(Register, kWord), std::nullopt);
         write(S, Op.Output, std::nullopt);
         continue;
@@ -400,7 +460,7 @@ private:
             Note(OutlinedFilterUse::Kind::Address, *Used, Op);
       write(S, Op.Output, Result);
     }
-    return true;
+    return Arguments.empty() && !Cleanup;
   }
 };
 

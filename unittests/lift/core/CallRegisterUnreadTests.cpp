@@ -11,11 +11,13 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -28,6 +30,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -161,6 +164,83 @@ TEST(CallRegisterUnread, AArch64ResultIsObservedOnEveryExit) {
   F.Blocks[2].Ops.erase(F.Blocks[2].Ops.begin());
   EXPECT_EQ(unreadAArch64Arguments(Image, F, {}) & 1, 0u);
   EXPECT_EQ(unreadAArch64VoidArguments(Image, F) & 1, 1u);
+}
+
+TEST(CallRegisterUnread, AFullOverwriteStopsReadsAcrossEmptySteps) {
+  RegisterStep First, Overwrite, Last;
+  First.Reads[Scratch] = 1;
+  First.LowWrites[Scratch] = 2;
+  Overwrite.Kills = ScratchBit;
+  Last.Reads[Scratch] = 8;
+  Last.Reads[Scratch + 1] = 4;
+  auto Effect = body({First, {}, Overwrite, {}, Last});
+  joinPlainSteps(Effect);
+  const auto &Steps = Effect.Blocks.front().Steps;
+  ASSERT_EQ(Steps.size(), 1u);
+  EXPECT_EQ(Steps.front().Reads[Scratch], 1);
+  EXPECT_EQ(Steps.front().LowWrites[Scratch], 2);
+  EXPECT_EQ(Steps.front().Kills, ScratchBit);
+  EXPECT_EQ(Steps.front().Reads[Scratch + 1], 4);
+}
+
+TEST(CallRegisterUnread, OnlyAnOverwrittenByteFeedsTheLowResult) {
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::X64));
+  Dec.setStrict(true);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  constexpr auto Source = x86reg::RDX / 8;
+  const auto Check = [&](llvm::ArrayRef<uint8_t> Bytes, unsigned Expected,
+                         unsigned Pointer = 8) {
+    LowFunc F;
+    F.Entry = 0x1000;
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = F.Entry;
+    for (size_t I = 0; I < Bytes.size();) {
+      DecodedInsn Insn{};
+      const auto Size = Dec.decodeOneForLift(Bytes.data() + I, Bytes.size() - I,
+                                             F.Entry + I, Insn);
+      ASSERT_GT(Size, 0U);
+      std::vector<LowOp> Ops;
+      Dec.liftToLow(Insn, Ops);
+      Block.InstructionBoundaries.push_back({F.Entry + I,
+                                             static_cast<uint16_t>(Size),
+                                             Block.Ops.size(), Ops.size()});
+      Block.Ops.insert(Block.Ops.end(), Ops.begin(), Ops.end());
+      I += Size;
+    }
+    std::map<va_t, LocalRegisterEffect> Bodies;
+    Bodies.emplace(F.Entry, localRegisterEffect(Image, F));
+    const auto Summary =
+        solveCallRegisterEffects(Bodies, GPRFamilyMask{1} << (x86reg::RSI / 8),
+                                 GPRFamilyMask{1} << Source);
+    ASSERT_TRUE(Summary.EntryReads.contains(F.Entry));
+    EXPECT_EQ(Summary.EntryReads.at(F.Entry)[Source], Expected);
+    EXPECT_EQ(Summary.EntryReads.at(F.Entry)[x86reg::RDI / 8], Pointer);
+    const auto Physical =
+        proveUnreadCallRegisters({{F.Entry, &Bodies.at(F.Entry)}});
+    ASSERT_TRUE(Physical.contains(F.Entry));
+    EXPECT_FALSE(provesUnread(Physical.at(F.Entry), Source, 8));
+  };
+  // mov dl, [rdi]. Only the low byte of edx + 5 is subsequently used.
+  Check({0x8a, 0x17, 0x8d, 0x72, 5, 0x40, 0x0f, 0xb6, 0xc6, 0xc3}, 0);
+  // A direct copy has the same property.
+  Check({0x8a, 0x17, 0x89, 0xd6, 0x40, 0x0f, 0xb6, 0xc6, 0xc3}, 0);
+  // A whole use, including one producing flags, still needs the high bits.
+  Check({0x8a, 0x17, 0x8d, 0x72, 5, 0x89, 0xf0, 0xc3}, 8);
+  Check({0x8a, 0x17, 0x8d, 0x72, 5, 0x85, 0xf6, 0x40, 0x0f, 0xb6, 0xc6, 0xc3},
+        8);
+  // The return itself exposes eax. A memory read observes the whole address.
+  Check({0x8a, 0x17, 0x8d, 0x42, 5, 0xc3}, 8);
+  Check({0x8a, 0x17, 0x8d, 0x72, 5, 0x0f, 0xb6, 0x06, 0xc3}, 8);
+  // Reading the original source independently must survive the transfer.
+  Check({0x8a, 0x17, 0x89, 0xd6, 0x40, 0x0f, 0xb6, 0xc6, 0x01, 0xd0, 0xc3}, 4);
+  // Without a local write the argument retains its original access width.
+  Check({0x8d, 0x72, 5, 0x40, 0x0f, 0xb6, 0xc6, 0xc3}, 8, 0);
+  Check({0x89, 0xd6, 0x40, 0x0f, 0xb6, 0xc6, 0xc3}, 4, 0);
 }
 
 TEST(CallRegisterUnread, AHighByteWriteChangesTheVariadicWord) {
@@ -560,6 +640,78 @@ LowOp operation(NdOp Opcode, NdVar Output, llvm::ArrayRef<NdVar> Inputs) {
 }
 LowOp callOf(NdVar Target) {
   return operation(Target.isReg() ? NdOp::INDIR_CALL : NdOp::CALL, {}, Target);
+}
+
+TEST(CallRegisterUnread, ALocalByteMustReachTheMoveAlongEveryEdge) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  constexpr auto In = x86reg::R9 / 8, Out = x86reg::RSI / 8;
+  constexpr GPRFamilyMask Volatile = GPRFamilyMask{1} << Out;
+  const auto Esi = NdVar::reg(x86reg::RSI, 4);
+  const auto Set =
+      operation(NdOp::COPY, NdVar::reg(x86reg::R9, 1), NdVar::cst(5, 1));
+  const auto Copy = operation(NdOp::COPY, Esi, NdVar::reg(x86reg::R9, 4));
+  const auto Extend =
+      operation(NdOp::INT_ZEXT, NdVar::reg(x86reg::RSI, 8), Esi);
+  const auto Byte = operation(NdOp::INT_ZEXT, NdVar::reg(x86reg::RAX, 4),
+                              NdVar::reg(x86reg::RSI, 1));
+  const auto Whole = operation(NdOp::COPY, NdVar::reg(x86reg::RAX, 4), Esi);
+  const auto Return = operation(NdOp::RETURN, {}, {});
+  const auto Branch =
+      operation(NdOp::COND_BR, {},
+                {NdVar::address(0x100c, 8), NdVar::reg(x86reg::ZF, 1)});
+  const auto Jump = operation(NdOp::BRANCH, {}, NdVar::address(0x1014, 8));
+  auto F = functionOf({{{Branch}, {1, 2}},
+                       {{Set, Jump}, {3}},
+                       {{Set, Branch}, {2, 3}},
+                       {{Copy, Extend}, {4}},
+                       {{Byte, Return}, {}}});
+  F.Blocks[1].InstructionBoundaries.back().Control =
+      LowInstructionControl::Branch;
+  auto &Move = F.Blocks[3];
+  Move.Ops[1].Addr = Move.Ops[0].Addr;
+  Move.InstructionBoundaries.resize(1);
+  Move.InstructionBoundaries.front().OpCount = 2;
+  Move.InstructionBoundaries.front().Size = 8;
+  for (const auto &B : F.Blocks)
+    for (int Succ : B.Succs)
+      F.Blocks[Succ].Preds.push_back(B.Id);
+  const auto Check = [&](unsigned Expected, GPRFamilyMask Clobbers = Volatile,
+                         const std::map<va_t, GPRReadWidths> &Fixed = {}) {
+    std::map<va_t, LocalRegisterEffect> Bodies;
+    Bodies.emplace(F.Entry, localRegisterEffect(Image, F));
+    const auto Summary = solveCallRegisterEffects(
+        Bodies, Clobbers, GPRFamilyMask{1} << In, {}, Fixed);
+    ASSERT_TRUE(Summary.EntryReads.contains(F.Entry));
+    EXPECT_EQ(Summary.EntryReads.at(F.Entry)[In], Expected);
+  };
+  Check(0);
+  Check(4, 0); // The caller can observe a preserved destination on return.
+  F.Blocks[2].Ops[0].Output = NdVar::reg(x86reg::R8, 1);
+  Check(4);
+  F.Blocks[2].Ops[0].Output = Set.Output;
+  F.OrdinaryModuleAnalysisRoots.insert(Move.StartAddr);
+  Check(4);
+  F.OrdinaryModuleAnalysisRoots.clear();
+  Check(0);
+  auto &End = F.Blocks.back();
+  End.Ops.front() = Whole;
+  End.Ops.front().Addr = End.StartAddr;
+  Check(4);
+  End.Ops.front() = callOf(NdVar::address(0x2000, 8));
+  End.Ops.front().Addr = End.StartAddr;
+  End.InstructionBoundaries.front().Control = LowInstructionControl::Call;
+  Check(4); // An omitted callee can see every byte.
+  GPRReadWidths Reads{};
+  Reads[Out] = 1;
+  Check(0, Volatile, {{0x2000, Reads}});
+  Reads[Out] = 4;
+  Check(4, Volatile, {{0x2000, Reads}});
+  End.Ops.front() = callOf(NdVar::reg(x86reg::RAX, 8));
+  End.Ops.front().Addr = End.StartAddr;
+  Check(4);
 }
 
 /// A register that hands over neither arguments nor results.
@@ -992,6 +1144,77 @@ TEST(CallRegisterUnread, ARMHighWordMustDieOnEveryContinuation) {
     EXPECT_EQ(Restricted.count(Callee.Entry),
               V != MissingTarget && V != EarlyRead && V != GuardedCall &&
                   V != Forwarded && V != Exceptional);
+  }
+}
+
+TEST(CallRegisterUnread, NumberReturnsFollowBlockIdsAndRejectAmbiguousPaths) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  LowFunc Function;
+  Function.Entry = 0x1000;
+  Function.Blocks.resize(2);
+  auto &First = Function.Blocks.front();
+  auto &Last = Function.Blocks.back();
+  First.Id = 41;
+  First.StartAddr = Function.Entry;
+  First.Succs = {73};
+  Last.Id = 73;
+  Last.StartAddr = 0x1008;
+  Last.Preds = {41};
+  LowOp Load;
+  Load.Addr = First.StartAddr;
+  Load.Opcode = NdOp::LOAD;
+  Load.addInput(NdVar::reg(x86reg::RCX, 8));
+  Load.Output = NdVar::reg(x86reg::XMM0, 8);
+  LowOp Branch;
+  Branch.Addr = First.StartAddr + 4;
+  Branch.Opcode = NdOp::BRANCH;
+  Branch.addInput(NdVar::address(Last.StartAddr, 8));
+  First.Ops = {Load, Branch};
+  LowOp Return;
+  Return.Addr = Last.StartAddr;
+  Return.Opcode = NdOp::RETURN;
+  Last.Ops = {Return};
+  const auto Scalar = localRegisterEffect(Image, Function);
+  EXPECT_TRUE(Scalar.Number.Possible);
+  EXPECT_FALSE(Scalar.Number.Entered);
+  EXPECT_TRUE(Scalar.Number.From.empty());
+  First.Ops.front().Output.Size = 16;
+  EXPECT_FALSE(localRegisterEffect(Image, Function).Number.Possible);
+  // Neither a missing nor a multiply defined predecessor proves what the
+  // return register holds. Do not publish a definite negative result either.
+  Last.Preds.push_back(85);
+  EXPECT_TRUE(localRegisterEffect(Image, Function).Unknown);
+  Last.Preds.pop_back();
+  Last.Id = First.Id;
+  EXPECT_TRUE(localRegisterEffect(Image, Function).Unknown);
+}
+
+TEST(CallRegisterUnread, OnlyForwardedResultsPropagateThroughCycles) {
+  std::map<va_t, LocalRegisterEffect> Bodies;
+  for (va_t I : {1, 2, 3, 4, 5}) {
+    auto &F = Bodies[I];
+    F = body({});
+    F.Writes = kFPReturnWriteBit | ScratchBit;
+    F.Number.Possible = true;
+  }
+  Bodies[1].Callees = Bodies[1].Number.From = {2};
+  Bodies[2].Callees = Bodies[2].Number.From = {1, 3};
+  // This call does not forward its callee's result.
+  Bodies[4].Callees = {1};
+  Bodies[5].Callees = Bodies[5].Number.From = {4};
+  for (bool Possible : {false, true}) {
+    Bodies[3].Number.Possible = Possible;
+    const auto Summary =
+        solveCallRegisterEffects(Bodies, kFPReturnWriteBit, kFPReturnWriteBit);
+    ASSERT_EQ(Summary.MayWrite.size(), Bodies.size());
+    for (const auto &[Entry, Mask] : Summary.MayWrite) {
+      SCOPED_TRACE(Entry);
+      EXPECT_EQ(bool(Mask & kNumberResultBit), Possible || Entry > 3);
+      EXPECT_EQ(Mask & ~kNumberResultBit, kFPReturnWriteBit | ScratchBit);
+    }
   }
 }
 
@@ -1438,6 +1661,139 @@ TEST(CallRegisterUnread, APushedArgumentIsReadWhereACallMayReadItsSlot) {
   }
 }
 
+TEST(CallRegisterUnread, ARegisterRestoredForATailCallNeedsAnUnreadProof) {
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned Restored = x86reg::RCX / 8;
+  RegisterStep Push, Pop, Tail;
+  Push.SlotRead = 0;
+  Pop.Kills = GPRFamilyMask{1} << Restored;
+  Tail.Callee = Callee;
+  Tail.TailCallee = true;
+  auto Source = body({Push, Pop, Tail});
+  auto &Read = Source.SlotReads.emplace_back();
+  Read.Family = Scratch;
+  Read.Width = 8;
+  Read.Observers = {{Callee, 0, Restored}};
+
+  enum Case { Unused, Byte, Opaque, Fixed, Missing, Variadic, Dispatcher };
+  for (Case C : {Unused, Byte, Opaque, Fixed, Missing, Variadic, Dispatcher}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    RegisterStep Use;
+    if (C == Byte)
+      Use.Reads[Restored] = 1;
+    auto Target = body({Use});
+    Target.UnknownObservers = C == Opaque;
+    LocalRegisterEffectRefs Bodies{{Caller, &Source}};
+    if (C != Missing)
+      Bodies[Callee] = &Target;
+    std::map<va_t, GPRReadWidths> Prototypes;
+    if (C == Fixed || C == Missing)
+      Prototypes[Callee][Restored] = C == Fixed ? 4 : 0;
+    std::set<va_t> Dispatch, Open;
+    if (C == Dispatcher)
+      Dispatch.insert(Callee);
+    if (C == Variadic)
+      Open.insert(Callee);
+    const auto Result = solveCallRegisterEffects(
+        Bodies, ScratchBit, ScratchBit, Dispatch, Prototypes, {}, Open);
+    ASSERT_TRUE(Result.EntryReads.count(Caller));
+    EXPECT_EQ(Result.EntryReads.at(Caller)[Scratch], C == Unused ? 0 : 8);
+    // Argument inference cannot erase the physical read used by other proofs.
+    EXPECT_FALSE(unread(Result.Unread, Caller));
+  }
+}
+
+TEST(CallRegisterUnread, RestoredSlotsUseCurrentEvidenceInRetainedReads) {
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned Restored = x86reg::RCX / 8;
+  RegisterStep Save, Restore, Tail;
+  Save.SlotRead = 0;
+  Restore.Kills = GPRFamilyMask{1} << Restored;
+  Tail.Callee = Callee;
+  Tail.TailCallee = true;
+  auto Source =
+      std::make_shared<LocalRegisterEffect>(body({Save, Restore, Tail}));
+  Source->Callees.insert(Callee);
+  auto &Slot = Source->SlotReads.emplace_back();
+  Slot.Family = Scratch;
+  Slot.Width = 8;
+  Slot.Observers = {{Callee, 0, Restored}};
+
+  // Revisit the same caller with a different proof at its destination.
+  // The intermediate solve can omit published stack bounds but still
+  // needs the unread proof for restored arguments.
+  enum Case { Unused, Byte, Opaque, Variadic };
+  RetainedCallReads Previous;
+  for (Case C : {Unused, Byte, Unused, Opaque, Variadic, Unused}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    RegisterStep Use;
+    if (C == Byte)
+      Use.Reads[Restored] = 1;
+    auto Target = std::make_shared<LocalRegisterEffect>(body({Use}));
+    Target->UnknownObservers = C == Opaque;
+    if (C == Variadic)
+      Target->VariadicFrom = 0;
+    LocalRegisterEffectRefs Refs{{Caller, Source.get()},
+                                 {Callee, Target.get()}};
+    RetainedCallReads Next;
+    Next.Entries[Caller].Owner = Source;
+    Next.Entries[Callee].Owner = Target;
+    const auto Kept =
+        solveRetainingCallReads(Refs, ScratchBit, ScratchBit, &Previous, Next,
+                                CallRegisterOutput::ReadsAndWrites);
+    const auto Fresh = solveCallRegisterEffects(Refs, ScratchBit, ScratchBit);
+    EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+    ASSERT_TRUE(Kept.EntryReads.contains(Caller));
+    EXPECT_EQ(Kept.EntryReads.at(Caller)[Scratch], C == Unused ? 0 : 8);
+    Previous = std::move(Next);
+  }
+}
+
+TEST(CallRegisterUnread, ALocalByteCanEscapeThroughAnEarlierBlock) {
+  constexpr unsigned Dest = x86reg::RBX / 8;
+  constexpr auto Bit = GPRFamilyMask{1} << Dest;
+  RegisterStep Copy, Overwrite;
+  Copy.Reads[Scratch] = 8;
+  Copy.Kills = Bit;
+  Copy.LocalByte = RegisterStep::ByteTransfer{Scratch, Dest};
+  Overwrite.Kills = Bit;
+  // Block 2 can return through block 1, which has not been visited yet
+  // on the first backward sweep. No explicit read names the saved family.
+  for (bool Killed : {false, true}) {
+    LocalRegisterEffect Effect;
+    Effect.ByteTransferTargets = Bit;
+    Effect.Blocks = {
+        {{Copy}, {2}}, {{Killed ? Overwrite : RegisterStep{}}, {}}, {{}, {1}}};
+    const auto Result =
+        solveCallRegisterEffects({{0x1000, Effect}}, ScratchBit, ScratchBit);
+    ASSERT_TRUE(Result.EntryReads.contains(0x1000));
+    EXPECT_EQ(Result.EntryReads.at(0x1000)[Scratch], Killed ? 0 : 8);
+  }
+}
+
+TEST(CallRegisterUnread, RejectedNumbersFollowOnlyReturnedValuesInACycle) {
+  constexpr va_t Outer = 0x1000, Inner = 0x2000, Source = 0x3000;
+  auto A = body({}), B = body({}), C = body({});
+  A.Number.Possible = B.Number.Possible = true;
+  A.Callees = A.Number.From = {Inner};
+  B.Callees = {Outer, Source};
+  C.Writes = kFPReturnWriteBit;
+  C.Number.Possible = false;
+  for (bool Returned : {true, false}) {
+    B.Number.From = {Outer};
+    if (Returned)
+      B.Number.From.insert(Source);
+    const LocalRegisterEffectRefs Refs{{Outer, &A}, {Inner, &B}, {Source, &C}};
+    const auto Result = solveCallRegisterEffects(Refs, ScratchBit, ScratchBit);
+    for (va_t Entry : {Outer, Inner, Source}) {
+      ASSERT_TRUE(Result.MayWrite.contains(Entry));
+      auto Writes = Result.MayWrite.at(Entry);
+      EXPECT_TRUE(Writes & kFPReturnWriteBit);
+      EXPECT_EQ(bool(Writes & kNumberResultBit), !Returned && Entry != Source);
+    }
+  }
+}
+
 TEST(CallRegisterUnread, AStatedParameterNobodyReadsIsNoReadOfTheCaller) {
   // Debug information states two parameters of the callee, which reads the
   // first and leaves the second alone, or passes both on to code nothing
@@ -1520,6 +1876,49 @@ TEST(CallRegisterUnread, AStatedTypeSaysWhatALastJumpHandsOn) {
   ASSERT_TRUE(Known.EntryReads.count(Callee));
   EXPECT_EQ(Known.EntryReads.at(Callee), Stated.Parameters);
   EXPECT_EQ(Known.EntryReads.at(Caller), Stated.Parameters);
+}
+
+TEST(CallRegisterUnread, TailCyclesRespectSeparateStackAndRegisterContracts) {
+  // A and B tail-call each other. B can also enter a fixed import or a
+  // function-pointer variable's target. The target has a register type but
+  // may read an unbounded stack. The wrapper has a fixed stack contract.
+  constexpr va_t Wrapper = 0x1000, A = 0x2000, B = 0x3000, Target = 0x4000,
+                 Import = 0x5000;
+  RegisterStep ToA, ToB, Pointer, Stub;
+  ToA.TailCallee = ToB.TailCallee = true;
+  ToA.Callee = A;
+  ToB.Callee = B;
+  Pointer.UnknownTailCall = true;
+  Pointer.ArgumentsFrom = Target;
+  Stub.UnknownTailCall = true;
+  Stub.ImportCallee = Import;
+  auto Fixed = body({ToA}), Left = body({ToB}), Right = body({}),
+       Last = body({});
+  Right.Blocks = {{{}, {1, 2, 3}}, {{ToA}, {}}, {{Pointer}, {}}, {{Stub}, {}}};
+  Fixed.StackTailCallees = {A};
+  Left.StackTailCallees = {B};
+  Left.StackArgs = 8;
+  Right.StackTailCallees = {A, Import, Target};
+  Last.UnknownStackReads = Last.UnknownEntryReads = true;
+  const LocalRegisterEffectRefs Bodies{
+      {Wrapper, &Fixed}, {A, &Left}, {B, &Right}, {Target, &Last}};
+  GPRReadWidths Widths{};
+  Widths[Scratch] = 8;
+  const auto Registers = solveCallRegisterEffects(
+      Bodies, ScratchBit, ScratchBit, {}, {{Target, Widths}, {Import, {}}},
+      {{Wrapper, 7}, {Import, 10}});
+  const auto Stack = solveCallRegisterEffects(
+      Bodies, ScratchBit, ScratchBit, {}, {{Import, {}}},
+      {{Wrapper, 7}, {Target, 9}, {Import, 10}});
+  EXPECT_EQ(Registers.EntryStackArgs.at(Wrapper), 7);
+  EXPECT_EQ(Stack.EntryStackArgs.at(Wrapper), 7);
+  for (va_t Entry : {A, B}) {
+    EXPECT_FALSE(Registers.EntryStackArgs.count(Entry));
+    EXPECT_EQ(Registers.EntryReads.at(Entry)[Scratch], 8);
+    EXPECT_EQ(Stack.EntryStackArgs.at(Entry), 10);
+    EXPECT_FALSE(Stack.EntryReads.count(Entry));
+  }
+  EXPECT_FALSE(Stack.EntryReads.count(Wrapper));
 }
 
 TEST(CallRegisterUnread, AStatedVariadicFunctionNamesItsFixedParameters) {
@@ -1639,6 +2038,14 @@ TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
     Step.LowWrites[Second] = Bytes;
     return Step;
   };
+  // `vaddsd xmm0, xmm1, xmm2` takes the bytes above its result from XMM1.
+  const auto Lanes = [&](uint8_t Above) {
+    RegisterStep Step;
+    Step.VectorCopy = {First, Second, Above};
+    Step.LowWrites[First] = Above;
+    Step.Kills = GPRFamilyMask{1} << First;
+    return Step;
+  };
   RegisterStep Overwrites, Copies, Combines, Calls;
   Overwrites.Kills = SecondBit;
   Copies.VectorCopy = {First, Second};
@@ -1662,6 +2069,8 @@ TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
       {"a double over it", {Writes(8), Reads(8)}, true, true},
       {"a byte over it", {Writes(1), Reads(4)}, false, false},
       {"a copy", {Copies}, false, false},
+      {"the bytes above a float", {Lanes(4)}, true, false},
+      {"the bytes above a double", {Lanes(8)}, true, true},
       {"an operand", {Combines}, false, false},
       {"an undescribed call", {Calls}, false, false},
   };
@@ -1744,6 +2153,124 @@ TEST(CallRegisterUnread, ASavedVectorArgumentIsRead) {
         << K;
 }
 
+TEST(CallRegisterUnread, OnlyCoveredBytesStopAtAnOverwrittenFamily) {
+  constexpr uint8_t Last =
+      kX64VectorFamilyBase + kX64VectorArgumentFamilies - 1;
+  constexpr uint8_t First = kX64VectorFamilyBase;
+  constexpr auto LastBit = GPRFamilyMask{1} << Last;
+  constexpr auto Arguments = vectorArgumentFamilies(kX64VectorArgumentFamilies);
+  RegisterStep Call, Read, Write;
+  Call.Callee = 2;
+  Read.Reads[First] = sizeof(double);
+  Read.Reads[Last] = sizeof(double);
+  auto Caller = body({Call, Write, Read});
+  Caller.Callees.insert(Call.Callee);
+  auto Target = body({});
+  Target.Writes = LastBit;
+  const LocalRegisterEffectRefs Bodies{{1, &Caller}, {2, &Target}};
+  for (uint8_t Bytes : {4, 8}) {
+    SCOPED_TRACE(static_cast<int>(Bytes));
+    Caller.Blocks[0].Steps[1].LowWrites[First] = Bytes;
+    const auto Summary = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+    const auto &Reads = Summary.EntryReads.at(1);
+    EXPECT_EQ(Reads[First], Bytes < sizeof(double) ? sizeof(double) : 0u);
+    EXPECT_EQ(Reads[Last], 0);
+  }
+  // A bitwise operation can require both input registers in full.
+  // The preceding scalar write settles only its own register.
+  Write.LowWrites[First] = sizeof(float);
+  RegisterStep Mix;
+  Mix.Bitwise = {First, First, Last};
+  Caller = body({Write, Mix});
+  const auto Summary = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+  const auto &Reads = Summary.EntryReads.at(1);
+  EXPECT_EQ(Reads[First], 0);
+  EXPECT_EQ(Reads[Last], kX64VectorFamilyBytes);
+}
+
+TEST(CallRegisterUnread, ARecursiveScalarUsePrecedesTheReturnCopyDefault) {
+  // The caller copies XMM2 to XMM0, then either returns it or passes it
+  // through a pair of mutually recursive functions. A known scalar read of
+  // XMM0 gives the width of the copy, just as a local read would.
+  constexpr uint8_t Result = kX64VectorFamilyBase, Source = Result + 2;
+  constexpr va_t Caller = 0x3000;
+  constexpr auto Volatile = GPRFamilyMask{1} << Result;
+  constexpr auto Arguments = GPRFamilyMask{1} << Source;
+  for (bool Reverse : {false, true}) {
+    const va_t User = Reverse ? 0x2000 : 0x1000;
+    const va_t Relay = Reverse ? 0x1000 : 0x2000;
+    RegisterStep Copy, CallRelay, CallUser;
+    Copy.Kills = Volatile;
+    Copy.VectorCopy = {Result, Source};
+    CallRelay.Callee = Relay;
+    CallUser.Callee = User;
+    auto Branch = std::make_shared<LocalRegisterEffect>();
+    Branch->Blocks = {{{Copy}, {1, 2}}, {{CallRelay}, {}}, {{}, {}}};
+    Branch->Callees.insert(Relay);
+    auto Pass = std::make_shared<LocalRegisterEffect>(body({CallUser}));
+    Pass->Callees.insert(User);
+    RetainedCallReads Previous;
+    for (uint8_t Bytes : {8, 4, 0, 8}) {
+      SCOPED_TRACE(Reverse);
+      SCOPED_TRACE(static_cast<int>(Bytes));
+      RegisterStep Read;
+      Read.Reads[Result] = Bytes;
+      auto Use = std::make_shared<LocalRegisterEffect>(body({Read, CallRelay}));
+      Use->Callees.insert(Relay);
+      const LocalRegisterEffectRefs Refs{
+          {Caller, Branch.get()}, {User, Use.get()}, {Relay, Pass.get()}};
+      auto Fresh = solveCallRegisterEffects(Refs, Volatile, Arguments);
+      ASSERT_TRUE(Fresh.EntryReads.contains(Caller));
+      EXPECT_EQ(Fresh.EntryReads.at(Caller)[Source],
+                Bytes ? Bytes : kX64VectorFamilyBytes);
+      RetainedCallReads Next;
+      Next.Entries[Caller].Owner = Branch;
+      Next.Entries[Relay].Owner = Pass;
+      Next.Entries[User].Owner = Use;
+      const auto Kept =
+          solveRetainingCallReads(Refs, Volatile, Arguments, &Previous, Next);
+      EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+      Previous = std::move(Next);
+    }
+  }
+}
+
+TEST(CallRegisterUnread, AReturnedScalarCanSizeTheCopyOfItsCaller) {
+  // The leaf returns XMM1 or a float it computes. The middle function
+  // copies XMM0 to XMM1 for that call. In the outer function XMM2 goes
+  // to XMM0, either as its result or as the middle function's argument.
+  constexpr va_t Outer = 0x1000, Middle = 0x2000, Leaf = 0x3000;
+  constexpr uint8_t Result = kX64VectorFamilyBase;
+  constexpr auto Masks = vectorArgumentFamilies(3);
+  const auto Copy = [](uint8_t Into, uint8_t From) {
+    RegisterStep S;
+    S.Kills = GPRFamilyMask{1} << Into;
+    S.VectorCopy = {Into, From};
+    return S;
+  };
+  RegisterStep Convert, CallLeaf, CallMiddle;
+  CallMiddle.Callee = Middle;
+  CallLeaf.Callee = Leaf;
+  LocalRegisterEffect A, B, C;
+  A.Callees.insert(Middle);
+  B.Callees.insert(Leaf);
+  A.Blocks = {
+      {{Copy(Result, Result + 2)}, {1, 2}}, {{CallMiddle}, {}}, {{}, {}}};
+  B.Blocks = {{{Copy(Result + 1, Result), CallLeaf}, {}}};
+  for (uint8_t Width : {4, 8, 16}) {
+    SCOPED_TRACE(static_cast<int>(Width));
+    Convert.LowWrites[Result] = Width;
+    C.Blocks = {
+        {{Copy(Result, Result + 1)}, {1, 2}}, {{Convert}, {}}, {{}, {}}};
+    const LocalRegisterEffectRefs Bodies{{Outer, &A}, {Middle, &B}, {Leaf, &C}};
+    const auto Output = solveCallRegisterEffects(Bodies, Masks, Masks);
+    ASSERT_EQ(Output.EntryReads.size(), 3u);
+    EXPECT_EQ(Output.EntryReads.at(Leaf)[Result + 1], Width);
+    EXPECT_EQ(Output.EntryReads.at(Middle)[Result], Width);
+    EXPECT_EQ(Output.EntryReads.at(Outer)[Result + 2], Width);
+  }
+}
+
 TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
   // `movaps xmm0, xmm1; cmp ecx, 4; jge done; cvtsd2ss xmm0, xmm2; done: ret`
   // returns its second argument on one way: nothing but the return reads the
@@ -1766,6 +2293,14 @@ TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
     Step.LowWrites[Result] = Bytes;
     return Step;
   };
+  // `vcvtsd2ss xmm0, xmm3, xmm3`: a scalar beside another register's lanes.
+  const auto Computes = [&](unsigned Lanes, uint8_t Bytes) {
+    RegisterStep Step = Converts(Bytes);
+    Step.VectorCopy = {static_cast<uint8_t>(Result),
+                       static_cast<uint8_t>(Lanes), Bytes};
+    Step.Kills = Bit(Result);
+    return Step;
+  };
   RegisterStep Overwrites, ReadsFloat, Calls, Imports, Leaves;
   Overwrites.Kills = Bit(Result);
   ReadsFloat.Reads[Result] = 4;
@@ -1786,6 +2321,13 @@ TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
       {"returned both ways", Copy, {}, {}, true, All},
       {"beside a float", Copy, {Converts(4)}, {}, true, 4},
       {"beside a double", Copy, {Converts(8)}, {}, true, 8},
+      {"beside a float over another register's lanes",
+       Copy,
+       {Computes(Argument + 1, 4)},
+       {},
+       true,
+       4},
+      {"only lanes above a result", {Computes(Argument, 8)}, {}, {}, true, 0},
       {"beside a float over another value",
        Copy,
        {Overwrites, Converts(4)},

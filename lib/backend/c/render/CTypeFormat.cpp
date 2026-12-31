@@ -1564,6 +1564,14 @@ llvm::SmallVector<const char *, 3> getArchIntrinsicHeaders(Arch TheArch) {
   return Headers;
 }
 
+bool isIntrinsicVectorName(llvm::StringRef Name) {
+#define NEVERD_C_HEADER_VECTOR(HeaderName, Bits)                               \
+  if (Name == HeaderName)                                                      \
+    return true;
+#include "neverd/backend/c/dialect/CHeaderNames.def"
+  return false;
+}
+
 void emitCIndent(llvm::raw_ostream &OS, int Level) {
   for (int I = 0; I < Level; ++I)
     OS << "    ";

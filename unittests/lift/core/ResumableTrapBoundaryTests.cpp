@@ -26,6 +26,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
@@ -291,7 +292,8 @@ TEST(ResumableTrapBoundary, ATrapEndingABranchLeavesTheFunction) {
   const size_t LLVMBreak = LLVMSource.find("__debugbreak();", Definition);
   ASSERT_NE(LLVMBreak, std::string::npos) << LLVMSource;
   const size_t LLVMStop = LLVMSource.find_first_not_of(" \n", LLVMBreak + 15);
-  EXPECT_EQ(LLVMSource.compare(LLVMStop, 17, "__builtin_trap();"), 0)
+  ASSERT_NE(LLVMStop, std::string::npos) << LLVMSource;
+  EXPECT_EQ(LLVMSource.compare(LLVMStop, Expected.size(), Expected), 0)
       << LLVMSource;
 }
 
@@ -1635,16 +1637,7 @@ TEST(ResumableTrapBoundary, AArch64InputReadPrecedesATerminalCall) {
   }
 }
 
-TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
-  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
-  Image.Bits = Bitness::Bits64;
-  auto &Text = Image.Segments.front();
-  Text.Data = {0x40, 0x00, 0x00, 0x34,  // cbz w0, +8
-               0x80, 0x46, 0x22, 0xd4,  // brk #0x1234
-               0xa0, 0x79, 0x35, 0xd4}; // brk #0xabcd
-  Text.Size = Text.Data.size();
-  addSymbol(Image, Entry, Text.Size, "two_breaks");
-
+void emitTrapOwner(const BinaryImage &Image, std::string &Source) {
   llvm::LLVMContext Context;
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
@@ -1655,13 +1648,48 @@ TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
   ASSERT_TRUE(Result.Success) << Result.Error;
   ASSERT_TRUE(Result.LlvmModule);
   ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
-  std::string Source;
   llvm::raw_string_ostream Out(Source);
   CEmitterOptions COptions;
   COptions.TheArch = Image.Arch;
   COptions.Format = Image.Format;
   ASSERT_TRUE(
       LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions, nullptr, &Image));
+}
+
+TEST(ResumableTrapBoundary, LLVMReportsTheDecodedX86ResumeAddress) {
+  for (const auto &Case : siblingTraps()) {
+    if (Case.Architecture != Arch::X86 && Case.Architecture != Arch::X64)
+      continue;
+    SCOPED_TRACE(::testing::Message()
+                 << Case.Name << "/" << int(Case.Architecture));
+    auto Image = trapImage(Case);
+    addSymbol(Image, Entry, Case.Trap.size(), "trap_owner");
+    addSymbol(Image, Entry + Case.Trap.size(), Case.Continuation.size(),
+              "following_function");
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(emitTrapOwner(Image, Source));
+    if (Case.Resumable) {
+      const auto Expected = "__builtin_trap(); /* 0x1000 resumes at 0x" +
+                            llvm::utohexstr(Entry + Case.Trap.size()) +
+                            ", outside this function */";
+      EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+    } else
+      EXPECT_EQ(Source.find("resumes at"), std::string::npos) << Source;
+  }
+}
+
+TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
+  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
+  Image.Bits = Bitness::Bits64;
+  auto &Text = Image.Segments.front();
+  Text.Data = {0x40, 0x00, 0x00, 0x34,  // cbz w0, +8
+               0x80, 0x46, 0x22, 0xd4,  // brk #0x1234
+               0xa0, 0x79, 0x35, 0xd4}; // brk #0xabcd
+  Text.Size = Text.Data.size();
+  addSymbol(Image, Entry, Text.Size, "two_breaks");
+
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(emitTrapOwner(Image, Source));
   EXPECT_NE(Source.find("brk #0x1234"), std::string::npos) << Source;
   EXPECT_NE(Source.find("brk #0xABCD"), std::string::npos) << Source;
 }

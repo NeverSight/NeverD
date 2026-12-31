@@ -66,6 +66,17 @@ public:
 
   uint32_t size() const { return Length; }
 
+  /// From Offset to the end of the current file block or the stream,
+  /// whichever comes first. The returned bytes always belong to the file.
+  llvm::ArrayRef<uint8_t> blockTail(uint32_t Offset) const {
+    if (Offset >= Length)
+      return {};
+    const uint32_t BlockBytes = uint32_t(1) << BlockShift;
+    const uint32_t Within = Offset & (BlockBytes - 1);
+    return Bytes_.slice(at(Offset >> BlockShift) + Within,
+                        std::min(BlockBytes - Within, Length - Offset));
+  }
+
   /// The \p Size bytes at \p Offset, where they lie in the file or copied to
   /// \p Copy; empty where the stream does not have them all.
   llvm::ArrayRef<uint8_t> read(uint32_t Offset, uint32_t Size,

@@ -17,6 +17,7 @@
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/IndexedDispatch.h"
+#include "neverd/loader/ELF/SPUCode.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/ISAEncoding.h"
 
@@ -170,22 +171,30 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
   // A guarded PPC transfer retains its physical CTR operand and fallthrough.
   // Its proven taken destinations belong to that transfer alone.
   const bool PPC = isPowerPC(Img.Arch);
-  if (!PPC && Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
+  const bool SPU = Img.Arch == Arch::SPU && Img.isELF() && !Img.IsRelocatable;
+  if (!PPC && !SPU && Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
       Img.Arch != Arch::AArch64)
     return false;
-  const auto Candidate = [PPC](const InsnRecord &Rec) {
+  const auto Candidate = [PPC, SPU](const InsnRecord &Rec) {
+    // Guarded SPU branches jump to the next PC on the untaken edge.
+    // BISLED may also write the link before testing the event.
+    const bool Applicable =
+        SPU   ? !Rec.IsCond || Rec.BranchTarget == spu::nextPC(Rec.Addr)
+        : PPC ? Rec.IsCond && Rec.IsInstructionGuard
+              : !Rec.IsCond;
     return Rec.ScalarBranchInput ||
            (Rec.IsBranch && Rec.IsIndirect && !Rec.IsCall && !Rec.IsRet &&
-            (PPC ? Rec.IsCond && Rec.IsInstructionGuard : !Rec.IsCond) &&
-            !Rec.RejectedScalarBranch && !Rec.RejectedComputedTargets &&
-            Rec.JumpTableTargets.empty());
+            Applicable && !Rec.RejectedScalarBranch &&
+            !Rec.RejectedComputedTargets && Rec.JumpTableTargets.empty());
   };
   if (std::none_of(Insns.begin(), Insns.end(),
                    [&](const auto &Entry) { return Candidate(Entry.second); }))
     return false;
 
   bool Changed = false;
-  const bool AllowFinite = !hasDeferredScalarRoots(Func, Img.Arch);
+  // For the SPU follow only an exact register value. Local storage can
+  // change independently of scalar instructions, even for ELF code.
+  const bool AllowFinite = !SPU && !hasDeferredScalarRoots(Func, Img.Arch);
   // All image metadata is fixed throughout discovery. Cache failures as well
   // as successes so repeated instructions/rounds do not rescan the image.
   auto Spend = [&](size_t Work) {
@@ -205,8 +214,8 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
                        uint64_t Address) -> std::optional<uint64_t> {
     // The image's own headers describe the image that runs, not this file:
     // a read of them stays a read (BinaryImage::imageBaseOffset).
-    if (Op.Opcode != NdOp::LOAD || Op.NumInputs != 1 || !Op.Output.Size ||
-        Op.Output.Size > sizeof(uint64_t) ||
+    if (SPU || Op.Opcode != NdOp::LOAD || Op.NumInputs != 1 ||
+        !Op.Output.Size || Op.Output.Size > sizeof(uint64_t) ||
         Op.Inputs[0].Size < Img.getPointerSize() ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -466,7 +475,7 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
           Complete = false;
           return {};
         }
-        if (!Target) {
+        if (!Target && !SPU) {
           std::vector<LowOp> Operations;
           bool Bounded = true;
           for (const InsnRecord *Instruction : Instructions) {
@@ -589,9 +598,14 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
       const bool Valid =
           Values && !Values->empty() &&
           std::all_of(Values->begin(), Values->end(), [&](uint64_t Target) {
-            if (Target == InvalidVA || Target % getInsnAlignment() != 0 ||
-                !Img.hasExecutableCodeOwnerRange(Target, getInsnAlignment()) ||
-                !Img.readVA(Target, getInsnAlignment()))
+            if (SPU) {
+              if (!spu::mappedInstruction(Img, Target))
+                return false;
+            } else if (Target == InvalidVA ||
+                       Target % getInsnAlignment() != 0 ||
+                       !Img.hasExecutableCodeOwnerRange(Target,
+                                                        getInsnAlignment()) ||
+                       !Img.readVA(Target, getInsnAlignment()))
               return false;
             if (!Finite && !Rec.IsCond)
               return true;

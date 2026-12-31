@@ -87,6 +87,9 @@ ExprPtr MedToHighConverter::dynamicStackExpr(const MedOp &Op) {
   indexDynamicStack();
   if (const auto It = DynamicStackAllocations.find(&Op);
       It != DynamicStackAllocations.end()) {
+    // This subtraction becomes a call. Even its sole user names the result
+    // because a call cannot be inlined at each use of the allocated storage.
+    CallOutputs.insert(varKey(Op.Output));
     auto Call =
         HighExpr::makeCall("__builtin_alloca", 0, {medvarToExpr(It->second)});
     Call->Type = NdType::makePtr(NdType::makeVoid());

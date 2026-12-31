@@ -62,6 +62,9 @@ struct DebugParamBinding {
   /// It holds the address of a copy of the value, which the convention
   /// passes by reference.
   bool Indirect = false;
+  /// It holds the value or the address of a copy of it: the source does not
+  /// say which.
+  bool Either = false;
   /// It holds the hidden pointer to the result's storage.
   bool Result = false;
   /// The piece's bytes, where the convention's rules placed it; else 0.
@@ -105,9 +108,26 @@ std::optional<DebugParamBindings> bindMsvcIndirectResultParams(
     Arch A, BinaryFormat F, const FunctionSym &Signature,
     llvm::ArrayRef<RecoveredParamSite> Sites, const DebugContext *Dbg);
 
-/// The member of a record parameter that the piece \p Binding holds, where
-/// one member is exactly the piece's bytes: its path as a name spells it
-/// (`len`, `hdr_size`) and its type, through \p Dbg.
+/// Whether the convention passes a parameter of \p Type as the address of a
+/// copy, wherever the parameter is.
+bool passesAddressOfCopy(Arch A, BinaryFormat F, const TypeRef &Type);
+
+/// Whether a call of \p Callee that passes \p Passed arguments passes each one
+/// that \p Dbg states of its calls, the address of room for its result among
+/// them.
+bool passesStatedArguments(const DebugContext *Dbg, const FunctionSym &Callee,
+                           size_t Passed);
+
+/// The type of what a recovered parameter holds by \p Binding: the debug
+/// parameter's, or a pointer to it where it is the address of a copy.  Null
+/// where it holds a piece of the parameter.
+TypeRef boundParamType(const FunctionSym &Signature,
+                       const DebugParamBinding &Binding);
+
+/// The member of a record parameter that the piece \p Binding holds, or that
+/// is all of a record C cannot take by value, where one member is exactly
+/// the piece's bytes: its path as a name spells it (`len`, `hdr_size`) and
+/// its type, through \p Dbg.
 struct DebugParamMember {
   std::string Spelled;
   TypeRef Type;
@@ -115,6 +135,13 @@ struct DebugParamMember {
 std::optional<DebugParamMember>
 debugParamMember(const FunctionSym &Signature, const DebugParamBinding &Binding,
                  const DebugContext *Dbg);
+
+/// The type a C heading gives what a recovered parameter holds by
+/// \p Binding: the member's that debugParamMember finds, or else
+/// boundParamType.
+TypeRef heldParamType(const FunctionSym &Signature,
+                      const DebugParamBinding &Binding,
+                      const DebugContext *Dbg);
 
 /// The name the piece \p Binding of a parameter named \p Name reads as:
 /// `<name>_<member>` for a piece of a record one member is (\p Member),

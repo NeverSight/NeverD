@@ -467,6 +467,8 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CI)) {
       if (Target.IsIndirect && Info->SourceCalleeType &&
           ((CurOp.IntegerCallSignature && Info->ArgumentsFromPrototype) ||
+           (Image && hasPositionalScalarProjection(*Info, TargetArch,
+                                                   Image->abiFormat())) ||
            ((TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
             !Info->SourceCallHint && Info->SourceCalleeType->FunctionVariadic &&
             Info->VarArgFixedCount > 0 &&

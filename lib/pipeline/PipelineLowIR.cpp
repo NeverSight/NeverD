@@ -94,6 +94,7 @@
 #include <atomic>
 #include <bit>
 #include <capstone/capstone.h>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -6037,7 +6038,8 @@ bool mayBeI386Leaf(const BinaryImage &Image, const Symbol &S, Decoder &Dec) {
 /// Result without summaries. With \p CallerCounts,
 /// a whole-image solve counts there the functions that call each callee.
 bool computeCallRegisterEffects(
-    const BinaryImage &Img, const std::set<va_t> &FuncEntries,
+    const BinaryImage &Img, const ReadOnlyBytesIndex &Fixups,
+    const std::set<va_t> &FuncEntries,
     const libc::NoReturnTargetIndex &NoReturnTargets,
     const libc::StackProbeIndex &StackProbes,
     const NoReturnCalleeProver &NoReturnCallees,
@@ -6222,7 +6224,7 @@ bool computeCallRegisterEffects(
   std::vector<std::vector<SharedFormattedCall>> OwnShared(Own);
   std::vector<std::vector<std::pair<va_t, GPRReadWidths>>> OwnReads(Own);
   parallelForEachWeighted(OwnWeights, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Fixups);
     for (size_t I; (I = Claim()) < N;) {
       const CallRegisterBodyView Body(Result.LowFuncs[I]);
       // A function of the run knows where its other roots begin, its
@@ -6265,7 +6267,7 @@ bool computeCallRegisterEffects(
   std::vector<std::shared_ptr<const LocalRegisterEffect>> OwnEffects(Own);
   std::vector<uint8_t> OwnForwards(Own, 0);
   parallelForEachWeighted(OwnWeights, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Fixups);
     for (size_t I; (I = Claim()) < N;) {
       const LowFunc &LF = Result.LowFuncs[I];
       // A summary reads the sites of its body's operations only.
@@ -6417,7 +6419,7 @@ bool computeCallRegisterEffects(
       parallelForEachWeighted(
           Weights,
           [&](auto Claim, size_t N) {
-            ReadOnlyBytesScope ReadScope(Img);
+            ReadOnlyBytesScope ReadScope(Fixups);
             // A worker opens a decoder only for a body it builds: a warmed
             // run knows most callees from their facts or kept bodies.
             std::optional<Decoder> ExtraDec;
@@ -7031,7 +7033,7 @@ struct PipelineAnalysisCache::Impl {
     /// Shared with each run (PipelineResult::StackProbeIndex).
     const std::shared_ptr<const libc::StackProbeIndex> SharedStackProbes;
     const libc::StackProbeIndex &StackProbes;
-    const std::map<va_t, PointerVariableCallee> PointerCallees;
+    const std::map<va_t, PointerVariableCallee> &PointerCallees;
     /// What a call through each of those variables passes the arguments of
     /// (PipelineResult::CallArgumentSources), which every run shares.
     const SharedValue<std::map<va_t, va_t>> ArgumentSources;
@@ -7060,7 +7062,7 @@ struct PipelineAnalysisCache::Impl {
                   : libc::NoReturnTargetIndex::DeclaredNoReturn()),
           SharedStackProbes(std::make_shared<const libc::StackProbeIndex>(Img)),
           StackProbes(*SharedStackProbes),
-          PointerCallees(collectPointerVariableCallees(Img)),
+          PointerCallees(this->Inventory->Calls->pointerCallees()),
           ArgumentSources(callArgumentSourcesOf(Img, PointerCallees)),
           X87FloatingImports(declaredX87Imports(Img, Dbg)), Roots(Img),
           Owners(Img, Img.AArch64LinuxKernel
@@ -7298,12 +7300,11 @@ std::vector<va_t> symbolFunctionStarts(const BinaryImage &Img,
 
 } // namespace
 
-PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
+PipelineAnalysisCache::SymbolInventory::SymbolInventory(
+    const BinaryImage &Img, std::shared_ptr<const ImageCallIndexes> Calls)
     : BoundaryGuesses(Img.boundaryGuessFunctionStarts()),
       Starts(symbolFunctionStarts(Img, BoundaryGuesses)),
-      ExportStarts(exportStarts(Img)), Image(&Img),
-      SymbolData(Img.Symbols.data()), SymbolCount(Img.Symbols.size()),
-      ExportData(Img.Exports.data()), ExportCount(Img.Exports.size()),
+      ExportStarts(exportStarts(Img)), Fixups(Img), Calls(std::move(Calls)),
       RangeData(Img.KnownCodeRanges.data()),
       RangeCount(Img.KnownCodeRanges.size()),
       ContinuationCount(Img.ContinuationCodeStarts.size()),
@@ -7311,22 +7312,26 @@ PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
 
 bool PipelineAnalysisCache::SymbolInventory::readFrom(
     const BinaryImage &Img) const {
-  return Image == &Img && SymbolData == Img.Symbols.data() &&
-         SymbolCount == Img.Symbols.size() &&
-         ExportData == Img.Exports.data() &&
-         ExportCount == Img.Exports.size() &&
-         RangeData == Img.KnownCodeRanges.data() &&
+  return Calls->readFrom(Img) && RangeData == Img.KnownCodeRanges.data() &&
          RangeCount == Img.KnownCodeRanges.size() &&
          ContinuationCount == Img.ContinuationCodeStarts.size() &&
          CodeNamedCount == Img.CodeNamedFunctionStarts.size();
 }
 
+const ExecutableCodeOwnerIndex *
+PipelineAnalysisCache::SymbolInventory::existingCodeOwners(
+    const PipelineAnalysisCache &Cache) const {
+  for (const auto *Kept : {Cache.Facts.get(), Cache.SelectionFacts.get()})
+    if (Kept && Kept->Inputs->Inventory.get() == this)
+      return &Kept->Inputs->Owners;
+  return nullptr;
+}
+
 const std::map<va_t, std::string> &
 PipelineAnalysisCache::SymbolInventory::functionNames(
     const BinaryImage &Img) const {
-  if (!FunctionNames)
-    FunctionNames = imageFunctionNames(Img);
-  return *FunctionNames;
+  assert(Calls->readFrom(Img));
+  return Calls->functionNames();
 }
 
 const std::vector<std::pair<va_t, va_t>> &
@@ -7348,8 +7353,14 @@ PipelineAnalysisCache::SymbolInventory::runtimeRoutineCalls(
 std::shared_ptr<const PipelineAnalysisCache::SymbolInventory>
 PipelineAnalysisCache::SymbolInventory::of(const BinaryImage &Img,
                                            PipelineAnalysisCache &Cache) {
-  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img))
-    Cache.Inventory = std::make_shared<const SymbolInventory>(Img);
+  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img)) {
+    const auto &Memo = Cache.CalleeSignatures;
+    auto Calls = Memo ? Memo->callIndexes(Img)
+                      : std::make_shared<const ImageCallIndexes>(Img);
+    Cache.Inventory = std::make_shared<const SymbolInventory>(Img, Calls);
+    if (Memo)
+      Memo->InventoryCalls = Calls;
+  }
   return Cache.Inventory;
 }
 
@@ -7366,7 +7377,8 @@ namespace {
 /// calls giving fixed arguments; a run whose other bodies give one of its
 /// calls more takes the body again.  The cache keeps what it has room for.
 void warmCalleeFacts(
-    const BinaryImage &Img, llvm::ArrayRef<va_t> Functions,
+    const BinaryImage &Img, const ReadOnlyBytesIndex &Fixups,
+    llvm::ArrayRef<va_t> Functions,
     const std::shared_ptr<X87CallGraphCache> &Graphs,
     const std::set<va_t> &Entries, const libc::NoReturnTargetIndex &Targets,
     const NoReturnCalleeProver &Callees,
@@ -7394,7 +7406,7 @@ void warmCalleeFacts(
   parallelForEachWeighted(
       Weights,
       [&](auto Claim, size_t N) {
-        ReadOnlyBytesScope ReadScope(Img);
+        ReadOnlyBytesScope ReadScope(Fixups);
         Decoder Dec;
         if (!Dec.init(Img))
           return;
@@ -7507,9 +7519,9 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
   // Once the image's summaries are solved, runs of these entries read no
   // callee's facts.
   if (!Facts.CallSummaries)
-    warmCalleeFacts(Img, Functions, Facts.Graphs, Facts.Entries, Inputs.Targets,
-                    Facts.Callees, Inputs.Roots, Inputs.Owners,
-                    Inputs.StackProbes, Inputs.PointerCallees,
+    warmCalleeFacts(Img, Inputs.Inventory->Fixups, Functions, Facts.Graphs,
+                    Facts.Entries, Inputs.Targets, Facts.Callees, Inputs.Roots,
+                    Inputs.Owners, Inputs.StackProbes, Inputs.PointerCallees,
                     Facts.CalleeFacts);
   return AnalysisCacheWarmup{Warmup.Retained, Facts.BodiesFull};
 }
@@ -7534,10 +7546,11 @@ bool Pipeline::prepareCallSummaries(const BinaryImage &Img,
   PipelineResult Whole;
   std::map<va_t, uint32_t> Callers;
   if (!computeCallRegisterEffects(
-          Img, Facts.Entries, Inputs.Targets, Inputs.StackProbes, Facts.Callees,
-          Inputs.Roots, &Inputs.Owners, Facts.Graphs, Inputs.PointerCallees,
-          &Inputs.ArgumentSources, Facts.CalleeFacts, Dbg,
-          &Inventory.functionNames(Img), &Inventory.ExportStarts,
+          Img, Inventory.Fixups, Facts.Entries, Inputs.Targets,
+          Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+          Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
+          Facts.CalleeFacts, Dbg, &Inventory.functionNames(Img),
+          &Inventory.ExportStarts,
           /*KeptImportCounts=*/nullptr, /*ImageSummaries=*/nullptr,
           /*WholeImage=*/true, Whole, &Callers))
     return false;
@@ -7803,7 +7816,7 @@ void Pipeline::buildLowIR(
     trimFuncStorage(AllLow[I]);
   };
   parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Inventory->Fixups);
     RegistrationStackPopMemoScope StackPopScope(StackPops);
     RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
     Decoder LocalDec;
@@ -7833,7 +7846,7 @@ void Pipeline::buildLowIR(
   });
   if (DeferX87Fixup)
     parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-      ReadOnlyBytesScope ReadScope(Img);
+      ReadOnlyBytesScope ReadScope(Inventory->Fixups);
       RegistrationStackPopMemoScope StackPopScope(StackPops);
       RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
       Decoder LocalDec;
@@ -7959,7 +7972,7 @@ void Pipeline::buildLowIR(
     if (!RebuildGraphs)
       RebuildGraphs = Facts.createGraphCache(/*RetainBodies=*/false);
     parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-      ReadOnlyBytesScope ReadScope(Img);
+      ReadOnlyBytesScope ReadScope(Inventory->Fixups);
       RegistrationStackPopMemoScope StackPopScope(StackPops);
       RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
       Decoder LocalDec;
@@ -8382,9 +8395,10 @@ void Pipeline::buildLowIR(
     const auto &Facts = *Kept;
     const auto &Inputs = *Facts.Inputs;
     (void)computeCallRegisterEffects(
-        Img, Facts.Entries, Inputs.Targets, Inputs.StackProbes, Facts.Callees,
-        Inputs.Roots, &Inputs.Owners, Facts.Graphs, Inputs.PointerCallees,
-        &Inputs.ArgumentSources, Facts.CalleeFacts, Dbg,
+        Img, Inventory->Fixups, Facts.Entries, Inputs.Targets,
+        Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+        Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
+        Facts.CalleeFacts, Dbg,
         UseShared ? &Inventory->functionNames(Img) : nullptr,
         UseShared ? &Inventory->ExportStarts : nullptr,
         RunCache ? &RunCache->ImportCounts : nullptr,

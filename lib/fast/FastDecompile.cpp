@@ -39,6 +39,7 @@
 #include "FastValue.h"
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "SPU/FastSPUArguments.h"
 #include "X86/FastWin64Arguments.h"
 #include "X86/FastX86Gaps.h"
 
@@ -805,9 +806,10 @@ public:
       Values.releaseValueIndex();
   }
   bool needsPartialListingNote() const {
-    return Body.UnverifiedReturn || Body.ConditionalStack ||
-           !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
-           !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
+    return Function.ShowEntryRegisters || Body.UnverifiedReturn ||
+           Body.ConditionalStack || !Function.Gaps.empty() ||
+           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
+           !Function.MissingStackInputs.empty();
   }
   /// Whether \p S leaves the function for another.
   static bool leavesFor(const Statement &S) {
@@ -1801,9 +1803,22 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       }
       if (Image.Arch == Arch::SPU) {
         Flow.analyze(Graph, Body, &Facts);
-        if (readsUnlistedSPUArgument(Registers, Flow, Graph.Entry)) {
-          Function.Refusal = "it reads words outside the scalar SPU arguments";
-          break;
+        // Keep broader inputs out of summaries and respect declared
+        // signatures. A register save can be shown as machine state
+        // even when a caller was not known to pass every saved word.
+        if (spuArguments(Flow, Graph.Entry).needsWiderSignature(Registers)) {
+          const auto View =
+              Use == Purpose::Listing && !Facts.find(Function.Entry, false)
+                  ? spuLeafEntryView(Function, Graph, Image)
+                  : SPUEntryView::Unavailable;
+          if (View == SPUEntryView::Unavailable ||
+              (View == SPUEntryView::Parameters &&
+               Facts.ScalarSPUCallees.contains(Function.Entry))) {
+            Function.Refusal =
+                "it reads words outside the scalar SPU arguments";
+            break;
+          }
+          Function.ShowEntryRegisters = View == SPUEntryView::Registers;
         }
       }
       JumpsSettled = Grows;
@@ -7910,6 +7925,9 @@ llvm::Error run(const BinaryImage &Image,
     llvm::SmallVector<std::pair<va_t, bool>, 0> Narrowed;
   };
   std::vector<PrintCalls> Calls(Count);
+  if (Image.Arch == Arch::SPU)
+    for (const Summary &S : Summaries)
+      Facts.ScalarSPUCallees.insert(S.Callees.begin(), S.Callees.end());
   if (Registers.ArgumentsOnStack)
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)

@@ -75,13 +75,18 @@ constexpr GPRFamilyMask inputsOf(GPRFamilyMask Families) {
 /// The inputs \p Step reads.  How wide a vector register's copy or bitwise
 /// result is used does not matter here.
 GPRFamilyMask readInputs(const RegisterStep &Step) {
-  GPRFamilyMask Families = 0;
-  if (Step.VectorCopy)
-    Families |= GPRFamilyMask{1} << Step.VectorCopy->second;
+  GPRFamilyMask Families = 0, Lanes = 0;
+  if (const auto &Copy = Step.VectorCopy) {
+    const GPRFamilyMask Source = GPRFamilyMask{1} << Copy->Source;
+    if (!Copy->Computed)
+      Families |= Source;
+    else if (Copy->Computed < sizeof(double))
+      Lanes = inputsOf(Source) & ~Source;
+  }
   if (Step.Bitwise)
     Families |= GPRFamilyMask{1} << Step.Bitwise->Left |
                 GPRFamilyMask{1} << Step.Bitwise->Right;
-  return inputsOf(Step.Reads) | inputsOf(Families);
+  return inputsOf(Step.Reads) | inputsOf(Families) | Lanes;
 }
 
 /// The inputs \p Step overwrites whole.

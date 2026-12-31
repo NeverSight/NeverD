@@ -92,6 +92,8 @@ I test del sorgente con stato macchina per `REP MOVS/STOS` limitato coprono i pr
 
 Controllare l’ingresso all’indirizzo zero, i segmenti non validi, le codifiche riservate e l’ordine delle quattro parole. Verificare che una funzione chiamata che può leggere lo stack impedisca l’inoltro diretto del valore salvato e che Fast segnali gli ingressi non supportati.
 
+Verificare le modalità di arrotondamento, i flag di eccezione e la larghezza delle mailbox. Provare entrambi i percorsi di un salto condizionale. Se la destinazione e il collegamento usano lo stesso registro, la scrittura del collegamento deve preservare la destinazione originale. Verificare che `iret` riprenda l’esecuzione tramite lo stato del dispositivo.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

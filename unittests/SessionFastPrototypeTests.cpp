@@ -148,10 +148,60 @@ TEST_F(SessionFastPrototype, TheUsersDeclarationComesFirst) {
   ASSERT_EQ(Declare(R"J({"type":"short f(void)"})J"), 0)
       << takeText(neverd_last_error(Session));
   EXPECT_EQ(heading(Entry, Name), "uint16_t interproc_isolation_entry()");
+  // The two entries have the same PDB signature. Editing one must leave
+  // the other with its original declaration in every view.
+  const std::string Other = "interproc_budget_entry";
+  const neverd_va_t Peer = entryOf(Other.c_str());
+  ASSERT_NE(Peer, Entry);
+  EXPECT_EQ(heading(Peer, Other), "void interproc_budget_entry()");
   // Without one the debug information's stands again.
   ASSERT_EQ(Declare(R"J({"type":null})J"), 0)
       << takeText(neverd_last_error(Session));
   EXPECT_EQ(heading(Entry, Name), "void interproc_isolation_entry()");
+}
+
+TEST_F(SessionFastPrototype, RestoringAndDroppingSavedDeclarations) {
+  ASSERT_NO_FATAL_FAILURE(load(/*WithPDB=*/true));
+  const std::string Name = "interproc_isolation_entry";
+  const neverd_va_t Entry = entryOf(Name.c_str());
+  ASSERT_EQ(neverd_func_edit(Session, Entry, R"J({"type":"short f(void)"})J"),
+            0);
+  ASSERT_EQ(neverd_functions_save(Session), 0);
+  EXPECT_EQ(heading(Entry, Name), "uint16_t " + Name + "()");
+  ASSERT_EQ(neverd_func_edit(Session, Entry, R"J({"type":"int f(void)"})J"), 0);
+  EXPECT_EQ(heading(Entry, Name), "uint32_t " + Name + "()");
+  ASSERT_EQ(neverd_functions_load(Session), 0);
+  EXPECT_EQ(heading(Entry, Name), "uint16_t " + Name + "()");
+  ASSERT_EQ(neverd_func_delete(Session, Entry), 0);
+  ASSERT_EQ(neverd_func_create(Session, Entry), 0);
+  EXPECT_EQ(heading(Entry, Name), "void " + Name + "()");
+  ASSERT_EQ(neverd_functions_load(Session), 0);
+  EXPECT_EQ(heading(Entry, Name), "uint16_t " + Name + "()");
+}
+
+TEST_F(SessionFastPrototype, LocalTypeChangesWithTheSameDeclaration) {
+  ASSERT_NO_FATAL_FAILURE(load(/*WithPDB=*/true));
+  const std::string Name = "interproc_isolation_entry";
+  const neverd_va_t Entry = entryOf(Name.c_str());
+  const auto Define = [&](const char *Source) {
+    auto Result = llvm::json::parse(
+        takeText(neverd_local_types_declare(Session, Source, nullptr)));
+    if (!Result) {
+      ADD_FAILURE() << llvm::toString(Result.takeError());
+      return;
+    }
+    const auto *Report = Result->getAsObject();
+    ASSERT_NE(Report, nullptr);
+    const auto *Problems = Report->getArray("problems");
+    ASSERT_NE(Problems, nullptr);
+    ASSERT_TRUE(Problems->empty());
+  };
+  ASSERT_NO_FATAL_FAILURE(Define("typedef short UserCount;"));
+  ASSERT_EQ(
+      neverd_func_edit(Session, Entry, R"J({"type":"UserCount f(void)"})J"), 0);
+  EXPECT_EQ(heading(Entry, Name), "uint16_t " + Name + "()");
+  ASSERT_NO_FATAL_FAILURE(Define("typedef int UserCount;"));
+  EXPECT_EQ(heading(Entry, Name), "uint32_t " + Name + "()");
 }
 
 } // namespace

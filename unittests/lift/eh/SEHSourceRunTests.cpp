@@ -387,6 +387,19 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
   }
 }
 
+TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_filter_borrow.c"},
+         "normal 1122330b55667788\nfilter 117a334455a57788\n"
+         "touch 1122330b55668b88\nboth 118e334455a58b88\n"
+         "two 1122330b55667788\npair 11cf334455a57788",
+         Level,
+         Machine::X86});
+  }
+}
+
 TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
@@ -537,6 +550,7 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
            "request 1 67 1 16 1 6\n"
            "replace 1 35 1 67 1 56 2\n"
            "exchange 1 67 1 17 1 29 1 16 2\n"
+           "after 1 67 1 23 4\n"
            "index 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
            "index 3 t 68 1 1",
            Level,
@@ -559,6 +573,53 @@ TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
                                   Level,
                                   For});
     }
+}
+
+/// A Win64 callback faults either before or after it replaces a stack
+/// argument's pointee. The filter and handler must see the same slot.
+TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"callback_filter.c", "callback_slot.c"},
+                                "0 3 1 1122184455617783 99b8bbccddee3300\n"
+                                "0 15 0 1130184455613383 99aabbccddeeff00\n"
+                                "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
+                                "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
+                                "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
+/// On a fault in the callback, read the updated slot from the filter
+/// and the handler. A normal return performs a different set of writes.
+TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_report.c", "callback_slot.c"},
+                                  "0 3 1 1122184455617783 99b8bbccddee3300\n"
+                                  "0 15 0 1130184455613383 99aabbccddeeff00\n"
+                                  "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
+                                  "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
+                                  "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                  Level,
+                                  For});
+    }
+}
+
+TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"printf_paths.c"},
+                                "wide   -31 42 110b334455667788\n"
+                                "short   -7 23\n"
+                                "wide  81 127 11d0334455667788\n"
+                                "counts 36 18 33",
+                                Level,
+                                Machine::X64});
+  }
 }
 
 /// A byte result can follow a call that did not define RAX. The same byte

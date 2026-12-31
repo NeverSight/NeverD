@@ -34,6 +34,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
@@ -2968,7 +2969,8 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
   const llvm::Type *Value = SI.getValueOperand()->getType();
   auto Access =
       typedRecordAccess(SI.getPointerOperand(), llvmAccessSize(Value),
-                        /*EnterNestedAtZero=*/true, accessClassOf(Value));
+                        /*EnterNestedAtZero=*/true, accessClassOf(Value),
+                        /*Store=*/true);
   // Nor does C assign an array as one value.
   if (Access && Access->Type && Access->Type->Kind == NdTypeKind::Array)
     return std::nullopt;
@@ -2976,9 +2978,18 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 }
 
 std::optional<LLVMCWriter::TypedAccess>
+LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
+  // Match the wider view first, keeping a nested record at its own start.
+  if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
+                                      /*EnterNestedAtZero=*/false))
+    return Member;
+  return typedRecordAccess(Ptr, sizeof(uint32_t), /*EnterNestedAtZero=*/false);
+}
+
+std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
-                               bool EnterNestedAtZero,
-                               NdAccessClass Class) const {
+                               bool EnterNestedAtZero, NdAccessClass Class,
+                               bool Store) const {
   if (!Ptr)
     return std::nullopt;
   const auto Peeled = peelPointerOffset(Ptr);
@@ -3045,7 +3056,8 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
         return std::nullopt;
       Rec = TyIt->second->Pointee;
       if (Text != ValueTexts.end() && !Text->second.empty()) {
-        BaseName = Text->second;
+        BaseName = Store ? writableDisplayBase(Text->second, TyIt->second)
+                         : Text->second;
       } else {
         // A member read into its temporary (readCrossesItsStore). The
         // temporary keeps the scalar carrier; the typed view of what it
@@ -3086,8 +3098,9 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     return std::nullopt;
   TypedAccess Out;
   Out.Text = BaseName + "->" + *Path;
-  Out.Type = Rec->displayFieldTypeAt(Peeled->second, AccessSize,
-                                     /*ArrayElements=*/true, Class);
+  Out.Type =
+      Rec->displayFieldTypeAt(Peeled->second, AccessSize,
+                              /*ArrayElements=*/true, Class, EnterNestedAtZero);
   // A value of a size is no whole record no member of which holds it, as a
   // union whose alternatives are all that wide is; the address of one is.
   if (EnterNestedAtZero && AccessSize && Out.Type &&
@@ -3325,7 +3338,13 @@ std::string LLVMCWriter::indexExprStr(const llvm::Value *V) {
   return {};
 }
 
-std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V) {
+std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V,
+                                              TypeRef *Type) {
+  const auto Field = [&](const TypeRef &Declared, const std::string &Text) {
+    if (Type)
+      *Type = Declared;
+    return Text;
+  };
   std::set<const llvm::Value *> Seen;
   while (V && Seen.insert(V).second) {
     if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V))
@@ -3333,12 +3352,12 @@ std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V) {
         return getName(Load);
     if (auto Text = ValueTexts.find(V);
         Text != ValueTexts.end() && !Text->second.empty())
-      return Text->second;
+      return Field(typeOfValue(V), Text->second);
     if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
       if (auto Acc = typedLoadAccess(*LI))
-        return Acc->Text;
+        return Field(Acc->Type, Acc->Text);
       if (auto Acc = typedIndexAccess(LI->getPointerOperand()))
-        return Acc->Text;
+        return Field(Acc->Type, Acc->Text);
       if (const llvm::Value *Stored = allocaStoredValueBefore(LI);
           Stored && Stored != V) {
         V = Stored;
@@ -3919,7 +3938,8 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
 
 std::optional<unsigned>
 LLVMCWriter::typedSlotParamCount(const llvm::CallBase &Call) const {
-  if (Call.getCalledFunction() || Opts.PreserveLLVMFunctionTypes)
+  if (Call.getCalledFunction() || Opts.PreserveLLVMFunctionTypes ||
+      Call.hasFnAttr(LLVMStatedArguments))
     return std::nullopt;
   const llvm::Value *Callee = Call.getCalledOperand();
   while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Callee))
@@ -3990,8 +4010,15 @@ LLVMCWriter::copiedRecord(const llvm::Value &Stored,
 }
 
 std::string LLVMCWriter::castTypeOf(const TypedAccess &Object) {
-  return hasCSpelling(Object.Type) ? typeToC(Object.Type)
-                                   : "__typeof__(" + Object.Text + ")";
+  // The unit's definition also qualifies what a function's parameters point
+  // to, which the type here does not say, and C takes a pointer to no other
+  // function type.
+  const bool ToFunction = Object.Type && Object.Type->Kind == NdTypeKind::Ptr &&
+                          Object.Type->Pointee &&
+                          Object.Type->Pointee->Kind == NdTypeKind::Func;
+  return !ToFunction && hasCSpelling(Object.Type)
+             ? typeToC(Object.Type)
+             : "__typeof__(" + Object.Text + ")";
 }
 
 std::string LLVMCWriter::storedInRecord(const TypedAccess &Object,
@@ -4236,9 +4263,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       return AddressText(Acc->Text);
     if (auto Acc = frameSlotAccess(V, 8, /*AddressOf=*/true))
       return AddressText(Acc->Text);
-    if (auto Acc = typedRecordAccess(V, 8, /*EnterNestedAtZero=*/false))
-      return AddressText("&" + Acc->Text);
-    if (auto Acc = typedRecordAccess(V, 4, /*EnterNestedAtZero=*/false))
+    if (auto Acc = addressedRecordMember(V))
       return AddressText("&" + Acc->Text);
   }
   if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
@@ -4319,15 +4344,20 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       }
     }
   }
+  // A value that prints as a member some load reads has that load's type, not
+  // the member's.
+  const auto AsRead = [&](std::string Text) {
+    const llvm::LoadInst *Read = reprintedRead(V);
+    if (!Read || ValueTexts.find(Read)->second != Text)
+      return Text;
+    const auto Member = ValueTypes.find(Read);
+    return Member == ValueTypes.end()
+               ? Text
+               : memberAsAccessed(*Read, std::move(Text), Member->second);
+  };
   if (auto Text = ValueTexts.find(V);
       Text != ValueTexts.end() && !Text->second.empty()) {
     const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V);
-    const TypeRef Member = [&]() -> TypeRef {
-      if (!LI)
-        return nullptr;
-      const auto Type = ValueTypes.find(LI);
-      return Type != ValueTypes.end() ? Type->second : nullptr;
-    }();
     // Cached field/index spellings still evaluate the original memory load.
     // A cached variable name does not: never attribute that reference as an
     // emitted memory operation.
@@ -4336,8 +4366,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       if (!Access)
         Access = typedIndexAccess(LI->getPointerOperand());
       if (Access && Access->Text == Text->second)
-        return SourceRecorder->expression(
-            *LI, memberAsAccessed(*LI, Text->second, Member));
+        return SourceRecorder->expression(*LI, AsRead(Text->second));
     }
     // A PHI whose incoming values all read one member prints as that read
     // (markRedundantPhiCopies), which evaluates memory as each load does: the
@@ -4352,8 +4381,8 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
             const auto Cached = Read ? ValueTexts.find(Read) : ValueTexts.end();
             return Cached != ValueTexts.end() && Cached->second == Text->second;
           }))
-        return SourceRecorder->expression(*Phi, Text->second);
-    return LI ? memberAsAccessed(*LI, Text->second, Member) : Text->second;
+        return SourceRecorder->expression(*Phi, AsRead(Text->second));
+    return AsRead(Text->second);
   }
   if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
     if (auto Acc = typedLoadAccess(*LI)) {
@@ -4362,7 +4391,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
     }
   }
   if (std::string Text = composedReprintText(V); !Text.empty())
-    return Text;
+    return AsRead(std::move(Text));
   if (const auto *BO = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
     if (BO->getOpcode() == llvm::Instruction::URem ||
         BO->getOpcode() == llvm::Instruction::SRem) {
@@ -5484,8 +5513,7 @@ std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
 }
 
 bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
-  const MsvcCallee *Msvc =
-      msvcCallee(printedCalleeName(Call), Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call));
   if (!Msvc || (Msvc->Kind != MsvcCalleeKind::Ctor &&
                 Msvc->Kind != MsvcCalleeKind::Dtor))
     return false;
@@ -5493,7 +5521,10 @@ bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
   if (!CI)
     return false;
   for (const llvm::User *U : CI->users()) {
-    if (llvm::isa<llvm::ReturnInst>(U))
+    // A non-void caller returning the constructed object consumes the
+    // address even when a join has folded into a direct return.
+    if (llvm::isa<llvm::ReturnInst>(U) &&
+        (Msvc->Kind == MsvcCalleeKind::Dtor || InferredVoid))
       continue;
     const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
     if (!UI)
@@ -5513,8 +5544,7 @@ bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
 std::string LLVMCWriter::ctorThisAddress(const llvm::CallBase &Call) {
   if (Call.arg_empty())
     return {};
-  const MsvcCallee *Msvc =
-      msvcCallee(printedCalleeName(Call), Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call));
   if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
     return {};
   const std::string Addr = valueStr(Call.getArgOperand(0));

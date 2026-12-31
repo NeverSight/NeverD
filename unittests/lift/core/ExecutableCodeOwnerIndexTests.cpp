@@ -4,6 +4,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
@@ -136,6 +137,84 @@ TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
       }
     }
   }
+}
+
+TEST(ExecutableCodeOwnerIndex, ConversionKeepsFunctionRelativeArithmetic) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x400;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  Image.Segments.push_back(std::move(Text));
+  Image.Symbols.push_back(Symbol::makeFunc(0x1100, 8));
+  Image.Symbols.push_back(Symbol::makeFunc(0x1120, 8));
+
+  // The new address has its own symbol, but the original expression
+  // still follows the first function if the functions move apart.
+  LowFunc Func;
+  Func.Entry = 0x1000;
+  LowBlock Block;
+  Block.StartAddr = Func.Entry;
+  Block.EndAddr = Func.Entry + 4;
+  LowOp Add;
+  Add.Addr = Func.Entry;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = NdVar::tmp(1, 8);
+  Add.addInput(NdVar::address(0x1100, 8));
+  Add.addInput(NdVar::scalar(0x20, 8));
+  Block.Ops.push_back(Add);
+  LowOp Store;
+  Store.Addr = Func.Entry;
+  Store.Opcode = NdOp::STORE;
+  Store.addInput(NdVar::address(0x3000, 8));
+  Store.addInput(Add.Output);
+  Block.Ops.push_back(Store);
+  Func.Blocks.push_back(std::move(Block));
+
+  LowToMedConverter Converter;
+  const auto Check = [&](bool Folded) {
+    const MedFunc Med = Converter.convert(Func, Image.Arch, Image.Format);
+    ASSERT_EQ(Med.Blocks.size(), 1u);
+    const auto &Ops = Med.Blocks.front().Ops;
+    const auto It = std::find_if(Ops.begin(), Ops.end(), [](const MedOp &O) {
+      return O.Opcode == NdOp::STORE;
+    });
+    ASSERT_NE(It, Ops.end());
+    ASSERT_EQ(It->NumInputs, 2u);
+    const MedVar *Value = &It->Inputs[1];
+    if (!Value->isConst()) {
+      const auto Def =
+          std::find_if(Ops.begin(), Ops.end(),
+                       [&](const MedOp &O) { return O.Output == *Value; });
+      ASSERT_NE(Def, Ops.end());
+      if (!Folded) {
+        EXPECT_EQ(Def->Opcode, NdOp::INT_ADD);
+        return;
+      }
+      ASSERT_EQ(Def->Opcode, NdOp::COPY);
+      ASSERT_EQ(Def->NumInputs, 1u);
+      Value = &Def->Inputs[0];
+    }
+    ASSERT_TRUE(Folded);
+    ASSERT_TRUE(Value->isConst());
+    EXPECT_EQ(Value->ConstVal, 0x1120u);
+  };
+  Converter.setBinaryImage(&Image);
+  Check(false);
+  const ExecutableCodeOwnerIndex Index(Image);
+  Converter.setBinaryImage(&Image, nullptr, &Index);
+  Check(false);
+  // A new binding of the same image must drop the borrowed index.
+  Image.Symbols.erase(Image.Symbols.begin());
+  Converter.setBinaryImage(&Image);
+  Check(true);
+  const ExecutableCodeOwnerIndex Updated(Image);
+  Converter.setBinaryImage(&Image, nullptr, &Updated);
+  Check(true);
 }
 
 namespace {

@@ -370,6 +370,10 @@ add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDX86ScalarSignsTests
+  x86_64/X86ScalarSignsTests.cpp
+  LINK_COMPONENTS IRMed)
+
 add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
   core/MedConstantPropagationTests.cpp
@@ -574,6 +578,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_32/X86_32_DebugHighCTests.cpp
   x86_32/X86_32_DebugParamTests.cpp
   x86_32/X86_32_FunctionDiscoveryTests.cpp
+  x86_64/Win64FloatCallTests.cpp
   x86_64/X86_64_AdxMiscTests.cpp
   x86_64/X86_64_ArithTests.cpp
   x86_64/X86_64_BitOpsTests.cpp
@@ -607,6 +612,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_64/X86_64_MiscTests.cpp
   x86_64/X86_64_MulDivTests.cpp
   x86_64/X86_64_ObjectImmediateTests.cpp
+  x86_64/X86_64_PartialRegisterTests.cpp
   x86_64/X86_64_PipelineE2ETests.cpp
   x86_64/X86_64_RclRcrTests.cpp
   x86_64/X86_64_RotateShiftTests.cpp
@@ -673,6 +679,7 @@ add_neverd_unittest(NeverDLiftTests
   core/IntegerCallArgumentsTests.cpp
   core/HighCIntegerWidthTests.cpp
   core/HighCDemandedBytesTests.cpp
+  core/HighCArgumentValueTests.cpp
   core/HighCMemberValueTests.cpp
   core/CSourceDefinitionTests.cpp
   core/CStringCommentTests.cpp
@@ -704,7 +711,9 @@ add_neverd_unittest(NeverDLiftTests
   format/DWARFCallTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/ImageStorageViewTests.cpp
   format/PDBCallTests.cpp
+  format/PDBObjectTests.cpp
   format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp

@@ -47,6 +47,10 @@ struct OutlinedFilterUse {
   va_t Addr = 0;
   /// Memory width for reads and writes. Taking an address has no width.
   uint16_t Size = 0;
+  /// For a direct call with a contiguous sequence of parent addresses,
+  /// the zero-based slot at the final ESP. The caller must still prove
+  /// the bytes that the callee can reach through each address.
+  std::optional<unsigned> StackArgument = std::nullopt;
 };
 
 /// What the filter whose code is \p Blocks, entered at \p Root, does with the

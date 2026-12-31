@@ -863,8 +863,7 @@ bool LLVMCWriter::sameSlotDestructorBetween(
     const auto *Other = llvm::dyn_cast<llvm::CallBase>(&I);
     if (!Other || Other == &Call)
       return false;
-    const MsvcCallee *Msvc =
-        msvcCallee(printedCalleeName(*Other), Opts.Format, Opts.ItaniumCxxABI);
+    const MsvcCallee *Msvc = msvcMember(printedCalleeName(*Other));
     if (!Msvc || Msvc->Kind != MsvcCalleeKind::Dtor)
       return false;
     llvm::SmallVector<SlotMention, 2> DtorSlots;
@@ -960,8 +959,7 @@ void LLVMCWriter::markSinglePrintedUseCalls(llvm::Function &Fn) {
       const std::string Name = printedCalleeName(*Call);
       if (isMsvcCxxThrowCallName(Name))
         continue;
-      if (const MsvcCallee *Msvc =
-              msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI))
+      if (const MsvcCallee *Msvc = msvcMember(Name))
         if (Msvc->Kind == MsvcCalleeKind::Ctor)
           continue;
 
@@ -3629,14 +3627,17 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
               First->Kind == NdTypeKind::Ptr)
             FirstAddress = &Arg;
         }
-      } else if (DebugPositional && !Fn.arg_empty()) {
-        FirstAddress = Fn.getArg(0);
+      } else if (DebugPositional) {
+        const unsigned Position = debugResultArgument() == 0;
+        if (Position < Fn.arg_size())
+          FirstAddress = Fn.getArg(Position);
       }
       if (FirstAddress && !DebugFn->Params.empty() &&
           DebugFn->Params[0].second) {
-        TypeRef Ty = DebugFn->Params[0].second;
-        TypeRef Rec = Ty;
-        while (Rec && Rec->Kind == NdTypeKind::Ptr)
+        // One pointer reaches a record. Behind a pointer to such a pointer
+        // lies the pointer, not the record's first member.
+        TypeRef Rec = DebugFn->Params[0].second;
+        if (Rec->Kind == NdTypeKind::Ptr)
           Rec = Rec->Pointee;
         if (Rec && Rec->Kind == NdTypeKind::Struct &&
             !Rec->SourceName.empty()) {
@@ -3650,14 +3651,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     // Analyses cache rendered parameter views before the signature is printed.
     // Allocate their final identifiers once, before any expression can use
     // them.
-    const bool Indirect =
-        !Opts.PreserveLLVMFunctionTypes && DebugFn &&
-        isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
-    const bool Member = Indirect && !DebugFn->Params.empty() &&
-                        DebugFn->Params[0].first == "this";
-    // Arguments bound where each arrives name the result pointer among
-    // them (bindMsvcIndirectResultParams).
-    const int Sret = !Indirect || DebugArgsBound ? -1 : (Member ? 1 : 0);
+    const int Sret = debugResultArgument();
     CProjectionIdentifierAllocator ParameterIdentifiers;
     if (!Opts.PreserveLLVMFunctionTypes && !Fn.arg_empty()) {
       // Use the pointer types the definition actually names. A debug
@@ -3677,24 +3671,19 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     unsigned ParamIdx = 0;
     for (llvm::Argument &Arg : Fn.args()) {
       std::string Raw;
-      if (Sret >= 0 && static_cast<int>(ParamIdx) == Sret)
-        Raw = "result";
-      else if (DebugArgsBound) {
-        Raw = ArgDebugNames[ParamIdx];
-        if (const std::optional<size_t> DebugIdx =
-                debugParamIndexOf(ParamIdx, -1);
-            DebugIdx && DebugFn->Params[*DebugIdx].second)
-          ParamDebugTypes[&Arg] = DebugFn->Params[*DebugIdx].second;
-      } else if (DebugFn && DebugPositional) {
-        size_t DebugIdx = ParamIdx;
-        if (Sret >= 0 && static_cast<int>(ParamIdx) > Sret)
-          DebugIdx = static_cast<size_t>(ParamIdx - 1);
-        if (DebugIdx < DebugFn->Params.size() &&
-            !DebugFn->Params[DebugIdx].first.empty())
-          Raw = DebugFn->Params[DebugIdx].first;
-        if (DebugIdx < DebugFn->Params.size() &&
-            DebugFn->Params[DebugIdx].second)
-          ParamDebugTypes[&Arg] = DebugFn->Params[DebugIdx].second;
+      if (static_cast<int>(ParamIdx) == Sret) {
+        Raw = DebugArgsBound ? ArgDebugNames[ParamIdx] : "result";
+        ParamDebugTypes[&Arg] = NdType::makePtr(msvcIndirectReturnRecordType(
+            DebugFn->ReturnType, Opts.TheArch, Opts.Format));
+      } else if (DebugArgsBound || (DebugFn && DebugPositional)) {
+        if (DebugArgsBound)
+          Raw = ArgDebugNames[ParamIdx];
+        if (const auto Binding = debugParamBindingOf(ParamIdx)) {
+          if (!DebugArgsBound)
+            Raw = DebugFn->Params[Binding->Index].first;
+          if (TypeRef Type = heldParamType(*DebugFn, *Binding, Dbg))
+            ParamDebugTypes[&Arg] = std::move(Type);
+        }
       }
       if (Raw.empty() && Arg.hasName())
         Raw = Arg.getName().str();
@@ -4159,26 +4148,52 @@ LLVMCWriter::SourcePointerType::declaration(llvm::StringRef Name) const {
   return declarationToC(Type, Name);
 }
 
-namespace {
-std::optional<size_t>
-wholeDebugParameter(const FunctionSym &Signature,
+/// Which argument is the hidden pointer to the record a Microsoft function of
+/// \p Signature returns, and -1 for none: where \p Bindings place it
+/// (bindMsvcIndirectResultParams), or by its position without them, after a
+/// method's object and first otherwise.
+static int
+resultArgument(const CEmitterOptions &Opts, const FunctionSym &Signature,
+               std::optional<llvm::ArrayRef<DebugParamBinding>> Bindings) {
+  if (Opts.PreserveLLVMFunctionTypes ||
+      !isMsvcIndirectReturn(Signature.ReturnType, Opts.TheArch, Opts.Format))
+    return -1;
+  if (!Bindings)
+    return !Signature.Params.empty() && Signature.Params[0].first == "this";
+  const auto Result = llvm::find_if(
+      *Bindings, [](const DebugParamBinding &B) { return B.Result; });
+  return Result == Bindings->end()
+             ? -1
+             : static_cast<int>(Result - Bindings->begin());
+}
+
+/// Which of \p Signature's parameters the argument \p Arg is, its value or
+/// the address of a copy of it: as \p Bindings place it, or by its position
+/// beside the pointer to the result without them.
+static std::optional<DebugParamBinding>
+wholeDebugParameter(const CEmitterOptions &Opts, const FunctionSym &Signature,
                     std::optional<llvm::ArrayRef<DebugParamBinding>> Bindings,
-                    unsigned Arg, int Sret) {
+                    unsigned Arg) {
   if (Bindings) {
     if (Arg >= Bindings->size())
       return {};
-    const auto &Binding = (*Bindings)[Arg];
-    if (!Binding.Whole || Binding.Index < 0 ||
+    const DebugParamBinding &Binding = (*Bindings)[Arg];
+    if ((!Binding.Whole && !Binding.Indirect) || Binding.Index < 0 ||
         static_cast<size_t>(Binding.Index) >= Signature.Params.size())
       return {};
-    return static_cast<size_t>(Binding.Index);
+    return Binding;
   }
+  const int Result = resultArgument(Opts, Signature, Bindings);
+  if (static_cast<int>(Arg) == Result)
+    return {};
   const size_t Source =
-      Sret >= 0 && static_cast<int>(Arg) > Sret ? Arg - 1 : Arg;
-  return Source < Signature.Params.size() ? std::optional(Source)
-                                          : std::nullopt;
+      Result >= 0 && static_cast<int>(Arg) > Result ? Arg - 1 : Arg;
+  if (Source >= Signature.Params.size())
+    return {};
+  const bool Address = passesAddressOfCopy(Opts.TheArch, Opts.Format,
+                                           Signature.Params[Source].second);
+  return DebugParamBinding{static_cast<int>(Source), 0, !Address, Address};
 }
-} // namespace
 
 const LLVMCWriter::DefinitionSourceTypes &
 LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
@@ -4223,22 +4238,11 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
   }
   const bool Indirect =
       isMsvcIndirectReturn(Signature->ReturnType, Opts.TheArch, Opts.Format);
-  const bool Member = Indirect && !Signature->Params.empty() &&
-                      Signature->Params[0].first == "this";
-  int Sret = !Indirect ? -1 : (Member ? 1 : 0);
   const auto Bindings = debugArgumentBindings(Fn, *Signature);
   std::optional<llvm::ArrayRef<DebugParamBinding>> Bound;
   if (Bindings)
     Bound.emplace(Bindings->Params);
-  // Arguments bound where each arrives have the result pointer where it
-  // arrives (bindMsvcIndirectResultParams).
-  if (Indirect && Bindings) {
-    const auto Result = llvm::find_if(
-        Bindings->Params, [](const DebugParamBinding &B) { return B.Result; });
-    Sret = Result == Bindings->Params.end()
-               ? -1
-               : static_cast<int>(Result - Bindings->Params.begin());
-  }
+  const int Sret = resultArgument(Opts, *Signature, Bound);
   const auto SameWidth = [&](const TypeRef &Type, llvm::Type *Held) {
     if (!Opts.RecordDefinitions || !Type || Type->Kind != NdTypeKind::Ptr ||
         !Type->Pointee || !Type->Size)
@@ -4277,11 +4281,11 @@ LLVMCWriter::definitionSourceTypes(const llvm::Function &Fn) const {
               Arg.getType());
       continue;
     }
-    const auto DebugIndex =
-        wholeDebugParameter(*Signature, Bound, Arg.getArgNo(), Sret);
-    if (!DebugIndex)
+    const auto Binding =
+        wholeDebugParameter(Opts, *Signature, Bound, Arg.getArgNo());
+    if (!Binding)
       continue;
-    const auto &Type = Signature->Params[*DebugIndex].second;
+    const TypeRef Type = heldParamType(*Signature, *Binding, Dbg);
     // A physical AArch64 body consumes the argument register inside basic
     // asm. No LLVM truncation remains to establish the declared w-register
     // width. Keep that whole source parameter on both declaration paths.
@@ -4323,19 +4327,26 @@ std::string LLVMCWriter::debugArgumentName(const llvm::Argument &Arg) const {
   if (DebugArgsBound)
     return Arg.getArgNo() < ArgDebugNames.size() ? ArgDebugNames[Arg.getArgNo()]
                                                  : std::string();
-  return Arg.getArgNo() < DebugFn->Params.size()
-             ? DebugFn->Params[Arg.getArgNo()].first
-             : std::string();
+  const auto Binding = debugParamBindingOf(Arg.getArgNo());
+  return Binding ? DebugFn->Params[Binding->Index].first : std::string();
 }
 
-std::optional<size_t> LLVMCWriter::debugParamIndexOf(unsigned ArgNo,
-                                                     int SretParamIdx) const {
+std::optional<llvm::ArrayRef<DebugParamBinding>>
+LLVMCWriter::boundDebugArguments() const {
+  if (!DebugArgsBound)
+    return std::nullopt;
+  return llvm::ArrayRef<DebugParamBinding>(ArgDebugBindings);
+}
+
+int LLVMCWriter::debugResultArgument() const {
+  return DebugFn ? resultArgument(Opts, *DebugFn, boundDebugArguments()) : -1;
+}
+
+std::optional<DebugParamBinding>
+LLVMCWriter::debugParamBindingOf(unsigned ArgNo) const {
   if (!DebugFn)
     return std::nullopt;
-  std::optional<llvm::ArrayRef<DebugParamBinding>> Bound;
-  if (DebugArgsBound)
-    Bound.emplace(ArgDebugBindings);
-  return wholeDebugParameter(*DebugFn, Bound, ArgNo, SretParamIdx);
+  return wholeDebugParameter(Opts, *DebugFn, boundDebugArguments(), ArgNo);
 }
 
 std::optional<FunctionSym>
@@ -4345,7 +4356,7 @@ LLVMCWriter::debugFunction(const llvm::Function &Callee) const {
   // A jump into another part of a function in parts calls no function the
   // declaration describes (FunctionSym::enteredAt).
   const auto EnteredAt = [&](va_t Address) -> std::optional<FunctionSym> {
-    std::optional<FunctionSym> FS = Dbg->resolveFunction(Address);
+    std::optional<FunctionSym> FS = Dbg->resolveCallee(Address);
     if (FS && !FS->enteredAt(Address))
       FS.reset();
     return FS;
@@ -4398,7 +4409,7 @@ LLVMCWriter::debugCallee(const llvm::CallBase &Call) const {
     if (auto FS = debugFunction(*Callee))
       return FS;
   if (auto Slot = imageDataVA(Call.getCalledOperand()))
-    if (auto FS = Dbg->resolveFunction(*Slot))
+    if (auto FS = Dbg->resolveCallee(*Slot))
       return FS;
   return std::nullopt;
 }
@@ -4653,10 +4664,10 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   // These calls consume their physical LLVM operands. A by-value record may
   // occupy several operands for a single declared C parameter.
   if (Call.isInlineAsm() || Call.hasFnAttr(LLVMMIPSRecordCall) ||
+      Call.hasFnAttr(LLVMStatedArguments) ||
       Call.getMetadata("neverd.source.analyst-call"))
     return Have;
-  const MsvcCallee *Msvc =
-      msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(CalleeName);
   auto Clamp = [&](size_t Limit) {
     return static_cast<unsigned>(std::min(Limit, static_cast<size_t>(Have)));
   };
@@ -4783,6 +4794,10 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
     // as it is where a parameter takes two values (prototypeParameters).
     if (c_library::standaloneIntegerRecord(*FS, Opts) ||
         !oneValuePerParameter(*FS, Opts.TheArch, Opts.Format))
+      return Have;
+    // What the debug information says the call passes is all passed, whatever
+    // it looks like.
+    if (passesStatedArguments(Dbg, *FS, Have))
       return Have;
     // A pointer-encoded class return may be a real RAX pointer rather than
     // an indirect result. With no debug parameters, live integer machine
@@ -4951,8 +4966,7 @@ TypeRef LLVMCWriter::expectedCallArgType(const llvm::CallBase &Call,
   }
   if (Name.empty())
     return {};
-  if (const MsvcCallee *Msvc =
-          msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)) {
+  if (const MsvcCallee *Msvc = msvcMember(Name)) {
     if (Index == 0 || msvcTypesCallArgAsPointer(*Msvc, Index) ||
         (Msvc->Kind == MsvcCalleeKind::Ctor && Index == 1)) {
       TypeRef Ty = (msvcSyntheticThis(Name, *Msvc));
@@ -5727,6 +5741,25 @@ std::string LLVMCWriter::composedReprintText(const llvm::Value *V) {
   return Rec(V);
 }
 
+const llvm::LoadInst *LLVMCWriter::reprintedRead(const llvm::Value *V) const {
+  llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
+  while (V && Seen.insert(V).second && !MaterializedExpressions.count(V)) {
+    if (const auto *Phi = llvm::dyn_cast<llvm::PHINode>(V)) {
+      // Every way gives one text (markRedundantPhiCopies).
+      V = Phi->getNumIncomingValues() ? Phi->getIncomingValue(0) : nullptr;
+      continue;
+    }
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V);
+    if (!Load)
+      return nullptr;
+    if (const auto Text = ValueTexts.find(Load);
+        Text != ValueTexts.end() && !Text->second.empty())
+      return Load;
+    V = allocaStoredValueBefore(Load);
+  }
+  return nullptr;
+}
+
 void LLVMCWriter::forwardDeadNullFieldArg(
     llvm::ArrayRef<std::pair<const llvm::CallBase *, const llvm::AllocaInst *>>
         Uses) {
@@ -5857,6 +5890,7 @@ void LLVMCWriter::forwardDeadNullFieldArg(
       continue;
     std::string Text;
     bool Field = false;
+    bool Pointer = false;
     bool Bad = false;
     for (const llvm::BasicBlock *Pred : llvm::predecessors(Call->getParent())) {
       const llvm::Value *Last = nullptr;
@@ -5875,7 +5909,8 @@ void LLVMCWriter::forwardDeadNullFieldArg(
         Bad = true;
         continue;
       }
-      const std::string Next = ultimateComposedText(Last);
+      TypeRef Type;
+      const std::string Next = ultimateComposedText(Last, &Type);
       if (Next.empty() || Next.find("->") == std::string::npos ||
           (Field && Next != Text)) {
         Bad = true;
@@ -5883,9 +5918,10 @@ void LLVMCWriter::forwardDeadNullFieldArg(
       }
       Text = Next;
       Field = true;
+      Pointer |= Type && Type->Kind == NdTypeKind::Ptr;
     }
     if (!Bad && Field)
-      ForwardedFieldArgs.emplace(Slot, Text);
+      ForwardedFieldArgs.emplace(Slot, ForwardedField{Text, Pointer});
   }
 }
 
@@ -10076,7 +10112,7 @@ LLVMCWriter::sharedReturnEpilogue(const llvm::BasicBlock *Tail) {
   if (Calls != 1 || !Call)
     return nullptr;
   const std::string Name = printedCalleeName(*Call);
-  const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(Name);
   if (!Msvc || Msvc->Kind != MsvcCalleeKind::Dtor)
     return nullptr;
   unsigned Preds = 0;
@@ -12347,11 +12383,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   const bool IndirectReturn =
       !Opts.PreserveLLVMFunctionTypes && DebugFn &&
       isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format);
-  const bool MemberIndirectReturn = IndirectReturn &&
-                                    !DebugFn->Params.empty() &&
-                                    DebugFn->Params[0].first == "this";
-  const int SretParamIdx =
-      !IndirectReturn ? -1 : (MemberIndirectReturn ? 1 : 0);
+  const int SretParamIdx = debugResultArgument();
   if (IndirectReturn) {
     ReturnsNoValue = false;
     InferredVoid = false;
@@ -12381,13 +12413,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (std::string Ty = IndirectReturnTypeStr(); !Ty.empty())
         return Ty;
     }
-    const std::optional<size_t> DebugIdx =
-        debugParamIndexOf(ParamIdx, SretParamIdx);
-    if (DebugIdx) {
+    if (const auto Binding = debugParamBindingOf(ParamIdx)) {
       if (auto It = DefinitionTypes.NarrowIntegers.find(ParamIdx);
           It != DefinitionTypes.NarrowIntegers.end())
         return typeToC(It->second);
-      TypeRef Ty = DebugFn->Params[*DebugIdx].second;
+      TypeRef Ty = heldParamType(*DebugFn, *Binding, Dbg);
       if (Ty && Ty->Kind == NdTypeKind::Struct && Ty->IsEnum &&
           !Ty->SourceName.empty()) {
         const std::string Tag = cNamedTypeSpelling(Ty->SourceName);
@@ -12433,17 +12463,16 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Pointer.declaration(BindParam(Arg, ParamIdx));
       }
     }
-    const std::optional<size_t> DebugIdx =
-        debugParamIndexOf(ParamIdx, SretParamIdx);
+    const auto Binding = debugParamBindingOf(ParamIdx);
+    const TypeRef DebugType =
+        Binding ? heldParamType(*DebugFn, *Binding, Dbg) : nullptr;
     const bool Sret =
         SretParamIdx >= 0 && static_cast<int>(ParamIdx) == SretParamIdx;
-    if (ProgramMain && DebugIdx) {
-      const TypeRef &Ty = DebugFn->Params[*DebugIdx].second;
-      return declarationToC(Ty, BindParam(Arg, ParamIdx));
-    }
-    if (!Sret && DebugIdx) {
-      const TypeRef &Ty = DebugFn->Params[*DebugIdx].second;
-      if (const std::string Name = Alias(Ty, Arg.getType()); !Name.empty()) {
+    if (ProgramMain && Binding)
+      return declarationToC(DebugType, BindParam(Arg, ParamIdx));
+    if (!Sret && Binding) {
+      if (const std::string Name = Alias(DebugType, Arg.getType());
+          !Name.empty()) {
         return Name + " " + BindParam(Arg, ParamIdx);
       }
     }
@@ -12453,7 +12482,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // let the definition rely on an extension the original never did, so it
     // takes the whole word and narrows it itself. A declared narrow type is
     // one its callers extend, and keeps its spelling.
-    if (!Sret && !DebugIdx && !Opts.PreserveLLVMFunctionTypes &&
+    if (!Sret && !Binding && !Opts.PreserveLLVMFunctionTypes &&
         cCallersExtendNarrowArguments(Opts.TheArch, Opts.Format) &&
         (Arg.getType()->isIntegerTy(8) || Arg.getType()->isIntegerTy(16)) &&
         !Arg.hasZExtAttr() && !Arg.hasSExtAttr() &&
@@ -12521,7 +12550,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       // The function returns the address its hidden parameter gave it,
       // which the code may hold as an integer.
       RetStr = PointerReturnType = std::move(Ty);
-      if (static_cast<unsigned>(SretParamIdx) < Fn.arg_size())
+      if (SretParamIdx >= 0 &&
+          static_cast<unsigned>(SretParamIdx) < Fn.arg_size())
         IndirectResultParam = Fn.getArg(SretParamIdx);
     } else if (!InferredVoid && !PairCarrier && DefinitionTypes.Result.Type) {
       ReturnPointer = &DefinitionTypes.Result;
@@ -12599,8 +12629,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (ParamIdx > 0)
         DeclaratorOS << ", ";
       DeclaratorOS << ParamDecl(Arg, ParamIdx);
-      if (const auto DebugIdx = debugParamIndexOf(ParamIdx, SretParamIdx))
-        Declared.insert(*DebugIdx);
+      if (const auto Binding = debugParamBindingOf(ParamIdx))
+        Declared.insert(static_cast<size_t>(Binding->Index));
       ++ParamIdx;
     }
     // The parameters main takes that its code never reads, as envp, where

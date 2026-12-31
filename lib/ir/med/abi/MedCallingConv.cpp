@@ -1004,6 +1004,48 @@ void detectRegisterParams(
   }
 }
 
+// A Win64 summary can leave an integer gap in a declared scalar position,
+// including when a downstream call lists both banks. A real vector found
+// after the positional prefix belongs in that gap. An untouched scalar
+// forwarded by the wrapper needs only its declared register and width.
+void restorePositionalScalars(MedFunc &Func, const FloatingCallArguments &Args,
+                              llvm::ArrayRef<uint64_t> Integers,
+                              llvm::ArrayRef<uint64_t> Vectors,
+                              const std::set<uint64_t> &Used, size_t Prefix) {
+  if (Args.FixedCount || !Args.ParameterElements.empty())
+    return;
+  const size_t Count =
+      std::min({Args.Scalars.size(), Prefix, Integers.size(), Vectors.size()});
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &S = Args.Scalars[I];
+    auto &P = Func.Params[I];
+    if (!S.Floating || S.Kind != SourceABICarrierKind::FloatingRegister ||
+        S.Register != Vectors[I] ||
+        (S.Bytes != sizeof(float) && S.Bytes != sizeof(double)) ||
+        P.Kind != MedVar::Param || P.Id != -1 ||
+        (P.RegOff != Integers[I] && P.RegOff != Vectors[I]) ||
+        Used.count(Integers[I]))
+      continue;
+    const auto Live =
+        std::find_if(Func.Params.begin() + Prefix, Func.Params.end(),
+                     [&](const MedVar &V) { return V.RegOff == S.Register; });
+    if (Live != Func.Params.end()) {
+      const auto Width = Func.FPParamScalarBytes.find(S.Register);
+      if (Live->Id < 0 || Width == Func.FPParamScalarBytes.end() ||
+          Width->second != S.Bytes)
+        continue;
+      P = *Live;
+      Func.Params.erase(Live);
+      continue;
+    }
+    if (Used.count(Vectors[I]))
+      continue;
+    P.RegOff = S.Register;
+    P.Size = S.Bytes;
+    Func.FPParamScalarBytes[P.RegOff] = P.Size;
+  }
+}
+
 //===----------------------------------------------------------------------===//
 // Common: stack locals and frame size computation
 //===----------------------------------------------------------------------===//
@@ -2348,7 +2390,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     if (CallEntryReadGPRs && Convention &&
         Convention->ParametersFromIncomingReads)
       if (auto It = CallEntryReadGPRs->find(Func.Entry);
-          It != CallEntryReadGPRs->end())
+          It != CallEntryReadGPRs->end() &&
+          !hasVariadicRegisterSaveArea(*Convention, CallVariadicFrom,
+                                       Func.Entry))
         Summary = &It->second;
     // A Go function's stack-growth path names exactly the register arguments
     // it takes, without a summary (LowToMedConverter::GoArgumentSpillReads).
@@ -2554,9 +2598,17 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           return std::nullopt;
         return (*Summary)[kX64VectorFamilyBase + (At - Vectors.begin())];
       };
+      const size_t Prefix = Func.Params.size();
       if (!SpilledFloats || !Spilled.empty())
         detectFPParams(Func, Entry, TRI, RegVarMap, TargetArch, TargetFormat,
                        GoFloats, /*Exact=*/SpilledFloats, ListedBytes);
+      if (ListsVectors && Convention->PositionalArgumentSlots &&
+          SummaryVariadicFrom < 0 && CallEntryFloatingArguments)
+        if (const auto It = CallEntryFloatingArguments->find(Func.Entry);
+            It != CallEntryFloatingArguments->end())
+          restorePositionalScalars(Func, It->second, IntegerRegs,
+                                   TRI.floatingParamRegs(Fmt), UsedRegs,
+                                   Prefix);
       if (SpilledFloats)
         for (const auto &[Register, Bytes] : GoArgumentSpillFloats) {
           if (llvm::none_of(Func.Params, [&](const MedVar &Parameter) {

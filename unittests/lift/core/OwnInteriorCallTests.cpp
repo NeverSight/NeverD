@@ -27,6 +27,7 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/COFF.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/FileSystem.h"
@@ -453,6 +454,38 @@ TEST(SourceCallReturnWrites, OnlyTheCompleteProbeBodySuppliesAReturnBound) {
         else
           EXPECT_FALSE(Result.Success) << "an unproved allocation was admitted";
       }
+}
+
+TEST(SourceCallReturnWrites, RestrictedReadsRecheckFixupsAfterAnImageReset) {
+  constexpr va_t Probe = Entry + 128;
+  auto Image = probedAllocationImage();
+  PipelineAnalysisCache Cache;
+  const auto Check = [&](bool Valid) {
+    EXPECT_EQ(bool(coff_loader::getCheckedX64StackProbeCall(Image, Entry + 16)),
+              Valid);
+    for (bool Cached : {false, true, true}) {
+      SCOPED_TRACE(Cached);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = true;
+      Options.OnlyFunctionEntries = {Entry};
+      Options.AnalysisCache = Cached ? &Cache : nullptr;
+      const auto Result = Pipeline().run(Image, Context, Options);
+      EXPECT_EQ(Result.Success, Valid) << Result.Error;
+    }
+  };
+  // Only a single byte of the helper overlaps when the earlier fixup
+  // moves by one. The image and the relocation vector keep their addresses.
+  Image.BaseRelocations = {{Probe - 8, llvm::COFF::IMAGE_REL_BASED_DIR64},
+                           {Probe - 16, llvm::COFF::IMAGE_REL_BASED_DIR64}};
+  Check(true);
+  Cache.reset();
+  ++Image.BaseRelocations.front().Address;
+  Check(false);
+  Cache.reset();
+  --Image.BaseRelocations.front().Address;
+  Check(true);
 }
 
 TEST(SourceCallReturnWrites, ProbedDynamicAllocationsKeepFixedFrameValues) {

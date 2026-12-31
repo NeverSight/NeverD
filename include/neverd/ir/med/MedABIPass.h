@@ -67,6 +67,12 @@ std::optional<FloatingCallArguments>
 recoveredFloatingCallArguments(const MedOp &Op, const MedCallInfo &Call, Arch A,
                                BinaryFormat F);
 
+/// An indirect call's complete scalar projection with a forwarded or loaded FP
+/// lane. ArgReadBytes identifies its scalar positions in the shared register
+/// bank.
+bool hasPositionalScalarProjection(const MedCallInfo &Call, Arch A,
+                                   BinaryFormat F);
+
 /// A full SIMD-register carrier in an unnamed argument of a convention with
 /// independent variadic register banks. Preserve every byte, without claiming
 /// a scalar type or a format-string consumption proof. Position, not the

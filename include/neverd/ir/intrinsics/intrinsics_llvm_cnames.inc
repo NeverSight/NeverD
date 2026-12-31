@@ -28,6 +28,12 @@
 // x87 values reach C as long double; this clears only the sign bit, as FABS
 // does.
 {"llvm.fabs.f80",                  "__builtin_elementwise_abs"},
+// The builtin takes the intrinsic's mask of classes: a test of a float's bits
+// against zero becomes one.
+{"llvm.is.fpclass.f16",            "__builtin_isfpclass"},
+{"llvm.is.fpclass.f32",            "__builtin_isfpclass"},
+{"llvm.is.fpclass.f64",            "__builtin_isfpclass"},
+{"llvm.is.fpclass.f80",            "__builtin_isfpclass"},
 {"llvm.sqrt.f16",                  "__builtin_elementwise_sqrt"},
 {"llvm.sqrt.f32",                  "__builtin_elementwise_sqrt"},
 {"llvm.sqrt.f64",                  "__builtin_elementwise_sqrt"},

@@ -32,6 +32,7 @@
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -124,6 +125,42 @@ public:
   void level(int32_t Level) {
     bytes({0xc7, 0x45, 0xfc});
     emit32(Text, static_cast<uint32_t>(Level));
+  }
+
+  void alignedLevel(int32_t Value) {
+    bytes({0xc7, 0x46, 48});
+    emit32(Text, static_cast<uint32_t>(Value));
+  }
+
+  va_t alignedPrologue() {
+    // EBP still addresses the arguments. ESI names the aligned allocation,
+    // with the parent EBP at +24, saved ESP at +28 and record at +36.
+    bytes({0x55, 0x89, 0xe5, 0x53, 0x57, 0x56, 0x83, 0xe4, 0xf8, 0x83, 0xec,
+           0x38});
+    const va_t Definition = here();
+    bytes({0x89, 0xe6, 0x89, 0x6e, 24, 0x89, 0x66, 28});
+    alignedLevel(-1);
+    bytes({0xc7, 0x46, 44});
+    emit32(Text, kRData);
+    bytes({0x8d, 0x56, 36, 0xc7, 0x46, 40});
+    emit32(Text, kPersonality);
+    bytes({0x64, 0x8b, 0x3d, 0, 0, 0, 0, 0x89, 0x7e, 36, 0x64, 0x89, 0x15, 0, 0,
+           0, 0});
+    return Definition;
+  }
+
+  va_t alignedEpilogue(uint8_t Parent) {
+    bytes({0x8b, 0x46, 8});
+    alignedLevel(-1);
+    const auto Past = jumpForward();
+    const auto Handler = here();
+    bytes({0x8b, 0x65, 0xe8, 0x8d, 0x75, 0xcc, 0x8b, 0x6e, Parent, 0x8b, 0x46,
+           8});
+    alignedLevel(-1);
+    landJump(Past);
+    bytes({0x8b, 0x4e, 36, 0x64, 0x89, 0x0d, 0, 0, 0, 0, 0x8d, 0x65, 0xf4, 0x5e,
+           0x5f, 0x5b, 0x5d, 0xc3});
+    return Handler;
   }
 
   /// `mov eax, [ebp + 8]; add dword ptr [eax], Amount`
@@ -787,29 +824,41 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     FilterSavedReused,
     FilterReturnsBase,
     FilterReturnsSaved,
+    Borrow,
+    FramedBorrow,
+    WrongWord,
+    BorrowParent,
+    ReadParent,
+    WriteParent,
+    IndexedByte,
+    StoreAddress,
+    ReturnAddress,
+    CallerRegister,
+    ByteArgument,
+    PushedBorrow,
+    ReservedBorrow,
+    TruncatedBase,
+    AbsentCleanup,
+    CalleeReadsCarrier,
+    ReadUpperSlot,
+    WriteElsewhere,
+    BadAdjustment,
+    LiveAdjustment,
+    BorrowRecord,
+    ShortPointer,
+    WrongPointer,
+    ReturnedPointer,
+    ReadArgumentAgain,
+    FilterReadsArgument,
+    OldRegister,
+    AliasArgument,
     Count
   };
   for (int I = None; I < Count; ++I) {
     const auto Edit = static_cast<Change>(I);
     SCOPED_TRACE(Edit);
     Frame F;
-    // EBP still addresses the arguments. ESI names the aligned allocation,
-    // with the parent EBP at +24, saved ESP at +28 and record at +36.
-    F.bytes({0x55, 0x89, 0xe5, 0x53, 0x57, 0x56, 0x83, 0xe4, 0xf8, 0x83, 0xec,
-             0x38});
-    const va_t Definition = F.here();
-    F.bytes({0x89, 0xe6, 0x89, 0x6e, 24, 0x89, 0x66, 28});
-    const auto Level = [&](int32_t Value) {
-      F.bytes({0xc7, 0x46, 48});
-      emit32(F.Text, static_cast<uint32_t>(Value));
-    };
-    Level(-1);
-    F.bytes({0xc7, 0x46, 44});
-    emit32(F.Text, kRData);
-    F.bytes({0x8d, 0x56, 36, 0xc7, 0x46, 40});
-    emit32(F.Text, kPersonality);
-    F.bytes({0x64, 0x8b, 0x3d, 0, 0, 0, 0, 0x89, 0x7e, 36, 0x64, 0x89, 0x15, 0,
-             0, 0, 0});
+    const va_t Definition = F.alignedPrologue();
     if (Edit == Overwritten)
       F.bytes({0xba, 5, 0, 0, 0}); // mov edx,5
     if (Edit == PartialOverwrite)
@@ -829,9 +878,40 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
       F.bytes({0x8d, 0x46, 8}); // lea eax,[esi+8]
     if (Edit == Index)
       F.bytes({0x89, 0x04, 0x0e}); // mov [esi+ecx],eax
-    Level(0);
+    F.alignedLevel(0);
     std::optional<size_t> Leaf;
-    if (Edit == RegisterCall || Edit == CalleeBase) {
+    const bool InBody = Edit >= PushedBorrow;
+    if (Edit == PushedBorrow || Edit == BadAdjustment ||
+        Edit == LiveAdjustment || Edit == ReturnedPointer ||
+        Edit == TruncatedBase || Edit == AbsentCleanup) {
+      if (Edit == TruncatedBase)
+        F.bytes({0x0f, 0xb7, 0xc6}); // movzx eax,si
+      else
+        F.bytes({0x89, 0xf0}); // mov eax,esi
+      F.bytes({0x50});
+      Leaf = F.callForward();
+      if (Edit != AbsentCleanup)
+        F.bytes({0x83, 0xc4, uint8_t(Edit == BadAdjustment ? 8 : 4)});
+      if (Edit == LiveAdjustment)
+        F.bytes({0x0f, 0x94, 0xc2}); // sete dl
+    } else if (InBody) {
+      const uint8_t Target = Edit == BorrowRecord    ? 36
+                             : Edit == AliasArgument ? 0
+                                                     : 8;
+      F.bytes({0x89, 0xe0, 0x8d, 0x4e, Target}); // mov eax,esp; lea ecx,[esi+k]
+      if (Edit == WriteElsewhere)
+        F.bytes({0x89, 0x48, 4}); // mov [eax+4],ecx
+      else
+        F.bytes({uint8_t(Edit == ShortPointer ? 0x88 : 0x89),
+                 uint8_t(Edit == WrongPointer ? 0x10 : 0x08)}); // mov [eax],ecx
+      Leaf = F.callForward();
+      if (Edit == ReadArgumentAgain)
+        F.bytes({0x8b, 0x16}); // mov edx,[esi]
+      if (Edit == ReadUpperSlot)
+        F.bytes({0x0f, 0xb6, 0x56, 3}); // movzx edx,byte [esi+3]
+      if (Edit == OldRegister)
+        F.bytes({0x89, 0x4e, 16}); // mov [esi+16],ecx
+    } else if (Edit == RegisterCall || Edit == CalleeBase) {
       F.bytes({0x8b, 0x4d, 8}); // mov ecx,[ebp+8]
       Leaf = F.callForward();
     } else if (Edit == StackCall || Edit == CalleeParent ||
@@ -842,16 +922,7 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
         F.bytes({uint8_t(Edit == PartialArgument ? 0x88 : 0x89), 0x08});
       Leaf = F.callForward();
     }
-    F.bytes({0x8b, 0x46, 8});
-    Level(-1);
-    const auto Past = F.jumpForward();
-    const auto Handler = F.here();
-    F.bytes({0x8b, 0x65, 0xe8, 0x8d, 0x75, 0xcc, 0x8b, 0x6e,
-             uint8_t(Edit == WrongReload ? 20 : 24), 0x8b, 0x46, 8});
-    Level(-1);
-    F.landJump(Past);
-    F.bytes({0x8b, 0x4e, 36, 0x64, 0x89, 0x0d, 0, 0, 0, 0, 0x8d, 0x65, 0xf4,
-             0x5e, 0x5f, 0x5b, 0x5d, 0xc3});
+    const auto Handler = F.alignedEpilogue(Edit == WrongReload ? 20 : 24);
     const auto Filter = F.here();
     F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0, 0xc6, 0x41,
              uint8_t((Edit == FilterByte ? 25 : 9) - 52), 0xee});
@@ -878,7 +949,20 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
         F.bytes({0x89, 0x51, uint8_t(8 - 52)}); // mov [ecx-44],edx
       F.bytes({uint8_t(Edit == FilterSavedReused ? 0x5a : 0x5e)});
     }
-    if (Edit == FilterCall || Edit == ShortFilter || Edit == OverreadFilter) {
+    if (Edit == FilterReadsArgument)
+      F.bytes({0x8b, 0x51, uint8_t(-52)}); // mov edx,[ecx-52]
+    const bool ByAddress = Edit >= Borrow;
+    if (ByAddress && !InBody) {
+      const int Base = Edit == BorrowParent ? 24 : 8;
+      F.bytes({0x8d, 0x41, uint8_t(Base - 52)}); // lea eax,[ecx+disp8]
+      if (Edit == ByteArgument)
+        F.bytes({0x83, 0xec, 4, 0x88, 0x04, 0x24}); // sub esp,4; mov [esp],al
+      else
+        F.bytes({0x50}); // push eax
+      Leaf = F.callForward();
+      F.bytes({0x83, 0xc4, 4});
+    } else if (Edit == FilterCall || Edit == ShortFilter ||
+               Edit == OverreadFilter) {
       if (Edit != ShortFilter)
         F.bytes({0x6a, 2});
       F.bytes({0x6a, 1});
@@ -891,7 +975,25 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     F.bytes({0x5d, 0xc3});
     if (Leaf) {
       F.landCall(*Leaf);
-      if (Edit == RegisterCall)
+      if (ByAddress) {
+        if (Edit == FramedBorrow)
+          F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x45, 8}); // mov eax,[ebp+8]
+        else
+          F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == WrongWord ? 8 : 4)});
+        if (Edit == IndexedByte)
+          F.bytes({0x0f, 0xb6, 0x0c, 0x08}); // movzx ecx,byte [eax+ecx]
+        else if (Edit != CallerRegister && Edit != CalleeReadsCarrier)
+          F.bytes({0x0f, 0xb6, 0x48, uint8_t(Edit == ReadParent ? 16 : 1)});
+        if (Edit == StoreAddress)
+          F.bytes({0x89, 0x40, 4}); // mov [eax+4],eax
+        else
+          F.bytes({0x88, 0x48, uint8_t(Edit == WriteParent ? 16 : 6)});
+        if (Edit != ReturnAddress && Edit != ReturnedPointer)
+          F.bytes({0xb8, 1, 0, 0, 0});
+        if (Edit == FramedBorrow)
+          F.bytes({0x5d});
+        F.bytes({0xc3});
+      } else if (Edit == RegisterCall)
         F.bytes({0x8b, 0x01, 0xc3}); // mov eax,[ecx]; ret
       else if (Edit == CalleeBase)
         F.bytes({0x89, 0xf0, 0xc3}); // mov eax,esi; ret
@@ -913,10 +1015,11 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     Builder.setAnalysisRecoveryEnabled(true);
     auto Low = Builder.build(Image, Dec, kText);
     ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
-    const bool Safe = Edit == None || Edit == Overwritten ||
-                      Edit == RegisterCall || Edit == StackCall ||
-                      Edit == FilterCall || Edit == FilterReused ||
-                      Edit == FilterSaved || Edit == FilterSavedReused;
+    const bool Safe =
+        Edit == None || Edit == Overwritten || Edit == RegisterCall ||
+        Edit == StackCall || Edit == FilterCall || Edit == FilterReused ||
+        Edit == FilterSaved || Edit == FilterSavedReused || Edit == Borrow ||
+        Edit == FramedBorrow || Edit == PushedBorrow || Edit == ReservedBorrow;
     const auto &Chain = *Low.ExceptionMetadata->Registration;
     EXPECT_EQ(Chain.RealignedFrame.has_value(), !Safe);
     EXPECT_EQ(Chain.RegistrationOffset, Safe ? -32 : -16);
@@ -940,6 +1043,13 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
       EXPECT_EQ(Display->RecordFromFrame, -32);
       EXPECT_TRUE(Display->FrameWrites.count(-59));
       EXPECT_TRUE(Display->FrameReads.count(-59));
+      if (ByAddress) {
+        const int Base = Edit == PushedBorrow ? -68 : -60;
+        EXPECT_TRUE(Display->FrameAddressesTaken.count(Base));
+        EXPECT_TRUE(Display->FrameReads.count(Base + 1));
+        EXPECT_TRUE(Display->FrameWrites.count(Base + 6));
+        EXPECT_FALSE(Display->FrameWrites.count(Base + 5));
+      }
     } else {
       const auto *Block = Low.blockFor(Definition);
       ASSERT_TRUE(Block);
@@ -949,6 +1059,96 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
                Op.Inputs[0] == NdVar::reg(x86reg::RSP, 4);
       }));
     }
+  }
+}
+
+TEST(X86SEHDisplay, AFilterKeepsTheOrderOfBorrowedWords) {
+  enum Change {
+    Push,
+    Reserve,
+    Same,
+    Reverse,
+    ShortCleanup,
+    ReloadAfter,
+    ReloadBelow,
+    ThirdWord,
+    Guard,
+    CrossesGuard,
+    Half,
+    Mixed,
+    Gap,
+    Duplicate,
+    Reload,
+    Count
+  };
+  for (int I = Push; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    // Get the parent EBP, then the addresses of two private words.
+    const int Source = Edit == Same ? 8 : Edit == Guard ? 24 : 16;
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    F.bytes({0x8d, 0x41, uint8_t(8 - 52), 0x8d, 0x51, uint8_t(Source - 52)});
+    if (Edit == Reserve || Edit == Half || Edit == Duplicate || Edit == Gap) {
+      F.bytes({0x83, 0xec, uint8_t(Edit == Gap ? 12 : 8)});
+      F.bytes({0x89, 0x04, 0x24}); // mov [esp],eax
+      if (Edit == Duplicate)
+        F.bytes({0x89, 0x14, 0x24}); // mov [esp],edx
+      F.bytes({uint8_t(Edit == Half ? 0x88 : 0x89), 0x54, 0x24,
+               uint8_t(Edit == Gap ? 8 : 4)}); // mov [esp+4],edx
+    } else if (Edit == Reverse)
+      F.bytes({0x50, 0x52}); // push eax; push edx
+    else {
+      F.bytes({0x52}); // push edx
+      if (Edit == Reload)
+        F.bytes({0x8b, 0x0c, 0x24}); // mov ecx,[esp]
+      if (Edit == Mixed)
+        F.bytes({0x6a, 0}); // push 0
+      else
+        F.bytes({0x50}); // push eax
+    }
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    if (Edit == ReloadAfter)
+      F.bytes({0x8b, 0x14, 0x24}); // mov edx,[esp]
+    const auto Cleanup = Edit == Gap ? 12 : Edit == ShortCleanup ? 4 : 8;
+    F.bytes({0x83, 0xc4, uint8_t(Cleanup)});
+    if (Edit == ReloadBelow)
+      F.bytes({0x8b, 0x54, 0x24, 0xf8}); // mov edx,[esp-8]
+    F.bytes({0x5d, 0xc3});
+    F.landCall(Leaf);
+    // Read through the second pointer and write through the first one.
+    F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == ThirdWord ? 12 : 8)});
+    F.bytes({0x0f, 0xb6, 0x48, uint8_t(Edit == CrossesGuard ? 8 : 4)});
+    F.bytes({0x8b, 0x44, 0x24, 4, 0x88, 0x48, 6, 0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    const auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const bool Safe = Edit <= Reverse;
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Safe);
+    EXPECT_EQ(Low.ExceptionMetadata->Registration->RealignedFrame.has_value(),
+              !Safe);
+    if (!View)
+      continue;
+    const int Dst = Edit == Reverse ? -52 : -60;
+    const int Src = Edit == Reverse || Edit == Same ? -60 : -52;
+    EXPECT_TRUE(View->FrameAddressesTaken.count(Dst));
+    EXPECT_TRUE(View->FrameAddressesTaken.count(Src));
+    ASSERT_TRUE(View->FrameReads.count(Src + 4));
+    ASSERT_TRUE(View->FrameWrites.count(Dst + 6));
+    EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Src + 4), Call));
+    EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Dst + 6), Call));
   }
 }
 

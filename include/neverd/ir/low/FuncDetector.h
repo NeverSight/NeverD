@@ -112,7 +112,10 @@ private:
   /// decode that ends in a terminal state transfer
   /// (Decoder::isTerminalStateTransfer) returns to no caller, so the entry
   /// also needs that callable exit.
-  bool verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec, va_t Addr,
+  /// The caller keeps one operation buffer per decoder. Each lift starts
+  /// empty, including after an unsupported instruction in a previous probe.
+  bool verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
+                            std::vector<LowOp> &Ops, va_t Addr,
                             bool KeepInconclusive = false,
                             bool RequireCallableExit = false,
                             const libc::NoReturnTargetIndex *Names = nullptr,

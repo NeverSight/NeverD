@@ -43,6 +43,7 @@ class StackProbeIndex;
 } // namespace libc
 class LowSEHRuntimeMemory;
 class ELFIndexedData;
+class ExecutableCodeOwnerIndex;
 
 struct BinaryImage;
 struct MIPSReturnFrameFacts;
@@ -83,9 +84,11 @@ public:
   /// Constant propagation uses this immutable layout evidence to avoid
   /// freezing arithmetic between addresses that will be rebuilt as distinct
   /// symbols. Optional for standalone IR clients; null preserves the generic
-  /// image-independent folding policy.
+  /// image-independent folding policy. Both indexes are borrowed for
+  /// conversion and must describe the same unchanged image.
   void setBinaryImage(const BinaryImage *I,
-                      const ELFIndexedData *IndexedData = nullptr) {
+                      const ELFIndexedData *IndexedData = nullptr,
+                      const ExecutableCodeOwnerIndex *CodeOwners = nullptr) {
     // What the converter read from another image does not describe this one.
     if (I != Image) {
       RuntimeRoutineCalls.reset();
@@ -95,6 +98,7 @@ public:
     }
     Image = I;
     SharedELFIndexedData = IndexedData;
+    SharedCodeOwners = CodeOwners;
   }
 
   void setX86LinuxCalls(std::shared_ptr<const X86LinuxCalls> Calls) {
@@ -266,6 +270,10 @@ public:
   void setCallSiteFloatingArguments(
       const std::map<SourceCallOccurrenceKey, FloatingCallArguments> *M) {
     CallSiteFloatingArguments = M;
+  }
+  void setCallSiteVariadicArguments(
+      const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>> *M) {
+    CallSiteVariadicArguments = M;
   }
   void setCallEntryVariadicArguments(
       const std::map<va_t, std::vector<uint16_t>> *M) {
@@ -440,12 +448,14 @@ private:
   MedVar spliceX86Subregister(const MedVar &Wide, const MedVar &Narrow,
                               uint16_t ByteOffset, va_t Addr,
                               std::vector<MedOp> &Ops);
-  /// x86/x86-64: when a preserving partial write (AL/AX, legacy XMM/scalar
-  /// SIMD, ...) has a parent register read in a *different* block (so Phase
-  /// B2's in-block merge cannot reach it), define the wide parent right after
-  /// the partial write so buildSsa carries the merged value across the block
-  /// boundary / into successor phis (LowToMedX86.cpp, Phase B2x).
-  void mergePartialWritesCrossBlockX86(MedFunc &Func);
+  /// x86/x86-64 and AVR: where a partial write that keeps the register's
+  /// other bytes (AL/AX, legacy XMM, half an AVR pair) may reach a wider read
+  /// in another block or in the next round of a loop, out of Phase B2's
+  /// reach, or one no operand shows, let it define the whole register too, so
+  /// buildSsa carries it there (LowToMedX86CrossBlock.cpp, Phase B2x).
+  /// Returns the view each such definition was made of, by the temporary with
+  /// the whole register's value.
+  std::map<int, MedVar> mergePartialWritesCrossBlockX86(MedFunc &Func);
   /// ARM ELF: the `PC + R_ARM_REL32` literal values CFGBuilder proved at their
   /// ADD outputs, keyed by instruction and op sequence, and the outputs whose
   /// proof is ambiguous (LowToMedARM.cpp).  Empty for other images.
@@ -484,7 +494,6 @@ private:
   bool redirectWideSubpieceToNarrowARM(MedBlock &MB, size_t OI,
                                        const RegWriteMap &Writes);
 
-  void mergeLoopCarriedPartialReads(MedFunc &Func);
   /// The AVR's call ABI enters a function with r1 zero: define it so at the
   /// entry, but in an interrupt handler, which the ABI does not enter.
   void defineAVREntryZero(MedFunc &Func);
@@ -561,6 +570,9 @@ private:
   void bindIntegerCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                        const FixedIntegerCallArguments &Signature,
                        bool TailCall, bool RetainWordSetup = false);
+  /// Bind the register arguments of a call to a variadic routine that names
+  /// parameters of the widths \p Named: these, and what the call sets behind.
+  void bindVariadicCall(MedOp &MOp, llvm::ArrayRef<uint16_t> Named);
   void applyCallRegisterEffect(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                                bool TailCall, va_t Caller = InvalidVA,
                                uint8_t LeftByCall = 0);
@@ -584,6 +596,8 @@ private:
   /// passes the first one's arguments at least, and what its caller sets
   /// (VariableCallSetup).
   bool MayCallAnotherRoutine = false;
+  /// That of the call being converted, for one through such a variable.  For a
+  /// dispatcher's only Vectors count: the positions that pass a number.
   CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);
@@ -640,6 +654,7 @@ private:
   const BinaryImage *Image = nullptr;
   std::shared_ptr<const X86LinuxCalls> LinuxCalls;
   const ELFIndexedData *SharedELFIndexedData = nullptr;
+  const ExecutableCodeOwnerIndex *SharedCodeOwners = nullptr;
   bool SourceCallHintsEnabled = false;
   bool SourceCallRuntimeHintsEnabled = true;
   const std::map<SourceCallOccurrenceKey, SourceCallTypeHint>
@@ -709,6 +724,8 @@ private:
       *CallSiteIntegerArguments = nullptr;
   const std::map<SourceCallOccurrenceKey, FloatingCallArguments>
       *CallSiteFloatingArguments = nullptr;
+  const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>>
+      *CallSiteVariadicArguments = nullptr;
   const std::set<va_t> *UserPrototypeCallees = nullptr;
   const std::set<va_t> *CallDispatchThunks = nullptr;
   const std::set<va_t> *CallArgumentForwarders = nullptr;

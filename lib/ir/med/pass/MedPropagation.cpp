@@ -42,12 +42,13 @@ namespace neverd {
 /// Whether \p Address is what code holds of a Thumb function to call it, its
 /// entry with bit 0 set. The halves an address is put together from do not
 /// say what stands there.
-static bool isThumbFunctionPointer(const BinaryImage &Image, va_t Address) {
+static bool isThumbFunctionPointer(const BinaryImage &Image, va_t Address,
+                                   const ExecutableCodeOwnerIndex *Owners) {
   if (Image.Arch != Arch::ARM || clearThumbBit(Address) == Address)
     return false;
   const auto Mode = Image.instructionModeAt(clearThumbBit(Address));
   return Mode.value_or(Image.Mode) == InstructionMode::Thumb &&
-         Image.hasAuthenticatedFunctionEntryAt(Address);
+         Image.hasAuthenticatedFunctionEntryAt(Address, Owners);
 }
 
 /// Whether \p Address is what the instruction of \p Op reads as the PC, which
@@ -1120,7 +1121,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                    Result == Unsigned(Address.Value) && OutputIsPointerWidth &&
                    Image &&
                    (Image->findImportAt(Result) ||
-                    Image->hasAuthenticatedFunctionEntryAt(Result));
+                    Image->hasAuthenticatedFunctionEntryAt(Result,
+                                                           SharedCodeOwners));
           };
           if (!CanonicalAddressAdjustment && !KeepsFunction(*A, *B) &&
               !KeepsFunction(*B, *A))
@@ -1136,7 +1138,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
               (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
                (Base.Provenance == ConstantAddressProvenance::Address &&
                 !isOwnPC(Op, TargetArch, Base.Value) &&
-                Image->hasAuthenticatedFunctionEntryAt(Base.Value))))
+                Image->hasAuthenticatedFunctionEntryAt(Base.Value,
+                                                       SharedCodeOwners))))
             continue;
           ResultHasAddressOrigin = true;
         }
@@ -1153,7 +1156,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           if (Base.Provenance == ConstantAddressProvenance::DataAddress)
             ResultProvenance = ConstantAddressProvenance::DataAddress;
           else if (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
-                   isThumbFunctionPointer(*Image, Result))
+                   isThumbFunctionPointer(*Image, Result, SharedCodeOwners))
             ResultProvenance = ConstantAddressProvenance::CodeAddress;
           else
             ResultProvenance = ConstantAddressProvenance::Address;

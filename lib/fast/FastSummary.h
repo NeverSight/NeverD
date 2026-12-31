@@ -334,6 +334,9 @@ struct CallFacts {
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
   llvm::DenseSet<va_t> FloatingEnvironment;
+  /// Entries whose callers use the scalar SPU argument convention.
+  /// A body shown on its own can use extra words, a call cannot.
+  llvm::DenseSet<va_t> ScalarSPUCallees;
   /// The image's checks of a stack protector's cookie, by entry, ascending.
   /// One that returns leaves every register but its argument's and the flags
   /// as its caller had them, which its own reading comes to say as well: a

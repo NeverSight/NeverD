@@ -8,7 +8,9 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/X86/X86F16CState.h"
 #include "neverd/ir/X86/X86FPState.h"
+#include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/loader/BinaryImage.h"
@@ -129,24 +131,38 @@ void trackSure(const LowOp &Op, StackState &Sure) {
     Sure.erase(*Key);
 }
 
-/// The bytes a floating-point memory form reads at the address its second
-/// input holds (`addsd xmm1, [rsp+8]`), where \p Op is one.
-std::optional<unsigned> floatingReadBytes(const LowOp &Op) {
+} // namespace
+
+std::optional<FloatingAccess> floatingAccess(const LowOp &Op) {
   if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs <= 2 ||
-      !Op.Inputs[0].isConst() || !Op.Inputs[2].isConst() ||
+      !Op.Inputs[0].isConst() ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
       Op.MemoryOrdering != NdMemoryOrdering::None)
     return std::nullopt;
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-  if (Op.Inputs[0].Offset != unsigned(Id) || !isX86FPStateMemoryIntrinsic(Id) ||
-      Id == Intrinsic::X86F16CStoreState)
+  if (Op.Inputs[0].Offset != unsigned(Id))
     return std::nullopt;
-  const unsigned Bytes = x86FPStateMemoryBytes(
-      Id, Op.Output.Size, static_cast<unsigned>(Op.Inputs[2].Offset));
-  return Bytes ? std::optional(Bytes) : std::nullopt;
+  // The x87 context handle and instruction selector precede the address.
+  if (Id == Intrinsic::X87ContextStep) {
+    if (!x87ContextLowShapeIsValid(Op, Arch::X64))
+      return std::nullopt;
+    const auto Spec = x87ContextInstruction(Op.Inputs[2].Offset);
+    if (!Spec || !Spec->MemoryBytes || Spec->ReadsMemory == Spec->WritesMemory)
+      return std::nullopt;
+    return FloatingAccess{3, Spec->MemoryBytes, Spec->WritesMemory};
+  }
+  if (!isX86FPStateMemoryIntrinsic(Id))
+    return std::nullopt;
+  const auto Shape = x86FPStateLowShape(Op, Arch::X64);
+  if (!x86FPStateShapeIsValid(Id, Shape))
+    return std::nullopt;
+  if (Id == Intrinsic::X86F16CStoreState)
+    return FloatingAccess{1, x86F16CStoreBytes(Shape.Control), true};
+  if (const unsigned Bytes =
+          x86FPStateMemoryBytes(Id, Shape.OutputSize, Shape.Control))
+    return FloatingAccess{1, Bytes, false};
+  return std::nullopt;
 }
-
-} // namespace
 
 bool loadAbsorbed(const LowBlock &Block, size_t Load) {
   const NdVar &Value = Block.Ops[Load].Output;
@@ -285,13 +301,16 @@ bool AddressWalk::step(const LowBlock &Block, size_t I, WalkState &S) {
   case NdOp::INDIR_BR:
     return transfer(Block, Op, S);
   default: {
-    const std::optional<unsigned> Floating = floatingReadBytes(Op);
-    if (Floating && In(1).K != StackValue::Unrelated)
-      Followed = read(Block, I, In(1), *Floating, S);
-    // An intrinsic may read through an address.
-    if (Op.Opcode == NdOp::INTRINSIC || computesUntracked(Op))
-      for (unsigned K = Floating ? 2 : 0; Followed && K < Op.NumInputs; ++K)
-        Followed = Leaves(K);
+    if (Op.Opcode == NdOp::INTRINSIC || computesUntracked(Op)) {
+      const auto Access = floatingAccess(Op);
+      const bool Reads = Access && !Access->Writes;
+      if (Reads && In(Access->Address).K != StackValue::Unrelated)
+        Followed = read(Block, I, In(Access->Address), Access->Bytes, S);
+      // Any other address may escape the walk.
+      for (unsigned K = 0; Followed && K < Op.NumInputs; ++K)
+        if (!Reads || K != Access->Address)
+          Followed = Leaves(K);
+    }
     if (!Flow.compute(Op, S.Values))
       Flow.obscure(Block, I, S.Values, &S.Sure);
     break;

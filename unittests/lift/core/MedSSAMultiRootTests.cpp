@@ -32,6 +32,7 @@
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
 
@@ -2109,6 +2110,122 @@ MedVar sourceValue(const MedFunc &F, MedVar V) {
     V = Def->Inputs[0];
   }
   return V;
+}
+
+// The normal path and the pad both return RBX. Only the former gets past
+// the instruction that faults. Keep the load and subsequent writes in one
+// protected block to distinguish the two outgoing states.
+TEST(MedSSAMultiRoot, APadTakesThePreservedRegisterAtTheFault) {
+  enum class Write { After, Partial, During, Between, Shared, PreviousBlock };
+  for (const auto Kind :
+       {Write::After, Write::Partial, Write::During, Write::Between,
+        Write::Shared, Write::PreviousBlock}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::ELF;
+    Img.Base = 0x400000;
+    Img.Entry = 0x401000;
+    Segment Text;
+    Text.Name = ".text";
+    Text.VA = Img.Entry;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    auto &Code = Text.Data;
+    if (Kind == Write::Partial)
+      Code = {0x48, 0x89, 0xf3, 0xb3, 7}; // mov rbx, rsi; mov bl, 7
+    else
+      Code = {0xbb, 7, 0, 0, 0}; // mov ebx, 7
+    va_t Begin = Img.Entry;
+    if (Kind == Write::PreviousBlock) {
+      Code.insert(Code.end(), {0xeb, 0}); // jmp protected block
+      Begin += Code.size();
+    }
+    if (Kind == Write::During)
+      Code.insert(Code.end(), {0x48, 0x8b, 0x1f}); // mov rbx, [rdi]
+    else
+      Code.insert(Code.end(), {0x48, 0x8b, 7,       // mov rax, [rdi]
+                               0xbb, 19, 0, 0, 0}); // mov ebx, 19
+    if (Kind == Write::Between)
+      Code.insert(Code.end(), {0x48, 0x8b, 6}); // mov rax, [rsi]
+    if (Kind == Write::Shared)
+      Code.insert(Code.end(), {0x85, 0xf6, 0x75, 4}); // test esi, esi; jnz pad
+    ItaniumCallSite Site;
+    Site.GuardedRange = {Begin, Img.Entry + Code.size()};
+    Code.insert(Code.end(), {0x48, 0x89, 0xd8, 0xc3}); // mov rax, rbx; ret
+    Site.LandingPadVA = Img.Entry + Code.size();
+    Code.insert(Code.end(), {0x48, 0x89, 0xd8, 0xc3});
+    Text.Size = Code.size();
+    ExceptionFunction EH;
+    EH.CodeRange = {Img.Entry, Img.Entry + Text.Size};
+    EH.Kind = RuntimeFunctionKind::Primary;
+    EH.Encoding = ExceptionEncoding::DwarfFDE;
+    EH.Personality = ExceptionPersonality::GxxPersonalityV0;
+    EH.Itanium.emplace().CallSites.push_back(Site);
+    Img.Segments.push_back(std::move(Text));
+    Img.ExceptionMetadata.Functions.push_back(std::move(EH));
+    Img.ExceptionMetadata.rebuildIndex();
+
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img.Arch));
+    const LowFunc Low =
+        CFGBuilder().build(Img, Dec, Img.Entry, "read_on_fault");
+    const MedFunc Med = LowToMedConverter().convert(Low, Img.Arch, Img.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "landing-pad-register"));
+    const auto Returned = [&](va_t At) -> std::optional<MedVar> {
+      for (const MedBlock &Block : Med.Blocks)
+        if (Block.StartAddr == At)
+          for (const MedOp &Op : Block.Ops)
+            if (Op.Opcode == NdOp::RETURN && Op.NumInputs)
+              return sourceValue(Med, Op.Inputs[0]);
+      return std::nullopt;
+    };
+    const auto Normal = Returned(Site.GuardedRange.End);
+    const auto Pad = Returned(Site.LandingPadVA);
+    ASSERT_TRUE(Normal);
+    ASSERT_TRUE(Pad);
+    EXPECT_NE(*Normal, *Pad);
+    const auto DefinedBy = [&](const MedVar &V, NdOp Opcode) {
+      return llvm::any_of(Med.Blocks.front().Ops, [&](const MedOp &Op) {
+        return Op.Output == V && Op.Opcode == Opcode;
+      });
+    };
+    if (Kind == Write::During)
+      EXPECT_TRUE(DefinedBy(*Normal, NdOp::LOAD));
+    else {
+      ASSERT_TRUE(Normal->isConst());
+      EXPECT_EQ(Normal->ConstVal, 19u);
+    }
+    if (Kind == Write::Between || Kind == Write::Shared)
+      EXPECT_EQ(Pad->Kind, MedVar::Unspecified);
+    else if (Kind == Write::Partial)
+      EXPECT_TRUE(DefinedBy(*Pad, NdOp::CONCAT));
+    else {
+      ASSERT_TRUE(Pad->isConst());
+      EXPECT_EQ(Pad->ConstVal, 7u);
+    }
+
+    if (Kind == Write::Shared)
+      continue;
+    std::string Source;
+    llvm::raw_string_ostream Stream(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    const auto High = MedToHighConverter().convert(Med, Img.Arch);
+    ASSERT_TRUE(HighCEmitter().emit({High}, Stream, Options));
+    Stream.flush();
+    const auto Entry = Source.find("/* landing pad:");
+    ASSERT_NE(Entry, std::string::npos) << Source;
+    const auto Body = Source.substr(Entry);
+    if (Kind == Write::Between)
+      EXPECT_NE(Body.find("__builtin_trap()"), std::string::npos) << Body;
+    else {
+      EXPECT_EQ(Body.find("__builtin_trap()"), std::string::npos) << Body;
+      EXPECT_NE(Body.find(Kind == Write::Partial ? "| 7" : "(7)"),
+                std::string::npos)
+          << Body;
+    }
+  }
 }
 
 std::optional<MedVar> storedValueAt(const MedFunc &F, va_t Addr) {

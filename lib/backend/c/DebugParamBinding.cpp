@@ -262,20 +262,54 @@ neverd::bindDebugParams(Arch A, BinaryFormat F, const FunctionSym &Signature,
           B.Whole = true;
         }
         B.Indirect = Piece.Indirect && Delta == 0;
+        // Of the Microsoft C++ ABI's machines only i386 passes every class as
+        // its bytes.
+        B.Either = !Bytes && !Piece.Indirect && A != Arch::X86 &&
+                   Declared->Passing == NdRecordPassing::Microsoft;
       }
   }
   return Bindings;
+}
+
+bool neverd::passesStatedArguments(const DebugContext *Dbg,
+                                   const FunctionSym &Callee, size_t Passed) {
+  if (!Dbg || !Callee.Addr)
+    return false;
+  const auto Stated = Dbg->resolveCallSignature(Callee.Addr);
+  return Stated && !Stated->IsVariadic && Stated->Params.size() == Passed;
+}
+
+bool neverd::passesAddressOfCopy(Arch A, BinaryFormat F, const TypeRef &Type) {
+  if (!Type || (Type->Kind != NdTypeKind::Struct &&
+                Type->Size <= getTargetRegInfo(A).PointerSize))
+    return false;
+  const auto Placement = placeSourceParameters(A, F, NdType::makeVoid(), Type);
+  return Placement && Placement->Parameters.size() == 1 &&
+         Placement->Parameters.front().size() == 1 &&
+         Placement->Parameters.front().front().Indirect;
+}
+
+TypeRef neverd::boundParamType(const FunctionSym &Signature,
+                               const DebugParamBinding &Binding) {
+  if (Binding.Index < 0 || (!Binding.Whole && !Binding.Indirect) ||
+      static_cast<size_t>(Binding.Index) >= Signature.Params.size())
+    return nullptr;
+  const TypeRef &Type = Signature.Params[Binding.Index].second;
+  return Type && Binding.Indirect ? NdType::makePtr(Type) : Type;
 }
 
 std::optional<DebugParamMember>
 neverd::debugParamMember(const FunctionSym &Signature,
                          const DebugParamBinding &Binding,
                          const DebugContext *Dbg) {
-  if (Binding.Whole || !Binding.Bytes || Binding.Index < 0 ||
+  // The address of a record is none of its members.
+  if (Binding.Indirect || Binding.Either || !Binding.Bytes ||
+      Binding.Index < 0 ||
       static_cast<size_t>(Binding.Index) >= Signature.Params.size() || !Dbg)
     return std::nullopt;
   const TypeRef &Record = Signature.Params[Binding.Index].second;
-  if (!Record || Record->Kind != NdTypeKind::Struct || Record->IsEnum)
+  if (!Record || Record->Kind != NdTypeKind::Struct || Record->IsEnum ||
+      (Binding.Whole && hasCValueLayout(Record)))
     return std::nullopt;
   Dbg->completeType(Record);
   const auto Path = Record->displayFieldPathAt(Binding.Offset, Binding.Bytes,
@@ -293,18 +327,27 @@ neverd::debugParamMember(const FunctionSym &Signature,
   return Found;
 }
 
+TypeRef neverd::heldParamType(const FunctionSym &Signature,
+                              const DebugParamBinding &Binding,
+                              const DebugContext *Dbg) {
+  if (const auto Member = debugParamMember(Signature, Binding, Dbg))
+    return Member->Type;
+  return boundParamType(Signature, Binding);
+}
+
 std::string
 neverd::debugPieceName(llvm::StringRef Name, const DebugParamBinding &Binding,
                        const std::optional<DebugParamMember> &Member) {
   // A piece of a record, such as a string's length in its second register,
   // is named after the value and the member it holds (`a_len`); a later
   // piece no one member is, after where it starts in the value (`p_8`).
-  if (Name.empty() || Binding.Whole)
-    return Name.str();
+  if (Name.empty())
+    return {};
   if (Member)
     return (Name + "_" + Member->Spelled).str();
-  return Binding.Offset == 0 ? Name.str()
-                             : (Name + "_" + llvm::Twine(Binding.Offset)).str();
+  return Binding.Whole || Binding.Offset == 0
+             ? Name.str()
+             : (Name + "_" + llvm::Twine(Binding.Offset)).str();
 }
 
 std::string neverd::debugParamName(const FunctionSym &Signature,

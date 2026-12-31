@@ -4689,6 +4689,22 @@ TEST(ReturnContract, ReturnByteMergeUsesOnlyAnEstablishedNarrowResult) {
   }
 }
 
+// A function's entry copies each register it reads onto itself. That says
+// nothing of the register's bytes: a mask takes them all.
+TEST(ReturnContract, ARegisterAsEnteredHasNoZeroBytes) {
+  const MedVar Entered = inRegister(x86reg::RSI, 4, 2, 0), Kept = rax(1),
+               Output = temporary(8);
+  const auto Seed = operation(NdOp::COPY, Entered, {Entered}),
+             Masked = operation(NdOp::INT_AND, Output, {Kept, Entered});
+  MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
+  Demand.define(Seed);
+  Demand.define(Masked);
+  Demand.need(Output, 0xf);
+  Demand.settle();
+  EXPECT_EQ(Demand.zeroBytes(Entered), 0u);
+  EXPECT_EQ(Demand.bytesRead(Kept), 0xfu);
+}
+
 TEST(ReturnContract, UnalignedByteExtractionReadsBothSourceBytes) {
   const auto Input = rax(1), Output = temporary(8);
   const auto Read = [&](MedVar Count) {

@@ -518,7 +518,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
           SelectedArm, availabilityInArm(E, Taken));
       const auto &Value = *E.Operands[Taken ? 1 : 2];
-      return Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      auto Text = Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      Text += selectedAddressNote(Value);
+      return Text;
     };
     // C converts both arms to the type their printed types share, which an
     // unsigned local would make unsigned under a signed select: each integer
@@ -1038,10 +1040,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // names, never as its number: `{a, b}` stored as one 64-bit pair.
     auto Number = [&](const HighExpr &C) {
       return C.Kind == ExprKind::Const &&
-             (C.ConstProvenance == ConstantAddressProvenance::Scalar ||
-              C.ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+             (isPlainNumber(C) ||
               (C.ConstProvenance == ConstantAddressProvenance::Unknown &&
-               !ImageObjects.count(C.ConstVal)));
+               !notesImageObject(C.ConstVal)));
     };
     // The low part zero-extended to the carrier: a constant is its value, and
     // a value already printed at its width converts once.
@@ -1259,8 +1260,10 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // Inferred record pointers still participate in machine integer
     // comparisons. Preserve a pointer/null comparison, but give a scalar
     // address the pointer's bits instead of comparing an integer to a pointer.
-    const bool LeftPointer = printsPointer(*E.Operands[0], LHS);
-    const bool RightPointer = printsPointer(*E.Operands[1], RHS);
+    const bool LeftPointer =
+        isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
+    const bool RightPointer =
+        isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
     if (LeftPointer && !RightPointer && !isScalarZero(B))
       LHS = "(uintptr_t)(" + LHS + ")";
     if (RightPointer && !LeftPointer && !isScalarZero(A))

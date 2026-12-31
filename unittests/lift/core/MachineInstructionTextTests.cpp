@@ -1077,6 +1077,16 @@ second:
   call void @llvm.trap() [ "neverd.control-flow.failure"(i32 2, i64 22136) ]
   unreachable
 }
+define void @resume_outside(i1 %choice) {
+entry:
+  br i1 %choice, label %short, label %long
+short:
+  call void @llvm.trap() [ "neverd.control-flow.failure"(i32 3, i64 4096, i64 4097) ]
+  unreachable
+long:
+  call void @llvm.trap() [ "neverd.control-flow.failure"(i32 3, i64 8192, i64 8195) ]
+  unreachable
+}
 )",
                                             Diagnostic, Context);
     ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
@@ -1111,6 +1121,14 @@ second:
                             "proved cases at 0x5678 */"),
                 std::string::npos)
           << Source;
+      EXPECT_NE(Source.find("__builtin_trap(); /* 0x1000 resumes at 0x1001, "
+                            "outside this function */"),
+                std::string::npos)
+          << Source;
+      EXPECT_NE(Source.find("__builtin_trap(); /* 0x2000 resumes at 0x2003, "
+                            "outside this function */"),
+                std::string::npos)
+          << Source;
       EXPECT_NE(Source.find("__builtin_unreachable();"), std::string::npos)
           << Source;
     }
@@ -1120,7 +1138,12 @@ second:
 TEST(MachineInstructionText, MalformedControlFlowFailureSitesAreRejected) {
   for (const char *Inputs :
        {"", "i32 1", "i32 0, i64 4660", "i32 3, i64 4660", "i16 1, i64 4660",
-        "i32 1, i32 4660", "i32 1, i64 undef", "i32 1, i64 4660, i32 0"}) {
+        "i32 1, i32 4660", "i32 1, i64 undef", "i32 1, i64 4660, i32 0",
+        "i32 1, i64 4660, i64 4661", "i32 2, i64 4660, i64 4661",
+        "i32 3, i64 4660, i32 4661", "i32 3, i64 4660, i64 undef",
+        "i32 3, i64 4660, i64 4660", "i32 3, i64 4660, i64 4659",
+        "i32 3, i64 4660, i64 -1", "i32 3, i64 4660, i64 4661, i64 4662",
+        "i32 4, i64 4660, i64 4661"}) {
     SCOPED_TRACE(Inputs);
     llvm::LLVMContext Context;
     llvm::SMDiagnostic Diagnostic;
@@ -1134,6 +1157,24 @@ TEST(MachineInstructionText, MalformedControlFlowFailureSitesAreRejected) {
         Module->getFunction("failed")->getEntryBlock().front());
     EXPECT_THROW(llvm_control_flow_failure::get(Call), std::invalid_argument);
   }
+}
+
+TEST(MachineInstructionText, DuplicateControlFlowFailureSitesAreRejected) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare void @llvm.trap()
+define void @ambiguous() {
+  call void @llvm.trap() [ "neverd.control-flow.failure"(i32 1, i64 4096),
+                          "neverd.control-flow.failure"(i32 3, i64 4096, i64 4097) ]
+  unreachable
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  const auto &Call = llvm::cast<llvm::CallBase>(
+      Module->getFunction("ambiguous")->getEntryBlock().front());
+  EXPECT_THROW(llvm_control_flow_failure::get(Call), std::invalid_argument);
 }
 
 TEST(MachineInstructionText, LLVMCPrintsTheInstruction) {
