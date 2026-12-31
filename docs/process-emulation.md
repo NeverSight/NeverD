@@ -1383,11 +1383,24 @@ that range, a file position plus the original count above `INT64_MAX` returns
 `EINVAL`, including at EOF; neither failure advances the cursor.
 Ordinary `SEEK_SET`, `SEEK_CUR` and `SEEK_END` keep a signed 64-bit nonnegative
 cursor, permit seeking beyond EOF, and reject negative/overflowing positions
-without changing it. `SEEK_DATA` and `SEEK_HOLE` remain unsupported. These are
-bounded memory-file semantics based on Linux's [open lifecycle](https://github.com/torvalds/linux/blob/v6.6/fs/open.c),
+without changing it.
+
+Files using `track_write_metadata` and files created during the workload
+also support `SEEK_DATA` and `SEEK_HOLE` through raw `lseek` or Bionic
+`lseek` and `lseek64`. They use the same 4 KiB allocation units as
+[tracked block counts](linux-live-proc.md#metadata-after-regular-file-writes).
+A page containing only zeroes still counts as data if it was written.
+A gap created by extending a file leaves whole unwritten pages as holes.
+The search includes the requested byte. A data run ending at EOF has an
+implicit hole there. A negative start, a start at or past EOF, or no data
+remaining for `SEEK_DATA` returns `ENXIO` without moving the shared cursor.
+Files without a tracked allocation still stop with `unsupported_service`.
+This follows the [Linux shmem seek rules](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)
+and [page-cache search](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898).
+
+Other memory-file semantics follow Linux's [open lifecycle](https://github.com/torvalds/linux/blob/v6.6/fs/open.c),
 [read/seek contracts](https://github.com/torvalds/linux/blob/v6.6/fs/read_write.c)
-and [AArch64 flags](https://github.com/torvalds/linux/blob/v6.6/arch/arm64/include/uapi/asm/fcntl.h),
-not general filesystem compatibility.
+and [AArch64 flags](https://github.com/torvalds/linux/blob/v6.6/arch/arm64/include/uapi/asm/fcntl.h).
 
 File status requires explicit observations. The optional `metadata` object has
 exactly these fields; all are required when the object is present:

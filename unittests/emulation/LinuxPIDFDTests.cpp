@@ -667,6 +667,18 @@ TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, ExtentSeeksFollowTrackedPages) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('s', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, ResourceAndPolicyQueriesUseTheLP64ABI) {
   Options.StackSize = 524288;
   Options.LinuxFiles->DescriptorLimit = 19;

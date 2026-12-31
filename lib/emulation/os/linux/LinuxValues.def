@@ -106,6 +106,10 @@ NEVERD_LINUX_VALUE(FileByteLimit,
                    ::neverd::limits::emulation::kMaxLinuxFileBytes)
 NEVERD_LINUX_VALUE(ProcBlockSize, 1024)
 NEVERD_LINUX_VALUE(FilePathLimit, 4096)
+// Allocation granularity of the tracked memory-file provider, independent
+// of the process virtual memory page size. st_blocks counts 512-byte units.
+NEVERD_LINUX_VALUE(MemoryFilePageSize, 4096)
+NEVERD_LINUX_VALUE(MemoryFileBlocksPerPage, MemoryFilePageSize / 512)
 NEVERD_LINUX_VALUE(FileNameLimit, 255)
 NEVERD_LINUX_VALUE(FileRegularMode, 0100000)
 NEVERD_LINUX_VALUE(FilePermissionMask, 07777)
@@ -133,7 +137,9 @@ NEVERD_LINUX_VALUE(OpenDirectARM64, 0200000)
 NEVERD_LINUX_VALUE(SeekSet, 0)
 NEVERD_LINUX_VALUE(SeekCurrent, 1)
 NEVERD_LINUX_VALUE(SeekEnd, 2)
+NEVERD_LINUX_VALUE(SeekData, 3)
 NEVERD_LINUX_VALUE(SeekHole, 4)
+NEVERD_LINUX_VALUE(NoDeviceOrAddress, 6)
 NEVERD_LINUX_VALUE(MmapBase, 0x100000000ULL)
 NEVERD_LINUX_VALUE(MapPrivate, 0x02)
 NEVERD_LINUX_VALUE(MapShared, 0x01)
@@ -630,7 +636,8 @@ NEVERD_LINUX_DIAGNOSTIC(
     FileSystemStatusMissing,
     "Linux filesystem status requires explicit observations")
 NEVERD_LINUX_DIAGNOSTIC(
-    FileSeekMode, "Linux memory-file SEEK_DATA and SEEK_HOLE are unmodeled")
+    FileSeekMode,
+    "Linux memory-file SEEK_DATA and SEEK_HOLE require tracked allocation")
 NEVERD_LINUX_DIAGNOSTIC(AndroidOptions,
                         "Android options require the Android native profile")
 NEVERD_LINUX_DIAGNOSTIC(

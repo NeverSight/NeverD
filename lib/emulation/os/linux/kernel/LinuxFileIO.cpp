@@ -212,7 +212,7 @@ LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
       return unsupported(Result, FileInputStream);
     return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
   }
-  if (Whence > SeekEnd)
+  if (Whence > SeekEnd && !tracksFileMetadata(File->Path))
     return unsupported(Result, FileSeekMode);
   return std::optional<uint64_t>(seek(*File, Offset, Whence));
 }
@@ -419,6 +419,36 @@ uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {
   case SeekEnd:
     Base = fileBytes(File).size();
     break;
+  case SeekData:
+  case SeekHole: {
+    // Like shmem_file_llseek, reject negative starts and EOF for both
+    // operations. Only a successful search updates the open description.
+    const uint64_t Size = fileBytes(File).size();
+    if (Offset >= Size)
+      return uint64_t(0) - NoDeviceOrAddress;
+    auto I = MutableFiles.find(File.Path);
+    // The initial tracked snapshot is dense. Avoid materializing a writable
+    // copy just to query its allocation.
+    if (I == MutableFiles.end()) {
+      File.Offset = Whence == SeekData ? Offset : Size;
+      return File.Offset;
+    }
+    const auto &Pages = I->second.AllocatedPages;
+    uint64_t Page = Offset / MemoryFilePageSize;
+    auto Next = Pages.lower_bound(Page);
+    if (Whence == SeekData) {
+      if (Next == Pages.end())
+        return uint64_t(0) - NoDeviceOrAddress;
+      File.Offset = std::max(Offset, *Next * MemoryFilePageSize);
+    } else {
+      while (Next != Pages.end() && *Next == Page) {
+        ++Next;
+        ++Page;
+      }
+      File.Offset = std::min(Size, std::max(Offset, Page * MemoryFilePageSize));
+    }
+    return File.Offset;
+  }
   default:
     llvm_unreachable("seek mode must be admitted by the service owner");
   }

@@ -31,7 +31,7 @@ inline LinuxFileMetadata fileTestMetadata() {
           {4294967297, 987654321},
           {0x7fffffffffffffffLL, 999999999}};
 }
-inline LinuxFileOptions fileRenameTestInput() {
+inline LinuxFileOptions fileWriteTestInput() {
   LinuxFileOptions F;
   F.Files["/fixture/data"] = {0, 0xff, 0x41, 0x0a, 0x80, 0x5a};
   F.WriteLimits["/fixture/data"] = 8192;
@@ -49,6 +49,11 @@ inline LinuxFileOptions fileRenameTestInput() {
   M.ModificationTime = {5, 6};
   M.ChangeTime = {7, 8};
   F.Metadata["/fixture/data"] = M;
+  return F;
+}
+inline LinuxFileOptions fileRenameTestInput() {
+  auto F = fileWriteTestInput();
+  auto M = F.Metadata.at("/fixture/data");
   M.Inode = 91;
   M.Mode = 0040755;
   M.LinkCount = 2;

@@ -98,10 +98,69 @@ U truncate_io(U Route) {
   return 0;
 }
 
+static long seek(U Route, int FD, long Offset, int Whence) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern long lseek(int, long, int), lseek64(int, long, int);
+    *__errno() = 74;
+    long R =
+        Route == 2 ? lseek(FD, Offset, Whence) : lseek64(FD, Offset, Whence);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Seek, FD, Offset, Whence, 0, 0, 0);
+}
+
+U seek_extents(U Route) {
+  enum { Set = 0, Current = 1, Data = 3, Hole = 4 };
+  const U Path = (U) "/fixture/data";
+  long Reader = call6(OpenAt, -100, Path, 0, 0, 0, 0);
+  long Alias = call6(Dup, Reader, 0, 0, 0, 0, 0);
+  if (Reader < 0 || Alias < 0 || seek(Route, Reader, 1, Data) != 1 ||
+      seek(Route, Alias, 2, Hole) != 6 || seek(Route, Reader, 0, Current) != 6)
+    return 1;
+  long FD = call6(OpenAt, -100, Path, 2, 0, 0, 0);
+  if (FD < 0 || resize(Route, Ftruncate, FD, 16384) ||
+      seek(Route, Reader, 0, Hole) != 4096 ||
+      seek(Route, Alias, 4111, Hole) != 4111 ||
+      seek(Route, Reader, 4096, Data) != -6 ||
+      seek(Route, Alias, 0, Current) != 4111)
+    return 2;
+  // An explicit zero allocates its page. A hole also reads zero.
+  char Zero = 0;
+  if (seek(Route, FD, 8193, Set) != 8193 ||
+      call6(Write, FD, (U)&Zero, 1, 0, 0, 0) != 1 ||
+      seek(Route, Reader, 4096, Data) != 8192 ||
+      seek(Route, Reader, 8195, Data) != 8195 ||
+      seek(Route, Alias, 8192, Hole) != 12288 ||
+      seek(Route, FD, 0, Current) != 8194)
+    return 3;
+  if (seek(Route, FD, 4096, Set) != 4096 ||
+      call6(Write, FD, (U)&Zero, 1, 0, 0, 0) != 1 ||
+      seek(Route, Alias, 0, Hole) != 12288 ||
+      resize(Route, Truncate, Path, 8193) ||
+      seek(Route, Reader, 1, Hole) != 8193 ||
+      seek(Route, Reader, 8193, Hole) != -6 ||
+      seek(Route, Reader, 8193, Data) != -6 ||
+      seek(Route, Reader, -1, Hole) != -6 ||
+      seek(Route, Reader, -1, Data) != -6 ||
+      seek(Route, Alias, 0, Current) != 8193)
+    return 4;
+  if (resize(Route, Ftruncate, FD, 0) || seek(Route, Alias, 0, Hole) != -6 ||
+      seek(Route, Alias, 0, Data) != -6 || resize(Route, Ftruncate, FD, 1) ||
+      seek(Route, Alias, 0, Data) != -6 || seek(Route, Reader, 0, Hole) != 0)
+    return 5;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
-  (void)Stack;
-  call6(Exit, truncate_io(0), 0, 0, 0, 0, 0);
+  U Status = Stack[0] > 1 && *(char *)Stack[2] == 's' ? seek_extents(0)
+                                                      : truncate_io(0);
+  call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();
 }
 #endif

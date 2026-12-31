@@ -357,7 +357,9 @@ llvm::Error validateFileOptions(const LinuxFileOptions &Options) {
                      "and metadata");
     const auto &M = I->second;
     if (M.Size != Options.Files.at(Path).size() ||
-        M.Blocks != ((M.Size + 4095) / 4096) * 8 || (M.Mode & 06000))
+        M.Blocks != ((M.Size + MemoryFilePageSize - 1) / MemoryFilePageSize) *
+                        MemoryFileBlocksPerPage ||
+        (M.Mode & 06000))
       return failure("tracked file metadata requires dense initial pages and "
                      "no set-ID bits");
   }

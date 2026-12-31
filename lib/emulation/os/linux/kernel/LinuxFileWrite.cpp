@@ -37,7 +37,8 @@ LinuxFiles::MutableFile &LinuxFiles::mutableFile(const std::string &Path) {
     F.Bytes = Options->Files.at(Path);
     if (Options->TrackWriteMetadata.contains(Path)) {
       F.Metadata = Options->Metadata.at(Path);
-      for (uint64_t Page = 0; Page * 4096 < F.Bytes.size(); ++Page)
+      for (uint64_t Page = 0; Page * MemoryFilePageSize < F.Bytes.size();
+           ++Page)
         F.AllocatedPages.insert(Page);
     }
   }
@@ -80,9 +81,11 @@ bool LinuxFiles::resizeFile(MutableFile &File, uint64_t Length,
   File.Changed = true;
   if (File.Metadata) {
     auto &Pages = File.AllocatedPages;
-    Pages.erase(Pages.lower_bound((Length + 4095) / 4096), Pages.end());
+    Pages.erase(Pages.lower_bound((Length + MemoryFilePageSize - 1) /
+                                  MemoryFilePageSize),
+                Pages.end());
     File.Metadata->Size = Length;
-    File.Metadata->Blocks = Pages.size() * 8;
+    File.Metadata->Blocks = Pages.size() * MemoryFileBlocksPerPage;
   }
   return true;
 }
@@ -160,10 +163,11 @@ void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
                                       uint64_t Size) {
   if (!File.Metadata || !Size)
     return;
-  for (uint64_t Page = Begin / 4096; Page <= (Begin + Size - 1) / 4096; ++Page)
+  for (uint64_t Page = Begin / MemoryFilePageSize;
+       Page <= (Begin + Size - 1) / MemoryFilePageSize; ++Page)
     File.AllocatedPages.insert(Page);
   File.Metadata->Size = File.Bytes.size();
-  File.Metadata->Blocks = File.AllocatedPages.size() * 8;
+  File.Metadata->Blocks = File.AllocatedPages.size() * MemoryFileBlocksPerPage;
 }
 bool LinuxFiles::handlesWrite(uint32_t FD) const {
   auto I = Descriptors.find(FD);

@@ -224,6 +224,20 @@ TEST_P(AndroidPoll, TruncateUsesBionicErrnoAndLongOffsetAliases) {
   }
 }
 
+TEST_P(AndroidPoll, ExtentSeeksUseBothBionicAliases) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("seek_extents", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
 TEST_P(AndroidPoll, ResourceAndPolicyQueriesPreserveBionicErrno) {
   selectFixture("system");
   Options.StackSize = 524288;

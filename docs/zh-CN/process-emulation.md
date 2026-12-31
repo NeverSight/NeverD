@@ -273,6 +273,10 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
 
+启用 `track_write_metadata` 的普通文件，以及工作负载中新建的文件，支持通过原始 `lseek` 或 Bionic 的 `lseek`、`lseek64` 查询 `SEEK_DATA` 和 `SEEK_HOLE`。查询从指定字节开始，使用与块计数相同的 4 KiB 分配页。写入全零的页仍算数据，扩展时未分配的整页是空洞。连续数据一直延伸到文件末尾时，`SEEK_HOLE` 返回文件长度。
+
+起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
+
 对普通来宾文件，`pread64`、`pwrite64` 使用一个缓冲区，`preadv`、`pwritev` 使用与 `readv`、`writev` 相同的向量导入规则。显式偏移以字节为单位，部分传输也不会移动通过 `dup` 共享的文件游标。以 `O_APPEND` 打开的文件仍从文件尾写入。写入需要 `write_limit`。负偏移会在查询描述符前返回 `EINVAL`，管道返回 `ESPIPE`。
 
 [`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 目前仅支持零标志。偏移为 `-1` 时使用普通 `readv`、`writev`，传输后会更新普通文件的共享游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。非零标志会以 `unsupported_service` 停止。[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。

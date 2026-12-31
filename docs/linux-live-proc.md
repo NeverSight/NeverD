@@ -255,6 +255,9 @@ and allocation, updates mtime/ctime and leaves other open cursors intact.
 allocates no pages, and shrinking drops only pages entirely beyond the new
 end. A successful request for the current length still updates mtime/ctime.
 All opens, dup aliases, fstat and pathname fstatat observe the same object.
+`SEEK_DATA` and `SEEK_HOLE` consult these allocated pages, even on an
+arm64 process with 16 KiB or 64 KiB virtual memory pages. These queries
+only move the cursor on success and never change allocation or timestamps.
 Device/inode, mode, ownership, link count, block-size and noatime atime are kept;
 mtime/ctime use the same virtual realtime owner as clock_gettime.
 

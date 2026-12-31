@@ -2216,6 +2216,31 @@ TEST_P(LinuxFileNamespace, TruncateDistinguishesPipesFromUnspecifiedStreams) {
   EXPECT_EQ(call(ServiceKind::Ftruncate, *Alias, 0), uint64_t(-22));
 }
 
+TEST_P(LinuxFileNamespace, ExtentSeekRequiresExplicitTrackedAllocation) {
+  const auto FD = open("/files/data");
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 2, 0), 2u);
+  for (unsigned Whence : {3u, 4u}) {
+    EXPECT_FALSE(call(ServiceKind::Lseek, FD, 0, Whence));
+    EXPECT_NE(Report.Diagnostic.find("tracked allocation"), std::string::npos);
+    EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 2u);
+  }
+}
+
+TEST_P(LinuxFileNamespace, ExtentQueriesKeepWriteMetadataAndBytesUntouched) {
+  trackWrites();
+  const auto FD = open("/files/data", 2);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, FD, 8192), 0u);
+  const auto Before = stat(FD);
+  Options.LinuxTime.reset();
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 4095, 3), 4095u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 1, 4), 4096u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 4096, 3), uint64_t(-6));
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 4096u);
+  EXPECT_EQ(stat(FD), Before);
+  ASSERT_EQ(call(ServiceKind::PRead, FD, Base + 512, 3, 0), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
 TEST_P(LinuxFileNamespace, VectoredPayloadFaultsRetainPrefixAndLiveMetadata) {
   trackWrites();
   const auto FD = open("/files/data", 2), Alias = *call(ServiceKind::Dup, FD),
