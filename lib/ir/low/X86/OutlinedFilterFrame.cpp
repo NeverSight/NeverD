@@ -211,8 +211,14 @@ private:
                   std::vector<OutlinedFilterUse> *Uses) {
     const auto Note = [&](OutlinedFilterUse::Kind What, const Held &Place,
                           const LowOp &Op) {
-      if (Uses && Place.What == Held::Kind::Frame)
-        Uses->push_back({What, Place.At, Op.Addr});
+      if (Uses && Place.What == Held::Kind::Frame) {
+        uint16_t Size = 0;
+        if (What == OutlinedFilterUse::Kind::Write)
+          Size = Op.Inputs[1].Size;
+        else if (What == OutlinedFilterUse::Kind::Read)
+          Size = Op.Output.Size;
+        Uses->push_back({What, Place.At, Op.Addr, Size});
+      }
     };
     for (const LowOp &Op : Block.Ops) {
       if (!Budget)

@@ -56,7 +56,13 @@ public:
     if (descriptor_ < 0 || _dup2(_fileno(stderr), _fileno(stdout)) != 0)
       throw std::runtime_error("Cannot isolate protocol output");
     _setmode(descriptor_, _O_BINARY);
-    _setmode(_fileno(stdin), _O_BINARY);
+    // A blocking _read holds the CRT descriptor lock. CPython inspects
+    // stdin on first import from the executor thread, while this thread
+    // is already waiting for the next frame. Keep the protocol private.
+    input_ = _dup(_fileno(stdin));
+    if (input_ < 0 || !std::freopen("NUL", "rb", stdin))
+      throw std::runtime_error("Cannot isolate protocol input");
+    _setmode(input_, _O_BINARY);
 #else
     descriptor_ = ::dup(STDOUT_FILENO);
     if (descriptor_ < 0 || ::dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
@@ -67,6 +73,7 @@ public:
   }
   ~Transport() {
 #ifdef _WIN32
+    _close(input_);
     _close(descriptor_);
 #else
     ::close(descriptor_);
@@ -107,12 +114,12 @@ public:
     }
     return true;
   }
-  static bool readExact(char *buffer, std::size_t size, bool header) {
+  bool readExact(char *buffer, std::size_t size, bool header) const {
     std::size_t offset = 0;
     while (offset < size) {
 #ifdef _WIN32
-      const auto count = _read(_fileno(stdin), buffer + offset,
-                               static_cast<unsigned>(size - offset));
+      const auto count =
+          _read(input_, buffer + offset, static_cast<unsigned>(size - offset));
 #else
       const auto count = ::read(STDIN_FILENO, buffer + offset, size - offset);
 #endif
@@ -129,6 +136,9 @@ public:
   }
 
 private:
+#ifdef _WIN32
+  int input_ = -1;
+#endif
   int descriptor_ = -1;
   std::mutex mutex_;
   bool failed_ = false;
@@ -886,11 +896,11 @@ int main(int argc, char **argv) {
     try {
       while (true) {
         unsigned char header[4];
-        if (!Transport::readExact(reinterpret_cast<char *>(header), 4, true))
+        if (!transport.readExact(reinterpret_cast<char *>(header), 4, true))
           break;
         const auto bytes = frameSize(header);
         std::string body(bytes, '\0');
-        Transport::readExact(body.data(), body.size(), false);
+        transport.readExact(body.data(), body.size(), false);
         Json value = Json::object();
         try {
           value = parseJson(body);

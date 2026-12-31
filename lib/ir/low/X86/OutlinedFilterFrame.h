@@ -45,6 +45,8 @@ struct OutlinedFilterUse {
   int32_t FromFrame = 0;
   /// The instruction that does it.
   va_t Addr = 0;
+  /// Memory width for reads and writes. Taking an address has no width.
+  uint16_t Size = 0;
 };
 
 /// What the filter whose code is \p Blocks, entered at \p Root, does with the

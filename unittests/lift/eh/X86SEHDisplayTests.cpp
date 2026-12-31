@@ -18,6 +18,7 @@
 #include "../../../lib/pipeline/PipelineLLVMDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -337,6 +338,28 @@ LowFunc displayFrameForRanges() {
   Entry.Ops.push_back(Install);
   Func.Blocks.push_back(std::move(Entry));
   return Func;
+}
+
+TEST(X86SEHDisplay, CheckFrameAccessWorkBeforeChangingTheBody) {
+  for (uint16_t Width : {0, 4, UINT16_MAX}) {
+    SCOPED_TRACE(Width);
+    LowFunc F = displayFrameForRanges();
+    const auto End = F.ExceptionMetadata->CodeRange.End;
+    auto &Block = F.Blocks.front();
+    Block.EndAddr = End + 4;
+    LowOp Load;
+    Load.Addr = End;
+    Load.Opcode = NdOp::LOAD;
+    Load.Output = NdVar::tmp(8, Width);
+    Load.addInput(NdVar::reg(x86reg::RBP, 4));
+    if (Width == UINT16_MAX)
+      Block.Ops.insert(Block.Ops.end(),
+                       limits::kMaxRegistrationEHStateWork / Width + 1, Load);
+    else
+      Block.Ops.push_back(Load);
+    x86_registration::prepareRegistrationDisplayFrame(F, nullptr);
+    EXPECT_EQ(F.ExceptionMetadata->CodeRange.End, Width == 4 ? End + 4 : End);
+  }
 }
 
 TEST(X86SEHDisplay, ADeferredFrameDoesNotBindTheWholeUnitToTheOriginalImage) {
@@ -725,6 +748,53 @@ TEST(X86SEHDisplay, ConstantFilterNamesItsDisposition) {
   EXPECT_FALSE(has(Text, "sub_")) << Text;
   EXPECT_FALSE(has(Text, "stack_storage")) << Text;
   EXPECT_FALSE(has(Text, "unknown register")) << Text;
+}
+
+TEST(X86SEHDisplay, AFilterWritesPartOfTheWordItsHandlerReads) {
+  for (uint8_t At : {9, 10, 11}) {
+    SCOPED_TRACE(At);
+    const std::string Text = decompileGuarded(makeExcept([&](Frame &F) {
+      // mov byte ptr [ebp + At], 42; mov eax, 1; ret
+      F.bytes({0xc6, 0x45, At, 42, 0xb8, 1, 0, 0, 0, 0xc3});
+    }));
+    const size_t AtFilter = Text.find("__except (");
+    ASSERT_NE(AtFilter, std::string::npos) << Text;
+    const auto Filter =
+        Text.substr(AtFilter, Text.find('\n', AtFilter) - AtFilter);
+    EXPECT_TRUE(has(Filter, " = 0x2A") || has(Filter, " = 42")) << Text;
+    EXPECT_TRUE(has(Filter, ", EXCEPTION_EXECUTE_HANDLER)")) << Text;
+  }
+}
+
+TEST(X86SEHDisplay, AHandlerReadsOnlyTheLastByteStoredByTheFilter) {
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    Frame F;
+    F.prologue();
+    F.bytes({0xc6, 0x45, 0xe4, 7}); // mov byte ptr [ebp - 28], 7
+    F.level(0);
+    F.addToArgument(1);
+    F.level(-1);
+    const size_t Past = F.jumpForward();
+    const va_t Filter = F.here();
+    // mov dword ptr [ebp - 32], 0x12345678; mov eax, 1; ret
+    F.bytes({0xc7, 0x45, 0xe0, 0x78, 0x56, 0x34, 0x12, 0xb8, 1, 0, 0, 0, 0xc3});
+    const va_t Handler = F.here();
+    F.bytes({0x8b, 0x65, 0xe8});
+    // Read byte 3 of that word or the first byte of the next word.
+    F.bytes({0x0f, 0xb6, 0x4d, uint8_t(Overlap ? 0xe3 : 0xe4)});
+    F.bytes({0x8b, 0x45, 8, 0x01, 0x08}); // add [arg0], ecx
+    F.level(-1);
+    F.landJump(Past);
+    F.epilogue();
+    F.scope(-1, Filter, Handler);
+    const auto Text = decompileGuarded(F.build());
+    const size_t At = Text.find("__except (");
+    ASSERT_NE(At, std::string::npos) << Text;
+    const auto Line = Text.substr(At, Text.find('\n', At) - At);
+    EXPECT_EQ(has(Line, "0x12345678"), Overlap) << Text;
+    EXPECT_TRUE(has(Line, "EXCEPTION_EXECUTE_HANDLER")) << Text;
+  }
 }
 
 TEST(X86SEHDisplay, FilterReadingTheCodeIsGetExceptionCode) {

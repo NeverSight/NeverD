@@ -29851,6 +29851,193 @@
         {
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.UnsignedProductsAndHighBitMasksUseUnsignedArithmetic",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReturningEitherComparedValueKeepsTheResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ComparedInputCanBeReturnedBesideATailCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AComparedWordAloneDoesNotForceATailResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.PushedAbsoluteWordsCanBeNumbersOrMappedAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalTailCallUsesTheIncomingWordsTheCallerReplaced",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsKeepOnlyTheWordsReleasedByTheCaller",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ACallerMayReleaseWordsAfterIndependentWork",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.SharedCleanupSeparatesEachCallsPushes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AReadOfASeparatelyAllocatedLocalIsNotAnArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.CallsCanShareAReleaseInTheirOnlySuccessor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ADeclaredCalleeCanReceiveUnmodifiedTailWords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.StatedBytesRespectTheActualStackAccess",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReloadingTheLowPartOfALocalKeepsItOutOfTheCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ATailPromotionKeepsUntouchedEarlierArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsNeedCompleteStoresAndAnExplicitRelease",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
           "filter": "FastMIPS.RunsTheInstructionAfterATransferBeforeIt",
           "platforms": [

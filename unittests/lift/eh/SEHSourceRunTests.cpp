@@ -376,9 +376,14 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
 /// A filter can change a parameter that only another filter or a clean-up
 /// reads. A clean-up may in turn share a local with a filter of its own.
 TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
-  for (const char *Level : {"-O0", "-O1"}) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"seh_shared_values.c"}, "unwind 3 12", Level});
+    expectExportsRunAsOriginal(
+        {{"seh_shared_values.c"},
+         "unwind 3 12\n"
+         "byte 1122a744 1122a744 5544a722 5544a722\n"
+         "high 55667788 1122ee44 1122ee44 55667788 4433ee11 4433ee11",
+         Level});
   }
 }
 
@@ -493,7 +498,19 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
       expectExportsRunAsOriginal(
           {{"image_text_tables.c", "image_address_roots.c"},
            "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo\n"
-           "roots kept 863 16 13\nindex 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
+           "roots kept 863 16 13\n"
+           "part kept 1 1\npart pt 1 1\npart lue 1 1\npart e 1 1\n"
+           "cell 4 1 1 1\n"
+           "cell 12 9 1 1\n"
+           "cell 33 44 1 1\n"
+           "cell 80 128 1 1\n"
+           "slot kept 65 1 1 ept 67 1 1\n"
+           "slot pt 67 1 1 ept 67 1 1\n"
+           "spilled 1 67 1 68\n"
+           "optional none 0 0 0\n"
+           "optional ept 67 1 1\n"
+           "chosen other 3\nchosen ept 4\nqueries 4\n"
+           "index 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
            "index 3 t 68 1 1",
            Level,
            For});
@@ -537,7 +554,8 @@ TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
          "10661156 239\n"
          "16595 81 31402 189\n"
          "476 81 1513 189\n"
-         "476 81 494 63",
+         "476 81 494 63\n"
+         "476 81 464 63",
          Level});
   }
 }
@@ -557,7 +575,12 @@ TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
                                 "140 57 121 11 14\n"
                                 "111 48 110 48 93 92 14\n"
                                 "220 59 102 2147483648 17\n"
-                                "110 49 110 49 61 2147483648 19",
+                                "110 49 110 49 61 2147483648 19\n"
+                                "113 54 30 4\n"
+                                "110 20 61 2147483648 12 110 20 14 8 19\n"
+                                "narrow 101 85 84 305419896\n"
+                                "both 119 49 140 53\n"
+                                "less 114 49 12 4294967285 4294967266",
                                 Level});
   }
 }

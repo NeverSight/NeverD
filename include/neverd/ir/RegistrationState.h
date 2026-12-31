@@ -508,8 +508,8 @@ struct RegistrationDisplayFacts {
     bool operator==(const FinallyClobber &) const = default;
   };
   std::map<std::pair<va_t, int>, FinallyClobber> FinallyClobbers;
-  /// Where the code reads and writes each word of the frame, by its distance
-  /// from the frame pointer, and the words whose address it takes.
+  /// Where the code reads and writes each byte of the frame, by its distance
+  /// from the frame pointer, and the locations whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;
   std::map<int32_t, std::vector<va_t>> FrameWrites;
   std::set<int32_t> FrameAddressesTaken;

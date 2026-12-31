@@ -54,6 +54,7 @@ This reference keeps the detailed suite coverage, fixtures and validation record
 - [macOS HVF backend](#macos-hvf-backend)
 - [Bounded bulk directory attributes](#bounded-bulk-directory-attributes)
 - [Darwin ordinary attribute mutations](#darwin-ordinary-attribute-mutations)
+- [Reading a parameter after a filter writes one byte](#reading-a-parameter-after-a-filter-writes-one-byte)
 - [Copying part of an incoming word](#copying-part-of-an-incoming-word)
 - [Win64 callback and variadic forwarding](#win64-callback-and-variadic-forwarding)
 - [Returning addresses into a linked image](#returning-addresses-into-a-linked-image)
@@ -26661,6 +26662,14 @@ disagree on returning to the caller. `SingleBlockFinallyKeepsHalfOpenMembership`
 checks the direct single-block path, including empty and reversed extents. All run in
 `NeverDSEHTerminationHandlerTests`.
 
+`X86SEHDisplay.AFilterWritesPartOfTheWordItsHandlerReads` checks
+the store in the `__except` expression for each interior byte of a
+four-byte argument. `AHandlerReadsOnlyTheLastByteStoredByTheFilter`
+checks a four-byte write followed by a one-byte read at offsets 3 and
+4. Only the first read overlaps. `CheckFrameAccessWorkBeforeChangingTheBody`
+checks that an invalid width or exhausted budget leaves the original
+body extent alone.
+
 `unittests/lift/eh/X86SEHDisplayTests.cpp`, in the same binary, gives the pipeline
 an x86 `_except_handler3` frame byte for byte: `X86SEHDisplay.*` pins the `__finally`
 holding its body with the `call` gone and the address comment kept, the abnormal
@@ -27237,6 +27246,17 @@ the reservation and marks only the committed bytes initialized.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
 
+## Reading a parameter after a filter writes one byte
+
+`SEHSourceRuns.ACallbackReadsWhatAnotherCallbackWrote` builds
+`seh_shared_values.c` for Win64 at O0, O1 and O2. In one case a
+filter changes byte 1 of a four-byte argument. Its
+`__finally` and the handler must read the same updated word. In
+another case the inner filter changes byte 5 of an eight-byte
+argument and continues the search. The outer filter sees the updated
+high word and the handler returns both halves. Each case runs with
+the argument unchanged and with a replacement before the fault.
+
 ## Copying part of an incoming word
 
 Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`
@@ -27296,6 +27316,20 @@ reads the indexed word and prints the string starting at that byte.
 It also checks the same column from both ends of a row and applies a
 byte offset after choosing one of two strings. Check address equality
 as well as the bytes read through each pointer.
+
+The same test checks addresses spilled to a volatile pointer, saved in
+two globals and published through two output parameters. The Win64
+O0 writer can allocate its index with a push of RAX and pop it on
+return. `ReturnContracts.ALocalAboveTheResultDoesNotDefineIt` checks
+that a caller reading the result still keeps it. A missing caller,
+an escaping slot or an inconsistent unwind record also blocks the
+inference from the allocation.
+
+An optional text or word pointer is either null or an interior address.
+The caller tests both outcomes, checks the pointer against an independent
+call and substitutes a static string for missing text. A counter checks
+that the direct and indirect calls each run once, even when their result
+selects the fallback string.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,

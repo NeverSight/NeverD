@@ -543,6 +543,12 @@ public:
                          llvm::SmallVectorImpl<uint32_t> &Calls,
                          llvm::SmallVectorImpl<PassedResult> &Passed) const;
 
+  /// Bytes a use takes of each stack load, low byte first. Empty if a
+  /// frame address itself reaches a use other than a direct load or store.
+  /// The next demand analysis reuses this storage.
+  llvm::ArrayRef<uint64_t> stackLoadBytes(const FunctionGraph &Graph,
+                                          const FunctionBody &Body) const;
+
   /// Index of a slot whose assumed constant cannot be proved, or
   /// std::nullopt when all hold. After removing a slot, evaluate the body
   /// again before checking the rest. If the frame itself is unknown,
@@ -646,6 +652,8 @@ private:
   /// cells read at function entry, stopping when all of \p Sought are
   /// found, if any. Where \p Itself is given, it gets the cells read before
   /// counting the integer arguments passed to later functions.
+  /// With StackLoads, also track loads independent of the incoming cells.
+  template <bool StackLoads = false>
   uint64_t demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
                          bool AnyResult, uint64_t Sought = 0,
                          uint64_t *Itself = nullptr) const;

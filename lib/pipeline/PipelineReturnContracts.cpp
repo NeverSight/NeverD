@@ -96,6 +96,7 @@
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
@@ -570,11 +571,46 @@ private:
     return SlotsReadBack[*Slot] = savedResult(*Slot, Value.Size);
   }
 
+  // Win64 can describe a single push of the volatile result register
+  // as stack allocation. In an otherwise private word, a local in the
+  // upper half leaves EAX as it was on entry. A caller reading any part
+  // of the register still keeps the whole value (RestoredPrefix).
+  bool allocatesResultSlot(const MedOp &Store, int64_t Slot,
+                           uint16_t Bytes) const {
+    if (TRI.TheArch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+        Slot != -int64_t(Bytes) || Func.FrameSize != Bytes ||
+        Store.Addr != Func.Entry ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0].Kind != MedVar::Reg ||
+        Store.Inputs[0].RegOff != TRI.StackPointer || !Func.ExceptionMetadata)
+      return false;
+    const auto &EH = *Func.ExceptionMetadata;
+    if (!EH.CodeRange.isValid() || EH.CodeRange.Begin != Func.Entry ||
+        EH.PrologueSize >= EH.CodeRange.size() ||
+        (EH.FunctionEntry && EH.FunctionEntry != Func.Entry) ||
+        EH.UnwindFlags || !EH.FragmentRanges.empty() ||
+        EH.Personality != ExceptionPersonality::None ||
+        EH.UnwindOperations.size() != 1)
+      return false;
+    const auto &Allocation = EH.UnwindOperations.front();
+    if (Allocation.Kind != UnwindOperationKind::AllocateSmall ||
+        Allocation.SlotCount != 1 || Allocation.OpInfo ||
+        Allocation.CodeOffset != EH.PrologueSize)
+      return false;
+    auto Layout = decodeX64UnwindFrame(EH, /*AllowFrameRegister=*/false);
+    if (!Layout) {
+      llvm::consumeError(Layout.takeError());
+      return false;
+    }
+    return Layout->AllocatedBytes == Bytes;
+  }
+
   /// The part of the frame slot at \p Slot, of \p Bytes, that holds the
   /// register's entry value from the entry block on (restoredResult).
   Origin savedResult(int64_t Slot, uint16_t Bytes) {
     const bool X86 = TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64;
-    const unsigned Width =
+    unsigned Width =
         X86 && Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Int
             ? Func.ReturnType->Size
             : 0;
@@ -655,6 +691,8 @@ private:
               Stored.SSAVer != 0 || Stored.Size != Bytes)
             return Origin::Definition;
           EntryStore = true;
+          if (Width == Bytes && allocatesResultSlot(Op, Slot, Bytes))
+            Width = sizeof(uint32_t);
         }
       }
     }

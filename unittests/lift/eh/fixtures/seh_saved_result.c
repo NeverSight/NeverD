@@ -88,6 +88,51 @@ NOINLINE Word checked_send(Word A, Word B, Word C, Word D, Routine Fn,
   return Value;
 }
 
+NOINLINE Word add_next(Word A, Word B, Word C, Word D, Routine Fn,
+                       const volatile Word *In) {
+  Word Result = Fn(A, B, C, D);
+  return Result + In[1];
+}
+
+NOINLINE Word set_next(Word A, Word B, Word C, Word D, volatile Word *Out,
+                       Routine Fn) {
+  Word Result = Fn(A, B, C, D);
+  if (!(Result >> 63))
+    Out[1] = Result;
+  return Result;
+}
+
+static volatile Word Fields[2] = {12, 0x500000003ULL};
+
+NOINLINE unsigned write_low(unsigned A, unsigned B, unsigned C, unsigned D,
+                            Action Fn, volatile unsigned *Out) {
+  unsigned Result = Fn(A, B, C, D);
+  *Out = Result;
+  return Result + 1;
+}
+
+NOINLINE unsigned read_low(unsigned A, unsigned B, unsigned C, unsigned D,
+                           Action Fn, const volatile unsigned *In) {
+  unsigned Result = Fn(A, B, C, D);
+  return Result + *In;
+}
+
+static volatile unsigned Pieces[2] = {17, 0x12345678};
+
+NOINLINE Word accumulate(Word A, Word B, Word C, Word D, Routine Fn,
+                         volatile Word *Out) {
+  Word Result = Fn(A, B, C, D);
+  *Out += Result;
+  return Result + 9;
+}
+
+NOINLINE Word subtract_next(Word A, Word B, Word C, Word D, Routine Fn,
+                            volatile Word *Out) {
+  Word Result = Fn(A, B, C, D);
+  Out[1] -= Result;
+  return Result - 7;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -163,6 +208,31 @@ int main(void) {
   printf("%u %u %u %u %u %u %u\n", (unsigned)Reported,
          (unsigned)(Reported >> 32), (unsigned)Stored, (unsigned)(Stored >> 32),
          (unsigned)Ignored, (unsigned)(Ignored >> 32), (unsigned)Saved);
+  Word Read = add_next(0x30000000dULL, 0x200000007ULL, 0x90000000bULL,
+                       0x100000011ULL, change, Fields);
+  printf("%u %u %u %u\n", (unsigned)Read, (unsigned)(Read >> 32),
+         (unsigned)Saved, (unsigned)(Saved >> 32));
+  Word StoredNext = set_next(0x600000005ULL, 0x100000007ULL, 0x30000000bULL,
+                             0x200000009ULL, Fields, change);
+  Word Changed = Saved;
+  Word Rejected = set_next(12, 0x8000000000000005ULL, 2, 7, 0, change);
+  printf("%u %u %u %u %u %u %u %u %u %u\n", (unsigned)StoredNext,
+         (unsigned)(StoredNext >> 32), (unsigned)Rejected,
+         (unsigned)(Rejected >> 32), (unsigned)Fields[0], (unsigned)Fields[1],
+         (unsigned)(Fields[1] >> 32), (unsigned)Changed,
+         (unsigned)(Changed >> 32), (unsigned)Saved);
+  unsigned Loaded = read_low(2, 3, 5, 7, mix, Pieces);
+  unsigned StoredLow = write_low(2, 3, 5, 7, mix, Pieces);
+  printf("narrow %u %u %u %u\n", Loaded, StoredLow, Pieces[0], Pieces[1]);
+  Saved = 0x800000003ULL;
+  Word Both = accumulate(0x30000000dULL, 0x200000007ULL, 0x90000000bULL,
+                         0x100000011ULL, change, &Saved);
+  printf("both %u %u %u %u\n", (unsigned)Both, (unsigned)(Both >> 32),
+         (unsigned)Saved, (unsigned)(Saved >> 32));
+  Word Less = subtract_next(0x30000000dULL, 0x200000008ULL, 0x90000000bULL,
+                            0x100000011ULL, change, Fields);
+  printf("less %u %u %u %u %u\n", (unsigned)Less, (unsigned)(Less >> 32),
+         (unsigned)Fields[0], (unsigned)Fields[1], (unsigned)(Fields[1] >> 32));
   return 0;
 }
 

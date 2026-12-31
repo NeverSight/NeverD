@@ -7248,8 +7248,17 @@ intrinsic, a stored value or an argument register takes leaves the frame.
 (`push rax; mov rdi, rsp; call get; mov rax, [rsp]`), and what `get` wrote
 there is the function's result. Such a path may end at a join a written path also reaches, where SSA
 names the register's entry value at version -1, a function that takes no
-parameter in the register having no entry seed to define version 0. MSVC
-ARM's `__security_init_cookie` hands back what `QueryPerformanceCounter` left
+parameter in the register having no entry seed to define version 0.
+
+Win64 sometimes uses the upper half of a pushed RAX for a local.
+If the single unwind operation identifies the entry push as the
+entire allocation, a pop after writes confined to that half restores
+entry EAX. Even a wide inferred result can then be ignored if the
+slot stays private and all known callers discard the result. At
+least one caller must be known. A reader of any return byte keeps
+the value, as does any store overlapping EAX.
+
+MSVC ARM's `__security_init_cookie` hands back what `QueryPerformanceCounter` left
 only where it seeds the cookie, and `_initterm` what its last initializer
 left only past a nonempty table: 300 functions that return none returned a
 value that way, 168 in the EH corpus's ARM images, 16 in its ARM ELF ones,
@@ -15232,10 +15241,14 @@ The base can itself be an indexed row or a selection between arrays.
 For another full-width offset, the table resolver checks the complete
 expression, including each possible base and the sign of each offset.
 Subtracting two addresses gives a number and does not select a table.
-A choice needs address provenance on every arm. An explicit integer with
-the same bits keeps its value. On targets where the return operand names
-the control destination, the result still comes from the ABI register.
-An occurrence that still remains numeric cannot mix with a runtime pointer.
+Each static arm of a choice needs its own address provenance. When an
+arm is a pointer-width scalar zero it stays null. A full-width result
+of a direct or indirect call keeps the SSA value produced by that call.
+Only the arm naming the image object moves with it. An explicit nonzero
+integer with the same bits as an address keeps its value. On targets
+where the return operand names the control destination, the result
+still comes from the ABI register. An occurrence that still remains
+numeric cannot mix with a runtime pointer.
 The opt-in first-fatal snapshot captures this refusal's post-ABI graph and
 selected mirror run.
 
@@ -32704,6 +32717,14 @@ runtime leaves below the record `GetExceptionInformation()` and
 `GetExceptionCode()`, also where an `__except` arm reads the word a filter saved
 the code in. A filter one expression cannot say keeps its thunk's address and the
 scope still prints.
+
+For an x86 filter, a private store must be private over its entire
+width. The frame records the instructions that touch each byte,
+including accesses in outlined filters relative to the parent frame.
+A write to byte 1 of a word that a handler reads therefore stays in
+the filter expression. The same holds when only the last byte of a
+store is read. The display pass checks the access budget before
+rewriting handler entries.
 
 A `return` or `goto` out of a `__try` compiles to a call of the runtime's
 `_local_unwind(TargetFrame, TargetIp)`. It runs the termination handler of

@@ -2530,6 +2530,7 @@ void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
 
+template <bool StackLoads>
 uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
                                      const FunctionBody &Body, bool AnyResult,
                                      uint64_t Sought, uint64_t *Itself) const {
@@ -2577,9 +2578,9 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
         ReadsOut(Pred, Index, Read);
   };
   const auto Operand = [&](Value V, uint64_t Read) {
-    // Only dependencies on tracked cells can reach an output or the
-    // caller. NoValue and expressions of constants have no such leaves.
-    if (!Leaves[V])
+    // A stack load can be independent of every tracked cell. Keep
+    // those operands only for the stack walk.
+    if (StackLoads ? V == NoValue : !Leaves[V])
       return;
     const ValueNode &N = Values.node(V);
     const uint64_t More = Read & byteMask(N.Size) & ~Demand[V];
@@ -2617,6 +2618,10 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     const auto Whole = [&](Value V) { Operand(V, ~uint64_t(0)); };
     switch (S.Kind) {
     case StatementKind::Store:
+      if (StackLoads && !S.Space && Values.isStack(S.A)) {
+        Operand(S.B, byteMask(S.Size));
+        return;
+      }
       if (!storesForNothing(I))
         break;
       Whole(S.A);
@@ -2733,7 +2738,11 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
         const unsigned Bit = 63 - llvm::countl_zero(Asked[Word]);
         const Value V = static_cast<Value>(Word * 64 + Bit);
         const ValueNode &N = Values.node(V);
-        takenBytes(Values, N, Demand[V], Operand);
+        // An ordinary load names a frame slot without using its
+        // address as a value. Other uses can observe the whole slot.
+        if (!StackLoads || N.Kind != ValueKind::Load || N.Aux ||
+            !Values.isStack(N.A))
+          takenBytes(Values, N, Demand[V], Operand);
         Asked[Word] ^= uint64_t(1) << Bit;
       }
       continue;
@@ -2762,6 +2771,16 @@ uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
   if (Deferring)
     *Itself = AtEntry;
   return AtEntry;
+}
+
+llvm::ArrayRef<uint64_t>
+FunctionFlow::stackLoadBytes(const FunctionGraph &Graph,
+                             const FunctionBody &Body) const {
+  demandedBytes</*StackLoads=*/true>(Graph, Body, /*AnyResult=*/true);
+  for (Value V = 1; V < Values.size(); ++V)
+    if (Demanded.OfValue[V] && Values.isStackRelative(V))
+      return {};
+  return Demanded.OfValue;
 }
 
 uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,

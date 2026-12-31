@@ -316,11 +316,66 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
   EXPECT_FALSE(Ignored(Spill(3)));
   EXPECT_FALSE(Ignored(Spill(0)));
   EXPECT_FALSE(Ignored(Spill(4, 8)));
+
+  // A Win64 unwind record can identify the push as a fixed allocation.
+  // Without a declared return, the inferred width may include the local.
+  const auto Allocated = [&](unsigned At) {
+    auto F = Spill(At, 8);
+    F.FrameSize = 8;
+    auto &Ops = F.Blocks.front().Ops;
+    Ops[0].Addr = Ops[1].Addr = F.Entry;
+    for (size_t I = 2; I != Ops.size(); ++I)
+      Ops[I].Addr = F.Entry + I;
+    F.ExceptionMetadata = ExceptionFunction{};
+    auto &EH = *F.ExceptionMetadata;
+    EH.CodeRange = {F.Entry, F.Entry + 16};
+    EH.FunctionEntry = F.Entry;
+    EH.Encoding = ExceptionEncoding::X64UnwindV1;
+    EH.PrologueSize = EH.UnwindVersion = 1;
+    auto &Allocation = EH.UnwindOperations.emplace_back();
+    Allocation.Kind = UnwindOperationKind::AllocateSmall;
+    Allocation.CodeOffset = Allocation.SlotCount = 1;
+    Allocation.StackOffset = 8;
+    return F;
+  };
+  EXPECT_TRUE(Ignored(Allocated(4)));
+  EXPECT_FALSE(Ignored(Allocated(3)));
+  EXPECT_FALSE(Ignored(Allocated(0)));
+  EXPECT_FALSE(settle({Allocated(4)}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(settle({Allocated(4), callerRunning({})}).front());
+  MedFunc WrongSlot = Allocated(4);
+  WrongSlot.ExceptionMetadata->UnwindOperations.front().StackOffset = 16;
+  EXPECT_FALSE(Ignored(std::move(WrongSlot)));
+  MedFunc Later = Allocated(4);
+  ++Later.Blocks.front().Ops[1].Addr;
+  EXPECT_FALSE(Ignored(std::move(Later)));
+  MedFunc Saved = Allocated(4);
+  Saved.ExceptionMetadata->UnwindOperations.front().Kind =
+      UnwindOperationKind::PushNonVolatile;
+  EXPECT_FALSE(Ignored(std::move(Saved)));
+  MedFunc Short = Allocated(4);
+  Short.ExceptionMetadata->CodeRange.End = Short.Entry + 1;
+  EXPECT_FALSE(Ignored(std::move(Short)));
+  MedFunc Mismatch = Allocated(4);
+  Mismatch.ExceptionMetadata->UnwindOperations.front().OpInfo = 1;
+  EXPECT_FALSE(Ignored(std::move(Mismatch)));
+  MedFunc WithHandler = Allocated(4);
+  WithHandler.ExceptionMetadata->UnwindFlags = 1;
+  EXPECT_FALSE(Ignored(std::move(WithHandler)));
+  MedFunc Borrowed = Allocated(4);
+  Borrowed.CallInfos.emplace_back().Args.push_back(
+      Borrowed.Blocks.front().Ops.front().Output);
+  EXPECT_FALSE(Ignored(std::move(Borrowed)));
   EXPECT_FALSE(settle({Spill(4)}, BinaryFormat::COFF).front());
 
   MedFunc Reader = callerRunning(
       {operation(NdOp::STORE, {}, {MedVar::makeConst(0x8000, 8), rax(1)})});
   EXPECT_FALSE(settle({Spill(4), Reader}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(settle({Allocated(4), Reader}, BinaryFormat::COFF).front());
+  Reader.Entry = 0x3000;
+  EXPECT_FALSE(
+      settle({Allocated(4), Reader, callerRunning({})}, BinaryFormat::COFF)
+          .front());
 
   MedFunc Escaped = Spill(4);
   Escaped.CallInfos.emplace_back().Args.push_back(
@@ -331,9 +386,10 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
   EXPECT_FALSE(Ignored(std::move(Incomplete)));
   const MedFunc Wrapper = function(
       CallerEntry, {block({callTo(CalleeEntry, 1), returning(rax(1))})});
-  Reader.Entry = 0x3000;
   Reader.Blocks.front().Ops.front() = callTo(CallerEntry, 1);
   EXPECT_FALSE(settle({Spill(4), Wrapper, Reader}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(
+      settle({Allocated(4), Wrapper, Reader}, BinaryFormat::COFF).front());
 }
 
 /// A function that links an exception registration and returns with the link in

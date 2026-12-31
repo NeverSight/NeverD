@@ -1942,6 +1942,11 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
           return std::nullopt;
         Plan.push_back(
             {SelectionNode::Selection, V, Condition, 0, *True, *False});
+      } else if (V.isConst() && V.Size == PointerSize && !V.ConstVal &&
+                 V.Provenance == ConstantAddressProvenance::Scalar) {
+        // Rebuild the image arm only. The null alternative has no image
+        // owner and must remain zero when the segment moves.
+        Plan.push_back({SelectionNode::Runtime, V});
       } else if (V.isConst()) {
         if ((V.Provenance != ConstantAddressProvenance::Address &&
              V.Provenance != ConstantAddressProvenance::DataAddress) ||
@@ -1949,7 +1954,14 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
           return std::nullopt;
         Plan.push_back({SelectionNode::Static, V, {}, V.ConstVal});
       } else {
-        if (findPhi(V) || (Def && Def->Opcode != NdOp::LOAD) ||
+        // The result of a call is already a runtime value. Get its SSA
+        // value below without replaying the call or relocating its bits.
+        const bool CallResult =
+            Def &&
+            (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
+            Def->NumInputs && V.Size == PointerSize &&
+            addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V);
+        if (findPhi(V) || (Def && Def->Opcode != NdOp::LOAD && !CallResult) ||
             walk(V, 0, {}) != BaseProof::NoBase || AuditIncomplete ||
             SawInvalidPointerExpression || SawUnprovedFrameReload)
           return std::nullopt;

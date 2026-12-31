@@ -83,6 +83,64 @@ APART void show_returns(void) {
          current()[1]);
 }
 
+extern const char *root(int Alt);
+extern const char *part(int Alt, unsigned Index);
+
+APART void show_part(int Alt, unsigned Index) {
+  const char *P = part(Alt, Index);
+  printf("part %s %d %d\n", P, P == root(Alt) + Index, P != root(!Alt) + Index);
+}
+
+extern const unsigned *grid(void);
+extern const unsigned *cell(unsigned, unsigned);
+extern const unsigned *back(unsigned, unsigned);
+
+APART void show_cell(unsigned Row, unsigned Col) {
+  const unsigned *P = cell(Row, Col);
+  const unsigned *Q = back(Row, Col);
+  const unsigned *Base = grid() + 4 * Row;
+  printf("cell %u %u %d %d\n", *P, *Q, P == Base + Col, Q == Base + 3 - Col);
+}
+
+extern void save_readonly(unsigned Index);
+extern const char *load_text(void);
+extern const unsigned *load_words(void);
+extern void publish_readonly(const char **Text, const unsigned **Words);
+
+APART void show_slots(unsigned Index) {
+  const char *Text;
+  const unsigned *Words;
+  save_readonly(Index);
+  publish_readonly(&Text, &Words);
+  printf("slot %s %u %d %d %s %u %d %d\n", load_text(), *load_words(),
+         load_text() == text_at(Index), load_words() == word_at(Index), Text,
+         *Words, Text == label() + 1, Words == values() + 1);
+}
+
+extern const unsigned *spilled_value(unsigned Index);
+
+APART void show_spilled(void) {
+  const unsigned *A = spilled_value(0);
+  const unsigned *B = spilled_value(1);
+  printf("spilled %u %u %u %u\n", A == values() + 1, *A, B == A + 1, *B);
+}
+
+extern const char *optional_text(unsigned Present);
+extern unsigned queries(void);
+extern const unsigned *optional_values(unsigned Present);
+
+APART void show_optional(unsigned Present) {
+  const char *Text = optional_text(Present);
+  const unsigned *Word = optional_values(Present);
+  printf("optional %s %u %u %u\n", Text ? Text : "none", Word ? *Word : 0,
+         Text == label() + 1, Word == values() + 1);
+}
+
+APART void show_indirect(const char *(*Read)(unsigned), unsigned Present) {
+  const char *Text = Read(Present);
+  printf("chosen %s %u\n", Text ? Text : "other", queries());
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -98,6 +156,22 @@ int main(void) {
   show_choice(0);
   show_choice(1);
   show_returns();
+  show_part(0, 0);
+  show_part(0, 2);
+  show_part(1, 1);
+  show_part(1, 3);
+  show_cell(0, 3);
+  show_cell(1, 2);
+  show_cell(2, 1);
+  show_cell(3, 0);
+  show_slots(0);
+  show_slots(2);
+  show_spilled();
+  show_optional(0);
+  show_optional(3);
+  show_indirect(optional_text, 0);
+  show_indirect(optional_text, 1);
+  printf("queries %u\n", queries());
   show_index(0);
   show_index(2);
   show_index(3);
