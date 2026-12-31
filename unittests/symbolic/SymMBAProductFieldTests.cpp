@@ -26,6 +26,44 @@
 
 using namespace neverd::symbolic;
 
+TEST(SymMBAProductField, AlignsSplitProductsBeforeProjectingTheHighColumn) {
+  for (unsigned W : {8u, 12u, 32u, 64u}) {
+    const unsigned D = W / 2;
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), T = C.mkVar("t", W);
+    auto Mask = C.mkConst(W, (uint64_t{1} << D) - 1);
+    auto Count = C.mkConst(W, D);
+    auto Extend = [&](SymRef V) { return C.mkZExt(C.mkExtract(V, 0, D), W); };
+    for (auto A : {X, C.mkXor(X, T)}) {
+      auto Goal = C.mkMul(A, Y);
+      auto Low = C.mkMul(Extend(A), C.mkAnd(Mask, Y));
+      for (bool Narrow : {false, true}) {
+        for (bool Perturbed : {false, true}) {
+          auto N = Perturbed ? C.mkConst(W, D - 1) : Count;
+          auto Cross = C.mkAdd(C.mkMul(C.mkLShr(A, N), Y),
+                               C.mkMul(A, C.mkAShr(Y, Count)));
+          auto Field = Narrow ? Extend(Cross) : C.mkAnd(Mask, Cross);
+          auto E = C.mkAdd(Low, C.mkShl(Field, Count));
+          MBAOptions O;
+          O.VerifySamples = 0;
+          O.MaxWork = A == X ? 72 : 96;
+          auto R = simplifyMBADeep(C, E, O);
+          if (!Perturbed) {
+            EXPECT_EQ(R.Expr, Goal) << C.toString(E);
+            EXPECT_LT(R.Work, O.MaxWork);
+          }
+          // A one-bit displacement of the first high digit is
+          // observable even though the shapes are otherwise identical.
+          const llvm::APInt Inputs[] = {llvm::APInt::getOneBitSet(W, D - 1),
+                                        llvm::APInt(W, 1), llvm::APInt(W, 0)};
+          EXPECT_EQ(C.eval(E, Inputs), C.eval(R.Expr, Inputs));
+          EXPECT_EQ(C.eval(E, Inputs) != C.eval(Goal, Inputs), Perturbed);
+        }
+      }
+    }
+  }
+}
+
 TEST(SymMBAProductField, RecoversShiftedWindowsAtFullDegreeWithoutDividing) {
   for (unsigned W : {17u, 66u, 67u, 130u, 131u}) {
     SymContext C;

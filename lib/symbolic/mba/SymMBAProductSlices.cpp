@@ -5335,7 +5335,8 @@ struct ProductViews {
 };
 
 SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
-                        WorkBudget &Budget, size_t Bytes, ProductFold &Status) {
+                        WorkBudget &Budget, size_t Bytes, ProductFold &Status,
+                        SymRef &LowProduct) {
   const auto W = Ctx.width(Root);
   if (W > 64)
     return Root;
@@ -5375,6 +5376,33 @@ SymRef joinLowWordViews(SymContext &Ctx, SymRef Root, SymRef L, SymRef R,
         if ((MaskedFactor(X) && MaskedFactor(Y)) ||
             (X == Y && Ctx.op(X) == SymOp::LShr))
           continue;
+        // For Lx*Ly + 2^b * (Hx*y + x*Hy), projecting the high
+        // column to compare it with a low digit wastes the budget.
+        // Mark the low product for alignment, even when Lx is a
+        // truncated XOR. SliceSum still has to prove both cross terms.
+        const bool ScaledView = Ctx.isConst(X);
+        const auto Scale = ScaledView ? X : Y;
+        const auto High = ScaledView ? Low : Source;
+        auto LowDigit = [&](SymRef V) {
+          if (MaskedFactor(V))
+            return Ctx.numOperands(V) == 2 &&
+                   Ctx.operand(V, 0) == Ctx.operand(Masked, 0) &&
+                   directGate(Ctx, Ctx.operand(V, 1));
+          return Ctx.op(V) == SymOp::ZExt &&
+                 Ctx.width(Ctx.operand(V, 0)) == Bits &&
+                 directGate(Ctx, Ctx.operand(V, 0));
+        };
+        if (Bits == W - Bits && Ctx.isConst(Scale) &&
+            Ctx.constWords(Scale).front() == (uint64_t{1} << Bits) &&
+            Ctx.op(High) == SymOp::Add && Ctx.numOperands(High) == 2 &&
+            (ScaledView || !Signed) && LowDigit(ScaledView ? Y : X) &&
+            directGate(Ctx, ScaledView ? Source : Low) &&
+            llvm::all_of(Ctx.operands(High), [&](SymRef V) {
+              return Ctx.op(V) == SymOp::Mul && Ctx.numOperands(V) == 2;
+            })) {
+          LowProduct = ScaledView ? Q : P;
+          return Root;
+        }
         ProductViews Pair{Ctx, Budget, Bytes, Low, Masked, X, Y, Q, Signed};
         return Pair.fold(Root, View, Cost, Status);
       }
@@ -5550,7 +5578,8 @@ SymRef absorbShiftWeight(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 // Compare the two words before optimizing their individual masks.
 // A split can hide the entire common factor, even on both sides.
 SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
-                               size_t Bytes, ProductFold &Status) {
+                               size_t Bytes, ProductFold &Status,
+                               SymRef &LowProduct) {
   const auto L = Ctx.operand(Root, 0), H = Ctx.operand(Root, 1);
   if (Ctx.op(L) != SymOp::Mul || Ctx.op(H) != SymOp::Mul ||
       Ctx.numOperands(L) != 2 || Ctx.numOperands(H) != 2)
@@ -5591,7 +5620,8 @@ SymRef joinPartitionedProducts(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
       return Covered;
     if (!X[0].Difference && !X[1].Difference && !Y[0].Difference &&
         !Y[1].Difference)
-      return joinLowWordViews(Ctx, Root, L, H, Budget, Bytes, Status);
+      return joinLowWordViews(Ctx, Root, L, H, Budget, Bytes, Status,
+                              LowProduct);
     Common = Find(true);
     if (!Common)
       return Root;
@@ -8380,9 +8410,10 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
       Status = ProductFold::Complete;
     return product::finishProduct(Ctx, Candidate, Budget, Opts.MaxTableBytes);
   }
+  SymRef LowProduct;
   if (Ctx.numOperands(Root) == 2) {
-    auto Joined =
-        joinPartitionedProducts(Ctx, Root, Budget, Opts.MaxTableBytes, Status);
+    auto Joined = joinPartitionedProducts(Ctx, Root, Budget, Opts.MaxTableBytes,
+                                          Status, LowProduct);
     if (Joined != Root)
       return Joined;
     if (auto Shifted =
@@ -8501,7 +8532,7 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   // A wrapped column only needs its aligned contribution and its
   // residual. Keep it intact rather than charging for a third walk.
   auto CanExpand = [&] {
-    if (Wrapped)
+    if (Wrapped || LowProduct)
       return Budget.available() / 2 >= Cost;
     if (Budget.available() / kFactorPasses >= Cost)
       return true;
@@ -8670,7 +8701,8 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         continue;
       }
     }
-    if (!Partial[I] || (Local && hasOpaqueCoordinate(Ctx, T))) {
+    if (!Partial[I] ||
+        (Local && T != LowProduct && hasOpaqueCoordinate(Ctx, T))) {
       Result.push_back(T);
       continue;
     }
