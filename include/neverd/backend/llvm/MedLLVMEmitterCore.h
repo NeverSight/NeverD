@@ -2658,7 +2658,10 @@ private:
   mutable const MedFunc *IndexConstraintScope = nullptr;
   mutable std::shared_ptr<index_constraint::FunctionIndex> IndexConstraintView;
   std::shared_ptr<index_constraint::FunctionIndex> *indexConstraintView() const;
-  mutable std::map<std::pair<AddressProvenanceVarKey, bool>, bool>
+  // Only exact lookups consume these answers. Include the occurrence's
+  // full provenance and the layout role, even for cached negative results.
+  mutable std::unordered_map<std::pair<AddressProvenanceVarKey, bool>, bool,
+                             detail::ProvenanceKeyHash>
       CodeIdentityOccurrenceCache;
 
   // Conservative feasible CFG edges after pruning only statically proven

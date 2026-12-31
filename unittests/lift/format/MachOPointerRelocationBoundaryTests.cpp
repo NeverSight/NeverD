@@ -31,6 +31,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
@@ -295,6 +296,12 @@ public:
     Emitter.TargetArch = TargetArch;
     Emitter.TargetFormat = Format;
     Emitter.CurMedFunc = &Func;
+  }
+
+  static bool codeIdentity(MedLLVMEmitter &Emitter, llvm::Module &Module,
+                           const MedVar &Value, bool IncludeLayout) {
+    Emitter.Mod = &Module;
+    return Emitter.codeIdentityOccurrenceMayRelocate(Value, IncludeLayout);
   }
 
   static bool frameReloadIsInitializedOnAllPaths(MedLLVMEmitter &Emitter,
@@ -24405,6 +24412,43 @@ TEST(LLVMCodePointerInvariantBoundary,
     auto Clone = llvm::CloneModule(*Module);
     ASSERT_NE(Clone, nullptr);
     expectValidModule(*Clone);
+  }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
+     KeepsLayoutAndScalarRolesSeparateAcrossACachedCycle) {
+  const BinaryImage Image = makeChainedImage();
+  ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(CodeVA));
+  llvm::LLVMContext Context;
+  llvm::Module Module("occurrences", Context);
+  for (bool LayoutFirst : {true, false}) {
+    SCOPED_TRACE(LayoutFirst);
+    MedFunc Func = makeLongExactIdentityRecurrence(
+        Arch::AArch64, LongExactIdentitySink::Return);
+    ASSERT_EQ(Func.Blocks.size(), 3u);
+    ASSERT_EQ(Func.Blocks[1].Phis.size(), 1u);
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    ASSERT_EQ(Phi.Args.size(), 2u);
+    const MedVar &Seed = Phi.Args.front().second;
+    const MedVar &Backedge = Phi.Args.back().second;
+    MedVar Scalar = Seed;
+    Scalar.Provenance = ConstantAddressProvenance::Scalar;
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, Func, Image,
+                                                    Image.Arch, Image.Format);
+    auto Query = [&](const MedVar &Value, bool Layout) {
+      return MedLLVMProvenanceTestPeer::codeIdentity(Emitter, Module, Value,
+                                                     Layout);
+    };
+    for (bool Layout : {LayoutFirst, !LayoutFirst, LayoutFirst}) {
+      // Give the cycle a cached leaf and query it from both directions.
+      // Only the broad role can use an executable mapping as evidence.
+      EXPECT_FALSE(Query(Scalar, Layout));
+      EXPECT_EQ(Query(Seed, Layout), Layout);
+      EXPECT_EQ(Query(Backedge, Layout), Layout);
+      EXPECT_EQ(Query(Phi.Output, Layout), Layout);
+      EXPECT_FALSE(Query(Scalar, Layout));
+    }
   }
 }
 
