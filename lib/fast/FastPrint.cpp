@@ -7658,7 +7658,7 @@ void FunctionPrinter::stateStackParameters(const ArgumentShape &Told) {
     if (Slot == SlotBytes.end())
       continue;
     auto &Use = Slot->second;
-    if (Use.Overlaps || Use.Span || Use.Bytes != Word ||
+    if (Use.Overlaps || Use.Span || Use.Stored || Use.Bytes != Word ||
         Use.FirstLoad == UINT32_MAX)
       continue;
     if (Read.empty()) {
@@ -7670,10 +7670,6 @@ void FunctionPrinter::stateStackParameters(const ArgumentShape &Told) {
   }
   if (Read.empty())
     return;
-  for (const Statement &S : Body->Statements)
-    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A))
-      SlotBytes.find(Values.stackOffset(S.A))->second.ArgumentInset = 0;
-
   for (Value V = 1; V < Values.size(); ++V) {
     const auto &N = Values.node(V);
     if (N.Kind != ValueKind::Load || N.Aux || !Values.isStack(N.A))
@@ -8508,6 +8504,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (S.Space != 0)
         continue;
       if (SlotUse *Use = Slot(S.A, S.Size)) {
+        Use->Stored |= !Flow->storesUnread(&S - B.Statements.data());
         // The slots each value is stored in whole: the text may read the
         // value as the slot it was just stored in.
         if (Values.node(S.B).Size == S.Size) {
@@ -8855,7 +8852,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         // containing word, including the bytes the declaration omits.
         for (unsigned Byte = 0; Byte < Inset; ++Byte)
           if (const auto Part = SlotBytes.find(At + Byte);
-              Part != SlotBytes.end() && !Part->second.ArgumentInset) {
+              Part != SlotBytes.end() && !Part->second.ArgumentInset &&
+              (Part->second.Stored || Part->second.Span ||
+               Part->second.FirstLoad != UINT32_MAX)) {
             Bytes = Word;
             break;
           }

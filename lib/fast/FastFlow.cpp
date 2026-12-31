@@ -2021,7 +2021,10 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     // It stores an argument cell's incoming value, which nothing else in
     // its block may read.
     bool Argument = false;
+    // The entire incoming word is passed by value at a terminal jump.
+    bool Tail = false;
   };
+  bool HasTail = false;
   llvm::SmallVector<Candidate, 8> Candidates;
   const auto IsArgument = [&](uint32_t Cell) {
     return llvm::is_contained(Registers.IntegerArguments, Cell) ||
@@ -2074,6 +2077,14 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
               Values.stackOffset(Top) + (S.Kind == StatementKind::Call
                                              ? Registers.StackArgumentsFrom
                                              : Registers.StackArgumentsAtEntry);
+          const auto &Block = Graph.Blocks[Id];
+          const bool Tail = S.Kind == StatementKind::TailCall &&
+                            !S.ThroughSlot && S.A == NoValue &&
+                            Registers.ListsStackArguments &&
+                            Values.stackOffset(Top) == 0 &&
+                            I + 1 == B.FirstStatement + B.StatementCount &&
+                            Block.Taken == NoBlock && Block.Next == NoBlock &&
+                            !Block.CaseCount;
           // Only the words actually passed need a reaching store. Search
           // back to the last call. The first write touching any byte of a
           // word decides it, even if it cannot supply that argument.
@@ -2091,11 +2102,16 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
               // than a word. A pushed argument occupies a whole word.
               if (Offset == At && Write.B == Operands[Start + K] &&
                   (Write.Size == Word ||
-                   (!Registers.ArgumentsOnStack && Write.Size < Word)))
+                   (!Registers.ArgumentsOnStack && Write.Size < Word))) {
+                const bool Passed =
+                    Tail && Write.Size == Word && !Body.keepsIncomingStore(At);
+                HasTail |= Passed;
                 Candidates.push_back({At, Write.Size, J,
                                       K < S.StackArgumentsTaken
                                           ? Holds::TakenWord
-                                          : Holds::ShownWord});
+                                          : Holds::ShownWord,
+                                      /*Argument=*/false, Passed});
+              }
               break;
             }
           }
@@ -2198,6 +2214,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     return Bit < Width ? byteMask(Size) << Bit : 0;
   };
   uint64_t Read = 0, Reached = 0;
+  uint32_t LastRead[Width] = {};
   llvm::SmallVector<ValueNode, 8> Loads;
   const auto Spoil = [&](int64_t Offset, unsigned Size) {
     if (Compact) {
@@ -2218,6 +2235,11 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       const int64_t At = Values.stackOffset(N.A);
       if (const uint64_t Of = Compact ? Bytes(At, N.Size) : 0) {
         Read |= Of;
+        if (HasTail)
+          for (uint64_t Mask = Of; Mask; Mask &= Mask - 1) {
+            auto &Last = LastRead[llvm::countr_zero(Mask)];
+            Last = std::max(Last, N.B);
+          }
         Loads.push_back(N);
       } else if (!Compact) {
         Spoil(At, N.Size);
@@ -2261,6 +2283,17 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       const uint64_t Own = Bytes(C.Offset, C.Size);
       if (Reached & Own)
         return true;
+      // The call spells out the stored value. A load from the incoming
+      // slot before the store reads the old value. Only a later load in
+      // this terminal block can observe the new word. A store advances
+      // the memory order after its inputs are read.
+      if (C.Tail && !Lowest) {
+        const auto &Write = Body.Statements[C.Statement];
+        for (uint64_t Mask = Read & Own; Mask; Mask &= Mask - 1)
+          if (LastRead[llvm::countr_zero(Mask)] > Write.Order)
+            return true;
+        return false;
+      }
       if ((Read & Own) &&
           (C.What != Holds::Nothing ||
            llvm::any_of(Loads, [&](const ValueNode &Load) {
