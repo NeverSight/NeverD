@@ -22,6 +22,7 @@
 #include "neverd/sdk/NeverDCAPISession.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstddef>
@@ -36,6 +37,26 @@ namespace neverd {
 namespace sdk {
 
 struct Session;
+
+/// Entries that could not supply a page under one particular read policy.
+/// Keep only the addresses, for the same lifetime as the function inventory.
+class FastViewMisses {
+public:
+  bool contains(va_t Entry) const { return llvm::is_contained(Entries, Entry); }
+
+  void remember(va_t Entry) {
+    if (Entries.size() < fast::limits::kMaxIndependentViewFunctions) {
+      Entries.push_back(Entry);
+      return;
+    }
+    Entries[Next] = Entry;
+    Next = (Next + 1) % Entries.size();
+  }
+
+private:
+  llvm::SmallVector<va_t, fast::limits::kMaxIndependentViewFunctions> Entries;
+  size_t Next = 0;
+};
 
 /// Cached pseudocode for one function inventory. Only the image index can
 /// be shared between a local reading and a whole-program view.
@@ -63,12 +84,10 @@ struct FastFunctionsView {
   fast::FastViewPages Local;
   std::vector<size_t> LocalLineStarts;
   fast::FastViewPages Pages;
-  /// Recent entries that need the full analysis. Only keep their addresses,
-  /// independently of the page slots, for the life of this inventory, image
-  /// and set of declarations.
-  llvm::SmallVector<va_t, fast::limits::kMaxIndependentViewFunctions>
-      NeedsWhole;
-  size_t NextMiss = 0;
+  /// A preview can run out of instructions even when an independent page
+  /// fits. A page needing caller facts may still have a local preview.
+  FastViewMisses PreviewMisses;
+  FastViewMisses NeedsWhole;
   /// Oldest independently prepared page when the foreground cache is full.
   size_t NextPage = 0;
   /// Independent pages are in cache order. A complete view is already

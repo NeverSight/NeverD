@@ -219,8 +219,7 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
     return false;
   }
   View.Pages = std::move(Pages);
-  View.NeedsWhole.clear();
-  View.NextMiss = 0;
+  View.NeedsWhole = {};
   View.ByEntry.clear();
   View.LineStarts.clear();
   View.Complete = true;
@@ -408,14 +407,18 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     const auto &Cached = View.Local.Output.Functions;
     if (!View.LocalIsPreview || Cached.empty() ||
         Cached.front().Entry != Entry) {
+      if (View.PreviewMisses.contains(Entry))
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
       auto Page =
           runWithPipelineStack([&] { return reader(S, View).preview(Entry); });
       if (!Page) {
         S.setError(llvm::toString(Page.takeError()));
         return nullptr;
       }
-      if (!*Page)
+      if (!*Page) {
+        View.PreviewMisses.remember(Entry);
         return emptyFastPage(Entry, "needs_full_fast_analysis");
+      }
       View.Local = {};
       View.Local.Output.Functions.push_back(std::move(**Page));
       View.LocalLineStarts.clear();
@@ -425,7 +428,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!readLocalFastView(S, View, Entry))
       return nullptr;
   } else if (!View.Complete && !View.ByEntry.count(Entry)) {
-    if (View.Listed.size() > 1 && !llvm::is_contained(View.NeedsWhole, Entry) &&
+    if (View.Listed.size() > 1 && !View.NeedsWhole.contains(Entry) &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
       auto Single =
@@ -450,13 +453,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
       } else {
         // An empty result, unlike an error, answers the same question for
         // every requested line. A whole view can still supply the page.
-        if (View.NeedsWhole.size() ==
-            fast::limits::kMaxIndependentViewFunctions) {
-          View.NeedsWhole[View.NextMiss] = Entry;
-          View.NextMiss = (View.NextMiss + 1) % View.NeedsWhole.size();
-        } else {
-          View.NeedsWhole.push_back(Entry);
-        }
+        View.NeedsWhole.remember(Entry);
       }
     }
     if (!View.ByEntry.count(Entry)) {
