@@ -252,10 +252,43 @@ OmittedCalleeMemo::Callee::conversionFor(const PipelineResult &Result) {
   return &Conversions.front();
 }
 
+ImageCallIndexes::ImageCallIndexes(const BinaryImage &Img)
+    : Image(Img), SymbolData(Img.Symbols.data()),
+      SymbolCount(Img.Symbols.size()), ExportData(Img.Exports.data()),
+      ExportCount(Img.Exports.size()) {}
+
+bool ImageCallIndexes::readFrom(const BinaryImage &Img) const {
+  return &Image == &Img && SymbolData == Img.Symbols.data() &&
+         SymbolCount == Img.Symbols.size() &&
+         ExportData == Img.Exports.data() && ExportCount == Img.Exports.size();
+}
+
+const std::map<va_t, std::string> &ImageCallIndexes::functionNames() const {
+  if (!FunctionNames)
+    FunctionNames = imageFunctionNames(Image);
+  return *FunctionNames;
+}
+
+const std::map<va_t, PointerVariableCallee> &
+ImageCallIndexes::pointerCallees() const {
+  if (!PointerCallees)
+    PointerCallees = collectPointerVariableCallees(Image);
+  return *PointerCallees;
+}
+
+std::shared_ptr<const ImageCallIndexes>
+OmittedCalleeMemo::callIndexes(const BinaryImage &Img) const {
+  if (auto Shared = InventoryCalls.lock(); Shared && Shared->readFrom(Img))
+    return Shared;
+  if (Calls && Calls->readFrom(Img))
+    return Calls;
+  return std::make_shared<const ImageCallIndexes>(Img);
+}
+
 void OmittedCalleeMemo::adopt(const BinaryImage &Img,
                               const PipelineResult &Result) {
-  if (Image == &Img && SymbolData == Img.Symbols.data() &&
-      SymbolCount == Img.Symbols.size() &&
+  if (Image == &Img && Calls->readFrom(Img) &&
+      SymbolData == Img.Symbols.data() && SymbolCount == Img.Symbols.size() &&
       // 融合双方条件：上游按 SharedValue 比较来源表（指针或内容相等），
       // fork 追加已知入口集合的指针比较；全部一致时才可早退复用。
       CallArgumentSources == Result.CallArgumentSources &&
@@ -271,9 +304,12 @@ void OmittedCalleeMemo::adopt(const BinaryImage &Img,
   CallArgumentSources = Result.CallArgumentSources;
   KnownEntries = Result.KnownFunctionEntries;
   FunctionEntries = calleeLiftEntries(Img, Result);
-  PointerCallees = collectPointerVariableCallees(Img);
+  // Only an inventory guarantees the image is unchanged across adoptions.
+  // A standalone memo must reread its pointer variables and names.
+  Calls.reset();
+  Calls = callIndexes(Img);
+  (void)Calls->pointerCallees();
   CodeOwners.reset();
-  FunctionNames.reset();
   AbsoluteRelocationRoots.reset();
   NoReturnTargets.reset();
   RuntimeRoutineCalls.reset();
@@ -308,13 +344,9 @@ const ExecutableCodeOwnerIndex &OmittedCalleeMemo::codeOwners() {
 }
 
 const std::map<va_t, std::string> &OmittedCalleeMemo::functionNames() {
-  if (!FunctionNames || NamedExports != Image->Exports.data() ||
-      NamedExportCount != Image->Exports.size()) {
-    FunctionNames = imageFunctionNames(*Image);
-    NamedExports = Image->Exports.data();
-    NamedExportCount = Image->Exports.size();
-  }
-  return *FunctionNames;
+  if (!Calls->readFrom(*Image))
+    Calls = callIndexes(*Image);
+  return Calls->functionNames();
 }
 
 const detail::AbsoluteRelocationRootIndex &

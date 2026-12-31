@@ -94,6 +94,26 @@ struct GlobalCalleeSolve;
 class RelocationSymbolIndex;
 class NoReturnCalleeProver;
 
+/// Both the selected functions and their omitted callees read these maps
+/// from the same unchanged image. Build each at its first use, before the
+/// workers that borrow it start. No selection or call summary enters either.
+class ImageCallIndexes {
+public:
+  explicit ImageCallIndexes(const BinaryImage &Img);
+  bool readFrom(const BinaryImage &Img) const;
+  const std::map<va_t, std::string> &functionNames() const;
+  const std::map<va_t, PointerVariableCallee> &pointerCallees() const;
+
+private:
+  const BinaryImage &Image;
+  const Symbol *SymbolData;
+  size_t SymbolCount;
+  const Export *ExportData;
+  size_t ExportCount;
+  mutable std::optional<std::map<va_t, std::string>> FunctionNames;
+  mutable std::optional<std::map<va_t, PointerVariableCallee>> PointerCallees;
+};
+
 /// What reading the signature bodies of omitted callees read of each callee
 /// (recoverModuleCallAbi): how its lift's blocks count against the bound on
 /// the operations read, and the typed body its conversion gives.  The lift
@@ -359,6 +379,11 @@ struct OmittedCalleeMemo {
   /// Read of \p Img with \p Result's function-pointer variables; starts
   /// again when this was read of another image or with other variables.
   void adopt(const BinaryImage &Img, const PipelineResult &Result);
+  /// A selection may create its inventory before or after this memo.
+  /// Only the adopted image keeps a strong reference on the memo's behalf.
+  std::weak_ptr<const ImageCallIndexes> InventoryCalls;
+  std::shared_ptr<const ImageCallIndexes>
+  callIndexes(const BinaryImage &Img) const;
   /// The conversion whose body \p Body is, where the memo holds it.
   Conversion *conversionOf(const MedFunc &Body);
   /// Keeps \p Kept as \p Holder's probe used last, where its probe used
@@ -395,7 +420,7 @@ struct OmittedCalleeMemo {
   /// The function-pointer variables of the image the memo adopted
   /// (collectPointerVariableCallees), read when it adopts the image.
   const std::map<va_t, PointerVariableCallee> &pointerCallees() const {
-    return PointerCallees;
+    return Calls->pointerCallees();
   }
   /// The code owners of the image the memo adopted, indexed for the lifts of
   /// the callees read of it, where they first need them.  Like the analysis
@@ -455,11 +480,8 @@ private:
   SharedValue<std::map<va_t, va_t>> CallArgumentSources;
   std::shared_ptr<const std::set<va_t>> KnownEntries;
   std::set<va_t> FunctionEntries;
-  std::map<va_t, PointerVariableCallee> PointerCallees;
+  std::shared_ptr<const ImageCallIndexes> Calls;
   std::optional<ExecutableCodeOwnerIndex> CodeOwners;
-  std::optional<std::map<va_t, std::string>> FunctionNames;
-  const Export *NamedExports = nullptr;
-  size_t NamedExportCount = 0;
   std::shared_ptr<const detail::AbsoluteRelocationRootIndex>
       AbsoluteRelocationRoots;
   std::shared_ptr<const libc::NoReturnTargetIndex> NoReturnTargets;

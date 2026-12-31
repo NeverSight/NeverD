@@ -33,6 +33,8 @@
 
 namespace neverd {
 
+class ImageCallIndexes;
+
 /// What every run reads of an image's symbols: the padding-boundary guesses
 /// (BinaryImage::boundaryGuessFunctionStarts) and the starts of the other
 /// function symbols, sorted and each once.  An image holds tens of thousands
@@ -40,7 +42,8 @@ namespace neverd {
 /// keeps it for the image its owner leaves unchanged; the tables it was read
 /// from guard it, as Impl::matches guards the facts.
 struct PipelineAnalysisCache::SymbolInventory {
-  explicit SymbolInventory(const BinaryImage &Img);
+  SymbolInventory(const BinaryImage &Img,
+                  std::shared_ptr<const ImageCallIndexes> Calls);
 
   /// \p Img's inventory as \p Cache keeps it; one read now when \p Cache
   /// keeps none for \p Img, which it then keeps.
@@ -82,19 +85,14 @@ struct PipelineAnalysisCache::SymbolInventory {
   /// Read-only range queries share the sorted fixups of the same unchanged
   /// image across workers and successive function selections.
   const ReadOnlyBytesIndex Fixups;
+  const std::shared_ptr<const ImageCallIndexes> Calls;
 
 private:
-  const BinaryImage *Image;
-  const Symbol *SymbolData;
-  size_t SymbolCount;
-  const Export *ExportData;
-  size_t ExportCount;
   const std::pair<va_t, va_t> *RangeData;
   size_t RangeCount;
   size_t ContinuationCount;
   /// BoundaryGuesses leave out the starts code names, which detection adds.
   size_t CodeNamedCount;
-  mutable std::optional<std::map<va_t, std::string>> FunctionNames;
   mutable std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
   mutable std::optional<ItaniumVTableIndex> VirtualTables;
   mutable std::optional<std::vector<std::pair<va_t, va_t>>>

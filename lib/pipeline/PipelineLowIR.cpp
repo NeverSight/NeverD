@@ -86,6 +86,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -6621,7 +6622,7 @@ struct PipelineAnalysisCache::Impl {
     /// Shared with each run (PipelineResult::StackProbeIndex).
     const std::shared_ptr<const libc::StackProbeIndex> SharedStackProbes;
     const libc::StackProbeIndex &StackProbes;
-    const std::map<va_t, PointerVariableCallee> PointerCallees;
+    const std::map<va_t, PointerVariableCallee> &PointerCallees;
     /// What a call through each of those variables passes the arguments of
     /// (PipelineResult::CallArgumentSources), which every run shares.
     const SharedValue<std::map<va_t, va_t>> ArgumentSources;
@@ -6650,7 +6651,7 @@ struct PipelineAnalysisCache::Impl {
                   : libc::NoReturnTargetIndex::DeclaredNoReturn()),
           SharedStackProbes(std::make_shared<const libc::StackProbeIndex>(Img)),
           StackProbes(*SharedStackProbes),
-          PointerCallees(collectPointerVariableCallees(Img)),
+          PointerCallees(this->Inventory->Calls->pointerCallees()),
           ArgumentSources(callArgumentSourcesOf(Img, PointerCallees)),
           X87FloatingImports(declaredX87Imports(Img, Dbg)), Roots(Img),
           Owners(Img, Img.AArch64LinuxKernel
@@ -6888,12 +6889,11 @@ std::vector<va_t> symbolFunctionStarts(const BinaryImage &Img,
 
 } // namespace
 
-PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
+PipelineAnalysisCache::SymbolInventory::SymbolInventory(
+    const BinaryImage &Img, std::shared_ptr<const ImageCallIndexes> Calls)
     : BoundaryGuesses(Img.boundaryGuessFunctionStarts()),
       Starts(symbolFunctionStarts(Img, BoundaryGuesses)),
-      ExportStarts(exportStarts(Img)), Fixups(Img), Image(&Img),
-      SymbolData(Img.Symbols.data()), SymbolCount(Img.Symbols.size()),
-      ExportData(Img.Exports.data()), ExportCount(Img.Exports.size()),
+      ExportStarts(exportStarts(Img)), Fixups(Img), Calls(std::move(Calls)),
       RangeData(Img.KnownCodeRanges.data()),
       RangeCount(Img.KnownCodeRanges.size()),
       ContinuationCount(Img.ContinuationCodeStarts.size()),
@@ -6901,11 +6901,7 @@ PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
 
 bool PipelineAnalysisCache::SymbolInventory::readFrom(
     const BinaryImage &Img) const {
-  return Image == &Img && SymbolData == Img.Symbols.data() &&
-         SymbolCount == Img.Symbols.size() &&
-         ExportData == Img.Exports.data() &&
-         ExportCount == Img.Exports.size() &&
-         RangeData == Img.KnownCodeRanges.data() &&
+  return Calls->readFrom(Img) && RangeData == Img.KnownCodeRanges.data() &&
          RangeCount == Img.KnownCodeRanges.size() &&
          ContinuationCount == Img.ContinuationCodeStarts.size() &&
          CodeNamedCount == Img.CodeNamedFunctionStarts.size();
@@ -6923,9 +6919,8 @@ PipelineAnalysisCache::SymbolInventory::existingCodeOwners(
 const std::map<va_t, std::string> &
 PipelineAnalysisCache::SymbolInventory::functionNames(
     const BinaryImage &Img) const {
-  if (!FunctionNames)
-    FunctionNames = imageFunctionNames(Img);
-  return *FunctionNames;
+  assert(Calls->readFrom(Img));
+  return Calls->functionNames();
 }
 
 const std::vector<std::pair<va_t, va_t>> &
@@ -6947,8 +6942,14 @@ PipelineAnalysisCache::SymbolInventory::runtimeRoutineCalls(
 std::shared_ptr<const PipelineAnalysisCache::SymbolInventory>
 PipelineAnalysisCache::SymbolInventory::of(const BinaryImage &Img,
                                            PipelineAnalysisCache &Cache) {
-  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img))
-    Cache.Inventory = std::make_shared<const SymbolInventory>(Img);
+  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img)) {
+    const auto &Memo = Cache.CalleeSignatures;
+    auto Calls = Memo ? Memo->callIndexes(Img)
+                      : std::make_shared<const ImageCallIndexes>(Img);
+    Cache.Inventory = std::make_shared<const SymbolInventory>(Img, Calls);
+    if (Memo)
+      Memo->InventoryCalls = Calls;
+  }
   return Cache.Inventory;
 }
 
