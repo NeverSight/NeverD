@@ -22,6 +22,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/SPU/SPUFrame.h"
+#include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -204,8 +205,46 @@ bool collectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
   return true;
 }
 
-bool projectFrame(ExploredFunction &Function, const FunctionGraph &Graph,
-                  const BinaryImage &Image, std::string &) {
+void projectInsertions(ExploredFunction &Function, const FunctionGraph &Graph,
+                       const BinaryImage &Image) {
+  // Extending a walk can discover another entry between the mask
+  // and the shuffle. Keep the standalone lift in such a function.
+  if (!Function.Gaps.empty() ||
+      llvm::any_of(Function.Instructions, [](const auto &I) {
+        return I.Leaves == Transfer::IndirectJump;
+      }))
+    return;
+  for (const auto &B : Graph.Blocks) {
+    spu::InsertionShuffles Reader;
+    for (auto &I :
+         llvm::MutableArrayRef(Function.Instructions).slice(B.First, B.Count)) {
+      if (I.Template || I.Gap || I.Threaded || I.SlotAt || I.Calls ||
+          I.FallsIntoEntry || I.Leaves != Transfer::None ||
+          I.Size != spu::kInstructionBytes)
+        continue;
+      const auto *Bytes = Image.readVA(I.Address, I.Size);
+      if (!Bytes)
+        continue;
+      const auto Matches = [&](llvm::ArrayRef<LowOp> Original) {
+        const auto Ops = Function.Ops[I];
+        if (Original.size() != Ops.size())
+          return false;
+        for (size_t N = 0; N < Ops.size(); ++N)
+          if (Ops[N].Elements || Function.Ops.expand(I, Ops[N]) != Original[N])
+            return false;
+        return true;
+      };
+      const auto Short = Reader.read(
+          I.Address, llvm::support::endian::read32be(Bytes), Matches);
+      if (!Short.empty())
+        Function.Ops.fuse({&I, 1}, Short);
+    }
+  }
+}
+
+bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
+               const BinaryImage &Image, std::string &) {
+  projectInsertions(Function, Graph, Image);
   // Ordinary leaf arithmetic needs no frame analysis.
   if (!llvm::any_of(Function.Instructions, [&](const auto &I) {
         return !I.Template && llvm::any_of(Function.Ops[I], [](const auto &Op) {
@@ -252,7 +291,7 @@ RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   // A conditional indirect transfer jumps over its own return or branch
   // when the test fails.
   Model.GuardsInstructions = true;
-  Model.SettleGraph = projectFrame;
+  Model.SettleGraph = settleSPU;
   Model.bindConvention();
   for (unsigned L = 0; L < kMaxSaves * spu::kWordsPerRegister; ++L)
     Model.CallPreserved[kSavedCell + L] = 1;

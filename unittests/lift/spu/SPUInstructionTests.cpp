@@ -15,6 +15,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/NdOpEmulator.h"
+#include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPULifter.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
@@ -161,6 +162,69 @@ TEST_F(SPUInstruction, InsertionControlsSelectThePreferredElement) {
   expect(3, {0x10111213, 0x00010203, 0x18191a1b, 0x1c1d1e1f});
   execute(0x3ae14203); // cdx $3,$4,$5
   expect(3, {0x00010203, 0x04050607, 0x18191a1b, 0x1c1d1e1f});
+}
+
+TEST_F(SPUInstruction, WholeWordInsertionsPreserveAliasedInputs) {
+  // Target r3 aliases the source, r7 aliases the old value, and r6 is
+  // the control register. All inputs belong to the state before SHUFB.
+  const Words Source{0x01234567, 0x89abcdef, 0x13371337, 0x76543210};
+  const Words Old{0xaabbccdd, 0x44332211, 0xefbeadde, 0x03020100};
+  for (auto Mask : {0x3ec00206u, 0x3ee00206u, 0x3ac14206u, 0x3ae14206u})
+    for (unsigned Offset = 0; Offset < spu::kQuadwordBytes; ++Offset)
+      for (auto Shuffle : {0xb061c186u, 0xb0e1c186u, 0xb0c1c186u}) {
+        spu::InsertionShuffles Reader;
+        const auto Matches = [&](llvm::ArrayRef<LowOp> Actual) {
+          return Actual == llvm::ArrayRef<LowOp>(Ops);
+        };
+        set(3, Source);
+        set(4, {Offset, 0, 0, 0});
+        set(5, {0xfffffffd, 0, 0, 0});
+        set(7, Old);
+        execute(Mask);
+        ASSERT_TRUE(Reader.read(0, Mask, Matches).empty());
+        translate(Shuffle, spu::kInstructionBytes);
+        const auto Short =
+            Reader.read(spu::kInstructionBytes, Shuffle, Matches);
+        ASSERT_FALSE(Short.empty());
+        EXPECT_LT(Short.size(), Ops.size());
+        for (const auto &Op : Short)
+          ASSERT_TRUE(CPU.step(Op));
+        const unsigned Size =
+            Mask == 0x3ee00206u || Mask == 0x3ae14206u ? 2 : 1;
+        const unsigned At =
+            Mask == 0x3ac14206u || Mask == 0x3ae14206u ? Offset - 3 : Offset;
+        const unsigned First =
+            (At & (spu::kQuadwordBytes - Size * spu::kWordBytes)) /
+            spu::kWordBytes;
+        Words Want = Old;
+        for (unsigned L = 0; L < Size; ++L)
+          Want[First + L] = Source[L];
+        expect(Shuffle == 0xb061c186u   ? 3
+               : Shuffle == 0xb0e1c186u ? 7
+                                        : 6,
+               Want);
+      }
+}
+
+TEST_F(SPUInstruction, AnInsertionNeedsAnUnbrokenRunOfOriginalOperations) {
+  const auto Yes = [](llvm::ArrayRef<LowOp>) { return true; };
+  const auto No = [](llvm::ArrayRef<LowOp>) { return false; };
+  const uint32_t Mask = 0x3ec00206, Shuffle = 0xb061c186;
+  spu::InsertionShuffles Reader;
+  EXPECT_TRUE(Reader.read(0, Mask, No).empty());
+  EXPECT_TRUE(Reader.read(4, Shuffle, Yes).empty());
+  Reader.read(0, Mask, Yes);
+  EXPECT_TRUE(Reader.read(8, Shuffle, Yes).empty());
+  Reader.read(0, Mask, Yes);
+  Reader.read(4, 0x04000186, Yes); // ori $6,$3,0
+  EXPECT_TRUE(Reader.read(8, Shuffle, Yes).empty());
+  Reader.read(0, Mask, Yes);
+  EXPECT_TRUE(Reader.read(4, Shuffle, No).empty());
+  Reader.read(0, Mask, Yes);
+  Reader.read(4, 0x24000087, Yes); // stqd $7,0($1)
+  EXPECT_FALSE(Reader.read(8, Shuffle, Yes).empty());
+  EXPECT_FALSE(Reader.read(12, 0xb0c1c186, Yes).empty()); // writes r6
+  EXPECT_TRUE(Reader.read(16, Shuffle, Yes).empty());
 }
 
 TEST_F(SPUInstruction, QuadwordCountsComeFromOneWordAndIncludeSaturation) {

@@ -161,6 +161,44 @@ TEST(FastSPU, AWordRotationReadsTheSecondIncomingWord) {
   EXPECT_EQ(Out.find("__spu_entry_word"), std::string::npos) << Out;
 }
 
+TEST(FastSPU, AWordInsertionDoesNotConsumeTheRestOfTheSourceRegister) {
+  // il $5,0; cwd $6,0($4); shufb $3,$3,$5,$6; bi $0
+  const auto Image = spuWords({0x40800005, 0x3ec00206, 0xb0614186, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "inserted"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("inserted(uint32_t r3, uint32_t r4)"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Out.find("r3_in"), std::string::npos) << Out;
+  EXPECT_EQ(Stats.Instructions, 4u);
+}
+
+TEST(FastSPU, AReplacedInsertionMaskRetainsTheFullShuffle) {
+  // ori $6,$3,0 overwrites the word mask before the shuffle.
+  const auto Image = spuWords({0x3ec00206, 0x04000186, 0xb0614186, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "bytes"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r3_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r5_in"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, AJumpIntoTheShuffleCanBypassItsControl) {
+  // brz $8,join; cwd $6,0($4); join: shufb $3,$3,$5,$6
+  const auto Direct =
+      spuWords({0x40800005, 0x20000108, 0x3ec00206, 0xb0614186, 0x35000000});
+  // brnz $8,setup; ila $9,20; bi $9; setup: cwd; shufb
+  const auto Indirect =
+      spuWords({0x40800005, 0x21000188, 0x42000a09, 0x35000480, 0x3ec00206,
+                0xb0614186, 0x35000000});
+  for (const auto *Image : {&Direct, &Indirect}) {
+    fast::FastDecompileStats Stats;
+    const auto Text = fasttest::decompile(*Image, {{0, "joined"}}, &Stats);
+    EXPECT_EQ(Stats.LeftOut, 1u) << Text;
+    EXPECT_TRUE(fasttest::functionText(Text, "joined").empty()) << Text;
+  }
+}
+
 TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
   // a $74,$3,$4; ai $3,$74,1; bi $0
   const uint8_t Code[] = {0x18, 0x01, 0x01, 0xca, 0x1c, 0x00,

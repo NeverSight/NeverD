@@ -16,6 +16,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/SPU/Instruction.h"
+#include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -78,8 +79,8 @@ IntegerControl transfer(Instruction D, uint32_t PC) {
 struct State : IntegerLiftState {
   const Instruction D;
 
-  State(const cs_insn &I, Instruction D, std::vector<LowOp> &Ops)
-      : IntegerLiftState(I.address, I.size, Ops, kWordBytes), D(D) {}
+  State(va_t PC, Instruction D, std::vector<LowOp> &Ops)
+      : IntegerLiftState(PC, kInstructionBytes, Ops, kWordBytes), D(D) {}
 
   static NdVar lane(unsigned R, unsigned L = 0) {
     return NdVar::reg(word(R, L), kWordBytes);
@@ -438,6 +439,23 @@ struct State : IntegerLiftState {
     return select(Below(0x80), Value, Special);
   }
 
+  // The first word of an inserted element selects bytes 0..3 of RA,
+  // the second (for a doubleword) bytes 4..7.
+  static uint32_t insertionControl(unsigned SourceWord) {
+    return 0x00010203u + SourceWord * 0x04040404u;
+  }
+
+  void insertWords(unsigned ElementWords) {
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L) {
+      const unsigned From = L % ElementWords;
+      const NdVar Take =
+          op(NdOp::INT_EQUAL, lane(D.rc(), L), imm(insertionControl(From)), 1);
+      Result[L] = select(Take, lane(D.ra(), From), lane(D.rb(), L));
+    }
+    write(D.rt(), Result);
+  }
+
   Words shuffle() {
     Words Pairs;
     for (unsigned J = 0; J < Pairs.size(); ++J) {
@@ -525,7 +543,7 @@ struct State : IntegerLiftState {
       const uint32_t Keep = 0x10111213u + Start * 0x01010101u;
       if (Size >= kWordBytes) {
         const unsigned At = Start & ~(Size - 1);
-        const uint32_t Take = 0x00010203u + (Start - At) * 0x01010101u;
+        const uint32_t Take = insertionControl((Start - At) / kWordBytes);
         Result[L] = select(op(NdOp::INT_EQUAL, Index, imm(At), 1), imm(Take),
                            imm(Keep));
         continue;
@@ -776,6 +794,62 @@ struct State : IntegerLiftState {
 
 } // namespace
 
+llvm::ArrayRef<LowOp> InsertionShuffles::read(
+    va_t PC, uint32_t Word,
+    llvm::function_ref<bool(llvm::ArrayRef<LowOp>)> Matches) {
+  const unsigned Available = Next == PC ? ElementWords : 0;
+  ElementWords = 0;
+  if (!validPC(PC))
+    return {};
+  const Instruction D(Word);
+  unsigned Produces = 0;
+  switch (D.opcode()) {
+  case Opcode::CWD:
+  case Opcode::CWX:
+    Produces = 1;
+    break;
+  case Opcode::CDD:
+  case Opcode::CDX:
+    Produces = 2;
+    break;
+  case Opcode::SHUFB:
+    if (!Available || D.rc() != Control)
+      return {};
+    break;
+  case Opcode::STQD:
+  case Opcode::STQX:
+  case Opcode::STQA:
+  case Opcode::STQR:
+  case Opcode::NOP:
+  case Opcode::LNOP:
+    // No register changes between the mask and the shuffle.
+    if (!Available)
+      return {};
+    break;
+  default:
+    return {};
+  }
+
+  Scratch.clear();
+  State Original(PC, D, Scratch);
+  if (!Original.run() || !Matches(Scratch))
+    return {};
+  Next = PC + kInstructionBytes;
+  if (Produces) {
+    Control = D.rt();
+    ElementWords = Produces;
+    return {};
+  }
+  ElementWords = Available;
+  if (D.opcode() != Opcode::SHUFB)
+    return {};
+  if (D.rt() == Control)
+    ElementWords = 0;
+  Scratch.clear();
+  State(PC, D, Scratch).insertWords(Available);
+  return Scratch;
+}
+
 IntegerControl control(const cs_insn &I) {
   if (auto D = checked(I))
     return transfer(*D, I.address);
@@ -784,7 +858,7 @@ IntegerControl control(const cs_insn &I) {
 
 void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
   if (auto D = checked(I)) {
-    State S(I, *D, Ops);
+    State S(I.address, *D, Ops);
     llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
     if (S.run()) {
       Rollback.release();
