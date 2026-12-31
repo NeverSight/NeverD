@@ -63,7 +63,8 @@ public:
   private:
     const PDBTypeStream &Types;
     PDBStreamBytes::Room Copy;
-    uint32_t At = 0, Offset = 0;
+    /// The cursor can walk forward without a run lookup in [At, NextRun).
+    uint32_t At = 0, Offset = 0, NextRun = 0;
   };
 
 private:
@@ -74,7 +75,10 @@ private:
   llvm::ArrayRef<uint8_t> read(uint32_t Offset, uint32_t Size,
                                PDBStreamBytes::Room &Copy) const;
   /// The bytes of the record at \p Offset with its prefix, or zero.
-  uint32_t recordBytes(uint32_t Offset, PDBStreamBytes::Room &Copy) const;
+  /// \p Block holds the rest of the file block from the current offset.
+  /// On success it advances to the next record or becomes empty.
+  uint32_t recordBytes(uint32_t Offset, PDBStreamBytes::Room &Copy,
+                       llvm::ArrayRef<uint8_t> &Block) const;
   /// Where each run of records begins, which the file lists every few
   /// thousand bytes, or found by reading every record's length; and where
   /// the file has the hash of every record's name.

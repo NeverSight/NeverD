@@ -2891,10 +2891,16 @@ TEST(HighCPointerAddresses, NumbersOfAMovedImageAreNoAddresses) {
   };
   for (const BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
-    for (const bool Fixed : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << unsigned(Format) << ':' << Fixed);
-      BinaryImage Img =
-          makeImageObjectFixture(Value, {'G', 'N', 'U', 0, 1, 2, 3, 0}, false);
+    for (const auto [Fixed, Tail] : {std::pair{false, false},
+                                     {true, false},
+                                     {false, true},
+                                     {true, true}}) {
+      SCOPED_TRACE(::testing::Message()
+                   << unsigned(Format) << ':' << Fixed << ':' << Tail);
+      std::vector<uint8_t> Bytes{'G', 'N', 'U', 0};
+      if (Tail)
+        Bytes.insert(Bytes.end(), {1, 2, 3, 0});
+      BinaryImage Img = makeImageObjectFixture(Value, std::move(Bytes), false);
       Img.Format = Format;
       Img.Base = 0;
       Img.LoadsAtLinkAddress = Fixed;
@@ -2911,13 +2917,26 @@ TEST(HighCPointerAddresses, NumbersOfAMovedImageAreNoAddresses) {
                                               HighExpr::makeConst(Value, 8)),
                           Word)));
       const std::string Source = emitFunctions(Functions, Arch::X64, &Img);
+      // An escaping pointer to the start of a larger object must keep
+      // its tail. A complete string can stand on its own.
+      const auto Address = Tail ? "&g_4C8_bytes[0]" : "\"GNU\"";
       for (const char *Name : {"size", "passes"}) {
         const std::string Body = BodyOf(Source, Name);
         EXPECT_EQ(Body.find("0x4C8") != std::string::npos, !Fixed) << Source;
-        EXPECT_EQ(Body.find("\"GNU\"") != std::string::npos, Fixed) << Source;
+        EXPECT_EQ(Body.find(Address) != std::string::npos, Fixed) << Source;
       }
-      EXPECT_NE(BodyOf(Source, "names").find("\"GNU\""), std::string::npos)
+      EXPECT_NE(BodyOf(Source, "names").find(Address), std::string::npos)
           << Source;
+      if (Tail && !Fixed)
+        compileAndRunCallOrdering(Source + R"c(
+int64_t keep(uint64_t x) { return (int64_t)x; }
+int main(void) {
+  const unsigned char *p = (const unsigned char *)(uintptr_t)names(0);
+  return size(0) != 0x4c8 || passes(0) != 0x4c8 ||
+         p[0] != 'G' || p[3] != 0 || p[4] != 1 || p[6] != 3;
+}
+)c",
+                                  /*TrapUndefined=*/true);
       if (!Fixed)
         EXPECT_NE(BodyOf(Source, "member").find("arg0 + 0x4C8"),
                   std::string::npos)
@@ -4328,13 +4347,34 @@ TEST(HighCPointerAddresses, ACharacterBeforeZerosIsTheTextItsParameterTakes) {
       NdOp::INT_ZEXT, HighExpr::makeLoad(word(0), NdType::makeInt(1, false)));
   Character->Type = U64;
   returnValue(First, Character);
-  for (const bool Defined : {false, true}) {
-    SCOPED_TRACE(Defined);
+  // A char pointer alone does not bound storage. Keep the original
+  // buffer case as well as two sections known to end at their terminators.
+  for (const auto [Defined, Bounded] :
+       {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+    SCOPED_TRACE(::testing::Message() << Defined << ':' << Bounded);
+    BinaryImage Data = Img;
+    if (Bounded)
+      for (const auto Addr : {Letter, Wide}) {
+        Section Sec;
+        Sec.VA = Addr;
+        Sec.Size = Sec.FileSz = Addr == Letter ? 4 : 8;
+        Sec.Flags = SegmentFlags::Readable;
+        Data.Sections.push_back(Sec);
+      }
     const std::string Source =
         emit(Defined ? std::vector<HighFunc>{both(), First}
                      : std::vector<HighFunc>{both()},
-             Dbg, "", {}, &Img);
-    EXPECT_NE(Source.find("first_of(\"x\")"), std::string::npos) << Source;
+             Dbg, "", {}, &Data);
+    EXPECT_EQ(Source.find("first_of(\"x\")") != std::string::npos, Bounded)
+        << Source;
+    if (!Bounded && !Defined)
+      compileAndRunCallOrdering(Source + R"c(
+uint64_t first_of(char *text) {
+  return text[0] == 'x' ? text[16] : text[0];
+}
+int main(void) { return both() == 'a' * 256 + 'a' ? 0 : 1; }
+)c",
+                                /*TrapUndefined=*/true);
     expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types",
                                       "-Werror=int-conversion"});
     if (Defined)

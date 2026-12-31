@@ -73,18 +73,21 @@ std::optional<CVType> PDBTypeStream::Reader::find(TypeIndex Type) {
   const uint32_t Index = Type.getIndex();
   if (Index < Types.First || Index >= Types.Past)
     return std::nullopt;
-  const RunStart &Run = *std::prev(
-      llvm::upper_bound(Types.Runs, Index, [](uint32_t I, const RunStart &R) {
-        return I < R.Type;
-      }));
-  if (At < Run.Type || At > Index) {
+  if (Index < At || Index >= NextRun) {
+    const auto Next =
+        llvm::upper_bound(Types.Runs, Index, [](uint32_t I, const RunStart &R) {
+          return I < R.Type;
+        });
+    const RunStart &Run = *std::prev(Next);
     At = Run.Type;
     Offset = Run.Offset;
+    NextRun = Next == Types.Runs.end() ? Types.Past : Next->Type;
   }
+  llvm::ArrayRef<uint8_t> Block;
   for (;;) {
-    const uint32_t Bytes = Types.recordBytes(Offset, Copy);
+    const uint32_t Bytes = Types.recordBytes(Offset, Copy, Block);
     if (Bytes == 0) {
-      At = 0;
+      NextRun = 0;
       return std::nullopt;
     }
     if (At == Index)
@@ -101,14 +104,26 @@ llvm::ArrayRef<uint8_t> PDBTypeStream::read(uint32_t Offset, uint32_t Size,
   return Stream.read(Offset + sizeof(llvm::pdb::TpiStreamHeader), Size, Copy);
 }
 
-uint32_t PDBTypeStream::recordBytes(uint32_t Offset,
-                                    PDBStreamBytes::Room &Copy) const {
-  const auto Prefix = read(Offset, sizeof(RecordPrefix), Copy);
+uint32_t PDBTypeStream::recordBytes(uint32_t Offset, PDBStreamBytes::Room &Copy,
+                                    llvm::ArrayRef<uint8_t> &Block) const {
+  // Most lookups walk several adjacent length prefixes. Map their file
+  // block once. The last prefix can itself straddle discontiguous blocks.
+  if (Block.empty()) {
+    if (Offset >= RecordBytes)
+      return 0;
+    Block = Stream.blockTail(Offset + sizeof(llvm::pdb::TpiStreamHeader))
+                .take_front(RecordBytes - Offset);
+  }
+  const auto Prefix = Block.size() >= sizeof(RecordPrefix)
+                          ? Block
+                          : read(Offset, sizeof(RecordPrefix), Copy);
   if (Prefix.empty())
     return 0;
   const uint32_t Bytes = read16le(Prefix.data()) + sizeof(uint16_t);
-  return Bytes < sizeof(RecordPrefix) || Bytes > RecordBytes - Offset ? 0
-                                                                      : Bytes;
+  if (Bytes < sizeof(RecordPrefix) || Bytes > RecordBytes - Offset)
+    return 0;
+  Block = Block.drop_front(std::min<size_t>(Block.size(), Bytes));
+  return Bytes;
 }
 
 void PDBTypeStream::readRuns(const llvm::pdb::PDBFile &File,
@@ -149,10 +164,11 @@ void PDBTypeStream::readRuns(const llvm::pdb::PDBFile &File,
     return;
   Runs.assign(1, {First, 0});
   uint32_t Offset = 0;
+  llvm::ArrayRef<uint8_t> Block;
   for (uint32_t Type = First; Type < Past; ++Type) {
     if (Offset - Runs.back().Offset >= limits::debug::kPDBTypeRunBytes)
       Runs.push_back({Type, Offset});
-    const uint32_t Bytes = recordBytes(Offset, Copy);
+    const uint32_t Bytes = recordBytes(Offset, Copy, Block);
     if (Bytes == 0)
       break;
     Offset += Bytes;

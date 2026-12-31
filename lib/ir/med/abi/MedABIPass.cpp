@@ -5033,6 +5033,11 @@ void recoverCallAbi(
       // A forwarder sets none of them: its callers did.
       if (UnboundIndirect)
         IndirectPrefix = std::max(IndirectPrefix, HandedOnRegisters - 1);
+      const bool OpenStubRegisters =
+          IsDirectImport && UseVariableArity && OpenVariadicArity &&
+          Convention && Convention->VariadicImportArgumentsInRegisters &&
+          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
+          !HeaderVariadic;
       int ReadPrefix = 0;
       const CalleeEntryRegisters *EntryInputs = nullptr;
       if (EntryRegisterReads && CalleeRegArgs < 0 && !CI.IsIndirect &&
@@ -5048,8 +5053,29 @@ void recoverCallAbi(
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K) {
           if (UnboundIndirect && K > IndirectPrefix)
             break;
-          if ((UseExternalArity || UseVariableArity) && K >= CalleeRegArgs)
-            break;
+          // A PLT stub borrows the named prefix of a variadic definition.
+          // Extend only the total, and only for consecutive arguments set
+          // in this block or on every way into a join at the call.
+          if ((UseExternalArity || UseVariableArity) && K >= CalleeRegArgs) {
+            if (!OpenStubRegisters || (K > 0 && !FoundMask[K - 1]))
+              break;
+            MedVar Value = Found[K];
+            if (!SetInBlock[K]) {
+              const auto *Phi = argPhiReachingCall(
+                  Func, Blk, static_cast<int>(OI), TRI, K, IntegerLayout, Fmt);
+              if (!Phi)
+                break;
+              Value = Phi->Output;
+            }
+            if (isEntryValueOf(Func, Value, IntParamRegs[K], DefSites) ||
+                (!Value.isConst() &&
+                 !setOnEveryWay(Func, Value, callLeftovers(), DefSites)))
+              break;
+            Found[K] = Value;
+            FoundMask[K] = true;
+            CalleeArgs = std::max(CalleeArgs, K + 1);
+            continue;
+          }
           if (FoundMask[K])
             continue;
           if (K > 0 && !FoundMask[K - 1])
@@ -6264,8 +6290,13 @@ void recoverCallAbi(
         // library's variadic routine is one, as its tables or prototype say:
         // gawk's `xor eax, eax` before `sscanf` passes no vector, whatever an
         // earlier conversion left in XMM0.
+        // A PLT stub borrows the local definition's variadic layout. It is
+        // the definition that saves the vectors. Keep the stub as the target.
+        const va_t VectorCountEntry =
+            OpenVariadicArity ? VariadicEntry : FPEntry;
         if (!CI.IsIndirect && Op.VariadicVectorCount >= 0 &&
-            ((VectorArgumentCallees && VectorArgumentCallees->count(FPEntry)) ||
+            ((VectorArgumentCallees &&
+              VectorArgumentCallees->count(VectorCountEntry)) ||
              (Img && importIsVariadic(*Img, CI.TargetAddr))))
           FPLimit = std::min<int>(FPLimit, Op.VariadicVectorCount);
         // Width and count of FP arguments a pure tail-call forwarder passes
