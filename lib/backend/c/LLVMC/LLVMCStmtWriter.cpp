@@ -1372,14 +1372,18 @@ bool LLVMCWriter::priorUnknownStoreTo(const llvm::Instruction *SI,
 
 const llvm::CallBase *
 LLVMCWriter::leftoverPackedSiblingFill(const llvm::StoreInst &SI) const {
+  // Ordinary stores cannot fill an argument-list sibling. Check their
+  // destination before walking the predecessor chain for a matching call.
+  if (FrameSlots.empty())
+    return nullptr;
+  auto DestOff = syntheticFrameOwnerOff(SI.getPointerOperand());
+  if (!DestOff || !isLeftoverArgListSibling(*DestOff))
+    return nullptr;
   const llvm::CallBase *Call = leftoverPackedCallResult(SI.getParent());
   if (!Call)
     return nullptr;
   const llvm::Value *Stored = SI.getValueOperand();
   const uint16_t Size = llvmAccessSize(Stored->getType());
-  auto DestOff = syntheticFrameOwnerOff(SI.getPointerOperand());
-  if (!DestOff || !isLeftoverArgListSibling(*DestOff))
-    return nullptr;
   if (isUnknownPlaceholder(Stored) || peelsToUnknown(Stored))
     return Call;
   if (Size < 16)
@@ -1393,12 +1397,10 @@ LLVMCWriter::leftoverPackedSiblingFill(const llvm::StoreInst &SI) const {
 }
 
 bool LLVMCWriter::storeIsLeftoverHomeUndef(const llvm::StoreInst &SI) const {
-  if (!peelsToUnknown(SI.getValueOperand()))
-    return false;
-  if (!leftoverPackedCallResult(SI.getParent()))
+  if (FrameSlots.empty() || !peelsToUnknown(SI.getValueOperand()))
     return false;
   auto Home = syntheticFrameOwnerOff(SI.getPointerOperand());
-  if (!Home)
+  if (!Home || !leftoverPackedCallResult(SI.getParent()))
     return false;
   unsigned Looked = 0;
   for (const llvm::Instruction *Next = SI.getNextNode();
