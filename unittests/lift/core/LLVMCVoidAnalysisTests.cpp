@@ -852,9 +852,8 @@ TEST(LLVMCVoidAnalysis, FreezeOfAnAddressModeLoadKeepsTheBytesItLoaded) {
     const size_t At = Text.find(" = ((uint32_t)((uint8_t)");
     ASSERT_NE(At, std::string::npos) << Text;
     const size_t Line = Text.rfind('\n', At) + 1;
-    EXPECT_EQ(
-        llvm::StringRef(Text).slice(Line, At).trim().rtrim("0123456789"),
-        "printable")
+    EXPECT_EQ(llvm::StringRef(Text).slice(Line, At).trim().rtrim("0123456789"),
+              "printable")
         << Text;
     EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
   }
@@ -1454,6 +1453,167 @@ int main(void) {
   for (const char *Level : {"-O0", "-O2"})
     compileAndRun(Source,
                   {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeChecksTheLanesPassedToAVectorCall) {
+  // The callee reads a complete vector. Neither the overwritten poison seed
+  // nor any intermediate insert is the argument the C expression evaluates.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare <2 x i64> @exchange_lanes(<2 x i64>)
+define i64 @read_lane(i64 %x, i64 %y, ptr %save) {
+  %second = insertelement <2 x i64> poison, i64 %y, i32 1
+  %both = insertelement <2 x i64> %second, i64 %x, i32 0
+  %pair = call <2 x i64> @exchange_lanes(<2 x i64> %both)
+  %item = extractelement <2 x i64> %pair, i32 1
+  %chosen = freeze i64 %item
+  store i64 %chosen, ptr %save
+  ret i64 %chosen
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  Source += R"(
+typedef uint64_t words __attribute__((vector_size(16)));
+static unsigned calls;
+words exchange_lanes(words input) {
+  ++calls;
+  return (words){input[1], input[0] * 7 + input[1]};
+}
+int main(void) {
+  uint64_t saved;
+  for (uint64_t x = 1; x <= 64; ++x) {
+    uint64_t y = UINT64_MAX - x * 2;
+    if (read_lane(x, y, &saved) != x * 7 + y ||
+        calls != x || saved != x * 7 + y) return 1;
+  }
+  return 0;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source,
+                  {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeOfACallRequiresEveryVectorLane) {
+  for (unsigned Case = 0; Case != 3; ++Case) {
+    SCOPED_TRACE(Case);
+    llvm::LLVMContext Context;
+    llvm::Module Module("missing-lane", Context);
+    llvm::IRBuilder<> B(Context);
+    auto *Word = B.getInt64Ty();
+    auto *Pair = llvm::FixedVectorType::get(Word, 2);
+    auto *Function = llvm::Function::Create(
+        llvm::FunctionType::get(Word, {Word, B.getDoubleTy()}, false),
+        llvm::GlobalValue::ExternalLinkage, "missing_lane", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Function));
+    auto *Args = B.CreateInsertElement(llvm::PoisonValue::get(Pair),
+                                       Function->getArg(0), B.getInt32(0));
+    if (Case != 0) {
+      // A present lane can itself be poison or a conversion unsafe in C.
+      llvm::Value *Last = llvm::PoisonValue::get(Word);
+      if (Case == 2)
+        Last = B.CreateFPToUI(Function->getArg(1), Word);
+      Args = B.CreateInsertElement(Args, Last, B.getInt32(1));
+    }
+    auto Callee = Module.getOrInsertFunction(
+        "combine_lanes", llvm::FunctionType::get(Word, {Pair}, false));
+    B.CreateRet(B.CreateFreeze(B.CreateCall(Callee, {Args})));
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Out, {}),
+                 std::runtime_error);
+  }
+}
+
+TEST(LLVMCVoidAnalysis, FreezeDoesNotReadOutsideAVectorResult) {
+  // Normalization reduces the out-of-range extraction to poison. Freeze
+  // may pick any stable word, without subscripting the vector in C.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+declare <2 x i64> @two_words(i64)
+define i64 @bad_subscript(i64 %x, ptr %saved) {
+  %pair = call <2 x i64> @two_words(i64 %x)
+  %outside = extractelement <2 x i64> %pair, i32 2
+  %chosen = freeze i64 %outside
+  store i64 %chosen, ptr %saved
+  ret i64 %chosen
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, {}));
+  Source += R"(
+typedef uint64_t words __attribute__((vector_size(16)));
+static unsigned calls;
+words two_words(uint64_t x) { ++calls; return (words){x, x}; }
+int main(void) {
+  uint64_t saved;
+  uint64_t result = bad_subscript(23, &saved);
+  return result != saved || calls != 1;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source,
+                  {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCVoidAnalysis, FreezeReadsAWin64CallOnceAndChecksItsArgument) {
+  for (bool Missing : {false, true}) {
+    llvm::LLVMContext Context;
+    llvm::Module Module("frozen-call", Context);
+    Module.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(Context);
+    auto *Real = B.getDoubleTy();
+    auto *Signature = llvm::FunctionType::get(Real, {Real}, false);
+    auto *Callee = llvm::Function::Create(
+        Signature, llvm::GlobalValue::ExternalLinkage, "adjust", Module);
+    Callee->setCallingConv(llvm::CallingConv::Win64);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(Real, {Real, B.getPtrTy()}, false),
+        llvm::GlobalValue::ExternalLinkage, "measured", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    llvm::Value *Arg = F->getArg(0);
+    if (Missing)
+      Arg = llvm::PoisonValue::get(Real);
+    auto *Call = B.CreateCall(Callee, {Arg});
+    Call->setCallingConv(llvm::CallingConv::Win64);
+    auto *Chosen = B.CreateFreeze(Call);
+    B.CreateStore(Chosen, F->getArg(1));
+    B.CreateRet(Chosen);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    neverd::CEmitterOptions Options;
+    Options.TheArch = neverd::Arch::X64;
+    Options.Format = neverd::BinaryFormat::COFF;
+    if (Missing) {
+      EXPECT_THROW(neverd::LLVMCEmitter().emit(Module, Out, Options),
+                   std::runtime_error);
+      continue;
+    }
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, Options));
+    Source += R"(
+static unsigned calls;
+double adjust(double x) { ++calls; return x * 2.0 + 0.5; }
+int main(void) {
+  double saved;
+  double result = measured(-12.0, &saved);
+  return result != -23.5 || saved != result || calls != 1;
+}
+)";
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Source,
+                    {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+  }
 }
 
 TEST(LLVMCVoidAnalysis, FreezeReadsFloatingValues) {
