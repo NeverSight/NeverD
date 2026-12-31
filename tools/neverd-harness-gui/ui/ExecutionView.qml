@@ -234,11 +234,13 @@ ColumnLayout {
                 if (!trace.active) return ""
                 if (trace.usage.preflighting) return qsTr("Summarizing earlier messages before requesting an answer.")
                 if (trace.usage.compacting) return qsTr("Compacting context…")
+                if (r?.waitingForExpert) return qsTr("Waiting for expert %1…").arg(r.waitingForExpert)
                 const name = r?.tool || ""
                 const tool = name === "read_project_file" ? qsTr("Read project file")
                     : name === "ask_advisor" ? qsTranslate("AdvisorDialog", "Advisor")
                     : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
                     : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
+                    : name === "read_subagent" ? qsTranslate("ExpertTeam", "Expert team")
                     : name === "spawn_subagent" || name === "followup_subagent"
                         ? (trace.childrenInRun.length > 1 ? "" : qsTranslate("neverd::harness::ResearchRuntime", "Subtask"))
                     : name === "submit_result" ? "" : name

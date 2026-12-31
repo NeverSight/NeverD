@@ -453,6 +453,83 @@ void WorkspaceScreen::objectTransfer(QString object, bool importing) {
   Back = [this] { memory(); };
 }
 
+namespace {
+QString questionStatus(const QVariantMap &row) {
+  const auto status = field(row, "status");
+  if (status == "queued")
+    return guiText("ExecutionView", "Queued");
+  if (status == "working")
+    return guiText("ExecutionView", "Running");
+  if (status == "succeeded")
+    return guiText("ExpertTeam", "Done without a check");
+  if (status == "cancelled")
+    return guiText("ExecutionView", "Stopped");
+  if (status == "interrupted")
+    return guiText("GoalStrip", "Last run interrupted");
+  if (status == "exhausted")
+    return guiText("ExpertTeam", "Limit reached");
+  if (status == "blocked")
+    return guiText("GoalStrip", "Needs attention");
+  return guiText("ExecutionView", "Failed");
+}
+
+QString questionDetails(const QVariantMap &row, const QVariantMap &info,
+                        const QString &full) {
+  QStringList lines;
+  if (field(row, "source") == "user")
+    lines << guiText("ExpertTeam", "Assigned by you");
+  else if (field(row, "source") == "agent")
+    lines << guiText("ExpertTeam", "Assigned by the agent");
+  lines << field(row, "assignment") << field(info, "activity");
+  const auto updates =
+      info.value("updatesApplied", row.value("updates_applied")).toInt();
+  if (updates)
+    lines << guiText("ExpertTeam", "Updates applied: %1").arg(updates)
+          << info.value("lastUpdate", row.value("last_update")).toString();
+  if (info.value("pendingUpdates").toInt())
+    lines << guiText("ExpertTeam", "Updates pending: %1")
+                 .arg(field(info, "pendingUpdates"));
+  const auto used = info.value("tokens", row.value("tokens")).toLongLong();
+  const auto limit = row.value("token_budget").toLongLong();
+  if (used || limit) {
+    const auto estimated =
+        info.value("estimated", row.value("estimated")).toBool();
+    auto tokens = (estimated ? "≈ " : "") + QLocale().toString(used);
+    if (limit)
+      tokens += "/" + QLocale().toString(limit);
+    lines << guiText("ExpertTeam", "%1 tokens").arg(tokens);
+  }
+  if (row.value("time_limit_seconds").toInt())
+    lines << guiText("ExpertTeam", "Time limit (s)") + " · " +
+                 field(row, "time_limit_seconds");
+  lines << field(row, "issue");
+  if (field(row, "status") == "succeeded" && row.value("truncated").toBool() &&
+      full.isEmpty())
+    lines << guiText("neverd::harness::HarnessServer",
+                     "Full expert answer unavailable.");
+  lines.removeAll(QString{});
+  const auto answer = full.isEmpty() ? field(row, "answer") : full;
+  if (!answer.isEmpty())
+    lines << "" << answer;
+  return lines.join('\n');
+}
+} // namespace
+
+QString WorkspaceScreen::expertStatus() const {
+  const auto waiting = field(usage().value("run").toMap(), "waitingForExpert");
+  if (!waiting.isEmpty())
+    return guiText("ExecutionView", "Waiting for expert %1…").arg(waiting);
+  const auto active = isSide() ? side()->expertActivity().size()
+                               : Client.expertActivity().size();
+  if (active)
+    return guiText("ExpertTeam", "%1 active").arg(active);
+  const auto team = isSide() ? side()->expertTeam() : Client.expertTeam();
+  const auto latest = team.value(0).toMap();
+  if (!latest.contains("source") || latest.contains("target"))
+    return {};
+  return field(latest, "task_name") + " · " + questionStatus(latest);
+}
+
 void WorkspaceScreen::experts() {
   auto team = isSide() ? side()->expertTeam() : Client.expertTeam();
   const auto activity =
@@ -468,18 +545,28 @@ void WorkspaceScreen::experts() {
     const auto row = item.toMap();
     auto job = field(row, "job_id");
     auto name = field(row, "task_name");
-    auto title = name + "  ·  " + field(row, "status");
-    choose(title, [this, row, job, name, title, info = activity.value(job)] {
+    const bool question = !row.contains("target") && !row.contains("batch_id");
+    const auto title = name + "  ·  " +
+                       (question ? questionStatus(row) : field(row, "status"));
+    const auto info = activity.value(job).toMap();
+    const auto receipt = [row, info] {
       auto detail = row;
-      if (info.isValid())
+      if (!info.isEmpty())
         detail["activity"] = info;
-      auto report =
-          QString::fromUtf8(QJsonDocument::fromVariant(detail).toJson());
-      if (row.value("active").toBool()) {
+      return QString::fromUtf8(QJsonDocument::fromVariant(detail).toJson());
+    };
+    choose(title, [this, row, job, name, title, info, question, receipt] {
+      QString full;
+      if (question && row.value("truncated").toBool() &&
+          field(row, "status") == "succeeded")
+        full = Client.expertAnswer(isSide(), name, job);
+      const auto report =
+          question ? questionDetails(row, info, full) : receipt();
+      if (row.value("active").toBool() || field(row, "status") == "armed") {
         const auto button = field(row, "status") == "armed"
                                 ? guiText("ExpertTeam", "Revoke")
                                 : guiText("ModelSettings", "Cancel");
-        details(title, report, button, [this, name, job, button, title] {
+        const auto stop = [this, name, job, button, title] {
           confirm(
               button, title,
               [this, name, job] {
@@ -487,21 +574,92 @@ void WorkspaceScreen::experts() {
                   chat();
               },
               [this] { experts(); });
-        });
+        };
+        if (info.value("canSteer").toBool()) {
+          picker(title);
+          choose(guiText("ExpertTeam", "Send update"), [this, name, job] {
+            edit(name + " · " +
+                     guiText("ExpertTeam", "What should this expert change?"),
+                 {}, [this, name, job](QString text) {
+                   if (text.trimmed().isEmpty())
+                     return false;
+                   if (Client.steerExpert(isSide(), name, job, text))
+                     return true;
+                   Feedback = guiText("ExpertTeam",
+                                      "This job no longer accepts updates. "
+                                      "Reopen the team to follow up.");
+                   return false;
+                 });
+            Back = [this] { experts(); };
+          });
+          Choices.back().Summary = field(row, "assignment");
+          choose(guiText("ExecutionView", "Details"), [this, title, report] {
+            reader(title, report);
+            Back = [this] { experts(); };
+          });
+          choose(button, stop);
+        } else
+          details(title, report, button, stop);
       } else if (!field(row, "batch_id").isEmpty())
         reader(title, report);
+      else if (question)
+        details(title, report, guiText("ExpertTeam", "Ask an expert"),
+                [this, row] { expertQuestion(row); });
       else
         details(title, report, guiText("ExpertTeam", "New assignment"),
                 [this, name] { expertOptions(name, false); });
       Back = [this] { experts(); };
     });
+    Choices.back().Summary = field(row, "assignment");
+    if (question)
+      Choices.back().Details = [this, title, receipt] {
+        reader(title, receipt());
+        Back = [this] { experts(); };
+      };
   }
+  choose(guiText("ExpertTeam", "Ask an expert"), [this] { expertQuestion(); });
   choose(guiText("ExpertTeam", "New assignment"),
          [this] { expertOptions({}, false); });
   choose(guiText("ExpertTeam", "Arm check"),
          [this] { expertOptions({}, true); });
   choose(guiText("ExpertTeam", "Batch scripts"), [this] { batchOptions(); });
   choose(guiText("ReviewView", "Refresh"), [this] { experts(); });
+}
+
+void WorkspaceScreen::expertQuestion(const QVariantMap &previous) {
+  const auto limits = Client.expertLimits();
+  const auto title = guiText("ExpertTeam", "Ask an expert");
+  options(
+      {title,
+       {{"projectId", ProjectId},
+        {"sessionId", isSide() ? SideId : SessionId},
+        {"taskName", field(previous, "task_name")},
+        {"tokenBudget",
+         previous.value("token_budget", limits.value("tokens")).toLongLong()},
+        {"timeLimitSeconds",
+         previous.value("time_limit_seconds", limits.value("seconds"))
+             .toInt()}},
+       {{"taskName",
+         guiText("ExpertTeam", "Expert name · reuse a name to continue")},
+        {"task",
+         guiText("ExpertTeam", "What should this expert investigate?"),
+         {},
+         {},
+         true},
+        {"tokenBudget", guiText("GoalEditor", "Total token budget")},
+        {"timeLimitSeconds", guiText("ExpertTeam", "Time limit (s)")}},
+       title,
+       [this](const QVariantMap &data) {
+         if (Client.askExpert(isSide(), data))
+           chat();
+         else
+           Feedback = guiText("ExpertTeam",
+                              "Check the expert name, question and limits.");
+       },
+       [this] { experts(); }});
+  Choices.back().Summary =
+      guiText("ExpertTeam", "Receive an answer without a file or check. Time "
+                            "includes the queue. Model charges may apply.");
 }
 
 void WorkspaceScreen::expertOptions(QString name, bool check) {

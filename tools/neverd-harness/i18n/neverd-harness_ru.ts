@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</source>
         <source>Show failed calls only</source>
         <translation>Только неудачные вызовы</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>Ожидание ответа эксперта %1…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Signed out of %1.</source>
         <translation>Выполнен выход из %1.</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>Задать вопрос или уточнение эксперту по имени без файла и проверки.</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>Лимит времени для --ask-expert с учётом очереди (0: без ограничений).</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>Показать квитанции активных и недавних заданий экспертов в этом чате.</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>Прочитать последнюю квитанцию и полный ответ по имени.</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>Полный ответ эксперта недоступен.</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>В этом чате нет такого эксперта.</translation>
     </message>
 </context>
 <context>
@@ -8295,6 +8323,66 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Для некоторых запросов нет данных об использовании.</translation>
+    </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>Назначено вами</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>Назначено агентом</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>Учтено уточнений: %1</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>Ожидают применения: %1</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>Лимит времени (с)</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>Спросить эксперта</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>Передать файл</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>Уточнить</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>Прочитать весь ответ</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>Что нужно изменить эксперту?</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>Что нужно изучить эксперту?</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>Задание больше не принимает уточнения. Снова откройте команду, чтобы задать вопрос.</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>Уточнение получит только это задание. Лимиты не изменятся.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>Проверьте имя эксперта, вопрос и лимиты.</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>Ответ без файла и проверки. Время в очереди входит в лимит. За использование модели может взиматься плата.</translation>
     </message>
 </context>
 <context>

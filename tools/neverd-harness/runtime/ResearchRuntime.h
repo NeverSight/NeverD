@@ -130,10 +130,14 @@ public:
   bool startExpert(const Project &project, const ModelProfile &profile,
                    const QString &key, const QString &mcp,
                    const QString &worker, const QJsonObject &settings,
-                   const QJsonArray &history, QString &error);
+                   const QJsonArray &history, bool question, QString &error);
   void clearExpertChecks();
   QVariantList expertTeam() const;
   QVariantMap expertActivity() const;
+  QJsonObject expertReceipt(const QString &name) const;
+  QString expertAnswer(const QString &name, const QString &job) const;
+  bool steerExpert(const QString &name, const QString &job,
+                   const QString &text);
   bool cancelExpert(const QString &name, const QString &job);
   void stopExperts();
   void retireEngines();
@@ -184,6 +188,10 @@ signals:
 
 private:
   using Call = std::shared_ptr<plugin::ActionCall>;
+  struct QuestionLimits {
+    qint64 Tokens;
+    int Seconds;
+  };
   struct Task {
     std::optional<AnalysisObject> Object;
     QString Prompt;
@@ -191,9 +199,11 @@ private:
     Call Parent;
     QString Name, Path, Brief;
     bool Resume = false;
+    bool Delegated = false; // The parent model supplied the assignment.
     QJsonObject Seed;
     QByteArray
         ExpectedContext; // Bound once, when the resumed job gets its slot.
+    std::optional<QuestionLimits> Question;
   };
   HarnessLoop *node(const Task &task, SessionUsage *account = nullptr,
                     ProjectWork *work = nullptr);
@@ -232,6 +242,11 @@ private:
   void drainExperts();
   int occupiedSlots() const;
   QJsonObject expertRecord(const QString &name) const;
+  // read_subagent is a serial action on the foreground loop only. Its
+  // cancellation ends the wait, not the independent expert it observed.
+  Call ExpertWait;
+  QString AwaitedJob;
+  void readExpert(Call call);
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
   bool AdvisorUsed = false;

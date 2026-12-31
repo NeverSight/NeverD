@@ -230,7 +230,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/SubscriptionLogin.py" "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.SubscriptionLogin PROPERTIES LABELS "NeverDHarness" TIMEOUT 45)
   foreach(test gateway_protocol tool_hub client_registration host_access
-          subagent_threads expert_team expert_batch expert_series expert_crash fork_thread)
+          subagent_threads expert_team expert_questions expert_batch expert_series expert_crash fork_thread)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)

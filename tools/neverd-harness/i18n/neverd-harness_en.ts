@@ -2325,6 +2325,10 @@ Analysis revision %3 · %4</translation>
         <source>Show failed calls only</source>
         <translation>Show failed calls only</translation>
     </message>
+    <message>
+        <source>Waiting for expert %1…</source>
+        <translation>Waiting for expert %1…</translation>
+    </message>
 </context>
 <context>
     <name>FilePreview</name>
@@ -5157,6 +5161,30 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Signed out of %1.</source>
         <translation>Signed out of %1.</translation>
+    </message>
+    <message>
+        <source>Ask or follow up by name without a file or check.</source>
+        <translation>Ask or follow up by name without a file or check.</translation>
+    </message>
+    <message>
+        <source>Time limit for --ask-expert, including queue time (0: no limit).</source>
+        <translation>Time limit for --ask-expert, including queue time (0: no limit).</translation>
+    </message>
+    <message>
+        <source>List active and recent expert receipts in this chat.</source>
+        <translation>List active and recent expert receipts in this chat.</translation>
+    </message>
+    <message>
+        <source>Read the latest receipt and full answer by name.</source>
+        <translation>Read the latest receipt and full answer by name.</translation>
+    </message>
+    <message>
+        <source>Full expert answer unavailable.</source>
+        <translation>Full expert answer unavailable.</translation>
+    </message>
+    <message>
+        <source>No such expert in this chat.</source>
+        <translation>No such expert in this chat.</translation>
     </message>
 </context>
 <context>
@@ -8295,6 +8323,66 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Some requests have no usage data.</translation>
+    </message>
+    <message>
+        <source>Assigned by you</source>
+        <translation>Assigned by you</translation>
+    </message>
+    <message>
+        <source>Assigned by the agent</source>
+        <translation>Assigned by the agent</translation>
+    </message>
+    <message>
+        <source>Updates applied: %1</source>
+        <translation>Updates applied: %1</translation>
+    </message>
+    <message>
+        <source>Updates pending: %1</source>
+        <translation>Updates pending: %1</translation>
+    </message>
+    <message>
+        <source>Time limit (s)</source>
+        <translation>Time limit (s)</translation>
+    </message>
+    <message>
+        <source>Ask an expert</source>
+        <translation>Ask an expert</translation>
+    </message>
+    <message>
+        <source>Deliver a file</source>
+        <translation>Deliver a file</translation>
+    </message>
+    <message>
+        <source>Send update</source>
+        <translation>Send update</translation>
+    </message>
+    <message>
+        <source>Read full answer</source>
+        <translation>Read full answer</translation>
+    </message>
+    <message>
+        <source>What should this expert change?</source>
+        <translation>What should this expert change?</translation>
+    </message>
+    <message>
+        <source>What should this expert investigate?</source>
+        <translation>What should this expert investigate?</translation>
+    </message>
+    <message>
+        <source>This job no longer accepts updates. Reopen the team to follow up.</source>
+        <translation>This job no longer accepts updates. Reopen the team to follow up.</translation>
+    </message>
+    <message>
+        <source>Only this job receives the update. Its limits stay the same.</source>
+        <translation>Only this job receives the update. Its limits stay the same.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, question and limits.</source>
+        <translation>Check the expert name, question and limits.</translation>
+    </message>
+    <message>
+        <source>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</source>
+        <translation>Receive an answer without a file or check. Time includes the queue. Model charges may apply.</translation>
     </message>
 </context>
 <context>

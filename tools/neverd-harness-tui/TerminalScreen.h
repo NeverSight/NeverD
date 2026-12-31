@@ -685,6 +685,8 @@ private:
   // Research, goals, memory and experts.
   void showMemoryEntry(QVariantMap entry, const QString &object, bool shared);
   void expertOptions(QString name, bool check);
+  void expertQuestion(const QVariantMap &previous = {});
+  QString expertStatus() const;
   void batchOptions();
   void objectTransfer(QString object, bool importing);
   void memory();

@@ -104,6 +104,15 @@ HARNESS_ACTION(bool, armExpertCheck, (bool side, const QVariantMap &settings),
                (side, settings))
 HARNESS_ACTION(bool, startExpert, (bool side, const QVariantMap &settings),
                (side, settings))
+HARNESS_ACTION(bool, askExpert, (bool side, const QVariantMap &settings),
+               (side, settings))
+HARNESS_ACTION(bool, steerExpert,
+               (bool side, const QString &name, const QString &job,
+                const QString &text),
+               (side, name, job, text))
+HARNESS_ACTION(QString, expertAnswer,
+               (bool side, const QString &name, const QString &job),
+               (side, name, job))
 HARNESS_ACTION(QVariantMap, previewBatch, (const QString &manifest), (manifest))
 HARNESS_ACTION(bool, startBatch, (bool side, const QVariantMap &settings),
                (side, settings))
@@ -265,8 +274,8 @@ HARNESS_ACTION(QVariantMap, usageReport, (bool side, const QVariantMap &tariff),
 HARNESS_ACTION(bool, manageCompaction,
                (bool side, const QString &runId, const QString &action),
                (side, runId, action))
-HARNESS_ACTION(bool, regenerateAnswer,
-               (const QString &answerId, bool side), (answerId, side))
+HARNESS_ACTION(bool, regenerateAnswer, (const QString &answerId, bool side),
+               (answerId, side))
 HARNESS_ACTION(bool, editAndResend,
                (const QString &questionId, const QString &text, bool side),
                (questionId, text, side))
@@ -309,7 +318,8 @@ HARNESS_ACTION(void, attachAnchoredPassage,
                (const QVariantMap &anchor, const QString &title, bool side),
                (anchor, title, side))
 HARNESS_ACTION(QVariantList, relatedChats, (), ())
-HARNESS_ACTION(QVariantMap, passageThread, (const QVariantMap &request), (request))
+HARNESS_ACTION(QVariantMap, passageThread, (const QVariantMap &request),
+               (request))
 HARNESS_ACTION(void, attachPassage,
                (const QString &text, const QString &title, bool side,
                 const QString &messageId, int start),

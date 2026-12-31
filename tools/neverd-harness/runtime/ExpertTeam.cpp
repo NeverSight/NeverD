@@ -14,6 +14,7 @@
 #include "ResearchRuntime.h"
 #include "project/ProjectStore.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -21,6 +22,8 @@
 #include <QJsonDocument>
 #include <QTimer>
 #include <QUuid>
+#include <chrono>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -28,10 +31,23 @@ QString inboxPath(const QString &directory) {
   return QDir(directory).filePath("router/experts.json");
 }
 
+QString previewOf(const QString &text) {
+  auto preview = text.left(kExpertNoteCharacters);
+  if (preview.size() < text.size() && preview.back().isHighSurrogate())
+    preview.chop(1);
+  return preview;
+}
+
+QString answerDigest(const QString &answer) {
+  return QString::fromLatin1(
+      QCryptographicHash::hash(answer.toUtf8(), QCryptographicHash::Sha256)
+          .toHex());
+}
+
 void note(QJsonObject &entry, const QString &key, const QString &text) {
   if (text.isEmpty())
     return;
-  entry[key] = text.left(kExpertNoteCharacters);
+  entry[key] = previewOf(text);
   if (text.size() > kExpertNoteCharacters)
     entry["truncated"] = true;
 }
@@ -196,21 +212,65 @@ QVariantList ResearchRuntime::expertTeam() const {
   return result;
 }
 
-QJsonObject ResearchRuntime::expertRecord(const QString &name) const {
+QJsonObject ResearchRuntime::expertReceipt(const QString &name) const {
   for (const auto &item : ExpertInbox) {
     const auto entry = item.toObject();
-    if (entry["task_name"] != name)
-      continue;
-    const auto id = entry["object_id"].toString();
-    if (!objectInScope({}, id))
+    if (entry["task_name"] == name)
+      return entry;
+  }
+  return {};
+}
+
+QJsonObject ResearchRuntime::expertRecord(const QString &name) const {
+  const auto entry = expertReceipt(name);
+  const auto id = entry["object_id"].toString();
+  if (!objectInScope({}, id))
+    return {};
+  if (!id.isEmpty()) {
+    QString issue;
+    const auto *object = objectForTool({}, id, issue);
+    if (!object || object->Id != id || object->Sha256 != entry["sha256"])
       return {};
-    if (!id.isEmpty()) {
-      QString issue;
-      const auto *object = objectForTool({}, id, issue);
-      if (!object || object->Id != id || object->Sha256 != entry["sha256"])
+  }
+  return entry;
+}
+
+QString ResearchRuntime::expertAnswer(const QString &name,
+                                      const QString &job) const {
+  const auto receipt = expertReceipt(name);
+  if (receipt["job_id"] != job || receipt["status"] != "succeeded")
+    return {};
+  const auto preview = receipt["answer"].toString();
+  if (!receipt["truncated"].toBool())
+    return preview;
+  // A saved name may since have been continued in the foreground. Never
+  // substitute that newer turn, or return the child's tool exchanges.
+  Task task;
+  task.Name = name;
+  task.Resume = true;
+  QString issue;
+  QJsonObject saved;
+  if (!memberStorage(task, false).isEmpty() ||
+      !ProjectStore::readJson(task.Path, saved, issue))
+    return {};
+  const auto member = saved["subagent"].toObject();
+  if (member["name"] != name || member["sessionId"] != SessionId ||
+      member["projectId"] != ProjectValue.Id ||
+      member["objectId"].toString() != receipt["object_id"].toString() ||
+      member["sha256"].toString() != receipt["sha256"].toString())
+    return {};
+  const auto groups = saved["groups"].toArray();
+  for (auto it = groups.cend(); it != groups.cbegin();) {
+    const auto turn = (*--it).toObject();
+    if (turn["runId"] == receipt["run_id"]) {
+      const auto answer = turn["answer"].toString();
+      // Older inboxes have only the preview. New ones also pin the suffix.
+      if (answer.size() <= preview.size() || !answer.startsWith(preview) ||
+          (receipt.contains("answer_sha256") &&
+           receipt["answer_sha256"] != answerDigest(answer)))
         return {};
+      return answer;
     }
-    return entry;
   }
   return {};
 }
@@ -220,7 +280,7 @@ public:
   ExpertJob(ResearchRuntime &owner, Task task,
             std::shared_ptr<ExpertCheck> check)
       : QObject(&owner), Owner(owner), Work(std::move(task)) {
-    Assignment = Work.Prompt.left(kExpertNoteCharacters);
+    Assignment = previewOf(Work.Prompt);
     Worker.ContextDirectory = owner.ContextDirectory;
     Worker.SessionId = owner.SessionId;
     Worker.Budget = std::make_shared<RunBudget>();
@@ -248,12 +308,24 @@ public:
              {"attempt", 0},
              {"status", "queued"}};
     Worker.Delivery = std::move(check);
+    if (!Worker.Delivery || !Worker.Delivery->batch())
+      Entry["source"] = Work.Delegated ? "agent" : "user";
     if (Worker.Delivery) {
       const auto description = Worker.Delivery->description();
       for (auto it = description.begin(); it != description.end(); ++it)
         Entry[it.key()] = it.value();
       Worker.Budget->TokenLimit =
           Worker.Delivery->tokenBudget() - Worker.Delivery->repairReserve();
+    } else {
+      Entry["assignment"] = Assignment;
+      if (Work.Question) {
+        Worker.Budget->TokenLimit = Work.Question->Tokens;
+        Entry["token_budget"] = Work.Question->Tokens;
+        Entry["time_limit_seconds"] = Work.Question->Seconds;
+        if (Work.Question->Seconds)
+          QTimer::singleShot(std::chrono::seconds(Work.Question->Seconds),
+                             Qt::PreciseTimer, this, [this] { expire(); });
+      }
     }
     if (Worker.Delivery && !Worker.Delivery->checking().isEmpty())
       Entry = Worker.Delivery->checking();
@@ -288,6 +360,9 @@ public:
   }
 
   void start() {
+    if (Work.Question && Work.Question->Seconds &&
+        Total.durationElapsed() >= std::chrono::seconds(Work.Question->Seconds))
+      return finish("exhausted", "Expert time limit reached.");
     QString error;
     // The target or script can change while queued behind a peer. Do not
     // spend a model request on stale input, even for a rework attempt.
@@ -308,6 +383,17 @@ public:
       return finish("failed", error);
     Worker.Running = true;
     auto *loop = Worker.node(Work, &Owner.SessionTotals);
+    if (!Worker.Delivery) {
+      // A background worker has exactly one leaf. Deliver queued corrections
+      // in order before its deferred start, through the same loop as live ones.
+      connect(loop, &HarnessLoop::steeringApplied, this, [this] {
+        Entry["last_update"] = previewOf(Updates.takeFirst().second);
+        Entry["updates_applied"] = Entry.value("updates_applied").toInt() + 1;
+        emit Owner.expertProgress();
+      });
+      for (const auto &[id, text] : std::as_const(Updates))
+        loop->steer(id, text);
+    }
     Work.Seed = {};
     connect(loop, &HarnessLoop::finished, this,
             [this, loop](const QString &text, const QString &issue,
@@ -320,6 +406,8 @@ public:
                 Entry["usage_incomplete"] = true;
               if (budget.Tokens != reportedTokens())
                 Entry["budget_used"] = budget.Tokens;
+              if (Expired)
+                return finish("exhausted", "Expert time limit reached.");
               if (Stopped || cancelled)
                 return finish("cancelled");
               if (loop->StopReason == "output_limit" && Worker.Delivery &&
@@ -332,18 +420,42 @@ public:
               if (Worker.Delivery)
                 return check(text);
               note(Entry, "answer", text);
+              if (Entry.value("truncated").toBool())
+                Entry["answer_sha256"] = answerDigest(text);
               finish("succeeded");
             });
     emit Owner.expertChanged();
+  }
+
+  bool canSteer() const {
+    return !Worker.Delivery && !Stopped &&
+           (Entry["status"] == "queued" ||
+            (Worker.Running && !Worker.Nodes.isEmpty() &&
+             Worker.Nodes.cbegin().value()->canSteer()));
+  }
+
+  bool steer(const QString &text) {
+    if (!canSteer() || text.isEmpty() ||
+        text.size() > model_limits::kMaxToolTextCharacters)
+      return false;
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (Worker.Running && !Worker.Nodes.cbegin().value()->steer(id, text))
+      return false;
+    Updates.emplaceBack(id, text);
+    emit Owner.expertProgress();
+    return true;
   }
 
   void cancel() {
     if (Stopped)
       return;
     Stopped = true;
-    if (Owner.WaitingExperts.removeOne(this))
-      finish("cancelled");
-    else if (CancelCheck)
+    if (Owner.WaitingExperts.removeOne(this)) {
+      if (Expired)
+        finish("exhausted", "Expert time limit reached.");
+      else
+        finish("cancelled");
+    } else if (CancelCheck)
       CancelCheck();
     else
       Worker.cancel();
@@ -362,10 +474,19 @@ public:
   QString Assignment;
   QJsonObject Entry;
   bool Stopped = false;
+  QList<std::pair<QString, QString>> Updates;
 
 private:
+  bool Expired = false;
   QElapsedTimer Total;
   builtin::Cancel CancelCheck;
+
+  void expire() {
+    if (!Stopped && Entry.value("active").toBool()) {
+      Expired = true;
+      cancel();
+    }
+  }
 
   void retryAfterCutoff(const QString &issue) {
     // The ordinary shorter-reply retry was already used. Charge a new
@@ -532,6 +653,8 @@ private:
       emit Owner.previewStorageError(error);
     }
     Owner.Experts.remove(Work.Name);
+    if (Owner.ExpertWait && Entry["job_id"] == Owner.AwaitedJob)
+      Owner.readExpert(std::exchange(Owner.ExpertWait, {}));
     emit Owner.expertFinished(Entry);
     deleteLater();
     QTimer::singleShot(0, &Owner, &ResearchRuntime::drainSubtasks);
@@ -546,6 +669,12 @@ QVariantMap ResearchRuntime::expertActivity() const {
   for (const auto *job : Experts) {
     const auto &worker = job->Worker;
     QVariantMap live{{"assignment", job->Assignment}};
+    if (!worker.Delivery) {
+      live["canSteer"] = job->canSteer();
+      live["pendingUpdates"] = job->Updates.size();
+      live["updatesApplied"] = job->Entry.value("updates_applied").toInt();
+      live["lastUpdate"] = job->Entry.value("last_update").toString();
+    }
     if (worker.Running && !worker.Nodes.isEmpty()) {
       // Background jobs are leaves. Their single model client can be quiet
       // while a different expert or the foreground streams at full speed.
@@ -587,15 +716,15 @@ void ResearchRuntime::dispatchExpert(Task task, Call call) {
     return reply(call, {{"error", error}});
   // Do not attach the call's cancellation handler to this job. The foreground
   // model may close its tools immediately after reading this receipt.
-  reply(call, job->Entry);
+  auto receipt = job->Entry;
+  receipt.remove("assignment");
+  reply(call, receipt);
 }
 
-bool ResearchRuntime::startExpert(const Project &project,
-                                  const ModelProfile &profile,
-                                  const QString &key, const QString &mcp,
-                                  const QString &worker,
-                                  const QJsonObject &settings,
-                                  const QJsonArray &history, QString &error) {
+bool ResearchRuntime::startExpert(
+    const Project &project, const ModelProfile &profile, const QString &key,
+    const QString &mcp, const QString &worker, const QJsonObject &settings,
+    const QJsonArray &history, bool question, QString &error) {
   Task task;
   task.Name = settings["taskName"].toString();
   task.Prompt = settings["task"].toString().trimmed();
@@ -608,9 +737,30 @@ bool ResearchRuntime::startExpert(const Project &project,
     error = issue;
     return false;
   }
-  auto check = approveCheck(project, settings, error);
-  if (!check)
-    return false;
+  std::shared_ptr<ExpertCheck> check;
+  if (question) {
+    const auto tokens =
+        settings.value("tokenBudget")
+            .toInteger(settings.contains("tokenBudget") ? -1
+                                                        : kDefaultExpertTokens);
+    const int seconds = settings.value("timeLimitSeconds")
+                            .toInt(settings.contains("timeLimitSeconds")
+                                       ? -1
+                                       : kDefaultExpertSeconds);
+    if (tokens < 0 || tokens > kMaxGoalCounter || seconds < 0 ||
+        task.Prompt.size() > model_limits::kMaxToolTextCharacters ||
+        settings.contains("script") || settings.contains("target") ||
+        settings.contains("attempts") || settings.contains("timeoutMs") ||
+        ArmedChecks.contains(task.Name)) {
+      error = "Check the question, limits and pending delivery for this name.";
+      return false;
+    }
+    task.Question = QuestionLimits{tokens, seconds};
+  } else {
+    check = approveCheck(project, settings, error);
+    if (!check)
+      return false;
+  }
 
   // A direct assignment has no parent run. Use only completed public text
   // on first dispatch, never a stale object selection, a draft or another
@@ -665,6 +815,13 @@ void ResearchRuntime::drainExperts() {
     auto *next = WaitingExperts.takeFirst();
     next->start();
   }
+}
+
+bool ResearchRuntime::steerExpert(const QString &name, const QString &job,
+                                  const QString &text) {
+  auto *expert = Experts.value(name);
+  return expert && expert->Entry["job_id"] == job &&
+         expert->steer(text.trimmed());
 }
 
 bool ResearchRuntime::cancelExpert(const QString &name, const QString &job) {
