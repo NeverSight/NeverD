@@ -7437,6 +7437,56 @@ TEST(HighControlFlowSemantics, SharedExpressionKeepsItsRepeatedInputUse) {
   EXPECT_EQ(Shared->Operands[0]->Var.Id, 2u);
 }
 
+TEST(HighControlFlowSemantics, MultiUseCopiesClassifySitesBeforeSharedNodes) {
+  for (bool Share : {false, true}) {
+    SCOPED_TRACE(Share);
+    auto First = assign(0x1004, 2, 0);
+    auto Second = assign(0x1008, 3, 0);
+    First.Val = local(1);
+    Second.Val = Share ? First.Val : local(1);
+    auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, local(2), local(3));
+    HighFunc F;
+    F.Body = {assign(0x1000, 1, 7), First, Second, result(0x100c, Sum)};
+    ASSERT_EQ(execute(F, 0), 14u);
+
+    foldMultiUseCopies(F.Body);
+
+    EXPECT_EQ(F.Body[1].Val, F.Body[0].Val);
+    EXPECT_EQ(F.Body[2].Val, F.Body[0].Val);
+    EXPECT_EQ(execute(F, 0), 14u);
+  }
+}
+
+TEST(HighControlFlowSemantics, MultiUseCopiesKeepOtherReadsOfTheSameLocal) {
+  auto First = assign(0x1004, 2, 0);
+  First.Val = local(1);
+  auto Second = assign(0x1008, 3, 0);
+  Second.Val = First.Val;
+  auto Source = assign(0x1000, 1, 7);
+  auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, First.Val, local(2));
+  HighFunc F;
+  F.Body = {Source, First, result(0x1008, Sum)};
+  foldMultiUseCopies(F.Body);
+  EXPECT_EQ(F.Body[1].Val, First.Val);
+  EXPECT_EQ(execute(F, 0), 14u);
+
+  // Two copies that share a leaf and a distinct target read used to
+  // look like two copies and two reads in total.
+  auto Call = HighExpr::makeCall("", 0, {});
+  Call->IsIndirectCall = true;
+  Call->IndirectTarget = local(1);
+  F.Body = {Source, First, Second, result(0x100c, Call)};
+  foldMultiUseCopies(F.Body);
+  EXPECT_EQ(F.Body[1].Val, First.Val);
+  EXPECT_EQ(F.Body[2].Val, Second.Val);
+
+  auto Store = assign(0x1008, 4, 42);
+  Store.Dst = HighExpr::makeLoad(First.Val, NdType::makeInt(8));
+  F.Body = {Source, First, Store};
+  foldMultiUseCopies(F.Body);
+  EXPECT_EQ(F.Body[1].Val, First.Val);
+}
+
 TEST(HighControlFlowSemantics, CopyChainKeepsItsSharedSourceDefinition) {
   HighFunc F;
   auto Shared = local(1);
