@@ -610,15 +610,19 @@ TEST(ImmutableNativeCalls, RejectsMutableAmbiguousAndNonCodePointerStorage) {
 
 TEST(ImmutableNativeCalls, RechecksInstructionBytesAndLowIRAgainstTheSameSite) {
   using namespace immutable_native_call_test;
-  for (unsigned Case = 0; Case < 18; ++Case) {
+  for (unsigned Case = 0; Case < 21; ++Case) {
     SCOPED_TRACE(Case);
     Fixture F;
     auto Low = *F.low();
     auto Change = [&](va_t Address, int Seq, auto Mutate) {
+      unsigned Matches = 0;
       for (auto &Block : Low.Blocks)
         for (auto &Op : Block.Ops)
-          if (Op.Addr == Address && Op.Seq == Seq)
+          if (Op.Addr == Address && Op.Seq == Seq) {
+            ++Matches;
             Mutate(Op);
+          }
+      EXPECT_EQ(Matches, 1u);
     };
     switch (Case) {
     case 0:
@@ -643,7 +647,7 @@ TEST(ImmutableNativeCalls, RechecksInstructionBytesAndLowIRAgainstTheSameSite) {
       Change(Entry + 12, 0, [](auto &Op) { Op.Inputs[0].Offset += 0x1000; });
       break;
     case 7:
-      Change(Entry + 16, 2, [](auto &Op) { Op.Inputs[1].Offset += 8; });
+      Change(Entry + 16, 0, [](auto &Op) { Op.Inputs[1].Offset += 8; });
       break;
     case 8:
       Change(Entry + 20, 1, [](auto &Op) { Op.Inputs[1].Offset += 8; });
@@ -675,6 +679,15 @@ TEST(ImmutableNativeCalls, RechecksInstructionBytesAndLowIRAgainstTheSameSite) {
       break;
     case 17:
       Change(Entry + 16, 0, [](auto &Op) { Op.Inputs[0].Offset += 8; });
+      break;
+    case 18:
+      Change(Entry + 16, 0, [](auto &Op) { Op.Seq = 2; });
+      break;
+    case 19:
+      Change(Entry + 16, 0, [](auto &Op) { Op.Inputs[1].Size = 8; });
+      break;
+    case 20:
+      F.word(4, 0xb1008273); // ADDS X19, X19, #32 also writes the flags.
       break;
     }
     EXPECT_TRUE(immutableNativeCallTargets(F.Image, Low).empty());

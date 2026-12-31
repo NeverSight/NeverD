@@ -2939,6 +2939,10 @@ pointer signing or authenticated whole-image emission. The expanded Swift
 aggregate regression checks all logical return fields and separately observes
 full floating registers so their unknown upper lanes cannot become zeros.
 
+`ImmutableNativeCalls.RechecksInstructionBytesAndLowIRAgainstTheSameSite`
+checks the single ADD of a table displacement against its instruction.
+Each operation edit must hit one occurrence. A stale sequence number,
+changed operand or flag-setting instruction prevents target recovery.
 `ImmutableNativeCalls.Generated*` checks ordinary and loop-frame image
 publication after dead private reads and their initializers disappear. The
 relocation validator still rejects unbound live image addresses.
