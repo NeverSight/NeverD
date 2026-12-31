@@ -9685,6 +9685,47 @@ TEST(HighControlFlowSemantics, OuterLoopTransfersKeepTheirNestedLoopScope) {
 }
 } // namespace
 
+TEST(HighControlFlowSemantics, FrameChecksDoNotPublishTemporaryAddresses) {
+  constexpr Arch Architecture = Arch::X64;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  ASSERT_FALSE(TRI.CalleeSaveRegs.empty());
+  MedFunc M;
+  M.Entry = 0x1000;
+  M.Name = "store_entry_value";
+  M.FrameSize = 64;
+  M.ReturnType = NdType::makeInt(8, false);
+  auto Saved = machineValue(0, Architecture);
+  Saved.Kind = MedVar::Reg;
+  Saved.RegOff = *TRI.CalleeSaveRegs.begin();
+  Saved.SSAVer = 0;
+  const auto Slot = MedVar::makeConst(0x8000, 8);
+  M.Blocks.resize(1);
+  auto &B = M.Blocks.front();
+  B.Id = 0;
+  B.StartAddr = M.Entry;
+  B.EndAddr = M.Entry + 8;
+  B.Ops = {operation(NdOp::STORE, M.Entry, {}, {Slot, Saved}),
+           operation(NdOp::RETURN, M.Entry + 4, {}, {Saved})};
+
+  size_t AddressClones = 0;
+  MedToHighConverter Converter;
+  Converter.setExpressionCloneObserver(
+      [&](const ExprPtr &From, const ExprPtr &) {
+        if (From->Kind == ExprKind::Const && From->ConstVal == Slot.ConstVal)
+          ++AddressClones;
+      });
+  const auto High = Converter.convert(M, Architecture);
+  size_t Stores = 0;
+  walkStmts(High.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Store && S.StoreAddr &&
+        S.StoreAddr->Kind == ExprKind::Const &&
+        S.StoreAddr->ConstVal == Slot.ConstVal)
+      ++Stores;
+  });
+  EXPECT_EQ(Stores, 1u);
+  EXPECT_EQ(AddressClones, 0u);
+}
+
 TEST(HighControlFlowSemantics,
      CalleeSavedComputedValuesRemainObservableMemoryWrites) {
   for (Arch Architecture : {Arch::AArch64, Arch::X64, Arch::ARM, Arch::X86}) {
