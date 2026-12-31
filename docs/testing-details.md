@@ -11473,6 +11473,8 @@ other: it returns no float and no path reads one.
 `ARegisterACalleeNeverWritesKeepsTheCallersValue` runs callers that keep a
 value in RAX across calls to callees that write XMM0 and never RAX, one of
 which returns a double a wrapper hands back.
+`AValueKeptAcrossACallNeedsNoOtherReader` runs callers whose kept value
+nothing else reads and whose return is in another block, in both C routes.
 `AAPCS64CallContract.SelectedFloatingRecordsKeepEveryObservedField` covers
 the record such a callee returns in the vector registers, which the call's
 output must stay for until it is bound.

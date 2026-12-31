@@ -990,7 +990,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       return C.Kind == ExprKind::Const &&
              (isPlainNumber(C) ||
               (C.ConstProvenance == ConstantAddressProvenance::Unknown &&
-               !ImageObjects.count(C.ConstVal)));
+               !notesImageObject(C.ConstVal)));
     };
     // The low part zero-extended to the carrier: a constant is its value, and
     // a value already printed at its width converts once.
@@ -1208,8 +1208,10 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // Inferred record pointers still participate in machine integer
     // comparisons. Preserve a pointer/null comparison, but give a scalar
     // address the pointer's bits instead of comparing an integer to a pointer.
-    const bool LeftPointer = printsPointer(*E.Operands[0], LHS);
-    const bool RightPointer = printsPointer(*E.Operands[1], RHS);
+    const bool LeftPointer =
+        isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
+    const bool RightPointer =
+        isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
     if (LeftPointer && !RightPointer &&
         !(B && B->Kind == ExprKind::Const && B->ConstVal == 0))
       LHS = "(uintptr_t)(" + LHS + ")";

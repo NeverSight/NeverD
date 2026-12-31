@@ -1726,8 +1726,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                << " */\n";
             const auto Decl = "int8_t " + functionIdentifier(Func) +
                               "(void* arg0, int32_t arg1, int32_t arg2)";
-            Init->write(OS, Decl, B.Words.empty() ? B.Name : B.Words, B.Base,
-                        B.Pad);
+            Init->write(OS, Decl, backingObject(B), B.Base, B.Pad);
             return true;
           }
           return false;
@@ -1762,7 +1761,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                 B.Header || B.External || B.UsesOriginalAddress)
               continue;
             const std::string Storage =
-                (B.Words.empty() ? B.Name : B.Words) + "+" +
+                backingObject(B) + "+" +
                 std::to_string(B.Pad + (R->ResetWord - B.Base));
             OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
                << " */\n";
@@ -1798,7 +1797,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
               B.External || B.UsesOriginalAddress)
             continue;
           const std::string Storage =
-              (B.Words.empty() ? B.Name : B.Words) + "+" +
+              backingObject(B) + "+" +
               std::to_string(B.Pad + (Frame->Cookie - B.Base));
           OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
           Frame->write(OS, functionIdentifier(Func), Type, Storage,
@@ -2113,7 +2112,7 @@ void HighCWriter::collectFrameAliases(const HighFunc &Func) {
         AmbiguousFrameAliases.insert(Name.Text);
         return true;
       }
-      if (typedMemberAccess(*A.Value)) {
+      if (!constAddress(*A.Value) && typedMemberAccess(*A.Value)) {
         FrameAliases.erase(Name.Text);
         return AmbiguousFrameAliases.insert(Name.Text).second;
       }

@@ -3313,7 +3313,13 @@ std::string LLVMCWriter::indexExprStr(const llvm::Value *V) {
   return {};
 }
 
-std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V) {
+std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V,
+                                              TypeRef *Type) {
+  const auto Field = [&](const TypeRef &Declared, const std::string &Text) {
+    if (Type)
+      *Type = Declared;
+    return Text;
+  };
   std::set<const llvm::Value *> Seen;
   while (V && Seen.insert(V).second) {
     if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V))
@@ -3321,12 +3327,12 @@ std::string LLVMCWriter::ultimateComposedText(const llvm::Value *V) {
         return getName(Load);
     if (auto Text = ValueTexts.find(V);
         Text != ValueTexts.end() && !Text->second.empty())
-      return Text->second;
+      return Field(typeOfValue(V), Text->second);
     if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
       if (auto Acc = typedLoadAccess(*LI))
-        return Acc->Text;
+        return Field(Acc->Type, Acc->Text);
       if (auto Acc = typedIndexAccess(LI->getPointerOperand()))
-        return Acc->Text;
+        return Field(Acc->Type, Acc->Text);
       if (const llvm::Value *Stored = allocaStoredValueBefore(LI);
           Stored && Stored != V) {
         V = Stored;
@@ -3979,8 +3985,15 @@ LLVMCWriter::copiedRecord(const llvm::Value &Stored,
 }
 
 std::string LLVMCWriter::castTypeOf(const TypedAccess &Object) {
-  return hasCSpelling(Object.Type) ? typeToC(Object.Type)
-                                   : "__typeof__(" + Object.Text + ")";
+  // The unit's definition also qualifies what a function's parameters point
+  // to, which the type here does not say, and C takes a pointer to no other
+  // function type.
+  const bool ToFunction = Object.Type && Object.Type->Kind == NdTypeKind::Ptr &&
+                          Object.Type->Pointee &&
+                          Object.Type->Pointee->Kind == NdTypeKind::Func;
+  return !ToFunction && hasCSpelling(Object.Type)
+             ? typeToC(Object.Type)
+             : "__typeof__(" + Object.Text + ")";
 }
 
 std::string LLVMCWriter::storedInRecord(const TypedAccess &Object,

@@ -229,13 +229,19 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           Clobber.PreservedInput.Id);
   }
 
+  // The live values whose definitions have not been looked at yet.
+  std::vector<std::pair<int, int>> Worklist;
   auto MarkLive = [&](const MedVar &V) {
+    const auto Mark = [&](int Id) {
+      if (LiveDefs.insert({Id, V.SSAVer}).second)
+        Worklist.push_back({Id, V.SSAVer});
+    };
     if (V.Id >= 0) {
-      LiveDefs.insert({V.Id, V.SSAVer});
+      Mark(V.Id);
       if (V.Kind == MedVar::Reg) {
         for (int AliasId : RegOffVars[V.RegOff]) {
           if (AliasId != V.Id)
-            LiveDefs.insert({AliasId, V.SSAVer});
+            Mark(AliasId);
         }
       }
     }
@@ -1020,6 +1026,12 @@ void LowToMedConverter::runDce(MedFunc &Func) {
   llvm::DenseMap<std::pair<int, int>, llvm::SmallVector<PhiNode *, 1>,
                  DCEValueKeyInfo>
       PhiDefs;
+  // A callee that never writes the integer return register, but leaves a
+  // float, keeps its output until the recovery of results has read it. What
+  // reads that output then reads the caller's own value again
+  // (keepCallersValueInReturnRegister), so its definition stays as well.
+  llvm::SmallDenseMap<const MedOp *, std::pair<const MedBlock *, int>, 4>
+      KeptAcross;
   for (auto &Blk : Func.Blocks) {
     for (auto &Phi : Blk.Phis)
       if (Phi.Output.Id >= 0)
@@ -1027,11 +1039,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     for (auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0)
         OpDefs[{Op.Output.Id, Op.Output.SSAVer}].push_back(&Op);
+      if (TargetArch == Arch::X64 && Op.CallPreservedGPRs &&
+          Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.IntReturnReg &&
+          callPreservesRegisterBytes(TargetArch, Op.CallPreservedGPRs,
+                                     Op.Output.RegOff, Op.Output.Size))
+        KeptAcross[&Op] = {&Blk, static_cast<int>(&Op - Blk.Ops.data())};
       if (const auto *Flags = FlagResult(Op))
         OpDefs[{Flags->Id, Flags->SSAVer}].push_back(&Op);
     }
   }
-  std::vector<std::pair<int, int>> Worklist(LiveDefs.begin(), LiveDefs.end());
   auto markInputs = [&](const MedOp &Op) {
     const bool UnusedMerge =
         mipsScalarMedShapeIsValid(Op, TargetArch) &&
@@ -1076,8 +1093,12 @@ void LowToMedConverter::runDce(MedFunc &Func) {
                 Worklist.push_back(ArgKey);
             }
       if (auto It = OpDefs.find(Key); It != OpDefs.end())
-        for (MedOp *Op : It->second)
+        for (MedOp *Op : It->second) {
           markInputs(*Op);
+          if (const auto Call = KeptAcross.find(Op); Call != KeptAcross.end())
+            seedReachingDef(*Call->second.first, Call->second.second - 1,
+                            Op->Output.RegOff);
+        }
     }
   };
   Propagate();

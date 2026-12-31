@@ -2220,6 +2220,10 @@ moves the image (`relocatesItsAddresses`, which both C routes ask): code there
 computes every address it uses and the lifter says so, so 0x4c8 is a size or an
 offset, not the string the file has at that place. Only the code of an image
 that stays where it was linked may name an object by a plain number.
+A string that the code tells by its address, in an equality test, is an object
+of its own in HighC (`ImageObject::Compared`): every place that names it, the
+slots of a table among them, names the one array. C may give a literal of the
+same text another address, and the test would then fail.
 Integer selects share one projection for assignments, inline expressions and
 known conditions. Pointer spellings of frame addresses convert back to the
 integer carrier before either arm enters the C conditional expression.
@@ -3976,6 +3980,14 @@ values no case: they belong to `default`. The check may branch there itself, or
 skip to the dispatch over a branch that does, as an ARM branch under a condition
 lifts.
 
+A chain or a tree of equality tests becomes a `switch` only where every value is
+a number. `recoverSwitchStatements` and `findCompareTreeSwitches` take no
+constant with address provenance as a case: C gives a string, an object or a
+function a place of its own, and a label with the image's address of it would
+never match. Such tests stay `if` statements that name the object. The selector
+itself can be a pointer that numbers are told from (a signal's handler); HighC
+switches on its address, `switch ((uintptr_t)(handler))`.
+
 `groupSwitchCases` prints cases with equal bodies once, with all their labels.
 It compares bodies of up to `kHighCFSimplifyMaxSharedCaseStmts` statements, from
 their last statement backwards, because a compiler that copies a dispatch gives
@@ -5394,6 +5406,13 @@ The table also lists each call through a pointer that the PDB records
 (`S_CALLSITEINFO`) with the type of what it calls. Both C routes pass and take
 what that type says (`resolveCallSite`), over anything the code suggests.
 
+`debug/PDBDataDeclarations` reads the records of the program's variables. A
+public symbol says only where an object lies, and a static object has none;
+the records add names, extents and types. One pass keeps the places in order,
+and the rest is read when someone asks (`resolveDataObject`,
+`sizedObjectBefore`): extents that a load does not need stay out of the
+image's own facts.
+
 ## IDA databases
 
 `loader/IDA/IDADatabase` reads an IDA 9 database (`.i64`, header version 910)
@@ -6250,6 +6269,14 @@ records:
   byte wherever C converts (`booleanText`), and a function whose declaration
   is narrower than its result register returns the declared bytes alone
   (`setDeclaredResultBytes`).
+- HighC defines a data object by its declared type (`adoptDeclaredObjects`)
+  where its initializer can name every byte that is not zero and every access
+  finds its alignment, and then names its members and elements. A view of one
+  function initializes only what it reads of a large one. An object that C
+  cannot define so, such as a table of offsets to itself, stays an array of
+  bytes. An address that varies is a sum of the object's place, constants and
+  terms with a stride each, and a term indexes the array whose elements lie
+  its stride apart (`declaredElement`).
 - A type the system's header library declares, and lays out as the program
   does, comes from its header: the unit includes the header and checks the
   layout with `static_assert` instead of defining the type (`systemsOwn`).
@@ -6263,7 +6290,8 @@ records:
   unit spells it by that name in its checks and its records, and neither
   HighC nor LLVM-C declares a `typedef struct X X;` of it
   (`CRecordDefinitions::HeaderTypedefs`), which would contradict the
-  header's.
+  header's. The program's own description of such a record, as DWARF gives
+  one, is the header's too (`EmbeddedCRenderer::namedByHeader`).
 - HighC asks for the records and enumerations its types reach before it
   writes, and the typedefs and enumerators the definitions declare reserve
   their names from the unit's own. The types it reaches include the
@@ -6280,7 +6308,11 @@ records:
   type, or an integer, to only by a cast. LLVM-C computes with integers: a
   parameter or a result that the debug information or a prototype types as
   a pointer is declared as that pointer, and converts where the code
-  computes with it, as does a pointer member it reads.
+  computes with it, as does a pointer member it reads, also one that a call
+  prints because every way to the call brings it (`ForwardedFieldArgs`). A
+  member that points to a function takes its value through its own type
+  (`castTypeOf`): the display types do not say how the definition qualifies
+  what the function's parameters point to.
 
 It also types the functions no debug information types from the prototype
 of the name each is shown under, as the kernel's exports are typed from
@@ -7767,7 +7799,9 @@ gives its call no output from the start (`applyCallRegisterEffect`). One
 that writes XMM0 keeps the output while the recovery of float and record
 results reads it; once those are bound, `keepCallersValueInReturnRegister`
 gives each read of RAX after the call the value that reached the call, and
-the call no output. That value is the one definition every path brings: a
+the call no output. Dead-code elimination runs before that and sees such a
+read take the call's output; it keeps the definition that reaches the call
+with it. That value is the one definition every path brings: a
 PHI, or the same value from each predecessor; where paths bring different
 values no PHI merges, the read stays as it was. This is x86-64's: on
 AArch64 and in Go's register ABI the return register is also the first
@@ -11415,16 +11449,25 @@ a function, an object or a typedef at file scope (`td_ta_event_getmsg`'s
 result is no `msg` where the code calls `msg()`), and a bitwise, shift or
 multiplicative operator, an integer local and integer memory take a pointer as
 its address, an integer (`(uintptr_t)p & ~0xFF`): a local the text declares a
-pointer, a typed record's pointer member, a pointer object, or a value
-forwarded from one, or a pointer member of a record a frame slot holds, which
-the storage's record view reads (`(*(def *)&stack_storage.var_m114).opaque`).
+pointer, also one whose value is known on some paths only, a typed record's
+pointer member or a member's address, a pointer object, an element of an array
+of pointers, or a value forwarded from one, or a pointer member of a record a
+frame slot holds, which the storage's record view reads
+(`(*(def *)&stack_storage.var_m114).opaque`).
 So does an integer result returning one, integer memory taking a member's
 address (`&s->bl_tree[18]`), and an integer local taking a call's pointer
 result. A local the text declares a pointer takes an integer,
 as an indirect call's result, as the address it is. A C library routine
 takes a pointer to a typedef of its header's (bionic's long time_t, which the
 unit's exact widths call int32_t) and an array parameter (jmp_buf) through
-void *, as it takes a pointer to a record of its header's. In LLVM C, an
+void *, as it takes a pointer to a record of its header's. A pointer the text
+gives another type passes to such a record as the member its own record begins
+with (`pthread_mutex_lock(&p->mutex)`), as the array of them it is the address
+of (`_longjmp(j->b, 1)`), or else through void * (`headerRecordArgument`). A
+function whose parameter points to what an array member holds takes the array
+(`o->name`), and one whose parameter debug information points to `char` takes a
+single character that zeros follow as `"x"`, though it reads as `u"x"` too; any
+other string of another width converts to the parameter's type. In LLVM C, an
 object pointer parameter its header declares takes a frame member's address
 the same way where the member has another type (`frameAddressOfOtherType`):
 the start of a stack buffer `snprintf` formats into is a `uint64_t` member of
@@ -22876,6 +22919,9 @@ preserves any jump entry used by the original code or by another copy.
 For an unsized data label in a large linked x86 Linux mapping, HighC can
 refer to the original address rather than inventing an array extent.
 This requires the original mapping, not standalone storage.
+A view of one function does so for any stretch of more than
+`kMaxImageViewStretchLen` bytes that no symbol begins: a stripped program's
+whole data section would otherwise be in each view that reads one table.
 
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier

@@ -51,6 +51,7 @@ add_neverd_component_library(NeverDBackendC
   HighC/COFF/HighCCxxEH.cpp
   HighC/COFF/HighCMsvcExceptions.cpp
   HighC/COFF/HighCImageBase.cpp
+  HighC/HighCDeclaredObjects.cpp
   HighC/HighCObjectExterns.cpp
   HighC/X86/HighCCallSetup.cpp
   HighC/X86/HighCContextSave.cpp

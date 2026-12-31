@@ -31,6 +31,7 @@
 #include "../X86/Win32SSE2Math.h"
 #include "HighCValueNames.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
@@ -1127,11 +1128,10 @@ public:
   struct TypedIndexAccess {
     std::string Base;
     std::string Index;
+    /// What of the element the access reaches, as C selects it: `.Count`.
     std::string Member;
     TypeRef ElemType;
-    std::string text() const {
-      return Base + "[" + Index + "]" + (Member.empty() ? "" : "." + Member);
-    }
+    std::string text() const { return Base + "[" + Index + "]" + Member; }
   };
   std::optional<TypedIndexAccess>
   typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize = 0,
@@ -1622,6 +1622,22 @@ public:
   /// literal says it as well: `(double)2.5f` is `2.5`.
   std::optional<std::string>
   widenedConstantText(const HighExpr &Widening) const;
+  /// How many bytes a character of \p Text has, where it starts with a string
+  /// literal; 0 for any other text.
+  unsigned stringLiteralUnit(llvm::StringRef Text) const;
+  /// The pointer type \p Text, the argument \p E, has in C: a name's, a
+  /// loaded member's (`f->file`), as the value or the definition it is
+  /// forwarded from, or a member's it is the address of (`&o->m`). Null where
+  /// nothing says it; \p Unspelled is set for the address of a member whose
+  /// type C cannot spell.
+  TypeRef argumentPointerType(const HighExpr &E, llvm::StringRef Text,
+                              bool &Unspelled) const;
+  /// \p Text, the argument \p E, for a parameter that a header declares a
+  /// pointer to the record of \p Expected: an array of them is passed as
+  /// itself, a record that begins with one by that member, and a pointer to
+  /// anything else as `void *`.
+  std::string headerRecordArgument(const HighExpr &E, std::string Text,
+                                   const TypeRef &Expected) const;
   /// \p Arg passed to a parameter of floating type \p Expected, when its
   /// integer bits carry the value.
   std::optional<std::string> floatArgumentText(const HighExpr &Arg,
@@ -2836,6 +2852,9 @@ public:
     bool CallSlot = false;
     /// The code uses its address as a value, not only to access it there.
     bool AddressTaken = false;
+    /// The code tells a string by its address: every use names the object,
+    /// which a literal of the same text is not.
+    bool Compared = false;
     bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
@@ -2852,6 +2871,16 @@ public:
     /// The code indexes the object (`table[i]`): its whole extent, as the
     /// image's symbol sizes it, is declared, as bytes.
     uint64_t IndexedBytes = 0;
+    /// The unit defines the object whole, of the type the debug information
+    /// declares it with (\ref Type): an access prints as the member or the
+    /// element it reaches (declaredPartAt), any other through its bytes.
+    bool Declared = false;
+    /// Of a declared object, each address the code reaches in it with the
+    /// bytes it reaches from there.
+    std::map<va_t, uint64_t> Reached;
+    /// A view initializes only the parts of a long declared object it
+    /// reaches, each by an address that is a constant.
+    bool PartsOnly = false;
     /// The widest atomic access (an ordered load or store, or a
     /// read-modify-write) at its address: C keeps it as aligned as the image.
     uint16_t AtomicBytes = 0;
@@ -2859,6 +2888,17 @@ public:
     /// vector move faults on a misaligned address): C keeps it as aligned
     /// as the image.
     uint16_t AlignedBytes = 0;
+    /// The widest access through an address the code moves over the object,
+    /// or the alignment such an access requires; zero where none is moved.
+    uint16_t WalkedBytes = 0;
+    /// The alignment C gives the object. Bytes an address moves over keep
+    /// their address's residue of the strictest one, whatever reads them.
+    uint16_t alignment() const {
+      return WalkedBytes && !Declared
+                 ? std::max<uint16_t>(AlignedBytes,
+                                      limits::kMaxEmbeddedDataAlignment)
+                 : AlignedBytes;
+    }
     /// The C library header that declares the object, as <stdio.h> does
     /// stdin, whose copy the image holds (LibCDataObjects.def): the unit
     /// includes it and declares no object of its own, and the object has the
@@ -2871,6 +2911,162 @@ public:
     bool HeaderBytes = false;
   };
   std::map<va_t, ImageObject> ImageObjects;
+  /// The address of each object that has a type by the name C gives it, once
+  /// all have one.
+  std::optional<llvm::StringMap<va_t>> ImageObjectsByName;
+  /// Whether the unit defines an object as the debug information declares it
+  /// (ImageObject::Declared).
+  bool HasDeclaredObjects = false;
+  /// Whether the unit defines the image's objects as the debug information
+  /// declares them.
+  bool definesDeclaredObjects() const;
+  /// Makes one object, of its declared type, of all the unit reaches in each
+  /// data object whose type the debug information states, where C can define
+  /// it so: the declaration names every byte that is not zero, and gives
+  /// every access the alignment it needs.  Returns whether it changed an
+  /// object.  \p Declined keeps the objects it leaves as they are, \p Copied
+  /// those the dynamic loader initializes, and \p Guards the alignment the
+  /// code tests an address for.
+  bool adoptDeclaredObjects(std::set<va_t> &Declined,
+                            const std::map<va_t, std::string> &Copied,
+                            const std::map<va_t, uint16_t> &Guards);
+  /// What the unit asks of the bytes of one object.
+  struct DeclaredObjectUse {
+    std::map<va_t, uint64_t> Reached;
+    /// The strictest alignment an access or a guard in it needs.
+    uint64_t Alignment = 1;
+    bool Written = false;
+    bool AddressTaken = false;
+    bool HoldsPointers = false;
+    /// An address that varies, or that the code hands on, reaches all of it.
+    bool Whole = false;
+    /// The widest access through an address that moves over it
+    /// (ImageObject::WalkedBytes).
+    uint16_t WalkedBytes = 0;
+  };
+  /// The use of the object from \p Begin to \p End, or none where a part of
+  /// it is another object of its own.
+  std::optional<DeclaredObjectUse>
+  declaredObjectUse(va_t Begin, va_t End,
+                    const std::map<va_t, uint16_t> &Guards) const;
+  bool canDefineDeclared(va_t Begin, const TypeRef &Type,
+                         const DeclaredObjectUse &Use);
+  bool definesPartsOnly(va_t Begin, const TypeRef &Type,
+                        const DeclaredObjectUse &Use) const;
+  bool takeDeclaredObject(va_t Begin, va_t End, const TypeRef &Type,
+                          const DeclaredObjectUse &Use);
+  /// Makes the declared object \p Obj the bytes it is.
+  static void dropDeclaredObject(ImageObject &Obj);
+  /// The type of the object the debug information declares at \p Address
+  /// with \p Bytes bytes, where the unit can define one of that type; asks
+  /// for the records the unit lacks for it (wantRecord).
+  TypeRef definableObjectType(va_t Address, uint64_t Bytes);
+  /// The object of a declared type that holds \p Address, or null.
+  const std::pair<const va_t, ImageObject> *
+  declaredObjectAt(va_t Address) const;
+  /// Whether the unit notes an object at \p Address, or a part of a declared
+  /// one, which a constant of no known provenance is then the address of.
+  bool notesImageObject(va_t Address) const;
+  /// A part of a declared object, the object itself, a member or an element,
+  /// as C names it, and its type.
+  struct DeclaredPart {
+    std::string Text;
+    TypeRef Type;
+    /// How far into the part an address lies.
+    uint64_t Offset = 0;
+  };
+  /// The object that holds \p Address, or of an array the element, which is
+  /// no array itself.
+  std::optional<DeclaredPart> declaredElementAt(va_t Address) const;
+  /// The part at \p Address an access of \p AccessSize bytes and \p Class
+  /// reads or writes, as typedMemberAccess chooses a record's member.
+  /// Without a size the outermost part that begins there and is no array,
+  /// or with \p EnterNestedAtZero the innermost.
+  std::optional<DeclaredPart>
+  declaredPartAt(va_t Address, uint16_t AccessSize, bool EnterNestedAtZero,
+                 NdAccessClass Class = NdAccessClass::Unknown) const;
+  /// The part of \p Part that declaredPartAt chooses, \p Part being an
+  /// object or an element that is no array.
+  std::optional<DeclaredPart> declaredPartIn(DeclaredPart Part,
+                                             uint16_t AccessSize,
+                                             bool EnterNestedAtZero,
+                                             NdAccessClass Class) const;
+  /// An address as the sum it is: its constants, with the one that is a
+  /// declared object's address, and each term that varies, times a stride.
+  struct DeclaredObjectSum {
+    va_t Constant = 0;
+    std::vector<std::pair<const HighExpr *, uint64_t>> Indexes;
+  };
+  std::optional<DeclaredObjectSum>
+  declaredObjectSum(const HighExpr &Addr) const;
+  /// The part of a declared object that an address which varies reaches: the
+  /// subscripts that vary, and what C writes after the last of them.
+  struct DeclaredElement {
+    struct Subscript {
+      /// What C writes before it.
+      std::string Before;
+      const HighExpr *Index = nullptr;
+      /// The element the constant part of the address lies in.
+      uint64_t First = 0;
+    };
+    std::vector<Subscript> Subscripts;
+    std::string After;
+    TypeRef Type;
+  };
+  /// The element or the member of one that an access of \p AccessSize bytes
+  /// and \p Class reaches in a declared object by an address that varies:
+  /// each term indexes the array whose elements lie its stride apart.
+  /// Without a size the outermost part that begins there and is no array.
+  std::optional<DeclaredElement> declaredElement(const HighExpr &Addr,
+                                                 uint16_t AccessSize,
+                                                 NdAccessClass Class) const;
+  /// declaredElement as C spells it.
+  std::optional<TypedIndexAccess> declaredIndexAccess(const HighExpr &Addr,
+                                                      uint16_t AccessSize,
+                                                      NdAccessClass Class);
+  /// declaredPartAddress for an address that varies.
+  std::optional<DeclaredPart>
+  declaredElementAddress(const HighExpr &Addr, const TypeRef &Pointee = {});
+  /// The address of \p Part, or of the part that begins with it and has the
+  /// type \p Pointee, and the pointer C makes of it.
+  DeclaredPart partAddress(DeclaredPart Part, const TypeRef &Pointee) const;
+  /// The place a plain store assigns, a record's member or an element of a
+  /// declared object, as C names it, and its type.
+  struct AssignedPlace {
+    std::string Text;
+    TypeRef Type;
+    /// The unit's own definitions declare it with that type.
+    bool Defined = false;
+  };
+  std::optional<AssignedPlace>
+  assignedPlace(const HighExpr &Addr, uint16_t AccessSize, NdAccessClass Class);
+  /// \p Index, a pointer-wide integer, plus \p First as a C subscript.
+  std::string subscriptText(const HighExpr &Index, uint64_t First);
+  /// The address in a declared object that \p Addr states, as a constant or
+  /// as a local that carries one.  With \p AsValue none where the constant
+  /// may be a number instead, which only an access proves an address.
+  std::optional<va_t> declaredObjectAddress(const HighExpr &Addr,
+                                            bool AsValue) const;
+  /// The address of the part that begins at \p Address and the pointer C
+  /// makes of it: `&Held.Room[0]`, an `int *`, for an array of integers.
+  /// Of several that begin there the one of the type \p Pointee, where one
+  /// has it.
+  std::optional<DeclaredPart>
+  declaredPartAddress(va_t Address, const TypeRef &Pointee = nullptr) const;
+  /// The address \p Part (declaredPartAddress) as an operand: an array is its
+  /// first element's address.
+  static std::string declaredObjectText(const DeclaredPart &Part);
+  /// The initializer of the declared object \p Obj at \p Address as the
+  /// image holds it, empty where every byte is zero; none where C cannot
+  /// spell a byte.  \p Slots names what its relocated slots point to;
+  /// without them they hold the image's numbers.
+  std::optional<std::string>
+  declaredInitializer(va_t Address, const ImageObject &Obj, bool Slots);
+  /// Whether a relocated slot of the declared object \p Obj at \p Address
+  /// names another object or a function of the unit.
+  bool declaredObjectHoldsNames(va_t Address, const ImageObject &Obj) const;
+  /// Writes the definition of the declared object \p Obj at \p Address.
+  void writeDeclaredObject(va_t Address, const ImageObject &Obj);
   /// Functions keeping an image address as a value that no storage can back,
   /// with the first such address. Each refuses when it renders.
   std::map<const HighFunc *, va_t> UnbackedEscapes;
@@ -2932,7 +3128,13 @@ public:
   /// The address and size of the outermost data object, sized by its
   /// symbol, that holds \p Addr.
   std::optional<std::pair<va_t, uint64_t>> sizedObjectAt(va_t Addr) const;
-  /// A contiguous data range bounded by its section and neighboring objects.
+  /// The object code indexes at \p Addr: one a symbol sizes, else the
+  /// stretch of its data section between the sized objects around it (a
+  /// table a compiler emits under an assembler-local label), cut at the data
+  /// symbols around \p Addr, which begin objects even when unsized.
+  std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
+  /// The stretch of image data around \p Addr between the symbols that bound
+  /// it, as indexedObjectAt() takes it, whatever its length.
   struct DataStretch {
     va_t Begin = InvalidVA;
     va_t End = InvalidVA;
@@ -2940,11 +3142,18 @@ public:
     bool Stated = false;
   };
   std::optional<DataStretch> dataStretchAt(va_t Addr) const;
-  /// The object code indexes at \p Addr: one a symbol sizes, else the
-  /// stretch of its data section between the sized objects around it (a
-  /// table a compiler emits under an assembler-local label), cut at the data
-  /// symbols around \p Addr, which begin objects even when unsized.
-  std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
+  /// Whether this unit names the image's own storage at \p Stretch, whose
+  /// extent nothing states, instead of defining it (kMaxImageViewStretchLen).
+  bool keepsImageStorage(const DataStretch &Stretch) const;
+  /// Has what the unit reads and writes beside a pointer to such storage be
+  /// the image's too: the pointer may reach it.
+  void keepReachedImageStorage();
+  /// An instruction of the unit keeps its machine form, whose memory operand
+  /// names an object the unit defines: it keeps no storage of the image.
+  bool DefinesImageStretches = false;
+  /// Whether the stretches asked for hold more than a view defines, by their
+  /// bounds.
+  mutable std::map<std::pair<va_t, va_t>, bool> LongStretches;
   /// The relocated slots holding a code address no function begins at, as
   /// the labels a computed jump's table holds, in address order. C names no
   /// such address, so no object a whole program's unit defines past
@@ -3090,10 +3299,24 @@ public:
     /// The bytes are the image's own PE headers, the linker's `__ImageBase`
     /// (addImageBaseBacking): the unit declares them and defines none.
     bool External = false;
+    /// The bytes are an object's the unit defines as the debug information
+    /// declares it (ImageObject::Declared), reached through its address.
+    bool Declared = false;
     /// A view addresses the group's bytes in the linked image.
     bool UsesOriginalAddress = false;
   };
+  /// In the order of their addresses.
   std::vector<ImageBacking> ImageBackings;
+  /// Whether two of them hold one byte, which is the first one's: a linked
+  /// object's declaration can reach into the unit's own bytes.
+  bool ImageBackingsOverlap = false;
+  /// The backing that holds the byte at \p Address, or null.
+  const ImageBacking *imageBackingAt(va_t Address) const;
+  /// The address \p Address of an object the unit defines, as the part of a
+  /// declared one that begins there or a byte of its backing.
+  std::optional<std::string> imageStorageAddress(va_t Address) const;
+  /// The C object that holds the bytes of \p Backing.
+  std::string backingObject(const ImageBacking &Backing) const;
   /// The walk found the unit printing an address in the image's own PE
   /// headers (BinaryImage::imageBaseOffset), and the identifier it declares
   /// `__ImageBase` by, empty while it reaches none.

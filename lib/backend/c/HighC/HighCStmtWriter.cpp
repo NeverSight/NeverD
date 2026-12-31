@@ -1872,6 +1872,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                  ((ProjectedValueType &&
                    ProjectedValueType->Kind == NdTypeKind::Ptr) ||
                   printsPointer(*Stmt.Val, ValueText) ||
+                  printsPointerElement(*Stmt.Val, ValueText) ||
                   callPrintsPointer(*Stmt.Val)))
         OS << "(" << typeToC(IntegerDestination) << ")(uintptr_t)(" << ValueText
            << ")";
@@ -2042,25 +2043,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member = renderMemberAccess(*Stmt.StoreAddr,
-                                           Stmt.StoreVal && Stmt.StoreVal->Type
-                                               ? Stmt.StoreVal->Type->Size
-                                               : 0,
-                                           accessClassOf(Stmt.StoreVal.get()));
-          Member && !namedFrameSlot(*Stmt.StoreAddr)) {
+      if (auto Place = assignedPlace(*Stmt.StoreAddr,
+                                     Stmt.StoreVal && Stmt.StoreVal->Type
+                                         ? Stmt.StoreVal->Type->Size
+                                         : 0,
+                                     accessClassOf(Stmt.StoreVal.get()));
+          Place && !namedFrameSlot(*Stmt.StoreAddr)) {
         bool Overlayed = false;
         if (auto Overlay =
-                callOverlayIntegerMemberStore(*Member, *Stmt.StoreVal)) {
-          Member = std::move(Overlay);
+                callOverlayIntegerMemberStore(Place->Text, *Stmt.StoreVal)) {
+          Place->Text = std::move(*Overlay);
           Overlayed = true;
         }
         emitIndent(Indent);
-        OS << *Member << " = ";
+        OS << Place->Text << " = ";
         std::string Value = exprStr(*Stmt.StoreVal);
         const TypeRef StoredType = Stmt.StoreVal->Type;
-        const TypeRef MemberType =
-            typedMemberType(*Stmt.StoreAddr, StoredType ? StoredType->Size : 0,
-                            accessClassOf(Stmt.StoreVal.get()));
+        const TypeRef MemberType = Place->Type;
         // Prefer decimal for small values in ordinary word-sized members.
         // Narrow tags, masks and symbolic addresses keep their spelling.
         if (!Overlayed && MemberType && MemberType->Kind == NdTypeKind::Int &&
@@ -2107,8 +2106,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    StoredType->Kind != NdTypeKind::Float &&
                    (MemberType->Kind == NdTypeKind::Ptr ||
                     StoredType->Kind == NdTypeKind::Ptr) &&
-                   !isZeroConstant(*Stmt.StoreVal) &&
-                   memberOfDefinedRecord(*Stmt.StoreAddr)) {
+                   !isZeroConstant(*Stmt.StoreVal) && Place->Defined) {
           // A member the unit's definitions declare takes their type,
           // which C converts the stored bytes' type to only by a cast:
           // an address to a pointer of another type, or an integer.  An
@@ -2147,7 +2145,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 }
             }
           if (!(ObjectMember && Untyped))
-            Value = "(__typeof__(" + *Member + "))(" + Value + ")";
+            Value = "(__typeof__(" + Place->Text + "))(" + Value + ")";
         } else if (const TypeRef Integer =
                        !Overlayed && MemberType && !MemberType->IsEnum &&
                                MemberType->Kind == NdTypeKind::Int
@@ -2675,7 +2673,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (!Stmt.SwitchExpr)
       return;
     emitIndent(Indent);
-    OS << "switch (" << exprStr(*Stmt.SwitchExpr) << ") {\n";
+    // C switches on an integer; a pointer some numbers are told from, such as
+    // a signal's handler, is switched on by its address.
+    std::string Selector = exprStr(*Stmt.SwitchExpr);
+    if (printsPointer(*Stmt.SwitchExpr, Selector) ||
+        callPrintsPointer(*Stmt.SwitchExpr))
+      Selector = "(uintptr_t)(" + Selector + ")";
+    OS << "switch (" << Selector << ") {\n";
     // A body that already leaves the case needs no `break` after it.
     auto endsInJump = [&](const std::vector<HighStmt> &Body) {
       if (Body.empty() || Analysis.DeadStmts.count(&Body.back()))
@@ -4829,6 +4833,11 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
   // Both load hiding and statement rendering must make the same decision.
   TypeRef DisplayType =
       typedMemberType(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  const auto Element =
+      DisplayType ? std::nullopt
+                  : declaredElement(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  if (Element)
+    DisplayType = Element->Type;
   if (auto Disp = frameDisplacement(*S.StoreAddr)) {
     auto Slot = FrameSlots.find(*Disp);
     if (Slot != FrameSlots.end())
@@ -4840,7 +4849,7 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
     return false;
   if (Ty->IsSigned &&
       (!DisplayType ||
-       (!namedFrameSlot(*S.StoreAddr) &&
+       (!Element && !namedFrameSlot(*S.StoreAddr) &&
         !typedMemberAccess(*S.StoreAddr, Ty->Size,
                            /*EnterNestedAtZero=*/true, Ty->accessClass()))))
     return false;
@@ -4897,6 +4906,10 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
                             Ty ? Ty->accessClass() : NdAccessClass::Unknown);
       Member && !namedFrameSlot(Addr))
     return *Member + Op + Imm;
+  if (const auto Element =
+          declaredIndexAccess(Addr, Ty ? Ty->Size : 0,
+                              Ty ? Ty->accessClass() : NdAccessClass::Unknown))
+    return Element->text() + Op + Imm;
   if (auto Slot = namedFrameSlot(Addr))
     return *Slot + Op + Imm;
   if (auto Member = frameRecordMember(Addr, Ty))

@@ -113,7 +113,28 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
           VisitImportType(Type->ElemType, true);
         }
       };
+  // The unit defines an object it reaches with the type the debug information
+  // declares it with (adoptDeclaredObjects).
+  std::set<va_t> SeenAddresses, SeenObjects;
+  const bool DefinesObjects = definesDeclaredObjects();
+  const auto VisitObject = [&](const HighExpr &E) {
+    if (!DefinesObjects || E.Kind != ExprKind::Const || !E.ConstVal ||
+        E.ConstProvenance == ConstantAddressProvenance::Scalar ||
+        E.ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+        !E.Type || E.Type->Size != pointerBytes(Opts.TheArch) ||
+        !SeenAddresses.insert(E.ConstVal).second ||
+        !isImageDataAddress(E.ConstVal))
+      return;
+    const auto Held = sizedObjectAt(E.ConstVal);
+    const va_t Begin = Held ? Held->first : E.ConstVal;
+    if (!SeenObjects.insert(Begin).second)
+      return;
+    if (const auto Object = Dbg->resolveDataObject(Begin);
+        Object && Object->Addr == Begin)
+      Visit(Object->Type);
+  };
   std::function<void(const HighExpr &)> VisitExpr = [&](const HighExpr &E) {
+    VisitObject(E);
     Visit(E.Type);
     Visit(E.SourcePointerType);
     Visit(globalPointerType(E));
@@ -259,6 +280,8 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
   if (RecordDefinitions.Records.empty() &&
       RecordDefinitions.HeaderRecords.empty())
     return false;
+  if (declaredObjectAddress(Addr, /*AsValue=*/false))
+    return true;
   const auto Typed = typedPointerOffset(Addr);
   if (!Typed || !Typed->first)
     return false;
@@ -541,7 +564,12 @@ void HighCWriter::recordSourceNames(const std::vector<HighFunc> &Funcs) {
         Variable.Name = Object.Name;
         Variable.Bytes = Object.Type->Size;
         Variable.Type = Object.Type;
-        Variable.Ambiguous = !dataNameWidth(Address, Object).has_value();
+        // A declared object has one width where its type is a scalar.
+        Variable.Ambiguous =
+            Object.Declared ? Object.Type->Kind == NdTypeKind::Array ||
+                                  (Object.Type->Kind == NdTypeKind::Struct &&
+                                   !Object.Type->IsEnum)
+                            : !dataNameWidth(Address, Object).has_value();
         recordSourceVariable(Opts.SourceMap->Variables, std::move(Variable));
       }
   }

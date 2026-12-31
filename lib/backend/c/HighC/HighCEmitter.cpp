@@ -2134,6 +2134,13 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
         Current && Current->Kind == NdTypeKind::Struct && !Current->IsEnum &&
         cNamedTypeSpelling(Current->SourceName) == "_Block_object";
   };
+  for (const auto &[Addr, Obj] : ImageObjects)
+    if (Obj.Declared) {
+      TypeRef Element = Obj.Type;
+      while (Element && Element->Kind == NdTypeKind::Array)
+        Element = Element->ElemType;
+      CheckType(Element);
+    }
   c_detail::CallWrappers<HighFunc> Wrappers;
   const auto CheckExpr = [&](const HighExpr *Expr) {
     if (Opts.Format == BinaryFormat::COFF && isPlatformRegisterEntry(*Expr))
@@ -3618,9 +3625,12 @@ HighCWriter::localPrintFormat(const HighExpr &Call) const {
 
 void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   ImageObjects.clear();
+  HasDeclaredObjects = false;
   UnbackedEscapes.clear();
   UnmappedRepeatedAccesses.clear();
   ImageBackings.clear();
+  ImageBackingsOverlap = false;
+  ImageObjectsByName.reset();
   ReachesImageBase = false;
   ReachedObjectExterns.clear();
   ImageBaseIdentifier.clear();
@@ -3648,6 +3658,26 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   collectMsvcExceptionReferences(Funcs);
   if (!Opts.Image)
     return;
+  DefinesImageStretches = false;
+  if (Opts.TheArch == Arch::AArch64 && Opts.AllowMappedImageReferences) {
+    HighExprSet Seen;
+    std::function<void(const HighExpr &)> Look = [&](const HighExpr &E) {
+      if (DefinesImageStretches || !Seen.insert(&E).second)
+        return;
+      DefinesImageStretches =
+          E.Kind == ExprKind::Call &&
+          (isAArch64AddressMemoryIntrinsic(E.IntrinsicId) ||
+           isAArch64WritebackMemoryIntrinsic(E.IntrinsicId));
+      E.forEachChildExpr([&](const ExprPtr &Child) { Look(*Child); });
+    };
+    for (const HighFunc &Func : Funcs)
+      walkStmts(Func.Body, [&](const HighStmt &S) {
+        forEachExpr(S, [&](const ExprPtr &E) {
+          if (E)
+            Look(*E);
+        });
+      });
+  }
   // A selected parent need not include the destructor that names its
   // counter. Register that access before choosing shared image storage.
   Win32CxxBodies.clear();
@@ -4136,6 +4166,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   struct CursorStorageFacts {
     llvm::SmallVector<CursorStorageRoot, 4> Roots;
     llvm::SmallVector<CursorAccess, 2> Displaced;
+    // The widest access at an address that is no constant, or the strictest
+    // alignment such an address is tested for.
+    uint64_t Width = 1;
     llvm::SmallVector<CursorBound, 2> Bounds;
   };
   auto ReadCursorStorage = [&](const HighFunc &Func) {
@@ -4172,6 +4205,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         });
       }
     };
+    const auto Widen = [&](const HighExpr &Address, uint64_t Bytes) {
+      if (Address.Kind != ExprKind::Const)
+        Facts.Width = std::max(Facts.Width, Bytes);
+    };
     walkStmts(Func.Body, [&](const HighStmt &S) {
       const bool WholeVariable =
           S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Dst->Type &&
@@ -4182,10 +4219,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       else if (S.Kind == StmtKind::Assign && S.Dst)
         NoteVariables(*S.Dst);
       if (S.Kind == StmtKind::Store && S.StoreAddr &&
-          S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        Pending.push_back(
-            {S.StoreAddr.get(), false, true, false,
-             S.StoreVal && S.StoreVal->Type ? S.StoreVal->Type->Size : 0U});
+          S.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        const auto Bytes =
+            S.StoreVal && S.StoreVal->Type ? S.StoreVal->Type->Size : 0U;
+        Widen(*S.StoreAddr, Bytes);
+        Pending.push_back({S.StoreAddr.get(), false, true, false, Bytes});
+      }
       forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           Expressions.push_back(E.get());
@@ -4201,19 +4240,29 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (E->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
         if (E->Kind == ExprKind::Load || E->Kind == ExprKind::Store ||
             (Opts.TheArch == Arch::AArch64 && isAtomicReadModifyWrite(*E))) {
-          if (!E->Operands.empty() && E->Operands[0])
+          if (!E->Operands.empty() && E->Operands[0]) {
             Pending.push_back(
                 {E->Operands[0].get(), false, E->Kind != ExprKind::Load, false,
                  E->Kind == ExprKind::Load && E->Type ? E->Type->Size : 0U});
+            if (E->Type)
+              Widen(*E->Operands[0], E->Type->Size);
+          }
+        } else if (E->Kind == ExprKind::Call &&
+                   E->IntrinsicId == Intrinsic::RequireAligned) {
+          if (E->Operands.size() >= 2 && E->Operands[0] && E->Operands[1] &&
+              E->Operands[1]->Kind == ExprKind::Const)
+            Widen(*E->Operands[0], E->Operands[1]->ConstVal);
         } else if (E->Kind == ExprKind::Call && Opts.TheArch == Arch::AArch64) {
           // Per-CPU addresses can be materialized before an exclusive retry
           // loop. HighIR omits the intrinsic ID, so STXR's address follows
           // its value, whereas LDXR takes the address first.
           if (const auto Roles = intrinsicMemoryAccessRoles(E->IntrinsicId);
               Roles && E->Operands.size() + 1 == Roles->NumInputs)
-            if (const auto &Address = E->Operands[Roles->Address - 1])
+            if (const auto &Address = E->Operands[Roles->Address - 1]) {
               Pending.push_back(
                   {Address.get(), false, Roles->StoredValue != 0});
+              Widen(*Address, limits::kMaxEmbeddedDataAlignment);
+            }
         }
       }
       for (const MedVar &Output : E->IntrinsicOutputs)
@@ -5152,6 +5201,18 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         ImageObjects[*VA].AddressTaken = true;
       }
     }
+    if (E.Kind == ExprKind::BinOp &&
+        (E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL))
+      for (const ExprPtr &Operand : E.Operands)
+        if (const HighExpr *Value = unwrapIntegerView(Operand.get());
+            Value && Value->Kind == ExprKind::Const && Value->Type &&
+            Value->Type->Size == pointerBytes(Opts.TheArch) &&
+            !isPlainNumber(*Value) && isImageDataAddress(Value->ConstVal) &&
+            stringLiteral(Value->ConstVal)) {
+          noteImageAddress(Value->ConstVal);
+          ImageObject &Text = ImageObjects[Value->ConstVal];
+          Text.AddressTaken = Text.Compared = true;
+        }
     NoteAlignmentGuard(E);
     // An indirect callee is no printed operand, but the slot it loads is
     // image data all the same, named as the slot the code calls through.
@@ -5309,8 +5370,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           // Indirect scalar/vector accesses retain the image's alignment
           // residue even when no direct access names the base.
           ImageObject &Obj = ImageObjects[Object->first];
-          Obj.AlignedBytes = std::max<uint16_t>(
-              Obj.AlignedBytes, limits::kMaxEmbeddedDataAlignment);
+          Obj.WalkedBytes = static_cast<uint16_t>(std::max<uint64_t>(
+              Obj.WalkedBytes,
+              std::min<uint64_t>(CursorStorage[I].Width,
+                                 limits::kMaxEmbeddedDataAlignment)));
         }
     for (const auto &Access : CursorStorage[I].Displaced)
       NoteDisplaced(Access);
@@ -5755,6 +5818,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (Obj.AddressTaken)
       NoteRelativeTargets(Addr, 4, /*AddedBack=*/false);
 
+  // An object the debug information declares is one C object of its type.
+  const auto CopiedObjects = collectCopiedDataObjects(*Opts.Image);
+  std::set<va_t> DeclinedObjects;
+  adoptDeclaredObjects(DeclinedObjects, CopiedObjects, GuardedAlignments);
+
   // A pointer slot the image relocates holds an address, not a number: a
   // table of functions or of data the code reaches through it.  Each target
   // is declared, data whole, so the slot can name it. A target table may
@@ -5796,79 +5864,99 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     return Bytes;
   };
   std::set<va_t> NotedSlots;
+  // The slots that lie in the Size bytes at Addr, which Obj holds.
+  const auto NoteSlots = [&](va_t Addr, uint64_t Size, ImageObject &Obj) {
+    bool Changed = false;
+    for (auto Slot = NextSlot(Addr);
+         Slot && *Slot - Addr < Size && *Slot - Addr + PointerBytes <= Size;
+         Slot = SlotAfter(*Slot)) {
+      if (!NotedSlots.insert(*Slot).second)
+        continue;
+      Changed = true;
+      if (const auto Binding = DataSymbolBindings->find(*Slot);
+          Binding != DataSymbolBindings->end()) {
+        UsedDataBindings.insert(*Slot);
+        Obj.HoldsPointers = true;
+        if (Binding->second.Definition) {
+          NoteWhole(*Binding->second.Definition, nullptr, false);
+          noteImageAddress(*Binding->second.Definition);
+        }
+        continue;
+      }
+      const uint8_t *Bytes = Opts.Image->readVA(*Slot, PointerBytes);
+      if (!Bytes)
+        continue;
+      const va_t Target =
+          readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
+      if (Opts.Image->CodePtrRelocSlots.count(*Slot)) {
+        const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
+        if (!Entry)
+          throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
+        noteFunctionAddress(*Entry, Funcs);
+        Obj.HoldsPointers |= FunctionAddressNames.count(*Entry);
+        continue;
+      }
+      // A slot holding a header address holds `__ImageBase`'s.
+      const bool HeaderTarget =
+          Opts.Image->imageBaseOffset(Target).has_value();
+      if (HeaderTarget) {
+        ReachesImageBase = true;
+      } else if (linkedObjectAt(Target)) {
+        // An object the program links by its symbol, as a type_info a table
+        // points to: the slot names the program's own.
+        noteObjectExternAddress(Target);
+      } else if (sizedObjectAt(Target)) {
+        NoteWhole(Target, nullptr, false);
+      } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
+        // The address in a linked kernel table can escape through a load
+        // or a whole-record copy. Give equal strings at distinct addresses
+        // distinct storage instead of letting the compiler pool literals.
+        const Segment *Seg = Opts.Image->getSegmentFor(Target);
+        if (Seg && !Seg->isWritable() && stringLiteral(Target))
+          noteImageAddress(Target);
+      }
+      // Only a slot whose target C names gains from holding its address.
+      Obj.HoldsPointers |=
+          HeaderTarget || linkedObjectAt(Target) || sizedObjectAt(Target) ||
+          ImageObjects.count(Target) || stringLiteral(Target).has_value();
+    }
+    return Changed;
+  };
   // The provider binds the shared Rust objects' slots. Walking their entire
   // enclosing section here would make this unit declare unrelated methods.
   for (bool Changed = !SharedRustStorage && NextSlot(0).has_value(); Changed;) {
     Changed = false;
-    for (auto &[Addr, Obj] : ImageObjects) {
-      const uint64_t Size = Extent(Addr, Obj);
-      for (auto Slot = NextSlot(Addr);
-           Slot && *Slot - Addr < Size && *Slot - Addr + PointerBytes <= Size;
-           Slot = SlotAfter(*Slot)) {
-        if (!NotedSlots.insert(*Slot).second)
-          continue;
-        Changed = true;
-        if (const auto Binding = DataSymbolBindings->find(*Slot);
-            Binding != DataSymbolBindings->end()) {
-          UsedDataBindings.insert(*Slot);
-          Obj.HoldsPointers = true;
-          if (Binding->second.Definition) {
-            NoteWhole(*Binding->second.Definition, nullptr, false);
-            noteImageAddress(*Binding->second.Definition);
-          }
-          continue;
-        }
-        const uint8_t *Bytes = Opts.Image->readVA(*Slot, PointerBytes);
-        if (!Bytes)
-          continue;
-        const va_t Target =
-            readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
-        if (Opts.Image->CodePtrRelocSlots.count(*Slot)) {
-          const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
-          if (!Entry)
-            throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
-          noteFunctionAddress(*Entry, Funcs);
-          Obj.HoldsPointers |= FunctionAddressNames.count(*Entry);
-          continue;
-        }
-        // A slot holding a header address holds `__ImageBase`'s.
-        const bool HeaderTarget =
-            Opts.Image->imageBaseOffset(Target).has_value();
-        if (HeaderTarget) {
-          ReachesImageBase = true;
-        } else if (linkedObjectAt(Target)) {
-          // An object the program links by its symbol, as a type_info a table
-          // points to: the slot names the program's own.
-          noteObjectExternAddress(Target);
-        } else if (sizedObjectAt(Target)) {
-          NoteWhole(Target, nullptr, false);
-        } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
-          // The address in a linked kernel table can escape through a load
-          // or a whole-record copy. Give equal strings at distinct addresses
-          // distinct storage instead of letting the compiler pool literals.
-          const Segment *Seg = Opts.Image->getSegmentFor(Target);
-          if (Seg && !Seg->isWritable() && stringLiteral(Target))
-            noteImageAddress(Target);
-        }
-        // Only a slot whose target C names gains from holding its address.
-        Obj.HoldsPointers |=
-            HeaderTarget || linkedObjectAt(Target) || sizedObjectAt(Target) ||
-            ImageObjects.count(Target) || stringLiteral(Target).has_value();
-      }
-    }
+    for (auto &[Addr, Obj] : ImageObjects)
+      if (Obj.Declared)
+        // Of an object defined whole, a slot the unit does not reach keeps
+        // the image's number: its target needs no declaration.
+        for (const auto &[Part, Bytes] : Obj.Reached)
+          Changed |= NoteSlots(Part, Bytes, Obj);
+      else
+        Changed |= NoteSlots(Addr, Extent(Addr, Obj), Obj);
+    // What the slots name are objects too, some of them parts of others.
+    Changed |=
+        adoptDeclaredObjects(DeclinedObjects, CopiedObjects, GuardedAlignments);
   }
 
   // A string the code reaches by its address is declared as its array, and a
   // pointer slot the code only loads, holding the address of a read-only
   // string, as that string's pointer.
   for (auto &[Addr, Obj] : ImageObjects) {
-    if (Obj.Written || (Obj.Type && Obj.Type->Kind != NdTypeKind::Int &&
-                        Obj.Type->Kind != NdTypeKind::Ptr))
+    if (Obj.Declared || Obj.Written ||
+        (Obj.Type && Obj.Type->Kind != NdTypeKind::Int &&
+         Obj.Type->Kind != NdTypeKind::Ptr))
       continue;
     // Without includes nothing declares char16_t and char32_t.
     auto Declarable = [&](const std::optional<ImageCString> &String) {
       return String && (String->UnitBytes == 1 || Opts.EmitIncludes);
     };
+    // One that the code also reads by its address keeps all its bytes.
+    if (Obj.Compared && !Obj.MemoryWidths.empty()) {
+      if (const auto String = imageCString(Opts.Image, Addr, SharedRelocations))
+        Obj.IndexedBytes = std::max(Obj.IndexedBytes, String->Bytes);
+      continue;
+    }
     if (Obj.MemoryWidths.empty()) {
       if (Obj.NeedsEnclosingStorage)
         continue;
@@ -5921,7 +6009,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // through it, unless its string or pointer declaration holds it already:
   // the integer that stands in for it holds at most eight of its bytes.
   for (auto &[Addr, Obj] : ImageObjects)
-    if (Obj.AddressTaken && !Obj.String && !Obj.PointsTo && Obj.Type)
+    if (Obj.AddressTaken && !Obj.Declared && !Obj.String && !Obj.PointsTo &&
+        Obj.Type)
       if (const auto Object = sizedObjectAt(Addr);
           Object && Object->first == Addr && Object->second > Obj.Type->Size)
         Obj.IndexedBytes = std::max(Obj.IndexedBytes, Object->second);
@@ -5934,7 +6023,6 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // its interior aliases have an external backing contract, admit only exact
   // whole-object accesses; otherwise the overlap grouping below could replace
   // the external object with a zero-filled local array.
-  const auto CopiedObjects = collectCopiedDataObjects(*Opts.Image);
   for (const auto &[Base, Name] : CopiedObjects) {
     const uint64_t Bytes = SymbolSizes.largestAt(*Opts.Image, Base);
     for (const auto &[Addr, Obj] : ImageObjects) {
@@ -5955,6 +6043,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             Name);
     }
   }
+  keepReachedImageStorage();
   va_t GroupBase = 0, GroupEnd = 0;
   unsigned GroupCount = 0;
   bool NeedsBacking = false;
@@ -5967,6 +6056,23 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       return;
     requireBoundImportMemory(GroupBase, GroupEnd - GroupBase);
     const auto First = ImageObjects.find(GroupBase);
+    // The bytes of an object of a declared type are reached through its
+    // address, which C aligns as the accesses in it need.
+    if (GroupCount == 1 && First->second.Declared) {
+      ImageBacking Object{GroupBase,
+                          GroupEnd,
+                          "((unsigned char *)&" + First->second.Name + ")",
+                          {},
+                          {}};
+      Object.Declared = true;
+      ImageBackings.push_back(std::move(Object));
+      return;
+    }
+    // Bytes another object shares are one array's.
+    for (auto It = First; It != ImageObjects.end() && It->first < GroupEnd;
+         ++It)
+      if (It->second.Declared)
+        dropDeclaredObject(It->second);
     ImageBacking Backing{
         GroupBase,
         GroupEnd,
@@ -6027,7 +6133,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
               ? std::min<uint64_t>(llvm::PowerOf2Ceil(Obj.AtomicBytes),
                                    kMaxAtomicAccessBytes)
               : 0,
-          Obj.AlignedBytes));
+          Obj.alignment()));
       RequireAlignment(It->first, Align, Obj.AtomicBytes != 0);
     }
     // A named import can lose its load but retain its alignment guard.
@@ -6087,9 +6193,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     // keeps that residue in bytes padded to the alignment: the access
     // faults in C as in the image.
     NeedsBacking |=
-        Obj.MemoryWidths.size() > 1 || Obj.IndexedBytes || Obj.HeaderBytes ||
+        Obj.Declared || Obj.MemoryWidths.size() > 1 || Obj.IndexedBytes ||
+        Obj.HeaderBytes ||
         (Obj.HoldsPointers && !Obj.PointsTo && Size > PointerBytes) ||
-        (Obj.AlignedBytes > 1 && Addr % Obj.AlignedBytes);
+        (Obj.alignment() > 1 && Addr % Obj.alignment());
     for (uint16_t Width : Obj.MemoryWidths)
       NeedsBacking |= Width && (Width & (Width - 1)) != 0;
   }
@@ -6097,6 +6204,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   addImageBaseBacking();
   addObjectExternBackings();
   addOriginalImageStorage();
+  va_t Reached = 0;
+  for (const ImageBacking &Backing : ImageBackings) {
+    ImageBackingsOverlap |= Backing.Base < Reached;
+    Reached = std::max(Reached, Backing.End);
+  }
 }
 
 void HighCWriter::noteFunctionAddress(va_t Addr,
@@ -6260,7 +6372,8 @@ void HighCWriter::writeImageObjects() {
                         Backing.End, SharedRelocations);
   };
   for (const ImageBacking &Backing : ImageBackings) {
-    if (!Backing.Words.empty() || Backing.Header || Backing.External)
+    if (!Backing.Words.empty() || Backing.Header || Backing.External ||
+        Backing.Declared)
       continue;
     if (Backing.UsesOriginalAddress) {
       OS << "#define " << Backing.Name << " ((unsigned char *)(uintptr_t)0x"
@@ -6326,11 +6439,22 @@ void HighCWriter::writeImageObjects() {
                             dataNameWidth(Addr, Obj)),
         "g");
   }
+  ImageObjectsByName.emplace();
+  for (const auto &[Addr, Obj] : ImageObjects)
+    if (Obj.Type && !Obj.Name.empty())
+      ImageObjectsByName->try_emplace(Obj.Name, Addr);
   // A pointer slot that names another object comes after the declarations
   // of everything it can name.
   std::vector<va_t> Deferred;
   const auto CopiedObjects = collectCopiedDataObjects(*Opts.Image);
   for (auto &[Addr, Obj] : ImageObjects) {
+    if (Obj.Declared) {
+      if (declaredObjectHoldsNames(Addr, Obj))
+        Deferred.push_back(Addr);
+      else
+        writeDeclaredObject(Addr, Obj);
+      continue;
+    }
     // An object a C library header declares is the header's.
     if (imageBackingAddress(Addr) || !Obj.Header.empty())
       continue;
@@ -6380,8 +6504,8 @@ void HighCWriter::writeImageObjects() {
     std::string Note;
     // As aligned as an access at its address requires, which the image's
     // address is: a less aligned one is bytes (above).
-    if (Obj.AlignedBytes > 1)
-      OS << "_Alignas(" << Obj.AlignedBytes << ") ";
+    if (Obj.alignment() > 1)
+      OS << "_Alignas(" << Obj.alignment() << ") ";
     if (Obj.String) {
       const Segment *Seg = Opts.Image->getSegmentFor(Addr);
       OS << (Seg && !Seg->isWritable() ? "const " : "") << Obj.String->Element
@@ -6564,6 +6688,10 @@ void HighCWriter::writePointerBackings(const std::vector<va_t> &Deferred) {
   }
   for (const va_t Addr : Deferred) {
     const ImageObject &Obj = ImageObjects.at(Addr);
+    if (Obj.Declared) {
+      writeDeclaredObject(Addr, Obj);
+      continue;
+    }
     if (Opts.EmitComments)
       OS << "/* neverd.image: 0x" << llvm::utohexstr(Addr)
          << (Obj.Readable.empty() ? "" : " ") << Obj.Readable << " */\n";
@@ -6636,8 +6764,8 @@ std::optional<std::string> HighCWriter::dataSymbolAddress(va_t Slot) const {
   const auto &Binding = It->second;
   std::string Address;
   if (Binding.Definition) {
-    if (auto Backing = imageBackingAddress(*Binding.Definition))
-      Address = *Backing;
+    if (auto Storage = imageStorageAddress(*Binding.Definition))
+      Address = *Storage;
     else if (auto Name = imageObjectName(*Binding.Definition)) {
       const auto &Obj = ImageObjects.at(*Binding.Definition);
       Address = (Obj.String ? "" : "&") + *Name;
@@ -6696,8 +6824,8 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
        (Slot != Target && Slot - Target != PointerBytes) ||
        !isX86LinuxCircularListHead(*Opts.Image, Target)))
     return std::nullopt;
-  if (auto Backed = imageBackingAddress(Target))
-    return "(uintptr_t)" + *Backed;
+  if (auto Storage = imageStorageAddress(Target))
+    return "(uintptr_t)" + *Storage;
   if (auto Name = imageObjectName(Target)) {
     const auto Obj = ImageObjects.find(Target);
     const bool Array = Obj != ImageObjects.end() && Obj->second.String;

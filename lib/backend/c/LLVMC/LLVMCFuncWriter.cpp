@@ -5819,6 +5819,7 @@ void LLVMCWriter::forwardDeadNullFieldArg(
       continue;
     std::string Text;
     bool Field = false;
+    bool Pointer = false;
     bool Bad = false;
     for (const llvm::BasicBlock *Pred : llvm::predecessors(Call->getParent())) {
       const llvm::Value *Last = nullptr;
@@ -5837,7 +5838,8 @@ void LLVMCWriter::forwardDeadNullFieldArg(
         Bad = true;
         continue;
       }
-      const std::string Next = ultimateComposedText(Last);
+      TypeRef Type;
+      const std::string Next = ultimateComposedText(Last, &Type);
       if (Next.empty() || Next.find("->") == std::string::npos ||
           (Field && Next != Text)) {
         Bad = true;
@@ -5845,9 +5847,10 @@ void LLVMCWriter::forwardDeadNullFieldArg(
       }
       Text = Next;
       Field = true;
+      Pointer |= Type && Type->Kind == NdTypeKind::Ptr;
     }
     if (!Bad && Field)
-      ForwardedFieldArgs.emplace(Slot, Text);
+      ForwardedFieldArgs.emplace(Slot, ForwardedField{Text, Pointer});
   }
 }
 

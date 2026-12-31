@@ -401,9 +401,11 @@ public:
   readOnlyDataRegion(va_t Addr) const {
     return std::nullopt;
   }
-  /// Name a data public at exactly \p Addr.  The default walks
-  /// allDataObjects(); providers that keep an uningested publics index
-  /// override this so `--func` does not have to materialize every S_PUB32.
+  /// The data object at exactly \p Addr, with the size and the type it is
+  /// declared with where the provider has them.  The default walks
+  /// allDataObjects(), which may leave both out; providers that keep an
+  /// uningested publics index override this so `--func` does not have to
+  /// materialize every S_PUB32.
   virtual std::optional<DataObjectSym> resolveDataObject(va_t Addr) const {
     for (const DataObjectSym &Object : allDataObjects()) {
       if (Object.Addr == Addr && !Object.Name.empty())
@@ -433,6 +435,15 @@ public:
   /// after a named string does.  Providers with an address-ordered index
   /// answer it; the default knows none.
   virtual std::optional<va_t> precedingDataSymbol(va_t Addr) const {
+    (void)Addr;
+    return std::nullopt;
+  }
+  /// The last object of \p Addr's section that begins at or before it: where
+  /// it begins and how many bytes its declared type takes. It answers for
+  /// objects allDataObjects() lists without a size or not at all, as reading
+  /// every object's type to list it would cost each load.
+  virtual std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const {
     (void)Addr;
     return std::nullopt;
   }
@@ -505,6 +516,17 @@ public:
                       llvm::function_ref<void(llvm::StringRef)> Visit) const {
     (void)FuncAddr;
     (void)Visit;
+  }
+
+  /// The bits [first, second) each union without a name takes in \p Record,
+  /// the outermost ones alone, as the definition a unit gives the record has
+  /// them: a list of the members (NdType::FieldDisplayNames) does not tell
+  /// which of them exclude each other.  None where no such definition is
+  /// known.
+  virtual std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+  unnamedUnions(const TypeRef &Record) const {
+    (void)Record;
+    return std::nullopt;
   }
 };
 

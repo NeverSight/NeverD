@@ -1484,6 +1484,43 @@ TEST(LocalTypesDebugContext, HeaderPointerTypedefsKeepTheirOriginalIdentity) {
   }
 }
 
+TEST(LocalTypesDebugContext, AProgramsOwnCopyOfAHeadersTypedefIsTheHeaders) {
+  // Debug information describes glibc's pthread_mutexattr_t beside the
+  // program's own types.  A unit that only points to one, as a call of
+  // pthread_mutex_init does, has the typedef from <pthread.h>; one the program
+  // lays out otherwise is its own.
+  using namespace neverd;
+  const auto *Header = types::headerLibrary(types::HeaderLibrary::LinuxX64);
+  ASSERT_NE(Header, nullptr);
+  for (const bool Same : {true, false}) {
+    SCOPED_TRACE(Same);
+    auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LP64);
+    types::ParseOptions Stated;
+    Stated.Origin = types::TypeOrigin::DWARF;
+    ASSERT_TRUE(types::parseCTypes(
+                    Same ? "typedef union { char __size[4]; int __align; } "
+                           "pthread_mutexattr_t;"
+                         : "typedef union { char __size[8]; long __align; } "
+                           "pthread_mutexattr_t;",
+                    *Library, Stated)
+                    .ok());
+    types::mergeHeaderTypes(*Library, *Header);
+    NamesOnlyDebugContext Names;
+    sdk::LocalTypesDebugContext Context(Names, Library, {}, nullptr,
+                                        {types::HeaderLibrary::LinuxX64});
+    const auto Definitions = Context.definitions(
+        {NdType::makePtr(NdType::makeNamedRecord("pthread_mutexattr_t"))});
+    EXPECT_EQ(
+        llvm::is_contained(Definitions.HeaderTypedefs, "pthread_mutexattr_t"),
+        Same)
+        << Definitions.Text;
+    EXPECT_EQ(Definitions.Text.find("#include <") != std::string::npos, Same)
+        << Definitions.Text;
+    ASSERT_EQ(Definitions.Tags.count("pthread_mutexattr_t"), 1u);
+    EXPECT_TRUE(Definitions.Tags.at("pthread_mutexattr_t"));
+  }
+}
+
 TEST(LocalTypesDebugContext, TypesTheFunctionsDebugInformationLeavesUntyped) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>();

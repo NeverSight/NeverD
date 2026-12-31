@@ -41,7 +41,13 @@ void recoverSwitchStatements(HighFunc &Func,
     if (Func.Body[I].Cond->hasOrderedMemoryAccess())
       continue;
 
-    auto ExtractCaseVal = [](const ExprPtr &Cond)
+    // The address of a string or an object is no case value: C gives the
+    // object its own place, and a case label names a number.
+    auto IsCaseValue = [](const HighExpr &Value) {
+      return Value.Kind == ExprKind::Const &&
+             !isAddressProvenance(Value.ConstProvenance);
+    };
+    auto ExtractCaseVal = [&](const ExprPtr &Cond)
         -> std::optional<std::pair<std::string, uint64_t>> {
       if (!Cond || Cond->Kind != ExprKind::BinOp || Cond->Op != NdOp::INT_EQUAL)
         return std::nullopt;
@@ -51,12 +57,12 @@ void recoverSwitchStatements(HighFunc &Func,
       if (Ops[0]->Kind == ExprKind::BinOp && Ops[0]->Op == NdOp::INT_SUB &&
           Ops[1]->Kind == ExprKind::Const && Ops[1]->ConstVal == 0) {
         auto &SubOps = Ops[0]->Operands;
-        if (SubOps.size() == 2 && SubOps[1]->Kind == ExprKind::Const) {
+        if (SubOps.size() == 2 && IsCaseValue(*SubOps[1])) {
           std::string Key = SubOps[0]->str();
           return std::make_pair(Key, SubOps[1]->ConstVal);
         }
       }
-      if (Ops[1]->Kind == ExprKind::Const) {
+      if (IsCaseValue(*Ops[1])) {
         std::string Key = Ops[0]->str();
         return std::make_pair(Key, Ops[1]->ConstVal);
       }

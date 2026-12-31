@@ -211,15 +211,28 @@ protected:
                 const std::string &Route,
                 std::initializer_list<std::string> Extra = {}) {
     std::string Texts;
+    for (const std::string &Name : Names)
+      Texts += view(Name, Route);
+    run(Names, Texts, Main, Extra);
+  }
+
+  /// The same of the text of the whole library.
+  void runImage(const std::string &Main, const std::string &Route,
+                std::initializer_list<std::string> Extra = {}) {
+    run({"image"}, image(Route), Main, Extra);
+  }
+
+private:
+  /// Runs the kept texts \p Names, which are \p Texts, together with \p Main.
+  void run(const std::vector<std::string> &Names, const std::string &Texts,
+           const std::string &Main, std::initializer_list<std::string> Extra) {
     std::ofstream(tmpFile("main.c")) << Main;
     std::vector<std::string> Host = {"-w", "-O1", "-fno-strict-aliasing",
                                      "-D__fastcall="};
     Host.insert(Host.end(), Extra);
     Host.push_back(tmpFile("main.c").string());
-    for (const std::string &Name : Names) {
-      Texts += view(Name, Route);
+    for (const std::string &Name : Names)
       Host.push_back(tmpFile(Name + ".c").string());
-    }
     if (HasFailure() || Triple.rfind("x86_64", 0) != 0 ||
         !neverd::test::hostRunsProgramsBuiltWith(NEVERD_TEST_CLANG, {}))
       return;
@@ -235,6 +248,7 @@ protected:
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << Texts;
   }
 
+protected:
   std::vector<StatedCall> StatedCalls;
   /// The library is read with its PDB, or as one that came without it, whose
   /// functions have the names it exports.

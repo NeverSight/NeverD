@@ -1086,6 +1086,30 @@ LocalTypesDebugContext::definedRecord(llvm::StringRef Name,
   return !Size || Size == Type->Record->Size ? Type : nullptr;
 }
 
+std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+LocalTypesDebugContext::unnamedUnions(const TypeRef &Record) const {
+  std::lock_guard<std::mutex> Guard(Mutex);
+  const types::LocalType *Local =
+      definedRecord(Record->SourceName, Record->Size);
+  if (!Local)
+    return std::nullopt;
+  std::vector<std::pair<uint32_t, uint32_t>> Unions;
+  const auto Visit = [&](const auto &Self, const types::RecordDef &Of,
+                         uint64_t Base) -> void {
+    for (const types::Member &Field : Of.Members) {
+      if (!Field.isAnonymous())
+        continue;
+      const uint64_t First = Base + Field.BitOffset;
+      if (Field.Type->Record->Union)
+        Unions.emplace_back(First, First + Field.Type->Record->Size * 8);
+      else
+        Self(Self, *Field.Type->Record, First);
+    }
+  };
+  Visit(Visit, *Local->Record, 0);
+  return Unions;
+}
+
 TypeRef
 LocalTypesDebugContext::libraryRecord(const types::LocalType &Local) const {
   makeCRenderer();
@@ -1375,7 +1399,6 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
       GivenEnumerators;
   CRecordDefinitions Result;
   std::vector<const types::LocalType *> Roots;
-  const types::TypeLibrary *System = systemTypes();
   for (const TypeRef &Requested : Records) {
     const bool Declaration = Requested && Requested->Kind == NdTypeKind::Ptr;
     const TypeRef &Record = Declaration ? Requested->Pointee : Requested;
@@ -1413,13 +1436,12 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
       Result.DeclaredTypes.push_back(Local->Name);
       // A pointer to a system-owned typedef still needs that header's
       // identity: inventing `typedef struct pthread_mutex_t pthread_mutex_t`
-      // conflicts with libc's anonymous record. Only the unchanged header
-      // definition qualifies; local opaque records stay declarations.
-      if (const types::LocalType *Header =
-              System ? System->find(Local->Name) : nullptr;
-          Header && Header->TypedefNamed && !Header->Header.empty() &&
-          Header->Kind == Local->Kind && Header->Record &&
-          Header->Record == Local->Record)
+      // conflicts with libc's anonymous record, whether the program has the
+      // record from the header library or from its own debug information. One
+      // it defines its own way, and local opaque records, stay declarations.
+      if ((Local->Kind == types::TypeKind::Struct ||
+           Local->Kind == types::TypeKind::Union) &&
+          CRenderer->namedByHeader(*Local))
         Roots.push_back(Local);
       continue;
     }

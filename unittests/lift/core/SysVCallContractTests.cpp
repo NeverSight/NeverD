@@ -7750,6 +7750,73 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, AValueKeptAcrossACallNeedsNoOtherReader) {
+  // turn(p) swaps two words through XMM0 and never writes RAX.  pick keeps
+  // its index there across the call and chosen what either of its arms set
+  // across two calls: nothing reads the value before the call, and the
+  // return is in a block of its own.
+  constexpr va_t Turn = Text, Pick = Text + 0x10, Chosen = Text + 0x30;
+  std::vector<uint8_t> Code(0x60, 0xCC);
+  put(Code, Turn,
+      {0xF3, 0x0F, 0x6F, 0x07,       // movdqu xmm0, [rdi]
+       0x66, 0x0F, 0xC6, 0xC0, 0x01, // shufpd xmm0, xmm0, 1
+       0x0F, 0x11, 0x07,             // movups [rdi], xmm0
+       0xC3});                       // ret
+  put(Code, Pick,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xFB,             // mov rbx, rdi
+       0x89, 0xF0,                   // mov eax, esi
+       0xE8, 0xE5, 0xFF, 0xFF, 0xFF, // call turn
+       0x83, 0xE0, 0x01,             // and eax, 1
+       0x48, 0x8B, 0x04, 0xC3,       // mov rax, [rbx+rax*8]
+       0x48, 0x85, 0xC0,             // test rax, rax
+       0x75, 0x05,                   // jne done
+       0xB8, 0x07, 0x00, 0x00, 0x00, // mov eax, 7
+       0x5B,                         // done: pop rbx
+       0xC3});                       // ret
+  put(Code, Chosen,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xFB,             // mov rbx, rdi
+       0x48, 0x85, 0xF6,             // test rsi, rsi
+       0x78, 0x06,                   // js five
+       0x48, 0x8D, 0x46, 0x08,       // lea rax, [rsi+8]
+       0xEB, 0x05,                   // jmp joined
+       0xB8, 0x05, 0x00, 0x00, 0x00, // five: mov eax, 5
+       0xE8, 0xB7, 0xFF, 0xFF, 0xFF, // joined: call turn
+       0xE8, 0xB2, 0xFF, 0xFF, 0xFF, // call turn
+       0x48, 0x85, 0xD2,             // test rdx, rdx
+       0x74, 0x03,                   // je last
+       0x48, 0x03, 0x03,             // add rax, [rbx]
+       0x48, 0x01, 0xD0,             // last: add rax, rdx
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      Code, {{Turn, "turn"}, {Pick, "pick"}, {Chosen, "chosen"}}, {});
+  for (const bool LLVMC : {false, true}) {
+    const std::string Source = LLVMC
+                                   ? liftLLVMCEntries(Img, {Turn, Pick, Chosen})
+                                   : liftEntries(Img, {Turn, Pick, Chosen});
+    SCOPED_TRACE(Source);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos);
+    compileAndRun(Source + R"(
+int main(void) {
+  uint64_t words[2] = {11, 0};
+  if (pick((void *)words, 1) != 11 || pick((void *)words, 1) != 7)
+    return 1;
+  if (pick((void *)words, 3) != 11)
+    return 2;
+  words[0] = 100;
+  words[1] = 200;
+  if (chosen((void *)words, 4, 0) != 12 || chosen((void *)words, 4, 3) != 115)
+    return 3;
+  if (chosen((void *)words, -4, 3) != 108 || chosen((void *)words, -4, 0) != 5)
+    return 4;
+  return words[0] == 100 && words[1] == 200 ? 0 : 5;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, TheVectorCountSetBeforeABranchReachesTheVariadicCall) {
   // report(ctx, fmt, ...) is variadic as GCC builds sqlite3ErrorMsg: it
   // tests AL, saves the eight vector registers for va_arg and calls through

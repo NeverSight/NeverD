@@ -12,11 +12,13 @@
 #include "neverd/debug/PDBLoader.h"
 
 #include "PDBDataContributions.h"
+#include "PDBDataDeclarations.h"
 #include "PDBIdentity.h"
 #include "PDBParameterRecords.h"
 #include "PDBProcedureFrame.h"
 #include "PDBProcedureSignatures.h"
 #include "PDBSectionIdentity.h"
+#include "PDBTypeStream.h"
 #include "TypeSize.h"
 
 #include "neverd/Common.h"
@@ -34,6 +36,7 @@
 #include "neverd/types/PDBTypeImport.h"
 
 #define DEBUG_TYPE "neverd-pdb-loader"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -83,6 +86,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -776,6 +780,37 @@ struct PDBDebugContext::Impl {
   mutable std::map<va_t, FunctionSym> Functions;
   mutable std::map<va_t, DataObjectSym> DataObjects;
   mutable std::set<va_t> AbsentPublics;
+  /// The stream of symbol records, which holds the declared objects as well as
+  /// the publics.
+  uint32_t SymbolRecordStream = llvm::pdb::kInvalidStreamIndex;
+  /// The objects the program declares and the records of their types, read
+  /// when the first object is asked for, with what each of them takes: one
+  /// more than its bytes, or zero until someone asks.
+  struct DeclaredData {
+    pdb_loader_detail::DataDeclarations Declarations;
+    pdb_loader_detail::PDBTypeStream Types;
+    std::unique_ptr<std::atomic<uint64_t>[]> Bytes;
+  };
+  mutable std::once_flag DeclaredDataRead;
+  mutable DeclaredData Declared;
+  const DeclaredData &declaredData() const;
+  /// The bytes of the declared object \p Index, or zero.
+  uint64_t declaredBytes(size_t Index) const;
+  /// The declared object at \p Addr, or the number of them where none begins.
+  size_t declaredAt(va_t Addr) const;
+  va_t addressOf(const pdb_loader_detail::DataDeclaration &Object) const {
+    return resolveVA(Object.Section, Object.Offset);
+  }
+  /// The declared objects of \p Addr's section nearest to it: where the last
+  /// at or before it and the first after it begin.
+  std::pair<std::optional<va_t>, std::optional<va_t>>
+  declaredAround(va_t Addr) const;
+  /// Adds the declared objects that no public names to those the publics
+  /// name. What an object takes and its type are read when someone asks.
+  void publishDeclaredData();
+  /// The declared objects someone asked for, with their types. Guarded by
+  /// PublicMutex.
+  mutable std::map<va_t, DataObjectSym> TypedDataObjects;
   /// The functions only a procedure read for its locals has named, and those
   /// whose code several functions share.  Reading a procedure comes when a run
   /// first asks, so no name a run reads ahead of that comes from it, and a
@@ -1674,6 +1709,104 @@ PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
   }
 }
 
+const PDBDebugContext::Impl::DeclaredData &
+PDBDebugContext::Impl::declaredData() const {
+  std::call_once(DeclaredDataRead, [&] {
+    if (!Native || SymbolRecordStream == llvm::pdb::kInvalidStreamIndex)
+      return;
+    const llvm::pdb::PDBFile &File = Native->getPDBFile();
+    Declared.Declarations =
+        pdb_loader_detail::DataDeclarations(File, SymbolRecordStream);
+    Declared.Types =
+        pdb_loader_detail::PDBTypeStream(File, llvm::pdb::StreamTPI);
+    Declared.Bytes = std::make_unique<std::atomic<uint64_t>[]>(
+        Declared.Declarations.objects().size());
+  });
+  return Declared;
+}
+
+uint64_t PDBDebugContext::Impl::declaredBytes(size_t Index) const {
+  const DeclaredData &Data = declaredData();
+  std::atomic<uint64_t> &Known = Declared.Bytes[Index];
+  if (const uint64_t Bytes = Known.load(std::memory_order_relaxed))
+    return Bytes - 1;
+  pdb_loader_detail::PDBTypeStream::Reader Types(Data.Types);
+  auto Extent = pdb_loader_detail::objectExtent(
+      Types, Data.Declarations.objects()[Index].Type, PtrSize);
+  if (!Extent.Named.isNoneType()) {
+    joinTypePrefetch();
+    std::lock_guard<std::mutex> Guard(TypeMutex);
+    ensureGraph(Tpi, /*UseIpi=*/false);
+    if (Tpi.Valid && Tpi.Stream) {
+      auto Full = Tpi.Stream->findFullDeclForForwardRef(Extent.Named);
+      if (!Full)
+        llvm::consumeError(Full.takeError());
+      else if (*Full != Extent.Named)
+        Extent = pdb_loader_detail::objectExtent(Types, *Full, PtrSize);
+    }
+  }
+  if (Extent.Bytes == std::numeric_limits<uint64_t>::max())
+    Extent.Bytes = 0;
+  Known.store(Extent.Bytes + 1, std::memory_order_relaxed);
+  return Extent.Bytes;
+}
+
+size_t PDBDebugContext::Impl::declaredAt(va_t Addr) const {
+  const auto Objects = declaredData().Declarations.objects();
+  const auto Place = sectOffForVA(Addr);
+  if (!Place)
+    return Objects.size();
+  const size_t Through =
+      Declared.Declarations.countThrough(Place->first, Place->second);
+  return Through && Objects[Through - 1].Section == Place->first &&
+                 Objects[Through - 1].Offset == Place->second
+             ? Through - 1
+             : Objects.size();
+}
+
+std::pair<std::optional<va_t>, std::optional<va_t>>
+PDBDebugContext::Impl::declaredAround(va_t Addr) const {
+  const auto Objects = declaredData().Declarations.objects();
+  const auto Place = sectOffForVA(Addr);
+  if (!Place)
+    return {};
+  const size_t Through =
+      Declared.Declarations.countThrough(Place->first, Place->second);
+  std::optional<va_t> Before, After;
+  if (Through && Objects[Through - 1].Section == Place->first)
+    Before = addressOf(Objects[Through - 1]);
+  if (Through < Objects.size() && Objects[Through].Section == Place->first)
+    if (const va_t Next = addressOf(Objects[Through]))
+      After = Next;
+  return {Before, After};
+}
+
+void PDBDebugContext::Impl::publishDeclaredData() {
+  const pdb_loader_detail::DataDeclarations &Declarations =
+      declaredData().Declarations;
+  auto Next = DataObjects.begin();
+  va_t Last = 0;
+  for (const auto &Object : Declarations.objects()) {
+    const va_t Addr = addressOf(Object);
+    if (Addr == 0)
+      continue;
+    // The sections lie in the order of their numbers as linkers write them.
+    if (Addr < Last)
+      Next = DataObjects.lower_bound(Addr);
+    Last = Addr;
+    while (Next != DataObjects.end() && Next->first < Addr)
+      ++Next;
+    if (Next != DataObjects.end() && Next->first == Addr)
+      continue;
+    std::string Name = Declarations.name(Object);
+    if (Name.empty())
+      continue;
+    Next = DataObjects.try_emplace(Next, Addr);
+    Next->second.Name = std::move(Name);
+    Next->second.Addr = Addr;
+  }
+}
+
 TypeRef PDBDebugContext::Impl::resolveTpi(llvm::codeview::TypeIndex TI,
                                           int Depth, TpiWalk Walk) const {
   return resolveIndex(Tpi, TI, /*UseIpi=*/false, Depth, Walk);
@@ -2043,6 +2176,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->ImageIdentityAuthenticated = !MissingIdentity;
   Ctx->PImpl->UserSelectedForAnalysis = Policy == LoadPolicy::UserSelected;
   Ctx->PImpl->Native = Native;
+  Ctx->PImpl->SymbolRecordStream = DBI.getSymRecordStreamIndex();
   Ctx->PImpl->CPU = cpuTypeFromMachine(DBI.getMachineType());
   Ctx->PImpl->FrameRegisters = pdb_loader_detail::frameRegisters(Image);
   Ctx->PImpl->PtrSize =
@@ -2415,6 +2549,8 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
     Obj.Size = 0;
     Obj.IsBuffer = false;
   });
+  if (!RestrictPublics)
+    Ctx->PImpl->publishDeclaredData();
   Ctx->PImpl->Loaded =
       !Ctx->PImpl->Functions.empty() || Ctx->PImpl->hasLazyPublics();
   Ctx->PImpl->Session = std::move(Session);
@@ -3118,19 +3254,69 @@ PDBDebugContext::resolveDataObject(va_t Addr) const {
     return std::nullopt;
   if (auto Err = PImpl->ingestPublicAt(Addr, /*Strict=*/false))
     llvm::consumeError(std::move(Err));
-  std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
-  const auto It = PImpl->DataObjects.find(Addr);
-  if (It == PImpl->DataObjects.end() || It->second.Name.empty())
+  std::optional<DataObjectSym> Object;
+  {
+    std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
+    if (const auto Typed = PImpl->TypedDataObjects.find(Addr);
+        Typed != PImpl->TypedDataObjects.end())
+      return Typed->second;
+    if (const auto Public = PImpl->DataObjects.find(Addr);
+        Public != PImpl->DataObjects.end())
+      Object = Public->second;
+  }
+  const auto &Declared = PImpl->declaredData().Declarations;
+  if (const size_t Index = PImpl->declaredAt(Addr);
+      Index < Declared.objects().size()) {
+    const pdb_loader_detail::DataDeclaration &Declaration =
+        Declared.objects()[Index];
+    // The public name is decorated, and is the one the linker knows.
+    if (!Object) {
+      Object.emplace();
+      Object->Name = Declared.name(Declaration);
+      Object->Addr = Addr;
+    }
+    Object->Size = PImpl->declaredBytes(Index);
+    Object->Type = PImpl->resolveTpi(Declaration.Type);
+    Object->IsBuffer =
+        Object->Size && Object->Type && Object->Type->Kind == NdTypeKind::Array;
+    std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
+    PImpl->TypedDataObjects.emplace(Addr, *Object);
+  }
+  if (!Object || Object->Name.empty())
     return std::nullopt;
-  return It->second;
+  return Object;
+}
+
+std::optional<std::pair<va_t, uint64_t>>
+PDBDebugContext::sizedObjectBefore(va_t Addr) const {
+  if (!PImpl)
+    return std::nullopt;
+  const auto Place = PImpl->sectOffForVA(Addr);
+  if (!Place)
+    return std::nullopt;
+  const auto &Declared = PImpl->declaredData().Declarations;
+  const size_t Through = Declared.countThrough(Place->first, Place->second);
+  if (Through == 0 || Declared.objects()[Through - 1].Section != Place->first)
+    return std::nullopt;
+  const uint64_t Bytes = PImpl->declaredBytes(Through - 1);
+  if (Bytes == 0)
+    return std::nullopt;
+  return std::pair{PImpl->addressOf(Declared.objects()[Through - 1]), Bytes};
 }
 
 std::pair<std::optional<va_t>, std::optional<va_t>>
 PDBDebugContext::dataSymbolsAround(va_t Addr) const {
   if (!PImpl)
     return {};
-  if (PImpl->hasLazyPublics())
-    return PImpl->publicsAround(Addr);
+  if (PImpl->hasLazyPublics()) {
+    auto [Before, After] = PImpl->publicsAround(Addr);
+    const auto [DeclaredBefore, DeclaredAfter] = PImpl->declaredAround(Addr);
+    if (DeclaredBefore && (!Before || *DeclaredBefore > *Before))
+      Before = DeclaredBefore;
+    if (DeclaredAfter && (!After || *DeclaredAfter < *After))
+      After = DeclaredAfter;
+    return {Before, After};
+  }
   // What the default reads of allDataObjects(), whose objects are kept by
   // their address: the last at or before Addr and the first after it.
   std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
@@ -3148,6 +3334,9 @@ std::optional<va_t> PDBDebugContext::precedingDataSymbol(va_t Addr) const {
     return std::nullopt;
   if (PImpl->hasLazyPublics()) {
     const auto Public = PImpl->publicAtOrBefore(Addr);
+    const std::optional<va_t> Declared = PImpl->declaredAround(Addr).first;
+    if (Declared && (!Public || *Declared > Public->first))
+      return Declared;
     if (!Public || Public->second)
       return std::nullopt;
     return Public->first;

@@ -9618,8 +9618,11 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
   }
   if (const llvm::AllocaInst *Slot = joinAllocaForCallArg(Arg, Call)) {
     if (auto Fwd = ForwardedFieldArgs.find(Slot);
-        Fwd != ForwardedFieldArgs.end())
-      return Fwd->second;
+        Fwd != ForwardedFieldArgs.end()) {
+      if (PointerSpelling)
+        *PointerSpelling = Fwd->second.Pointer;
+      return Fwd->second.Text;
+    }
     if (Slot != PhiTailSlot)
       return getName(Slot);
   }

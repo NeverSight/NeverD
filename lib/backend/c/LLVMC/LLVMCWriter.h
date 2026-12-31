@@ -1030,7 +1030,9 @@ public:
   bool isTypedRecordCursorValue(const llvm::Value *V) const;
   bool allocaHasLoad(const llvm::AllocaInst *Slot) const;
   bool cursorSlotIsObserved(const llvm::AllocaInst *Slot) const;
-  std::string ultimateComposedText(const llvm::Value *V);
+  /// \p Type, when given, takes the type the text's field is declared with.
+  std::string ultimateComposedText(const llvm::Value *V,
+                                   TypeRef *Type = nullptr);
 
   //--- Expression rendering (LLVMCExprWriter.cpp) ---
   std::string resolveNdDataName(llvm::StringRef Name) const;
@@ -1817,9 +1819,15 @@ public:
   std::vector<std::string> FoldedLocalNames;
   /// One-use assign diamond printed as `cond ? a : b` at that load.
   std::map<const llvm::LoadInst *, std::string> SelectUseText;
+  /// A field a call prints in place of the local that holds it, and whether
+  /// the field is declared a pointer.
+  struct ForwardedField {
+    std::string Text;
+    bool Pointer = false;
+  };
   /// Join slot whose only live value is one field. The call prints that
   /// field and the assignment is omitted.
-  std::map<const llvm::AllocaInst *, std::string> ForwardedFieldArgs;
+  std::map<const llvm::AllocaInst *, ForwardedField> ForwardedFieldArgs;
   /// Cleanup-return targets printed after the wrap. The resume goto is omitted.
   std::set<const llvm::BasicBlock *> OmitCleanupRetTo;
   /// While a lexical `__finally` clause prints: its last block, whose

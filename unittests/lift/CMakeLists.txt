@@ -369,6 +369,7 @@ add_neverd_unittest(NeverDMedDceTests
 add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
+
 add_neverd_unittest(NeverDX86ScalarSignsTests
   x86_64/X86ScalarSignsTests.cpp
   LINK_COMPONENTS IRMed)
@@ -710,7 +711,9 @@ add_neverd_unittest(NeverDLiftTests
   format/DWARFCallTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/ImageStorageViewTests.cpp
   format/PDBCallTests.cpp
+  format/PDBObjectTests.cpp
   format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp

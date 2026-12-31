@@ -254,9 +254,15 @@ public:
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override {
     return Inner.precedingDataSymbol(Addr);
   }
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override {
+    return Inner.sizedObjectBefore(Addr);
+  }
   bool hasInfo() const override {
     return Inner.hasInfo() || !Declarations.empty();
   }
+  std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+  unnamedUnions(const TypeRef &Record) const override;
 
   /// The signature the library gives \p Name: its return type and named
   /// parameters, the library that declares it and the declaration.  None

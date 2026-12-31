@@ -732,6 +732,13 @@ constexpr size_t kMaxSingleGlobalEmbedLen = 1u << 20; // 1 MiB
 /// initializer, about six characters a byte.
 constexpr size_t kMaxWholeProgramStretchLen = 1u << 26; // 64 MiB
 
+/// Maximum bytes of one stretch of image data no symbol begins that a view of
+/// functions of a linked image defines as a single object.  A longer one, such
+/// as the data section of a program without symbols, is many objects whose
+/// extents nothing states: the view names the image's own storage
+/// (CEmitterOptions::AllowMappedImageReferences) instead of copying them all.
+constexpr size_t kMaxImageViewStretchLen = 4096;
+
 /// Bytes of alignment padding one embedded run of read-only segments may
 /// cross between two of them.  No other segment may map the padding: one
 /// there (a `.data` between two constant pools) is another object, whose

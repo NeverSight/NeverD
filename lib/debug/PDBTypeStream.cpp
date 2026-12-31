@@ -1,0 +1,160 @@
+//===- PDBTypeStream.cpp - Type records of a PDB by index -----------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "PDBTypeStream.h"
+
+#include "neverd/debug/Limits.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/DebugInfo/PDB/Native/RawConstants.h"
+#include "llvm/DebugInfo/PDB/Native/RawTypes.h"
+#include "llvm/Support/Endian.h"
+
+// Parallel.h includes the Windows SDK for worker stacks. Its IMAGE_SYM_*
+// macros must not precede LLVM's COFF declarations and inline definitions.
+#include "neverd/support/Parallel.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+
+using namespace neverd;
+using namespace neverd::pdb_loader_detail;
+using namespace llvm::codeview;
+using llvm::support::endian::read16le;
+using llvm::support::endian::read32le;
+
+PDBTypeStream::PDBTypeStream(const llvm::pdb::PDBFile &File, uint32_t Index)
+    : Stream(File, Index) {
+  PDBStreamBytes::Room Copy;
+  llvm::pdb::TpiStreamHeader Header;
+  const auto Bytes = Stream.read(0, sizeof(Header), Copy);
+  if (Bytes.empty())
+    return;
+  std::memcpy(&Header, Bytes.data(), sizeof(Header));
+  if (Header.Version != llvm::pdb::PdbTpiV80 ||
+      Header.HeaderSize != sizeof(Header) ||
+      Header.TypeRecordBytes > Stream.size() - sizeof(Header) ||
+      Header.TypeIndexBegin < TypeIndex::FirstNonSimpleIndex ||
+      Header.TypeIndexBegin >= Header.TypeIndexEnd)
+    return;
+  RecordBytes = Header.TypeRecordBytes;
+  First = Header.TypeIndexBegin;
+  Past = Header.TypeIndexEnd;
+  readRuns(File, Header);
+}
+
+void PDBTypeStream::forEachHashed(
+    const llvm::BitVector &Wanted,
+    llvm::function_ref<void(uint32_t Type, uint32_t Bucket)> Visit) const {
+  constexpr size_t Run = limits::debug::kPDBSignatureRunRecords;
+  const size_t Values = HashValues ? count() : 0;
+  parallelForEach((Values + Run - 1) / Run, [&](auto Claim, size_t Total) {
+    PDBStreamBytes::Room Copy;
+    for (size_t Next = Claim(); Next < Total; Next = Claim()) {
+      const size_t Begin = Next * Run;
+      const size_t End = std::min(Values, Begin + Run);
+      const auto Bytes = Hashes.read(
+          static_cast<uint32_t>(HashOffset + Begin * sizeof(uint32_t)),
+          static_cast<uint32_t>((End - Begin) * sizeof(uint32_t)), Copy);
+      for (size_t I = 0; I < Bytes.size() / sizeof(uint32_t); ++I) {
+        const uint32_t Bucket = read32le(Bytes.data() + I * sizeof(uint32_t));
+        if (Bucket < Wanted.size() && Wanted[Bucket])
+          Visit(First + static_cast<uint32_t>(Begin + I), Bucket);
+      }
+    }
+  });
+}
+
+std::optional<CVType> PDBTypeStream::Reader::find(TypeIndex Type) {
+  const uint32_t Index = Type.getIndex();
+  if (Index < Types.First || Index >= Types.Past)
+    return std::nullopt;
+  const RunStart &Run = *std::prev(
+      llvm::upper_bound(Types.Runs, Index, [](uint32_t I, const RunStart &R) {
+        return I < R.Type;
+      }));
+  if (At < Run.Type || At > Index) {
+    At = Run.Type;
+    Offset = Run.Offset;
+  }
+  for (;;) {
+    const uint32_t Bytes = Types.recordBytes(Offset, Copy);
+    if (Bytes == 0) {
+      At = 0;
+      return std::nullopt;
+    }
+    if (At == Index)
+      return CVType(Types.read(Offset, Bytes, Copy));
+    Offset += Bytes;
+    ++At;
+  }
+}
+
+llvm::ArrayRef<uint8_t> PDBTypeStream::read(uint32_t Offset, uint32_t Size,
+                                            PDBStreamBytes::Room &Copy) const {
+  if (Offset > RecordBytes || Size > RecordBytes - Offset)
+    return {};
+  return Stream.read(Offset + sizeof(llvm::pdb::TpiStreamHeader), Size, Copy);
+}
+
+uint32_t PDBTypeStream::recordBytes(uint32_t Offset,
+                                    PDBStreamBytes::Room &Copy) const {
+  const auto Prefix = read(Offset, sizeof(RecordPrefix), Copy);
+  if (Prefix.empty())
+    return 0;
+  const uint32_t Bytes = read16le(Prefix.data()) + sizeof(uint16_t);
+  return Bytes < sizeof(RecordPrefix) || Bytes > RecordBytes - Offset ? 0
+                                                                      : Bytes;
+}
+
+void PDBTypeStream::readRuns(const llvm::pdb::PDBFile &File,
+                             const llvm::pdb::TpiStreamHeader &Header) {
+  PDBStreamBytes::Room Copy;
+  if (Header.HashStreamIndex != llvm::pdb::kInvalidStreamIndex)
+    Hashes = PDBStreamBytes(File, Header.HashStreamIndex);
+  if (Header.HashKeySize == sizeof(uint32_t) &&
+      Header.HashValueBuffer.Off >= 0 &&
+      Header.HashValueBuffer.Length == uint64_t(count()) * sizeof(uint32_t) &&
+      Header.NumHashBuckets >= llvm::pdb::MinTpiHashBuckets &&
+      Header.NumHashBuckets <= llvm::pdb::MaxTpiHashBuckets) {
+    HashOffset = static_cast<uint32_t>(Header.HashValueBuffer.Off);
+    HashValues =
+        uint64_t(HashOffset) + Header.HashValueBuffer.Length <= Hashes.size();
+    Buckets = Header.NumHashBuckets;
+  }
+  llvm::ArrayRef<uint8_t> Listed;
+  if (Header.IndexOffsetBuffer.Off >= 0)
+    Listed = Hashes.read(static_cast<uint32_t>(Header.IndexOffsetBuffer.Off),
+                         Header.IndexOffsetBuffer.Length, Copy);
+  Runs.reserve(Listed.size() / sizeof(RunStart) + 1);
+  for (; Listed.size() >= sizeof(RunStart);
+       Listed = Listed.drop_front(sizeof(RunStart)))
+    Runs.push_back(
+        {read32le(Listed.data()), read32le(Listed.data() + sizeof(uint32_t))});
+  const auto InOrder = [&] {
+    if (Runs.empty() || Runs.front().Type != First ||
+        Runs.front().Offset != 0 || Runs.back().Type >= Past)
+      return false;
+    for (size_t I = 1; I < Runs.size(); ++I)
+      if (Runs[I].Type <= Runs[I - 1].Type ||
+          Runs[I].Offset <= Runs[I - 1].Offset)
+        return false;
+    return true;
+  };
+  if (InOrder())
+    return;
+  Runs.assign(1, {First, 0});
+  uint32_t Offset = 0;
+  for (uint32_t Type = First; Type < Past; ++Type) {
+    if (Offset - Runs.back().Offset >= limits::debug::kPDBTypeRunBytes)
+      Runs.push_back({Type, Offset});
+    const uint32_t Bytes = recordBytes(Offset, Copy);
+    if (Bytes == 0)
+      break;
+    Offset += Bytes;
+  }
+}

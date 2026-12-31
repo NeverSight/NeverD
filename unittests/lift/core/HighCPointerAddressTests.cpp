@@ -3635,11 +3635,16 @@ ExprPtr temp(int Id) {
 /// \p Definitions does, as a unit's record definitions follow its includes.
 std::string emit(const std::vector<HighFunc> &Functions, FunctionsDbg &Dbg,
                  const std::string &Definitions,
-                 const std::vector<std::string> &Records) {
+                 const std::vector<std::string> &Records,
+                 const BinaryImage *Image = nullptr) {
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.TheArch = Arch::X64;
+  if (Image) {
+    Options.Image = Image;
+    Options.Format = Image->Format;
+  }
   Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
     CRecordDefinitions Defined;
     Defined.Text = Definitions;
@@ -4133,6 +4138,204 @@ int main(void) {
              : 1;
 }
 )c");
+}
+
+TEST(HighCPointerAddresses, AHeadersRecordIsPassedAsTheMemberItIs) {
+  // A program's lock begins with the C library's, which the machine passes by
+  // the lock's own address: `pthread_mutex_lock(&l->mutex)`. A pointer to a
+  // record that holds none passes through void *.
+  using namespace typed_conversion_test;
+  const auto I32 = NdType::makeInt(4);
+  const TypeRef Mutex = NdType::makeNamedRecord("pthread_mutex_t", 40);
+  const TypeRef Lock = record("lock", {"mutex", "held"}, {Mutex, I32});
+  const TypeRef Bytes = record("block", {"words"},
+                               {NdType::makeArray(NdType::makeInt(8), 5, 40)});
+  ASSERT_TRUE(Mutex && Lock && Bytes);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("take", 0x401000, I32, {{"l", NdType::makePtr(Lock)}});
+  Dbg.Functions[0x401100] =
+      function("take_block", 0x401100, I32, {{"b", NdType::makePtr(Bytes)}});
+  Dbg.Functions[0x401200] =
+      function("take_mutex", 0x401200, I32, {{"m", NdType::makePtr(Mutex)}});
+  Dbg.Functions[0x402000] = function("pthread_mutex_lock", 0x402000, I32,
+                                     {{"mutex", NdType::makePtr(Mutex)}});
+  Dbg.Functions[0x402000].PrototypeFromCLibrary = true;
+  const auto locks = [&](const char *Name, va_t Entry) {
+    HighFunc Take = machineFunction(Name, Entry, 1);
+    Take.ReturnType = I32;
+    auto Call = HighExpr::makeCall("pthread_mutex_lock", 0x402000, {word(0)});
+    Call->Type = I32;
+    returnValue(Take, Call);
+    return Take;
+  };
+  const std::string Source =
+      emit({locks("take", 0x401000), locks("take_block", 0x401100),
+            locks("take_mutex", 0x401200)},
+           Dbg, R"c(
+struct lock { pthread_mutex_t mutex; int32_t held; };
+struct block { int64_t words[5]; };
+)c",
+           {"lock", "block"});
+  EXPECT_NE(Source.find("pthread_mutex_lock(&l->mutex)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("pthread_mutex_lock((void*)b)"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("pthread_mutex_lock(m)"), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnArrayMemberPassesAsItself) {
+  // The address of an array member is a pointer to the array: a parameter that
+  // points to its elements takes the array, as jmp_buf's does in Lua's
+  // `_longjmp(j->b, 1)`.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const TypeRef Item = record("item", {"weight", "count"}, {U64, U64});
+  ASSERT_TRUE(Item);
+  const TypeRef Shelf =
+      record("shelf", {"used", "items"}, {U64, NdType::makeArray(Item, 3, 48)});
+  ASSERT_TRUE(Shelf);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] =
+      function("second", 0x401000, U64, {{"s", NdType::makePtr(Shelf)}});
+  Dbg.Functions[0x402000] =
+      function("next_count", 0x402000, U64, {{"i", NdType::makePtr(Item)}});
+  HighFunc Second = machineFunction("second", 0x401000, 1);
+  Second.ReturnType = U64;
+  auto Call = HighExpr::makeCall(
+      "next_count", 0x402000,
+      {HighExpr::makeBinop(NdOp::INT_ADD, word(0), HighExpr::makeConst(8, 8))});
+  Call->Type = U64;
+  returnValue(Second, Call);
+  HighFunc Next = machineFunction("next_count", 0x402000, 1);
+  Next.ReturnType = U64;
+  returnValue(
+      Next, HighExpr::makeLoad(HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                                   HighExpr::makeConst(24, 8)),
+                               U64));
+  const std::string Source = emit({Second, Next}, Dbg, R"c(
+struct item { uint64_t weight; uint64_t count; };
+struct shelf { uint64_t used; struct item items[3]; };
+)c",
+                                  {"item", "shelf"});
+  EXPECT_NE(Source.find("next_count(s->items)"), std::string::npos) << Source;
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  struct shelf s = {3, {{1, 10}, {2, 20}, {3, 30}}};
+  return second(&s) == 20 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, PointersInIntegerPlacesAreTheirAddresses) {
+  // An element of an array of pointers that an integer local takes, and a
+  // member's address an integer operator rounds down: C converts neither
+  // itself.
+  using namespace typed_conversion_test;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Char = NdType::makeInt(1);
+  const TypeRef State =
+      record("state", {"names", "mode", "next"},
+             {NdType::makePtr(NdType::makePtr(Char)), U64, U64});
+  ASSERT_TRUE(State);
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function(
+      "mix", 0x401000, U64, {{"s", NdType::makePtr(State)}, {"i", U64}});
+  HighFunc Mix = machineFunction("mix", 0x401000, 2);
+  Mix.ReturnType = U64;
+  HighStmt Element;
+  Element.Kind = StmtKind::Assign;
+  Element.Dst = temp(1);
+  Element.Val = HighExpr::makeLoad(
+      HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeLoad(word(0), U64),
+                          HighExpr::makeBinop(NdOp::INT_LEFT, word(1),
+                                              HighExpr::makeConst(3, 8))),
+      U64);
+  HighStmt Twice = Element;
+  Twice.Val = HighExpr::makeBinop(NdOp::INT_ADD, temp(1), temp(1));
+  Mix.Body = {Element, Twice};
+  returnValue(Mix,
+              HighExpr::makeBinop(
+                  NdOp::INT_ADD, temp(1),
+                  HighExpr::makeBinop(
+                      NdOp::INT_AND,
+                      HighExpr::makeBinop(NdOp::INT_ADD, word(0),
+                                          HighExpr::makeConst(8, 8)),
+                      HighExpr::makeConst(static_cast<uint64_t>(-16), 8))));
+  const std::string Source = emit({Mix}, Dbg, R"c(
+struct state { int8_t **names; uint64_t mode; uint64_t next; };
+)c",
+                                  {"state"});
+  expectCSyntaxWithOptions(
+      Source, {"-Werror=incompatible-pointer-types", "-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  int8_t *names[2] = {(int8_t *)0x1000, (int8_t *)0x2468};
+  struct state s = {names, 1, 2};
+  return mix(&s, 1) == 2 * 0x2468 + (((uintptr_t)&s + 8) & ~(uintptr_t)15) ? 0
+                                                                          : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ACharacterBeforeZerosIsTheTextItsParameterTakes) {
+  // `"x"` and the zeros after it read as `u"x"` too. The parameter says which
+  // it is, whether the unit defines the function or only declares it; the
+  // characters of any other wide string pass by a conversion.
+  using namespace typed_conversion_test;
+  constexpr va_t Letter = 0x6000, Wide = 0x6010;
+  std::vector<uint8_t> Bytes(0x20, 0);
+  Bytes[0] = 'x';
+  Bytes[0x10] = 'a', Bytes[0x12] = 'b', Bytes[0x14] = 'c';
+  BinaryImage Img = makeImageObjectFixture(Letter, Bytes, false);
+  Img.Format = BinaryFormat::ELF;
+  Img.Base = 0;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Char = NdType::makeInt(1);
+  Char->SourceName = "char";
+  FunctionsDbg Dbg;
+  Dbg.Functions[0x401000] = function("both", 0x401000, U64, {});
+  Dbg.Functions[0x402000] =
+      function("first_of", 0x402000, U64, {{"text", NdType::makePtr(Char)}});
+  const auto both = [&] {
+    HighFunc Both = machineFunction("both", 0x401000, 0);
+    Both.ReturnType = U64;
+    const auto first = [&](va_t Text) {
+      auto Call = HighExpr::makeCall(
+          "first_of", 0x402000,
+          {HighExpr::makeConst(Text, 8, ConstantAddressProvenance::Address)});
+      Call->Type = U64;
+      return Call;
+    };
+    returnValue(Both, HighExpr::makeBinop(
+                          NdOp::INT_ADD,
+                          HighExpr::makeBinop(NdOp::INT_MULT, first(Letter),
+                                              HighExpr::makeConst(256, 8)),
+                          first(Wide)));
+    return Both;
+  };
+  HighFunc First = machineFunction("first_of", 0x402000, 1);
+  First.ReturnType = U64;
+  auto Character = HighExpr::makeUnary(
+      NdOp::INT_ZEXT, HighExpr::makeLoad(word(0), NdType::makeInt(1, false)));
+  Character->Type = U64;
+  returnValue(First, Character);
+  for (const bool Defined : {false, true}) {
+    SCOPED_TRACE(Defined);
+    const std::string Source =
+        emit(Defined ? std::vector<HighFunc>{both(), First}
+                     : std::vector<HighFunc>{both()},
+             Dbg, "", {}, &Img);
+    EXPECT_NE(Source.find("first_of(\"x\")"), std::string::npos) << Source;
+    expectCSyntaxWithOptions(Source, {"-Werror=incompatible-pointer-types",
+                                      "-Werror=int-conversion"});
+    if (Defined)
+      compileAndRunCallOrdering(Source + R"c(
+int main(void) { return both() == 'x' * 256 + 'a' ? 0 : 1; }
+)c");
+  }
 }
 
 TEST(HighCPointerAddresses, AnIndexedRecordElementNeedsItsDefinition) {

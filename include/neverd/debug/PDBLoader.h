@@ -237,6 +237,8 @@ public:
   std::pair<std::optional<va_t>, std::optional<va_t>>
   dataSymbolsAround(va_t Addr) const override;
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override;
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override;
   bool hasInfo() const override;
   bool hasAuthenticatedFunctionSignatures() const override;
   bool hasAuthenticatedReturnDeclarations() const override;

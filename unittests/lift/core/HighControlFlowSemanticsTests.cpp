@@ -14509,6 +14509,89 @@ TEST(HighControlFlowSemantics, CodeAfterASwitchMovesToItsOnlyFallOut) {
   }
 }
 
+TEST(HighControlFlowSemantics, AnAddressIsNoCaseOfARecoveredSwitch) {
+  // `if (x == &a) ... if (x == &b) ...`: C gives the objects places of their
+  // own, which no case label can name.
+  for (const auto Provenance :
+       {ConstantAddressProvenance::Unknown, ConstantAddressProvenance::Scalar,
+        ConstantAddressProvenance::Address,
+        ConstantAddressProvenance::DataAddress,
+        ConstantAddressProvenance::CodeAddress})
+    for (const bool Difference : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(Provenance));
+      SCOPED_TRACE(Difference);
+      HighFunc F;
+      for (unsigned Case = 0; Case < 3; ++Case) {
+        auto Branch = conditional(0x1000 + 4 * Case, 0x1100 + 0x100 * Case);
+        ExprPtr Object = HighExpr::makeConst(0x2000 + 8 * Case, 8, Provenance);
+        Branch.Cond = Difference
+                          ? HighExpr::makeBinop(
+                                NdOp::INT_EQUAL,
+                                HighExpr::makeBinop(NdOp::INT_SUB, local(0),
+                                                    std::move(Object)),
+                                HighExpr::makeConst(0, 8))
+                          : HighExpr::makeBinop(NdOp::INT_EQUAL, local(0),
+                                                std::move(Object));
+        F.Body.push_back(std::move(Branch));
+      }
+      F.Body.push_back(result(0x1010, HighExpr::makeConst(99, 8)));
+      for (unsigned Case = 0; Case < 3; ++Case)
+        F.Body.push_back(
+            result(0x1100 + 0x100 * Case, HighExpr::makeConst(Case + 10, 8)));
+      recoverSwitchStatements(F, {});
+      EXPECT_EQ(countKind(F, StmtKind::Switch),
+                isAddressProvenance(Provenance) ? 0u : 1u);
+      for (const uint64_t Input : {0x1FF8, 0x2000, 0x2008, 0x2010, 0x2018}) {
+        SCOPED_TRACE(Input);
+        EXPECT_EQ(execute(F, Input), Input >= 0x2000 && Input <= 0x2010
+                                         ? (Input - 0x2000) / 8 + 10
+                                         : 99);
+      }
+    }
+}
+
+TEST(HighControlFlowSemantics, AnAddressIsNoCaseOfACompareTree) {
+  // The same tests against three numbers or three objects, one of which a
+  // register holds: only the numbers make a switch.
+  for (const bool Objects : {false, true}) {
+    SCOPED_TRACE(Objects);
+    TreeParts P;
+    const auto Tested = [&](uint64_t Value) {
+      MedVar V = P.constant(Value);
+      if (Objects)
+        V.Provenance = ConstantAddressProvenance::DataAddress;
+      return V;
+    };
+    const MedVar Held = P.value();
+    auto Root = P.branch(0x1004, NdOp::INT_EQUAL, P.Input, Held, 0x1100);
+    Root.insert(Root.begin(),
+                operation(NdOp::COPY, 0x1000, Held, {Tested(0x2000)}));
+    MedFunc M = treeFunction(
+        {{0x1000, Root, {1, 4}},
+         {0x1010,
+          P.branch(0x1010, NdOp::INT_EQUAL, P.Input, Tested(0x2008), 0x1200),
+          {2, 5}},
+         {0x1020,
+          P.branch(0x1020, NdOp::INT_EQUAL, P.Input, Tested(0x2010), 0x1300),
+          {3, 6}},
+         {0x1030, P.leaf(0x1030, 99), {}},
+         {0x1100, P.leaf(0x1100, 10), {}},
+         {0x1200, P.leaf(0x1200, 11), {}},
+         {0x1300, P.leaf(0x1300, 12), {}}});
+    M.Params = {P.Input};
+    EXPECT_EQ(findCompareTreeSwitches(M).size(), Objects ? 0u : 1u);
+    MedToHighConverter Converter;
+    const HighFunc High = Converter.convert(M, P.Architecture);
+    EXPECT_EQ(countKind(High, StmtKind::Switch), Objects ? 0u : 1u);
+    for (const uint64_t X : {0x1FF8, 0x2000, 0x2008, 0x2010, 0x2018}) {
+      SCOPED_TRACE(X);
+      EXPECT_EQ(execute(High, X),
+                std::optional<uint64_t>(
+                    X >= 0x2000 && X <= 0x2010 ? (X - 0x2000) / 8 + 10 : 99));
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, CompareTreeCasesOwningTheirCodeBreakToTheJoin) {
   // switch (x) { case 1: v = 10; case 2: v = 20; case 3: v = 30; default:
   // v = 0; } return v; -- each case block jumps to the join, so the cases
