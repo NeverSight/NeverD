@@ -526,6 +526,38 @@ TEST_F(M68KInstruction, VariableMemoryExtentCannotSpeculateAnExtraRead) {
   }
 }
 
+TEST_F(M68KInstruction, PackingAddsBeforeSelectingDigitsAndPreservesFlags) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  CPU.setRegister(D0, 0x123401ff);
+  CPU.setRegister(D1, 0xfeedbeef);
+  CPU.setRegister(m68k::C, 1);
+  CPU.setRegister(m68k::Z, 1);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0x83, 0x40, 0, 1})); // PACK D0,D1,#1
+  EXPECT_EQ(CPU.getRegister(D1), 0xfeedbe20u);
+  EXPECT_EQ(CPU.getRegister(D0), 0x123401ffu);
+  ASSERT_TRUE(execute({0x83, 0x81, 0x30, 0x30})); // UNPK D1,D1,#$3030
+  EXPECT_EQ(CPU.getRegister(D1), 0xfeed3230u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+}
+
+TEST_F(M68KInstruction, PackedMemoryOperandsDecrementInSourceOrder) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  Data[19] = 0x39;
+  Data[20] = 0x35;
+  CPU.setRegister(A0, Base + 21);
+  ASSERT_TRUE(execute({0x81, 0x48, 0xcf, 0xd0})); // PACK -(A0),-(A0),#-$3030
+  EXPECT_EQ(CPU.getRegister(A0), Base + 18);
+  EXPECT_EQ(read(NdVar::cst(Base + 18, 4), 1), 0x95u);
+  CPU.setRegister(A0, Base + 19);
+  ASSERT_TRUE(execute({0x81, 0x88, 0x30, 0x30})); // UNPK -(A0),-(A0),#$3030
+  EXPECT_EQ(CPU.getRegister(A0), Base + 16);
+  EXPECT_EQ(read(NdVar::cst(Base + 16, 4), 2), 0x3935u);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

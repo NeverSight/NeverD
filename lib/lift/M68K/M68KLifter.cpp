@@ -690,6 +690,55 @@ struct State : IntegerLiftState {
     }
   }
 
+  void packDigits() {
+    const auto &A = D.operands[0], &B = D.operands[1], &Adjust = D.operands[2];
+    const bool Memory = A.type == M68K_OP_MEM;
+    if (CPU != Core::M68020 || D.op_count != 3 || Adjust.type != M68K_OP_IMM)
+      refuse();
+    if (Memory) {
+      if (B.type != M68K_OP_MEM ||
+          A.address_mode != M68K_AM_REGI_ADDR_PRE_DEC ||
+          B.address_mode != M68K_AM_REGI_ADDR_PRE_DEC)
+        refuse();
+    } else if (A.type != M68K_OP_REG || B.type != M68K_OP_REG ||
+               !isData(A.reg) || !isData(B.reg)) {
+      refuse();
+    }
+
+    // The unpacked digits occupy the low nibbles of two bytes. Apply
+    // the 16-bit adjustment on the unpacked side, including any carry.
+    const bool Pack = I.id == M68K_INS_PACK;
+    const auto Adjustment = literal(Adjust.imm, Word);
+    NdVar Input;
+    if (Memory && Pack) {
+      const auto Low = source(A, 1);
+      const auto High = source(A, 1);
+      Input = op(NdOp::CONCAT, High, Low, Word);
+    } else {
+      Input = resize(source(A, Pack ? Word : 1), Word);
+    }
+    if (Pack)
+      Input = op(NdOp::INT_ADD, Input, Adjustment);
+    const auto Low = op(NdOp::INT_AND, Input, literal(0x0f, Word));
+    const auto High =
+        op(Pack ? NdOp::INT_RIGHT : NdOp::INT_LEFT, Input, literal(4, Word));
+    auto Value =
+        op(NdOp::INT_OR, Low,
+           op(NdOp::INT_AND, High, literal(Pack ? 0xf0 : 0xf00, Word)));
+    if (!Pack)
+      Value = op(NdOp::INT_ADD, Value, Adjustment);
+    if (Memory && !Pack) {
+      const auto Lower = resize(Value, 1);
+      write(locate(B, 1), Lower);
+      const auto Upper = op(NdOp::SUBBYTES, Value, imm(1), 1);
+      write(locate(B, 1), Upper);
+    } else {
+      const auto Result = Pack ? resize(Value, 1) : Value;
+      write(locate(B, Result.Size), Result);
+    }
+    Audited = true;
+  }
+
   void bitOperation() {
     const auto &Index = D.operands[0], &Target = D.operands[1];
     if (Index.type != M68K_OP_IMM &&
@@ -1252,6 +1301,8 @@ struct State : IntegerLiftState {
     }
     if (D.op_size.type != M68K_SIZE_TYPE_CPU)
       refuse();
+    if (I.id == M68K_INS_PACK || I.id == M68K_INS_UNPK)
+      return packDigits();
     if (D.operands[0].mem.bitfield ||
         (D.op_count == 2 && D.operands[1].mem.bitfield))
       return bitField();
