@@ -13,15 +13,20 @@
 #include "../FuncDetectorDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 #include "neverd/support/X86AddressReference.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallSet.h"
 
 #include <algorithm>
 #include <capstone/x86.h>
@@ -337,6 +342,90 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
   }
   Dec.setDetail(KeptDetail);
   Dec.setText(KeptText);
+}
+
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control) {
+  if (Img.Arch != Arch::X64 || Img.Format != BinaryFormat::COFF ||
+      Img.IsRelocatable)
+    return false;
+  const auto *F = Img.ExceptionMetadata.findFunction(Insn);
+  if (!F || F->Kind != RuntimeFunctionKind::Primary ||
+      F->ParseStatus != ExceptionParseStatus::Complete ||
+      (F->Encoding != ExceptionEncoding::X64UnwindV1 &&
+       F->Encoding != ExceptionEncoding::X64UnwindV2) ||
+      F->CodeRange.Begin != Entry ||
+      (F->FunctionEntry && F->FunctionEntry != Entry) || F->UnwindFlags ||
+      F->Personality != ExceptionPersonality::None || F->PersonalityVA ||
+      F->HandlerDataVA || !F->FragmentRanges.empty() ||
+      Target < F->CodeRange.End || Img.ExceptionMetadata.findFunction(Target))
+    return false;
+
+  // Each walk stops at the first call or another address calculation.
+  // This keeps the walks disjoint even in a large frame with many LEAs.
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Args = TRI.integerParamRegs(Img.Format);
+  const bool Detail = Dec.detailEnabled(), Text = Dec.textEnabled();
+  llvm::scope_exit Restore([&] {
+    Dec.setDetail(Detail);
+    Dec.setText(Text);
+  });
+  Dec.setText(true);
+  Dec.setDetail(true);
+  llvm::SmallSet<uint64_t, 4> Copies;
+  for (va_t PC = Insn; PC < F->CodeRange.End;) {
+    checkCancellation(Control);
+    const auto Remaining = F->CodeRange.End - PC;
+    const auto *Bytes = Img.readVA(PC, Remaining);
+    if (!Bytes)
+      return false;
+    DecodedInsn DI;
+    const int Size = Dec.decodeOneLight(Bytes, Remaining, PC, DI);
+    if (Size <= 0 || !DI.Raw || !DI.Raw->detail ||
+        !Img.hasExecutableCodeOwnerRange(PC, Size))
+      return false;
+    const cs_x86 &X = DI.Raw->detail->x86;
+    const bool First = PC == Insn;
+    PC += Size;
+    if (!First && DI.Id == X86_INS_CALL)
+      return Calls.count(Dec.directCallTarget(DI)) &&
+             llvm::any_of(Args,
+                          [&](uint64_t Reg) { return Copies.count(Reg); });
+    if (!First && DI.Id == X86_INS_NOP)
+      continue;
+    if (X.op_count != 2 || X.operands[0].type != X86_OP_REG)
+      return false;
+    const auto Dst = mapCapstoneReg(X.operands[0].reg);
+    if (!x86reg::isGeneralRegOffset(Dst.Offset) ||
+        Dst.Offset == TRI.StackPointer)
+      return false;
+    if (First) {
+      if (DI.Id != X86_INS_LEA || Dst.Size != TRI.PointerSize ||
+          X.operands[1].type != X86_OP_MEM ||
+          !x86::isRipRelativeAddressInstruction(llvm::ArrayRef(Bytes, Size)) ||
+          PC + static_cast<va_t>(X.operands[1].mem.disp) != Target)
+        return false;
+      Copies.insert(Dst.Offset);
+      continue;
+    }
+    // Only exact register copies propagate the address. A write to the
+    // 32-bit register kills it, even when the two operands name one GPR.
+    const auto &Src = X.operands[1];
+    if ((DI.Id != X86_INS_MOV && DI.Id != X86_INS_XOR) ||
+        (Src.type != X86_OP_REG && Src.type != X86_OP_IMM) ||
+        (Dst.Size != TRI.PointerSize && Dst.Size != sizeof(uint32_t)))
+      return false;
+    if (DI.Id == X86_INS_MOV && Dst.Size == TRI.PointerSize &&
+        Src.type == X86_OP_REG && Src.size == TRI.PointerSize &&
+        Copies.count(mapCapstoneReg(Src.reg).Offset))
+      Copies.insert(Dst.Offset);
+    else
+      Copies.erase(Dst.Offset);
+    if (Copies.empty())
+      return false;
+  }
+  return false;
 }
 
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn) {

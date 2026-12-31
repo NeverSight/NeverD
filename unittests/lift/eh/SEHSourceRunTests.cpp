@@ -544,6 +544,23 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
     }
 }
 
+/// An indirect callee may replace a pointer in its caller's frame. Exercise
+/// both choices with two words and with all three pointers aliasing one.
+TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_swap.c", "callback_slot.c"},
+                                  "1 3 1 1122184455617783 99b8bbccddee3300\n"
+                                  "3 8 0 1130334455663383 99aa18ccdde9ff00\n"
+                                  "4 15 0 1130184455613383 99aabbccddeeff00\n"
+                                  "6 15 0 1130184455613383 99aabbccddeeff00",
+                                  Level,
+                                  For});
+    }
+}
+
 /// A byte result can follow a call that did not define RAX. The same byte
 /// write on a word result must preserve everything above it.
 TEST(SEHSourceRuns, AByteWriteKeepsExactlyTheResultItsCallerReads) {

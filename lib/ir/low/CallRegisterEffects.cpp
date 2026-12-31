@@ -26,6 +26,7 @@
 #include "neverd/ir/low/LowMaskedMerges.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/RetainedCallReads.h"
+#include "neverd/ir/low/SourceFrameAnalysis.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/libc/LibCNames.h"
@@ -2941,12 +2942,130 @@ class CallbackFrame {
     return Released;
   }
 
+  // There is one entry and no way back to the call. Uses of argument
+  // registers in the rest of the block belong to the result path.
+  bool returnsAfterForwarding(llvm::ArrayRef<LowOp> Exit) const {
+    bool Released = false;
+    for (const LowOp &Op : Exit) {
+      if (sharesBytes(Op.Output, SP)) {
+        if (Released || !step(Op, NdOp::INT_ADD, SP) ||
+            Op.Inputs[1].Offset != Reserved)
+          return false;
+        Released = true;
+        continue;
+      }
+      if (isSourceFrameScalarTransfer(Op.Opcode))
+        continue;
+      if (Released)
+        return false;
+      if (plainLoad(Op) && Op.Output.Size)
+        continue;
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 || Op.Output.Size ||
+          !wholeWord(Op.Inputs[0]) || !Op.Inputs[1].Size)
+        return false;
+    }
+    return Released;
+  }
+
 public:
   CallbackFrame(const BinaryImage &Img, CallRegisterBodyView F)
       : Img(Img), TRI(getTargetRegInfo(Img.Arch)),
         SP(NdVar::reg(TRI.StackPointer, TRI.PointerSize)),
         Result(NdVar::reg(TRI.IntReturnReg, TRI.PointerSize)),
         Flow(Img, F, stackKeyOf(SP)) {}
+
+  // A callback received immediately before a suffix of stack arguments
+  // can take those same words one slot lower. That positional transfer is
+  // evidence for forwarding even if the wrapper subsequently uses the
+  // result and modifies other objects. The outer check still requires
+  // every argument register to reach the call unmodified.
+  bool passesStackSuffix(llvm::ArrayRef<LowOp> Ops, size_t Call) {
+    if (Ops.size() > limits::kMaxCallSetupStackProofWork ||
+        !llvm::all_of(Ops, plain) || Ops[Call].NumInputs != 1 ||
+        Ops[Call].Output != Result || Ops.back().NumInputs != 1 ||
+        Ops.back().Inputs[0] != Result)
+      return false;
+    auto Prefix = Ops.take_front(Call);
+    auto Exit = Ops.drop_front(Call + 1).drop_back();
+    std::set<uint64_t> Saves;
+    while (Prefix.size() >= 2 && Prefix[1].Opcode == NdOp::STORE)
+      if (!saveAndRestore(Prefix, Exit) || !Saves.insert(Saved.Offset).second)
+        return false;
+    if (Saves.empty() || Prefix.empty() || !wordLoad(Prefix.back()) ||
+        Prefix.back().Addr != Ops[Call].Addr ||
+        Prefix.back().Output != Ops[Call].Inputs[0])
+      return false;
+    const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
+    const uint64_t Word = Layout.SlotBytes;
+    const uint64_t Base = Layout.CallStackBase;
+    const uint64_t Incoming = Saves.size() * Word + Layout.EntryStackBase;
+    std::map<uint64_t, uint64_t> Sources;
+    std::set<uint64_t> Passed;
+    for (size_t I = 0; I < Prefix.size(); ++I) {
+      const LowOp &Op = Prefix[I];
+      if (sharesBytes(Op.Output, SP)) {
+        if (Reserved || !step(Op, NdOp::INT_SUB, SP))
+          return false;
+        Reserved = Op.Inputs[1].Offset;
+        if (Reserved < Base + Word || Reserved > limits::kMaxFrameSize ||
+            Reserved % Word)
+          return false;
+        continue;
+      }
+      if (Op.Output.isReg())
+        std::erase_if(Sources, [&](const auto &Item) {
+          return sharesBytes(Op.Output, NdVar::reg(Item.first, Word));
+        });
+      if (isSourceFrameScalarTransfer(Op.Opcode))
+        continue;
+      if (!Reserved)
+        return false;
+      // At this point RSP is fixed. Follow just the displacement of
+      // this instruction, never a temporary from an earlier one.
+      size_t J = I >= 2 ? I - 2 : I;
+      uint64_t Offset;
+      if (!pointerOperand(Prefix, J, SP, Offset) || J != I) {
+        // A full read through an argument can snapshot *slot before
+        // the callback. It does not establish another incoming word.
+        if (!wordLoad(Op) || !I || &Op == &Prefix.back() ||
+            !llvm::any_of(Sources, [&](const auto &Item) {
+              return Prefix[I - 1].Addr == Op.Addr &&
+                     move(Prefix[I - 1], Op.Inputs[0],
+                          NdVar::reg(Item.first, Word));
+            }))
+          return false;
+        continue;
+      }
+      if (Offset > limits::kMaxFrameSize || Offset % Word)
+        return false;
+      const uint64_t Target = Reserved + Incoming;
+      if (&Op == &Prefix.back()) {
+        if (Offset != Target)
+          return false;
+        break;
+      }
+      if (wordLoad(Op)) {
+        const LowOp &Copy = Prefix[I + 1];
+        if (Offset <= Target || !Copy.Output.isReg() ||
+            !Saves.count(Copy.Output.Offset) || !wholeWord(Copy.Output) ||
+            Copy.Addr != Op.Addr || !move(Copy, Copy.Output, Op.Output))
+          return false;
+        Sources[Copy.Output.Offset] = Offset - Target - Word;
+        ++I;
+        continue;
+      }
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 || Op.Output.Size ||
+          Offset < Base || Offset >= Reserved || !Op.Inputs[1].isReg() ||
+          !wholeWord(Op.Inputs[1]))
+        return false;
+      const auto Source = Sources.find(Op.Inputs[1].Offset);
+      if (Source == Sources.end() || Source->second != Offset - Base ||
+          !Passed.insert(Offset - Base).second)
+        return false;
+    }
+    return !Passed.empty() && *Passed.rbegin() == (Passed.size() - 1) * Word &&
+           returnsAfterForwarding(Exit);
+  }
 
   bool check(llvm::ArrayRef<LowOp> Ops, size_t Call,
              const detail::CallbackReturnPath<LowBlock> *Path) {
@@ -2982,7 +3101,8 @@ bool usesPointerArgument(
   return detail::wholeWin64CallbackReturn(Img, F.Blocks, Block) &&
          lowBlocksShowEveryEntry(F) && Call >= 2 &&
          Block.Ops[Call].Opcode == NdOp::INDIR_CALL &&
-         CallbackFrame(Img, F).check(Block.Ops, Call, Path);
+         (CallbackFrame(Img, F).check(Block.Ops, Call, Path) ||
+          (!Path && CallbackFrame(Img, F).passesStackSuffix(Block.Ops, Call)));
 }
 
 /// A Win64 forwarder can test its result and skip the write or adjustment

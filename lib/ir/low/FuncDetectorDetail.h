@@ -204,6 +204,12 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
 /// catch block's `mov eax, offset continuation`, does not.
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn);
 
+/// A linked Win64 frame passes a full code address beyond its unwind range
+/// in an argument register. The caller still checks label reachability.
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control);
+
 void scanSegmentCallsX86(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,

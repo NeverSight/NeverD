@@ -2954,6 +2954,99 @@ TEST(Win64CallContract, AResultTestCanGuardTheLoadOfThePointerItself) {
   EXPECT_FALSE(localRegisterEffect(Image, Func).ForwardsArguments);
 }
 
+TEST(Win64CallContract, ForwardedStackWordsKeepTheArgumentsBeforeThem) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto RBX = NdVar::reg(x86reg::RBX, 8);
+  const auto SP = NdVar::reg(x86reg::RSP, 8);
+  const auto A = NdVar::tmp(0x10000, 8);
+  const auto B = NdVar::tmp(0x10008, 8);
+  const auto Word = NdVar::scalar(8, 8);
+  const auto Frame = NdVar::scalar(48, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  auto &Block = Func.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Text;
+  Block.EndAddr = Text + 43;
+  auto Emit = [&](unsigned Offset, NdOp Opcode, NdVar Out,
+                  std::initializer_list<NdVar> Inputs) {
+    auto &Op = Block.Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Text + Offset;
+    Op.Output = Out;
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    return Block.Ops.size() - 1;
+  };
+  const auto Slot = [&](unsigned At, unsigned Offset) {
+    Emit(At, NdOp::COPY, A, {SP});
+    return Emit(At, NdOp::INT_ADD, A, {A, NdVar::scalar(Offset, 8)});
+  };
+  Emit(0, NdOp::INT_SUB, SP, {SP, Word});
+  Emit(0, NdOp::STORE, {}, {SP, RBX});
+  Emit(1, NdOp::INT_SUB, SP, {SP, Frame});
+  // Argument five is the target and argument six becomes its fifth.
+  const auto Source = Slot(5, 104);
+  Emit(5, NdOp::LOAD, B, {A});
+  const auto Hold = Emit(5, NdOp::COPY, RBX, {B});
+  const auto Dest = Slot(10, 32);
+  const auto Write = Emit(10, NdOp::STORE, {}, {A, RBX});
+  const auto Target = Slot(15, 96);
+  Emit(15, NdOp::LOAD, B, {A});
+  const auto Call = Emit(15, NdOp::INDIR_CALL, RAX, {B});
+  // Reusing RCX after the call does not initialize the first argument.
+  const auto Access = Emit(20, NdOp::LOAD, A, {RAX});
+  Emit(20, NdOp::COPY, RCX, {A});
+  Emit(25, NdOp::INT_XOR, RAX, {RAX, RCX});
+  const auto Release = Emit(30, NdOp::INT_ADD, SP, {SP, Frame});
+  Emit(35, NdOp::LOAD, A, {SP});
+  Emit(35, NdOp::INT_ADD, B, {SP, Word});
+  Emit(35, NdOp::COPY, SP, {B});
+  const auto Restore = Emit(35, NdOp::COPY, RBX, {A});
+  Emit(42, NdOp::RETURN, {}, {RAX});
+  const auto Forwards = [&](auto Change) {
+    LowFunc Variant = Func;
+    Change(Variant.Blocks.front().Ops);
+    return localRegisterEffect(Image, Variant).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_FALSE(
+      Forwards([&](auto &O) { O[Source].Inputs[1] = NdVar::scalar(96, 8); }));
+  EXPECT_FALSE(
+      Forwards([&](auto &O) { O[Dest].Inputs[1] = NdVar::scalar(40, 8); }));
+  EXPECT_FALSE(
+      Forwards([&](auto &O) { O[Target].Inputs[1] = NdVar::scalar(88, 8); }));
+  EXPECT_FALSE(Forwards(
+      [&](auto &O) { O[Source].Inputs[1] = NdVar::dataAddress(104, 8); }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Write].Inputs[1].Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Write].Inputs[1] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Hold].Output = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    auto Kill = O[Hold];
+    Kill.Output = NdVar::reg(x86reg::RBX, 1);
+    Kill.Inputs[0] = NdVar::scalar(1, 1);
+    O.insert(O.begin() + Hold + 1, Kill);
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Access].Output.Size = 0; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    auto Change = O[Hold];
+    Change.Output = RCX;
+    Change.Inputs[0] = NdVar::scalar(12, 8);
+    O.insert(O.begin() + Hold + 1, Change);
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Call].Inputs[0] = A; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Access].Opcode = NdOp::INTRINSIC; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Release].Inputs[1] = Word; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Restore].Output = RCX; }));
+  Block.Succs.push_back(Block.Id);
+  EXPECT_FALSE(Forwards([](auto &) {}));
+}
+
 TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

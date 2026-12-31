@@ -2058,6 +2058,13 @@ supplies entry evidence for long assembly bodies without conventional prologues
 or unwind rows; the bounded probe still rejects definite decode and ownership
 failures, and the formal pipeline reports unsupported or incomplete bodies.
 An ENDBR32 or a marker on the namer's own label supplies no such evidence.
+In a linked x64 PE, the next known entry can follow a stackless callback.
+An ordinary primary unwind range can place a full-width LEA target beyond
+the frame that takes its address. Follow exact register copies to a
+direct call and require the address in an argument register. The LEA
+must be reachable, and the frame must have no path or unresolved jump
+to the target. The target still needs the usual callable-exit check.
+
 After admission, reachable instruction ownership can disprove padding and
 unrelocated-data guesses, including immediate bytes mistaken for INT3 padding.
 Independent symbols, calls and relocated pointers retain their entries;
@@ -8573,6 +8580,14 @@ stack release and restore. A wrapper can also wait until after the call
 or the test to load the pointer from its incoming stack slot. The load
 may then reuse an argument register. Both C paths keep the width of the
 access and leave it after the callback on the path that uses the pointer.
+
+Another Win64 wrapper receives the callback in its first stack slot.
+It moves consecutive later words down one slot for the callback. Match
+the incoming loads to the outgoing stores through saved registers,
+check the stack allocation and its release, and require the argument
+registers to reach the call unchanged. In a single block with no other
+entry or call, later reads and writes through the pointers can reuse
+those registers. They cannot set the inputs of the earlier call.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of

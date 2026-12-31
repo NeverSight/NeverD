@@ -1054,10 +1054,21 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     for (size_t I = 0; I < CodeNamedByCode.size(); ++I) {
       func_detect_detail::checkCancellation(Cancellation);
       const auto &[Namer, Target] = CodeNamedByCode[I];
-      if (NamesOwnLabel(Namer, Target) &&
-          (IsX64LinkedCodeAddresses || I < TableNames ||
-           !func_detect_detail::isX86EscapingCodeImmediate(Img, Namer) ||
-           Reaches(Namer, Target)))
+      if (!NamesOwnLabel(Namer, Target))
+        continue;
+      // The next known entry can lie beyond one or more stackless leaves.
+      // Require the referring instruction to be live and keep any address
+      // its own function might branch to, including through a computed jump.
+      if (IsX64LinkedCodeAddresses) {
+        if (func_detect_detail::passesX64CodeAddress(
+                Img, Dec, functionOf(Namer)->first, Namer, Target,
+                DirectCallTargets, Cancellation) &&
+            Reaches(Namer, Namer) && !Reaches(Namer, Target))
+          continue;
+        Labels.insert(Target);
+      } else if (I < TableNames ||
+                 !func_detect_detail::isX86EscapingCodeImmediate(Img, Namer) ||
+                 Reaches(Namer, Target))
         Labels.insert(Target);
     }
     for (const auto &Named : CodeNamedByCode) {

@@ -14109,6 +14109,9 @@ stackless PE/ELF leaves, ownership and instruction boundaries, rejected prefixes
 and narrower operands, callable exits, cancellation and identical results with
 1/2/4/16 workers. Long independently addressed ENDBR64 bodies remain candidates;
 wrong-mode markers, own labels and definite decode/ownership failures do not.
+`ALeafCallbackCanFollowTheFrameThatPassesIt` checks a Win64 register
+copy into a call, with controls for a clipped call, a partial unwind
+range, handlers, overwritten registers and jumps within the frame.
 `X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
 address of a lone `jmp [pointer]` for a function, and not where the word is an
 import's, is read-only, lies in code or has an index.
@@ -27369,6 +27372,14 @@ another case the inner filter changes byte 5 of an eight-byte
 argument and continues the search. The outer filter sees the updated
 high word and the handler returns both halves. Each case runs with
 the argument unchanged and with a replacement before the fault.
+
+`SEHSourceRuns.ACallbackCanReplaceThePointerInItsCallersFrame` passes a
+slot and a replacement through a separate translation unit on Win32
+and Win64. The pointees can alias. Compare the old pointer, the returned
+pointer and the reloaded slot, then check all bytes of both objects.
+`Win64CallContract.ForwardedStackWordsKeepTheArgumentsBeforeThem`
+checks the forwarded stack suffix and rejects an overwritten source,
+a changed first register, a gap or an incomplete restore.
 
 `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo` builds the
 same two-filter case for Win32 at all three levels. It checks a normal
