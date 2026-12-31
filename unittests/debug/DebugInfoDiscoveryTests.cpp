@@ -2228,6 +2228,56 @@ TEST(ApplyDebugSymbolsTest, PublishesOnlyAuthenticatedTypedObjectExtents) {
   EXPECT_TRUE(UntrustedImage.ExactDataObjects.empty());
 }
 
+TEST(ApplyDebugSymbolsTest, OneObjectListSuppliesBothExtentsAndNames) {
+  struct CountingContext final : FakeDebugContext {
+    using FakeDebugContext::FakeDebugContext;
+    mutable unsigned Reads = 0;
+    std::vector<DataObjectSym> allDataObjects() const override {
+      ++Reads;
+      return FakeDebugContext::allDataObjects();
+    }
+  } Dbg({},
+        {{"", 0x2040, 16, true},
+         {"sample_count", 0x2010, 4},
+         {"other_count", 0x2010, 4},
+         {"sample_base", 0x2000}},
+        true);
+  BinaryImage Img;
+  EXPECT_EQ(applyDebugSymbols(Img, Dbg), 0u);
+  EXPECT_EQ(Dbg.Reads, 1u);
+  ASSERT_EQ(Img.ExactDataObjects.size(), 3u);
+  EXPECT_EQ(Img.ExactDataObjects[0].Base, 0x2040u);
+  EXPECT_EQ(Img.ExactDataObjects[0].Precision,
+            ExactDataObjectPrecision::TypedBuffer);
+  EXPECT_EQ(Img.ExactDataObjects[1].Base, 0x2010u);
+  EXPECT_EQ(Img.ExactDataObjects[2].Base, 0x2010u);
+  ASSERT_EQ(Img.Symbols.size(), 2u);
+  EXPECT_EQ(Img.Symbols[0].Name, "sample_count");
+  EXPECT_EQ(Img.Symbols[0].Size, 4u);
+  EXPECT_EQ(Img.Symbols[1].Name, "sample_base");
+  EXPECT_EQ(Img.Symbols[1].Size, 0u);
+}
+
+TEST(ApplyDebugSymbolsTest,
+     SeparateCodeAndDataKeepTheirFirstNamesAtHighAddresses) {
+  BinaryImage Img;
+  const va_t End = InvalidVA - 1;
+  Img.Symbols.push_back(Symbol::makeFunc(End));
+  Img.Symbols.push_back(makeNamedFunc(End, "finish_row"));
+  FakeDebugContext Dbg({makeDebugFunc(End, "other_end"),
+                        makeDebugFunc(0x1220, "read_row"),
+                        makeDebugFunc(0x1220, "other_row")},
+                       {{"row_limit", End}, {"row_alias", End}});
+  EXPECT_EQ(applyDebugSymbols(Img, Dbg), 1u);
+  ASSERT_EQ(Img.Symbols.size(), 4u);
+  EXPECT_EQ(Img.Symbols[0].Origin, NameOrigin::Synthesized);
+  EXPECT_EQ(Img.Symbols[1].Name, "finish_row");
+  EXPECT_FALSE(Img.Symbols[2].IsFunc);
+  EXPECT_EQ(Img.Symbols[2].Name, "row_limit");
+  EXPECT_TRUE(Img.Symbols[3].IsFunc);
+  EXPECT_EQ(Img.Symbols[3].Name, "read_row");
+}
+
 TEST(ApplyDebugSymbolsTest, RejectsMalformedAuthenticatedObjectExtents) {
   FakeDebugContext Dbg({},
                        {{"missing", InvalidVA, 8, true},
