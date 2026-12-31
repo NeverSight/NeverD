@@ -15147,8 +15147,16 @@ TEST(X86LinuxKernelSource, I386MessageListRequiresBothFieldsAndCursorHome) {
 }
 
 TEST(X86LinuxKernelSource, I386TraceListFollowsTheConvertedNamedFormat) {
-  enum Case { Checked, Stream, SkippedWord, WrongInput, OtherAdapter };
-  for (auto K : {Checked, Stream, SkippedWord, WrongInput, OtherAdapter}) {
+  enum Case {
+    Checked,
+    Stream,
+    SkippedWord,
+    WrongInput,
+    OtherAdapter,
+    ReadWord
+  };
+  for (auto K :
+       {Checked, Stream, SkippedWord, WrongInput, OtherAdapter, ReadWord}) {
     SCOPED_TRACE(K);
     const bool Output = K == Stream;
     const uint8_t Format = Output ? 16 : 12;
@@ -15166,22 +15174,30 @@ TEST(X86LinuxKernelSource, I386TraceListFollowsTheConvertedNamedFormat) {
         0xe8, 5, 0, 0, 0,              // consume the list
         0x5b, 0xc9, 0xc3, 0xcc, 0xc3, 0xc3};
     // clang-format on
+    // A real read at the cursor still names a word: mov edx,[ebp+cursor];
+    // mov [ebx],edx. Insert before the format load, leaving both call
+    // displacements intact.
+    if (K == ReadWord)
+      Code.insert(Code.begin() + 9, {0x8b, 0x55, Cursor, 0x89, 0x13});
+    const auto Size = Code.size() - 3;
     auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
     auto &Owner = I.Symbols.front();
     Owner.Name = Output ? "trace_output_call" : "trace_event_printf";
-    Owner.Size = 33;
+    Owner.Size = Size;
     Owner.Origin = NameOrigin::Stated;
-    I.addSymbol(K == OtherAdapter ? "other" : "trace_event_format", Entry + 34,
-                1, true)
+    I.addSymbol(K == OtherAdapter ? "other" : "trace_event_format",
+                Entry + Size + 1, 1, true)
         .Origin = NameOrigin::Stated;
     const char *Target = Output ? "trace_seq_vprintf" : "trace_check_vprintf";
-    I.addSymbol(Target, Entry + 35, 1, true).Origin = NameOrigin::Stated;
+    I.addSymbol(Target, Entry + Size + 2, 1, true).Origin = NameOrigin::Stated;
     readX86LinuxPatchSites(I);
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
       const bool Proven = K == Checked || Output;
       EXPECT_EQ(F.NativeIntegerVaList, Proven) << C.str();
       EXPECT_EQ(C.count("__builtin_va_start("), unsigned(Proven));
       EXPECT_EQ(C.count("__builtin_va_end("), unsigned(Proven));
+      if (K == ReadWord)
+        EXPECT_EQ(F.Params.size(), 3u) << C.str();
       if (!Proven)
         return;
       ASSERT_EQ(F.Params.size(), Output ? 3u : 2u);
