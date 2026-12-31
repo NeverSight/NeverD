@@ -255,7 +255,9 @@ bool ChatPicker::isCommand(const QString &text) {
 }
 
 void ChatPicker::browse(Options options, const QString &hint,
-                        const QString &query) {
+                        const QString &query, const QString &emptyNotice) {
+  if (!Field)
+    Notice = options.isEmpty() ? emptyNotice : QString{};
   Entries = std::move(options);
   Inline = false;
   CommandSearch = false;

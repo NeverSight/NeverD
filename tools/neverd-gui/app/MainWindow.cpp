@@ -2101,6 +2101,19 @@ public:
     setProperty("statusLine", !summary);
   }
 
+  void setFile(const QString &summary, const QString &path) {
+    // Opening a different file with the same format must refresh the path.
+    // Query replies also update this bar; build the tooltip only on change.
+    if (text() == summary && file_ == path)
+      return;
+    file_ = path;
+    setText(summary);
+    setToolTip(summary.isEmpty()
+                   ? QString()
+                   : Qt::convertFromPlainText(summary + '\n' +
+                                              QDir::toNativeSeparators(path)));
+  }
+
   void setDirection(bool down) {
     const auto caption = down ? MainWindow::tr("Down") : MainWindow::tr("Up");
     if (text() == caption)
@@ -2146,6 +2159,7 @@ private:
   static constexpr int IconRoom =
       IconSize + ::neverd::limits::gui_config::kStatusGlyphGap;
   QIcon glyph_;
+  QString file_;
   bool summary_;
 };
 
@@ -4080,7 +4094,11 @@ void MainWindow::updateStatusBar() {
   // the periodic refresh, not every queued query and reply on the UI thread.
   if (diskStatusPath_ != path || !diskStatusAge_.isValid() ||
       diskStatusAge_.hasExpired(StatusRefreshMs)) {
-    diskStatusPath_ = path;
+    if (diskStatusPath_ != path) {
+      diskStatusPath_ = path;
+      diskLabel_->setToolTip(
+          Qt::convertFromPlainText(QDir::toNativeSeparators(path)));
+    }
     diskStatusAge_.start();
     // Volume enumeration can wait on a drive. Only its result belongs on the
     // UI thread; opening a file must not wait for the capacity label.
@@ -4097,13 +4115,12 @@ void MainWindow::updateStatusBar() {
         [path] { return QStorageInfo(path).bytesAvailable(); }));
   }
   if (hasBytecode()) {
-    fileLabel_->setText(bytecode_->dialect() + tr(" · read-only"));
-    fileLabel_->setToolTip(Qt::convertFromPlainText(bytecode_->path()));
+    fileLabel_->setFile(bytecode_->dialect() + tr(" · read-only"),
+                        bytecode_->path());
     return;
   }
   if (!session_.loaded()) {
-    fileLabel_->clear();
-    fileLabel_->setToolTip({});
+    fileLabel_->setFile({}, {});
     return;
   }
   QString displayName = session_.formatDisplayName();
@@ -4115,10 +4132,7 @@ void MainWindow::updateStatusBar() {
       displayName,
       platform.isEmpty() ? QString() : QStringLiteral(" · ") + platform,
       session_.readOnly() ? tr(" · read-only") : QString());
-  if (fileLabel_->text() != summary) {
-    fileLabel_->setText(summary);
-    fileLabel_->setToolTip(Qt::convertFromPlainText(summary));
-  }
+  fileLabel_->setFile(summary, session_.filePath());
 }
 
 //===----------------------------------------------------------------------===//
@@ -6408,9 +6422,10 @@ void MainWindow::showCommandPalette() {
   // A click on the title bar's command center drops the palette from it, as
   // Visual Studio Code's does.  A key opens it over the pane its commands act
   // on, which also serves focus mode, whose caption has no command center.
-  QWidget *center = titleBar_ ? titleBar_->clickedCommandCenter() : nullptr;
   auto *dialog =
       new CommandPaletteDialog(owner, Qt::Popup | Qt::FramelessWindowHint);
+  QWidget *center =
+      titleBar_ ? titleBar_->commandPaletteAnchor(*dialog) : nullptr;
   dialog->setObjectName(QStringLiteral("commandPalette"));
   dialog->setAttribute(Qt::WA_TranslucentBackground);
   dialog->setWindowTitle(tr("Command palette"));
@@ -6456,7 +6471,8 @@ void MainWindow::showCommandPalette() {
           });
   auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"),
                                 icon(QStringLiteral("search_text")));
-  const auto populate = [this, list, titles, empty](const QString &text) {
+  list->viewport()->layout()->setContentsMargins(0, 0, 0, 0);
+  const auto populate = [=, this](const QString &text) {
     list->clear();
     const auto query = text.simplified();
     const auto words = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -6490,9 +6506,14 @@ void MainWindow::showCommandPalette() {
                     commandAlias(words, label, source));
       item->setData(Qt::UserRole, action->objectName());
     }
-    if (list->count())
+    const bool found = list->count() > 0;
+    if (found)
       list->setCurrentRow(std::max(0, exact));
-    empty->setVisible(!list->count());
+    // Center the empty state in all the space below the field, including
+    // the area normally reserved for the selected command's status.
+    description->setVisible(found);
+    position->setVisible(found);
+    empty->setVisible(!found);
   };
   // Apply the row padding before selecting the first result. Otherwise
   // the list can cache the unstyled row positions until the next query.
@@ -6503,6 +6524,10 @@ void MainWindow::showCommandPalette() {
   // document below the popup, without resizing the Shortcuts window.
   const int row = list->sizeHintForRow(0);
   const int full = dialog->height();
+  // The scroll area's default minimum (several scrollbar extents) leaves
+  // an empty band after a single hit. One full row also fits "No results".
+  if (row > 0)
+    list->setMinimumHeight(row);
   connect(filter, &QLineEdit::textChanged, dialog, [=](const QString &text) {
     populate(text);
     if (row > 0)

@@ -95,6 +95,7 @@ public:
   void revealCitation();
   QString citationNumber() const;
   QString markdown() const;
+  void jumpToQuestion(const QString &handle);
   void browseQuestions(ChatPicker &picker, const QString &query, bool jump);
   void browseOutline(ChatPicker &picker, const QString &query);
   QString latestReply() const;

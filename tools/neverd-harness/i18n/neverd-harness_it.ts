@@ -1134,6 +1134,30 @@
         <source>Follow-ups: %1</source>
         <translation>Approfondimenti: %1</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Chat correlate</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>Nessun’altra chat condivide questi riferimenti</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>Prova condivisa · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>Stessa posizione · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>Stesso contesto di lavoro</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>Stesso estratto · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>

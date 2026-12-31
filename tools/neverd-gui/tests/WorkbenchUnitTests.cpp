@@ -3673,9 +3673,10 @@ private slots:
     QAction palette;
     int runs = 0;
     QWidget *clicked = nullptr;
+    QWidget popup;
     connect(&palette, &QAction::triggered, &window, [&] {
       ++runs;
-      clicked = bar->clickedCommandCenter();
+      clicked = bar->commandPaletteAnchor(popup);
     });
     bar->setCommandCenterAction(&palette);
     bar->setCommandCenterText(QStringLiteral("xxd"),
@@ -3722,7 +3723,7 @@ private slots:
     QTest::mouseClick(center, Qt::LeftButton);
     QCOMPARE(runs, 1);
     QCOMPARE(clicked, static_cast<QWidget *>(center));
-    QVERIFY(!bar->clickedCommandCenter());
+    QVERIFY(!bar->commandPaletteAnchor(popup));
     palette.trigger();
     QCOMPARE(runs, 2);
     QVERIFY(!clicked);

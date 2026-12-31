@@ -13,6 +13,8 @@
 #include "common/binary/ResourceLimits.h"
 #include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
+#include "project/ConversationInput.h"
+#include "project/EvidenceStore.h"
 #include "project/ProjectStore.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
@@ -731,6 +733,103 @@ private slots:
     QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
              "First question");
     QVERIFY(workspace.prepareClose());
+  }
+
+  void relatedChatsKeepEvidenceBoundToItsObject() {
+    QTemporaryDir dir;
+    QString error;
+    const auto folder = dir.filePath("project");
+    auto project = ProjectStore::create(folder, "Reading", error);
+    QVERIFY2(project, qPrintable(error));
+    const auto uuid = [] {
+      return QUuid::createUuid().toString(QUuid::WithoutBraces);
+    };
+    const AnalysisObject first{uuid(), "Notes", "a", QString(64, 'a')};
+    const AnalysisObject second{uuid(), "Notes", "b", QString(64, 'b')};
+    project->Objects = {first, second};
+    QVERIFY(ProjectStore::save(*project, error));
+    SessionIndex index;
+    const auto same = uuid();
+    index.Ids.append({same, uuid(), uuid()});
+    const auto missing = uuid();
+    for (const auto &session : index.Ids) {
+      const auto &object = session == index.Ids.at(2) ? second : first;
+      const auto address = session == index.Ids.last() ? "0x24" : "0x20";
+      auto record = EvidenceStore::descriptor(
+          *project, object, uuid(), "sample", {{"address", address}}, {});
+      QVERIFY(EvidenceStore::save(*project, record, "private content", error));
+      const auto prompt =
+          ConversationInput::capture("Question", object.Id).message();
+      // Each capture has a different ID. The other link has the same
+      // spelling in all sessions, but there is no such evidence on disk.
+      const auto text = QString("[1](nd-evidence://%1) [2](nd-evidence://%2)")
+                            .arg(record["id"].toString(), missing);
+      auto reply =
+          ConversationInput::capture(text, object.Id).message("succeeded");
+      reply["role"] = "assistant";
+      QJsonObject chat;
+      QVERIFY(ProjectStore::readConversation(*project, chat, error, session));
+      chat["messages"] = QJsonArray{prompt, reply};
+      QVERIFY(ProjectStore::saveConversation(*project, chat, error, session));
+    }
+    QVERIFY(index.save(*project, error));
+    WorkspaceClient workspace(dir.filePath("home"));
+    QVERIFY2(workspace.initialize(folder, error), qPrintable(error));
+    const auto matches = workspace.relatedChats();
+    QCOMPARE(matches.size(), 1);
+    const auto hit = matches.first().toMap();
+    QCOMPARE(hit["id"].toString(), same);
+    QVERIFY(hit["detail"].toString().contains("0x20"));
+    QVERIFY(workspace.evidence().isEmpty());
+  }
+
+  void relatedChatsUseConfirmedReferencesOnly() {
+    QTemporaryDir dir;
+    ModelServer server;
+    WorkspaceClient workspace(dir.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", dir.filePath("project")));
+    const auto project = workspace.activeId();
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    QVERIFY(workspace.updateMemorySettings(true, false));
+    const auto send = [&](const QString &excerpt) {
+      const auto next = server.Requests.size() + 1;
+      workspace.attachSelection(excerpt, "Note", false);
+      workspace.setDraft("What changed?");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), next);
+      server.respond(next - 1, ModelProtocol::Responses, "Private reply");
+      QTRY_VERIFY(!workspace.running());
+    };
+    send("Room A");
+    send("Room B");
+    const auto question = workspace.messages().at(2).toMap()["id"];
+    QVERIFY(workspace.renameSession(project, "", "", "Original"));
+    QVERIFY(workspace.createSession(project));
+    send("Room B annex");
+    workspace.attachSelection("Room B", "Draft", false);
+    QVERIFY(workspace.relatedChats().isEmpty());
+    QVERIFY(workspace.createSession(project));
+    const auto current = workspace.activeProject()["sessionId"].toString();
+    send("Room B");
+    send("Room B");
+    workspace.setDraft("Unsent note");
+    const auto matches = workspace.relatedChats();
+    QCOMPARE(matches.size(), 1);
+    const auto hit = matches.first().toMap();
+    QCOMPARE(hit["id"].toString(), QString{});
+    QCOMPARE(hit["title"].toString(), QString("Original"));
+    QCOMPARE(hit["question"], question);
+    QCOMPARE(hit["count"].toInt(), 1);
+    QVERIFY(!QJsonDocument::fromVariant(matches).toJson().contains(
+        "Private reply"));
+    QCOMPARE(workspace.activeProject()["sessionId"].toString(), current);
+    QCOMPARE(workspace.draft(), QString("Unsent note"));
+    QCOMPARE(server.Requests.size(), 5);
+    QVERIFY(workspace.archiveSession(project, ""));
+    QVERIFY(workspace.relatedChats().isEmpty());
   }
 
   void independentPassagesStayWithAnswerVersions() {

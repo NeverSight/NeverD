@@ -487,7 +487,8 @@ The workbench opens with the default desktop:
 - the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
   progress bar while busy), the search direction and free disk space. The
   file summary at the other end stays visible during temporary messages.
-  If the middle of a long summary is shortened, hover for the full text.
+  Hover over the summary for the full text and input path, even when the
+  label is shortened. Hover over free space to see which directory it refers to.
 
 In **Output**, click **NeverD** beside the command line to show command
 help. In a narrow pane only its terminal icon appears. **Clear output**
@@ -1697,7 +1698,9 @@ disassembly it searches the loaded lines, including visible addresses. In a
 code pane it searches the current function, including folded text. The result
 line keeps your position visible even when you reach either end with
 **Wrap around** off. In the field, press Down or Up to step through matches.
-Clicking **Previous** or **Next** also leaves the caret where you were typing.
+Clicking **Previous**, **Next** or a search option keeps the caret and
+selection in the query. To toggle an option by keyboard, Tab to it and
+press Space.
 Return or F3 steps forward; add Shift to step back. If **Match case** or
 **Whole words** leaves no matches, **Clear filters** retries without those
 two restrictions. It keeps the text and **Wrap around** setting. Esc closes
@@ -1734,9 +1737,14 @@ in their tooltips.
 The title-bar command center shows **Command palette** until you open a
 file, then shows the filename. The shortcut appears beside it when there
 is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
-In the palette and shortcut list, use Up, Down, Page Up or Page Down
-without leaving the search field. Matching words stand out in command
-names and, when there is space, their English aliases. The clear button
+Clicking the command center keeps it highlighted while the palette is
+open beneath it. The shortcut opens the palette over the focused pane
+instead. In the palette and shortcut list, use Up, Down, Page Up or Page Down
+without leaving the search field. In the palette, a short line beside the
+selected command (an outline in high contrast) shows what Return will run,
+even with the pointer over a different command. Matching words stand out in
+command names and, when there is space, their English aliases. If a shortcut
+doesn't fit beside its command, hover over the row to see both. The clear button
 removes the query without closing the list. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
@@ -1827,7 +1835,9 @@ selection keeps it.
 
 **View → Calculator** (`?`) keeps your expression above its results.
 Copy hexadecimal, decimal, octal or signed decimal separately with the
-button next to the number. The copy contains only the displayed value,
+button next to the number. Tab to a copy button and press Return or Space
+to copy without closing the result. A check briefly marks the last value
+copied. The copy contains only the displayed value,
 including the trailing `h` for hexadecimal. The result stays open and
 Output keeps all four representations. If evaluation fails, the expression
 and the reason appear together instead of a set of values.
@@ -2744,8 +2754,9 @@ persistent change to the icon.
 on a short example listing, even with no file open. With the theme list
 open, hover or use the arrow keys to try a palette in the sample above it.
 **Esc** closes the list and restores the previous choice. General also previews
-the address prefixes and up to the three bytes in the longest example
-instruction. In **Options → Font**, **Appearance preview** shows the same
+the address prefixes and the width of the opcode byte column. A `+`
+marks omitted bytes. Shorter instructions leave space so the mnemonics
+line up. In **Options → Font**, **Appearance preview** shows the same
 listing at the selected typeface and size below the writing-system sample.
 Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.

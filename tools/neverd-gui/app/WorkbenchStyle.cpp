@@ -1110,6 +1110,10 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  // A narrow window replaces the last commands with a menu. Reserve a
+  // whole tool face so the extension is not clipped to a partial arrow.
+  case PM_ToolBarExtensionExtent:
+    return ::neverd::limits::gui_config::kIconButtonFaceSize;
   // Give the two scroll buttons separate hit areas. A dock can inherit
   // wider native buttons than the space Fusion reserves for the pair.
   case PM_TabBarScrollButtonWidth:
@@ -1311,6 +1315,12 @@ void WorkbenchStyle::drawControl(ControlElement element,
         paintDeviceBox(
             *painter, tab->rect,
             DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::TopEdge});
+      else if (!selected && hover && Theme::instance().highContrast())
+        // Same paper and ink in high contrast. Leave the top edge for
+        // selection and the inset focus frame for keyboard navigation.
+        paintDeviceBox(
+            *painter, tab->rect,
+            DeviceBox{QColor(), chrome("TabSeparator"), 1, Qt::BottomEdge});
       return;
     }
     if (element == CE_TabBarTabLabel) {
@@ -1684,9 +1694,8 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_TitleBarMenuButton:
     return icon(QStringLiteral("app"));
   case SP_ToolBarHorizontalExtensionButton:
-    return icon(QStringLiteral("forward"));
   case SP_ToolBarVerticalExtensionButton:
-    return icon(QStringLiteral("down"));
+    return icon(QStringLiteral("overflow"));
   case SP_FileDialogStart:
     return icon(QStringLiteral("back"));
   case SP_FileDialogEnd:

@@ -1134,6 +1134,30 @@
         <source>Follow-ups: %1</source>
         <translation>추가 질문: %1</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>관련 대화</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>같은 참조가 있는 다른 대화가 없습니다</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>공통 근거 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>같은 위치 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>같은 워크벤치 컨텍스트</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>같은 발췌문 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>

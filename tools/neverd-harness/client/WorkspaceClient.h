@@ -350,6 +350,7 @@ public:
                                    bool side = false);
   Q_INVOKABLE void attachAnchoredPassage(const QVariantMap &anchor,
                                          const QString &title, bool side);
+  Q_INVOKABLE QVariantList relatedChats();
   Q_INVOKABLE QVariantMap passageThread(const QVariantMap &request);
   Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
                                  bool side, const QString &messageId,

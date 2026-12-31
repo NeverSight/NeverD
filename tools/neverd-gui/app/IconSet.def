@@ -198,6 +198,7 @@ NEVERD_ICON("dock_back", Navigation,
             "NeverD: command: return a pane to its window")
 NEVERD_ICON("tile", List, "Codicons: layout")
 NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
+NEVERD_ICON("overflow", Inline, "NeverD: command: more actions")
 NEVERD_ICON("close_small", List, "NeverD: a small cross")
 
 // Edit.

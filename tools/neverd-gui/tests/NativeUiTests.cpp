@@ -2958,6 +2958,13 @@ private slots:
                 !field->isReadOnly());
     QCOMPARE(shelf->window(), panel->window());
     QCOMPARE(panel->size(), size);
+    auto *passages =
+        shelf->findChild<QScrollArea *>("NeverDHarnessPassageHistory");
+    auto *hint = shelf->findChild<QLabel *>("NeverDHarnessPassageHint");
+    QVERIFY(passages && hint);
+    // The introduction must start in view, even when the translation wraps.
+    QTRY_VERIFY(hint->isVisible() && !hint->text().isEmpty());
+    QTRY_COMPARE(passages->verticalScrollBar()->value(), 0);
     const QString followUp = "follow-up-only";
     field->setPlainText(followUp);
     captureChat(panel,
@@ -2996,7 +3003,32 @@ private slots:
     QCOMPARE(prompt->toPlainText(), draft + "\n\n> side-answer-only\n\n");
     prompt->undo();
     QCOMPARE(prompt->toPlainText(), draft);
-    QCOMPARE(model.Requests.size(), 2);
+    // Opening a related chat is explicit. Reuse the single inline picker
+    // and the usual draft switch, even for the empty original session ID.
+    fresh->click();
+    QTRY_VERIFY(fresh->isEnabled() && prompt->toPlainText().isEmpty());
+    prompt->setPlainText("第二个问题");
+    QTest::keyClick(prompt, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 3, 20000);
+    model.respond(2, answer("Current conversation"));
+    QTRY_VERIFY(fresh->isEnabled());
+    auto *rows = panel->findChild<QListWidget *>("NeverDHarnessChoices");
+    auto *search = panel->findChild<QLineEdit *>("NeverDHarnessFilter");
+    QVERIFY(rows && search);
+    prompt->setFocus();
+    prompt->setPlainText("/related");
+    QTRY_VERIFY(rows->isVisible() && rows->count() == 1);
+    QTest::keyClick(prompt, Qt::Key_Return);
+    QTRY_VERIFY(search->isVisible() && rows->count() == 1);
+    QCOMPARE(rows->window(), panel->window());
+    QVERIFY(!rows->item(0)->toolTip().contains("main-selection-only"));
+    captureChat(panel, QString::fromLatin1(QTest::currentDataTag()) +
+                           "-related-chats");
+    QTest::keyClick(search, Qt::Key_Return);
+    QTRY_COMPARE(prompt->toPlainText(), draft);
+    QTRY_VERIFY(bar->maximum() > 0 && bar->value() < bar->maximum() / 2);
+    QCOMPARE(panel->size(), size);
+    QCOMPARE(model.Requests.size(), 3);
   }
 
   void workbenchUpdatesFollowTheirTurn_data() {

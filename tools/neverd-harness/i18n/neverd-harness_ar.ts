@@ -1134,6 +1134,30 @@
         <source>Follow-ups: %1</source>
         <translation>أسئلة المتابعة: %1</translation>
     </message>
+    <message>
+        <source>Related chats</source>
+        <translation>محادثات ذات صلة</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>لا توجد محادثات أخرى تتشارك هذه المراجع</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>دليل مشترك · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>الموقع نفسه · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>سياق مساحة العمل نفسه</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>المقتطف نفسه · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
