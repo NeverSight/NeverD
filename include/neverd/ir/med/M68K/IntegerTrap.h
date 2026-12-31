@@ -10,6 +10,7 @@
 #ifndef NEVERD_IR_MED_M68K_INTEGERTRAP_H
 #define NEVERD_IR_MED_M68K_INTEGERTRAP_H
 
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/med/MedIR.h"
 
@@ -25,9 +26,16 @@ inline bool validTrap(const MedOp &Op, Arch Target) {
   if (isAddressProvenance(Op.Inputs[0].Provenance) ||
       (P.isConst() && isAddressProvenance(P.Provenance)))
     return false;
-  if (!P.isConst() && ((P.Kind != MedVar::Reg && P.Kind != MedVar::Temp &&
-                        P.Kind != MedVar::Param) ||
-                       (P.TheArch != Arch::Unknown && P.TheArch != Target)))
+  // TRAPV can consume the architectural V flag directly. LowToMed
+  // distinguishes flags from ordinary registers using the same range.
+  if (P.Kind == MedVar::Flag) {
+    if (Target != Arch::M68K || P.TheArch != Target ||
+        !getTargetRegInfo(Target).isFlag(P.RegOff, P.Size))
+      return false;
+  } else if (!P.isConst() &&
+             ((P.Kind != MedVar::Reg && P.Kind != MedVar::Temp &&
+               P.Kind != MedVar::Param) ||
+              (P.TheArch != Arch::Unknown && P.TheArch != Target)))
     return false;
   return validTrap(Target, static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
                    Op.Output.Size, P.Size,

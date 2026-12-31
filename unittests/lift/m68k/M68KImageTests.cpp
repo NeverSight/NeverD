@@ -20,6 +20,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/M68K/IntegerTrap.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
@@ -650,6 +651,30 @@ int main(void) {
 )c";
   verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::Arithmetic,
                Driver);
+}
+
+TEST(M68KObject, TrapPredicateAcceptsOnlyAnArchitecturalFlag) {
+  MedOp Guard;
+  Guard.Opcode = NdOp::INTRINSIC;
+  Guard.addInput(MedVar::makeConst(uint64_t(Intrinsic::M68KTrapOverflow),
+                                   sizeof(Intrinsic)));
+  MedVar Flag;
+  Flag.Kind = MedVar::Flag;
+  Flag.TheArch = Arch::M68K;
+  Flag.RegOff = m68k::V;
+  Flag.Size = 1;
+  Guard.addInput(Flag);
+  EXPECT_TRUE(m68k::validTrap(Guard, Arch::M68K));
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::X86));
+
+  Guard.Inputs[1].RegOff = m68k::data(0);
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+  Guard.Inputs[1] = Flag;
+  Guard.Inputs[1].TheArch = Arch::X86;
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+  Guard.Inputs[1] = Flag;
+  Guard.Inputs[1].Size = 2;
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
 }
 
 TEST(M68KObject, BoundsAndOverflowGuardsReachBothCOutputs) {
