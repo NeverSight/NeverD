@@ -400,6 +400,21 @@ TEST_F(SPUInstruction, ScaledConversionsSaturateAcrossTheExtendedRange) {
   expect(4, {0x7fffffffu, 0x7fffffffu, 0x7fffffffu, 0x80000000u});
 }
 
+TEST_F(SPUInstruction, IntegerConversionsDiscardLowBitsAndScaleByPowersOfTwo) {
+  set(4, {0u, 1u, 0xffffffffu, 0x80000000u});
+  execute(0x76a6c203); // csflt $3,$4,0
+  expect(3, {0, 0x3f800000u, 0xbf800000u, 0xcf000000u});
+  execute(0x76e6c203); // cuflt $3,$4,0
+  expect(3, {0, 0x3f800000u, 0x4f7fffffu, 0x4f000000u});
+  execute(0x76874204); // csflt $4,$4,126
+  expect(4, {0, 0x00800000u, 0x80800000u, 0x90000000u});
+  set(4, {0x01000003u, 0xfefffffdu, 0x7fffffffu, 0x80000001u});
+  execute(0x76a5c203); // csflt $3,$4,4
+  expect(3, {0x49800001u, 0xc9800001u, 0x4cffffffu, 0xccffffffu});
+  execute(0x76df0204); // cuflt $4,$4,31
+  expect(4, {0x3c000001u, 0x3ffeffffu, 0x3f7fffffu, 0x3f800000u});
+}
+
 TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
   for (uint32_t Word : {0x35900000u, 0x3580c1feu, 0x10002002u, 0x127fff83u}) {
     SCOPED_TRACE(Word);

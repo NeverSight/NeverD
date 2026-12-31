@@ -669,10 +669,39 @@ struct State : IntegerLiftState {
     return select(Fits, Value, Limit);
   }
 
+  // Integer magnitudes fit exactly in the exponent range through scale
+  // 126. Shift the leading one to the top, dropping the low eight bits to
+  // truncate, including for negative numbers. ORing in one for the count
+  // keeps the shift below 32 without changing any nonzero count.
+  NdVar fromInteger(NdVar A) {
+    const bool Signed = D.opcode() == Opcode::CSFLT;
+    NdVar Magnitude = A;
+    if (Signed) {
+      auto Negative = op(NdOp::INT_SLESS, A, imm(0), 1);
+      Magnitude = select(Negative, op(NdOp::INT_SUB, imm(0), A), A);
+    }
+    auto Leading = op(NdOp::LZCOUNT, op(NdOp::INT_OR, Magnitude, imm(1)));
+    auto Normal = op(NdOp::INT_LEFT, Magnitude, Leading);
+    auto Fraction = op(NdOp::INT_AND, op(NdOp::INT_RIGHT, Normal, imm(8)),
+                       imm(0x007fffffu));
+    auto Exponent = op(NdOp::INT_SUB, imm(127 + 31 - D.scale()), Leading);
+    auto Value =
+        op(NdOp::INT_OR, op(NdOp::INT_LEFT, Exponent, imm(23)), Fraction);
+    if (Signed)
+      Value = op(NdOp::INT_OR, Value, op(NdOp::INT_AND, A, imm(0x80000000u)));
+    return select(op(NdOp::INT_EQUAL, A, imm(0), 1), imm(0), Value);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
     switch (D.opcode()) {
+    case Opcode::CSFLT:
+    case Opcode::CUFLT:
+      // The largest scale can also update the sticky FPSCR flags.
+      if (D.scale() == 127)
+        return std::nullopt;
+      return fromInteger(A);
     case Opcode::CFLTS:
     case Opcode::CFLTU:
       return toInteger(A);
