@@ -25,6 +25,7 @@
 
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 using namespace neverd;
 
@@ -708,6 +709,64 @@ TEST(CSourceDefinitions, LongerNamesAreNotDuplicateInlineCalls) {
   EXPECT_TRUE(Body.contains("return read_item(")) << Body.str();
   ASSERT_EQ(Map.Anchors.size(), 1u);
   EXPECT_EQ(Map.Anchors.front().Function, 0x4000u);
+}
+
+TEST(CSourceDefinitions, ManyCallsKeepDistinctArgumentsAndSingleEvaluation) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  constexpr unsigned Count = 24;
+  std::string IR = R"(
+    declare void @before_read_slot(i64, i64)
+    declare i64 @read_slot(i64, i64)
+    declare void @consume(i64)
+    define void @read_slots() {
+  )";
+  for (unsigned I = 0; I != Count; ++I) {
+    const std::string N = std::to_string(I);
+    const auto Args =
+        "i64 " + std::to_string(I / 8) + ", i64 " + std::to_string(I % 8);
+    IR += "  call void @before_read_slot(" + Args + ")\n";
+    IR += "  %x" + N + " = call i64 @read_slot(" + Args + ")\n";
+    IR += "  %y" + N + " = add i64 %x" + N + ", " + (I % 2 ? "7" : "%x" + N) +
+          "\n";
+    IR += "  call void @consume(i64 %y" + N + ")\n";
+  }
+  IR += "  ret void\n}\n";
+  auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("read_slots");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, &Function->getEntryBlock().front()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Function));
+    return Text;
+  };
+  const auto Text = Render(nullptr);
+  CSourceMap Map;
+  ASSERT_EQ(Render(&Map), Text);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Text).drop_front(Map.Definitions.front().Begin);
+  for (unsigned I = 0; I != Count; ++I) {
+    SCOPED_TRACE(I);
+    const auto Call = "read_slot(" + std::to_string(I / 8) + ", " +
+                      std::to_string(I % 8) + ")";
+    EXPECT_EQ(Body.count(Call), 2u);
+    EXPECT_EQ(Body.count("before_" + Call), 1u);
+    // Only the repeated operand needs a statement and a temporary.
+    EXPECT_EQ(Body.count(" = " + Call + ";"), I % 2 ? 0u : 1u);
+  }
 }
 
 TEST(CSourceDefinitions, LLVMCRecordsDefinitionsWithoutKnownEntries) {

@@ -63,6 +63,10 @@ inline constexpr uint64_t kLLVMCExprWriterMaxInterior = 256;
 inline constexpr unsigned
     kLLVMCFuncWriterLLVMCWriterPlanExpressionMaterializationWork = 64;
 inline constexpr unsigned kLLVMCFuncWriterCanSinkCallBudget = 4096;
+/// Scan a function once after this many simple call lookups.
+inline constexpr size_t kLLVMCIndexSimpleCallsAfter = 8;
+/// Limit the temporary index for one LLVM C function projection.
+inline constexpr size_t kMaxLLVMCIndexedCallSpellings = 8192;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationRows = 4096;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationChars = 256 * 1024;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationStringChars = 4096;
