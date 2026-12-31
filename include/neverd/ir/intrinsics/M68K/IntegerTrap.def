@@ -4,8 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Each instruction checks a single byte predicate. A set bit exits through
-/// the indicated processor vector. Handlers are outside the lifted function.
+/// A set predicate stops the lifted path. A processor exception has a
+/// vector number. A domain check has none and never invokes a handler.
 //===----------------------------------------------------------------------===//
 
 // Intrinsic, stable identity, exception vector, descriptive name.
@@ -13,4 +13,5 @@ NEVERD_M68K_INTEGER_TRAP(M68KDivideByZero, 18157, 5, "neverd_m68k_divide_by_zero
 NEVERD_M68K_INTEGER_TRAP(M68KCheckBounds, 18158, 6, "neverd_m68k_check_bounds")
 NEVERD_M68K_INTEGER_TRAP(M68KTrapOverflow, 18159, 7, "neverd_m68k_trap_overflow")
 NEVERD_M68K_INTEGER_TRAP(M68KTrapCondition, 18161, 7, "neverd_m68k_trap_condition")
+NEVERD_M68K_INTEGER_TRAP(M68KInvalidBCD, 18163, std::nullopt, "neverd_m68k_invalid_bcd")
 #undef NEVERD_M68K_INTEGER_TRAP

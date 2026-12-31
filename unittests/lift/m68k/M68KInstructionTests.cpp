@@ -967,6 +967,96 @@ TEST_F(M68KInstruction, AlteredReturnDetailCannotCloseAFunction) {
   EXPECT_TRUE(Ops.empty());
 }
 
+TEST_F(M68KInstruction, DecimalArithmeticChainsCarryAndStickyZero) {
+  const auto Packed = [](unsigned V) { return (V / 10) * 16 + V % 10; };
+  for (uint8_t Opcode : {0xc3, 0x83, 0x48}) {
+    const bool Negate = Opcode == 0x48;
+    const uint8_t Code[] = {Opcode, uint8_t(Negate ? 1 : 0)};
+    DecodedInsn Insn;
+    ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+    Ops.clear();
+    LowUndefinedTransfer Transfer;
+    ASSERT_NO_THROW(Dec.liftWithUndefinedTransfer(Insn, Ops, {}, {}, Transfer));
+    ASSERT_TRUE(Transfer.Complete);
+    ASSERT_EQ(Transfer.Effects.size(), 2u);
+    for (unsigned K = 0; K < 2; ++K) {
+      const auto &E = Transfer.Effects[K];
+      EXPECT_EQ(E.Output, NdVar::reg(K ? m68k::V : m68k::N, 1));
+      EXPECT_EQ(E.AfterOp, Ops.size());
+      EXPECT_FALSE(E.When);
+    }
+    for (int L = 0; L < 100; ++L)
+      for (int R = 0; R < (Negate ? 1 : 100); ++R)
+        for (int X : {0, 1})
+          for (int Z : {0, 1}) {
+            CPU.setRegister(D0, Packed(R));
+            CPU.setRegister(D1, 0x12345600 | Packed(L));
+            CPU.setRegister(m68k::X, X);
+            CPU.setRegister(m68k::Z, Z);
+            for (const auto &Op : Ops)
+              ASSERT_TRUE(CPU.step(Op));
+            const int Total = Negate           ? -L - X
+                              : Opcode == 0xc3 ? L + R + X
+                                               : L - R - X;
+            const bool Carry = Total < 0 || Total >= 100;
+            const auto Value = Packed((Total + 100) % 100);
+            ASSERT_EQ(CPU.getRegister(D1), 0x12345600 | Value)
+                << L << ' ' << R << ' ' << X;
+            ASSERT_EQ(CPU.getRegister(m68k::X), Carry);
+            ASSERT_EQ(CPU.getRegister(m68k::C), Carry);
+            ASSERT_EQ(CPU.getRegister(m68k::Z), Z && Value == 0);
+          }
+  }
+}
+
+TEST_F(M68KInstruction, DecimalPredecrementsAreOrderedEvenOnTheSameStack) {
+  auto &Data = Image.Segments.front().Data;
+  Data[0] = 0x55;
+  Data[2] = 0x45;
+  CPU.setRegister(m68k::SP, Base + 4);
+  CPU.setRegister(m68k::X, 0);
+  CPU.setRegister(m68k::Z, 1);
+  ASSERT_TRUE(execute({0xcf, 0x0f})); // ABCD -(SP),-(SP)
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base);
+  EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 1), 0u);
+  EXPECT_EQ(read(NdVar::dataAddress(Base + 2, 4), 1), 0x45u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  ASSERT_TRUE(execute({0x48, 0x1f})); // NBCD (SP)+
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 2);
+  EXPECT_EQ(read(NdVar::dataAddress(Base, 4), 1), 0x99u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+}
+
+TEST_F(M68KInstruction, NonDecimalDigitsStopWithoutInventingAProcessorVector) {
+  for (unsigned Value = 0; Value < 256; ++Value) {
+    if ((Value >> 4) < 10 && (Value & 15) < 10)
+      continue;
+    CPU.setRegister(D0, Value);
+    CPU.setRegister(D1, 0x23);
+    CPU.setRegister(m68k::X, 1);
+    CPU.setRegister(m68k::Z, 1);
+    EXPECT_FALSE(execute({0x83, 0x00})); // SBCD D0,D1
+    EXPECT_EQ(CPU.getRegister(D1), 0x23u);
+    EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+    EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+    EXPECT_FALSE(execute({0x48, 0x00})); // NBCD D0
+    EXPECT_EQ(CPU.getRegister(D0), Value);
+  }
+  unsigned Checks = 0;
+  for (const auto &Op : Ops)
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      ++Checks;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      EXPECT_FALSE(m68k::exceptionVector(Id));
+      EXPECT_TRUE(m68k::validTrap(Op, Arch::M68K));
+      EXPECT_FALSE(m68k::validTrap(Op, Arch::X86));
+      EXPECT_TRUE(intrinsicNeverReturns(Id, 1));
+      EXPECT_FALSE(intrinsicNeverReturns(Id, 0));
+    }
+  EXPECT_EQ(Checks, 1u);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

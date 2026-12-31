@@ -1038,6 +1038,52 @@ struct State : IntegerLiftState {
     Audited = true;
   }
 
+  void decimal(const Place &Dest, NdVar L, NdVar R) {
+    if (Dest.Bytes != 1 || L.Size != 1 || R.Size != 1)
+      refuse();
+    const auto Units = [&](NdVar V) {
+      return op(NdOp::INT_AND, V, literal(15, 1));
+    };
+    const auto Invalid = [&](NdVar V, NdVar Low) {
+      return op(NdOp::BOOL_OR, op(NdOp::INT_LESS, literal(9, 1), Low, 1),
+                op(NdOp::INT_LESS, literal(0x99, 1), V, 1));
+    };
+    const auto A = Units(L), B = Units(R);
+    // The programmer's manual specifies packed decimal operands only.
+    // Stop outside that domain without assigning an exception vector.
+    auto Bad = Invalid(R, B);
+    if (I.id != M68K_INS_NBCD)
+      Bad = op(NdOp::BOOL_OR, Invalid(L, A), Bad);
+    emitIntrinsic(Intrinsic::M68KInvalidBCD, {}, {Bad});
+
+    // Correct the units digit first. In a word the corrected sum cannot
+    // wrap, and a borrow wraps above every valid two-digit result.
+    const bool Add = I.id == M68K_INS_ABCD;
+    const auto Arithmetic = Add ? NdOp::INT_ADD : NdOp::INT_SUB;
+    const auto WithX = op(NdOp::INT_ADD, B, flag(X));
+    const auto Adjust =
+        Add ? op(NdOp::INT_LESS, literal(9, 1), op(NdOp::INT_ADD, A, WithX), 1)
+            : op(NdOp::INT_LESS, A, WithX, 1);
+    const auto Partial = op(Arithmetic, resize(L, Word),
+                            resize(op(NdOp::INT_ADD, R, flag(X)), Word));
+    const auto Corrected =
+        op(Arithmetic, Partial,
+           select(Adjust, literal(6, Word), literal(0, Word)));
+    const auto Carry = op(NdOp::INT_LESS, literal(0x99, Word), Corrected, 1);
+    const auto Result = op(Arithmetic, resize(Corrected, 1),
+                           select(Carry, literal(0x60, 1), literal(0, 1)));
+    assign(flag(C), Carry);
+    assign(flag(X), Carry);
+    emit(NdOp::BOOL_AND, flag(Z),
+         {flag(Z), op(NdOp::INT_EQUAL, Result, literal(0, 1), 1)});
+    for (auto Offset : {N, V})
+      assign(flag(Offset), literal(0, 1));
+    write(Dest, Result);
+    undefinedBit(N);
+    undefinedBit(V);
+    Audited = true;
+  }
+
   void binary(uint16_t Bytes) {
     if (isBitOperation(I.id))
       return bitOperation();
@@ -1173,6 +1219,8 @@ struct State : IntegerLiftState {
     const auto L = read(Dest);
     NdVar Value;
     switch (I.id) {
+    case M68K_INS_ABCD:
+    case M68K_INS_SBCD:
     case M68K_INS_ADDX:
     case M68K_INS_SUBX:
       if (!((A.type == M68K_OP_REG && B.type == M68K_OP_REG && isData(A.reg) &&
@@ -1181,6 +1229,8 @@ struct State : IntegerLiftState {
              A.address_mode == M68K_AM_REGI_ADDR_PRE_DEC &&
              B.address_mode == M68K_AM_REGI_ADDR_PRE_DEC)))
         refuse();
+      if (I.id == M68K_INS_ABCD || I.id == M68K_INS_SBCD)
+        return decimal(Dest, L, R);
       write(Dest, extendedArithmetic(I.id == M68K_INS_SUBX, L, R));
       return;
     case M68K_INS_CMP:
@@ -1279,6 +1329,8 @@ struct State : IntegerLiftState {
     case M68K_INS_NEG:
       write(Dest, arithmetic(true, literal(0, Bytes), read(Dest)));
       return;
+    case M68K_INS_NBCD:
+      return decimal(Dest, literal(0, 1), read(Dest));
     case M68K_INS_NEGX:
       write(Dest, extendedArithmetic(true, literal(0, Bytes), read(Dest)));
       return;

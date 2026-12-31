@@ -57,8 +57,12 @@ exceptionVector(Intrinsic Id, std::optional<uint64_t> Word = std::nullopt) {
   }
 }
 
+constexpr bool hasTrapPredicate(Intrinsic Id) {
+  return Id == Intrinsic::M68KInvalidBCD || exceptionVector(Id);
+}
+
 constexpr bool isIntegerTrap(Intrinsic Id) {
-  return Id == Intrinsic::M68KInstructionException || exceptionVector(Id);
+  return Id == Intrinsic::M68KInstructionException || hasTrapPredicate(Id);
 }
 
 constexpr bool validTrap(Arch Target, Intrinsic Id, unsigned OutputBytes,
@@ -68,7 +72,7 @@ constexpr bool validTrap(Arch Target, Intrinsic Id, unsigned OutputBytes,
     return false;
   if (Id == Intrinsic::M68KInstructionException)
     return OperandBytes == sizeof(uint16_t) && exceptionVector(Id, Constant);
-  return exceptionVector(Id) && OperandBytes == 1 &&
+  return hasTrapPredicate(Id) && OperandBytes == 1 &&
          (!Constant || *Constant <= 1);
 }
 

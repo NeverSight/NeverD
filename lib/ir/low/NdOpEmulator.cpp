@@ -923,7 +923,7 @@ bool NdOpEmulator::stepWithState(
       writeOutput(Op.Output, *Old);
       return true;
     }
-    if (m68k::exceptionVector(Id))
+    if (m68k::hasTrapPredicate(Id))
       return m68k::validTrap(Op, Img.Arch) &&
              knownOperandBytes(Op.Inputs[1], 0, 1) &&
              !readOperand(Op.Inputs[1]);

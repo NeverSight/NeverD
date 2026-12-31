@@ -618,6 +618,36 @@ int main(void) {
   }
 }
 
+TEST(M68KObject, DecimalCarrySurvivesBothSourceRoutes) {
+  // MOVE.L 4(SP),D0 / MOVE.L 8(SP),D1 / MOVE #0,CCR
+  // ABCD D1,D0 / ABCD D1,D0 / RTS
+  const uint8_t Code[] = {0x20, 0x2f, 0, 4,    0x22, 0x2f, 0, 8,    0x44,
+                          0xfc, 0,    0, 0xc1, 1,    0xc1, 1, 0x4e, 0x75};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Platform = BinaryFormat::ELF;
+  Options.Base = 0x1000;
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  const auto Driver = R"c(
+static unsigned packed(unsigned n) { return n / 10 * 16 + n % 10; }
+
+int main(void) {
+    for (unsigned x = 0; x < 100; ++x)
+        for (unsigned y = 0; y < 100; ++y) {
+            unsigned total = (x + y) % 100 + y + (x + y >= 100);
+            uint32_t arg = 0x12345600u | packed(x);
+            uint32_t expected = 0x12345600u | packed(total % 100);
+            if ((uint32_t)SUBJECT(arg, packed(y)) != expected)
+                return 1;
+        }
+    return 0;
+}
+)c";
+  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::Arithmetic,
+               Driver);
+}
+
 TEST(M68KObject, BoundsAndOverflowGuardsReachBothCOutputs) {
   // CHK.W D1,D0 and TRAPV after ADD.W D1,D0. Both functions return D0.
   for (bool Bounds : {false, true}) {

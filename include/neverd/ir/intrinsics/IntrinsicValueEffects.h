@@ -22,7 +22,7 @@ namespace neverd {
 /// It writes no register
 /// and no memory.
 constexpr bool onlyChecksForAFault(Intrinsic Id) {
-  return m68k::exceptionVector(Id) || Id == Intrinsic::RequireAligned ||
+  return m68k::hasTrapPredicate(Id) || Id == Intrinsic::RequireAligned ||
          Id == Intrinsic::X86RequireDivPrecondition || Id == Intrinsic::Bound ||
          Id == Intrinsic::Into;
 }
