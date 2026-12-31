@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -167,6 +168,12 @@ private:
 std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads);
+
+/// Destination of the one tail transfer in a straight-line Win64 body
+/// with no other calls, stores or changes of SP. The register effects
+/// determine which argument words this body can forward.
+std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
+                                          va_t Entry);
 
 /// Direct jumps to a local variadic prologue that leave the unnamed
 /// arguments in place. Each entry maps to the routine that homes them.

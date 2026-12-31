@@ -9933,7 +9933,9 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   constexpr va_t Short = Text + 0x140, One = Text + 0x160;
   constexpr va_t Changed = Text + 0x190, Stored = Text + 0x1B0;
   constexpr va_t Pass = Text + 0x1D0, Through = Text + 0x200;
-  std::vector<uint8_t> Code(0x240, 0xCC);
+  constexpr va_t Across = Text + 0x240, Partial = Text + 0x260;
+  constexpr va_t HighByte = Text + 0x270, Spill = Text + 0x280;
+  std::vector<uint8_t> Code(0x2A0, 0xCC);
   const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
                          std::vector<uint8_t> Rest) {
     F.push_back(0xE8);
@@ -10001,6 +10003,14 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   JumpToAdd(Short, {0xB9, 1, 0, 0, 0});
   JumpToAdd(Changed, {0xBA, 7, 0, 0, 0, 0xB9, 1, 0, 0, 0});
   JumpToAdd(Stored, {0x48, 0x89, 0x44, 0x24, 0x28, 0xB9, 1, 0, 0, 0});
+  // Jump over padding to the last block. A write to DL or to a stack
+  // word before that jump still breaks the forwarding contract.
+  JumpToAdd(Across, {0xB9, 1, 0, 0, 0, 0xEB, 1, 0xCC, 0x89, 0xC9});
+  JumpToAdd(Partial, {0xB2, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  // A write of DH is neither a low-byte write nor a kill of RDX.
+  JumpToAdd(HighByte, {0xB6, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  JumpToAdd(Spill,
+            {0x48, 0x89, 0x44, 0x24, 0x28, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
   Calls(Tail,
         {0x48, 0x83, 0xEC, 0x38,                   // sub rsp, 38h
          0x48, 0x8D, 0x04, 0x09,                   // lea rax, [rcx+rcx]
@@ -10028,7 +10038,11 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
                                      {Short, "jump2"},
                                      {One, "tail2"},
                                      {Changed, "changed_word"},
-                                     {Stored, "store_word"}},
+                                     {Stored, "store_word"},
+                                     {Across, "across"},
+                                     {Partial, "partial"},
+                                     {HighByte, "high_byte"},
+                                     {Spill, "spill"}},
                                     {"rand"});
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
@@ -10044,12 +10058,12 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
     for (const auto Reg : {x86reg::RDX, x86reg::R8, x86reg::R9})
       EXPECT_EQ(Reads[Reg / 8], 8);
     EXPECT_EQ(Reads[x86reg::RCX / 8], 0);
-    for (va_t Entry : {Add, Jump, Short}) {
+    for (va_t Entry : {Add, Jump, Short, Across}) {
       EXPECT_TRUE(Result.CallVariadicFrom.count(Entry)) << Entry;
       if (Result.CallVariadicFrom.count(Entry))
         EXPECT_EQ(Result.CallVariadicFrom.at(Entry), 1);
     }
-    for (va_t Entry : {Changed, Stored})
+    for (va_t Entry : {Changed, Stored, Partial, HighByte, Spill})
       EXPECT_FALSE(Result.CallVariadicFrom.count(Entry)) << Entry;
     CEmitterOptions COptions;
     COptions.TheArch = Img.Arch;

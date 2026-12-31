@@ -68,6 +68,7 @@
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
+#include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
@@ -3105,9 +3106,14 @@ MedFunc LowToMedConverter::convertFunction(
   // of its register parameters to a local variadic prologue. The entry
   // summary includes those reads (settleX64HomeSpills). At this call,
   // require every one of the words to still hold its entry value.
+  std::optional<va_t> VariadicTail;
+  if (Low.Blocks.size() > 1 && TheArch == Arch::X64 &&
+      Fmt == BinaryFormat::COFF && CallVariadicFrom &&
+      CallVariadicFrom->count(Low.Entry))
+    VariadicTail = x64VariadicTailTarget(CallRegisterBodyView(Low), Low.Entry);
   const auto KeepVariadicArguments = [&](va_t Target, bool Tail,
                                          const CallSetupState &State) {
-    if (Low.Blocks.size() != 1)
+    if (Low.Blocks.size() != 1 && (!Tail || VariadicTail != Target))
       return;
     const auto From = CallVariadicFrom->find(Target);
     if (From == CallVariadicFrom->end() || From->second <= 0 ||

@@ -12,6 +12,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../../X86/VariadicTail.h"
 #include "../ARM/WindowsGuardCheck.h"
 #include "../X86/I386RegisterSetup.h"
 #include "MedABIPassDetail.h"
@@ -8336,10 +8337,17 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
   const auto Forward = [&](MedFunc &F) -> MedCallInfo * {
     if (TheArch != Arch::X64 || Fmt != BinaryFormat::COFF ||
         F.VariadicFirstRegister <= 0 || F.SourceTypeHint ||
-        F.Blocks.size() != 1 || F.CallInfos.size() != 1)
+        F.CallInfos.size() != 1)
       return nullptr;
     MedCallInfo &CI = F.CallInfos.front();
-    const MedBlock &Block = F.Blocks.front();
+    const auto *Last = detail::variadicTailBlock<MedBlock>(
+        F.Blocks, F.Entry, [](const MedVar &V) { return V.ConstVal; });
+    if (!Last)
+      return nullptr;
+    if (llvm::any_of(F.Blocks,
+                     [](const MedBlock &B) { return B.isRuntimeEntry(); }))
+      return nullptr;
+    const MedBlock &Block = *Last;
     const auto Registers = TRI.integerArgumentLayout(Fmt).Registers;
     if (static_cast<size_t>(F.VariadicFirstRegister) >= Registers.size() ||
         CI.IsIndirect || CI.ArgumentsFromPrototype || CI.SourceCallHint ||

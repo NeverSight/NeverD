@@ -9,6 +9,8 @@ typedef __builtin_va_list List;
 
 extern Word five(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word one(unsigned Unused, Word A);
+extern Word long_chain(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
+extern Word short_chain(unsigned Unused, Word A);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -50,6 +52,10 @@ int main(void) {
   unsigned Short = (unsigned)one(0, 17);
   printf("%u %u %u %u\n", First, Second, (unsigned)(Wide ^ (Wide >> 32)),
          Short);
+  Word Many = long_chain(0, 0x100000002ULL, 0x300000005ULL, 0x50000000bULL,
+                         0x700000011ULL, 0xb0000001dULL);
+  unsigned Few = (unsigned)short_chain(0, 23);
+  printf("%u %u %u\n", (unsigned)Many, (unsigned)(Many >> 32), Few);
   return 0;
 }
 

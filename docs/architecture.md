@@ -17604,7 +17604,11 @@ register origins before including them in the setup.
 
 For a direct tail jump, `x64VariadicTails` checks the entry stack pointer,
 the unchanged unnamed registers and the absence of intervening stores or
-other calls. Only a target with a recovered local prologue supplies its
+other calls. A straight-line chain of blocks can end in that jump. LowIR
+and MedIR each check that every internal jump names its sole successor,
+that the successor has no other predecessor and that there are no
+exceptional edges. The register and memory checks cover the whole chain.
+Only a target with a recovered local prologue supplies its
 open suffix. Fixed declarations take precedence. `finalizeVariadicCallees`
 checks each unnamed argument against its parameter and the entry copy
 when SSA still refers to a register. It sizes each such entry from its

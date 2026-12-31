@@ -395,6 +395,13 @@ private:
 TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
   enum class Shape {
     Jump,
+    Across,
+    StoreBeforeJump,
+    WrongEdge,
+    WrongAddress,
+    DuplicateAddress,
+    Exceptional,
+    Disconnected,
     Alone,
     EntryCopies,
     NoEntryCopy,
@@ -410,9 +417,12 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
   };
   for (bool TargetFirst : {false, true})
     for (Shape S :
-         {Shape::Jump, Shape::Alone, Shape::EntryCopies, Shape::NoEntryCopy,
-          Shape::OtherVersion, Shape::Constant, Shape::Call, Shape::Store,
-          Shape::OtherParam, Shape::Narrow, Shape::OtherRegister,
+         {Shape::Jump,        Shape::Across,       Shape::StoreBeforeJump,
+          Shape::WrongEdge,   Shape::WrongAddress, Shape::DuplicateAddress,
+          Shape::Exceptional, Shape::Disconnected, Shape::Alone,
+          Shape::EntryCopies, Shape::NoEntryCopy,  Shape::OtherVersion,
+          Shape::Constant,    Shape::Call,         Shape::Store,
+          Shape::OtherParam,  Shape::Narrow,       Shape::OtherRegister,
           Shape::OtherTarget, Shape::Indirect}) {
       SCOPED_TRACE(TargetFirst);
       SCOPED_TRACE(static_cast<int>(S));
@@ -436,8 +446,32 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
           F->Params.push_back(P);
         }
       }
-      auto &B = Through.Blocks.emplace_back();
-      B.Id = 0;
+      const bool Split = S == Shape::Across || S == Shape::StoreBeforeJump ||
+                         S == Shape::WrongEdge || S == Shape::WrongAddress ||
+                         S == Shape::DuplicateAddress ||
+                         S == Shape::Exceptional || S == Shape::Disconnected;
+      Through.Blocks.resize(Split ? 2 : 1);
+      auto &B = Through.Blocks.back();
+      B.Id = Split ? 1 : 0;
+      B.StartAddr = Through.Entry;
+      if (Split) {
+        auto &First = Through.Blocks.front();
+        First.Id = 0;
+        First.StartAddr = Through.Entry;
+        if (S != Shape::DuplicateAddress)
+          B.StartAddr += 16;
+        if (S == Shape::StoreBeforeJump)
+          First.Ops.push_back(op(NdOp::STORE, none(), {sp(0), Word(4)}));
+        First.Ops.push_back(
+            op(NdOp::BRANCH, none(),
+               {Word(B.StartAddr + (S == Shape::WrongAddress))}));
+        if (S != Shape::Disconnected) {
+          First.Succs = {B.Id};
+          B.Preds = {S == Shape::WrongEdge ? B.Id : First.Id};
+        }
+        if (S == Shape::Exceptional)
+          First.ExceptionalSuccs.emplace_back();
+      }
       if (S == Shape::Store)
         B.Ops.push_back(op(NdOp::STORE, none(), {sp(0), Word(4)}));
       auto &Jump = Through.CallInfos.emplace_back();
@@ -496,7 +530,8 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
       ASSERT_EQ(Jump.Args.size(), 4u + Overflow);
       if (S != Shape::Alone)
         EXPECT_EQ(Jump.Args.back(), Word(0));
-      if (S == Shape::Jump || S == Shape::Alone || S == Shape::EntryCopies) {
+      if (S == Shape::Jump || S == Shape::Alone || S == Shape::EntryCopies ||
+          S == Shape::Across) {
         EXPECT_EQ(Through.VariadicOverflowCount, 0);
         EXPECT_EQ(Jump.Args[4], Through.Params[4]);
         EXPECT_EQ(Jump.Args[5], Through.Params[5]);

@@ -6,6 +6,7 @@
 
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 
+#include "../../X86/VariadicTail.h"
 #include "../ArgumentRegisterOrigins.h"
 #include "X64AddressWalk.h"
 
@@ -666,6 +667,63 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
   return Settled;
 }
 
+std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
+                                          va_t Entry) {
+  if (!lowBlocksShowEveryEntry(Body))
+    return std::nullopt;
+  const auto *Last = detail::variadicTailBlock<LowBlock>(
+      Body.Blocks, Entry, [](const auto &V) { return V.Offset; });
+  if (!Last)
+    return std::nullopt;
+  const auto SP = getTargetRegInfo(Arch::X64).StackPointer;
+  std::optional<va_t> Target;
+  for (const LowBlock &Block : Body.Blocks) {
+    llvm::ArrayRef<LowOp> Ops = Block.Ops;
+    if (&Block == Last) {
+      if (Ops.back().Opcode == NdOp::RETURN)
+        Ops = Ops.drop_back();
+      if (Ops.empty())
+        return std::nullopt;
+      const LowOp &Tail = Ops.back();
+      if ((Tail.Opcode != NdOp::CALL && Tail.Opcode != NdOp::BRANCH) ||
+          !Tail.NumInputs || !Tail.Inputs[0].isConst())
+        return std::nullopt;
+      Target = Tail.Inputs[0].Offset;
+    }
+    // Each block ends with the transfer checked here or by variadicTailBlock.
+    for (const LowOp &Op : Ops.drop_back())
+      if (!detail::isVariadicTailSetup(Op.Opcode) ||
+          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+          (Op.Output.isReg() && Op.Output.Offset == SP))
+        return std::nullopt;
+  }
+  return Target;
+}
+
+// The target reads unnamed words through its va_list. No part of the
+// intervening body may read or change even one byte of those registers.
+static bool forwardsRegisters(const LocalRegisterEffect &Effect, va_t Target,
+                              llvm::ArrayRef<uint64_t> Registers) {
+  // A write of DH, for example, changes RDX without killing the family
+  // or redefining its low bytes. Consult the original writes as well.
+  if (Effect.BodyUnknown)
+    return false;
+  for (uint64_t Register : Registers)
+    if ((Effect.BodyWrites >> *gprFamilyOf(Arch::X64, Register)) & 1)
+      return false;
+  bool Tail = false;
+  for (const RegisterBlock &Block : Effect.Blocks)
+    for (const RegisterStep &S : Block.Steps) {
+      Tail |= S.TailCallee && S.Callee == Target;
+      for (uint64_t Register : Registers) {
+        const unsigned K = *gprFamilyOf(Arch::X64, Register);
+        if (S.Reads[K] || S.LowWrites[K] || ((S.Kills >> K) & 1))
+          return false;
+      }
+    }
+  return Tail;
+}
+
 std::map<va_t, va_t>
 x64VariadicTails(const LocalRegisterEffectRefs &Effects,
                  const X64ArgumentReads::BodyVisitor &Visit) {
@@ -674,9 +732,8 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
   const auto Registers =
       TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
   for (const auto &[Entry, E] : Effects) {
-    if (E->StackTailCallees.size() != 1 || E->Incomplete || E->BodyUnknown ||
-        E->UnknownEntryReads || E->Blocks.size() != 1 || E->VariadicFrom >= 0 ||
-        E->CallsFixedContract)
+    if (E->StackTailCallees.size() != 1 || E->Incomplete ||
+        E->UnknownEntryReads || E->VariadicFrom >= 0 || E->CallsFixedContract)
       continue;
     const va_t Target = *E->StackTailCallees.begin();
     const auto It = Effects.find(Target);
@@ -684,52 +741,14 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
         It->second->VariadicFrom <= 0)
       continue;
     const size_t First = It->second->VariadicFrom;
-    if (First >= Registers.size())
+    if (First >= Registers.size() ||
+        !forwardsRegisters(*E, Target, Registers.drop_front(First)))
       continue;
-    // The target reads unnamed words through the va_list. No part of the
-    // intervening body may read or change even one byte of those registers.
-    const auto &Steps = E->Blocks.front().Steps;
-    if (llvm::none_of(Steps,
-                      [&](const RegisterStep &S) {
-                        return S.TailCallee && S.Callee == Target;
-                      }) ||
-        llvm::any_of(Steps, [&](const RegisterStep &S) {
-          for (uint64_t Register : Registers.drop_front(First)) {
-            const unsigned K = *gprFamilyOf(Arch::X64, Register);
-            // Writing DH changes RDX without killing the family or
-            // writing its low byte. BodyWrites records that change too.
-            if (S.Reads[K] || S.LowWrites[K] ||
-                (((S.Kills | E->BodyWrites) >> K) & 1))
-              return true;
-          }
-          return false;
-        }))
-      continue;
-    // StackTailCallees proves that the jump passes on the entry SP. Also
-    // require the incoming stack words themselves to be untouched. A store,
-    // a second call, or another way into the body ends the proof.
+    // StackTailCallees proves entry SP reaches the destination. Also
+    // require the incoming stack words themselves to be untouched.
     Visit(Entry, [&](CallRegisterBodyView Body) {
-      if (!lowBlocksShowEveryEntry(Body) || Body.Blocks.size() != 1)
-        return;
-      bool Jump = false;
-      for (const LowOp &Op : Body.Blocks.front().Ops) {
-        if (Op.Opcode == NdOp::RETURN && Jump)
-          continue;
-        if (Jump)
-          return;
-        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::BRANCH) {
-          if (!Op.NumInputs || !Op.Inputs[0].isConst() ||
-              Op.Inputs[0].Offset != Target)
-            return;
-          Jump = true;
-        } else if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
-                    Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::INT_ADD &&
-                    Op.Opcode != NdOp::INT_SUB) ||
-                   (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-                   (Op.Output.isReg() && Op.Output.Offset == TRI.StackPointer))
-          return;
-      }
-      if (Jump)
+      if (Body.Blocks.size() == E->Blocks.size() &&
+          x64VariadicTailTarget(Body, Entry) == Target)
         Tails.emplace(Entry, Target);
     });
   }
