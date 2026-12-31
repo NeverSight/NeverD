@@ -558,6 +558,60 @@ TEST_F(M68KInstruction, PackedMemoryOperandsDecrementInSourceOrder) {
   EXPECT_EQ(read(NdVar::cst(Base + 16, 4), 2), 0x3935u);
 }
 
+TEST_F(M68KInstruction, ConditionalTrapsUseOnlyTheConditionAndPreserveCCR) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const uint64_t Flags[] = {m68k::C, m68k::V, m68k::Z, m68k::N, m68k::X};
+  for (unsigned Bits = 0; Bits < 32; ++Bits) {
+    const bool C = Bits & 1, V = Bits & 2, Z = Bits & 4, N = Bits & 8;
+    const bool Traps[] = {true,   false,  !C && !Z,     C || Z,     !C, C,
+                          !Z,     Z,      !V,           V,          !N, N,
+                          N == V, N != V, !Z && N == V, Z || N != V};
+    for (unsigned CC = 0; CC < 16; ++CC) {
+      for (unsigned L : {2u, 4u, 6u}) {
+        SCOPED_TRACE(Bits * 256 + CC * 8 + L);
+        uint8_t Code[] = {uint8_t(0x50 | CC),
+                          uint8_t(L == 2   ? 0xfc
+                                  : L == 4 ? 0xfa
+                                           : 0xfb),
+                          0x80,
+                          0x01,
+                          0xff,
+                          0x00};
+        for (unsigned I = 0; I < 5; ++I)
+          CPU.setRegister(Flags[I], (Bits >> I) & 1);
+        const auto Body = llvm::ArrayRef<uint8_t>(Code).take_front(L);
+        DecodedInsn Insn;
+        ASSERT_EQ(Dec.decodeOneForLift(Code, L, PC, Insn), L);
+        EXPECT_EQ(Dec.isFunctionTerminator(Insn), CC == 0);
+        ASSERT_EQ(execute(Body), !Traps[CC]);
+        ASSERT_FALSE(Ops.empty());
+        ASSERT_TRUE(m68k::validTrap(Ops.back(), Arch::M68K));
+        EXPECT_EQ(m68k::exceptionVector(
+                      static_cast<Intrinsic>(Ops.back().Inputs[0].Offset)),
+                  7u);
+        for (unsigned I = 0; I < 5; ++I)
+          EXPECT_EQ(CPU.getRegister(Flags[I]), (Bits >> I) & 1);
+      }
+    }
+  }
+}
+
+TEST_F(M68KInstruction, ConditionalTrapsRejectMismatchedPhysicalDetails) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const uint8_t Code[] = {0x57, 0xfa, 0x12, 0x34};
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+  auto &A = Insn.Raw->detail->m68k.operands[0];
+  ++A.imm;
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_TRUE(Ops.empty());
+  --A.imm;
+  Insn.Raw->id = M68K_INS_TRAPT;
+  EXPECT_FALSE(Dec.isFunctionTerminator(Insn));
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_TRUE(Ops.empty());
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

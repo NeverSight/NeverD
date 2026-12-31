@@ -99,6 +99,25 @@ bool isCountedBranch(const cs_insn &I) {
          (I.bytes[1] & 0xf8) == 0xc8;
 }
 
+bool isConditionalTrap(const cs_insn &I) {
+  const auto &D = I.detail->m68k;
+  if (D.op_size.type != M68K_SIZE_TYPE_CPU || (I.bytes[0] & 0xf0) != 0x50 ||
+      TrapConditions[I.bytes[0] & 15].Id != I.id)
+    return false;
+  const auto Selector = I.bytes[1];
+  const auto Size = D.op_size.cpu_size;
+  if (Selector == 0xfc)
+    return I.size == Word && !D.op_count && Size == M68K_CPU_SIZE_NONE;
+  const unsigned Width = Selector == 0xfa ? Word : Selector == 0xfb ? Long : 0;
+  const auto &Field = D.operands[0];
+  if (!Width || Size != Width || I.size != Word + Width || D.op_count != 1 ||
+      Field.type != M68K_OP_IMM)
+    return false;
+  const auto *Extra = I.bytes + Word;
+  return Field.imm == (Width == Word ? llvm::support::endian::read16be(Extra)
+                                     : llvm::support::endian::read32be(Extra));
+}
+
 bool isInstructionException(const cs_insn &I) {
   if (I.size != Word)
     return false;
@@ -133,7 +152,8 @@ IntegerControl control(const cs_insn &I) {
   if (!I.detail)
     return {};
   const auto &D = I.detail->m68k;
-  if (isInstructionException(I))
+  if (isInstructionException(I) ||
+      (I.id == M68K_INS_TRAPT && isConditionalTrap(I)))
     return {NdOp::INTRINSIC};
   if (I.id == M68K_INS_RTS)
     return {NdOp::RETURN};
@@ -1285,7 +1305,17 @@ struct State : IntegerLiftState {
     write(Dest, Value);
   }
 
+  void conditionalTrap() {
+    if (CPU != Core::M68020 || !isConditionalTrap(I))
+      refuse();
+    // The extension belongs to the handler, not to the condition test.
+    emitIntrinsic(Intrinsic::M68KTrapCondition, {}, {predicate()});
+    Audited = true;
+  }
+
   void run() {
+    if (I.id >= M68K_INS_TRAPT && I.id <= M68K_INS_TRAPLE)
+      return conditionalTrap();
     if (auto Flow = control(I); Flow.Opcode != NdOp::NOP) {
       branch(Flow);
       return;

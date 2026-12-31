@@ -12,4 +12,5 @@
 NEVERD_M68K_INTEGER_TRAP(M68KDivideByZero, 18157, 5, "neverd_m68k_divide_by_zero")
 NEVERD_M68K_INTEGER_TRAP(M68KCheckBounds, 18158, 6, "neverd_m68k_check_bounds")
 NEVERD_M68K_INTEGER_TRAP(M68KTrapOverflow, 18159, 7, "neverd_m68k_trap_overflow")
+NEVERD_M68K_INTEGER_TRAP(M68KTrapCondition, 18161, 7, "neverd_m68k_trap_condition")
 #undef NEVERD_M68K_INTEGER_TRAP

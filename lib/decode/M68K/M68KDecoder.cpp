@@ -35,11 +35,6 @@ constexpr auto Unsized = M68K_CPU_SIZE_NONE;
 // operand. Distinguish an absent field from an encoded zero word.
 constexpr uint8_t NullDisplacement = 2;
 
-struct Opcode {
-  unsigned Id;
-  const char *Name;
-};
-
 constexpr Opcode mulDivOpcode(bool Multiply, bool Signed,
                               bool NarrowPair = false) {
   if (Multiply)
@@ -74,16 +69,6 @@ constexpr Opcode SetConditions[] = {
     {M68K_INS_SVS, "svs"}, {M68K_INS_SPL, "spl"}, {M68K_INS_SMI, "smi"},
     {M68K_INS_SGE, "sge"}, {M68K_INS_SLT, "slt"}, {M68K_INS_SGT, "sgt"},
     {M68K_INS_SLE, "sle"}};
-
-constexpr Opcode TrapConditions[] = {
-    {M68K_INS_TRAPT, "trapt"},   {M68K_INS_TRAPF, "trapf"},
-    {M68K_INS_TRAPHI, "traphi"}, {M68K_INS_TRAPLS, "trapls"},
-    {M68K_INS_TRAPCC, "trapcc"}, {M68K_INS_TRAPCS, "trapcs"},
-    {M68K_INS_TRAPNE, "trapne"}, {M68K_INS_TRAPEQ, "trapeq"},
-    {M68K_INS_TRAPVC, "trapvc"}, {M68K_INS_TRAPVS, "trapvs"},
-    {M68K_INS_TRAPPL, "trappl"}, {M68K_INS_TRAPMI, "trapmi"},
-    {M68K_INS_TRAPGE, "trapge"}, {M68K_INS_TRAPLT, "traplt"},
-    {M68K_INS_TRAPGT, "trapgt"}, {M68K_INS_TRAPLE, "traple"}};
 
 struct ControlRegister {
   unsigned Selector;
