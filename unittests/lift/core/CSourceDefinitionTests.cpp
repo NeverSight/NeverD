@@ -110,6 +110,30 @@ TEST(CSourceDefinitions, CombinedRecordingPublishesOnlyByteExactLocations) {
   EXPECT_TRUE(Map.Anchors.empty());
 }
 
+TEST(CSourceDefinitions, ChecksEveryByteBetweenAndAfterDefinitionMarkers) {
+  const std::string Lead = "/* π */\n";
+  const std::string Body = "int value;\n";
+  const std::string Tail = "int other;\n";
+  const std::string Ordinary = Lead + Body + Tail;
+  CSourceMap Map;
+  CSourceRecorder Recorder(Map, Ordinary);
+  const std::string Annotated = Lead + Recorder.definition(0x1000) + Body +
+                                Recorder.definition(0x1010) + Tail;
+  for (const auto &Changed : {Annotated.substr(1), Annotated + " ",
+                              Annotated.substr(0, Annotated.size() - 1)}) {
+    EXPECT_FALSE(Recorder.finish(Changed, Ordinary));
+    EXPECT_TRUE(Map.Definitions.empty());
+  }
+  std::string Changed = Annotated;
+  Changed[Changed.find(Body)] = 'I';
+  EXPECT_FALSE(Recorder.finish(Changed, Ordinary));
+  EXPECT_TRUE(Map.Definitions.empty());
+  ASSERT_TRUE(Recorder.finish(Annotated, Ordinary));
+  EXPECT_EQ(Map.Definitions,
+            (std::vector<CSourceDefinition>{
+                {0x1000, Lead.size()}, {0x1010, Lead.size() + Body.size()}}));
+}
+
 TEST(CSourceDefinitions, CombinedRecordingRefusesLibraryEvidence) {
   std::vector<sigs::LibraryRecognition> Recognitions(1);
   CSourceMap Map;

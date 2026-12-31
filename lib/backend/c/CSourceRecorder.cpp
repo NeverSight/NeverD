@@ -413,7 +413,9 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   std::vector<CSourceRegion> Candidate =
       recordsInstructions() ? std::vector<CSourceRegion>() : Map.Regions;
   std::vector<std::set<sigs::LibraryOccurrence>> Covered(Candidate.size());
-  std::string Clean;
+  // Compare each span as it arrives. The unmatched suffix also gives us
+  // the byte offset without keeping another copy of the whole source.
+  llvm::StringRef Remaining = Ordinary;
   struct Frame {
     size_t Event;
     size_t Begin;
@@ -423,12 +425,12 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   std::vector<CSourceAnchor> Anchors;
   std::vector<CSourceFrameZero> Zeros;
   while (!Annotated.empty()) {
-    size_t At = Annotated.find(Prefix);
-    if (At == llvm::StringRef::npos) {
-      Clean.append(Annotated.data(), Annotated.size());
+    const size_t At = Annotated.find(Prefix);
+    if (!Remaining.consume_front(Annotated.take_front(At)))
+      return false;
+    if (At == llvm::StringRef::npos)
       break;
-    }
-    Clean.append(Annotated.data(), At);
+    const size_t Offset = Ordinary.size() - Remaining.size();
     Annotated = Annotated.drop_front(At + Prefix.size());
     size_t Stop = Annotated.find('\x1f');
     if (Stop == llvm::StringRef::npos || Stop < 2)
@@ -440,38 +442,38 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
     if (Token.back() == 'D') {
       if (Event >= DefinitionEntries.size())
         return false;
-      Definitions.push_back({DefinitionEntries[Event], Clean.size()});
+      Definitions.push_back({DefinitionEntries[Event], Offset});
     } else if (Event >= Events.size()) {
       return false;
     } else if (Token.back() == 'B') {
-      Stack.push_back({Event, Clean.size()});
+      Stack.push_back({Event, Offset});
     } else if (Token.back() == 'E') {
       if (Stack.empty() || Stack.back().Event != Event)
         return false;
       const auto Open = Stack.back();
       Stack.pop_back();
-      if (Open.Begin != Clean.size()) {
+      if (Open.Begin != Offset) {
         const auto &Target = Events[Event];
         if (!FrameZeros.empty())
           if (auto It = FrameZeros.find(Event); It != FrameZeros.end()) {
             auto &Zero = Zeros.emplace_back(It->second);
-            Zero.Span = {Open.Begin, Clean.size()};
+            Zero.Span = {Open.Begin, Offset};
           }
         if (Target.Region) {
-          Candidate[*Target.Region].Spans.push_back({Open.Begin, Clean.size()});
+          Candidate[*Target.Region].Spans.push_back({Open.Begin, Offset});
           Covered[*Target.Region].insert(Target.Coverage.begin(),
                                          Target.Coverage.end());
         }
         if (Target.Function)
           Anchors.push_back(
-              {*Target.Function, {Open.Begin, Clean.size()}, Target.Coverage});
+              {*Target.Function, {Open.Begin, Offset}, Target.Coverage});
       }
     } else {
       return false;
     }
     Annotated = Annotated.drop_front(Stop + 1);
   }
-  if (!Stack.empty() || Clean != Ordinary)
+  if (!Stack.empty() || !Remaining.empty())
     return false;
   for (auto &Region : Candidate) {
     auto &Spans = Region.Spans;
