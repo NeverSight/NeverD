@@ -1580,6 +1580,134 @@ int main(void) {
   }
 }
 
+TEST(CImageObjects, DisplacedCursorsShareStorageWithTheArrayTheyWalk) {
+  const TypeRef U64 = NdType::makeInt(8, false);
+  std::vector<uint8_t> Data(48);
+  const uint64_t Values[] = {5, 9, 21, 35, 57, 77};
+  for (unsigned I = 0; I < 6; ++I)
+    putPointer(Data, I * 8, Values[I]);
+  BinaryImage Img = dataImage({}, std::move(Data));
+  Section Storage;
+  Storage.Name = ".data";
+  Storage.VA = DataVA;
+  Storage.Size = 48;
+  Storage.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Sections.push_back(Storage);
+  Img.Symbols = {dataSymbol("lead", DataVA, 8),
+                 dataSymbol("table", DataVA + 8, 32),
+                 dataSymbol("after", DataVA + 40, 8)};
+  auto Address = [](uint64_t Offset) {
+    return HighExpr::makeConst(DataVA + Offset, 8,
+                               ConstantAddressProvenance::DataAddress);
+  };
+  HighFunc Read = function("read_first", U64, TextVA + 0x10);
+  Read.Body = {returnStatement(HighExpr::makeLoad(Address(8), U64))};
+  for (bool Backward : {false, true})
+    for (bool Preincrement : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << Backward << '/' << Preincrement);
+      HighFunc Walk = function("walk", U64, TextVA);
+      Walk.Body = {cursorAssignment(0, Address(Backward ? 40 : 0)),
+                   cursorAssignment(1, HighExpr::makeConst(4, 8)),
+                   cursorAssignment(2, HighExpr::makeConst(0, 8))};
+      auto Next = [&] {
+        return cursorArithmetic(Backward ? NdOp::INT_SUB : NdOp::INT_ADD,
+                                cursorTemp(3), HighExpr::makeConst(8, 8));
+      };
+      auto Slot = [&] { return Preincrement ? cursorTemp(0) : Next(); };
+      HighStmt Loop;
+      Loop.Kind = StmtKind::While;
+      Loop.Cond = cursorTemp(1);
+      Loop.Body = {cursorAssignment(3, cursorTemp(0))};
+      if (Preincrement)
+        Loop.Body.push_back(cursorAssignment(0, Next()));
+      Loop.Body.push_back(cursorAssignment(
+          2, cursorArithmetic(NdOp::INT_ADD, cursorTemp(2),
+                              HighExpr::makeLoad(Slot(), U64))));
+      HighStmt Store;
+      Store.Kind = StmtKind::Store;
+      Store.StoreAddr = Slot();
+      Store.StoreVal =
+          cursorArithmetic(NdOp::INT_ADD, HighExpr::makeLoad(Slot(), U64),
+                           HighExpr::makeConst(1, 8));
+      Loop.Body.push_back(std::move(Store));
+      if (!Preincrement)
+        Loop.Body.push_back(cursorAssignment(0, Next()));
+      Loop.Body.push_back(
+          cursorAssignment(1, cursorArithmetic(NdOp::INT_SUB, cursorTemp(1),
+                                               HighExpr::makeConst(1, 8))));
+      Walk.Body.push_back(std::move(Loop));
+      Walk.Body.push_back(returnStatement(cursorTemp(2)));
+
+      const auto Source = emitWithImage({Walk, Read}, Img);
+      const auto Harness = Source + R"(
+int main(void) {
+  for (unsigned i = 0; i != 3; ++i)
+    if (walk() != 122 + 4*i || read_first() != 10 + i)
+      return 1;
+  return 0;
+}
+)";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Harness, {Level, "-fsanitize=address,undefined",
+                      "-fno-sanitize-recover=all"});
+    }
+}
+
+TEST(CImageObjects, JoiningCursorStorageNeedsOneAdjacentCompleteAccess) {
+  const TypeRef U64 = NdType::makeInt(8, false);
+  enum class Case {
+    Direct,
+    Split,
+    TwoStarts,
+    Partial,
+    Variable,
+    AsValue,
+    Object
+  };
+  for (Case C : {Case::Direct, Case::Split, Case::TwoStarts, Case::Partial,
+                 Case::Variable, Case::AsValue, Case::Object}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Img = dataImage({}, std::vector<uint8_t>(48, 0x81));
+    Img.IsRelocatable = C == Case::Object;
+    Section Storage;
+    Storage.Name = ".data";
+    Storage.VA = DataVA;
+    Storage.Size = C == Case::Split ? 8 : 48;
+    Storage.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Img.Sections.push_back(Storage);
+    if (C == Case::Split) {
+      Storage.VA += 8;
+      Storage.Size = 40;
+      Img.Sections.push_back(Storage);
+    }
+    Img.Symbols = {dataSymbol("lead", DataVA, 8),
+                   dataSymbol("table", DataVA + 8, 32),
+                   dataSymbol("after", DataVA + 40, 8)};
+    HighFunc F = function("inspect", U64, TextVA);
+    auto Start = [](va_t Address) {
+      return cursorAssignment(
+          0, HighExpr::makeConst(Address, 8,
+                                 ConstantAddressProvenance::DataAddress));
+    };
+    F.Body.push_back(Start(DataVA));
+    if (C == Case::TwoStarts)
+      F.Body.push_back(Start(DataVA + 40));
+    if (C == Case::Variable)
+      F.Params = {{"arg0", U64}};
+    const auto Offset =
+        C == Case::Variable
+            ? dataParam(0)
+            : HighExpr::makeConst(C == Case::Partial ? 36 : 8, 8);
+    const auto Address = cursorArithmetic(NdOp::INT_ADD, cursorTemp(0), Offset);
+    F.Body.push_back(returnStatement(
+        C == Case::AsValue ? Address : HighExpr::makeLoad(Address, U64)));
+    const auto Source = emitWithImage({F}, Img);
+    EXPECT_EQ(Source.find("0x4000 .. 0x4028") != NotFound, C == Case::Direct)
+        << Source;
+  }
+}
+
 TEST(CImageObjects, CursorStorageIsIndependentOfFunctionAndWorkerOrder) {
   BinaryImage Img = dataImage({}, std::vector<uint8_t>(56, 0x80));
   std::vector<HighFunc> Funcs;

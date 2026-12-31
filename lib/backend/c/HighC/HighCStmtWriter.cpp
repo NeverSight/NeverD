@@ -1239,6 +1239,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   }
   if (stmtSuppressedAsDead(Stmt))
     return;
+  const auto MemoryOperand = [this](const HighExpr &Call) {
+    return [this, &Call](const HighExpr &E) {
+      if (Call.IntrinsicId != Intrinsic::RequireAligned ||
+          Call.Operands.empty() || Call.Operands.front().get() != &E)
+        return intrinsicOperandStr(E);
+      // An integer view can print as the pointer the local was declared
+      // with. The guard masks the address bits of that actual C operand.
+      const auto &Value = intrinsicOperandExpr(E);
+      std::string Text = exprStr(Value);
+      if (printsPointerValue(Value, Text) || printsPointerElement(Value, Text))
+        return "(uintptr_t)(" + Text + ")";
+      return Text;
+    };
+  };
   // C++ spells the Itanium runtime's rethrow of the caught exception.
   if (Opts.StructuredExceptionSyntax &&
       (Stmt.Kind == StmtKind::Call || Stmt.Kind == StmtKind::ExprStmt ||
@@ -1309,8 +1323,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     }
     if (Stmt.Val->Kind == ExprKind::Call) {
       auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.Val, Stmt.Dst.get(),
-          [this](const HighExpr &E) { return intrinsicOperandStr(E); },
+          Opts.TheArch, *Stmt.Val, Stmt.Dst.get(), MemoryOperand(*Stmt.Val),
           [this](const MedVar &V) { return varName(V); },
           [this, &Stmt](const MedVar &V) {
             const bool OmittedPrimary =
@@ -2192,8 +2205,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       break;
     {
       auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.CallExpr, nullptr,
-          [this](const HighExpr &E) { return intrinsicOperandStr(E); },
+          Opts.TheArch, *Stmt.CallExpr, nullptr, MemoryOperand(*Stmt.CallExpr),
           [this](const MedVar &V) { return varName(V); },
           [this](const MedVar &V) {
             return !Analysis.DeadVars.count(varName(V));

@@ -3767,6 +3767,22 @@ void FunctionPrinter::arguments(const Statement &S) {
   // argument is where the reader counts it.
   unsigned Expected = 0;
   forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
+    if (!Floating && Shape.IntegerPairs) {
+      if (I && ((Shape.IntegerPairs >> (I - 1)) & 1))
+        return;
+      if ((Shape.IntegerPairs >> I) & 1) {
+        if (!First)
+          Out->append(", ");
+        First = false;
+        Out->append("(int64_t)((uint64_t)(uint32_t)(");
+        value(Operands[I + Registers.LittleEndian], PrecLowest);
+        Out->append(") << 32 | (uint32_t)(");
+        value(Operands[I + !Registers.LittleEndian], PrecLowest);
+        Out->append("))");
+        Expected = I + 2;
+        return;
+      }
+    }
     const bool Counted = !Floating || Registers.SharesArgumentPositions;
     const uint32_t Cell =
         Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];
@@ -4096,6 +4112,18 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       }
     }
     const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    if (Which == Intrinsic::MIPSTrapIf && !S.Size && Operands.size() == 1 &&
+        Values.node(Operands.front()).Size == 1) {
+      if (!isUnconditionalTrapIntrinsic(Which,
+                                        Values.asConstant(Operands.front()))) {
+        Out->append("if (");
+        condition(Operands.front(), false, PrecLowest);
+        Out->append(") ");
+      }
+      Out->append("__builtin_trap();\n");
+      Others();
+      break;
+    }
     // A division nothing reads what it gives of still stops the program
     // where its operands do not allow it.
     if (Registers.ChecksDivision && Registers.ChecksDivision(S.Target) &&

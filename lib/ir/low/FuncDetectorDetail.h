@@ -227,6 +227,9 @@ bool isThumbWordTailCall(const BinaryImage &Img, va_t Entry);
 void findARMTailJumpTargets(const BinaryImage &Img, Decoder &Dec,
                             const std::set<va_t> &Entries, std::set<va_t> &Out,
                             const Cancellation *Control = nullptr);
+/// Local MIPS GOT slots used as the high part of a linked call address.
+std::set<va_t> adjustedMIPSGOTPages(const BinaryImage &Img, Decoder &Dec,
+                                    const Cancellation *Control);
 void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
                           const Segment *Seg, va_t Start, va_t End,
                           std::set<va_t> &Out,

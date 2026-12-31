@@ -58,6 +58,17 @@ void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
     llvm::function_ref<void(const LowFunc &)> Visit);
+
+/// The imports an omitted MIPS body can call, without adding these
+/// declarations to the caller's selected functions.
+struct MIPSImportBindings {
+  std::map<va_t, FloatingCallArguments> Signatures;
+  std::set<va_t> UserPrototypes;
+};
+
+MIPSImportBindings omittedMIPSImports(const BinaryImage &Image,
+                                      const PipelineResult &Result,
+                                      const DebugContext *Debug);
 /// Scalar call contracts from the image-wide inventory, including functions
 /// with no calls in the selection. A run without that inventory uses its own.
 const std::map<va_t, FixedIntegerCallArguments> &

@@ -15818,14 +15818,18 @@ shared library, the entry is dynamic and has the C++ runtime inside it.
 `cmake/NeverDZstd.cmake` has LLVM take Zstandard as an archive for that; a
 build tree configured before keeps `LLVM_USE_STATIC_ZSTD` as it was.
 
-An input is plain when the arguments are `fast-decompile FILE` with at most
-`-o OUTPUT`, the file's first bytes are those of an ELF, PE or thin Mach-O
-image, and no project belongs to it. The entry decides that by reading and
-writes nothing before, so it hands over whatever it does not know: any other
-option, a response file, an input it cannot open. What it runs, it runs by
-the functions a session uses: the function list and the prototypes debug
-information states come from `NeverDImageFunctions` (`ImageFunctions.h` and
-`DebugPrototypes.h` in `lib/sdk/capi`), and the text around the result from
+The light entry reads `fast-decompile FILE [-o OUTPUT]` when the file's first
+bytes identify an ELF, PE or thin Mach-O image and no project belongs to it.
+For ELF it also handles `--func 0xADDRESS` and `--func=0xADDRESS` when the
+address appears in the image's function list. It buffers load progress until
+it knows that. An interior address may need a temporary function and a
+warning. The full command line handles those requests, names, other options,
+response files and inputs the entry cannot read, with the original arguments
+and without printing progress twice.
+
+Both paths use the session's function list and debug prototypes from
+`NeverDImageFunctions` (`ImageFunctions.h` and `DebugPrototypes.h` in
+`lib/sdk/capi`). They share the progress, heading and checked file output in
 `NeverDRunText.h`. A change to what a session lists, names or declares of an
 image without edits belongs there, where both see it, and an option that
 changes what `fast-decompile` reads needs nothing of the entry.
@@ -19635,6 +19639,11 @@ argument, since compilers push a register for the room alone.
 
 MIPS, of 32-bit and of 64-bit code in either byte order, adds four facts to
 its model. The n32 convention uses 64-bit registers and 32-bit pointers.
+The low word of an image address remains a pointer if sign extension
+recovers the original register. The reader tracks the width of that
+word through a spill and accounts for either half of an outgoing stack
+argument. An n32 table of code pointers requires sign extension of both
+the slot address and the loaded pointer. Its entries are four bytes wide.
 Classic MIPS III o32 uses the low words of its wide argument and result
 registers. A function is called with its own address in `t9`, which it makes
 `gp` from: where nothing jumps back to a function's first block, that block
@@ -19679,6 +19688,16 @@ bytes, as FR=1 has it, and asks the decoder to read o32 FPXX code so
 single-precision registers alone means the same under either FR mode, and
 an instruction of it that names an odd-numbered register, whose meaning is
 the mode's, is not lifted.
+
+Fast prints a MIPS conditional trap at its position among the effects.
+It reads a word quotient or remainder as `/` or `%` when the instruction
+immediately before or after the division traps on the same divisor being
+zero. Both instructions must be in the same basic block. A delay slot,
+gap or intervening write prevents this match. For a wide register the
+checked low word must come from the register the trap tests. Fast and
+the two C routes share the signed overflow rule in
+`mips::checkedSignedWordDivisor`. A division without a matching check
+retains its intrinsic in Fast.
 
 PowerPC, of 32-bit and of 64-bit code in either byte order, is read under
 the convention without function descriptors; the one with them is refused.
@@ -20277,7 +20296,8 @@ the address of its table of addresses and MIPS code does with `gp`. The
 reader then looks at what the destination is computed from, back through
 what the blocks before the jump leave in a register: for a register that
 held an address of the image where a loop starts and that the loop writes,
-and for a slot to which every store of a constant is of the same one. Where it
+and for a slot holding a constant. When the stored constants disagree,
+the reader tries the last constant stored before the read in its block. Where it
 finds any, the function is evaluated again with them taken to hold the
 constant (`Assumptions`): the register where a loop starts with an address of
 the image in it, which is all a jump asks for, so that a count the register
@@ -20285,28 +20305,39 @@ holds in another loop gives it up only where that loop starts. So does a loop
 whose call loses a volatile register the code after it sets again. Another
 register that holds an address so taken where a loop starts is taken to keep
 it too, as code saves the jump's base in a register where the loop needs the
-one it is read from, and puts it back. The slot in every block that every
-path reaches past a block storing that constant to it, one store or another. Both are checked against the
-values the function then has. A register's constant has to come back on every
+one it is read from, and puts it back. Every path to the read must first
+store the same constant in the slot. In the block performing the store,
+the value is available from the full write until the first change to any
+byte of the slot. A later change leaves an earlier read intact. Both assumptions are
+checked against the resulting values. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
 dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
-and the function evaluated again. A slot has to pass
-`FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
-whole slot and of that constant; a block that stores through a computed
+and the function evaluated again. If `FunctionFlow::unprovedSlot` finds a
+slot that fails a check, the next evaluation drops that slot and rechecks
+the others. The evaluator records which slots each block read on that
+assumption. A change to any byte of a slot invalidates the assumption if
+the change can reach such a read, including around a loop. A verified
+save of the whole constant stops the change from reaching later blocks.
+This lets a scratch word serve other purposes before the save and after
+the last read. A block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
-stack pointer a known address of the frame; at no call does the slot lie
-below the stack pointer or among the words the callee is passed, which are
-those the call lists and those the block stored from the stack pointer up
-without a gap; and no frame address at or below the slot is a value of its
-own, since an address reaches up from where it points. Past that, a callee and a store through a
-pointer are trusted to leave the slot alone, as they are with the slot a
-register is saved in. The forwarding of a store to a load within a block
-trusts neither, so this is the one place where the route carries what
-memory holds from block to block, and it does so only for a jump it could
-not read otherwise: no function that was read without it is read
-differently. What fails its check is not assumed again, a function is
-evaluated again on this account a bounded number of times, and a jump that
-is still not read leaves the function out as before. The walk records the
+stack pointer a known address of the frame. At each call the slot must lie
+above the callee's frame, the home area for register arguments and the
+outgoing stack words. The calling convention supplies their start and word
+size. On o32 the first such word is at `sp + 16`. For pushed arguments or
+an open argument count, consecutive stores from the first word count too.
+The next reading can recheck a slot once the callee's shape is available.
+No frame address at or below the slot can be used as a value in its own
+right. With those checks, the reader trusts a callee and stores through
+other pointers to leave the slot alone, as for a saved register.
+
+The same bounded checks apply to an indirect call that would fall through
+into the next procedure, and to one that appeared to end a path before
+the jump table revealed more predecessors. A saved base may cross a loop
+only if every back edge agrees. Only a target known to never return lets
+the walk drop the fallthrough. An earlier finding that a call ends a path
+must hold after the function has been read with all its cases. If it
+fails the reader reports the inconsistent call. The walk records the
 constants taken, and the walk check compares them with where a 32-bit x86
 image says its table of addresses lies.
 
@@ -23180,10 +23211,27 @@ full-width BP store and the same SSA stack pointer that pushed the incoming
 BP. HighC and LLVMC then use the compiler's current frame address. Keep
 the incoming frame link (depth one) and addresses of locals distinct.
 
+A compiler can place a counter before an array and compute both addresses
+from the counter. For an ELF load or store of the form
+`(anchor + index) + displacement`, MedIR applies the displacement to the
+anchor at the memory operand. The other uses of both sums keep their original
+bits. `unsignedScalarUpperBounds` bounds the byte index. `ELFIndexedData` checks
+that the complete access stays in the anchor's data section and crosses no
+known object boundary. Dispatch table storage is excluded. An unlinked
+object needs the relocation's section owner. Only at a fixed link address
+may a plain integer or an immutable ARM pool word supply a displaced anchor.
+
 An increment before an indexed load can leave the encoded displacement in
 the previous symbol. Use the old index and the next object's base only for
 a zero-based feedback loop with an exact stride, bound and declared object
 extent. The index update and exit test still use their original values.
+
+A linked ELF cursor can start in the word before an array, or just after
+its last element. HighC follows copies and constant moves to a unique start
+and keeps the first displacement used by memory, including a step assigned
+to the cursor itself. If the access lies wholly in an adjacent sized object
+in the same section, both objects use one backing array. This preserves the
+address comparison as well as writes later read through the other name.
 
 A pointer-sized address published through an incoming argument may identify
 immutable text in the kernel's read-only data. Check the complete terminated
@@ -29328,8 +29376,8 @@ at the address the header names, in memory the code may write, the region the
 system fills with zeros, and the entry and starting global pointer the header
 gives (`MIPSImageMetadata::EntryGP`). The processor is the R3000A, so the
 image is little-endian MIPS I under the o32 conventions (`HistoricalISA` 1),
-and its instructions are lifted with the marks of their place in the
-processor's timing. `psx::readPSX` refuses an executable whose program the
+whose loads deliver a register one instruction late: functions that use one
+too early are left out (`mips::findTimingHazard`). `psx::readPSX` refuses an executable whose program the
 file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
@@ -29657,7 +29705,7 @@ moved by a constant into the stack pointer moved alike
 stack analysis, and folds a chain of narrow additions, subtractions,
 comparisons or shifts over the halves of wide values into the wide
 operation (`MedCarryChains.cpp`). The fast route fuses the same runs with
-each round's graph (`RegisterModel::FuseRuns`), in place where the run's
+each round's graph (`RegisterModel::SettleGraph`), in place where the run's
 operations lie side by side, and leaves out a function a later round finds
 a jump into a fused run in. Both run before ABI recovery reads the
 frame. Stack arguments start past the return address, two bytes on most
@@ -29683,8 +29731,12 @@ A call-site declaration binds each argument to its original LowIR
 occurrence and preserves a runtime indirect target. Narrow integer returns
 extend into v0 and double-word integer returns use v0/v1 in target byte order.
 [SGI n32 and n64 subprogram interface](https://techpubs.jurassic.nl/library/manuals/2000/007-2816-005/sgi_html/ch02.html). Linked ELF admission is owned by `ELFMIPSProfile`; dynamic GOT and
-PLT interpretation belongs to the ELF loader. `lib/lift/MIPS` owns integer
-semantics. A `DecodedExecutionUnit` captures a delayed transfer and its slot,
+PLT interpretation belongs to the ELF loader. `ELFMIPSProcedures` checks
+linked classic `.pdr` tables and records unsized function entries. The
+descriptor's frame size says nothing about the code extent. `FuncDetector`
+retains independent entries for lift diagnostics even when a trial decode
+cannot recognize the body. `lib/lift/MIPS` owns integer semantics.
+A `DecodedExecutionUnit` captures a delayed transfer and its slot,
 while normal disassembly consumes one physical instruction. Classic instructions
 occupy four bytes and compressed instructions occupy two or four. LowIR records
 byte ownership and execution order. MedIR expands predicated effects before SSA.
@@ -29710,9 +29762,13 @@ entry/call without its separate carrier and defined-value proofs.
 
 `MIPSImageMetadata::HistoricalISA` separates MIPS I–V architecture levels
 from modern releases. `MIPSHistoricalISA.def` owns physical instruction
-availability; decoding and direct lifting use the same catalog. Only classic
-IV/V n32/n64 profiles are admitted until earlier scheduling semantics are
-qualified. The scalar computational owner is shared with pre-R6; IV reads
+availability; decoding and direct lifting use the same catalog. The levels up
+to III deliver some results late, and `HistoricalSchedule` owns when each is
+there. An evaluator follows it through the operations a decoder marks each
+instruction with; the CFG builder and the fast route read whole functions
+without those marks (`Decoder::readsWholeFunctions`) and run the schedule over
+the finished graph (`mips::findTimingHazard`), which refuses a function that
+uses a result too early on some way. The scalar computational owner is shared with pre-R6; IV reads
 conditions through FCSR rather than the later FCCR alias. Native FP helpers
 and bound scalar evaluation also check historical operation/control availability.
 `MIPSPairedSingleDecode.def` supplies scalar operand templates for PS forms
@@ -29858,6 +29914,23 @@ Fixed scalar descriptors retain their outgoing-area bounds. External pointer
 loads gain no callee identity; partial link writes, unknown effects and escapes
 before the save still reject return qualification.
 
+Publishing a callee's result and proving the saved link survived are separate
+checks. On an original linked MIPS body the return proof checks a bound GNU
+import against its complete physical signature. A returned destination,
+translated message or resized buffer can still refer to an argument. An
+allocation must also precede any possible escape of this frame.
+
+For a direct call, `MedMIPSAllocatedResult` follows the actual last definition
+of v0 on every return, including delay slots, complete PHIs and n32 word
+normalization. An allocation wrapper may return a bound malloc or calloc
+result, null or a checked incoming integer register. Before using that word
+as a store address, stored value or argument to a later call, the caller
+checks every physical argument at the original transfer, including its delay
+slot. This check cannot borrow a guard from a later use. The pipeline shares
+facts from completed bodies for one retry. An omitted body gets the same
+import declarations privately, without being added to the selected output.
+A writable slot containing a local entry address gives no such call identity.
+
 On n32 and n64 an imported byte routine can borrow a local destination.
 Check the actual runtime load, the destination and length at transfer
 after the delay slot, and every write's upper bound against the incoming
@@ -29880,7 +29953,12 @@ write to that slot still prevents naming the captured call.
 
 For n32, keep the exact slot address on both the word load and its
 alignment guard. When an image array covers a guarded interior address,
-the backing storage must preserve the address residue. A caller that
+the backing storage must preserve the address residue. For a linked MIPS
+ELF with an aligned PIC GP and a readable, aligned GOT word, the external
+source image must retain pointer alignment when the span starts at a
+pointer boundary. LLVM can then discharge a guard on an aligned slot
+without reading its contents. The n32 width here is four bytes.
+A caller that
 reloads a saved output pointer after a direct call can be retried once
 using independently proved callees whose writes stay below their entry
 SP. This does not establish a recursive or indirect call summary.

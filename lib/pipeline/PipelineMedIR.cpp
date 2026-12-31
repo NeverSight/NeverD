@@ -2366,9 +2366,26 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::vector<uint8_t> PendingStackProof(Total, 0);
   std::vector<MIPSReturnFrameFacts> MIPSFrames(
       Img.isELF() && !Img.IsRelocatable && !Opts.PatchMode &&
-              (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
+              (isMIPSO32(Img.Arch) || isMIPSN32(Img.Arch) ||
+               isMIPSN64(Img.Arch))
           ? Total
           : 0);
+  const auto OriginalMIPSBody = [&](const LowFunc &Body) {
+    return !Body.AnalysisOnly && !Img.functionHasBytePatch(Body.Entry) &&
+           (Img.BytePatchRanges.empty() ||
+            llvm::none_of(Body.Blocks,
+                          [&](const auto &Block) {
+                            return Block.EndAddr <= Block.StartAddr ||
+                                   Img.hasBytePatchIn(Block.StartAddr,
+                                                      Block.EndAddr -
+                                                          Block.StartAddr);
+                          })) &&
+           !Result.CallUserPrototypes.count(Body.Entry) &&
+           !SourceSites.contains(Body.Entry) &&
+           !SourceEntryHints.contains(Body.Entry);
+  };
+  // The evidence must outlive every conversion that borrows the frame facts.
+  MIPSReturnFrameFacts::ResultOrigins CalleeResults;
   std::set<va_t> ConfinedCallees;
   // The shape of a LowIR CFG is not a converted body. Publishing empty
   // blocks here would let a source emitter invent a default return value.
@@ -2450,14 +2467,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Local.setOwnFormattedCalls(&OwnCalls);
         }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
-      if (!MIPSFrames.empty()) {
-        const bool Original = !Projected && !Low.AnalysisOnly &&
-                              !Img.functionHasBytePatch(Low.Entry) &&
-                              !Result.CallUserPrototypes.count(Low.Entry) &&
-                              Sites == SourceSites.end() &&
-                              !SourceEntryHints.contains(Low.Entry);
-        Local.setMIPSReturnFrameFacts(Original ? &MIPSFrames[I] : nullptr);
-      }
+      if (!MIPSFrames.empty())
+        Local.setMIPSReturnFrameFacts(
+            !Projected && OriginalMIPSBody(Low) ? &MIPSFrames[I] : nullptr);
       const FixedIntegerCallArguments *BoundEntry = nullptr;
       if (const auto KernelEntry = KernelEntryArguments.find(Low.Entry);
           KernelEntry != KernelEntryArguments.end())
@@ -2587,16 +2599,73 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!MIPSFrames.empty()) {
     // Join before reading another slot. Only a completed, original body
     // can help its immediate callers. Never chain facts through retries.
-    for (size_t I = 0; I < Total; ++I)
-      if (Converted[I] && !ConversionErrors[I] &&
-          MIPSFrames[I].WritesBelowEntry)
+    llvm::SmallVector<va_t, 1> OmittedResults;
+    for (size_t I = 0; I < Total; ++I) {
+      if (!Converted[I] || ConversionErrors[I]) {
+        const va_t Target = MIPSFrames[I].NeededResultTarget;
+        if (!Converted[I] && ConversionErrors[I] && Target != InvalidVA &&
+            !SourceCalleeFunctions.contains(Target) &&
+            !SourceCalleeHints.contains(Target))
+          OmittedResults.push_back(Target);
+        continue;
+      }
+      if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
-    if (!ConfinedCallees.empty()) {
+      if (MIPSFrames[I].ReturnedWord !=
+          MIPSReturnFrameFacts::WordOrigin::Unknown)
+        CalleeResults.emplace(Result.LowFuncs[I].Entry,
+                              MIPSFrames[I].ReturnedWord);
+    }
+    // A single-function request may omit the direct callee whose result the
+    // caller needs. Inspect at most one target per failed caller, once per
+    // entry. Neither the selection nor its published signatures change.
+    if (!OmittedResults.empty()) {
+      llvm::sort(OmittedResults);
+      OmittedResults.erase(llvm::unique(OmittedResults), OmittedResults.end());
+      std::optional<MIPSImportBindings> Imports;
+      visitOmittedCallSignatureBodies(
+          Img, Result, OmittedResults, [&](const LowFunc &Body) {
+            if (Body.Blocks.empty() || !OriginalMIPSBody(Body) ||
+                Body.Blocks.front().StartAddr != Body.Entry ||
+                Body.Blocks.front().EndAddr <= Body.Entry)
+              return;
+            MIPSReturnFrameFacts Facts;
+            LowToMedConverter Callee;
+            Configure(Callee);
+            Callee.setSourceCallHintsEnabled(false);
+            if (!Img.Imports.empty() &&
+                llvm::any_of(Body.Blocks, [](const LowBlock &Block) {
+                  return llvm::any_of(Block.Ops, [](const LowOp &Op) {
+                    return Op.Opcode == NdOp::CALL ||
+                           Op.Opcode == NdOp::INDIR_CALL;
+                  });
+                })) {
+              if (!Imports)
+                Imports = omittedMIPSImports(Img, Result, Dbg);
+              Callee.setCallEntryFloatingArguments(&Imports->Signatures);
+              Callee.setUserPrototypeCallees(&Imports->UserPrototypes);
+            }
+            Callee.setMIPSReturnFrameFacts(&Facts);
+            try {
+              const auto Converted =
+                  Callee.convert(Body, Img.Arch, Img.abiFormat());
+              if (!Converted.SkippedSSA &&
+                  Facts.ReturnedWord !=
+                      MIPSReturnFrameFacts::WordOrigin::Unknown)
+                CalleeResults.emplace(Body.Entry, Facts.ReturnedWord);
+            } catch (const LowToMedConversionError &) {
+              // Keep the caller's original error for an unproved result.
+            }
+          });
+    }
+    if (!ConfinedCallees.empty() || !CalleeResults.empty()) {
       std::vector<size_t> Pending;
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
-            MIPSFrames[I].NeedsCallees) {
+            ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
+             CalleeResults.contains(MIPSFrames[I].NeededResultTarget))) {
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
+          MIPSFrames[I].CalleeResults = &CalleeResults;
           Pending.push_back(I);
         }
       Reconvert(Pending);

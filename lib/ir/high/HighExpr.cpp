@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "HighMemoryBoundary.h"
+
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
@@ -417,28 +419,25 @@ std::vector<const HighExpr *> highActingParts(const HighExpr &E) {
 }
 
 static bool hasMemoryBoundary(const HighExpr &Expr) {
-  // A target address space is not itself an atomic ordering, but cleanup
-  // must also preserve FS/GS boundaries instead of treating their numeric
-  // offsets as ordinary address-space-zero memory.
-  return Expr.SourceObservedLoad ||
-         Expr.MemoryOrdering != NdMemoryOrdering::None ||
-         Expr.MemoryAddressSpace != NdMemoryAddressSpace::Default;
-}
-
-bool HighExpr::hasOrderedMemoryAccess() const {
   HighExprSet Seen;
-  std::vector<const HighExpr *> Work{this};
+  llvm::SmallVector<const HighExpr *, 8> Work{&Expr};
   while (!Work.empty()) {
-    const HighExpr *Expr = Work.back();
-    Work.pop_back();
-    if (!Expr || !Seen.insert(Expr).second)
+    const HighExpr *Current = Work.pop_back_val();
+    if (!Current || !Seen.insert(Current).second)
       continue;
-    if (hasMemoryBoundary(*Expr))
+    if (high_detail::hasOwnMemoryBoundary(*Current))
       return true;
-    Expr->forEachChildExpr(
+    Current->forEachChildExpr(
         [&](const ExprPtr &Operand) { Work.push_back(Operand.get()); });
   }
   return false;
+}
+
+bool HighExpr::hasOrderedMemoryAccess() const {
+  // A leaf has no children to visit and needs no traversal state.
+  if (Operands.empty() && !IndirectTarget)
+    return high_detail::hasOwnMemoryBoundary(*this);
+  return hasMemoryBoundary(*this);
 }
 
 HighExprSet findOrderedMemoryAncestors(const std::vector<ExprPtr> &Roots) {
@@ -463,7 +462,7 @@ HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots) {
     if (!Root)
       continue;
     if (!HasChildren(*Root)) {
-      if (hasMemoryBoundary(*Root))
+      if (high_detail::hasOwnMemoryBoundary(*Root))
         Result.insert(Root);
     } else if (Parents.try_emplace(Root).second) {
       Nodes.push_back(Root);
@@ -473,10 +472,10 @@ HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots) {
   // a shared cycle pure before discovering the ordered access it reaches.
   for (size_t I = 0; I < Nodes.size(); ++I) {
     const HighExpr *Expr = Nodes[I];
-    bool Boundary = hasMemoryBoundary(*Expr);
+    bool Boundary = high_detail::hasOwnMemoryBoundary(*Expr);
     Expr->forEachChildExpr([&](const ExprPtr &Child) {
       if (!HasChildren(*Child)) {
-        if (hasMemoryBoundary(*Child)) {
+        if (high_detail::hasOwnMemoryBoundary(*Child)) {
           Result.insert(Child.get());
           Boundary = true;
         }

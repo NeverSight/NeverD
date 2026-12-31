@@ -1075,7 +1075,8 @@ ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
 }
 
 bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
-                                                     bool ImportedSlot) {
+                                                     bool ImportedSlot,
+                                                     const MedBlock *Incoming) {
   const MedBlock *Block = CallTargetUse.Block;
   if (!Block || CallTargetUse.CallIdx > Block->Ops.size())
     return false;
@@ -1098,6 +1099,14 @@ bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
     }
     if (ReadBlock)
       break;
+    if (Depth == 0 && Incoming) {
+      if (!ImportedSlot || Block->isRuntimeEntry() ||
+          !llvm::is_contained(Block->Preds, Incoming->Id))
+        return false;
+      Block = Incoming;
+      Before = Block->Ops.size();
+      continue;
+    }
     // A single normal predecessor preserves the original observation's
     // path. Joins, exceptional entries and cycles need a separate must-proof.
     if (!CurMed || Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())

@@ -1092,6 +1092,12 @@ std::pair<bool, bool> MedLLVMEmitter::checkBodies(
               throw std::invalid_argument(mips::kMalformedScalar);
             PreserveDSPControl = true;
           }
+          if (mips::requiresSystemState(Id)) {
+            if (!mipsScalarMedShapeIsValid(Op, TheArch))
+              throw std::runtime_error(mips::kMalformedScalar);
+            if (ChecksBody)
+              Refuse(mips::kStatefulSourceUnsupported);
+          }
           if ((Id == Intrinsic::Eret && TheArch != Arch::AArch64) ||
               !aarch64ExceptionReturnShapeIsValid(
                   Id, Op.NumInputs, Op.Output.Size, Op.IntrinsicOutputs.size()))

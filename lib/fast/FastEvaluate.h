@@ -31,6 +31,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <atomic>
@@ -379,6 +380,8 @@ struct BlockBody {
   /// stored to in part counts as stored.
   uint32_t IncomingRead = 0;
   uint32_t IncomingStored = 0;
+  /// Bits of Given->Slots whose assumed values this block actually used.
+  uint8_t AssumedSlotReads = 0;
   bool Evaluated = false;
 };
 
@@ -533,17 +536,17 @@ struct FunctionBody : BodyMarks {
   }
 };
 
-/// What an evaluation takes for granted on behalf of a computed jump that
+/// What an evaluation takes for granted on behalf of a computed transfer that
 /// could not be read without it. Each is checked against the values the
 /// function then has: a cell by the evaluation itself, as the stack
-/// pointer around a loop is, and a slot by FunctionFlow::slotsHold().
+/// pointer around a loop is, and a slot by FunctionFlow::unprovedSlot().
 struct Assumptions {
   /// The register cells below 64 that hold, around a loop, the constant
   /// they hold where the loop starts.
   uint64_t Cells = 0;
-  /// A slot of the frame, as wide as an address, that holds a constant in
-  /// every block every path reaches past a block that stores it there: the
-  /// store at StoreAt or one of Others.
+  /// A slot of the frame that holds a constant once every path to a
+  /// read has stored that value. A saved pointer can be narrower than
+  /// the register that will carry it.
   struct Slot {
     /// From the stack pointer the function starts with.
     int64_t Offset = 0;
@@ -551,8 +554,31 @@ struct Assumptions {
     /// ValueGraph marks one.
     uint64_t Bits = 0;
     uint8_t Address = 0;
+    uint8_t Bytes = 0;
     va_t StoreAt = 0;
     llvm::SmallVector<va_t, 2> Others;
+    bool namesStore(va_t At) const {
+      return At == StoreAt || llvm::is_contained(Others, At);
+    }
+    /// Update the coverage of this word at one store. Only an actual save
+    /// named by the assumption can establish coverage. A redundant write
+    /// of the same constant can leave it intact. Report a verified save.
+    bool observeStore(const ValueGraph &Values, int64_t At, const Statement &S,
+                      uint8_t &Covered) const {
+      if (!frameSlotsOverlap(At, S.Size, Offset, Bytes))
+        return false;
+      const ValueNode &N = Values.node(S.B);
+      if (At != Offset || S.Size != Bytes || N.Kind != ValueKind::Constant ||
+          N.Size != Bytes || Values.constantBits(S.B) != Bits ||
+          N.Aux != Address) {
+        Covered = 0;
+        return false;
+      }
+      if (!namesStore(S.Address))
+        return false;
+      Covered = 1;
+      return true;
+    }
   };
   llvm::SmallVector<Slot, 2> Slots;
   /// Loops an evaluation of the function under these found to lose a cell,
@@ -676,6 +702,11 @@ public:
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why,
                 bool Listing = false);
 
+  /// Evaluate again after changing the assumed cells or slots. The
+  /// instructions, graph, facts, body and listing mode must be the same
+  /// as at the last call to evaluate().
+  bool reevaluate(std::string &Why);
+
   /// Takes every call to write all the cells the convention lets it,
   /// whatever \p Facts says of the callee.
   void setCallsWriteAll(bool All) { CallsWriteAll = All; }
@@ -726,6 +757,10 @@ public:
     TableBegin = Begin;
     TableEnd = End;
   }
+
+  /// Whether a target has the form of a pointer read at a fixed offset
+  /// from a base still to be proved. This does not bind a slot.
+  bool mayReadAddressTable(Value Target) const;
 
 private:
   struct CellState {
@@ -1204,10 +1239,8 @@ private:
   /// block that block \p Pred leads to starts is what \p Pred ends with;
   /// drops the first that is not.
   bool bearsOutGiven(uint32_t Pred);
-  /// By slot of Given: the block of its store in the graph evaluated, or
-  /// NoBlock.
-  /// For each slot taken to hold a constant, by block: whether every path
-  /// enters the block past a block that stores the constant there.
+  /// For each slot and block, whether every incoming path has stored the
+  /// constant. Within the current block this becomes true at the store.
   llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
   /// What is known of the stack pointer the function started with: its
   /// residue modulo two to the power Bits, Bits zero where nothing is. The

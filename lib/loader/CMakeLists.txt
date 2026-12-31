@@ -177,6 +177,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ELFMIPSProfile.cpp
   ELF/ELFMIPSInstructionRelocations.cpp
   ELF/ELFMIPSDynamic.cpp
+  ELF/ELFMIPSProcedures.cpp
   ELF/EmbeddedELF.cpp
   ELF/ELFLoaderExterns.cpp
   ELF/ELFLoaderRelocations.cpp

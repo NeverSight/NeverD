@@ -15,6 +15,7 @@
 #include "HighRuntimeEntries.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include <functional>
@@ -35,7 +36,7 @@ static void renameVars(std::vector<HighStmt> &Stmts,
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> CollectVars;
   CollectVars = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
+    if (!firstVisitThroughOwner(E, Seen))
       return;
     if (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Reg &&
         E->Var.SSAVer > 0) {
@@ -61,7 +62,7 @@ static void renameVars(std::vector<HighStmt> &Stmts,
     HighExprSet RenameSeen;
     std::function<void(ExprPtr &)> DoRename;
     DoRename = [&](ExprPtr &E) {
-      if (!E || !RenameSeen.insert(E.get()).second)
+      if (!firstVisitThroughOwner(E, RenameSeen))
         return;
       if (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Reg &&
           E->Var.SSAVer > 0) {
@@ -93,7 +94,7 @@ void renameVars(HighFunc &Func) {
 
 static void collectRefExprLocal(const ExprPtr &E, VarKeySet &Refs,
                                 HighExprSet &Seen) {
-  if (!E || !Seen.insert(E.get()).second)
+  if (!firstVisitThroughOwner(E, Seen))
     return;
   if (E->Kind == ExprKind::Var)
     Refs.insert(VK(E->Var));

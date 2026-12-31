@@ -350,10 +350,14 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   if (isPowerPC64(Img.Arch))
     if (auto E = elf_loader::readPPC64Linkage(Img, Linkage))
       return E;
-  if (isMIPS(Img.Arch))
+  if (isMIPS(Img.Arch)) {
     if (auto Error =
             elf_loader::detail::collectMIPSDynamicGOT(ELF, Tables, Img))
       return Error;
+    if (auto Error = elf_loader::detail::collectMIPSProcedures(ELF, *SectionsOr,
+                                                               ShStrTab, Img))
+      return Error;
+  }
   elf_loader::collectMIPSInstructionRelocations(Img);
 
   Progress.check();

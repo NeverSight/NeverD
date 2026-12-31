@@ -668,9 +668,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   if (IsX86LinkedCOFF && Img.Entry != 0 && !RelocationsOnly)
     func_detect_detail::scanCodeAddressImmediatesX86(Img, Dec, CodeImmediates,
                                                      Cancellation);
+  // Keep all relocation facts. A local GOT page used to form a call
+  // address is not itself evidence for a function at the page boundary.
+  const auto MIPSPages =
+      func_detect_detail::adjustedMIPSGOTPages(Img, Dec, Cancellation);
   if (PointerSize != 0)
     for (va_t Slot : Img.CodePtrRelocSlots) {
       func_detect_detail::checkCancellation(Cancellation);
+      if (MIPSPages.count(Slot))
+        continue;
       const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
       if (!Bytes)
         continue;
@@ -1140,12 +1146,19 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         if (Img.getSectionFor(Exp.Addr) && Img.isCodeAddress(Exp.Addr))
           Trusted.push_back(Exp.Addr);
     std::vector<va_t> ExplicitFunctionStarts;
+    const bool ClassicMIPS = mips::hasClassicProcedureMode(Img);
     for (const auto &Sym : Img.Symbols) {
       if (!Sym.IsFunc)
         continue;
       ExplicitFunctionStarts.push_back(
           normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
-      if (Sym.Size > 0)
+      // A classic MIPS procedure descriptor states an entry without
+      // stating a size. Keep that entry for the pipeline audit even if
+      // a bounded trial decode would miss its exit or fail to lift it.
+      // Guesses and mixed-mode code still need the normal decode proof.
+      const bool LinkedMIPSEntry =
+          ClassicMIPS && !Sym.IsBoundaryGuess && !Sym.IsSection;
+      if (Sym.Size > 0 || LinkedMIPSEntry)
         Trusted.push_back(Sym.Addr);
     }
     llvm::sort(Trusted);

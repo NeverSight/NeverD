@@ -107,6 +107,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -2387,16 +2388,46 @@ MedFunc LowToMedConverter::convertFunction(
           : std::nullopt;
   if (SEHPhysical)
     Physical = std::move(SEHPhysical->Function);
+  llvm::SmallVector<std::pair<ImportedCallSlotFacts::Operation, va_t>, 0>
+      MIPSImports;
   if (Image && isMIPS(TheArch) && Image->Arch == TheArch &&
       Fmt == BinaryFormat::ELF) {
-    const auto StaticSlot = [&](va_t Slot) {
-      return StaticAllocatorSlots->contains(Slot) ||
-             StaticReleaseSlots->contains(Slot);
+    // The source ABI needs the imported signature before SSA, while
+    // the argument registers and the stack still have physical names.
+    // Project the address proved from entry t9, keeping the load and
+    // the indirect transfer intact.
+    const bool TypedImports =
+        (isMIPSO32(TheArch) || isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
+        CallEntryFloatingArguments && !CallEntryFloatingArguments->empty() &&
+        !Image->IsRelocatable && !Image->functionHasBytePatch(SourceLow.Entry);
+    const auto TypedSlot = [&](va_t Slot) {
+      return TypedImports && CallEntryFloatingArguments->contains(Slot) &&
+             !Image->hasBytePatchIn(Slot, Image->getPointerSize()) &&
+             !importCalleeName(*Image, Slot).empty();
+    };
+    const auto CallSlot = [&](va_t Slot) {
+      return (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
+                                       StaticReleaseSlots->contains(Slot))) ||
+             TypedSlot(Slot);
     };
     Physical = projectMIPSPICGlobalPointer(
         SourceLow, *Image,
-        StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
-                             : nullptr);
+        StaticAllocatorSlots || TypedImports
+            ? llvm::function_ref<bool(va_t)>(CallSlot)
+            : nullptr,
+        [&](va_t Slot) -> const FloatingCallArguments * {
+          if (!TypedSlot(Slot) ||
+              (UserPrototypeCallees && UserPrototypeCallees->contains(Slot)) ||
+              importOwnRoutine(*Image, CallArgumentSources, Slot))
+            return nullptr;
+          return &CallEntryFloatingArguments->find(Slot)->second;
+        },
+        [&](int Block, size_t Index, va_t Slot) {
+          if (TypedSlot(Slot) &&
+              !importOwnRoutine(*Image, CallArgumentSources, Slot))
+            MIPSImports.emplace_back(
+                ImportedCallSlotFacts::Operation{Block, Index}, Slot);
+        });
   }
   if (Image && TheArch == Arch::ARM && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry)
@@ -2462,6 +2493,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
+  bool HasMIPSTrap = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops) {
@@ -2556,6 +2588,7 @@ MedFunc LowToMedConverter::convertFunction(
             !mipsScalarLowShapeIsValid(Op, TheArch))
           throw LowToMedConversionError(mips::kMalformedScalar);
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
+        HasMIPSTrap |= Id == Intrinsic::MIPSTrapIf;
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
         HasMatrixTransfer |= Id == Intrinsic::A64_SmeStateTransfer;
@@ -2746,6 +2779,10 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   NextVarId = 0;
+  // Record the original binding while a captured register target still
+  // names its slot. Keep the indirect call and its actual return value.
+  llvm::SmallVector<MIPSImportedPointer, 2> ImportedPointers;
+  llvm::SmallVector<MIPSImportedBuffer, 2> ImportedBuffers;
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -2826,6 +2863,7 @@ MedFunc LowToMedConverter::convertFunction(
           }
           return importBytePointerCount(*Image, Slot, N) ? N * Word : 0;
         });
+    CachedImports.Calls.insert(MIPSImports.begin(), MIPSImports.end());
   }
   const auto PopAt = [&](va_t Target) -> uint32_t {
     if (CalleePopMap)
@@ -4460,6 +4498,29 @@ MedFunc LowToMedConverter::convertFunction(
         Save.addInput(MOp.Output);
         MB.Ops.push_back(std::move(Save));
       }
+      if (QualifyMIPSReturns && Image && MOp.ScalarCallSignature &&
+          MOp.CallSiteId && !MOp.SourceCallHint && !CallArgumentsFrom &&
+          !TailCall && LOp.NumInputs) {
+        const va_t Target =
+            LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
+        const auto &Signature = *MOp.ScalarCallSignature;
+        if (Target && Signature.ReturnKind == NdTypeKind::Ptr) {
+          // Static allocation analysis requires its own binding evidence.
+          if (const auto Origin = mipsImportedPointerOrigin(
+                  *Image, Low.Entry, Target, Signature, CallArgumentSources,
+                  UserPrototypeCallees);
+              Origin && (!StaticAllocatorSlots ||
+                         *Origin != MIPSImportedPointer::Allocation))
+            ImportedPointers.push_back({MOp.CallSiteId, *Origin});
+        } else if (Target && Signature.ReturnKind == NdTypeKind::Int &&
+                   llvm::any_of(Signature.Scalars,
+                                [](const auto &Arg) { return Arg.Pointer; })) {
+          if (const auto Buffer = mipsImportedBuffer(
+                  *Image, Low.Entry, Target, MOp.CallSiteId, Signature,
+                  CallArgumentSources, UserPrototypeCallees))
+            ImportedBuffers.push_back(*Buffer);
+        }
+      }
       if (isMIPS(TheArch) && !isMIPS64(TheArch) && MOp.ScalarCallSignature &&
           MOp.ScalarCallSignature->MIPS16Parameters &&
           MOp.ScalarCallSignature->ReturnKind == NdTypeKind::Float) {
@@ -5029,6 +5090,14 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       bool PrivateSaves = false;
+      const auto IsLocalMIPSEntry = [&](va_t Entry) {
+        return Image && mips::hasClassicProcedureMode(*Image) &&
+               !Image->functionHasBytePatch(Func.Entry) &&
+               !Image->functionHasBytePatch(Entry) &&
+               Image->isFunctionEntryCandidateAt(Entry) &&
+               Image->hasFunctionSymbolAt(Entry, nullptr,
+                                          /*IncludeBoundaryGuesses=*/false);
+      };
       MIPSReturnsQualified = hasMIPSSourceReturnTargets(
           Low, Func, TheArch, Fmt, ResultInputs, StaticAllocatorCalls,
           &Func.UsesStaticAllocatorBinding,
@@ -5036,7 +5105,8 @@ MedFunc LowToMedConverter::convertFunction(
                   (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
               : nullptr,
-          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames);
+          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry,
+          ImportedPointers, ImportedBuffers);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {
@@ -5500,6 +5570,12 @@ MedFunc LowToMedConverter::convertFunction(
               Op.Inputs[I].Kind == MedVar::Temp)
             NextVarId = std::max(NextVarId, Op.Inputs[I].Id + 1);
       }
+    }
+    if (HasMIPSTrap && SourceReturnProjectionEnabled &&
+        recoverGuardedMIPSWordDivisions(Func, TheArch,
+                                        [this] { return allocVarId(); })) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "recoverGuardedMIPSWordDivisions");
     }
     // A constant division reads as the C that writes it once SSA and
     // propagation have settled its operations, before any selector plan

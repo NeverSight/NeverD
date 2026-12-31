@@ -27,6 +27,8 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <tuple>
@@ -114,22 +116,52 @@ TEST(MedCachedCallTarget, ProvesMovingStackWithoutChangingRuntimeOperands) {
 TEST(MedCachedCallTarget, N32RecoversOnlyACompleteSignExtendedPointerLoad) {
   const auto Slot = MedVar::makeConst(0xffffffff80001000ULL, 8,
                                       ConstantAddressProvenance::Address);
-  for (Arch A :
-       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64O32,
+                 Arch::MIPS64O32EL, Arch::MIPS64, Arch::MIPS64EL})
     for (uint16_t Width : {2, 4}) {
       MedBlock B;
       B.Ops = {op(NdOp::LOAD, value(1, Width), {Slot}),
                op(NdOp::INT_SEXT, value(2), {value(1, Width)})};
       auto Recovered = resolveMedCallTarget(B, 2, value(2), nullptr, A);
-      if (isMIPSN32(A) && Width == 4) {
+      const auto Early = resolvePreSSAMedCallTarget(B, value(2), A);
+      if ((isMIPSN32(A) || isMIPS64O32(A)) && Width == 4) {
         ASSERT_TRUE(Recovered);
         EXPECT_TRUE(Recovered->ThroughSlot);
         EXPECT_EQ(Recovered->LoadIndex, 0u);
         EXPECT_EQ(Recovered->Address, 0x80001000u);
+        ASSERT_TRUE(Early);
+        EXPECT_TRUE(Early->ThroughSlot);
+        EXPECT_EQ(Early->LoadIndex, Recovered->LoadIndex);
+        EXPECT_EQ(Early->Address, Recovered->Address);
       } else {
         EXPECT_FALSE(Recovered);
+        EXPECT_FALSE(Early);
       }
     }
+}
+
+TEST(MedCachedCallTarget, WideRegisterAloneDoesNotProveAnELF32Pointer) {
+  const auto Slot = MedVar::makeConst(0xffffffff80001000ULL, 8,
+                                      ConstantAddressProvenance::DataAddress);
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64O32,
+                 Arch::MIPS64O32EL}) {
+    MedBlock B;
+    B.Ops = {op(NdOp::LOAD, value(1), {Slot})};
+    EXPECT_FALSE(resolveMedCallTarget(B, 1, value(1), nullptr, A));
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(1), A));
+    B.Ops = {op(NdOp::COPY, value(1), {Slot})};
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(1), A));
+    B.Ops = {op(NdOp::LOAD, value(1, 4), {Slot}),
+             op(NdOp::INT_ZEXT, value(2), {value(1, 4)})};
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+    B.Ops[1].Opcode = NdOp::INT_SEXT;
+    B.Ops[0].MemoryOrdering = NdMemoryOrdering::Acquire;
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+    B.Ops[0].MemoryOrdering = NdMemoryOrdering::None;
+    B.Ops[0].Inputs[0].ConstVal = 0x180001000ULL;
+    EXPECT_FALSE(resolveMedCallTarget(B, 2, value(2), nullptr, A));
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(2), A));
+  }
 }
 
 TEST(MedCachedCallTarget, N32ExtendsTheLinkedSlotBeforeApplyingItsOffset) {
@@ -1169,6 +1201,141 @@ TEST(MedCachedCallTarget,
             }
           });
       EXPECT_EQ(Calls, 1u);
+    }
+}
+
+TEST(MedCachedCallTarget,
+     MIPSImportsRequireTheSameLiveReadOnEveryIncomingEdge) {
+  enum class Path {
+    Single,
+    Same,
+    Different,
+    SameCopy,
+    DifferentCopy,
+    StoreBeforeJoin,
+    StoreAfterJoin,
+    Ordered,
+    Wide,
+    ZeroExtended
+  };
+  for (Arch A :
+       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (Path P :
+         {Path::Single, Path::Same, Path::Different, Path::SameCopy,
+          Path::DifferentCopy, Path::StoreBeforeJoin, Path::StoreAfterJoin,
+          Path::Ordered, Path::Wide, Path::ZeroExtended}) {
+      const bool N32 = isMIPSN32(A);
+      if (!N32 && (P == Path::Wide || P == Path::ZeroExtended))
+        continue;
+      SCOPED_TRACE(int(A));
+      SCOPED_TRACE(int(P));
+      const va_t Slot = N32 ? 0x80001000 : 0x180001000;
+      const auto Address = [&](va_t Key) {
+        return MedVar::makeConst(N32 ? uint64_t(llvm::SignExtend64<32>(Key))
+                                     : Key,
+                                 8, ConstantAddressProvenance::DataAddress);
+      };
+      int Next = 0;
+      const auto Temp = [&](unsigned Bytes) {
+        auto V = value(Next++, Bytes);
+        V.TheArch = A;
+        V.SSAVer = 1;
+        return V;
+      };
+      const bool Join = P != Path::Single;
+      MedFunc F;
+      F.Entry = kObservationEntry;
+      F.Name = kObservationFunction;
+      F.Blocks.resize(Join ? 4 : 2);
+      for (auto [I, B] : llvm::enumerate(F.Blocks)) {
+        B.Id = I;
+        B.StartAddr = F.Entry + I * kObservationBlockStride;
+      }
+      auto &Call = F.Blocks.back();
+      const auto Replace =
+          op(NdOp::STORE, {},
+             {Address(Slot),
+              MedVar::makeConst(kReplacementCallable, N32 ? 4 : 8)});
+      const auto Read = [&](MedBlock &B, va_t Key) {
+        const auto V = Temp(N32 && P != Path::Wide ? 4 : 8);
+        B.Ops.push_back(op(NdOp::LOAD, V, {Address(Key)}));
+        if (P == Path::Ordered && B.Id == 2)
+          B.Ops.back().MemoryOrdering = NdMemoryOrdering::Acquire;
+        auto Target = V;
+        if (V.Size == 4) {
+          Target = Temp(8);
+          B.Ops.push_back(
+              op(P == Path::ZeroExtended ? NdOp::INT_ZEXT : NdOp::INT_SEXT,
+                 Target, {V}));
+        }
+        if (P == Path::StoreBeforeJoin && B.Id == 1)
+          B.Ops.push_back(Replace);
+        B.Ops.push_back(
+            op(NdOp::BRANCH, {}, {MedVar::makeConst(Call.StartAddr, 8)}));
+        B.Succs.push_back(Call.Id);
+        Call.Preds.push_back(B.Id);
+        return Target;
+      };
+      MedVar Target;
+      if (Join) {
+        auto &Entry = F.Blocks.front();
+        Entry.Succs = {1, 2};
+        auto Condition = reg(Next++,
+                             getTargetRegInfo(A)
+                                 .sourceIntegerArgumentLayout(BinaryFormat::ELF)
+                                 .Registers.front(),
+                             8);
+        Condition.TheArch = A;
+        Entry.Ops.push_back(
+            op(NdOp::COND_BR, {},
+               {MedVar::makeConst(F.Blocks[2].StartAddr, 8), Condition}));
+        F.Blocks[1].Preds = {0};
+        F.Blocks[2].Preds = {0};
+        auto Left = Read(F.Blocks[1], Slot);
+        const bool Different = P == Path::Different || P == Path::DifferentCopy;
+        auto Right = Read(F.Blocks[2], Different ? Slot + 8 : Slot);
+        Target = Temp(8);
+        Call.Phis.push_back({Target, {{2, Right}, {1, Left}}, std::nullopt});
+        if (P == Path::SameCopy || P == Path::DifferentCopy) {
+          const auto Captured = Temp(8);
+          Call.Ops.push_back(op(NdOp::COPY, Captured, {Target}));
+          Target = Captured;
+        }
+      } else {
+        Target = Read(F.Blocks[0], Slot);
+      }
+      if (P == Path::StoreAfterJoin)
+        Call.Ops.push_back(Replace);
+      const auto CallSite = Call.StartAddr + Call.Ops.size();
+      auto Result = Temp(8);
+      Call.Ops.push_back(op(NdOp::INDIR_CALL, Result, {Target}));
+      Call.Ops.push_back(op(NdOp::RETURN, {}, {Result}));
+      for (auto &B : F.Blocks) {
+        for (auto [I, Op] : llvm::enumerate(B.Ops))
+          Op.Addr = B.StartAddr + I;
+        B.EndAddr = B.StartAddr + B.Ops.size();
+      }
+      const std::map<va_t, std::string> Names{{Slot, kObservedImport},
+                                              {Slot + 8, "other"}};
+      MedToHighConverter Converter;
+      Converter.setFuncNames(&Names);
+      auto High = Converter.convert(F, A);
+      const bool Live =
+          P == Path::Single || P == Path::Same || P == Path::SameCopy;
+      const auto Count = checkCallAt(High, CallSite, [&](const HighExpr &E) {
+        EXPECT_EQ(E.IsIndirectCall, !Live);
+        if (Live) {
+          EXPECT_EQ(E.CallAddr, Slot);
+          EXPECT_EQ(E.CallTarget, kObservedImport);
+        } else {
+          EXPECT_TRUE(E.IndirectTarget);
+          if (P == Path::StoreBeforeJoin || P == Path::StoreAfterJoin)
+            EXPECT_EQ(E.CallAddr, Slot);
+          else
+            EXPECT_NE(E.CallAddr, Slot);
+        }
+      });
+      EXPECT_EQ(Count, 1u);
     }
 }
 

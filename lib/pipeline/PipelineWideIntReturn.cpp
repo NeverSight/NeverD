@@ -1274,13 +1274,13 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         LowToMedConverter Reconv;
         Reconv.setBinaryImage(&Img);
         Reconv.setX86LinuxCalls(LinuxCalls);
-        if (LinuxCalls) {
-          // Rebuilding a wide caller must not reset the source-only
-          // exchange mask, byte lanes or entry ABI of another call.
+        // Keep the original source view of guarded MIPS divisions and of
+        // the Linux exchange mask, byte lanes and call entry ABI.
+        if (LinuxCalls || isMIPS(Img.Arch))
           Reconv.setSourceReturnProjectionEnabled(StackProjection ==
                                                   MedStackProjection::Source);
+        if (LinuxCalls)
           Reconv.setUserPrototypeCallees(&Result.CallUserPrototypes.get());
-        }
         Reconv.setCalleePopMap(&CalleePop);
         // SharedValue 字段经 .get() 取内部容器地址传递。
         Reconv.setCallMayWriteGPRs(&Result.CallMayWriteGPRs.get());

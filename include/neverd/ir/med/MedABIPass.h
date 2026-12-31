@@ -13,6 +13,7 @@
 #ifndef NEVERD_IR_MED_MEDABIPASS_H
 #define NEVERD_IR_MED_MEDABIPASS_H
 
+#include "neverd/Limits.h"
 #include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -23,6 +24,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <bitset>
 #include <map>
 #include <optional>
 #include <set>
@@ -202,6 +204,14 @@ fixedArityBounds(llvm::ArrayRef<const MedFunc *> Funcs, Arch TheArch,
                  const RelocationSymbolIndex *RelocationSymbols,
                  const std::map<va_t, int> &CalleeRegArity);
 
+/// Evidence from an original entry with no recovered signature. The prefix
+/// is a lower bound only. A trailing slot left undefined by a caller is
+/// independently removable where no path can read the original word.
+struct CalleeEntryRegisters {
+  unsigned ReadPrefix = 0;
+  std::bitset<limits::kMaxCallArgs> Unread;
+};
+
 void recoverCallAbi(
     MedFunc &Func, Arch TheArch, const std::map<va_t, std::string> &FuncNames,
     const BinaryImage *Img = nullptr,
@@ -223,7 +233,8 @@ void recoverCallAbi(
     const std::map<va_t, std::map<uint64_t, uint16_t>> *CalleeFPScalarBytes =
         nullptr,
     const std::map<va_t, int> *StackArgumentCallees = nullptr,
-    const FixedArityBounds *ArityBounds = nullptr);
+    const FixedArityBounds *ArityBounds = nullptr,
+    const std::map<va_t, CalleeEntryRegisters> *EntryRegisterReads = nullptr);
 
 /// The integer argument layout \p Func takes its register arguments in: its
 /// own register order (MedFunc::IntegerArgumentRegisters) where it has one,

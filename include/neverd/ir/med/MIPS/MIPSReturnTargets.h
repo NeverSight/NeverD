@@ -15,19 +15,54 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
+#include <map>
 #include <set>
 
 namespace neverd {
 struct LowFunc;
 struct MedFunc;
 
+/// The origin of a pointer returned by a bound call. A translated string
+/// may be any input message or a string from the library's catalog. An
+/// allocation can fail and a resize can use the original storage. A byte
+/// search may designate part of its first argument or return null.
+/// A thread storage accessor designates the library's slot itself.
+struct MIPSImportedPointer {
+  enum Kind { Destination, Message, Allocation, Match, LibraryStorage };
+  uint32_t CallSiteId;
+  Kind Origin;
+};
+
+/// A bound import uses consecutive pointer inputs as fixed-size buffers
+/// for the duration of this call. Input zero is the call target. The call
+/// retains no buffer address and writes only through WritableInput (zero
+/// for a read-only call).
+struct MIPSImportedBuffer {
+  uint32_t CallSiteId;
+  uint8_t FirstInput;
+  uint8_t Count;
+  uint8_t WritableInput;
+  uint16_t Bytes;
+  uint16_t Alignment;
+};
+
 /// One conversion's physical evidence, before call or frame projection.
-/// A second pass may use only completed first-pass bodies. This is a
-/// write boundary, not a prototype or a promise about the result.
+/// A second pass may use only completed first-pass bodies. A write
+/// boundary and the provenance of a returned word are independent facts.
 struct MIPSReturnFrameFacts {
   const std::set<va_t> *ConfinedCallees = nullptr;
   bool WritesBelowEntry = false;
   bool NeedsCallees = false;
+  /// NonFrame covers literals, integer arguments and bound allocations.
+  /// ExternalRead also requires that the caller has not exposed its frame.
+  /// Both describe all of v0 and require checking the physical arguments.
+  enum class WordOrigin : uint8_t { Unknown, NonFrame, ExternalRead };
+  using ResultOrigins = std::map<va_t, WordOrigin>;
+  const ResultOrigins *CalleeResults = nullptr;
+  WordOrigin ReturnedWord = WordOrigin::Unknown;
+  /// Direct target needed for a value that could expose this frame.
+  va_t NeededResultTarget = InvalidVA;
 };
 
 /// Recover the SSA operands of exact private reloads used in PIC call setup
@@ -50,6 +85,10 @@ void recoverMIPSTransferSpills(
 /// before removing these temporary proof operands.
 /// IsByteTransferSlot identifies fixed imported byte routines with a bounded
 /// destination. It does not establish the actual destination or count.
+/// IsLocalEntry authenticates an independent classic procedure entry for
+/// a direct transfer that supplies the unchanged caller link and stack.
+/// ImportedPointers and ImportedBuffers list proven bindings in increasing
+/// call site order.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
@@ -57,7 +96,10 @@ bool hasMIPSSourceReturnTargets(
     bool *UsedAllocator = nullptr, bool *PrivateStores = nullptr,
     llvm::ArrayRef<uint64_t> SavedFPRs = {},
     llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
-    MIPSReturnFrameFacts *Frames = nullptr);
+    MIPSReturnFrameFacts *Frames = nullptr,
+    llvm::function_ref<bool(va_t)> IsLocalEntry = nullptr,
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers = {},
+    llvm::ArrayRef<MIPSImportedBuffer> ImportedBuffers = {});
 
 } // namespace neverd
 

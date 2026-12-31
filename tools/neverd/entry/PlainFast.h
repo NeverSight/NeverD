@@ -5,15 +5,17 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// `fast-decompile FILE [-o OUTPUT]` of a file that has no project, without
-/// a session: the image and its debug information are loaded, its functions
-/// listed and the route's text written as a session does it, by the same
-/// functions, with nothing made ready for another command.
+/// Handles `fast-decompile FILE [-o OUTPUT]` for a file without a project.
+/// An ELF input can also select a listed address with `--func 0xADDRESS`.
+/// The entry shares a session's image loading, debug information, function
+/// discovery and text output without preparing for another command.
 ///
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_TOOLS_ENTRY_PLAINFAST_H
 #define NEVERD_TOOLS_ENTRY_PLAINFAST_H
+
+#include <optional>
 
 namespace neverd::cli {
 
@@ -25,9 +27,9 @@ namespace neverd::cli {
 /// has changed.
 bool readsPlainly(int Argc, char *const Argv[]);
 
-/// Runs the command of arguments that readsPlainly() took. Its output is the
-/// whole command line's; so is its exit status, which it returns.
-int runPlainFast(int Argc, char *Argv[]);
+/// A selected address may still need a session to create an entry or
+/// diagnose a selection. Return nothing without writing any output then.
+std::optional<int> runPlainFast(int Argc, char *Argv[]);
 
 } // namespace neverd::cli
 

@@ -17,6 +17,7 @@
 
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/debug/UserPrototype.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -338,7 +339,7 @@ void HighCWriter::writeSourceRecordDeclarations(
   };
   HighExprSet SeenExpressions;
   std::function<void(const ExprPtr &)> VisitCalls = [&](const ExprPtr &E) {
-    if (!E || !SeenExpressions.insert(E.get()).second)
+    if (!firstVisitThroughOwner(E, SeenExpressions))
       return;
     if (E->SourceCallHint) {
       Visit(E->SourceCallHint->Signature.ReturnType);

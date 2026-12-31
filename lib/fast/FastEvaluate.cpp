@@ -136,7 +136,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
       ResultPlace(Registers.CellCount, NoResult) {
   TouchedBits.assign((Registers.CellCount + 63) / 64, 0);
   EntryFacts.resize(Registers.CellCount);
-  Values.setAddressBytes(Registers.AddressBytes);
+  Values.setAddressBytes(Registers.AddressBytes, Registers.SignedPointerBytes);
   Values.setLittleEndian(Registers.LittleEndian);
   Values.setStackWindow(Registers.StackWindowBase, Registers.StackWindowBytes);
   uint8_t Position = 0;
@@ -887,6 +887,172 @@ bool BlockEvaluator::clearAbove(const WalkOp &Op, unsigned Kept) {
   return true;
 }
 
+/// The low word of an ABI pointer, plus a displacement, sign extended back
+/// to a register. Keep the origin only for a stack or image address. An
+/// arbitrary register can have significant high bits.
+static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
+  const unsigned Bytes = Values.node(Word).Size;
+  int64_t By = 0;
+  if (Values.isOperation(Word, NdOp::INT_ADD)) {
+    const auto &Add = Values.node(Word);
+    if (Add.B == NoValue || !Values.isConstant(Add.B) ||
+        Values.node(Add.B).Aux != ValueGraph::NotAddress ||
+        Values.node(Add.B).Size != Bytes)
+      return NoValue;
+    By = Values.signedConstant(Add.B);
+    Word = Add.A;
+  }
+  if (Word == NoValue || !Values.isOperation(Word, NdOp::SUBBYTES))
+    return NoValue;
+  const auto &Part = Values.node(Word);
+  if (Part.Size != Bytes || Values.asConstant(Part.B) != 0 ||
+      Values.node(Part.A).Size != Width)
+    return NoValue;
+  const auto Base = Part.A;
+  const unsigned Bits = Bytes * 8;
+  if (Values.isStackRelative(Base)) {
+    int64_t Offset;
+    if (llvm::AddOverflow(Values.stackOffset(Base), By, Offset) ||
+        !llvm::isIntN(Bits, Offset))
+      return NoValue;
+    return Values.stack(Offset, Width, Values.stackAfter(Base));
+  }
+  if (!Values.isConstant(Base) ||
+      Values.node(Base).Aux != ValueGraph::IsAddress)
+    return NoValue;
+  const uint64_t Address = Values.constantBits(Base) + By;
+  return Values.constant(llvm::SignExtend64(Address, Bits), Width,
+                         ValueGraph::IsAddress);
+}
+
+struct ImportRead {
+  va_t Slot;
+  uint32_t Order;
+  unsigned Bytes;
+
+  bool overlaps(va_t At, unsigned Size) const {
+    // Either start lies in the other range. Compare distances modulo the
+    // pointer width so n32's sign extension and a wrapping end are harmless.
+    const auto Mask = llvm::maskTrailingOnes<uint64_t>(Bytes * 8);
+    return ((At - Slot) & Mask) < Bytes || ((Slot - At) & Mask) < Size;
+  }
+};
+
+/// A loaded pointer must have the ABI pointer width and reach the jump
+/// with the promised extension.
+static const ValueNode *pointerLoad(const ValueGraph &Values,
+                                    const RegisterModel &Registers,
+                                    Value Target) {
+  unsigned Width = Registers.AddressBytes;
+  if (Registers.SignedPointerBytes) {
+    const auto &Extended = Values.node(Target);
+    if (!Values.isOperation(Target, NdOp::INT_SEXT) || Extended.Size != Width)
+      return nullptr;
+    Target = Extended.A;
+    Width = Registers.SignedPointerBytes;
+  }
+  const auto &Read = Values.node(Target);
+  if (Read.Kind != ValueKind::Load || Read.Aux != 0 || Read.Size != Width)
+    return nullptr;
+  return &Read;
+}
+
+bool BlockEvaluator::mayReadAddressTable(Value Target) const {
+  if (!TableImage)
+    return false;
+  const auto *Read = pointerLoad(Values, Registers, Target);
+  return Read && Values.isOperation(Read->A, NdOp::INT_ADD) &&
+         Values.isConstant(Values.node(Read->A).B);
+}
+
+/// The ELF slot key is the narrow virtual address.
+static std::optional<ImportRead> importRead(const ValueGraph &Values,
+                                            const RegisterModel &Registers,
+                                            Value Target) {
+  const auto *Read = pointerLoad(Values, Registers, Target);
+  if (!Read)
+    return std::nullopt;
+  const unsigned Width = Read->Size;
+  const auto Slot = Values.asConstant(Read->A);
+  if (!Slot)
+    return std::nullopt;
+  if (!Registers.SignedPointerBytes)
+    return ImportRead{*Slot, Read->B, Width};
+  if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
+    return std::nullopt;
+  return ImportRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
+                    Read->B, Width};
+}
+
+/// A store in the frame or to disjoint image bytes cannot rebind the
+/// import. Other writes, including one in the jump's delay slot, may do so.
+static bool keepsImportRead(const ValueGraph &Values,
+                            llvm::ArrayRef<Statement> Statements,
+                            const ImportRead &Read, uint32_t From) {
+  for (const Statement &S : llvm::reverse(Statements)) {
+    if (S.Order < From)
+      break;
+    if (!S.ChangesMemory)
+      continue;
+    if (S.Kind != StatementKind::Store || S.Space != 0 || !S.Size)
+      return false;
+    if (Values.isStackRelative(S.A))
+      continue;
+    const auto At = Values.asConstant(S.A);
+    if (!At || Read.overlaps(*At, S.Size))
+      return false;
+  }
+  return true;
+}
+
+/// MIPS can load t9 before a branch or in its delay slot. At a join the
+/// loads have different memory orders even if every edge read the same slot.
+static std::optional<va_t> importSlot(const ValueGraph &Values,
+                                      const RegisterModel &Registers,
+                                      Value Target, const FunctionGraph &Graph,
+                                      const FunctionBody &Body, uint32_t Id,
+                                      bool MIPS) {
+  const Statement &Jump = Body.Statements[Id];
+  const BlockBody &Here = Body.Blocks[Jump.Block];
+  const auto Prefix = llvm::ArrayRef(Body.Statements)
+                          .slice(Here.FirstStatement, Id - Here.FirstStatement);
+  if (const auto Read = importRead(Values, Registers, Target)) {
+    if (MIPS && Jump.Order != Read->Order &&
+        !keepsImportRead(Values, Prefix, *Read, Read->Order))
+      return std::nullopt;
+    return Read->Slot;
+  }
+  if (!MIPS || Jump.Kind != StatementKind::Call)
+    return std::nullopt;
+  const ValueNode &N = Values.node(Target);
+  if (N.Kind != ValueKind::Entry || N.A != Registers.EntryAddress ||
+      N.B != Jump.Block || N.Size != Registers.AddressBytes)
+    return std::nullopt;
+  const Block &B = Graph.Blocks[Jump.Block];
+  if (Jump.Block == Graph.Entry || B.Joined || B.ExceptionEntry ||
+      B.LandingPad || B.Dominator == NoBlock || !B.PredCount)
+    return std::nullopt;
+  std::optional<va_t> Slot;
+  for (uint32_t Pred : Graph.preds(B)) {
+    const BlockBody &P = Body.Blocks[Pred];
+    if (Pred == Jump.Block || !P.Evaluated)
+      return std::nullopt;
+    const auto Outs = Body.outs(P);
+    const auto It = llvm::find_if(
+        Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
+    if (It == Outs.end())
+      return std::nullopt;
+    const auto Read = importRead(Values, Registers, It->V);
+    if (!Read || (Slot && *Slot != Read->Slot) ||
+        (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
+        (Read->Order != P.OrderOut &&
+         !keepsImportRead(Values, Body.statements(P), *Read, Read->Order)))
+      return std::nullopt;
+    Slot = Read->Slot;
+  }
+  return Slot;
+}
+
 Value BlockEvaluator::address(Value V) const {
   // A lifter may widen an address past the machine's own width with
   // zeros before it reads through it: the address is the one widened.
@@ -1414,11 +1580,14 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
     }
     // A slot taken to hold a constant, in a block every path enters past a
     // block that stores it.
-    if (Given && Size == Registers.AddressBytes && After == 0)
+    if (Given && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
-        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current])
+        if (Given->Slots[K].Offset == Offset && Given->Slots[K].Bytes == Size &&
+            SlotCovered[K][Current]) {
+          Body->Blocks[Current].AssumedSlotReads |= uint8_t(1u << K);
           return Values.constant(Given->Slots[K].Bits, Size,
                                  Given->Slots[K].Address);
+        }
   }
   // An address the image's own table holds, which only moves with the
   // image.
@@ -1472,6 +1641,14 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
     if (After == 0) {
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
       Body->FrameStores.push_back(Id);
+      // A call can clear the block's ordinary store forwarding between a
+      // save and a reload. Start the checked fact at the actual save and
+      // stop at the first overlapping change, including a partial store.
+      // The next pass rebuilds SlotCovered before evaluating any block.
+      if (Given)
+        for (size_t K = 0; K < Given->Slots.size(); ++K)
+          Given->Slots[K].observeStore(Values, Offset, S,
+                                       SlotCovered[K][Current]);
       if (const ValueNode &Kept = Values.node(V);
           Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
         Body->KeepsArguments |=
@@ -2816,7 +2993,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
                                   Values.node(B).Size != Op.Output.Size))
           level(Op, A, B);
-        Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+        Made = NoValue;
+        if (Registers.SignedPointerBytes && Op.Opcode == NdOp::INT_SEXT &&
+            Op.Output.Size == Registers.AddressBytes &&
+            Values.node(A).Size == Registers.SignedPointerBytes)
+          Made = signedAddress(Values, A, Op.Output.Size);
+        if (Made == NoValue)
+          Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
       }
       // `or %edi, %eax` with every bit of edi set reads no result in eax.
       if (Op.NumInputs == 2 && BeforeRead.Instruction == Instruction &&
@@ -2978,6 +3161,23 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Use.FactsContext = this;
         Use.Carried = [](void *Context, Value V) {
           return static_cast<const BlockEvaluator *>(Context)->carriedValue(V);
+        };
+        Use.Adjacent = [](void *Context, bool Next) -> llvm::ArrayRef<WalkOp> {
+          const auto &E = *static_cast<const BlockEvaluator *>(Context);
+          const Block &B = E.Graph->Blocks[E.Current];
+          if (!E.Instruction)
+            return {};
+          const auto I = E.Instruction - 1;
+          if (Next ? I + 1 >= B.First + B.Count : I <= B.First)
+            return {};
+          const auto &Here = E.Function->Instructions[I];
+          const auto &Other = E.Function->Instructions[Next ? I + 1 : I - 1];
+          if (Here.SlotAt || Other.SlotAt || Here.Gap || Other.Gap ||
+              Here.Template || Other.Template ||
+              (Next ? Here.Address + Here.Size != Other.Address
+                    : Other.Address + Other.Size != Here.Address))
+            return {};
+          return E.Function->Ops[Other];
         };
         const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
@@ -3258,16 +3458,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           S.ThroughSlot = true;
         }
         if (S.A != NoValue && ImportSlots) {
-          const ValueNode &Read =
-              Values.node(jumpTarget(Values, Registers, Destination));
-          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
-              Read.Size == Registers.AddressBytes)
-            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
-                Slot && ImportSlots->importAt(*Slot)) {
-              S.A = NoValue;
-              S.Target = *Slot;
-              S.ThroughSlot = true;
-            }
+          const Value Target = jumpTarget(Values, Registers, Destination);
+          const bool MIPS =
+              FixedImage && isMIPS(FixedImage->Arch) && FixedImage->isELF();
+          if (const auto Slot = importSlot(Values, Registers, Target, *Graph,
+                                           *Body, Id, MIPS);
+              Slot && ImportSlots->importAt(*Slot)) {
+            S.A = NoValue;
+            S.Target = *Slot;
+            S.ThroughSlot = true;
+          }
         }
         S.NeverReturns = Calls && Insn.CallNeverReturns;
         S.Size =
@@ -3518,6 +3718,7 @@ static void drainCells(std::vector<uint64_t> &Mask, Fn Visit) {
 bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   const Block &B = Graph->Blocks[Id];
   BlockBody &Out = Body->Blocks[Id];
+  Out.AssumedSlotReads = 0;
   Current = Id;
   // Every path here passed the block that dominates it, and what a check
   // there found holds here too.
@@ -3980,7 +4181,7 @@ bool BlockEvaluator::evaluateOnce() {
         for (uint32_t I = Candidate.First;
              I != Candidate.First + Candidate.Count; ++I)
           if (const va_t At = Function->Instructions[I].Address;
-              At == Slot.StoreAt || llvm::is_contained(Slot.Others, At))
+              Slot.namesStore(At))
             Storing[Id] = 1;
         if (Candidate.Dominator == NoBlock) {
           Open[Id] = 1;
@@ -4065,12 +4266,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   const CalleeFacts *Own = Known ? Known->stated(F.Entry) : nullptr;
   OwnStated = Own ? Own->Stated : nullptr;
   Body = &B;
-  Refusal.clear();
-  // Instructions are numbered from the start of each function.
-  TestsAsked = UINT32_MAX;
-  assumeAll(/*Take=*/true);
   AllowSymbolicStack = Listing;
-  TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
   FloatingTouched = 0;
@@ -4106,13 +4302,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         ConstantCell = Known.Cell;
         ConstantBits = Known.Bits;
       }
-  // Changing an assumption never changes the operations or graph.
-  InLoop.clear();
-  LoopStamp = 0;
-  ResetsStack.clear();
   markAllUnseen();
   if (OwnRegisters)
     OwnRegisters->holdVectors(vectorsHeldBy(Registers, F, G));
+  return reevaluate(Why);
+}
+
+bool BlockEvaluator::reevaluate(std::string &Why) {
+  FunctionBody &B = *Body;
+  Refusal.clear();
+  // Instructions are numbered from the start of each function.
+  TestsAsked = UINT32_MAX;
+  assumeAll(/*Take=*/true);
+  TookOff.clear();
+  InLoop.clear();
+  LoopStamp = 0;
+  ResetsStack.clear();
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
@@ -4156,7 +4361,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         Why = Refusal;
         return false;
       }
-      if (!Found && Listing && listUnknownEffects())
+      if (!Found && AllowSymbolicStack && listUnknownEffects())
         return true;
     }
     if (!Found || Rounds++ == fast::limits::kMaxStackEffectRounds) {

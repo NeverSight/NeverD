@@ -41,6 +41,208 @@ using mips_test::ELFBytes;
 
 class MIPSLoader : public ::testing::TestWithParam<Arch> {};
 
+struct ProcedureELF : ELFBytes {
+  static constexpr size_t Headers = 0x280;
+  const size_t Width = Is64 ? 8 : 4;
+  const size_t HeaderSize = Is64 ? 64 : 40;
+  const size_t Text = Headers + HeaderSize;
+  const size_t PDR = Headers + 2 * HeaderSize;
+
+  void section(size_t H, unsigned Name, unsigned Type, unsigned Flags,
+               unsigned Address, unsigned Offset, unsigned Size) {
+    put(H, Name, 4);
+    put(H + 4, Type, 4);
+    put(H + 8, Flags, Width);
+    put(H + 8 + Width, Address, Width);
+    put(H + 8 + 2 * Width, Offset, Width);
+    put(H + 8 + 3 * Width, Size, Width);
+    put(H + 16 + 4 * Width, 4, Width);
+  }
+
+  explicit ProcedureELF(Arch A) : ELFBytes(A) {
+    using namespace llvm::ELF;
+    Bytes.resize(Headers + 4 * HeaderSize);
+    put(Is64 ? 40 : 32, Headers, Width);
+    put(Is64 ? 60 : 48, 4, 2);
+    put(Is64 ? 62 : 50, 3, 2);
+    const char Names[] = "\0.text\0.pdr\0.shstrtab\0parent\0.symtab";
+    std::copy(std::begin(Names), std::end(Names), Bytes.begin() + 0x220);
+    section(Text, 1, SHT_PROGBITS, SHF_EXECINSTR | SHF_ALLOC, 0x10100, 0x100,
+            24);
+    section(PDR, 7, SHT_PROGBITS, 0, 0, 0x120, 8 * 32);
+    section(PDR + HeaderSize, 12, SHT_STRTAB, 0, 0, 0x220, sizeof(Names));
+    for (size_t I : {0x108, 0x110}) {
+      put(I, 0x03e00008, 4);     // jr ra
+      put(I + 4, 0x24020007, 4); // li v0,7
+    }
+    // Procedure addresses are words even for n64. The records need not
+    // be ordered and the assembler may emit zeroes without a .frame.
+    put(0x120, 0x10110, 4);
+    put(0x120 + 24, 29, 4);
+    put(0x120 + 28, 31, 4);
+    put(0x140, 0x10100, 4);
+    put(0x160, 0x10108, 4);
+    put(0x180, 0x10110, 4);
+    put(0x1a0, 0, 4);       // discarded section
+    put(0x1c0, 0x1010a, 4); // not a classic instruction boundary
+    put(0x1e0, 0x10118, 4); // mapped, outside .text
+    put(0x200, 0x10120, 4); // unmapped
+  }
+
+  void addNamedFunction() {
+    const size_t H = Headers + 4 * HeaderSize;
+    Bytes.resize(H + HeaderSize);
+    put(Is64 ? 60 : 48, 5, 2);
+    const size_t EntrySize = Is64 ? 24 : 16;
+    section(H, 29, llvm::ELF::SHT_SYMTAB, 0, 0, 0x248, 2 * EntrySize);
+    put(H + 8 + 4 * Width, 3, 4);
+    put(H + 12 + 4 * Width, 1, 4);
+    put(H + 16 + 5 * Width, EntrySize, Width);
+    const size_t S = 0x248 + EntrySize;
+    put(S, 22, 4);                     // parent
+    put(S + (Is64 ? 4 : 12), 0x12, 1); // STB_GLOBAL, STT_FUNC
+    put(S + (Is64 ? 6 : 14), 1, 2);    // .text
+    put(S + Width, 0x10100, Width);
+    put(S + 2 * Width, 16, Width);
+  }
+};
+
+TEST_P(MIPSLoader, ProcedureDescriptorsRecoverDistinctLinkedEntriesOnly) {
+  for (bool N32 : {false, true}) {
+    ProcedureELF File(GetParam());
+    if (N32 && File.Is64)
+      continue;
+    if (N32)
+      File.put(36, 0x80000020, 4);
+    for (unsigned Type : {llvm::ELF::ET_EXEC, llvm::ELF::ET_DYN}) {
+      SCOPED_TRACE(N32);
+      SCOPED_TRACE(Type);
+      File.put(16, Type, 2);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      EXPECT_EQ(isMIPSN32(Image->Arch), N32);
+      std::vector<va_t> Entries;
+      for (const auto &S : Image->Symbols)
+        if (S.IsFunc) {
+          EXPECT_FALSE(S.IsBoundaryGuess);
+          EXPECT_EQ(S.Size, 0u);
+          Entries.push_back(S.Addr);
+        }
+      std::sort(Entries.begin(), Entries.end());
+      EXPECT_EQ(Entries, (std::vector<va_t>{0x10100, 0x10108, 0x10110}));
+    }
+  }
+}
+
+TEST_P(MIPSLoader, ProcedureDescriptorsPreserveNamedFunctionExtents) {
+  ProcedureELF File(GetParam());
+  File.addNamedFunction();
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  std::vector<va_t> Entries;
+  for (const auto &S : Image->Symbols) {
+    if (!S.IsFunc)
+      continue;
+    Entries.push_back(S.Addr);
+    if (S.Addr == 0x10100) {
+      EXPECT_EQ(S.Name, "parent");
+      EXPECT_EQ(S.Size, 16u);
+    }
+  }
+  std::sort(Entries.begin(), Entries.end());
+  EXPECT_EQ(Entries, (std::vector<va_t>{0x10100, 0x10110}));
+}
+
+TEST_P(MIPSLoader, ProcedureDescriptorsDoNotReadAcrossTheTextExtent) {
+  ProcedureELF File(GetParam());
+  // Only three bytes at the last purported entry belong to .text.
+  File.put(File.Text + 8 + 3 * File.Width, 19, File.Width);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_TRUE(Image->hasFunctionSymbolAt(0x10108));
+  EXPECT_FALSE(Image->hasFunctionSymbolAt(0x10110));
+}
+
+TEST_P(MIPSLoader, ProcedureDescriptorsWithRelocationsNeedResolution) {
+  ProcedureELF File(GetParam());
+  File.addNamedFunction();
+  const size_t H = File.Headers + 5 * File.HeaderSize;
+  const unsigned EntrySize = 2 * File.Width;
+  const size_t Offset = H + File.HeaderSize;
+  File.Bytes.resize(Offset + EntrySize);
+  File.put(File.Is64 ? 60 : 48, 6, 2);
+  File.section(H, 0, llvm::ELF::SHT_REL, 0, 0, Offset, EntrySize);
+  File.put(H + 8 + 4 * File.Width, 4, 4);  // .symtab
+  File.put(H + 12 + 4 * File.Width, 2, 4); // .pdr
+  File.put(H + 16 + 5 * File.Width, EntrySize, File.Width);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  EXPECT_TRUE(Image->hasFunctionSymbolAt(0x10100));
+  EXPECT_FALSE(Image->hasFunctionSymbolAt(0x10110));
+}
+
+TEST_P(MIPSLoader, ProcedureDescriptorsRequireUnambiguousFileBackedCode) {
+  const auto Check = [&](auto Change) {
+    ProcedureELF File(GetParam());
+    Change(File);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_TRUE(std::none_of(Image->Symbols.begin(), Image->Symbols.end(),
+                             [](const Symbol &S) { return S.IsFunc; }));
+  };
+  Check([](ProcedureELF &File) {
+    File.put(File.Text + 4, llvm::ELF::SHT_NOBITS, 4);
+  });
+  Check([](ProcedureELF &File) {
+    File.put(File.Text + 8 + 2 * File.Width, 0x104, File.Width);
+  });
+  Check([](ProcedureELF &File) {
+    File.put(File.PDR + 8, llvm::ELF::SHF_WRITE, File.Width);
+  });
+  Check([](ProcedureELF &File) {
+    File.put(File.Is64 ? 48 : 36, File.Is64 ? 0x82000000 : 0x72001000, 4);
+    File.put(24, 0x10101, File.Width);
+  });
+  if (isMIPS64(GetParam()))
+    Check([](ProcedureELF &File) {
+      // A second executable mapping has the same low address bits.
+      File.put(56, 2, 2);
+      File.put(120, llvm::ELF::PT_LOAD, 4);
+      File.put(124, llvm::ELF::PF_R | llvm::ELF::PF_X, 4);
+      File.put(128, 0x100, 8);
+      File.put(136, 0x100010100, 8);
+      File.put(144, 0x100010100, 8);
+      File.put(152, 24, 8);
+      File.put(160, 24, 8);
+      File.put(168, 4, 8);
+    });
+}
+
+TEST_P(MIPSLoader, RejectsMalformedProcedureDescriptorSizes) {
+  for (bool Short : {false, true}) {
+    ProcedureELF File(GetParam());
+    if (Short)
+      File.put(File.PDR + 8 + 3 * File.Width, 33, File.Width);
+    else
+      File.put(File.PDR + 16 + 5 * File.Width, 16, File.Width);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_FALSE(bool(Image));
+    EXPECT_NE(llvm::toString(Image.takeError()).find(".pdr"),
+              std::string::npos);
+  }
+}
+
+TEST_P(MIPSLoader, RejectsOverlappingProcedureTables) {
+  ProcedureELF File(GetParam());
+  const size_t H = File.Headers + 4 * File.HeaderSize;
+  File.Bytes.resize(H + File.HeaderSize);
+  File.put(File.Is64 ? 60 : 48, 5, 2);
+  File.section(H, 7, llvm::ELF::SHT_PROGBITS, 0, 0, 0x140, 32);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_FALSE(bool(Image));
+  EXPECT_NE(llvm::toString(Image.takeError()).find(".pdr"), std::string::npos);
+}
+
 TEST(MIPSDynamicImports, VersionRequirementsSurviveRemovalOfSectionHeaders) {
   for (const char *Name : {"mips64n32-released", "mips64n32el-released"}) {
     SCOPED_TRACE(Name);

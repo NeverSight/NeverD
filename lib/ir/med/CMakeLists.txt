@@ -105,7 +105,7 @@ add_neverd_component_library(NeverDIRMed
   lower/LowToMed.cpp
   lower/PowerPC/ELFCalls.cpp
   lower/PowerPC/ELF32Calls.cpp
-  lower/RISCV/IndexedLoads.cpp
+  lower/IndexedMemory.cpp
   lower/MIPS/LowToMedMIPSRelocations.cpp
   lower/LowToMedScalarSelectors.cpp
   lower/LowToMedSourceCalls.cpp
@@ -144,6 +144,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedFrameRegions.cpp
   pass/MedFrameSuffix.cpp
   pass/MedShiftedReturnPaths.cpp
+  pass/MIPS/MedMIPSAllocatedResult.cpp
   pass/MIPS/MedMIPSMergeValues.cpp
   pass/MIPS/MedMIPSGuardedCalls.cpp
   pass/MIPS/MedMIPSRecordFrame.cpp

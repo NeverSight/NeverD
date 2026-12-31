@@ -11,11 +11,22 @@
 
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MIPS/MIPSEntryRegisters.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <iterator>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -83,6 +94,137 @@ void orderMIPSO32FloatingParameters(MedFunc &Func, const TargetRegInfo &TRI,
     }
     Func.Params = std::move(Prefix);
   }
+}
+
+CalleeEntryRegisters mipsCalleeEntryRegisters(const BinaryImage &Image,
+                                              const LowFunc &Low) {
+  if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
+      !mips::hasClassicProcedureMode(Image) || Low.AnalysisOnly ||
+      !Low.hasCompleteLiftCoverage() ||
+      !Low.UnsafeIndirectBranchAddresses.empty() ||
+      Low.ModuleAnalysisRoots.size() > 1 ||
+      Low.OrdinaryModuleAnalysisRoots.size() > 1)
+    return {};
+
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Regs = TRI.integerParamRegs(Image.abiFormat());
+  using Slots = decltype(CalleeEntryRegisters::Unread);
+  Slots All, Observed, Read;
+  if (Regs.size() > All.size())
+    return {};
+  for (unsigned I = 0; I < Regs.size(); ++I)
+    All.set(I);
+
+  llvm::DenseMap<int, size_t> Index;
+  size_t Entry = Low.Blocks.size();
+  for (size_t I = 0; I < Low.Blocks.size(); ++I) {
+    const auto &B = Low.Blocks[I];
+    if (B.Id < 0 || !Index.try_emplace(B.Id, I).second)
+      return {};
+    if (B.StartAddr == Low.Entry) {
+      if (Entry != Low.Blocks.size() || !B.Preds.empty() ||
+          !B.ExceptionalPreds.empty())
+        return {};
+      Entry = I;
+    }
+  }
+  if (Entry == Low.Blocks.size())
+    return {};
+
+  // A slot reaches a block only while the original word can survive.
+  // Each (block, slot) pair enters the worklist at most once, including
+  // at a loop header reached by both a definition and a bypass.
+  std::vector<Slots> Arrived(Low.Blocks.size());
+  llvm::SmallVector<std::pair<size_t, Slots>> Work;
+  const auto Enqueue = [&](size_t I, Slots Live) {
+    Live &= ~Arrived[I];
+    if (Live.any()) {
+      Arrived[I] |= Live;
+      Work.emplace_back(I, Live);
+    }
+  };
+  Enqueue(Entry, All);
+  while (!Work.empty()) {
+    auto [IndexInFunc, Live] = Work.pop_back_val();
+    const LowBlock &B = Low.Blocks[IndexInFunc];
+    if (B.InstructionBoundaries.empty() || !B.ExceptionalSuccs.empty() ||
+        B.EndAddr <= B.StartAddr ||
+        Image.hasBytePatchIn(B.StartAddr, B.EndAddr - B.StartAddr) ||
+        llvm::any_of(B.InstructionBoundaries, [](const auto &I) {
+          return I.Mode != InstructionMode::Default &&
+                 I.Mode != InstructionMode::MIPSClassic;
+        }))
+      return {};
+    for (const auto &Op : B.Ops) {
+      if (Op.NumInputs > std::size(Op.Inputs))
+        return {};
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INDIR_BR ||
+          (Op.Opcode == NdOp::INTRINSIC &&
+           !isMIPSRegisterPreservingGuard(Op, Image.Arch))) {
+        // Implicit inputs can escape observation. They establish neither
+        // an argument count nor the absence of an argument.
+        Observed |= Live;
+        Live.reset();
+        break;
+      }
+      for (unsigned K = 0; K < Regs.size(); ++K) {
+        if (!Live.test(K))
+          continue;
+        const auto R = Regs[K];
+        const auto Overlaps = [&](const NdVar &V) {
+          return V.isReg() && V.Size &&
+                 (V.Offset <= R ? R - V.Offset < V.Size
+                                : V.Offset - R < TRI.FullRegWidth);
+        };
+        for (unsigned J = 0; J < Op.NumInputs; ++J) {
+          const auto &In = Op.Inputs[J];
+          if (!Overlaps(In))
+            continue;
+          Observed.set(K);
+          // A variadic prologue saves unused argument slots too. A store
+          // alone does not require the caller to supply the register.
+          if (Op.Opcode != NdOp::STORE && In.Offset == R &&
+              In.Size == TRI.FullRegWidth) {
+            Read.set(K);
+            Live.reset(K);
+          }
+        }
+        if (Overlaps(Op.Output)) {
+          if (Op.Output.Offset != R || Op.Output.Size != TRI.FullRegWidth)
+            Observed.set(K);
+          Live.reset(K);
+        }
+      }
+      if (Live.none())
+        break;
+    }
+    if (Live.none())
+      continue;
+    const auto &Last = B.InstructionBoundaries.back();
+    if (Last.Control == LowInstructionControl::Return && B.Succs.empty() &&
+        !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN)
+      continue;
+    const bool Branch = Last.Control == LowInstructionControl::Branch;
+    const bool Conditional = hasLowInstructionControlFlag(
+        Last.ControlFlags, LowInstructionControlFlag::Conditional);
+    if ((!Branch && Last.Control != LowInstructionControl::None) ||
+        B.Succs.size() != (Conditional ? 2u : 1u)) {
+      Observed |= Live;
+      continue;
+    }
+    for (const int Succ : B.Succs) {
+      const auto It = Index.find(Succ);
+      if (It == Index.end())
+        return {};
+      Enqueue(It->second, Live);
+    }
+  }
+  CalleeEntryRegisters Evidence;
+  while (Evidence.ReadPrefix < Regs.size() && Read.test(Evidence.ReadPrefix))
+    ++Evidence.ReadPrefix;
+  Evidence.Unread = All & ~Observed;
+  return Evidence;
 }
 
 } // namespace neverd

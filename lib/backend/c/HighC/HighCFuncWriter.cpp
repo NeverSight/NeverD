@@ -7294,7 +7294,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
         ParamDisplayNames[static_cast<int>(I)] =
             Identifiers.allocate("arg" + std::to_string(I), "nd_arg");
   }
-  MemoryIdentifiers = GlobalIdentifierAllocator;
+  MemoryIdentifiers = GlobalIdentifierAllocator.localScope();
   MemoryTemporaries.clear();
   AddressTakenNames.clear();
   DeclaredCTypes.clear();

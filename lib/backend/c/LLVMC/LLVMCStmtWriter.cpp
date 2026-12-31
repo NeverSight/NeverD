@@ -8335,9 +8335,15 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                  Argument + ")";
     else if (Library && !Library.Prototype && !Integer &&
              libc::isObjectPointerParameter(Library.Name, ArgIdx,
-                                            libcVariant()))
-      Argument =
-          headerFrameArgument(*Operand, std::move(Argument), DeclaredParameter);
+                                            libcVariant())) {
+      // A byte offset in the backing array has type char *, which C cannot
+      // pass directly to a header's object pointer such as sigset_t *.
+      if (spellsFrameBytes(*Operand, Argument))
+        Argument = "(void *)" + Argument;
+      else
+        Argument = headerFrameArgument(*Operand, std::move(Argument),
+                                       DeclaredParameter);
+    }
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)
         : HeaderInteger ? libc::isObjectPointerParameter(Library.Name, ArgIdx,

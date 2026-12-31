@@ -13,6 +13,8 @@
 
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 
+#include "../MIPS/MIPSScalar.h"
+
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
@@ -80,6 +82,20 @@ std::string renderMemoryIntrinsicStatement(
   if (Call.Kind == ExprKind::Call &&
       Call.IntrinsicId == Intrinsic::RequireAligned)
     return renderAlignmentPrecondition(Call, std::move(ExprFn));
+  if (Call.Kind == ExprKind::Call &&
+      Call.IntrinsicId == Intrinsic::MIPSTrapIf) {
+    if (PrimaryDst || !Call.IntrinsicOutputs.empty() ||
+        !mipsScalarHighShapeIsValid(Call, TheArch))
+      throw std::invalid_argument(mips::kMalformedScalar);
+    const auto &Predicate = *Call.Operands.front();
+    if (Predicate.Kind == ExprKind::Const &&
+        isUnconditionalTrapIntrinsic(Call.IntrinsicId, Predicate.ConstVal))
+      return "__builtin_trap();\n";
+    std::string Condition = ExprFn(Predicate);
+    if (!yieldsTruthValue(Predicate.Op))
+      Condition = "(uint8_t)(" + Condition + ")";
+    return "if (" + Condition + ")\n    __builtin_trap();\n";
+  }
   return renderX86SegmentedIntrinsicStatement(
       TheArch, Call, PrimaryDst, std::move(ExprFn), std::move(VarFn),
       std::move(IsAlive), std::move(SameWidthUnsigned), MsvcIntrinsics,

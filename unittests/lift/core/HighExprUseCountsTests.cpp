@@ -10,7 +10,10 @@
 #include "../../../lib/ir/high/HighExprUseCounts.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ir/high/HighExprVisits.h"
+
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -32,6 +35,30 @@ void expandedReads(const ExprPtr &E, VarKeyMap<int> &Reads) {
   for (const auto &Child : E->Operands)
     expandedReads(Child, Reads);
   expandedReads(E->IndirectTarget, Reads);
+}
+
+TEST(HighExprUseCounts, OnlySharedEdgesNeedVisitRecords) {
+  // Two operands enter a chain whose last call points back to its first
+  // node through an indirect target. None of the interior nodes is shared.
+  auto Chain = HighExpr::makeCall("", InvalidVA, {});
+  auto *Tail = Chain.get();
+  for (unsigned I = 0; I < 64; ++I)
+    Chain = HighExpr::makeUnary(NdOp::INT_NEGATE, std::move(Chain));
+  Tail->IndirectTarget = Chain;
+  auto Root = HighExpr::makeBinop(NdOp::INT_ADD, Chain, Chain);
+  HighExprSet Seen;
+  unsigned Count = 0;
+  const auto Visit = [&](auto &Self, const ExprPtr &E) -> void {
+    if (!firstVisitThroughOwner(E, Seen))
+      return;
+    ++Count;
+    E->forEachChildExpr([&](const ExprPtr &C) { Self(Self, C); });
+  };
+  Visit(Visit, Root);
+  Tail->IndirectTarget.reset();
+  EXPECT_EQ(Count, 66u);
+  EXPECT_EQ(Seen.size(), 1u);
+  EXPECT_TRUE(Seen.contains(Chain.get()));
 }
 
 TEST(HighExprUseCounts, LeavesRetainDistinctAndRepeatedVariableReads) {

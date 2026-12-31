@@ -27,7 +27,9 @@
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd::fast {
@@ -541,20 +543,24 @@ public:
                          llvm::SmallVectorImpl<uint32_t> &Calls,
                          llvm::SmallVectorImpl<PassedResult> &Passed) const;
 
-  /// Whether each of \p Slots, which the evaluation of \p Body took to
-  /// hold a constant, does by the values the function has: every store
-  /// to the slot, or to a part of it, is of the whole slot and of that
-  /// constant, the one the assumption names among them; a block that
+  /// Index of a slot whose assumed constant cannot be proved, or
+  /// std::nullopt when all hold. After removing a slot, evaluate the body
+  /// again before checking the rest. If the frame itself is unknown,
+  /// any one slot can be rejected. For each slot, a conflicting write
+  /// must not reach a read of the assumed constant without an intervening
+  /// verified save of that whole word. A block that
   /// stores through a computed address, calls or runs an operation on
   /// memory starts and ends with the stack pointer a known address of the
-  /// frame; at no call is the slot below the stack pointer or among the
-  /// words the callee is passed, those the call lists and those the block
-  /// stored from the stack pointer up; and no frame address at or below
-  /// the slot is a value of its own. A callee and a store through any other
-  /// pointer are trusted to leave such a slot alone, as they are with the slot
-  /// of a saved register. For a body analyze() was given.
-  bool slotsHold(const FunctionGraph &Graph, const FunctionBody &Body,
-                 llvm::ArrayRef<Assumptions::Slot> Slots);
+  /// frame; at no call is the slot below the stack pointer, in the argument
+  /// home area or among the words the callee can take; and no frame address at
+  /// or below the slot is a value of its own. A callee and a store through any
+  /// other pointer are trusted to leave such a slot alone, as they are with the
+  /// slot of a saved register. For a body analyze() was given. Set
+  /// \p RecheckSlots on a refusal that may change when the callee is read.
+  std::optional<size_t> unprovedSlot(const FunctionGraph &Graph,
+                                     const FunctionBody &Body,
+                                     llvm::ArrayRef<Assumptions::Slot> Slots,
+                                     bool &RecheckSlots);
 
 private:
   static constexpr uint8_t Unread = 0xFF;

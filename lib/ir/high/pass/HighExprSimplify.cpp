@@ -17,6 +17,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighMemoryBoundary.h"
 #include "../HighSignedOrder.h"
 #include "HighDCEDetail.h"
 
@@ -25,6 +26,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <bit>
@@ -1919,15 +1921,9 @@ ExprPtr signedOrderFromFlags(const ExprPtr &E) {
   return nullptr;
 }
 
-static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
+static void simplifyExprNode(ExprPtr &E,
                              DiscardableIntegerValues &Discardability,
                              bool &Changed) {
-  // Atomic accesses are observable even when the surrounding value appears
-  // algebraically redundant.  Keep the containing expression intact so a
-  // simplification cannot discard, duplicate, or move the access.
-  if (OrderedMemory.count(E.get()))
-    return;
-
   auto Replace = [&](ExprPtr Value) {
     Changed |= E != Value;
     E = std::move(Value);
@@ -2608,37 +2604,108 @@ static void foldWordIdentityNode(ExprPtr &E, const HighSSAWords &Words,
   }
 }
 
+namespace {
+
+// On an operand DAG each child has its final effect when the simplifier
+// returns to its parent. Keep that fact with the existing visit mark.
+class SimplificationEffects {
+  enum class State { Visiting, Plain, Ordered };
+  llvm::SmallDenseMap<const HighExpr *, State> Visits;
+  const std::vector<HighStmt> &Statements;
+  std::optional<HighExprSet> Ancestors;
+  HighExprSet TargetNodes;
+
+  // An unfinished ancestor can reach an ordered sibling we have yet to see.
+  // Resolve such cycles once with the full graph. Earlier replacements
+  // contain only pure operands and preserve every boundary and its ancestors.
+  void indexGraph() {
+    if (Ancestors)
+      return;
+    std::vector<const HighExpr *> Roots;
+    walkStmts(Statements, [&](const HighStmt &S) {
+      forEachRhsExpr(S, [&](const ExprPtr &E) { Roots.push_back(E.get()); });
+    });
+    Ancestors = findOrderedMemoryAncestors(Roots);
+  }
+
+  // Indirect targets are read for effects but are not operand rewrite slots.
+  // Share a separate walk across targets. Until a boundary is found, every
+  // completed walk proves all its nodes clear, even around a back edge.
+  void checkTarget(const HighExpr *Target) {
+    llvm::SmallVector<const HighExpr *> Work{Target};
+    while (!Work.empty()) {
+      const auto *E = Work.pop_back_val();
+      if (!TargetNodes.insert(E).second)
+        continue;
+      if (high_detail::hasOwnMemoryBoundary(*E)) {
+        indexGraph();
+        return;
+      }
+      E->forEachChildExpr(
+          [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+    }
+  }
+
+public:
+  explicit SimplificationEffects(const std::vector<HighStmt> &Stmts)
+      : Statements(Stmts) {}
+
+  bool enter(const HighExpr &E, bool &ParentOrdered) {
+    if (E.IndirectTarget && !Ancestors)
+      checkTarget(E.IndirectTarget.get());
+    if (E.Operands.empty()) {
+      ParentOrdered |= high_detail::hasOwnMemoryBoundary(E);
+      return false;
+    }
+    const auto [It, Added] = Visits.try_emplace(&E, State::Visiting);
+    if (!Added) {
+      if (It->second == State::Visiting)
+        indexGraph();
+      ParentOrdered |= It->second == State::Ordered;
+    }
+    return Added;
+  }
+
+  bool finish(const HighExpr &E, bool OrderedChild) {
+    const bool Ordered =
+        Ancestors ? Ancestors->contains(&E)
+                  : OrderedChild || high_detail::hasOwnMemoryBoundary(E);
+    Visits.find(&E)->second = Ordered ? State::Ordered : State::Plain;
+    return Ordered;
+  }
+};
+
+} // namespace
+
 // Preserve operand order and the existing once-per-node visitation without
 // placing the large local-rewrite frame on the stack at every expression
 // level. A parent is rewritten only after its operand slots have finished;
 // those slots remain valid while their parent is waiting in the worklist.
 static void
-simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
+simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
                   std::unordered_map<ExprPtr, ExprPtr> &Replacements,
-                  const HighExprSet &OrderedMemory,
                   DiscardableIntegerValues &Discardability,
                   const HighSSAWords *Words, bool &Changed) {
-  auto Enter = [&](ExprPtr &E) {
+  auto Enter = [&](ExprPtr &E, bool &ParentOrdered) {
     if (!E)
       return false;
-    // Every local rewrite below needs an operand. Leaves cannot change, so
-    // they need neither a replacement lookup nor a traversal frame. The
-    // separate effect analysis still includes them and indirect targets.
-    if (E->Operands.empty())
-      return false;
-    if (const auto It = Replacements.find(E); It != Replacements.end()) {
-      Changed |= E != It->second;
-      E = It->second;
-      return false;
-    }
-    return Seen.insert(E.get()).second;
+    if (Effects.enter(*E, ParentOrdered))
+      return true;
+    if (!E->Operands.empty() && !Replacements.empty())
+      if (const auto It = Replacements.find(E); It != Replacements.end()) {
+        Changed |= E != It->second;
+        E = It->second;
+      }
+    return false;
   };
-  if (!Enter(Root))
+  bool RootOrdered = false;
+  if (!Enter(Root, RootOrdered))
     return;
   struct Frame {
     ExprPtr *Slot;
     ExprPtr Original;
     size_t NextOperand;
+    bool OrderedChild = false;
   };
   llvm::SmallVector<Frame, 16> Work{{&Root, Root, 0}};
   while (!Work.empty()) {
@@ -2646,16 +2713,22 @@ simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
     auto &Expr = *Current.Slot;
     if (Current.NextOperand < Expr->Operands.size()) {
       auto &Child = Expr->Operands[Current.NextOperand++];
-      if (Enter(Child))
+      if (Enter(Child, Current.OrderedChild))
         Work.push_back({&Child, Child, 0});
       continue;
     }
     auto *Slot = Current.Slot;
     auto Original = std::move(Current.Original);
+    const bool Ordered = Effects.finish(*Original, Current.OrderedChild);
     Work.pop_back();
+    if (Ordered) {
+      if (!Work.empty())
+        Work.back().OrderedChild = true;
+      continue;
+    }
     if (!Words)
-      simplifyExprNode(*Slot, OrderedMemory, Discardability, Changed);
-    else if (!OrderedMemory.count(Slot->get()))
+      simplifyExprNode(*Slot, Discardability, Changed);
+    else
       foldWordIdentityNode(*Slot, *Words, Changed);
     // A replacement changes this pointer slot, not the other parents of the
     // shared node. Publish it to every later use, retaining its old identity
@@ -2679,23 +2752,14 @@ bool foldWordIdentities(std::vector<HighStmt> &Stmts,
 
 static bool simplifyAllExprs(std::vector<HighStmt> &Stmts,
                              const HighSSAWords *Words) {
-  // The statements keep their expressions alive for this pass.
-  std::vector<const HighExpr *> Roots;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachRhsExpr(S, [&](const ExprPtr &EP) { Roots.push_back(EP.get()); });
-  });
-  // These rewrites only replace pure expressions. No ordered node or its
-  // ancestors can be removed, and new nodes contain only pure operands, so
-  // one graph-wide effect analysis remains valid throughout this pass.
-  const auto OrderedMemory = findOrderedMemoryAncestors(Roots);
+  SimplificationEffects Effects(Stmts);
   DiscardableIntegerValues Discardability;
-  HighExprSet Seen;
   std::unordered_map<ExprPtr, ExprPtr> Replacements;
   bool Changed = false;
   walkStmts(Stmts, [&](HighStmt &S) {
     forEachRhsExpr(S, [&](ExprPtr &EP) {
-      simplifyExprGraph(EP, Seen, Replacements, OrderedMemory, Discardability,
-                        Words, Changed);
+      simplifyExprGraph(EP, Effects, Replacements, Discardability, Words,
+                        Changed);
     });
   });
   return Changed;

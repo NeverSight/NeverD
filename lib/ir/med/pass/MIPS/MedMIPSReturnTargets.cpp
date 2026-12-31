@@ -11,17 +11,21 @@
 #include "../../MedMemoryGuard.h"
 #include "../../abi/MedABIPassDetail.h"
 #include "../MedEntryStackOffsets.h"
+#include "MedMIPSAllocatedResult.h"
 #include "MedMIPSGuardedCalls.h"
 #include "MedMIPSRecordFrame.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
@@ -179,6 +183,94 @@ bool nativeArgumentsAreNonFrame(
   return true;
 }
 
+// A fixed-size buffer only protects the suffix above its last byte. Bind
+// every call that can reach a return. The import slot and saved link must
+// also survive all stores in the caller.
+std::optional<int64_t> boundedBufferEnd(
+    const MedFunc &Function, const TargetRegInfo &TRI,
+    llvm::ArrayRef<MIPSImportedBuffer> Buffers,
+    llvm::function_ref<std::optional<int64_t>(const MedOp &)> PrivateStart,
+    MedDefSiteIndex &Definitions, mips::GuardedCalls &Checked,
+    size_t &Remaining) {
+  EntryStackOffsetProof Stack(Function, TRI.TheArch, BinaryFormat::ELF);
+  int64_t End = -limits::ir::kSourceFrameAnalysisMaxFrame;
+  for (const auto &Block : Function.Blocks) {
+    bool ExternalWrite = false;
+    for (const auto &Call : Block.Ops) {
+      if (!Remaining)
+        return std::nullopt;
+      --Remaining;
+      if (Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL)
+        continue;
+      // An unconditional failure at the end of a separate path cannot
+      // change a later call or the link used by a return. Still check its
+      // target and never publish a write boundary for such a function.
+      if (Call.DoesNotReturn && !Call.IsTailCall && Call.NumInputs == 1 &&
+          !ExternalWrite && Block.Succs.empty() && &Call == &Block.Ops.back()) {
+        Checked.Arguments[&Call].Registers = UINT32_MAX;
+        continue;
+      }
+      if (ExternalWrite || Buffers.empty() || !Call.CallSiteId ||
+          Call.SourceCallHint || Call.IsTailCall || Call.DoesNotReturn ||
+          Buffers.front().CallSiteId != Call.CallSiteId)
+        return std::nullopt;
+      const auto &Buffer = Buffers.front();
+      Buffers = Buffers.drop_front();
+      const auto Signature =
+          boundFloatingCallArguments(Call, TRI.TheArch, BinaryFormat::ELF);
+      const auto Start = PrivateStart(Call);
+      if (!Start || !Signature || Signature->FixedCount || !Buffer.FirstInput ||
+          !Buffer.Bytes || !Buffer.Alignment || !Buffer.Count ||
+          Call.NumInputs != Signature->Scalars.size() + 1 ||
+          Buffer.FirstInput + Buffer.Count > Call.NumInputs)
+        return std::nullopt;
+      for (unsigned I = Buffer.FirstInput; I < Buffer.FirstInput + Buffer.Count;
+           ++I) {
+        const auto &Arg = Signature->Scalars[I - 1];
+        if (!Arg.Pointer || Arg.Bytes != TRI.PointerSize ||
+            Arg.Kind != SourceABICarrierKind::IntegerRegister)
+          return std::nullopt;
+        const MedVar *Value = &Call.Inputs[I];
+        // n32 carries a 32-bit pointer in a 64-bit register. Follow only
+        // the low word of that same register at this call.
+        if (isMIPSN32(TRI.TheArch) && Value->Size == TRI.PointerSize) {
+          const auto D = Definitions.find(*Value);
+          if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::SUBBYTES &&
+              medScalarByteProjectionIsValid(*D.Op) &&
+              !D.Op->Inputs[1].ConstVal &&
+              D.Op->Inputs[0].Kind == MedVar::Reg &&
+              D.Op->Inputs[0].RegOff == Arg.Register &&
+              D.Op->Inputs[0].Size == TRI.FullRegWidth)
+            Value = &D.Op->Inputs[0];
+        }
+        const auto At = Stack.offset(*Value);
+        if (!At) {
+          // The ordinary non-frame proof must still discharge this input.
+          // A caller-owned output could overwrite a subsequent import
+          // slot. It is safe only at the last call on a terminal path.
+          if (I == Buffer.WritableInput) {
+            const auto Fixed =
+                resolveMedCallTarget(Block, &Call - Block.Ops.data(), *Value,
+                                     &Remaining, TRI.TheArch);
+            if (!Fixed || Fixed->ThroughSlot || Fixed->Address != 0) {
+              if (!Block.Succs.empty())
+                return std::nullopt;
+              ExternalWrite = true;
+            }
+          }
+          continue;
+        }
+        if (*At < *Start || *At % Buffer.Alignment || *At >= 0 ||
+            *At + Buffer.Bytes > 0)
+          return std::nullopt;
+        End = std::max(End, *At + Buffer.Bytes);
+        Checked.Arguments[&Call].Inputs.push_back(I);
+      }
+    }
+  }
+  return Buffers.empty() ? std::optional(End) : std::nullopt;
+}
+
 // A byte transfer can write into an allocated local without exposing the
 // entire frame. Check every native call's actual runtime slot and the full
 // physical writes of a0 and a2, including the delay slot. Only a0 is a
@@ -197,7 +289,7 @@ std::optional<int64_t> boundedDestinationEnd(
   for (const auto &[Block, Indices] : Sites)
     for (size_t I : Indices) {
       const MedOp &Call = Block->Ops[I];
-      if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+      if (Call.Opcode != NdOp::INDIR_CALL || !Call.NumInputs ||
           Call.SourceCallHint || Call.IsTailCall || !Call.CallSiteId)
         return std::nullopt;
       const auto Target = resolveMedCallTarget(*Block, I, Call.Inputs[0],
@@ -207,6 +299,24 @@ std::optional<int64_t> boundedDestinationEnd(
           !IsByteTransferSlot(Target->Address))
         return std::nullopt;
       const MedVar *Destination = nullptr, *Count = nullptr;
+      const MedVar *BoundDestination = nullptr, *BoundCount = nullptr;
+      // A fixed declaration has already captured the argument registers,
+      // including the call's delay slot. Check those same SSA operands.
+      if (Call.NumInputs != 1) {
+        const auto Signature =
+            boundFloatingCallArguments(Call, TRI.TheArch, BinaryFormat::ELF);
+        if (!Signature || Signature->FixedCount ||
+            Signature->Scalars.size() != 3 || Call.NumInputs != 4 ||
+            !Signature->Scalars[0].Pointer ||
+            Signature->Scalars[0].Bytes != TRI.PointerSize ||
+            Signature->Scalars[0].Register != TRI.IntParamRegs[0] ||
+            Signature->Scalars[2].Pointer || Signature->Scalars[2].Floating ||
+            Signature->Scalars[2].Bytes != TRI.PointerSize ||
+            Signature->Scalars[2].Register != TRI.IntParamRegs[2])
+          return std::nullopt;
+        BoundDestination = &Call.Inputs[1];
+        BoundCount = &Call.Inputs[3];
+      }
       for (size_t J = I; J && (!Destination || !Count);) {
         if (!Remaining)
           return std::nullopt;
@@ -224,7 +334,21 @@ std::optional<int64_t> boundedDestinationEnd(
           if (Arg || V.RegOff >= Reg + TRI.FullRegWidth ||
               V.RegOff + V.Size <= Reg)
             continue;
-          if (V.RegOff != Reg || V.Size != TRI.FullRegWidth)
+          auto &Bound = N ? BoundCount : BoundDestination;
+          if (V.RegOff != Reg || (Bound && V != *Bound))
+            return std::nullopt;
+          // SSA exposes the low word of a wide register for an n32
+          // pointer or size_t. Follow only that exact view of the same
+          // register back to the write whose full value we can check.
+          if (Bound && isMIPSN32(TRI.TheArch) && V.Size == TRI.PointerSize &&
+              Op.Opcode == NdOp::SUBBYTES &&
+              medScalarByteProjectionIsValid(Op) && !Op.Inputs[1].ConstVal &&
+              Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].RegOff == Reg &&
+              Op.Inputs[0].Size == TRI.FullRegWidth) {
+            Bound = &Op.Inputs[0];
+            continue;
+          }
+          if (V.Size != TRI.FullRegWidth)
             return std::nullopt;
           Arg = &V;
         }
@@ -246,7 +370,10 @@ std::optional<int64_t> boundedDestinationEnd(
         if (Slot < *Start || (Slot < Limit && *At < Slot + Width))
           return std::nullopt;
       End = std::max(End, Limit);
-      Checked.Arguments[&Call].Registers = 1; // a0 only
+      if (Call.NumInputs == 1)
+        Checked.Arguments[&Call].Registers = 1; // a0 only
+      else
+        Checked.Arguments[&Call].Inputs.push_back(1);
       if (ObserveSlot)
         ObserveSlot(*Block, *Target);
     }
@@ -339,6 +466,115 @@ bool usesOnlySavedFPRSpills(
   }
   return true;
 }
+
+bool writesReturnContext(const NdVar &Out, unsigned Width) {
+  if (!Out.isReg() || !Out.Size)
+    return false;
+  for (uint64_t Reg : {mipsreg::RA, mipsreg::SP})
+    if (Out.Offset <= Reg ? Reg - Out.Offset < Out.Size
+                          : Out.Offset - Reg < Width)
+      return true;
+  return false;
+}
+
+// A native tail transfer supplies the caller's physical RA and SP to its
+// target. Check every path including delay slots. A plain load and its
+// alignment check can fault, but on continuation neither writes a register
+// other than its explicit destination. Leave all of those effects in place.
+bool preservesTailContext(const LowFunc &Low, Arch Target) {
+  const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
+  for (const auto &Block : Low.Blocks) {
+    for (const auto &I : Block.InstructionBoundaries) {
+      // A fixed-mode image records Default on its ordinary instructions.
+      if (I.Mode != InstructionMode::Default &&
+          I.Mode != InstructionMode::MIPSClassic)
+        return false;
+      const bool Tail = I.Control == LowInstructionControl::TailCall;
+      if (Tail && (I.OpCount < 2 || I.FirstOp + I.OpCount != Block.Ops.size()))
+        return false;
+      const auto Ops = llvm::ArrayRef(Block.Ops).slice(I.FirstOp, I.OpCount);
+      for (const LowOp &Op : Ops.drop_back(Tail ? 2 : 0)) {
+        if (writesReturnContext(Op.Output, Width) || Op.Opcode == NdOp::CALL ||
+            Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INDIR_BR ||
+            safety::detail::isStackMemoryWrite(Op.Opcode) ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (Op.Opcode == NdOp::INTRINSIC &&
+            !isMIPSRegisterPreservingGuard(Op, Target))
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
+// A tail's synthetic return forwards the callee result. Recover the
+// physical RA separately, after the last real call and the delay slot.
+// Accept one complete restore, possibly before a branch into the epilogue.
+// A join without a local restore, a truncated word or another call would
+// need a different proof.
+const MedVar *restoredTailLink(const MedFunc &Function, const MedBlock &Exit,
+                               const safety::detail::ExactPhiGraph &Graph,
+                               unsigned Width, size_t &Remaining) {
+  const MedBlock *Block = &Exit;
+  auto Ops = llvm::ArrayRef(Block->Ops).drop_back(2);
+  for (size_t Left = Function.Blocks.size(); Left && Remaining; --Left) {
+    --Remaining;
+    while (!Ops.empty()) {
+      if (!Remaining)
+        return nullptr;
+      --Remaining;
+      const auto &Op = Ops.back();
+      Ops = Ops.drop_back();
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          !Op.IntrinsicOutputs.empty())
+        return nullptr;
+      const auto &Out = Op.Output;
+      if (Out.Kind != MedVar::Reg || !Out.Size ||
+          (Out.RegOff <= mipsreg::RA ? mipsreg::RA - Out.RegOff >= Out.Size
+                                     : Out.RegOff - mipsreg::RA >= Width))
+        continue;
+      if (Out.RegOff != mipsreg::RA || Out.Size != Width || Op.Dead ||
+          Op.Opcode != NdOp::COPY || Op.NumInputs != 1 || Ops.empty())
+        return nullptr;
+      const auto &Read = Ops.back();
+      if (Read.Dead || Read.Opcode != NdOp::LOAD || Read.Addr != Op.Addr ||
+          Read.Output.Kind != MedVar::Temp || Read.Output.Size != Width ||
+          Read.Output != Op.Inputs[0])
+        return nullptr;
+      return &Out;
+    }
+    if (Block->isFunctionEntry(Function.Entry) || Block->isRuntimeEntry() ||
+        Block->Preds.size() != 1 ||
+        !Graph.hasCompleteNormalPredecessors(*Block))
+      return nullptr;
+    Block = Graph.blockById(Block->Preds.front());
+    Ops = Block->Ops;
+  }
+  return nullptr;
+}
+
+bool forwardsTailResult(const MedBlock &Block, const MedOp &Call, va_t Target,
+                        Arch Architecture) {
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const unsigned Width = TRI.integerReturnWordBytes();
+  if (Block.Ops.size() < 2 || &Call != &Block.Ops[Block.Ops.size() - 2] ||
+      Call.Opcode != NdOp::CALL || Call.SourceCallHint ||
+      Call.ScalarCallSignature || !Call.CallSiteId || Call.DoesNotReturn ||
+      !Call.NumInputs || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].ConstVal != Target ||
+      Call.Inputs[0].Size != TRI.addressRegisterBytes() ||
+      Call.Output.Kind != MedVar::Reg ||
+      Call.Output.RegOff != TRI.IntReturnReg || Call.Output.Size != Width)
+    return false;
+  const auto &Ret = Block.Ops.back();
+  return Ret.Opcode == NdOp::RETURN && Ret.IsTailCall &&
+         Ret.Addr == Call.Addr && Ret.NumInputs == 1 &&
+         Ret.Inputs[0] == Call.Output && Ret.Inputs[0].Size == Width &&
+         Ret.Inputs[0].RegOff == TRI.IntReturnReg;
+}
+
 } // namespace
 
 void recoverMIPSTransferSpills(
@@ -500,10 +736,14 @@ bool hasMIPSSourceReturnTargets(
     llvm::ArrayRef<uint32_t> StaticAllocatorCalls, bool *UsedAllocator,
     bool *PrivateStores, llvm::ArrayRef<uint64_t> SavedFPRs,
     llvm::function_ref<bool(va_t)> IsByteTransferSlot,
-    MIPSReturnFrameFacts *Frames) {
+    MIPSReturnFrameFacts *Frames, llvm::function_ref<bool(va_t)> IsLocalEntry,
+    llvm::ArrayRef<MIPSImportedPointer> ImportedPointers,
+    llvm::ArrayRef<MIPSImportedBuffer> ImportedBuffers) {
   if (Frames) {
     Frames->WritesBelowEntry = false;
     Frames->NeedsCallees = false;
+    Frames->ReturnedWord = MIPSReturnFrameFacts::WordOrigin::Unknown;
+    Frames->NeededResultTarget = InvalidVA;
   }
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
@@ -517,14 +757,14 @@ bool hasMIPSSourceReturnTargets(
   using Site = std::pair<va_t, int>;
   std::set<Site> Required;
   std::map<Site, Site> TailReturns;
+  std::map<Site, va_t> DirectTails;
+  std::optional<bool> Unframed;
   for (const auto &Block : Low.Blocks)
     for (const auto &Boundary : Block.InstructionBoundaries) {
       if (Boundary.Control == LowInstructionControl::TailCall) {
-        // CFG lowering appends a synthetic result return. Its value is not
-        // the physical link. First establish a complete, unframed leaf tail:
-        // no earlier call, memory, opaque effect, or write of RA/SP can have
-        // changed the incoming return context before the terminal transfer.
-        if (Low.Blocks.size() != 1 || Boundary.OpCount < 2 ||
+        // CFG lowering appends a synthetic result return. The physical
+        // link must be untouched or restored from its own private spill.
+        if (Boundary.OpCount < 2 ||
             Boundary.FirstOp + Boundary.OpCount != Block.Ops.size())
           return false;
         const auto &Call = Block.Ops[Block.Ops.size() - 2];
@@ -532,14 +772,40 @@ bool hasMIPSSourceReturnTargets(
         if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
             Return.Opcode != NdOp::RETURN)
           return false;
-        const unsigned Width = isMIPS64(Target) ? 8 : 4;
+        const Site Origin{Call.Addr, Call.Seq};
+        if (Call.Opcode == NdOp::CALL && Call.Seq >= 0 && Boundary.Immediate &&
+            *Boundary.Immediate != Low.Entry && IsLocalEntry &&
+            Format == BinaryFormat::ELF && !SourceResultOperands &&
+            SavedFPRs.empty() && IsLocalEntry(*Boundary.Immediate)) {
+          if (!Unframed)
+            Unframed = preservesTailContext(Low, Target);
+          if (*Unframed || !PrivateStores) {
+            auto Expected = directTailCallOperations(Target, Boundary.Address,
+                                                     *Boundary.Immediate);
+            Expected[0].Seq = Call.Seq;
+            Expected[1].Seq = Return.Seq;
+            if (hasLowInstructionControlFlag(
+                    Boundary.ControlFlags,
+                    LowInstructionControlFlag::Indirect) ||
+                (Boundary.TargetMode != LowInstructionTargetMode::Preserve &&
+                 Boundary.TargetMode !=
+                     LowInstructionTargetMode::MIPSClassic) ||
+                Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1 ||
+                Call != Expected[0] || Return != Expected[1] ||
+                !DirectTails.emplace(Origin, *Boundary.Immediate).second ||
+                !TailReturns.emplace(Site{Return.Addr, Return.Seq}, Origin)
+                     .second)
+              return false;
+            continue;
+          }
+        }
+        if (Low.Blocks.size() != 1)
+          return false;
+        const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
         for (size_t I = 0; I < Block.Ops.size(); ++I) {
           const auto &Op = Block.Ops[I];
-          if (Op.Output.isReg() && Op.Output.Size)
-            for (uint64_t Register : {mipsreg::RA, mipsreg::SP})
-              if (Op.Output.Offset < Register + Width &&
-                  Register < Op.Output.Offset + Op.Output.Size)
-                return false;
+          if (writesReturnContext(Op.Output, Width))
+            return false;
           if (I + 2 >= Block.Ops.size())
             continue;
           if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -560,6 +826,23 @@ bool hasMIPSSourceReturnTargets(
     }
   if (Required.empty() && TailReturns.empty())
     return SavedFPRs.empty();
+  const bool RestoreTails = Unframed && !*Unframed;
+  if (RestoreTails) {
+    const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
+    for (const auto &B : Low.Blocks) {
+      for (const auto &I : B.InstructionBoundaries)
+        if (I.Mode != InstructionMode::Default &&
+            I.Mode != InstructionMode::MIPSClassic)
+          return false;
+      // Stack pointers at calls track whole register definitions.
+      for (const auto &Op : B.Ops)
+        if (writesReturnContext(Op.Output, Width) &&
+            (Op.Output.Size != Width || (Op.Output.Offset != mipsreg::SP &&
+                                         Op.Output.Offset != mipsreg::RA)))
+          return false;
+    }
+  }
+  llvm::SmallVector<const MedBlock *, 2> TailExits;
   std::set<Site> QualifiedTails;
   using Key = std::tuple<int, int, int, uint64_t, uint16_t>;
   const auto key = [](const MedVar &V) -> Key {
@@ -567,13 +850,17 @@ bool hasMIPSSourceReturnTargets(
   };
   std::vector<MedVar> MemoryAddresses;
   std::map<const MedBlock *, int> BlockIndices;
+  const auto &TRI = getTargetRegInfo(Target);
   bool QualifiedMemory = true;
+  bool HasStores = false;
   llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
+  mips::NativeCallSites DestinationCalls;
   struct CallFrame {
     llvm::SmallVector<SourceABIValueLocation, 8> Inputs;
     unsigned NumericResultBytes = 0;
+    std::optional<MIPSImportedPointer::Kind> PointerOrigin;
   };
   std::map<const MedOp *, CallFrame> Calls;
   size_t Remaining = limits::ir::kSourceFrameAnalysisRemaining;
@@ -587,6 +874,7 @@ bool hasMIPSSourceReturnTargets(
           Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
           (Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord) ||
+           Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSTrapIf) ||
            mips::mergeLoad(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) ||
            mips::isBarrier(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) ||
            mips::isDSPControlIntrinsic(
@@ -600,7 +888,21 @@ bool hasMIPSSourceReturnTargets(
           mipsScalarMedShapeIsValid(Op, Target);
       if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && Op.NumInputs)
         MemoryAddresses.push_back(Op.Inputs[0]);
+      HasStores |= safety::detail::isStackMemoryWrite(Op.Opcode);
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        // A terminal transfer runs after the frame has been dismantled.
+        // Its arguments and outgoing area cannot affect an earlier restore.
+        // Check the physical stack and link at this exact site below.
+        if (RestoreTails && Op.IsTailCall) {
+          const Site Origin{Op.Addr, Op.OriginSeq};
+          auto It = DirectTails.find(Origin);
+          if (It == DirectTails.end() || !Block.Succs.empty() ||
+              !forwardsTailResult(Block, Op, It->second, Target) ||
+              !QualifiedTails.insert(Origin).second)
+            return false;
+          TailExits.push_back(&Block);
+          continue;
+        }
         ++CallCount;
         if (Op.SourceCallHint && Op.SourceCallHint->Signature.MIPSRecords) {
           const auto &Signature = Op.SourceCallHint->Signature;
@@ -637,13 +939,47 @@ bool hasMIPSSourceReturnTargets(
           for (const auto &P : Signature->Scalars)
             Frame.Inputs.push_back(
                 {P.Kind, P.Register, P.StackOffset, P.Bytes});
-          if (Signature->ReturnKind == NdTypeKind::Float)
+          // Only the declared scalar bytes have a numerical origin. The
+          // target and every argument still need their own non-frame proof.
+          if (Signature->ReturnKind == NdTypeKind::Float ||
+              Signature->ReturnKind == NdTypeKind::Int)
             Frame.NumericResultBytes = Signature->ReturnBytes;
+          else if (Signature->ReturnKind == NdTypeKind::Ptr &&
+                   Signature->ReturnBytes == TRI.PointerSize &&
+                   Op.CallSiteId && !Op.IsTailCall && !Op.DoesNotReturn) {
+            const auto It =
+                std::ranges::lower_bound(ImportedPointers, Op.CallSiteId, {},
+                                         &MIPSImportedPointer::CallSiteId);
+            if (It != ImportedPointers.end() &&
+                It->CallSiteId == Op.CallSiteId) {
+              const auto &Args = Signature->Scalars;
+              if (It->Origin == MIPSImportedPointer::LibraryStorage) {
+                if (Args.empty() && Op.NumInputs == 1)
+                  Frame.PointerOrigin = It->Origin;
+              } else if (!Args.empty() &&
+                         (It->Origin == MIPSImportedPointer::Allocation ||
+                          (Args.front().Pointer &&
+                           Args.front().Bytes == TRI.PointerSize))) {
+                Frame.PointerOrigin = It->Origin;
+              }
+            }
+          }
+          if (Frame.PointerOrigin == MIPSImportedPointer::Destination &&
+              Op.NumInputs == 4)
+            DestinationCalls[&Block].push_back(&Op - Block.Ops.data());
         } else {
           NativeCalls[&Block].push_back(&Op - Block.Ops.data());
         }
-        if (Op.IsTailCall && Calls.contains(&Op))
-          QualifiedTails.emplace(Op.Addr, Op.OriginSeq);
+        if (Op.IsTailCall) {
+          const Site Origin{Op.Addr, Op.OriginSeq};
+          auto Direct = DirectTails.find(Origin);
+          if (!Calls.contains(&Op) &&
+              (Direct == DirectTails.end() ||
+               !forwardsTailResult(Block, Op, Direct->second, Target)))
+            return false;
+          if (!QualifiedTails.insert(Origin).second)
+            return false;
+        }
       }
       if (Op.Opcode == NdOp::INTRINSIC && !NoDataWrite &&
           (Op.NumInputs != 3 || !Op.Inputs[0].isConst() ||
@@ -661,17 +997,19 @@ bool hasMIPSSourceReturnTargets(
     }
   }
   const bool HasCalls = CallCount != 0;
-  const auto &TRI = getTargetRegInfo(Target);
   std::map<int, MedVar> BlockSP;
-  const auto CallSP =
+  if (RestoreTails && (!HasCalls || !QualifiedMemory || !MergeStores.empty() ||
+                       TailExits.size() != DirectTails.size()))
+    return false;
+  auto CallSP =
       (HasCalls || PrivateStores) && QualifiedMemory
           ? sourceCallStackPointers(Function, Target, Remaining, BlockSP)
           : std::map<const MedOp *, MedVar>{};
   for (const auto &[Call, SP] : CallSP)
     MemoryAddresses.push_back(SP);
   // One static call can produce and consume different words on a loop edge.
-  const bool MayForward =
-      (isMIPSN32(Target) || isMIPSN64(Target)) && !NativeCalls.empty();
+  const bool MayForward = (isMIPSN32(Target) || isMIPSN64(Target)) &&
+                          (!NativeCalls.empty() || !DestinationCalls.empty());
   if ((MayForward || PrivateStores) && QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
@@ -694,6 +1032,12 @@ bool hasMIPSSourceReturnTargets(
     const auto It = Offsets.find(key(V));
     return It == Offsets.end() ? std::nullopt : It->second;
   };
+  for (const auto *Exit : TailExits) {
+    const auto It = CallSP.find(&Exit->Ops[Exit->Ops.size() - 2]);
+    if (It == CallSP.end() || Offset(It->second) != 0)
+      return false;
+    CallSP.erase(It);
+  }
   // A direct callee whose stores and borrowed destinations all end below
   // its entry SP cannot overwrite a spill above call SP. Require this of
   // every call before using a common boundary. An unknown target or an
@@ -760,6 +1104,12 @@ bool hasMIPSSourceReturnTargets(
   }
   MedDefSiteIndex Definitions(Function);
   safety::detail::ExactPhiGraph Graph(Function);
+  std::optional<safety::detail::StackSlotGraph> StackFlow;
+  const auto StackGraph = [&]() -> const safety::detail::StackSlotGraph & {
+    if (!StackFlow)
+      StackFlow.emplace(Function);
+    return *StackFlow;
+  };
   // Establish merge-store provenance before any whole-slot load can supply
   // evidence. A merge that touches private bytes needs the byte-level walk.
   const bool RecordFrameMemory = QualifiedMemory;
@@ -833,14 +1183,70 @@ bool hasMIPSSourceReturnTargets(
   std::map<Key, bool> Results;
   std::set<Key> Active;
   using SliceKey = std::tuple<Key, unsigned, unsigned>;
-  std::set<SliceKey> ProvenNonFrame;
-  std::set<std::pair<SliceKey, bool>> NonFrameActive;
+  struct Failure {
+    bool Cycle;
+    std::optional<va_t> Needed;
+  };
+  struct NonFrameFacts {
+    llvm::DenseSet<SliceKey> Proven;
+    llvm::DenseSet<SliceKey> Active;
+    llvm::DenseMap<SliceKey, Failure> Failed;
+  };
+  NonFrameFacts Independent, Inductive;
+  size_t DepthStops = 0;
+  size_t ResultRequests = 0;
+  const auto NeedResult = [&](va_t Callee) {
+    ++ResultRequests;
+    Frames->NeededResultTarget = Callee;
+  };
   std::optional<Key> AssumedPhi;
   std::map<int, std::set<int>> LoopEdges;
   size_t Cycles = 0;
+  // A caller can account for the physical integer arguments of a register-only
+  // leaf. Other live-ins, including the caller's saved registers, may carry a
+  // pointer to the caller's own frame. They cannot justify publishing v0.
+  const auto IntegerLayout = TRI.integerArgumentLayout(Format);
+  using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
+  const bool CheckLeaf = Frames && !HasCalls && QualifiedMemory && !HasStores &&
+                         MergeStores.empty() && !SourceResultOperands &&
+                         SavedFPRs.empty() && Function.Blocks.size() == 1;
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
+  };
+  const auto DirectResultIsNonFrame = [&](const MedBlock &Block,
+                                          const MedOp &Call) {
+    if (!Frames || (!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
+        !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
+        Calls.contains(&Call) || Call.Opcode != NdOp::CALL ||
+        Call.NumInputs != 1 || !Call.Inputs[0].isConst() || !Call.CallSiteId ||
+        Call.SourceCallHint || Call.IsTailCall || Call.DoesNotReturn ||
+        Call.CalleeStackArgs > 0 || Call.CalleeVariadicFrom >= 0 ||
+        Call.CalleeVariadicRegisterFrom >= 0 ||
+        Call.Output.Kind != MedVar::Reg ||
+        Call.Output.RegOff != TRI.IntReturnReg ||
+        Call.Output.Size != TRI.addressRegisterBytes())
+      return false;
+    const auto TargetVA = Call.Inputs[0].ConstVal;
+    auto Origin = WordOrigin::Unknown;
+    if (const auto *Origins = Frames->CalleeResults)
+      if (auto It = Origins->find(TargetVA); It != Origins->end())
+        Origin = It->second;
+    if (Origin == WordOrigin::Unknown) {
+      NeedResult(TargetVA);
+      return false;
+    }
+    if (Origin == WordOrigin::ExternalRead &&
+        !BeforeFrameEscape(Block, &Call - Block.Ops.data()))
+      return false;
+    // The result may be any incoming argument. Check the physical values
+    // at this transfer, including the delay slot, before sharing its origin
+    // with a later call or memory access. A guard on a different use of the
+    // same value cannot establish that it is safe here.
+    mips::NativeCallSites Site;
+    Site[&Block].push_back(&Call - Block.Ops.data());
+    return nativeArgumentsAreNonFrame(Site, {}, TRI, Format, Graph, Remaining,
+                                      IsNonFrame);
   };
   NonFrameBytes = [&](const MedVar &V, unsigned First, unsigned Bytes) {
     if (!Bytes || First + Bytes > V.Size)
@@ -848,13 +1254,28 @@ bool hasMIPSSourceReturnTargets(
     if (V.isConst())
       return true;
     const SliceKey K{key(V), First, Bytes};
-    if (AssumedPhi == key(V) || ProvenNonFrame.count(K))
+    if (AssumedPhi == key(V) || Independent.Proven.count(K) ||
+        (AssumedPhi && Inductive.Proven.count(K)))
       return true;
-    if (!Remaining ||
-        NonFrameActive.size() >= limits::ir::kMIPSReturnIdentityDepth)
+    if (!Remaining || Independent.Active.size() + Inductive.Active.size() >=
+                          limits::ir::kMIPSReturnIdentityDepth) {
+      ++DepthStops;
       return false;
-    const auto Query = std::pair(K, AssumedPhi.has_value());
-    if (!NonFrameActive.insert(Query).second) {
+    }
+    auto &Facts = AssumedPhi ? Inductive : Independent;
+    if (const auto It = Facts.Failed.find(K); It != Facts.Failed.end()) {
+      // Keep the loop check and the caller's module recheck observable
+      // even when the same failed slice occurs in several PHI arms.
+      --Remaining;
+      Cycles += It->second.Cycle;
+      if (It->second.Needed)
+        NeedResult(*It->second.Needed);
+      return false;
+    }
+    const size_t PriorCycles = Cycles;
+    const size_t PriorStops = DepthStops;
+    const size_t PriorRequests = ResultRequests;
+    if (!Facts.Active.insert(K).second) {
       ++Cycles;
       return false;
     }
@@ -863,7 +1284,12 @@ bool hasMIPSSourceReturnTargets(
     bool Safe = false;
     if (!D.Ambiguous && safety::detail::isAuthenticatedNonFrameEntryRegister(
                             Function, V, TRI.StackPointer, TRI.FramePointer)) {
-      Safe = true;
+      // A load through an incoming argument can observe the caller's
+      // spill slots. Only follow external reads rooted independently of
+      // all register live-ins. Keep the loads and their guards intact.
+      Safe = !CheckLeaf ||
+             (MemoryAddresses.empty() && V.Size == TRI.FullRegWidth &&
+              llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
       const size_t Before = Cycles;
@@ -885,6 +1311,9 @@ bool hasMIPSSourceReturnTargets(
           Safe = llvm::all_of(D.Phi->Args, [&](const auto &A) {
             return !Back.contains(A.first) || IsNonFrame(A.second);
           });
+          // A proof under one induction hypothesis is private to it.
+          Inductive.Proven.clear();
+          Inductive.Failed.clear();
           AssumedPhi.reset();
         }
       }
@@ -940,7 +1369,7 @@ bool hasMIPSSourceReturnTargets(
                                               : Op.Output.Size - Begin - Size;
               const auto Reaching = [&](auto Preserves) {
                 return safety::detail::reachingStackValues(
-                    Function, D.Block->Id, int(&Op - D.Block->Ops.data()),
+                    StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
                     *At + MemoryByte, Size, Offset,
                     [&](const MedVar &Address) { return !IsNonFrame(Address); },
                     [](const MedVar &) { return true; }, true, true, Preserves);
@@ -980,10 +1409,9 @@ bool hasMIPSSourceReturnTargets(
       case NdOp::INDIR_CALL:
         if (!QualifiedMemory && !MergeStores.empty())
           break;
-        // Follow a bound numerical result only when the target and every
-        // argument have no provenance in this frame. Spilling that result
-        // beside the saved link does not escape the link slot. Unknown and
-        // pointer-returning calls still provide no such proof.
+        // A translated message may still point into one of the input
+        // strings, and a resize can keep its original buffer. Require the
+        // target and every argument to exclude this frame.
         if (UsedAllocator && isMIPSN32(Target) &&
             Op.Opcode == NdOp::INDIR_CALL && Op.Output.Kind == MedVar::Reg &&
             Op.Output.RegOff == TRI.IntReturnReg &&
@@ -998,12 +1426,34 @@ bool hasMIPSSourceReturnTargets(
         }
         if (const auto Call = Calls.find(&Op);
             Call != Calls.end() &&
-            First + Bytes <= Call->second.NumericResultBytes) {
+            (First + Bytes <= Call->second.NumericResultBytes ||
+             (Call->second.PointerOrigin &&
+              First + Bytes <= TRI.PointerSize))) {
+          if (Call->second.PointerOrigin == MIPSImportedPointer::Allocation &&
+              !BeforeFrameEscape(*D.Block, &Op - D.Block->Ops.data()))
+            break;
           Safe = IsNonFrame(Op.Inputs[0]);
           for (size_t I = 0; Safe && I < Call->second.Inputs.size(); ++I)
             Safe = NonFrameBytes(Op.Inputs[I + 1], 0,
                                  Call->second.Inputs[I].ValueBytes);
-        }
+        } else if (key(Op.Output) == key(V))
+          Safe = DirectResultIsNonFrame(*D.Block, Op);
+        break;
+      case NdOp::INT_EQUAL:
+      case NdOp::INT_NOTEQUAL:
+      case NdOp::INT_LESS:
+      case NdOp::INT_SLESS:
+      case NdOp::INT_LESSEQUAL:
+      case NdOp::INT_SLESSEQUAL:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_RIGHT:
+      case NdOp::INT_ASHR:
+        // A comparison can control a conditional move. Both its inputs,
+        // like a shift's value and count, must have independent origins.
+        Safe = medScalarInputWidthsCompatible(Op, TRI.addressRegisterBytes()) &&
+               Op.Output.Size ==
+                   (yieldsTruthValue(Op.Opcode) ? 1 : Op.Inputs[0].Size) &&
+               IsNonFrame(Op.Inputs[0]) && IsNonFrame(Op.Inputs[1]);
         break;
       case NdOp::INT_ZEXT:
       case NdOp::INT_SEXT:
@@ -1014,7 +1464,6 @@ bool hasMIPSSourceReturnTargets(
       case NdOp::INT_OR:
       case NdOp::INT_XOR:
       case NdOp::INT_MULT:
-      case NdOp::INT_LEFT:
       case NdOp::SELECT:
         Safe = Op.NumInputs &&
                llvm::all_of(llvm::ArrayRef(Op.Inputs.data(), Op.NumInputs),
@@ -1033,12 +1482,19 @@ bool hasMIPSSourceReturnTargets(
         break;
       }
     }
-    NonFrameActive.erase(Query);
-    // A reaching-store walk can visit a later call-result spill while that
-    // call's argument is still being proved. Such a recursive failure depends
-    // on the active query; only completed positive proofs are reusable.
-    if (Safe && !AssumedPhi)
-      ProvenNonFrame.insert(K);
+    Facts.Active.erase(K);
+    if (Safe) {
+      // A recursive failure may have depended on this unfinished proof,
+      // e.g. a load of the result of a call whose inputs we were checking.
+      Facts.Proven.insert(K);
+      Facts.Failed.clear();
+    } else if (Remaining && DepthStops == PriorStops) {
+      // A shallower use can finish a query that hit the depth limit.
+      Failure F{Cycles != PriorCycles, std::nullopt};
+      if (ResultRequests != PriorRequests)
+        F.Needed = Frames->NeededResultTarget;
+      Facts.Failed.try_emplace(K, F);
+    }
     return Safe;
   };
   if (RecordFrameMemory && !MergeStores.empty()) {
@@ -1049,7 +1505,6 @@ bool hasMIPSSourceReturnTargets(
       return IsNonFrame(Op->Inputs[1]) && IsNonFrame(Op->Inputs[2]);
     });
   }
-  const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   const auto CallPrivateStart =
       [&](const MedOp &Call) -> std::optional<int64_t> {
     const auto P = CallSP.find(&Call);
@@ -1108,23 +1563,30 @@ bool hasMIPSSourceReturnTargets(
     const auto Start = ConfinedStart ? ConfinedStart : SharedPrivateStart;
     return Start && At && *At >= *Start && *At + Op.Inputs[1].Size <= 0;
   };
-  // A caller may publish the last call's opaque result through an output
-  // parameter. That cannot expose this frame to an earlier call. Do not mark
-  // the value non-frame: prove the destination independently and require a
-  // terminal suffix that cannot observe the publication. The reaching-store
-  // walk still checks the actual address of every write to the saved link.
-  const auto TerminalResultStore = [&](const MedBlock &Block, const MedOp &Op) {
-    const auto &V = Op.Inputs[1];
-    if (!MayForward || !QualifiedMemory || !MergeStores.empty() ||
-        PrivateStores || !SavedFPRs.empty() || !Calls.empty() ||
-        !Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN ||
-        V.Kind != MedVar::Reg || V.RegOff != TRI.IntReturnReg ||
-        V.Size != TRI.addressRegisterBytes())
+  // Check the possible publication at the actual store. Neither this nor
+  // a callee's result proves that the saved link survived any given write.
+  const auto ResultStore = [&](const MedBlock &Block, const MedOp &Op) {
+    if ((!MayForward && !isMIPSO32(Target)) || !QualifiedMemory ||
+        !MergeStores.empty() || PrivateStores || !SavedFPRs.empty() ||
+        !Calls.empty())
       return false;
-    const auto D = Definitions.find(V);
-    if (D.Ambiguous || !D.Op ||
+    // SB, SH and a word store from a wide GPR take the low bytes of v0.
+    // Follow the value sampled by the store, never a later write to v0.
+    const MedVar *Result = &Op.Inputs[1];
+    auto D = Definitions.find(*Result);
+    if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::SUBBYTES &&
+        medScalarByteProjectionIsValid(*D.Op) && !D.Op->Inputs[1].ConstVal) {
+      Result = &D.Op->Inputs[0];
+      D = Definitions.find(*Result);
+    }
+    if (Result->Kind != MedVar::Reg || Result->RegOff != TRI.IntReturnReg ||
+        Result->Size != TRI.addressRegisterBytes() || D.Ambiguous || !D.Op ||
         (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
         !IsNonFrame(Op.Inputs[0]))
+      return false;
+    // A terminal publication cannot expose the frame to an earlier call.
+    // An opaque result still requires a suffix that cannot observe it.
+    if (!Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
       return false;
     for (const auto &After :
          llvm::ArrayRef(Block.Ops).drop_front(&Op - Block.Ops.data() + 1)) {
@@ -1177,9 +1639,11 @@ bool hasMIPSSourceReturnTargets(
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
             !PrivateFrameStore(Op) && !Guarded.Spills.contains(&Op) &&
             !IsNonFrame(Op.Inputs[1]) &&
-            (TransferEnd || !TerminalResultStore(Block, Op)))
+            (TransferEnd || !ResultStore(Block, Op)))
           return false;
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+          continue;
+        if (RestoreTails && Op.IsTailCall)
           continue;
         if (!Op.NumInputs || !IsNonFrame(Op.Inputs[0]))
           return false;
@@ -1207,6 +1671,18 @@ bool hasMIPSSourceReturnTargets(
   const auto FrameIsPrivate = [&] {
     if (!UnexposedFrame) {
       UnexposedFrame = !HasCalls || FrameIsUnexposed(mips::GuardedCalls{});
+      if (!*UnexposedFrame && QualifiedMemory && !PrivateStores &&
+          SavedFPRs.empty() && MergeStores.empty() &&
+          Format == BinaryFormat::ELF && !ImportedBuffers.empty()) {
+        mips::GuardedCalls Buffers;
+        auto End =
+            boundedBufferEnd(Function, TRI, ImportedBuffers, ClosedPrivateStart,
+                             Definitions, Buffers, Remaining);
+        if (End && FrameIsUnexposed(Buffers, End)) {
+          BorrowEnd = End;
+          UnexposedFrame = true;
+        }
+      }
       if (!*UnexposedFrame && MayForward && QualifiedMemory) {
         const auto BlockEntrySP = [&](int Id) -> std::optional<int64_t> {
           const auto It = BlockSP.find(Id);
@@ -1219,13 +1695,21 @@ bool hasMIPSSourceReturnTargets(
           UnexposedFrame = FrameIsUnexposed(Guarded);
         // A bounded write only protects the suffix above it. Never publish
         // this narrower fact as privacy of arbitrary spills or record fields.
-        if (!*UnexposedFrame && IsByteTransferSlot && Calls.empty() &&
-            !PrivateStores && SavedFPRs.empty() && MergeStores.empty() &&
+        if (!*UnexposedFrame && IsByteTransferSlot && !PrivateStores &&
+            SavedFPRs.empty() && MergeStores.empty() &&
             Format == BinaryFormat::ELF) {
+          // A single unaccounted call invalidates the common write bound.
+          size_t Count = 0;
+          for (const auto &[Block, Sites] : NativeCalls)
+            llvm::append_range(DestinationCalls[Block], Sites);
+          for (const auto &Entry : DestinationCalls)
+            Count += Entry.second.size();
+          if (Count != CallCount)
+            return false;
           mips::GuardedCalls Transfers;
-          auto End = boundedDestinationEnd(NativeCalls, TRI, IsByteTransferSlot,
-                                           CallPrivateStart, Offset, Transfers,
-                                           Remaining);
+          auto End = boundedDestinationEnd(DestinationCalls, TRI,
+                                           IsByteTransferSlot, CallPrivateStart,
+                                           Offset, Transfers, Remaining);
           if (End && FrameIsUnexposed(Transfers, End)) {
             BorrowEnd = End;
             UnexposedFrame = true;
@@ -1276,7 +1760,7 @@ bool hasMIPSSourceReturnTargets(
             return Start && At >= *Start && At + Size <= 0;
           };
           const auto Reaching = safety::detail::reachingStackValues(
-              Function, Definition.Block->Id,
+              StackGraph(), Definition.Block->Id,
               int(&Op - Definition.Block->Ops.data()), *At, LinkBytes, Offset,
               [&](const MedVar &V) {
                 return HasCalls ? !IsNonFrame(V) : !V.isConst();
@@ -1301,6 +1785,12 @@ bool hasMIPSSourceReturnTargets(
     Results.emplace(Identity, Valid);
     return Valid;
   };
+  for (const auto *Exit : TailExits) {
+    const auto *Link =
+        restoredTailLink(Function, *Exit, Graph, LinkBytes, Remaining);
+    if (!Link || !Prove(*Link))
+      return false;
+  }
   const auto RecordCall =
       [&](const MedOp &Call) -> std::optional<mips::RecordFrameCall> {
     const auto It = Calls.find(&Call);
@@ -1371,9 +1861,59 @@ bool hasMIPSSourceReturnTargets(
     return false;
   // BorrowEnd was set only after checking every call, every ordinary store
   // and the full link save. Do not expose this fact for unbounded effects.
-  if (Frames)
+  if (Frames) {
     Frames->NeedsCallees = false;
-  if (Frames && BorrowEnd)
+    Frames->NeededResultTarget = InvalidVA;
+  }
+  if (CheckLeaf) {
+    const auto &B = Function.Blocks.front();
+    const MedVar *Result = nullptr;
+    if (B.Preds.empty() && B.Succs.empty() && B.Phis.empty() &&
+        !B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN &&
+        B.Ops.size() <= Remaining) {
+      Remaining -= B.Ops.size();
+      for (const auto &Op : llvm::ArrayRef(B.Ops).drop_back()) {
+        if (Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+            Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
+            Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR ||
+            (Op.Opcode == NdOp::INTRINSIC &&
+             !isMemoryPreservingGuard(Op, Target))) {
+          Result = nullptr;
+          break;
+        }
+        const auto &Out = Op.Output;
+        if (Out.Kind == MedVar::Reg && Out.Size &&
+            Out.RegOff < TRI.IntReturnReg + TRI.FullRegWidth &&
+            TRI.IntReturnReg < Out.RegOff + Out.Size)
+          Result = &Out;
+      }
+      if (Result && Result->RegOff == TRI.IntReturnReg &&
+          Result->Size == TRI.FullRegWidth && IsNonFrame(*Result))
+        Frames->ReturnedWord = MemoryAddresses.empty()
+                                   ? WordOrigin::NonFrame
+                                   : WordOrigin::ExternalRead;
+    }
+  }
+  if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
+      SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&
+      llvm::any_of(ImportedPointers, [](const auto &Pointer) {
+        return Pointer.Origin == MIPSImportedPointer::Allocation;
+      })) {
+    const auto Allocates = [&](const MedOp &Call) {
+      const auto It = Calls.find(&Call);
+      // A resize may keep an old buffer unrelated to the caller's arguments.
+      // Only malloc and calloc have exclusively size arguments.
+      return It != Calls.end() &&
+             It->second.PointerOrigin == MIPSImportedPointer::Allocation &&
+             Call.ScalarCallSignature &&
+             !Call.ScalarCallSignature->Scalars.front().Pointer &&
+             Call.Output.Size == TRI.PointerSize && IsNonFrame(Call.Output);
+    };
+    if (mips::returnsAllocation(Function, Target, Definitions, Graph, Allocates,
+                                Remaining))
+      Frames->ReturnedWord = WordOrigin::NonFrame;
+  }
+  if (Frames && BorrowEnd && !RestoreTails)
     Frames->WritesBelowEntry =
         llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
           return llvm::all_of(B.Ops, [&](const MedOp &Op) {

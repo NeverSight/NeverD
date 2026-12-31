@@ -166,7 +166,7 @@ RegisterModel neverd::fast::avrRegisterModel(const BinaryImage &Image) {
   Model.StackWindowBase = avr::reg::DataSpace;
   Model.StackWindowBytes = 2;
   Model.KeepsConvention = keepsAVRConvention;
-  Model.FuseRuns = fuseAVRRuns;
+  Model.SettleGraph = fuseAVRRuns;
   // Arguments on the stack lie two bytes each, as wide as a pair, above
   // the address the call returns to: three bytes on the cores with a
   // 22-bit program counter, as GCC lays them out there too.

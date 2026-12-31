@@ -150,6 +150,9 @@ private:
   /// scales, where every way into \p Block scaled the index already, as a
   /// delay slot of the guard's branch does; NoValue where none did.
   Value rescaledTable(Value Destination, uint32_t Block);
+  Value indexFromOffset(Value Offset, uint32_t Block, unsigned Shift);
+  bool signedPointerTable(Value V, uint32_t Block, JumpTableShape &Shape,
+                          int64_t &SlotBase);
   /// What \p Block stored whole in the frame slot of \p Size bytes at
   /// \p Offset before memory stood as it does under \p Order, with no
   /// statement after that store that the route takes to change the frame:
@@ -412,6 +415,103 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
   return Result;
 }
 
+Value Resolver::indexFromOffset(Value Offset, uint32_t Block, unsigned Shift) {
+  const unsigned Bytes = Values.node(Offset).Size;
+  // Every way in has to give the offset as a value scaled by the entry's
+  // size: its low bits are then clear, and the offset over that size is the
+  // index.
+  const fast::Block &G = Graph.Blocks[Block];
+  if (Block == Graph.Entry || G.ExceptionEntry || !G.PredCount || Bytes > 8)
+    return NoValue;
+  for (uint32_t K = 0; K < G.PredCount; ++K) {
+    const uint32_t Pred = Graph.Preds[G.FirstPred + K];
+    if (!Body.Blocks[Pred].Evaluated || Pred == Block)
+      return NoValue;
+    Memo.clear();
+    const Value Before = pullBack(Offset, Block, Pred, 0);
+    if (Before == NoValue || !Values.isOperation(Before, NdOp::INT_LEFT) ||
+        Values.node(Before).Size != Bytes ||
+        Values.asConstant(Values.node(Before).B) !=
+            std::optional<uint64_t>(Shift))
+      return NoValue;
+  }
+  const Value Count = Values.constant(Shift, Bytes);
+  return Values.operation(NdOp::INT_RIGHT, Bytes, Offset, Count);
+}
+
+// An ABI such as MIPS n32 carries both slot addresses and code pointers
+// in wider registers. A relative jump uses sext32(gp + load32(slot)) with
+// slot = sext32(base + index * 4) + displacement. The additions on opposite
+// sides of each extension must remain in their original widths.
+bool Resolver::signedPointerTable(Value V, uint32_t Block,
+                                  JumpTableShape &Shape, int64_t &SlotBase) {
+  const unsigned Bytes = Registers.SignedPointerBytes;
+  const auto Widens = [&](Value X) {
+    return Values.isOperation(X, NdOp::INT_SEXT) &&
+           Values.node(X).Size == Registers.AddressBytes &&
+           Values.node(Values.node(X).A).Size == Bytes;
+  };
+  if (Bytes != sizeof(uint32_t) || !Widens(V))
+    return false;
+
+  const Value Target = Values.node(V).A;
+  const bool Relative = Values.isOperation(Target, NdOp::INT_ADD);
+  const Value Base = Relative ? Values.node(Target).B : NoValue;
+  if (Relative &&
+      (!Values.isConstant(Base) || Values.node(Base).Size != Bytes ||
+       Values.node(Base).Aux != ValueGraph::IsAddress))
+    return false;
+  const auto Read = Values.node(Relative ? Values.node(Target).A : Target);
+  if (Read.Kind != ValueKind::Load || Read.Aux || Read.Size != Bytes)
+    return false;
+  Value Address = Read.A;
+  int64_t Displacement = 0;
+  if (Values.isOperation(Address, NdOp::INT_ADD)) {
+    const auto &Add = Values.node(Address);
+    if (Add.Size != Registers.AddressBytes || !Values.isConstant(Add.B) ||
+        Values.node(Add.B).Aux)
+      return false;
+    Displacement = static_cast<int64_t>(Values.constantBits(Add.B));
+    if (!llvm::isInt<16>(Displacement))
+      return false;
+    Address = Add.A;
+  }
+  if (!Widens(Address))
+    return false;
+  const Value Inner = Values.node(Address).A;
+  const auto Sum = Values.node(Inner);
+  if (!Values.isOperation(Inner, NdOp::INT_ADD) || !Values.isConstant(Sum.B) ||
+      Values.node(Sum.B).Size != Bytes)
+    return false;
+  Value Index = NoValue;
+  uint64_t Table = 0;
+  if (!matchScaledIndex(Values, Inner, Bytes, Bytes, Index, Table)) {
+    if (!Values.isOperation(Sum.A, NdOp::SUBBYTES) ||
+        Values.node(Sum.A).Size != Bytes ||
+        Values.asConstant(Values.node(Sum.A).B) != 0 ||
+        Values.node(Values.node(Sum.A).A).Kind != ValueKind::Entry)
+      return false;
+    // The guard's delay slot may have scaled the index on the way here.
+    Index = indexFromOffset(Sum.A, Block, llvm::countr_zero(Bytes));
+    if (!Index)
+      return false;
+    Table = Values.constantBits(Sum.B);
+  }
+
+  SlotBase = llvm::SignExtend64<32>(Table);
+  const int64_t Start = SlotBase + Displacement;
+  if (!llvm::isInt<32>(Start) || Start % int64_t(Bytes))
+    return false;
+  Shape.Index = Index;
+  Shape.Table = uint32_t(Start);
+  Shape.EntryBytes = Bytes;
+  Shape.Entries = Relative ? JumpTableShape::Entry::SignedWordOffset
+                           : JumpTableShape::Entry::Address;
+  Shape.Base = Relative ? Values.constantBits(Base) : 0;
+  Shape.Shift = 0;
+  return true;
+}
+
 Value Resolver::rescaledTable(Value Destination, uint32_t Block) {
   // The table's entry, as the general forms read it: the destination, or
   // what it adds to a base, widened or not.
@@ -436,25 +536,10 @@ Value Resolver::rescaledTable(Value Destination, uint32_t Block) {
   const Value Offset = Address.A;
   const unsigned Bytes = Values.node(Offset).Size;
   const uint64_t Shift = llvm::countr_zero(unsigned(Read.Size));
-  // Every way in has to give the offset as a value scaled by the entry's
-  // size: its low bits are then clear, and the offset over that size is the
-  // index.
-  const fast::Block &G = Graph.Blocks[Block];
-  if (G.PredCount == 0 || Bytes > 8)
+  const Value Index = indexFromOffset(Offset, Block, Shift);
+  if (!Index)
     return NoValue;
-  for (uint32_t K = 0; K < G.PredCount; ++K) {
-    const uint32_t Pred = Graph.Preds[G.FirstPred + K];
-    if (!Body.Blocks[Pred].Evaluated || Pred == Block)
-      return NoValue;
-    Memo.clear();
-    const Value Before = pullBack(Offset, Block, Pred, 0);
-    if (Before == NoValue || !Values.isOperation(Before, NdOp::INT_LEFT) ||
-        Values.asConstant(Values.node(Before).B) !=
-            std::optional<uint64_t>(Shift))
-      return NoValue;
-  }
   const Value Count = Values.constant(Shift, Bytes);
-  const Value Index = Values.operation(NdOp::INT_RIGHT, Bytes, Offset, Count);
   const Value Scaled = Values.operation(NdOp::INT_LEFT, Bytes, Index, Count);
   if (!Values.isOperation(Scaled, NdOp::INT_LEFT))
     return NoValue;
@@ -1168,6 +1253,43 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
   const ValueNode &C = Values.node(Test.Condition);
   if (C.Kind != ValueKind::Operation)
     return false;
+  // A checked unsigned bound below the sign bit proves the index is
+  // nonnegative. A signed comparison with a nonnegative constant can then
+  // repeat or tighten it. On n32 the guard and the table address can sign
+  // extend the very same byte to different widths.
+  if (Best && Best->Checked &&
+      (C.Opcode == NdOp::INT_SLESS || C.Opcode == NdOp::INT_SLESSEQUAL)) {
+    const auto TestsIndex = [&](Value V) {
+      if (V == Index)
+        return true;
+      if (!Values.isOperation(V, NdOp::INT_SEXT) ||
+          !Values.isOperation(Index, NdOp::INT_SEXT))
+        return false;
+      const Value Source = Values.node(Index).A;
+      return Values.node(V).A == Source &&
+             Values.node(Source).Size < Values.node(Index).Size &&
+             Values.node(Source).Size < Values.node(V).Size;
+    };
+    const bool IndexLeft = TestsIndex(C.A);
+    if (IndexLeft || TestsIndex(C.B)) {
+      const Value Limit = IndexLeft ? C.B : C.A;
+      const auto K = Values.asConstant(Limit);
+      const unsigned Bytes = Values.node(Index).Size;
+      const unsigned Tested = Values.node(IndexLeft ? C.A : C.B).Size;
+      if (!K || !Bytes || Bytes > sizeof(uint64_t) || !Tested ||
+          Tested > sizeof(uint64_t) || Values.node(Limit).Size != Tested ||
+          !llvm::isUIntN(8 * Bytes - 1, Best->Most) ||
+          !llvm::isUIntN(8 * Tested - 1, *K))
+        return false;
+      const bool Inclusive = (C.Opcode == NdOp::INT_SLESSEQUAL) == Test.Holds;
+      // A stricter lower bound would remove cases at the start of the table.
+      if (IndexLeft != Test.Holds)
+        return Inclusive && *K == 0;
+      if (!Inclusive && !*K)
+        return false;
+      return Tighten(*K - !Inclusive);
+    }
+  }
   // A test of order between values neither of which is a number, as a
   // check of an index against a length: a table's bound is a number.
   if (C.Opcode == NdOp::INT_LESS || C.Opcode == NdOp::INT_LESSEQUAL ||
@@ -1184,6 +1306,11 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
     Side = C.B;
   if (!K)
     return true;
+  // A joined register tested against zero may carry a comparison made
+  // separately on each incoming edge. Read it there with that edge's
+  // choice of index before discarding it as an unrelated equality.
+  const bool MayCarryTest =
+      *K == 0 && Values.node(Side).Kind == ValueKind::Entry;
   const unsigned Bytes = Values.node(Side).Size;
   const uint64_t Mask =
       Bytes >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Bytes * 8)) - 1;
@@ -1197,15 +1324,17 @@ bool Resolver::readGuard(const Guard &Test, Value Index,
     // A value the index is not.
     if (const ValueNode &S = Values.node(Side);
         S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_AND)
-      if (AtMost(Side, *K) == std::optional<uint64_t>(*K))
+      if (AtMost(Side, *K) == std::optional<uint64_t>(*K)) {
         Excluded.push_back(*K);
-    return true;
+        return true;
+      }
+    return !MayCarryTest;
   }
   if (Tighten(AtMost(Side, *K)))
     return true;
   const ValueNode &S = Values.node(Side);
   if (S.Kind != ValueKind::Operation)
-    return true;
+    return !MayCarryTest;
   // Bits a mask keeps all clear: the value is no larger than the rest.
   if (S.Opcode == NdOp::INT_AND && *K == 0)
     if (const std::optional<uint64_t> Kept = Values.asConstant(S.B)) {
@@ -1375,6 +1504,8 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
     const std::optional<uint64_t> Entry = offsetEntry(At, Shape.EntryBytes);
     if (!Entry)
       return std::nullopt;
+    if (Shape.Entries == JumpTableShape::Entry::SignedWordOffset)
+      return uint32_t(Shape.Base + *Entry);
     const uint64_t Offset = Shape.Entries == JumpTableShape::Entry::SignedOffset
                                 ? static_cast<uint64_t>(llvm::SignExtend64(
                                       *Entry, Shape.EntryBytes * 8))
@@ -1411,7 +1542,7 @@ std::optional<uint64_t> Resolver::destinationOf(const JumpTableShape &Shape,
   std::optional<uint64_t> Slot = objectCodePointer(Image, At);
   if (!Slot)
     Slot = settledAddress(Image, Names.RelocatedAt, Names.RelativeAt, At,
-                          Registers.AddressBytes);
+                          Shape.EntryBytes);
   Settled = Slot.has_value();
   return Slot;
 }
@@ -1823,10 +1954,18 @@ static const Section *mappedJumpSlot(const BinaryImage &Image, va_t At,
 bool Resolver::throughTable(const Statement &S, Value Destination,
                             uint32_t Block, bool FrameGivenBack,
                             ResolvedJump &Jump) {
+  int64_t SlotBase = 0;
+  bool SignedAddress = false;
   JumpTableShape Shape;
   const auto Match = [&](Value V) {
-    return Registers.MatchJumpTable &&
-           Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
+    if (!Registers.MatchJumpTable)
+      return false;
+    if (Registers.SignedPointerBytes &&
+        signedPointerTable(V, Block, Shape, SlotBase)) {
+      SignedAddress = true;
+      return true;
+    }
+    return Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
   };
   bool Matched = Match(Destination);
   // A delay slot of the guard's branch may scale the index before the jump's
@@ -1931,6 +2070,20 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       return true;
     }
     const uint64_t Count = Cases.empty() ? *Bound - First + 1 : Cases.size();
+    if (SignedAddress) {
+      // Sign extension of the slot address must be linear across all cases.
+      const auto Last = static_cast<int64_t>(*Bound * Shape.EntryBytes);
+      const uint64_t Size = Count * Shape.EntryBytes;
+      if (!OfTheTable || First || !llvm::isInt<32>(SlotBase + Last) ||
+          !llvm::isInt<32>(llvm::SignExtend64<32>(Shape.Table) + Last) ||
+          Shape.Table + Size > (uint64_t{1} << 32) || Image.IsRelocatable ||
+          !Image.readOnlyAfterRelocations(Shape.Table, Size) ||
+          Image.functionHasBytePatch(FunctionEntry) ||
+          Image.hasBytePatchIn(Shape.Table, Size)) {
+        Jump.Why = "its jump table has no fixed range of slots";
+        return true;
+      }
+    }
     // A mapped but unproved PE32 slot can still supply the original
     // runtime destination. Never carry a partial case list across a
     // failed read. For a table in code require independent work or a

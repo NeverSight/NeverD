@@ -684,6 +684,31 @@ TEST(X86RepState, PipelinePreservesAllFamiliesAcrossModesAndFormats) {
         }
 }
 
+TEST(X86RepState, NativeFeaturesIncludeSharedIndirectTargets) {
+  auto Compare = HighExpr::makeCall("compare", 0, {});
+  Compare->IntrinsicId = Intrinsic::X86RepCmpsState;
+  auto Release = HighExpr::makeCall(
+      "release", 0,
+      {HighExpr::makeConst(0, 8),
+       HighExpr::makeConst(X86AmxStateVersion | unsigned(X86AmxOp::Release),
+                           4)});
+  Release->IntrinsicId = Intrinsic::X86AMXState;
+  auto Target = HighExpr::makeCall("choose", 0, {Compare, Release});
+  HighFunc F;
+  for (unsigned I = 0; I != 2; ++I) {
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall("", 0, {});
+    Statement.CallExpr->IsIndirectCall = true;
+    Statement.CallExpr->IndirectTarget = Target;
+    F.Body.push_back(Statement);
+  }
+
+  const auto Text = x86NativeFunctionPreamble(F, Arch::X64);
+  EXPECT_NE(Text.find("target(\"amx-tile,sahf\")"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("target(\"sahf\")"), std::string::npos) << Text;
+}
+
 TEST(X86RepState, MixedNativeFeaturesRetainComparisonFlagSupport) {
   HighFunc F;
   for (auto Id : {Intrinsic::X86RepCmpsState, Intrinsic::X86Encls,

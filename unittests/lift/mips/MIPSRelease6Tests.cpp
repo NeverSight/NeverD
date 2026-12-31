@@ -69,6 +69,18 @@ protected:
   }
 };
 
+TEST_P(MIPSRelease6, RegisterTrapsRemainButImmediateTrapsAreRemoved) {
+  NdOpEmulator E(Image);
+  E.setStrictMode(true);
+  E.setRegister(mipsreg::A0, 1);
+  E.setRegister(mipsreg::A1, 0);
+  run(0x008501f4, E); // teq a0,a1,7
+  ASSERT_FALSE(Ops.empty());
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, uint64_t(Intrinsic::MIPSTrapIf));
+  for (unsigned Kind : {0u, 1u, 2u, 3u, 4u, 6u})
+    EXPECT_EQ(decode(0x04880000 | (Kind << 16)), 0);
+}
+
 #ifdef NEVERD_MIPS_UNICORN_REFERENCE
 TEST_P(MIPSRelease6, ScalarFPUCommitsFlagsAndSuppressesFaultingDestinations) {
   auto FPU = emulation::createScalarFPExecutor(GetParam());

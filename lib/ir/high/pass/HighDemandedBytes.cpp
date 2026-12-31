@@ -25,6 +25,7 @@
 #include "HighDCEDetail.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/HighSourceFlow.h"
@@ -420,10 +421,7 @@ private:
     const auto Enqueue = [&](const ExprPtr &E) {
       if (!E || (E->Operands.empty() && !E->IndirectTarget))
         return; // No operand demand to seed, even for an observable leaf.
-      // Edges and roots retain shared ownership during this unchanged walk.
-      // A sole owner needs no visited entry: repeated paths or a reachable
-      // cycle must first pass a node with more than one owning reference.
-      if (E.use_count() == 1 || Seen.insert(E.get()).second)
+      if (firstVisitThroughOwner(E, Seen))
         Stack.push_back(E.get());
     };
     Enqueue(Root);

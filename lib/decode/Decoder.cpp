@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/AVR/AVRLifter.h"
@@ -269,8 +270,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
         (Historical ? (Historical > 5 || Revision ||
                        isMIPS64(TheArch) != (Historical >= 3) ||
                        isMIPSCompressedMode(Mode))
-                    : (Revision != 1 && Revision != 2 && Revision != 3 &&
-                       Revision != 5 && Revision != 6)) ||
+                    : (!mips::isPreR6Release(Revision) && Revision != 6)) ||
         (Revision == 1 && Mode == InstructionMode::MicroMIPS) ||
         (Revision > 2 && Mode == InstructionMode::MIPS16)) {
       syncError() << "unsupported MIPS instruction mode\n";
@@ -408,6 +408,17 @@ bool Decoder::initAVR() {
   return true;
 }
 
+void Decoder::setMIPSTimingMarks(bool On) {
+  MIPSTimingMarks = KeepMIPSTimingMarks = On;
+  if (MIPS)
+    MIPS->setTimingMarks(On);
+}
+
+void Decoder::readsWholeFunctions() {
+  if (!KeepMIPSTimingMarks && MIPSTimingMarks)
+    setMIPSTimingMarks(false);
+}
+
 void Decoder::configureFor(const BinaryImage &Img) {
   RISCV = Img.RISCV;
   if (isAVR(TargetArch) && Img.AVR)
@@ -428,6 +439,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
       MIPSR5900 = R5900;
     }
     MIPS->setR5900Enabled(R5900);
+    MIPS->setTimingMarks(MIPSTimingMarks);
     MIPS->setMIPS16Enabled(Img.MIPS && Img.MIPS->HasMIPS16);
     MIPS->setMTEnabled(Img.MIPS && Img.MIPS->HasMT);
     MIPS->setMIPS16E2Enabled(Img.MIPS && Img.MIPS->HasMIPS16 &&

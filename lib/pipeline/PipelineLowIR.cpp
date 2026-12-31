@@ -33,6 +33,7 @@
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
@@ -4899,6 +4900,11 @@ ImportPrototypeArguments importPrototypeArguments(
       // Every adapter reads this same declaration. Convert its type graph
       // once, including a missing declaration, before classifying its parts.
       std::optional<FunctionSym> Function = Declared(Name);
+      // MIPS needs the scalar widths before assigning physical arguments
+      // and proving which result bytes a subsequent spill can preserve.
+      if (!Function && isMIPS(Img.Arch) && Img.isELF())
+        Function =
+            libc::gnuImportPrototype(Name, libc::libcVariantOf(Img), Img.Arch);
       if (!Function)
         Function =
             libc::runtimeVariadicPrototype(Name, Img.Arch, Img.abiFormat());
@@ -4980,6 +4986,12 @@ ImportPrototypeArguments importPrototypeArguments(
                   isMIPS(Img.Arch) ? Img.instructionModeAt(Addr).value_or(
                                          InstructionMode::Default)
                                    : InstructionMode::Default)) {
+            // On MIPS a scalar layout also covers all-GPR calls. It owns
+            // the result kind and width as well as the argument locations.
+            // Binding the argument-only contract first would hide that
+            // result, or bind both contracts for a call with no arguments.
+            if (isMIPS(Img.Arch))
+              Result.IntegerArguments.erase(Addr);
             Result.FloatingArguments.emplace(Addr, std::move(*Floating));
             Result.PrototypeDeclared.insert(Addr);
             if (isUserFunctionDeclaration(*Function))
@@ -6544,6 +6556,40 @@ bool computeCallRegisterEffects(
 }
 } // namespace
 
+MIPSImportBindings omittedMIPSImports(const BinaryImage &Image,
+                                      const PipelineResult &Result,
+                                      const DebugContext *Debug) {
+  // A selection containing only direct local calls may not have needed
+  // any of the slots or stubs used by the body it left out. Classify each
+  // missing import once, under the same declarations and overrides.
+  MIPSImportBindings Bindings{Result.CallEntryFloatingArguments.get(),
+                              Result.CallUserPrototypes.get()};
+  const auto *Convention =
+      callArgumentConvention(Image.Arch, Image.abiFormat());
+  if (!Convention || !Convention->ImportArgumentsFromPrototype)
+    return Bindings;
+  std::vector<va_t> Missing;
+  const auto Collect = [&](va_t Address) {
+    if (Address && !Bindings.Signatures.contains(Address) &&
+        !Bindings.UserPrototypes.contains(Address))
+      Missing.push_back(Address);
+  };
+  for (const Import &Imp : Image.Imports)
+    Collect(Imp.IATAddr);
+  for (const auto &[Address, Index] : Image.ImportStubIndices)
+    Collect(Address);
+  for (const auto &[Address, Name] : Image.ImportPtrSlots)
+    Collect(Address);
+  if (!Missing.empty()) {
+    auto Imported = importPrototypeArguments(
+        Image, {}, {}, Convention->StackArgumentSummary, Debug,
+        /*RegisterArguments=*/true, nullptr, nullptr, &Missing);
+    Bindings.Signatures.merge(Imported.FloatingArguments);
+    Bindings.UserPrototypes.merge(Imported.UserDeclared);
+  }
+  return Bindings;
+}
+
 struct PipelineAnalysisCache::Impl {
   static std::map<std::string, uint16_t>
   declaredX87Imports(const BinaryImage &Image, const DebugContext *Debug) {
@@ -7839,6 +7885,9 @@ void Pipeline::buildLowIR(
       AuditIt->LiftedInstructions = Low.LiftedInstructionCount;
       AuditIt->DecodeFailures = Low.DecodeFailureAddresses;
       AuditIt->UnsupportedInstructions = Low.UnsupportedInstructionAddresses;
+      if (!Low.UnsupportedInstructionAddresses.empty())
+        if (const auto Hazard = mips::findTimingHazard(Img, Low))
+          AuditIt->Diagnostic = mips::timingHazardText(*Hazard);
       AuditIt->UnprovenReturns = Low.UnprovenReturnAddresses;
       AuditIt->TruncatedPaths = Low.TruncatedPathAddresses;
       // A failed path need not be the last one in address order. Keep

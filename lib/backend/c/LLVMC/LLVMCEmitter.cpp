@@ -1829,6 +1829,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
       OS << "#define _GNU_SOURCE 1\n";
     for (auto &H : Headers)
       OS << "#include <" << H << ">\n";
+    OS << c_library::messageLookupDirectives(Headers, libcVariant());
     OS << "\n";
     IncludedHeaders.insert(Headers.begin(), Headers.end());
     for (const auto *Prototype : HeaderPrototypes)

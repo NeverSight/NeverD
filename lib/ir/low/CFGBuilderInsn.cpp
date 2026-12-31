@@ -19,6 +19,7 @@
 #include "IndirectTailFrame.h"
 #include "LowInstructionSlice.h"
 #include "X86/LinuxPatchSites.h"
+#include "jumptable/JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -103,6 +104,34 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
                               addressTakenLabels(*CurrentImg));
     return JumpsWithin->count(Addr) != 0;
   };
+  // Retain a displaced, indexed word even when the GP, table bytes or
+  // selector cannot be authenticated. Adding an arbitrary load to GP alone
+  // says nothing about the presence of an indexed table.
+  if (isMIPS(CurrentImg->Arch))
+    for (const auto &Block : Func.Blocks) {
+      if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::INDIR_BR)
+        continue;
+      auto It = Insns.find(Block.Ops.back().Addr);
+      if (It == Insns.end() || !It->second.JumpTableTargets.empty())
+        continue;
+      const auto IndexedOffset = [&](const std::vector<LowOp> &Ops) {
+        const int At = mipsGPRelativeLoad(Ops, CurrentImg->Arch,
+                                          CurrentImg->getPointerSize(),
+                                          getInsnAlignment());
+        if (At < 0 || !Ops[At].NumInputs)
+          return false;
+        const LowOp &Read = Ops[At];
+        const auto &Address = Read.Inputs[Read.NumInputs >= 2 ? 1 : 0];
+        uint64_t Base, Index, Disp;
+        bool Scaled;
+        return analyzeTableLoadAddr(Ops, At - 1, Address, Base, Index, Scaled,
+                                    Disp) &&
+               Scaled && Disp;
+      };
+      if (IndexedOffset(Block.Ops) ||
+          IndexedOffset(collectPathOps(Block.StartAddr, It->first)))
+        It->second.IsTableBranch = true;
+    }
   bool Changed = false;
   for (auto &[Addr, Rec] : Insns) {
     // A lack of jump-table targets alone cannot establish a tail call. An

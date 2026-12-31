@@ -8,7 +8,7 @@
 /// The text around a command's result, which the whole command line and its
 /// light entry (entry/NeverDEntry.cpp) print alike: a load's progress, the
 /// lines a command's text opens with, the end of a run that is out of
-/// memory, and the file a whole image's pseudocode goes to.
+/// memory, and the file the fast route's pseudocode goes to.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -30,7 +30,8 @@ namespace neverd::cli {
 /// Says on standard error that \p Input is being loaded.
 void sayLoading(const std::filesystem::path &Input);
 
-/// Shows a load's progress on standard error (LoadProgress::Fn).
+/// Shows a load's progress on standard error (LoadProgress::Fn). A non-null
+/// context collects it in a std::string until the entry accepts the request.
 void showLoadProgress(void *Context, const char *Phase, unsigned long long Done,
                       unsigned long long Total, const char *Detail);
 
@@ -53,17 +54,20 @@ void printRunHeading(llvm::StringRef Command,
 /// its memory.
 void installOutOfMemoryReport();
 
-/// Where the pseudocode of a whole image goes: the file `-o` names, opened
-/// when the route gives its first bytes, or standard output. The route gives
-/// them once it has read every function, so a read that fails leaves an
-/// existing file as it was.
-class WholeImageText {
+/// Where the fast route's pseudocode goes: the file `-o` names, opened
+/// when the route gives its first bytes, or standard output. The route only
+/// writes after it has read the requested functions, so a read that fails
+/// leaves an existing file as it was.
+class FastTextOutput {
 public:
   /// Empty \p Path is standard output.
-  explicit WholeImageText(std::string Path) : Path(std::move(Path)) {}
+  explicit FastTextOutput(std::string Path) : Path(std::move(Path)) {}
 
   /// Takes a piece of the text (sdk::FastTextWrite); \p Text is this.
   static void write(void *Text, const char *Bytes, std::size_t Size);
+
+  /// Writes one selected function and reports the run's exit status.
+  int writeFunction(llvm::StringRef Page);
 
   /// Ends the text and says where it went. The run's exit status.
   int finish();

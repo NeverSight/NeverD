@@ -12,6 +12,7 @@
 #include "ReadOnlyBytesIndex.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
@@ -21,6 +22,7 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/object/ELFLayout.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -649,9 +651,114 @@ std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
 std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
                                                   uint64_t Size) const {
   const auto Owner = linkedELFReadOnlyDataOwner(Image, Address, Size);
-  if (!Owner)
+  if (!Owner || crossesObjectBoundary(Address, Size))
     return std::nullopt;
-  // Adjacent symbols in one .rodata section can become independent C
+  return Owner;
+}
+
+std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
+                                                       va_t Address,
+                                                       uint64_t Size,
+                                                       va_t OwnerVA) const {
+  if (!Image.isELF() ||
+      (Image.IsRelocatable ? OwnerVA == InvalidVA : !Anchor) ||
+      Address < Anchor || !Size || Size > InvalidVA - Address)
+    return std::nullopt;
+  const Section *Sec = Image.getSectionFor(Anchor);
+  const Segment *Seg = Image.getSegmentFor(Anchor);
+  if (!Sec || !Seg || (OwnerVA != InvalidVA && Sec->VA != OwnerVA) ||
+      !Sec->isReadable() || !Seg->isReadable() || Sec->isExecutable() ||
+      Seg->isExecutable() || Sec->isDebugInfo() || Sec->IsImageHeader ||
+      Sec->Size > InvalidVA - Sec->VA || Seg->Size > InvalidVA - Seg->VA ||
+      !rangeInBounds(Address - Sec->VA, Size, Sec->Size) ||
+      !rangeInBounds(Address - Seg->VA, Size, Seg->Size) ||
+      (Sec->Type != llvm::ELF::SHT_NOBITS &&
+       !rangeInBounds(Address - Seg->VA, Size, Seg->Data.size())) ||
+      Image.isELFHeaderByte(*Seg, Anchor) ||
+      Image.isELFHeaderByte(*Seg, Address))
+    return std::nullopt;
+  const auto Extent = Address - Anchor + Size;
+  for (const Section &Other : Image.Sections)
+    if (&Other != Sec && Other.Flags != SegmentFlags::None &&
+        overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  for (const Segment &Other : Image.Segments)
+    if (&Other != Seg && overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  if (crossesObjectBoundary(Address, Size))
+    return std::nullopt;
+  return Sec->VA;
+}
+
+std::optional<ELFIndexedData::DataTarget>
+ELFIndexedData::initialDataTarget(va_t Slot, uint64_t Size,
+                                  va_t OwnerVA) const {
+  const unsigned Width = Image.getPointerSize();
+  if (!Image.numbersAreAddresses() || (Width != 4 && Width != 8) ||
+      !sectionAnchorOwner(Slot, Slot, Width, OwnerVA) ||
+      Image.getSectionFor(Slot)->Type != llvm::ELF::SHT_PROGBITS ||
+      Image.hasBytePatchIn(Slot, Width) ||
+      hasConflictingFixups(Image, Slot, Width, /*Pointer=*/false))
+    return std::nullopt;
+  const auto *Bytes = mappedBytes(Image, Slot, Width, /*Immutable=*/false);
+  if (!Bytes)
+    return std::nullopt;
+  const va_t Target = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+  const auto Owner = sectionAnchorOwner(Target, Target, Size, InvalidVA);
+  if (!Owner || Image.hasBytePatchIn(Target, Size))
+    return std::nullopt;
+  const auto Type = Image.getSectionFor(Target)->Type;
+  if (Type != llvm::ELF::SHT_PROGBITS && Type != llvm::ELF::SHT_NOBITS)
+    return std::nullopt;
+  return DataTarget{Target, *Owner};
+}
+
+std::optional<ELFIndexedData::Array>
+ELFIndexedData::relativeArray(va_t Table, uint64_t Count, va_t OwnerVA) const {
+  constexpr auto Word = sizeof(int32_t);
+  if (Count < 2 || Count > limits::kMaxRelativeTableSpanBytes / Word)
+    return std::nullopt;
+  const auto Storage = readOnlyOwner(Table, Count * Word);
+  if (!Storage || (OwnerVA != InvalidVA && *Storage != OwnerVA))
+    return std::nullopt;
+  const auto Bytes = readImmutableImageBytes(Image, Table, Count * Word);
+  if (!Bytes)
+    return std::nullopt;
+  const auto Offset = [&](size_t I) -> int64_t {
+    return std::bit_cast<int32_t>(
+        llvm::support::endian::read32le(Bytes->data() + I * Word));
+  };
+  const int64_t First = Offset(0);
+  const int64_t Stride = Offset(1) - First;
+  if (Stride <= 0 ||
+      uint64_t(Stride) > limits::kMaxRelativeTableSpanBytes / Count)
+    return std::nullopt;
+  for (size_t I = 2; I < Count; ++I)
+    if (Offset(I) != First + int64_t(I) * Stride)
+      return std::nullopt;
+
+  // No storage between the two sections is needed. Rebuilding a pointer
+  // from the original delta would instead depend on the linker's placement
+  // of unrelated C objects.
+  const va_t Base = Table + uint64_t(First);
+  const uint64_t Size = Count * Stride;
+  if ((First < 0) != (Base < Table))
+    return std::nullopt;
+  const auto Owner = sectionAnchorOwner(Base, Base, Size, InvalidVA);
+  if (!Owner || *Owner == *Storage)
+    return std::nullopt;
+  const auto *Sec = Image.getSectionFor(Base);
+  if (!Sec || (Sec->Type != llvm::ELF::SHT_PROGBITS &&
+               Sec->Type != llvm::ELF::SHT_NOBITS))
+    return std::nullopt;
+  if (!(Sec->VA == Base && Sec->Size == Size) &&
+      Image.dataObjectSizeAt(Base) != Size)
+    return std::nullopt;
+  return Array{Base, uint64_t(Stride), *Owner};
+}
+
+bool ELFIndexedData::crossesObjectBoundary(va_t Address, uint64_t Size) const {
+  // Adjacent symbols in one section can become independent C
   // objects. Strip leaves the physical mapping as the remaining evidence.
   std::call_once(Init, [&] {
     auto Record = [&](va_t Base, uint64_t Bytes) {
@@ -667,9 +774,7 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
     llvm::sort(Boundaries);
   });
   const auto Next = llvm::upper_bound(Boundaries, Address);
-  if (Next != Boundaries.end() && *Next - Address < Size)
-    return std::nullopt;
-  return Owner;
+  return Next != Boundaries.end() && *Next - Address < Size;
 }
 
 bool supportsImmutableImageReads(const BinaryImage &Image) {

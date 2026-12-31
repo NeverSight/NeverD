@@ -457,6 +457,32 @@ TEST(LLVMCSourcePointers, AHeaderCanDeclareAnImportBesideItsRecordTag) {
   source_call_execution_test::checkSyntax(Source, {"-std=c11"});
 }
 
+TEST(LLVMCSourcePointers, PassFrameBytesToAHeaderObjectPointer) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i32 @sigemptyset(ptr)
+    define i32 @initialize() {
+      %frame = alloca [144 x i8], align 16
+      %set = getelementptr inbounds i8, ptr %frame, i64 8
+      %result = call i32 @sigemptyset(ptr %set)
+      ret i32 %result
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  ASSERT_NE(Source.find("#include <signal.h>"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("sigemptyset((void *)"), std::string::npos) << Source;
+  source_call_execution_test::checkSyntax(
+      Source, {"-std=gnu11", "-Werror=incompatible-pointer-types"});
+}
+
 TEST(LLVMCSourcePointers, StandaloneHeaderBooleanCompilesAsC17) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

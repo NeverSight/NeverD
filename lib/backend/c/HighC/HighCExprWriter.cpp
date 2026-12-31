@@ -2323,17 +2323,20 @@ HighCWriter::variadicOwnRoutineOfStub(const HighFunc &Func) const {
 }
 
 const HighFunc *HighCWriter::calledDefinition(const HighExpr &E) const {
-  if (E.IntrinsicId != Intrinsic::None || E.CallTarget.empty())
+  if (E.IntrinsicId != Intrinsic::None)
     return nullptr;
   auto It = DefinedFuncs.find(E.CallTarget);
-  if (It == DefinedFuncs.end() || !It->second)
+  const HighFunc *ByName =
+      E.CallTarget.empty() || It == DefinedFuncs.end() ? nullptr : It->second;
+  if (!ByName && (E.IsIndirectCall || !E.CallAddr || E.CallAddr == InvalidVA ||
+                  !DefinedFunctionsByAddress.count(E.CallAddr)))
     return nullptr;
   const std::string Identifier = callIdentifier(E);
-  if (functionIdentifier(*It->second) == Identifier)
-    return It->second;
-  // The name holds one of the definitions that share it, such as the second
-  // of two static `helper`s; a call to another is the one that took the
-  // call's identifier at its address.
+  if (ByName && functionIdentifier(*ByName) == Identifier)
+    return ByName;
+  // A direct call may still have an automatic name or none when the image
+  // names its definition. As with two static functions of one name, use
+  // the definition only when both the printed identifier and entry agree.
   const auto Named = DefinedFunctionsByIdentifier.find(Identifier);
   return Named != DefinedFunctionsByIdentifier.end() && Named->second &&
                  Named->second->Entry && Named->second->Entry == E.CallAddr
@@ -3875,16 +3878,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     return I < ArityFloats ? ArityIntegers + I : I - ArityFloats;
   };
   const llvm::StringRef HeaderCallee = headerDeclaredCallee(E);
-  const llvm::StringRef VaListCallee =
+  const llvm::StringRef LibraryCallee =
       !HeaderCallee.empty() ? HeaderCallee
       : !Defined && Callee && Callee->PrototypeFromCLibrary &&
               Name == Callee->Name && includesHeaderOf(Name)
           ? llvm::StringRef(Name)
           : llvm::StringRef();
   const auto VaListParameter =
-      VaListCallee.empty()
+      LibraryCallee.empty()
           ? std::nullopt
-          : libc::vaListParameter(VaListCallee, Opts.libcVariant());
+          : libc::vaListParameter(LibraryCallee, Opts.libcVariant());
   // Whether the argument at \p I passes to an object pointer of the routine
   // the header declares: one the unit declares no other way (HeaderCallee),
   // or a C library routine the type library declares, called by its own
@@ -3916,6 +3919,45 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     return Param && Param->Kind == NdTypeKind::Ptr && Param->Pointee &&
            Param->Pointee->Kind == NdTypeKind::Int &&
            Param->Pointee->Size == 1 && Param->Pointee->SourceName == "char";
+  };
+  // A fixed ELF may pass an absolute address as an ordinary integer.
+  // Only a declared read of those bytes can change its spelling, and
+  // only at this argument. Other uses of the same value remain numeric.
+  const auto FixedText = [&](const HighExpr &Arg,
+                             size_t I) -> std::optional<std::string> {
+    if (!Opts.Image || !Opts.Image->isELF() ||
+        !Opts.Image->numbersAreAddresses() || LibraryCallee.empty() ||
+        Defined || E.IsIndirectCall)
+      return std::nullopt;
+    const auto *Value = unwrapIntegerView(&Arg);
+    if (!Value || Value->Kind != ExprKind::Const ||
+        Value->ConstProvenance != ConstantAddressProvenance::Scalar ||
+        !Value->Type || Value->Type->Size != Opts.Image->getPointerSize() ||
+        constAddress(Arg) != Value->ConstVal || !ObjectPointerAt(I))
+      return std::nullopt;
+    const va_t Addr = Value->ConstVal;
+    if (!isImageDataAddress(Addr) || imageBackingAddress(Addr) ||
+        ImageObjects.count(Addr))
+      return std::nullopt;
+    if (NarrowStringAt(I) &&
+        libc::isCStringParameter(LibraryCallee.str(), static_cast<unsigned>(I)))
+      return imageStringLiteral(Opts.Image, Addr, /*AllowEmpty=*/true,
+                                /*Narrow=*/true, SharedRelocations);
+    // fwrite reads size * count bytes. A terminator in the middle is
+    // ordinary data, so a shorter literal cannot replace the buffer.
+    if (I ||
+        (LibraryCallee != "fwrite" && LibraryCallee != "fwrite_unlocked") ||
+        E.Operands.size() != 4 || !E.Operands[1] || !E.Operands[2])
+      return std::nullopt;
+    const auto Size = constAddress(*E.Operands[1]);
+    const auto Count = constAddress(*E.Operands[2]);
+    if (!Size || !Count || !*Size || !*Count)
+      return std::nullopt;
+    const auto Text = imageCString(Opts.Image, Addr, SharedRelocations);
+    if (Text && Text->UnitBytes == 1 && *Size <= Text->Bytes / *Count &&
+        Opts.Image->readOnlyAfterRelocations(Addr, Text->Bytes))
+      return Text->Literal;
+    return std::nullopt;
   };
   const MsvcCallee *Msvc = msvcMember(Name);
   // A call through a typed member that points to a function passes the
@@ -4158,6 +4200,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       }
       S += c_detail::printfArgument(*Expected, Text,
                                     printsPointer(*Value, Text));
+      continue;
+    }
+    if (const auto Text = FixedText(*Op, I)) {
+      S += *Text;
       continue;
     }
     // A string its parameter reads narrow prints as a narrow literal.
@@ -10358,6 +10404,19 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
     Cur = unwrapIntegerView(Cur);
     if (!Cur)
       return std::nullopt;
+    // The low pointer-width word of an n32 stack address is the same
+    // address in the source ABI. Keep looking for its actual frame root.
+    if (isMIPSN32(Opts.TheArch) && Cur->Kind == ExprKind::BinOp &&
+        Cur->Op == NdOp::SUBBYTES && Cur->Operands.size() == 2 &&
+        Cur->Operands[0] && Cur->Operands[1] &&
+        Cur->Operands[1]->Kind == ExprKind::Const &&
+        Cur->Operands[1]->ConstVal == 0 &&
+        integerViewWidth(*Cur) == sizeof(uint32_t) &&
+        integerViewWidth(*Cur->Operands[0]) == sizeof(uint64_t)) {
+      RequireKnownRoot = true;
+      Cur = Cur->Operands[0].get();
+      continue;
+    }
     if (Cur->Kind == ExprKind::BinOp && Cur->Op == NdOp::INT_AND &&
         Cur->Operands.size() == 2 && Cur->Operands[0] && Cur->Operands[1] &&
         Cur->Type && (Cur->Type->Size == 4 || Cur->Type->Size == 8)) {

@@ -17,9 +17,11 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -175,7 +177,7 @@ bool safeFrameValue(const ExprPtr &Root, std::set<LocalIdentity> &Dependencies,
     ExprPtr Expr;
     bool ChildrenReady = false;
   };
-  std::vector<Item> Work{{Root, false}};
+  llvm::SmallVector<Item> Work{{Root, false}};
   std::unordered_map<const HighExpr *, size_t> Costs;
   HighExprSet Active;
   while (!Work.empty()) {
@@ -499,7 +501,7 @@ ExprPtr replaceFrameLoads(const ExprPtr &Root,
     size_t Cost = 1;
     size_t Expansion = 0;
   };
-  std::vector<Item> Work{{Root, false}};
+  llvm::SmallVector<Item> Work{{Root, false}};
   std::unordered_map<const HighExpr *, Replacement> Rebuilt;
   while (!Work.empty()) {
     const auto [E, Ready] = Work.back();
@@ -625,7 +627,7 @@ bool recordFrameStore(const ExprPtr &Address, const ExprPtr &Value,
 // A Stack variable names a frame home, so reading it observes the frame
 // bytes a pending store may still provide.
 bool readsStackHome(const ExprPtr &Root) {
-  std::vector<const HighExpr *> Pending{Root.get()};
+  llvm::SmallVector<const HighExpr *> Pending{Root.get()};
   HighExprSet Seen;
   while (!Pending.empty()) {
     const HighExpr *E = Pending.back();
@@ -666,7 +668,7 @@ static void forwardLinearPrivateFrameLoads(
       (!Validated &&
        !isStraightLinePrivateFrameFunction(Body, Func, Architecture, Budget)))
     return;
-  std::map<LocalIdentity, unsigned> DefinitionCounts;
+  llvm::SmallDenseMap<LocalIdentity, unsigned> DefinitionCounts;
   for (const HighStmt &Stmt : Body)
     if (Stmt.Kind == StmtKind::Assign && Stmt.Dst->Kind == ExprKind::Var)
       ++DefinitionCounts[highSourceLocalIdentity(Stmt.Dst->Var)];
@@ -1235,7 +1237,11 @@ public:
       return false;
     State Entry;
     HighExprSet Seen;
+    // This scan never rewrites a slot. Borrow it until the scan finishes.
+    llvm::SmallVector<const ExprPtr *> Pending;
     walkStmts(Function.Body, [&](const HighStmt &T) {
+      if (!Complete)
+        return;
       // The graph owns edges, not every statement payload. Do not discard
       // extra effects or children on a malformed store while keeping its label.
       if (T.Kind == StmtKind::Store &&
@@ -1251,17 +1257,18 @@ public:
            !T.EHClauseBodies.empty()))
         Complete = false;
       forEachExpr(T, [&](const ExprPtr &Root) {
-        std::vector<ExprPtr> Pending{Root};
+        if (!Complete)
+          return;
+        Pending.push_back(&Root);
         while (!Pending.empty() && spend()) {
-          const auto E = Pending.back();
-          Pending.pop_back();
+          const ExprPtr &E = *Pending.pop_back_val();
           if (!E || !Seen.insert(E.get()).second)
             continue;
-          if (!hasValidShape(*E))
-            Complete = false;
           // An address-taken source local could change without an assignment.
-          if (E->Kind == ExprKind::Addr)
+          if (!hasValidShape(*E) || E->Kind == ExprKind::Addr) {
             Complete = false;
+            return;
+          }
           if (E->Kind == ExprKind::Var) {
             if (E->Var.Size && E->Type && E->Var.Size == E->Type->Size &&
                 E->Var.Kind != MedVar::Stack &&
@@ -1276,7 +1283,7 @@ public:
               Entry.Locals.try_emplace(highSourceLocalIdentity(E->Var),
                                        Value{NextValue++, E->Type->Size});
           }
-          E->forEachChildExpr([&](const ExprPtr &C) { Pending.push_back(C); });
+          E->forEachChildExpr([&](const ExprPtr &C) { Pending.push_back(&C); });
         }
       });
     });
@@ -1417,15 +1424,16 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
   // Immutable frame addresses survive calls. Stored bytes do not. Learn each
   // address only after its assignment, and keep branch/loop-local definitions
   // inside the scope they dominate.
-  std::map<LocalIdentity, unsigned> Definitions;
-  bool UnsupportedFrame = false, HasEntryStack = false;
+  llvm::DenseMap<LocalIdentity, unsigned> Definitions;
+  bool UnsupportedFrame = false, HasEntryStack = false, HasMemory = false;
   std::set<LocalIdentity> AddressTaken;
   HighExprSet Observed;
-  llvm::SmallVector<const HighExpr *, 16> Pending;
+  llvm::SmallVector<const ExprPtr *, 16> Pending;
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (!Remaining)
+    if (!Remaining || UnsupportedFrame)
       return;
     --Remaining;
+    HasMemory |= S.Kind == StmtKind::Store;
     UnsupportedFrame |= !S.EHClauses.empty() || !S.EHClauseBodies.empty();
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
       ++Definitions[highSourceLocalIdentity(S.Dst->Var)];
@@ -1433,12 +1441,13 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
         isSyntheticEntryStackPointer(S.Dst->Var, Func, Architecture))
       UnsupportedFrame = true;
     forEachExpr(S, [&](const ExprPtr &Root) {
-      Pending.push_back(Root.get());
+      Pending.push_back(&Root);
       while (!Pending.empty() && Remaining) {
-        const auto *E = Pending.pop_back_val();
+        const ExprPtr &E = *Pending.pop_back_val();
         --Remaining;
-        if (!E || !Observed.insert(E).second)
+        if (!firstVisitThroughOwner(E, Observed))
           continue;
+        HasMemory |= E->Kind == ExprKind::Load;
         if (!HasEntryStack && E->Kind == ExprKind::Var)
           HasEntryStack =
               isSyntheticEntryStackPointer(E->Var, Func, Architecture);
@@ -1451,13 +1460,15 @@ bool forwardPrivateFrameLoads(HighFunc &Func, Arch Architecture,
             E->Operands[0] && E->Operands[0]->Kind == ExprKind::Var)
           AddressTaken.insert(highSourceLocalIdentity(E->Operands[0]->Var));
         E->forEachChildExpr(
-            [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
+            [&](const ExprPtr &Child) { Pending.push_back(&Child); });
       }
     });
   });
   // Every recognized cell (including a captured load) is relative to the
   // synthetic entry SP, either directly or through an alias learned here.
-  if (UnsupportedFrame || !Remaining || !HasEntryStack)
+  // Repeated loads can share a capture and stores can kill earlier stores.
+  // Only the absence of both rules out every rewrite.
+  if (UnsupportedFrame || !Remaining || !HasEntryStack || !HasMemory)
     return false;
   std::set<va_t> Entries = gotoTargets(Func.Body);
   Entries.merge(runtimeEntries(Func));

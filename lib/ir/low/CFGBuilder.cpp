@@ -36,12 +36,16 @@
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/ImportedMemoryCopy.h"
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSPICGlobalPointer.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1063,11 +1067,22 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
     std::shared_ptr<detail::ResolverPrefixCache> &Prefix;
     ~PrefixRelease() { Prefix.reset(); }
   } ReleasePrefix{TwoTablePrefix};
-  // A `bsr` the code reaches only with a nonzero source writes its result:
-  // the kept destination is no read of it.  Every body a build gives is
-  // folded so (foldGuardedZeroSelects), the published functions' and those
-  // of the callees whose summaries and signatures a run reads alike: an
-  // unfolded callee would read a register its callers never pass.
+  // The code of an early MIPS processor is lifted without the marks of its
+  // timing: a function that depends on it is not read (Settle).
+  Dec.readsWholeFunctions();
+  const auto Settle = [&](LowFunc &Func) {
+    // A `bsr` the code reaches only with a nonzero source writes its result:
+    // the kept destination is no read of it.  Every body a build gives is
+    // folded so, the published functions' and those of the callees whose
+    // summaries and signatures a run reads alike: an unfolded callee would
+    // read a register its callers never pass.
+    foldGuardedZeroSelects(Func, &Img);
+    fuseAVRPairs(Img, Dec, Func);
+    if (const auto Hazard = mips::findTimingHazard(Img, Func);
+        Hazard &&
+        !llvm::is_contained(Func.UnsupportedInstructionAddresses, *Hazard))
+      Func.UnsupportedInstructionAddresses.push_back(*Hazard);
+  };
   for (;;) {
     LowFunc Func = buildOnce(Img, Dec, EntryAddr, FuncName);
     // Standalone builders have no pipeline callee index. A kernel call
@@ -1116,8 +1131,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
         continue;
     }
     if (OwnInteriorCallSites.empty()) {
-      foldGuardedZeroSelects(Func, &Img);
-      fuseAVRPairs(Img, Dec, Func);
+      Settle(Func);
       return Func;
     }
     OwnInteriorCallVerdict Verdict = classifyOwnInteriorCalls(Img, Func);
@@ -1149,8 +1163,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
                               *Verdict.Unproven))
         Func.UnsupportedInstructionAddresses.push_back(*Verdict.Unproven);
     }
-    foldGuardedZeroSelects(Func, &Img);
-    fuseAVRPairs(Img, Dec, Func);
+    Settle(Func);
     return Func;
   }
 }
@@ -1718,6 +1731,56 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
     if (Changed)
       rebuildBlocks(Func);
+  }
+
+  // Coverage is published below. Do not propagate entry facts through a
+  // graph that could still be missing an incoming edge. Retain the indirect
+  // call and its delay slot, dropping only its impossible continuation.
+  if (mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
+      !Img.Imports.empty() && !FailedLift && TruncatedPathAddresses.empty() &&
+      !Img.functionHasBytePatch(EntryAddr) &&
+      llvm::any_of(Insns,
+                   [](const auto &Item) {
+                     const auto &R = Item.second;
+                     return R.IsCall && R.IsIndirect && !R.IsRet &&
+                            !R.IsNoReturnCall;
+                   }) &&
+      llvm::none_of(Insns, [&](const auto &Item) {
+        const auto &R = Item.second;
+        return (R.IsIndirect && ((R.IsBranch && !R.IsRet && !R.IsCall) ||
+                                 (R.IsRet && R.IsCall))) ||
+               Img.hasBytePatchIn(R.Addr, R.Size);
+      })) {
+    llvm::SmallVector<va_t, 2> Terminals;
+    const auto RecordCall = [&](int Id, size_t Index, va_t Slot) {
+      const auto &Op = Func.Blocks[Id].Ops[Index];
+      const auto It = Insns.find(Op.Addr);
+      if (It == Insns.end())
+        return;
+      const auto &R = It->second;
+      if (!R.IsCall || !R.IsIndirect || R.IsRet || R.IsCond ||
+          R.IsNoReturnCall || R.IsInstructionGuard || !Slot ||
+          Slot % Img.getPointerSize() ||
+          Img.hasBytePatchIn(Slot, Img.getPointerSize()) ||
+          !libc::isNoReturnLoadedTarget(Img, Slot, NoReturnTargets))
+        return;
+      const auto *Bound = Img.findImportAt(Slot);
+      if (!Bound || Bound->IATAddr != Slot || Bound->Name.empty() ||
+          importCalleeName(Img, Slot) != Bound->Name)
+        return;
+      Terminals.push_back(Op.Addr);
+    };
+    const auto Select = [&](va_t Slot, bool OnlyFrameWrites) {
+      return OnlyFrameWrites ||
+             Img.readOnlyAfterRelocations(Slot, Img.getPointerSize());
+    };
+    if (mips::analyzePICGlobalPointer(Func, Img, Select, nullptr, RecordCall) ==
+            mips::PICStatus::OK &&
+        !Terminals.empty()) {
+      for (va_t Addr : Terminals)
+        Insns.find(Addr)->second.IsNoReturnCall = true;
+      rebuildBlocks(Func);
+    }
   }
 
   std::set<va_t> ReachableInsnAddrs;

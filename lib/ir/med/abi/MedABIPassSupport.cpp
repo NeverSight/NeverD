@@ -1281,9 +1281,19 @@ resolveMedCallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
                      size_t *WorkRemaining, Arch Architecture,
                      const BinaryImage *Image) {
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
-  return resolveMedCallTargetImpl(Block, Before, Value,
-                                  WorkRemaining ? WorkRemaining : &OwnWork,
-                                  Architecture, Image, 0);
+  auto Target = resolveMedCallTargetImpl(
+      Block, Before, Value, WorkRemaining ? WorkRemaining : &OwnWork,
+      Architecture, Image, 0);
+  // A wide JALR carrier can hold a signed ELF32 pointer. Both SSA and
+  // pre-SSA callers need the original word read and the exact slot key.
+  if (Target && Target->ThroughSlot &&
+      hasMIPS32BitAddressIn64BitGPR(Architecture) &&
+      Value.Size == getTargetRegInfo(Architecture).addressRegisterBytes() &&
+      (Target->Address > UINT32_MAX ||
+       Block.Ops[Target->LoadIndex].Output.Size !=
+           getTargetRegInfo(Architecture).PointerSize))
+    return std::nullopt;
+  return Target;
 }
 
 MedVar PreSSAMedCallTargets::read(MedVar Value) {
@@ -1355,8 +1365,12 @@ std::optional<MedCallTarget>
 PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
                               size_t *WorkRemaining) {
   if (Failed || Architecture == Arch::Unknown ||
-      Block.Ops.size() > limits::kMaxCallSetupStackProofWork ||
-      Value.Size != getTargetRegInfo(Architecture).PointerSize)
+      Block.Ops.size() > limits::kMaxCallSetupStackProofWork)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const bool Wide = Value.Size != TRI.PointerSize;
+  if (Wide && (!hasMIPS32BitAddressIn64BitGPR(Architecture) ||
+               Value.Size != TRI.addressRegisterBytes()))
     return std::nullopt;
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
   if (!WorkRemaining)
@@ -1368,8 +1382,11 @@ PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
       Failed = true;
       return std::nullopt;
     }
-  return resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
-                              WorkRemaining, Architecture, Image);
+  auto Target = resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
+                                     WorkRemaining, Architecture, Image);
+  if (Wide && Target && !Target->ThroughSlot)
+    return std::nullopt;
+  return Target;
 }
 
 std::optional<MedCallTarget>

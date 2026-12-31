@@ -10,6 +10,7 @@
 #define NEVERD_IR_LOW_MIPS_MIPSINTRINSICSHAPES_H
 
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
+#include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowIR.h"
 
 #include <iterator>
@@ -38,6 +39,15 @@ inline bool mipsScalarLowShapeIsValid(const LowOp &Op,
        Op.NumInputs > 1 && Op.Inputs[1].isConst()
            ? std::optional<uint64_t>(Op.Inputs[1].Offset)
            : std::nullopt});
+}
+
+/// The normal continuation preserves all registers. The guard itself
+/// still observes its explicit inputs and may stop execution.
+inline bool isMIPSRegisterPreservingGuard(const LowOp &Op, Arch Target) {
+  return isDefaultAddressAlignmentGuard(Op) ||
+         (mipsScalarLowShapeIsValid(Op, Target) &&
+          (Op.Inputs[0].Offset == uint64_t(Intrinsic::MIPSRequireWord) ||
+           Op.Inputs[0].Offset == uint64_t(Intrinsic::MIPSTrapIf)));
 }
 
 } // namespace neverd

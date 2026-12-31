@@ -10,7 +10,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../lower/RISCV/IndexedLoads.h"
+#include "../lower/IndexedMemory.h"
 #include "AVR/MedAVRDataAddress.h"
 #include "MedCarryChains.h"
 
@@ -1165,10 +1165,11 @@ void LowToMedConverter::propagate(MedFunc &Func) {
     }
   }
 
-  if (isRISCV(TargetArch) && Image && Image->isELF() && !Image->IsRelocatable)
-    riscv::recoverIndexedLoads(
+  if (!isAVR(TargetArch) && Image && Image->isELF())
+    recoverIndexedMemory(
         Func, *Image, SharedELFIndexedData, NextVarId,
-        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
+        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); },
+        inDispatchTable);
   // An AVR data address indexed by a value too small to wrap.
   if (isAVR(TargetArch))
     foldAVRIndexedDataAddresses(

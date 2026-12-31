@@ -61,6 +61,12 @@ int runWholeCommandLine(char *Argv[]) {
   return EXIT_FAILURE;
 }
 
+int runFastCommand(int Argc, char *Argv[]) {
+  if (auto Status = runPlainFast(Argc, Argv))
+    return *Status;
+  return runWholeCommandLine(Argv);
+}
+
 } // namespace
 
 int main(int Argc, char *Argv[]) {
@@ -75,9 +81,9 @@ int main(int Argc, char *Argv[]) {
   } Given{Argc, Argv};
   const auto Run = [](void *Context) {
     Arguments &Given = *static_cast<Arguments *>(Context);
-    Given.Status = runPlainFast(Given.Count, Given.Values);
+    Given.Status = runFastCommand(Given.Count, Given.Values);
   };
   if (neverd::runOnNewStack(neverd::kDecompilerMainStackSize, Run, &Given))
     return Given.Status;
-  return neverd::runWithLargeStack(runPlainFast, Argc, Argv);
+  return neverd::runWithLargeStack(runFastCommand, Argc, Argv);
 }

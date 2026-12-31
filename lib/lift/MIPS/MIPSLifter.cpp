@@ -78,6 +78,41 @@ bool isZeroEqualityBranch(uint32_t Word) {
   return (Word >> 16) == 0x1000 || (Word >> 16) == 0x5000;
 }
 
+std::optional<mips::HistoricalTrap> classicTrap(uint32_t Word,
+                                                unsigned Revision, bool R5900,
+                                                InstructionMode Mode) {
+  if (R5900 || isMIPSCompressedMode(Mode) ||
+      (Word >> 26 == mips::major::REGIMM && Revision == 6))
+    return std::nullopt;
+  return mips::historicalTrap(Word);
+}
+
+/// An equality test of one register against itself is independent of the
+/// ten-bit trap code. The immediate forms sign-extend before comparison,
+/// including when the comparison treats both operands as unsigned.
+bool trapAlwaysTaken(uint32_t Word, mips::HistoricalTrap Trap) {
+  using enum mips::HistoricalTrap;
+  const unsigned RS = Word >> 21 & 31;
+  if (Word >> 26 == mips::major::SPECIAL)
+    return RS == (Word >> 16 & 31) &&
+           (Trap == Equal || Trap == SignedGE || Trap == UnsignedGE);
+  const int16_t Imm = static_cast<int16_t>(Word);
+  switch (Trap) {
+  case UnsignedGE:
+    return Imm == 0;
+  case SignedGE:
+    return RS == 0 && Imm <= 0;
+  case SignedLT:
+    return RS == 0 && Imm > 0;
+  case Equal:
+    return RS == 0 && Imm == 0;
+  case NotEqual:
+  case UnsignedLT:
+    return RS == 0 && Imm != 0;
+  }
+  return false;
+}
+
 // Keep the historical catalog out of the inlined modern/compressed path.
 LLVM_ATTRIBUTE_NOINLINE bool
 historicalEncodingAvailable(Arch Target, unsigned Revision, unsigned Level,
@@ -245,6 +280,9 @@ bool MIPSLifter::isFunctionTerminator(const cs_insn &Instruction) const {
   if (!Code || Code->hasSequence())
     return false;
   const uint32_t Word = Code->Word;
+  if (!TimedInstructions)
+    if (auto Trap = classicTrap(Word, ISARevision, R5900, Mode))
+      return trapAlwaysTaken(Word, *Trap);
   if (Code->R6)
     return Word >> 26 == 50 || (Word >> 21) == (54u << 5);
   return isZeroEqualityBranch(Word) || Word >> 26 == mips::major::J ||
@@ -633,13 +671,14 @@ bool MIPSLifter::liftInteger(State &S, uint32_t Word) const {
       return false;
     S.write(RT, S.binary(NdOp::INT_ADD, S.read(RS), NdVar::cst(Immediate, 8)));
     return true;
-  case mips::major::SPECIAL2: { // SPECIAL2: MUL, CLZ/CLO, DCLZ/DCLO
+  case mips::major::SPECIAL2: {
+    // MIPS32 and MIPS64 both accumulate a word product in HI:LO. Only
+    // selecting a different accumulator requires the DSP extension.
     if ((Function == mips::special2::MADD ||
          Function == mips::special2::MADDU ||
          Function == mips::special2::MSUB ||
          Function == mips::special2::MSUBU) &&
-        !SA && RD <= 3 && (!Wide || HasDSP) &&
-        Mode != InstructionMode::MIPS16 && (!RD || HasDSP)) {
+        !SA && RD <= 3 && Mode != InstructionMode::MIPS16 && (!RD || HasDSP)) {
       S.requireWord(RS);
       S.requireWord(RT);
       const bool Signed = !(Function & 1);
@@ -687,7 +726,20 @@ bool MIPSLifter::liftInteger(State &S, uint32_t Word) const {
   }
   case mips::major::MSA:
     return liftMSA(S, Word);
+  case mips::major::COP0:
+  case mips::major::CACHE:
+  case mips::major::PREF:
+  case mips::major::LL:
+  case mips::major::LLD:
+  case mips::major::SC:
+  case mips::major::SCD:
+    return mips::isPreR6Release(ISARevision) && !R5900 &&
+           !isMIPSCompressedMode(Mode) && liftSystem(S, Word);
   case mips::major::SPECIAL3: // integer bitfields and lane permutations
+    if (Function == 0x3b && ISARevision >= 2 &&
+        mips::isPreR6Release(ISARevision) && !R5900 &&
+        !isMIPSCompressedMode(Mode))
+      return liftSystem(S, Word);
     return liftBitfield(S, Word) || liftDSP(S, Word);
   default:
     return false;
@@ -716,7 +768,40 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
         S.binary(Subtract ? NdOp::INT_SUB : NdOp::INT_ADD, Left, Right, Bytes));
     return true;
   }
-  if (const auto Trap = mips::historicalTrap(Word)) {
+  if (Word == 0x42000010) {
+    S.emitIntrinsic(Intrinsic::MIPSHistoricalRFE, {});
+    return true;
+  }
+  if (Word >> 26 == mips::major::COP0)
+    return liftSystem(S, Word);
+  const auto Code = mips::historicalSoftwareExceptionCode(Word);
+  if (!Code)
+    return false;
+  S.emitIntrinsic(Intrinsic::MIPSHistoricalException, {},
+                  {NdVar::cst(Code, 1)});
+  return true;
+}
+
+bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
+  if (R5900 && mips::r5900OwnMnemonic(Code.Word))
+    return liftR5900(S, Code.Word);
+  // The R5900 prefetches as MIPS IV does.
+  if (R5900 && Code.Word >> 26 == mips::r5900::PREF)
+    return liftSystem(S, Code.Word);
+  // Its floating-point unit is not IEEE 754's.
+  if (R5900 && (Code.Word >> 26 == mips::r5900::COP1 ||
+                Code.Word >> 26 == mips::r5900::LWC1 ||
+                Code.Word >> 26 == mips::r5900::SWC1))
+    return liftR5900Float(S, Code.Word);
+  // Classic register traps carry a ten-bit code outside the comparison.
+  // Release 6 retains them but reassigns the immediate forms. A scheduled
+  // execution delivers the precise exception through its retirement state.
+  const uint32_t Word = Code.Word;
+  if (const auto Trap = classicTrap(Word, ISARevision, R5900, Mode)) {
+    if (!TimedInstructions && trapAlwaysTaken(Word, *Trap)) {
+      S.emitIntrinsic(Intrinsic::MIPSTrapIf, {}, {NdVar::cst(1, 1)});
+      return true;
+    }
     const auto Left = S.read(Word >> 21 & 31);
     const auto Right =
         Word >> 26 ? NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width)
@@ -743,34 +828,11 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
       Condition = S.binary(NdOp::INT_NOTEQUAL, Left, Right, 1);
       break;
     }
-    S.emitIntrinsic(Intrinsic::MIPSHistoricalTrap, {}, {Condition});
+    S.emitIntrinsic(TimedInstructions ? Intrinsic::MIPSHistoricalTrap
+                                      : Intrinsic::MIPSTrapIf,
+                    {}, {Condition});
     return true;
   }
-  if (Word == 0x42000010) {
-    S.emitIntrinsic(Intrinsic::MIPSHistoricalRFE, {});
-    return true;
-  }
-  if (Word >> 26 == mips::major::COP0)
-    return liftSystem(S, Word);
-  const auto Code = mips::historicalSoftwareExceptionCode(Word);
-  if (!Code)
-    return false;
-  S.emitIntrinsic(Intrinsic::MIPSHistoricalException, {},
-                  {NdVar::cst(Code, 1)});
-  return true;
-}
-
-bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
-  if (R5900 && mips::r5900OwnMnemonic(Code.Word))
-    return liftR5900(S, Code.Word);
-  // The R5900 prefetches as MIPS IV does.
-  if (R5900 && Code.Word >> 26 == mips::r5900::PREF)
-    return liftSystem(S, Code.Word);
-  // Its floating-point unit is not IEEE 754's.
-  if (R5900 && (Code.Word >> 26 == mips::r5900::COP1 ||
-                Code.Word >> 26 == mips::r5900::LWC1 ||
-                Code.Word >> 26 == mips::r5900::SWC1))
-    return liftR5900Float(S, Code.Word);
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {

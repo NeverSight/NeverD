@@ -231,6 +231,8 @@ add_neverd_component_library(NeverDIRLow
   NdOpEmulatorValues.cpp
   MIPS/MIPSHistoricalCP0.cpp
   MIPS/MIPSHistoricalTLB.cpp
+  MIPS/MIPSPICGlobalPointer.cpp
+  MIPS/MIPSTimingCheck.cpp
   MIPS/NdOpEmulatorMIPS.cpp
   MIPS/MIPS16EntryTransport.cpp
   MIPS/MIPS16IndirectCallTransport.cpp

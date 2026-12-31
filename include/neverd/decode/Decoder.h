@@ -208,6 +208,14 @@ public:
   /// it, FPXX code keeps its floating instructions unlifted, for a pipeline
   /// whose floating call ABI does not take FPXX.
   void setMIPSFPXXAsFR1(bool On) { MIPSFPXXAsFR1 = On; }
+  /// Lift MIPS I to III code with marks of where each instruction starts and
+  /// retires. An evaluator needs them to follow the processor's pipeline and
+  /// system state (mips::HistoricalSchedule), so a decoder makes them until
+  /// readsWholeFunctions() is called. \p On makes them after that as well.
+  void setMIPSTimingMarks(bool On);
+  /// Code is lifted to be read as a function, whose graph the caller checks
+  /// for what depends on the timing (mips::findTimingHazard).
+  void readsWholeFunctions();
   bool selectMode(const BinaryImage &Img, va_t Addr,
                   std::optional<InstructionMode> IncomingMode = {});
   InstructionMode currentMode() const { return CurrentMode; }
@@ -424,7 +432,8 @@ private:
   bool decodeMIPSEquivalent(const uint8_t *Bytes, uint32_t Classic, va_t Addr,
                             bool HalfwordBranch = false);
   bool decodeR6FloatCompare(const uint8_t *Bytes, uint32_t Classic, va_t Addr);
-  bool decodeR6HardwareRegister(const uint8_t *Bytes, uint32_t Word, va_t Addr);
+  bool decodeMIPSHardwareRegister(const uint8_t *Bytes, uint32_t Word,
+                                  va_t Addr);
   bool decodeMicroMIPSRelease6(const uint8_t *Bytes, size_t Len, va_t Addr);
   bool decodeMIPSReservation(const uint8_t *Bytes, uint32_t Word, va_t Addr);
   /// The R5900's own instruction \p Word, spelled \p Name.
@@ -540,6 +549,8 @@ private:
   bool Detail = true;
   bool MIPSFPXXAsFR1 = false;
   bool Text = true;
+  bool MIPSTimingMarks = true;
+  bool KeepMIPSTimingMarks = false;
 
   ThumbITState ThumbState;
   /// The handle decodes Thumb.
