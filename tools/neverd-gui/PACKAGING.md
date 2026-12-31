@@ -201,7 +201,10 @@ not overwrite them.
 With the integrated Linux build, select the same Python major/minor interpreter
 and development library. The installer stages its standard-library modules and
 native extensions under `<engine-dir>/python/lib/pythonX.Y`, not site-packages
-or user startup hooks. The installed engine uses this private home. Windows
+or user startup hooks. The installed engine uses this private home and looks
+for its adjacent libraries before Linux's LD_LIBRARY_PATH. This keeps a
+development interpreter with the same SONAME but different built-in modules
+from overriding the packaged CPython. Windows
 uses the embeddable runtime's `._pth`. Both install `sdk/python` and
 `plugins/architectures/zenella` beside the engine. CPack rejects incomplete
 Python-enabled archives. To keep that runtime in a standalone CLI archive,

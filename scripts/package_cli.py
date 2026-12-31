@@ -805,8 +805,11 @@ def rewrite_linux(binary: Path) -> None:
     needed = run_text(["patchelf", "--print-needed", str(binary)]).split()
     if all(is_system_library(name) for name in needed):
         return
-    subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(binary)],
-                   check=False, capture_output=True)
+    # Preserve the desktop engine's private interpreter lookup order.
+    private = binary.name == "libneverd.so" and (binary.parent / "python/lib").is_dir()
+    priority = ["--force-rpath"] if private else []
+    subprocess.run(["patchelf", *priority, "--set-rpath", "$ORIGIN", str(binary)],
+                   check=private, capture_output=True)
 
 
 def verify_standalone(payload: Path, platform_id: str) -> None:

@@ -627,6 +627,22 @@ class LinuxDependencyTests(unittest.TestCase):
                 pack.rewrite_linux(Path("bin/neverd"))
                 self.assertEqual(run.called, searched)
 
+    def test_only_engine_with_private_python_prioritizes_packaged_libraries(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(pack, "is_elf", return_value=True), \
+                mock.patch.object(pack.shutil, "which", return_value="/usr/bin/patchelf"), \
+                mock.patch.object(pack, "run_text", return_value="libpython3.12.so.1.0"), \
+                mock.patch.object(pack.subprocess, "run") as run:
+            root = Path(folder)
+            engine = root / "libneverd.so"
+            pack.rewrite_linux(engine)
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
+            (root / "python/lib").mkdir(parents=True)
+            pack.rewrite_linux(engine)
+            self.assertIn("--force-rpath", run.call_args.args[0])
+            pack.rewrite_linux(root / "neverd-worker")
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
+
     def test_system_library_check_keeps_libpython(self):
         for path in ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0",
                      "/lib/aarch64-linux-gnu/libpython3.12.so.1.0",
