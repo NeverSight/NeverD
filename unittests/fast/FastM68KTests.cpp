@@ -449,6 +449,46 @@ TEST(FastM68K, SharedCleanupSeparatesEachCallsPushes) {
   Check({0x20, 0x17, 0x2f, 0}, {0x50, 0x8f}, "first()", "second()");
 }
 
+TEST(FastM68K, AReadOfASeparatelyAllocatedLocalIsNotAnArgument) {
+  const auto Check = [](llvm::ArrayRef<uint8_t> Bytes, const char *Call) {
+    const auto Image = image(Bytes);
+    fast::FastDecompileOutput Output;
+    const auto Target = Image.Entry + Bytes.size() - 4;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "caller"}, {Target, "work"}}, Image.Entry,
+            Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(Call), std::string::npos) << Text;
+  };
+  // subq.l #4,sp; move.l 12(sp),(sp); move.l 8(sp),-(sp);
+  // bsr.s work; add.l 4(sp),d0; addq.l #8,sp; rts
+  Check({0x59, 0x8f, 0x2e, 0xaf, 0,    12,   0x2f, 0x2f, 0,    8, 0x61, 8,
+         0xd0, 0xaf, 0,    4,    0x50, 0x8f, 0x4e, 0x75, 0x70, 5, 0x4e, 0x75},
+        "work(stack_4)");
+  // Both words pushed. The read doesn't distinguish a local from a
+  // second argument, even though the same bytes are released.
+  Check({0x2f, 0x2f, 0, 8,    0x2f, 0x2f, 0,    8,    0x61, 8,    0xd0,
+         0xaf, 0,    4, 0x50, 0x8f, 0x4e, 0x75, 0x70, 5,    0x4e, 0x75},
+        "work()");
+  // A partial overlap is not a read confined to the local.
+  Check({0x59, 0x8f, 0x2e, 0xaf, 0,    12,   0x2f, 0x2f, 0,    8, 0x61, 8,
+         0xd0, 0xaf, 0,    2,    0x50, 0x8f, 0x4e, 0x75, 0x70, 5, 0x4e, 0x75},
+        "work()");
+  // Overwriting the saved word after the call breaks the evidence
+  // for a live local. move.l d0,4(sp); add.l 4(sp),d0
+  Check({0x59, 0x8f, 0x2e, 0xaf, 0,    12, 0x2f, 0x2f, 0, 8,
+         0x61, 12,   0x2f, 0x40, 0,    4,  0xd0, 0xaf, 0, 4,
+         0x50, 0x8f, 0x4e, 0x75, 0x70, 5,  0x4e, 0x75},
+        "work()");
+  // With no read of the allocation, the two stored words can be
+  // two arguments.
+  Check({0x59, 0x8f, 0x2e, 0xaf, 0,    12,   0x2f, 0x2f, 0,    8,
+         0x61, 4,    0x50, 0x8f, 0x4e, 0x75, 0x70, 5,    0x4e, 0x75},
+        "work(stack_4, stack_8)");
+}
+
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
   const auto Check = [](llvm::ArrayRef<uint8_t> Bytes) {
     const auto Image = image(Bytes);

@@ -1156,6 +1156,11 @@ uint64_t BlockEvaluator::releasedNext(const ExploredInstruction &Insn) const {
   return 0;
 }
 
+static bool constantFromStack(const WalkOp &Op, WalkVar Stack) {
+  return Op.NumInputs == 2 && Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
+         Op.Bind == WalkOp::Binding::None;
+}
+
 // Accept only a stand-alone stack adjustment, including the temporary
 // and copy of an effective address. A load with post-increment raises
 // the stack pointer too, but reads a saved value.
@@ -1163,9 +1168,7 @@ static uint64_t callerRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack) {
   if (Ops.empty())
     return 0;
   const WalkOp &Add = Ops.front();
-  if (Add.Opcode != NdOp::INT_ADD || Add.NumInputs != 2 ||
-      Add.Inputs[0] != Stack || !Add.Inputs[1].isConst() ||
-      Add.Bind != WalkOp::Binding::None)
+  if (Add.Opcode != NdOp::INT_ADD || !constantFromStack(Add, Stack))
     return 0;
   if ((Ops.size() == 1 && Add.Output == Stack) ||
       (Ops.size() == 2 && Add.Output.isTemp() &&
@@ -1176,31 +1179,35 @@ static uint64_t callerRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack) {
   return 0;
 }
 
+static bool touchesStackPointer(const WalkVar &V, WalkVar Stack) {
+  return V.isReg() && V.Size && V.Offset < Stack.Offset + Stack.Size &&
+         V.Offset + V.Size > Stack.Offset;
+}
+
 // Walking backwards from a release, account for a whole word pushed
 // for a later call. Independent work can touch memory only above the
 // outstanding bytes. An address taken for any other use stops the walk.
 static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
                           unsigned Word, bool BeforeCall, uint64_t &Bytes) {
-  const auto Touches = [&](const WalkVar &V) {
-    return V.isReg() && V.Size && V.Offset < Stack.Offset + Stack.Size &&
-           V.Offset + V.Size > Stack.Offset;
-  };
   const auto Independent = [&](const WalkOp &Step,
                                std::optional<WalkVar> Address = std::nullopt) {
     if ((!isPure(Step.Opcode) && Step.Opcode != NdOp::NOP) ||
-        Touches(Step.Output) || Step.Output == Address)
+        touchesStackPointer(Step.Output, Stack) || Step.Output == Address)
       return false;
     for (unsigned K = 0; K < Step.NumInputs; ++K)
-      if (Touches(Step.Inputs[K]) || Step.Inputs[K] == Address)
+      if (touchesStackPointer(Step.Inputs[K], Stack) ||
+          Step.Inputs[K] == Address)
         return false;
     return true;
   };
+  // A push reads its source before it decrements the stack pointer.
+  const uint64_t After = Bytes;
+  uint64_t Lowest = fast::limits::kMaxStackReach;
   while (!Ops.empty()) {
     const WalkOp &Op = Ops.front();
     Ops = Ops.drop_front();
     if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-        Op.NumInputs == 2 && Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
-        Op.Bind == WalkOp::Binding::None) {
+        constantFromStack(Op, Stack)) {
       const uint64_t Offset = Op.Inputs[1].Offset;
       const bool Push = Op.Opcode == NdOp::INT_SUB;
       if (Push) {
@@ -1208,9 +1215,11 @@ static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
           return false;
         Bytes -= Word;
       } else if (!Op.Output.isTemp() || Op.Output.Size != Stack.Size ||
-                 Offset < Bytes || Offset >= fast::limits::kMaxStackReach) {
+                 After != Bytes || Offset >= fast::limits::kMaxStackReach) {
         return false;
       }
+      if (!Push)
+        Lowest = std::min(Lowest, Offset);
       // A strict-alignment core checks the address before the access.
       if (Ops.size() >= 2 && Ops[0].Opcode == NdOp::INT_ZEXT &&
           Ops[0].NumInputs == 1 && Ops[0].Inputs[0] == Op.Output &&
@@ -1227,11 +1236,12 @@ static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
         return false;
       const WalkOp &Access = Ops.front();
       if (Access.Opcode == NdOp::STORE && Access.NumInputs == 2) {
-        if (Touches(Access.Inputs[1]) || Access.Inputs[1] == Op.Output ||
+        if (touchesStackPointer(Access.Inputs[1], Stack) ||
+            Access.Inputs[1] == Op.Output ||
             (Push && Access.Inputs[1].Size != Word))
           return false;
       } else if (Push || Access.Opcode != NdOp::LOAD || Access.NumInputs != 1 ||
-                 Touches(Access.Output))
+                 touchesStackPointer(Access.Output, Stack))
         return false;
       if (Access.Inputs[0] != Op.Output)
         return false;
@@ -1241,7 +1251,84 @@ static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
     if (!Independent(Op))
       return false;
   }
-  return true;
+  return Lowest >= Bytes;
+}
+
+// A single adjustment can give back both outgoing words and space
+// allocated separately at entry. Only split off that space when each
+// of its words has a store and a subsequent read across a call. Match
+// the stack depth at the first release, before any reuse of this space.
+static std::pair<uint32_t, uint64_t>
+releaseWithLocals(const ExploredFunction &F, const Block &B, WalkVar Stack,
+                  unsigned Word) {
+  const auto &First = F.Instructions[B.First];
+  const auto Entry = F.Ops[First];
+  if (First.Gap || First.Calls || First.Leaves != Transfer::None ||
+      Entry.size() != 1 || Entry.front().Opcode != NdOp::INT_SUB ||
+      Entry.front().Output != Stack || !constantFromStack(Entry.front(), Stack))
+    return {};
+  const uint64_t Local = Entry.front().Inputs[1].Offset;
+  if (!Local || Local % Word || Local >= fast::limits::kMaxStackReach)
+    return {};
+  uint64_t Pushed = 0, Stored = 0, Saved = 0, Read = 0;
+  for (uint32_t I = 1; I < B.Count; ++I) {
+    const auto &Insn = F.Instructions[B.First + I];
+    if (Insn.Gap || Insn.Leaves != Transfer::None)
+      return {};
+    if (Insn.Calls) {
+      Saved = Stored;
+      continue;
+    }
+    const auto Ops = F.Ops[Insn];
+    if (const uint64_t Release = callerRelease(Ops, Stack)) {
+      if (Pushed && Local == Read && Release == Pushed + Local)
+        return {I, Pushed};
+      return {};
+    }
+    std::optional<WalkVar> Address;
+    uint64_t Offset = 0;
+    bool Push = false;
+    for (const WalkOp &Op : Ops) {
+      if (touchesStackPointer(Op.Output, Stack)) {
+        if (Push || Op.Opcode != NdOp::INT_SUB || Op.Output != Stack ||
+            !constantFromStack(Op, Stack) || Op.Inputs[1].Offset != Word)
+          return {};
+        Pushed += Word;
+        Push = true;
+        Address.reset();
+        continue;
+      }
+      if (Op.Opcode == NdOp::INT_ADD && Op.Output.isTemp() &&
+          Op.Output.Size == Stack.Size && constantFromStack(Op, Stack)) {
+        Address = Op.Output;
+        Offset = Op.Inputs[1].Offset;
+        continue;
+      }
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      if (!Op.NumInputs || (Op.Inputs[0] != Stack && Op.Inputs[0] != Address))
+        return {};
+      const uint64_t At = Op.Inputs[0] == Stack ? 0 : Offset;
+      Address.reset();
+      if (Op.Opcode == NdOp::STORE) {
+        if (Op.NumInputs != 2 || Op.Inputs[1].Size != Word || At % Word)
+          return {};
+        if (Push && Op.Inputs[0] == Stack)
+          Push = false;
+        else if (At >= Pushed && At < Pushed + Local) {
+          // Count consecutive stores only. A replacement after a call
+          // would not be a value saved across it.
+          if (At != Pushed + Stored)
+            return {};
+          Stored += Word;
+        }
+      } else if (Op.Output.Size == Word && Read < Saved && At == Pushed + Read)
+        Read += Word;
+    }
+    if (Push)
+      return {};
+  }
+  return {};
 }
 
 void BlockEvaluator::stackReleases(
@@ -1251,6 +1338,9 @@ void BlockEvaluator::stackReleases(
   const auto Stack = WalkVar::reg(Registers.cellOffset(Registers.StackPointer),
                                   Registers.AddressBytes);
   const unsigned Word = Registers.stackWord();
+  std::pair<uint32_t, uint64_t> FrameRelease{};
+  if (Current == Graph->Entry)
+    FrameRelease = releaseWithLocals(*Function, B, Stack, Word);
   // Work back once per block. A shared adjustment pays for the words
   // pushed between two calls first. Only the remainder can belong to
   // the earlier call. Each call still needs stores for all its words.
@@ -1276,7 +1366,9 @@ void BlockEvaluator::stackReleases(
         continue;
       }
       const auto Ops = Function->Ops[Insn];
-      Release = callerRelease(Ops, Stack);
+      Release = FrameRelease.second && FrameRelease.first == I - 1
+                    ? FrameRelease.second
+                    : callerRelease(Ops, Stack);
       if (!Release && Remaining &&
           beforeRelease(Ops, Stack, Word, AtCall != 0, Remaining))
         continue;
