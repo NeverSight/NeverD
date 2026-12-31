@@ -709,6 +709,36 @@ TEST(FastSPU, AHeaderStoreAndReadMayReferToDifferentSlots) {
   EXPECT_EQ(Out.find("__spu_local_store("), std::string::npos) << Out;
 }
 
+TEST(FastSPU, DeviceOffsetsStayNumericWhenTheirValuesNameImageObjects) {
+  // lqa $5,0x16b50; stqa $5,0x16b60; ila $3,0x16b50; bi $0
+  // brsl $0,stopper; bi $0; stop 0x102
+  const uint8_t Code[] = {0x30, 0xad, 0x6a, 0x05, 0x20, 0xad, 0x6c,
+                          0x05, 0x42, 0xb5, 0xa8, 0x03, 0x35, 0x00,
+                          0x00, 0x00, 0x33, 0x00, 0x01, 0x00, 0x35,
+                          0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02};
+  const uint8_t Data[32]{};
+  auto Image = spuImage(Code);
+  Image.LoadsAtLinkAddress = true;
+  Image.Base = Image.Entry = 0x16540;
+  Image.Segments.front().VA = Image.Sections.front().VA = Image.Entry;
+  fasttest::mapBytes(Image, ".data", 0x16b50,
+                     SegmentFlags::Readable | SegmentFlags::Writable, Data,
+                     Data + sizeof(Data));
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image,
+                                       {{0x16540, "mapped_offset"},
+                                        {0x16550, "marked_link"},
+                                        {0x16554, "neighbor"},
+                                        {0x16558, "stopper"}},
+                                       &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_lq(0x16b50)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_stq(0x16b60,"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("return &g_16b50;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_enter_frame(0x16554,"), std::string::npos)
+      << Out;
+}
+
 TEST(FastSPU, QuadwordsUseLocalOffsetsIncludingZero) {
   // lqa $5,0; stqa $5,-32; orx $3,$5; bi $0
   // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
