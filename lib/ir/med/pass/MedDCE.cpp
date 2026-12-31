@@ -442,6 +442,13 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       TargetArch == Arch::X86
           ? med_calling_conv_detail::i386NonstandardArgumentRegisters()
           : llvm::ArrayRef<uint64_t>();
+  // A register that carries an argument can occupy only part of a
+  // vector register. In particular, the odd AArch32 S registers are
+  // valid VFP argument lanes between consecutive D register bases.
+  const auto MayPassArgument = [&](uint64_t RegOff) {
+    return TRI.isParamReg(RegOff) || TRI.isVectorReg(RegOff) ||
+           TRI.isFPArgReg(RegOff, TargetFormat);
+  };
   // The walks below go backward from calls, intrinsics and returns, and
   // neighboring walks pass the same ops.  Record once for each op, by its
   // block's position and its own, what those walks ask of it.  No op changes
@@ -505,8 +512,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       Facts |= ParamWritesWalked | (DirectCall ? DirectParamWritesWalked : 0);
       const MedOp &Prev = Block.Ops[static_cast<size_t>(J)];
       if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0 &&
-          (TRI.isParamReg(Prev.Output.RegOff) ||
-           TRI.isVectorReg(Prev.Output.RegOff) ||
+          (MayPassArgument(Prev.Output.RegOff) ||
            (DirectCall && (llvm::is_contained(AlternateArgumentRegisters,
                                               Prev.Output.RegOff) ||
                            llvm::is_contained(NonstandardArgumentRegisters,
@@ -775,7 +781,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       if (Call.Opcode == NdOp::CALL || Call.Opcode == NdOp::INDIR_CALL ||
           IsTail)
         for (const auto &[Register, Ids] : RegOffVars)
-          if (TRI.isParamReg(Register) || TRI.isVectorReg(Register) ||
+          if (MayPassArgument(Register) ||
               (DirectCall &&
                llvm::is_contained(AlternateArgumentRegisters, Register)))
             seedReachingDef(Blk, static_cast<int>(I) - 1, Register,
@@ -975,10 +981,9 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       const MedVar &V = Phi.Output;
       if (isFlagVar(V) || V.Kind != MedVar::Reg)
         continue;
-      if (!(TRI.isParamReg(V.RegOff) || TRI.isReturnReg(V.RegOff) ||
+      if (!(MayPassArgument(V.RegOff) || TRI.isReturnReg(V.RegOff) ||
             TRI.isCalleeSaveReg(V.RegOff) || TRI.isStackPointer(V.RegOff) ||
-            TRI.isFramePointer(V.RegOff) || TRI.isLinkRegister(V.RegOff) ||
-            TRI.isVectorReg(V.RegOff)))
+            TRI.isFramePointer(V.RegOff) || TRI.isLinkRegister(V.RegOff)))
         continue;
       MarkLive(V);
       for (auto &[PredId, Arg] : Phi.Args)

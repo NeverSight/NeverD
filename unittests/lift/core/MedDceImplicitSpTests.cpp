@@ -191,6 +191,60 @@ TEST(MedDCE, AValueStaysWhereAnotherWayOnReturnsIt) {
   }
 }
 
+// AAPCS-VFP uses both halves of D0-D7 for single precision arguments.
+TEST(MedDCE, KeepsOddSinglePrecisionArgumentsAtCalls) {
+  const auto Single = [](unsigned D, int Version) {
+    MedVar V = reg(static_cast<int>(D) + 1, Version, 4, armreg::D(D) + 4);
+    V.TheArch = Arch::ARM;
+    return V;
+  };
+  for (bool Split : {false, true}) {
+    SCOPED_TRACE(Split);
+    Body F(Split ? 2 : 1);
+    if (Split)
+      F.link(0, 1);
+    const MedVar Old = Single(0, 1);
+    const MedVar First = Single(0, 2);
+    const MedVar Last = Single(7, 1);
+    const MedVar Outside = Single(8, 1);
+    F.add(0, NdOp::COPY, Old, {MedVar::makeConst(1, 4)});
+    F.add(0, NdOp::COPY, First, {MedVar::makeConst(2, 4)});
+    F.add(0, NdOp::COPY, Last, {MedVar::makeConst(3, 4)});
+    F.add(0, NdOp::COPY, Outside, {MedVar::makeConst(4, 4)});
+    F.add(Split ? 1 : 0, NdOp::CALL, {}, {MedVar::makeConst(0x2000, 4)});
+
+    LowToMedConverter().runRegisterDce(F.Func, Arch::ARM);
+    EXPECT_FALSE(F.defines(0, Old));
+    EXPECT_TRUE(F.defines(0, First));
+    EXPECT_TRUE(F.defines(0, Last));
+    EXPECT_FALSE(F.defines(0, Outside));
+  }
+}
+
+TEST(MedDCE, KeepsOddSinglePrecisionArgumentPhiAtCall) {
+  Body F(4);
+  F.link(0, 1);
+  F.link(0, 2);
+  F.link(1, 3);
+  F.link(2, 3);
+  const auto Single = [](int Version) {
+    MedVar V = reg(1, Version, 4, armreg::D(1) + 4);
+    V.TheArch = Arch::ARM;
+    return V;
+  };
+  const MedVar A = Single(1), B = Single(2), Joined = Single(3);
+  F.add(1, NdOp::COPY, A, {MedVar::makeConst(1, 4)});
+  F.add(2, NdOp::COPY, B, {MedVar::makeConst(2, 4)});
+  F.Func.Blocks[3].Phis.push_back({Joined, {{1, A}, {2, B}}});
+  F.add(3, NdOp::CALL, {}, {MedVar::makeConst(0x2000, 4)});
+
+  LowToMedConverter().runRegisterDce(F.Func, Arch::ARM);
+  ASSERT_EQ(F.Func.Blocks[3].Phis.size(), 1u);
+  EXPECT_EQ(F.Func.Blocks[3].Phis.front().Output, Joined);
+  EXPECT_TRUE(F.defines(1, A));
+  EXPECT_TRUE(F.defines(2, B));
+}
+
 TEST(MedDCE, KeepsDedicatedIndirectResultSetupAcrossPredecessors) {
   const auto &TRI = getTargetRegInfo(Arch::AArch64);
   for (NdOp CallKind : {NdOp::CALL, NdOp::INDIR_CALL})
