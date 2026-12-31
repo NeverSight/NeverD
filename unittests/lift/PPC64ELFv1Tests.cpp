@@ -158,6 +158,15 @@ ProgramHeaders:
   }
 };
 
+void expectBothFunctionSymbols(const BinaryImage &Image) {
+  std::vector<va_t> Entries;
+  for (const auto &S : Image.Symbols)
+    if (S.IsFunc)
+      Entries.push_back(S.Addr);
+  std::sort(Entries.begin(), Entries.end());
+  EXPECT_EQ(Entries, (std::vector<va_t>{Text, Text + 8}));
+}
+
 TEST(PPC64ELFv1, DescriptorsBindNamesEntriesAndInitializersInBothOrders) {
   for (bool Little : {false, true}) {
     Fixture F{Little};
@@ -178,6 +187,7 @@ TEST(PPC64ELFv1, DescriptorsBindNamesEntriesAndInitializersInBothOrders) {
       for (const auto &S : I->Symbols)
         if (S.IsFunc)
           EXPECT_EQ(S.Addr, S.Name == "first" ? Text : Text + 8);
+      expectBothFunctionSymbols(*I);
       ASSERT_EQ(I->Exports.size(), 2u);
       for (const auto &E : I->Exports)
         EXPECT_EQ(E.Addr, E.Name == "first" ? Text : Text + 8);
@@ -195,6 +205,7 @@ TEST(PPC64ELFv1, StrippedOverlappingDescriptorsKeepIndependentTOCs) {
     F.SecondSymbol.reset();
     auto I = F.load();
     ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    expectBothFunctionSymbols(*I);
     EXPECT_FALSE(I->PPC64Descriptors.at(OPD).Environment);
     EXPECT_EQ(I->PPC64Descriptors.at(OPD + 16).Entry, Text + 8);
     for (auto [Entry, Target] : {std::pair{Text, Data}, {Text + 8, Data + 8}}) {
@@ -301,6 +312,23 @@ TEST(PPC64ELFv1, SplitTOCDisplacementsResolveDataAndCallableValues) {
       EXPECT_TRUE(Found) << Entry;
     }
   }
+}
+
+TEST(PPC64ELFv1, StrippedDescriptorsShareOneFunctionForAnAliasedEntry) {
+  Fixture F{false};
+  F.SecondSymbol.reset();
+  F.Table[3] = Text;
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_FALSE(I->PPC64EntryContexts.at(Text).TOC);
+  EXPECT_TRUE(I->Exports.empty());
+  unsigned Found = 0;
+  for (const auto &S : I->Symbols)
+    if (S.IsFunc) {
+      EXPECT_EQ(S.Addr, Text);
+      ++Found;
+    }
+  EXPECT_EQ(Found, 1u);
 }
 
 TEST(PPC64ELFv1, ConflictingTOCAliasesCannotSeedOneBody) {

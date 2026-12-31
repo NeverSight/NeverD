@@ -17,6 +17,7 @@
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
@@ -194,11 +195,21 @@ llvm::Error readPPC64Descriptors(BinaryImage &Image, PPC64LinkageTables Table) {
   };
   if (Image.Entry)
     Resolve(Image.Entry);
+  llvm::DenseSet<va_t> Named;
   for (auto &Sym : Image.Symbols)
-    if (Sym.IsFunc)
+    if (Sym.IsFunc) {
       Resolve(Sym.Addr);
+      Named.insert(Sym.Addr);
+    }
   for (auto &Exp : Image.Exports)
     Resolve(Exp.Addr);
+
+  // A checked descriptor still names a function when the symbol table is
+  // gone. Seed whole-image discovery once per code address, without making
+  // the descriptor a code label or inventing an export or a body size.
+  for (const auto &[Code, Context] : Image.PPC64EntryContexts)
+    if (!Named.contains(Code))
+      Image.Symbols.push_back(Symbol::makeFunc(Code));
   return llvm::Error::success();
 }
 
