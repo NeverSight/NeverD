@@ -1,6 +1,6 @@
 **Языки**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← Указатель документации](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## Узкие наборы
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Нестандартные входные данные ELF
+
+Тесты в памяти сочетают 50 000 прямых переходов, повреждённую таблицу заголовков секций и разреженный сегмент размером 4 GiB. Проверяется не только завершение анализа, но и охват инструкций и возвращаемое значение.
+
+Для `ET_EXEC` и `ET_DYN` анализ может использовать независимо проверенные отображения `PT_LOAD`. При этом выдаётся сообщение `elf.section_table_invalid`, а входные данные не меняются. Само по себе отсутствие таблицы не является ошибкой. `ELFLoader::validateBuffer` по-прежнему отклоняет повреждённую таблицу. Загрузчик по-прежнему проверяет набор команд и ABI целевой платформы.
+
+Для восстановления нужен хотя бы один сегмент `PT_LOAD` с данными из файла. Оно не заменяет таблицу секций объекта `ET_REL` и не позволяет угадать число программных заголовков, записанное в заголовке нулевой секции (`PN_XNUM`). В тесте с сегментом на 4 ГиБ сохраняется весь виртуальный диапазон, но прочитать можно лишь начальную часть, присутствующую в файле.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

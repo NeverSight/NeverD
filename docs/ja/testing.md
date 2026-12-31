@@ -1,6 +1,6 @@
 **言語**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← ドキュメント索引](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## 対象を絞ったスイート
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### 異常な ELF 入力
+
+メモリ上のテストでは、50,000 回の直接ジャンプ、破損したセクションヘッダテーブル、4 GiB の疎なセグメントを組み合わせます。処理の完了だけでなく、命令の網羅性と戻り値も確認します。
+
+`ET_EXEC` と `ET_DYN` の解析では、独立に検証した `PT_LOAD` マッピングを代わりに使えます。入力は変更せず、`elf.section_table_invalid` を報告します。テーブルがないだけならエラーではありません。`ELFLoader::validateBuffer` は破損したテーブルを引き続き拒否します。対象の命令セットと ABI の検証は引き続き行います。
+
+復旧にはファイル内のデータを含む `PT_LOAD` が少なくとも一つ必要です。`ET_REL` オブジェクトのセクション表を代替したり、セクションヘッダ 0 に格納されたプログラムヘッダ数（`PN_XNUM`）を推測したりはしません。4 GiB のテストでは仮想アドレス範囲を保ちますが、読み出せるのはファイルにデータがある先頭部分だけです。
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

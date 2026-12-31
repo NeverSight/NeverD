@@ -1,6 +1,6 @@
 **Idiomas**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← Índice de documentación](README.md)
 
@@ -216,6 +216,21 @@ Los casos SBF que necesitan el oráculo o el corpus oficiales se omiten en local
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## Suites enfocadas
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Entradas ELF anómalas
+
+Las pruebas en memoria combinan 50 000 saltos directos, una tabla de cabeceras de sección dañada y un segmento disperso de 4 GiB. Además de comprobar que el análisis termina, verifican la cobertura de instrucciones y el valor de retorno.
+
+Para `ET_EXEC` y `ET_DYN`, el análisis puede recurrir a asignaciones `PT_LOAD` validadas de forma independiente. Notifica `elf.section_table_invalid` sin modificar la entrada. La ausencia de tabla no es un error en sí misma. `ELFLoader::validateBuffer` sigue rechazando una tabla dañada. El cargador sigue comprobando el conjunto de instrucciones y la ABI de destino.
+
+La recuperación exige al menos un segmento `PT_LOAD` con datos del archivo. No sustituye la tabla de secciones de un objeto `ET_REL` ni deduce el número de cabeceras de programa guardado en la cabecera de la sección cero (`PN_XNUM`). En la prueba de 4 GiB se conserva el rango virtual, pero solo se puede leer la parte inicial presente en el archivo.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

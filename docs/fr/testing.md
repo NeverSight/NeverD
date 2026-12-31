@@ -1,6 +1,6 @@
 **Langues**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← Index de la documentation](README.md)
 
@@ -216,6 +216,21 @@ Les cas SBF qui ont besoin de l’oracle ou du corpus officiel sont ignorés loc
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## Suites ciblées
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Entrées ELF atypiques
+
+Les tests en mémoire combinent 50 000 sauts directs, une table des en-têtes de section endommagée et un segment creux de 4 GiB. Ils vérifient aussi la couverture des instructions et la valeur de retour.
+
+Pour `ET_EXEC` et `ET_DYN`, l’analyse peut se rabattre sur les mappages `PT_LOAD` validés indépendamment. Elle signale `elf.section_table_invalid` sans modifier l’entrée. L’absence de table n’est pas en soi une erreur. `ELFLoader::validateBuffer` refuse toujours une table endommagée. Le chargeur vérifie toujours le jeu d’instructions et l’ABI de la cible.
+
+La récupération exige au moins un segment `PT_LOAD` contenant des données du fichier. Elle ne remplace pas la table des sections d’un objet `ET_REL` et ne déduit pas le nombre d’en-têtes de programme enregistré dans l’en-tête de section zéro (`PN_XNUM`). Dans le test de 4 Gio, la plage virtuelle est conservée mais seul le préfixe présent dans le fichier est lisible.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

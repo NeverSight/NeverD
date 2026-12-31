@@ -1,6 +1,6 @@
 **语言**: [English](../testing.md) | [简体中文](testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← 文档索引](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## 专项套件
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### 异常 ELF 输入
+
+内存测试将 50,000 次直接跳转、损坏的节表目录和 4 GiB 稀疏段组合起来，既检查能否完成分析，也核对指令覆盖和返回值。
+
+对于 `ET_EXEC` 和 `ET_DYN`，分析器可以改用经独立校验的 `PT_LOAD` 映射，报告 `elf.section_table_invalid`，不改写输入。没有节表本身不是错误。`ELFLoader::validateBuffer` 仍会拒绝损坏的节表目录。加载器仍会校验目标指令集和 ABI。
+
+恢复要求至少一个 `PT_LOAD` 段包含文件数据，不能替代 `ET_REL` 目标文件的节表，也不能推断存放在第 0 号节头里的程序头数量（`PN_XNUM`）。4 GiB 用例保留完整的虚拟地址范围，但只能读取有文件数据的前缀。
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

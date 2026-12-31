@@ -1,6 +1,6 @@
 **اللغات**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← فهرس التوثيق](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## المجموعات المركّزة
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### مدخلات ELF غير اعتيادية
+
+تجمع الاختبارات في الذاكرة بين 50,000 قفزة مباشرة وجدول تالف لترويسات الأقسام ومقطع متناثر حجمه 4 GiB. وتتحقق من تغطية التعليمات والقيمة المُعادة، لا من اكتمال التحليل فحسب.
+
+عند تحليل `ET_EXEC` و`ET_DYN` يمكن الاعتماد على تعيينات `PT_LOAD` التي تم التحقق منها بشكل مستقل. يصدر التشخيص `elf.section_table_invalid` دون تغيير المدخلات. غياب الجدول بحد ذاته ليس خطأً. تظل الدالة `ELFLoader::validateBuffer` ترفض الجدول التالف. يواصل المحمّل التحقق من مجموعة تعليمات المنصة المستهدفة وواجهة ABI الخاصة بها.
+
+يتطلب الاسترداد مقطع `PT_LOAD` واحدًا على الأقل يحتوي على بيانات من الملف. ولا يُغني عن جدول أقسام كائن `ET_REL`، ولا يستنتج عدد ترويسات البرنامج المخزّن في ترويسة القسم صفر (`PN_XNUM`). في اختبار 4 GiB يبقى نطاق العناوين الافتراضية كاملًا، لكن لا يمكن قراءة سوى الجزء الأول الموجود في الملف.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->
