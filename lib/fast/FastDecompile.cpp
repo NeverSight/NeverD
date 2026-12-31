@@ -26,6 +26,7 @@
 #include "FastImageBytes.h"
 #include "FastJumps.h"
 #include "FastKept.h"
+#include "FastKeys.h"
 #include "FastLoopTests.h"
 #include "FastPrint.h"
 #include "FastPropagation.h"
@@ -4367,6 +4368,21 @@ struct NativeFunctionIndex {
                         NameLifetime Lifetime,
                         const std::set<va_t> *Declared = nullptr);
 
+  /// Whether another module can bind to this listed entry. A static alias
+  /// must not hide a dynamic one, even one without a name.
+  bool exported(va_t Entry) const {
+    if (Exports.empty())
+      return false;
+    std::call_once(VisibleOnce, [&] {
+      Visible.resize(Listed.size());
+      for (const Export &E : Exports)
+        if (!E.StaticOnly && isAddressKey(E.Addr))
+          if (auto It = Names.Index.find(E.Addr); It != Names.Index.end())
+            Visible[It->second] = true;
+    });
+    return Visible[Names.Index.find(Entry)->second];
+  }
+
   /// Bounded pages match import slots against the complete inventory.
   const DefinitionIndex &definitions() const {
     std::call_once(DefinitionsOnce, [&] {
@@ -4432,6 +4448,8 @@ private:
   std::deque<std::string> OwnedNames;
   // Keys borrow the stable spellings of the inventory and its image.
   llvm::ArrayRef<Export> Exports;
+  mutable std::once_flag VisibleOnce;
+  mutable std::vector<bool> Visible;
   mutable std::once_flag DefinitionsOnce;
   mutable DefinitionIndex Definitions;
   mutable std::once_flag NamesOnce, DeclarationsOnce, DoubleWordsOnce;
@@ -5329,11 +5347,6 @@ llvm::Error run(const BinaryImage &Image,
         Handlers.insert(wordAt(Words + At, Image.getPointerSize(),
                                archLittleEndian(Image.Arch)) &
                         ~Registers.JumpClears);
-  const auto Exported = [&](va_t Entry) {
-    return llvm::any_of(Image.Exports, [&](const Export &E) {
-      return !E.StaticOnly && E.Addr == Entry;
-    });
-  };
   // Whether the whole image can find that the function at \p Entry returns
   // nothing where its own code leaves nothing on some way out. \p Never says
   // it cannot of a function this one hands back the result of.
@@ -5342,7 +5355,7 @@ llvm::Error run(const BinaryImage &Image,
     if (StatesResultOf(Entry, S))
       return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
     return !S.Read || S.ResultFloats || Entry == Image.Entry ||
-           (S.ResultConstant && Exported(Entry)) ||
+           (S.ResultConstant && Prepared->exported(Entry)) ||
            (!S.ResultAsFound && llvm::all_of(S.ResultFrom, [&](va_t Target) {
              return Target == Entry || Never(Target);
            }));
@@ -5360,7 +5373,7 @@ llvm::Error run(const BinaryImage &Image,
       return false;
     if (!S.Read || S.ResultFloats)
       return true;
-    const bool Known = !Exported(Entry);
+    const bool Known = !Prepared->exported(Entry);
     if (Known && (S.ResultUnset || S.ResultUsed))
       return false;
     if (S.ResultSet)
@@ -5673,7 +5686,7 @@ llvm::Error run(const BinaryImage &Image,
                 Registers.DedicatedIntegerResult && !S.ResultFloats &&
                 Registers.IntegerResult < 64 &&
                 !((S.Writes >> Registers.IntegerResult) & 1) &&
-                (Entry == Image.Entry || Exported(Entry));
+                (Entry == Image.Entry || Prepared->exported(Entry));
             const bool Settled =
                 (StatesResultOf(Entry, S) || High.empty() ||
                  !High[I].HighSet) &&
@@ -5941,7 +5954,7 @@ llvm::Error run(const BinaryImage &Image,
     // result on, and those that do without that.
     std::vector<uint8_t> Shared(Count, 0), HandedOn(Count, 1);
     for (const size_t I : Here) {
-      Shared[I] = Exported(Entries[I]);
+      Shared[I] = Prepared->exported(Entries[I]);
       HandedOn[I] = 0;
     }
     const auto ReturnsAs = [&](size_t I, bool Handed) {

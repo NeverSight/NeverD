@@ -3867,6 +3867,36 @@ TEST(FastDecompile, OnlyVisibleLeavesCanKeepAnUntouchedScalarResultAlone) {
   EXPECT_EQ(Whole.Functions.back().Instructions, (**Public).Instructions);
 }
 
+TEST(FastDecompile, RepeatedViewsKeepExportVisibilityByAddress) {
+  auto Image = fixtureImage();
+  const va_t Leaf = 0x404000;
+  const uint8_t Returns[] = {0xc3, 0xc3, 0xc3};
+  fasttest::mapBytes(Image, ".leaves", Leaf,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Returns), std::end(Returns));
+  auto Listed = fixtureFunctions();
+  Listed.emplace_back(Leaf + 2, "offered");
+  Listed.emplace_back(Leaf, "local");
+  Listed.emplace_back(Leaf + 1, "shared");
+  Image.Exports.push_back({"only_here", 0, Leaf + 1, true});
+  Image.Exports.push_back({"offered", 0, Leaf + 2, false});
+  Image.Exports.push_back({"local", 0, Leaf, true});
+  Image.Exports.push_back({"", 7, Leaf + 1, false});
+  Image.Exports.push_back({"alias", 0, Leaf + 2, true});
+  // An export of the same name at another address does not expose local.
+  Image.Exports.push_back({"local", 0, Leaf + 3, false});
+  const fast::FastViewReader Reader(Image, Listed);
+  for (va_t Entry : {Leaf, Leaf + 1, Leaf + 2, Leaf + 1, Leaf}) {
+    auto Page = Reader.read(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    ASSERT_EQ(Page->has_value(), Entry != Leaf);
+    if (*Page) {
+      EXPECT_EQ((**Page).Entry, Entry);
+      EXPECT_TRUE((**Page).LeftOut.empty());
+    }
+  }
+}
+
 TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "classify");
