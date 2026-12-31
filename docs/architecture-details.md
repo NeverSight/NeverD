@@ -17080,9 +17080,13 @@ which both views share): under the name of their place where the program may use
 them, because an address the function hands on leads to its object's end, and as
 `gapXX`, by offset, where nothing does. An address that is only for what a call
 fills or copies by a constant count leads no farther than that. Neither stands
-for the padding C makes by itself: `CFrameRecordLayout` places members as the
-target's C compiler does, by the alignment it gives each type. The record asks
-for an alignment only where its members do not bring it. A debug object of
+for the padding C makes by itself: `CFrameRecordLayout` omits a gap only if
+the least and greatest possible alignments give the same member offset or
+record size. For example, 68000 C compilers can align a 32-bit integer or
+pointer to two or four bytes. After three bytes, both put it at offset four;
+after one byte, the compiler alone cannot establish its position. Arrays
+follow their element type. The record asks for an alignment only where its
+members do not bring it. A debug object of
 another type (a
 record, an array, a pointer or an enumeration) keeps its bytes raw, and a debug
 integer must have the access width. `frame_base`, the entry stack pointer's
