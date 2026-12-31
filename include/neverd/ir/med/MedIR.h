@@ -397,6 +397,26 @@ struct MedOp {
   /// is not sufficient evidence.
   bool IsTailCall = false;
 
+  /// Bit K marks an integer register updated for this indirect call, with a
+  /// value available in every position through K on every incoming path.
+  /// This guides the search for a reaching definition, never a callee bound.
+  uint8_t IndirectArgumentUpdates = 0;
+
+  /// The first integer slot after the prefix left clobbered on some
+  /// path to an untyped indirect call. Zero if no such suffix is proven.
+  uint8_t IndirectArgumentGap = 0;
+
+  /// Local setup of the four shared Win64 slots, in the same four-byte
+  /// units as CalleeVectorArgWidths. This only selects a carrier. It
+  /// establishes neither an argument count nor a callee signature.
+  uint16_t IndirectVectorSetup = 0;
+
+  uint16_t indirectVectorBytes(unsigned Slot) const {
+    if (Slot >= sizeof(IndirectVectorSetup) * 2)
+      return 0;
+    return ((IndirectVectorSetup >> (4 * Slot)) & 0xF) * sizeof(float);
+  }
+
   void addInput(MedVar V) {
     if (NumInputs < 65) {
       if (NumInputs == Inputs.size())
@@ -747,6 +767,10 @@ struct MedFunc {
   /// Number of register words before a proven i386 Linux stack suffix
   /// that starts early because a complete pair or record did not fit.
   std::optional<uint8_t> I386Regparm;
+  /// Win64 positional slots whose whole incoming integer register the LowIR
+  /// summary reads. A later stack store alone cannot add a word that this
+  /// function's callers had no reason to pass.
+  uint8_t Win64EntryWordReads = 0;
   /// The most integer argument registers the function takes, in its order,
   /// where its metadata bounds them (goRegisterArgumentBound), or -1: no
   /// register past them is a parameter, read, passed on or raised.
@@ -895,8 +919,10 @@ struct MedFunc {
   /// System V x86-64 va_start, where the prologue initializes one va_list:
   /// the va_list's and the register save area's displacements from the entry
   /// stack pointer, and how many integer argument registers carry named
-  /// parameters (gp_offset / 8).  Only the C writer reads them, to print the
-  /// function with `...`; call recovery and the LLVM route keep taking the
+  /// parameters (gp_offset / 8). A moving overflow cursor can leave the
+  /// register save area and count known without VaListDisplacement. Only
+  /// the full geometry can prove a forwarder that C prints with `...`.
+  /// Call recovery and the LLVM route keep taking the
   /// saved registers as parameters (VariadicFirstRegister stays unset).
   std::optional<int64_t> VaListDisplacement;
   std::optional<int64_t> VaRegisterSaveArea;

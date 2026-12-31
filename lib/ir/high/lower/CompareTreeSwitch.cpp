@@ -294,13 +294,17 @@ private:
   }
 
   /// The value of \p V when its definitions reduce to a constant, such as a
-  /// register loaded with an immediate for a `cmp ecx, eax`.
+  /// register loaded with an immediate for a `cmp ecx, eax`. The address of a
+  /// string or an object is none: C gives the object its own place, which no
+  /// case label can name.
   std::optional<uint64_t> constantOf(const MedVar &V, int Depth) const {
     if (V.Size == 0 || V.Size > 8)
       return std::nullopt;
     const uint64_t Mask = maskOf(V.Size * 8u);
     if (V.isConst())
-      return V.ConstVal & Mask;
+      return isAddressProvenance(V.Provenance)
+                 ? std::nullopt
+                 : std::optional<uint64_t>(V.ConstVal & Mask);
     auto It = Defs.find(varKey(V));
     if (It == Defs.end() || Depth >= limits::kMaxCompareTreeEvalDepth)
       return std::nullopt;

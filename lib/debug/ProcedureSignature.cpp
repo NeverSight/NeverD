@@ -15,6 +15,57 @@
 using namespace neverd;
 
 namespace {
+/// Whether \p A and \p B are one type, a record or an enumeration by its name.
+bool sameType(const TypeRef &A, const TypeRef &B) {
+  if (!A || !B || A == B)
+    return A == B;
+  if (A->Kind != B->Kind || A->IsEnum != B->IsEnum ||
+      A->SourceName != B->SourceName)
+    return false;
+  // A record is what its name says, also where only one of them is complete:
+  // that depends on what the program's reader has asked for before.
+  if (A->Kind != NdTypeKind::Struct && A->Size != B->Size)
+    return false;
+  switch (A->Kind) {
+  case NdTypeKind::Void:
+  case NdTypeKind::Float:
+    return true;
+  case NdTypeKind::Int:
+    return A->IsSigned == B->IsSigned;
+  case NdTypeKind::Struct:
+    return !A->SourceName.empty();
+  case NdTypeKind::Ptr:
+    return sameType(A->Pointee, B->Pointee);
+  case NdTypeKind::Array:
+    return A->ArrayCount == B->ArrayCount && sameType(A->ElemType, B->ElemType);
+  case NdTypeKind::Func:
+    return A->FunctionConvention == B->FunctionConvention &&
+           A->FunctionVariadic == B->FunctionVariadic &&
+           sameType(A->RetType, B->RetType) &&
+           llvm::equal(A->ParamTypes, B->ParamTypes, sameType);
+  default:
+    return false;
+  }
+}
+
+/// What a value is that is an \p A for one and a \p B for another, which pass
+/// alike: a pointer to what neither names, or an integer.
+TypeRef commonType(const TypeRef &A, const TypeRef &B) {
+  if (sameType(A, B))
+    return A;
+  if (A->Kind == NdTypeKind::Float)
+    return A;
+  if (A->Kind != NdTypeKind::Ptr || B->Kind != NdTypeKind::Ptr)
+    return NdType::makeInt(A->Size, (A->IsSigned || A->IsEnum) &&
+                                        (B->IsSigned || B->IsEnum));
+  const auto ToPointer = [](const TypeRef &Type) {
+    return Type->Pointee && Type->Pointee->Kind == NdTypeKind::Ptr;
+  };
+  return NdType::makePtr(ToPointer(A) && ToPointer(B)
+                             ? commonType(A->Pointee, B->Pointee)
+                             : nullptr);
+}
+
 /// Whether a register holds a value of \p Type as it is: no record, and no
 /// vector.
 bool isScalar(const NdType &Type) {
@@ -120,6 +171,8 @@ std::optional<FunctionSym> neverd::callScalarsOfBoth(FunctionSym A,
       return std::nullopt;
     if (Other->Size < Type->Size)
       Type = Other;
+    else if (Other->Size == Type->Size)
+      Type = commonType(Type, Other);
   }
   if (A.ReturnType->Kind == NdTypeKind::Void) {
     A.ReturnType = B.ReturnType;
@@ -128,6 +181,8 @@ std::optional<FunctionSym> neverd::callScalarsOfBoth(FunctionSym A,
       return std::nullopt;
     if (B.ReturnType->Size > A.ReturnType->Size)
       A.ReturnType = B.ReturnType;
+    else if (B.ReturnType->Size == A.ReturnType->Size)
+      A.ReturnType = commonType(A.ReturnType, B.ReturnType);
   }
   // The same code returns the same value, whichever of them says which.
   if (!A.ReturnedParameter)

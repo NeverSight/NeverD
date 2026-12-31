@@ -497,7 +497,13 @@ void detectFPParams(
         if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() || In[1] != 0)
           return true;
         const uint64_t Offset = Op.Inputs[1].ConstVal;
-        return !carry(Op.Output, Offset >= MaskBytes ? 0 : In[0] >> Offset);
+        const uint64_t Mask = Offset >= MaskBytes ? 0 : In[0] >> Offset;
+        // The low part of a value the code wrote the low bytes of is one, too:
+        // YMM0 after `movq xmm0, rdx` still keeps its upper lanes beside the
+        // write, which a return in RAX does not read.
+        return !carryBeside(
+            Op.Output, Mask,
+            Offset ? 0 : std::min(freshLow(Op.Inputs[0]), Op.Output.Size));
       }
       case NdOp::CONCAT: {
         const uint16_t LowSize = Op.NumInputs == 2 ? Op.Inputs[1].Size : 0;
@@ -505,7 +511,10 @@ void detectFPParams(
             (LowSize >= MaskBytes && In[0] != 0))
           return true;
         const uint64_t High = LowSize >= MaskBytes ? 0 : In[0] << LowSize;
-        return !carryBeside(Op.Output, High | In[1], In[1] == 0 ? LowSize : 0);
+        // The low part may itself hold incoming bytes above what the code
+        // wrote: ZMM0 takes XMM0 so after `movss xmm0, xmm1`.
+        return !carryBeside(Op.Output, High | In[1],
+                            In[1] == 0 ? LowSize : freshLow(Op.Inputs[1]));
       }
       case NdOp::INT_SUB:
         // `x - x`: the value is discarded, not consumed.

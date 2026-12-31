@@ -171,6 +171,35 @@ TEST(PointerRelocationBatch, RecordsWhatEachRelocationInTurnWouldForThumb) {
   expectBatchMatchesEachInTurn(Arch::ARM, InstructionMode::Thumb);
 }
 
+TEST(PointerRelocationBatch, PooledObjectsRespectBothSizedAndPointEntries) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  const SegmentFlags Code = SegmentFlags::Readable | SegmentFlags::Executable;
+  addSegment(Img, 0x1000, 0x200, Code);
+  addOwner(Img, ".text", 0x1000, 0x200, Code);
+  // Out-of-order and adjacent extents share a single end. A symbol with
+  // no usable size only protects its start.
+  Img.Symbols.push_back(Symbol::makeFunc(0x1060, 0x20));
+  Img.Symbols.push_back(Symbol::makeFunc(0x1040, 0x20));
+  Img.Symbols.push_back(Symbol::makeFunc(0x1050, 4));
+  Img.Symbols.push_back(Symbol::makeFunc(0x10a0));
+  Img.Symbols.push_back(Symbol::makeFunc(0x10c0, InvalidVA));
+  Img.KnownCodeRanges = {{0x1020, 0x1048}, {0x1088, 0x1080}};
+  Img.COFFPDataRecords.push_back({0x10e0, 0x1100});
+
+  const std::vector<DataInCodePool> Pools = {
+      {0x1000, 0x1020, {0x1000}}, {0x1010, 0x1021, {0x1010}},
+      {0x1058, 0x1068, {0x1058}}, {0x1090, 0x10a1, {0x1090}},
+      {0x10b0, 0x10c1, {0x10b0}}, {0x10c1, 0x10e0, {0x10d0}}};
+  EXPECT_EQ(recordDataInCode(Img,
+                             {0x1040, 0x107f, 0x1080, 0x1081, 0x10a0, 0x10a1,
+                              0x10c0, 0x10e0, 0x1100},
+                             Pools),
+            4u);
+  EXPECT_EQ(Img.DataInCode, (std::set<va_t>{0x1000, 0x1081, 0x10a1, 0x10d0}));
+}
+
 TEST(PointerRelocationBatch, PointersToDataInCodeBecomePointersToData) {
   // A kernel keeps string literals and tables in its executable PAGE.  The
   // loader takes a pointer in .data to them for a pointer to code until the

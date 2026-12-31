@@ -692,34 +692,39 @@ static bool entersLoopAsFallthrough(const HighStmt &Loop, va_t Target) {
 }
 
 void eliminateGotoToLoop(std::vector<HighStmt> &Stmts) {
-  auto TryRemoveTrailingGoto = [](std::vector<HighStmt> &Body) {
-    for (size_t I = 0; I + 1 < Body.size(); ++I) {
-      if (Body[I].Kind != StmtKind::Goto)
-        continue;
-      if (Body[I + 1].Kind != StmtKind::While)
-        continue;
-      va_t Target = Body[I].GotoTarget;
-      if (Target == 0 || Target == InvalidVA)
-        continue;
-      if (entersLoopAsFallthrough(Body[I + 1], Target)) {
-        Body.erase(Body.begin() + static_cast<long>(I));
-        --I;
+  // Drops the jump at \p Index of \p Body.  One that another jump enters
+  // leaves an empty block behind, so the label keeps its place.
+  std::optional<std::unordered_set<va_t>> Entries;
+  const auto DropJump = [&](std::vector<HighStmt> &Body, size_t Index) {
+    const va_t Addr = Body[Index].Addr;
+    if (Addr != 0 && Addr != InvalidVA) {
+      if (!Entries)
+        Entries = referencedStatementEntries(Stmts);
+      if (Entries->count(Addr)) {
+        Body[Index] = HighStmt{};
+        Body[Index].Kind = StmtKind::Block;
+        Body[Index].Addr = Addr;
+        return;
       }
     }
+    Body.erase(Body.begin() + static_cast<long>(Index));
   };
-  TryRemoveTrailingGoto(Stmts);
+  const auto FallsInto = [](const HighStmt &Jump, const HighStmt &Loop) {
+    return Jump.Kind == StmtKind::Goto && Jump.GotoTarget != 0 &&
+           Jump.GotoTarget != InvalidVA &&
+           entersLoopAsFallthrough(Loop, Jump.GotoTarget);
+  };
+  for (size_t I = 0; I + 1 < Stmts.size(); ++I)
+    if (Stmts[I + 1].Kind == StmtKind::While &&
+        FallsInto(Stmts[I], Stmts[I + 1]))
+      DropJump(Stmts, I);
   for (size_t I = 0; I + 1 < Stmts.size(); ++I) {
     if (Stmts[I + 1].Kind != StmtKind::While)
       continue;
-    auto &Loop = Stmts[I + 1];
+    const HighStmt &Loop = Stmts[I + 1];
     auto StripBodyGoto = [&](std::vector<HighStmt> &Body) {
-      if (Body.empty() || Body.back().Kind != StmtKind::Goto)
-        return;
-      va_t GotoDest = Body.back().GotoTarget;
-      if (GotoDest == 0 || GotoDest == InvalidVA)
-        return;
-      if (entersLoopAsFallthrough(Loop, GotoDest))
-        Body.pop_back();
+      if (!Body.empty() && FallsInto(Body.back(), Loop))
+        DropJump(Body, Body.size() - 1);
     };
     if (Stmts[I].Kind == StmtKind::If || Stmts[I].Kind == StmtKind::IfElse) {
       StripBodyGoto(Stmts[I].Body);

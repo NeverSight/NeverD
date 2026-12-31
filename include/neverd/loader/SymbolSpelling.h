@@ -66,6 +66,12 @@ std::string displaySymbolName(llvm::StringRef Name);
 /// for malformed names, other languages and implementation-only symbols.
 std::string cxxSourceName(llvm::StringRef Name);
 
+/// What Microsoft decorated as \p Name, without its type: the qualified name
+/// of a function or object, and of what the compiler makes for a class,
+/// quoted as Microsoft's own tools do (`Widget::`vftable'{for `Base'}`).
+/// Empty for other names and those that do not demangle completely.
+std::string microsoftScopedName(llvm::StringRef Name);
+
 /// Whether a complete Itanium function name encodes a constructor or
 /// destructor. This identifies the function; its target ABI decides whether
 /// it returns a machine value.

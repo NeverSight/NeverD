@@ -390,11 +390,12 @@ llvm::Function *MedLLVMEmitter::sourceMsvcFunction(va_t Address) {
   for (const Symbol &Sym : Img->Symbols)
     if (Sym.Addr == Address && Sym.IsFunc && !Sym.Name.empty() &&
         Sym.Origin == NameOrigin::Stated) {
-      if (llvm::Function *Known = Mod->getFunction(Sym.Name))
+      const std::string Name = Img->functionListName(Address, Sym.Name);
+      if (llvm::Function *Known = Mod->getFunction(Name))
         return Known;
       return llvm::Function::Create(
           llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), false),
-          llvm::GlobalValue::ExternalLinkage, Sym.Name, Mod);
+          llvm::GlobalValue::ExternalLinkage, Name, Mod);
     }
   return nullptr;
 }

@@ -28,7 +28,7 @@
 
 namespace neverd {
 
-// ARM/AArch64 counterpart to mergeLoopCarriedPartialReads.  On NEON, a 128-bit
+// Reconstruct a wide read of vector halves a loop carries.  On NEON, a 128-bit
 // Q register (Q9 = D18:D19) loaded inside a loop via `vld1 {d18,d19}` writes
 // its two 64-bit halves (D18/D19) as *separate* register Ids; buildSsa
 // therefore creates loop phis for D18 and D19 but NOT for the wide Q register

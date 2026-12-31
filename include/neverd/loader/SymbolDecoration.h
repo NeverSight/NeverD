@@ -36,6 +36,11 @@ inline bool isMsvcDestructorName(llvm::StringRef Name) {
 /// The complete constructor decoration in a Microsoft C++ link name.
 inline constexpr char MsvcConstructorDecoration = '0';
 
+/// The decorations of operator= and of a conversion operator in a Microsoft
+/// C++ link name.
+inline constexpr char MsvcAssignmentDecoration = '4';
+inline constexpr char MsvcConversionDecoration = 'B';
+
 /// Whether \p Name is a constructor's Microsoft C++ link name, `??0T@@...`, or
 /// a constructor template's, `??$?0H@T@@...`.
 inline bool isMsvcConstructorName(llvm::StringRef Name) {

@@ -39,6 +39,7 @@
 #include "FastValue.h"
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
+#include "SPU/FastSPUArguments.h"
 #include "X86/FastWin64Arguments.h"
 #include "X86/FastX86Gaps.h"
 
@@ -471,6 +472,31 @@ private:
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
 
+// A foreground page that reads only its own x64 body can account for a
+// repeated walk before it evaluates that body.
+static bool singleBodyPage(Arch A, ViewRead Request) {
+  return A == Arch::X64 &&
+         (Request == ViewRead::Preview || Request == ViewRead::Independent);
+}
+
+// The text must walk the same unbroken path from entry through return.
+// Require one charge per instruction and exclude extra entries and runs.
+static bool straightReturn(const ExploredFunction &Function, size_t Spent) {
+  const auto &Insns = Function.Instructions;
+  if (Insns.empty() || Insns.size() != Spent ||
+      Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
+      !Function.WalkPlaces::empty())
+    return false;
+  va_t Next = Function.Entry;
+  for (const auto &Insn : Insns) {
+    if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
+        (Insn.Leaves != Transfer::None && &Insn != &Insns.back()))
+      return false;
+    Next += Insn.Size;
+  }
+  return true;
+}
+
 /// What one worker thread holds: everything is reused from one function to
 /// the next.
 class Worker {
@@ -483,6 +509,8 @@ public:
          ViewRead Request = ViewRead::None)
       : Image(Image), Entries(Entries), Registers(Model), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
+        PageBudget(singleBodyPage(Image.Arch, Request) ? InstructionBudget
+                                                       : nullptr),
         ReturnsNarrow(returnsNarrowNumbers(Image)),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
@@ -805,9 +833,10 @@ public:
       Values.releaseValueIndex();
   }
   bool needsPartialListingNote() const {
-    return Body.UnverifiedReturn || Body.ConditionalStack ||
-           !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
-           !Body.Unknowns.empty() || !Function.MissingStackInputs.empty();
+    return Function.ShowEntryRegisters || Body.UnverifiedReturn ||
+           Body.ConditionalStack || !Function.Gaps.empty() ||
+           !Function.FloatingFailure.empty() || !Body.Unknowns.empty() ||
+           !Function.MissingStackInputs.empty();
   }
   /// Whether \p S leaves the function for another.
   static bool leavesFor(const Statement &S) {
@@ -913,6 +942,7 @@ private:
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
+  size_t *const PageBudget;
   /// The program is of a language that has numbers narrower than an int of
   /// its own, truth values first, and returns them as such.
   const bool ReturnsNarrow;
@@ -1397,7 +1427,18 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     FollowedEnds = Walk->FollowedEnds;
     CaseTargets = Walk->Cases;
   } else if (!(Guess && std::exchange(JustWalked, false))) {
+    const size_t Before = PageBudget ? *PageBudget : 0;
     Explorer.explore(Entry, Function);
+    // The page needs a positive balance after the listing too. Stop a
+    // proved miss before building a graph or evaluating either pass.
+    if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
+        straightReturn(Function, Before - *PageBudget)) {
+      *PageBudget = 0;
+      Function.Refusal =
+          "the foreground FAST instruction budget cannot cover the listing";
+      WalkFailed = true;
+      return false;
+    }
     // As the walk that is not kept did.
     if (Guess && !onlyJumpsOn())
       FollowedEnds = walkOn(Entry, Facts).Followed;
@@ -1801,9 +1842,22 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       }
       if (Image.Arch == Arch::SPU) {
         Flow.analyze(Graph, Body, &Facts);
-        if (readsUnlistedSPUArgument(Registers, Flow, Graph.Entry)) {
-          Function.Refusal = "it reads words outside the scalar SPU arguments";
-          break;
+        // Keep broader inputs out of summaries and respect declared
+        // signatures. A register save can be shown as machine state
+        // even when a caller was not known to pass every saved word.
+        if (spuArguments(Flow, Graph.Entry).needsWiderSignature(Registers)) {
+          const auto View =
+              Use == Purpose::Listing && !Facts.find(Function.Entry, false)
+                  ? spuLeafEntryView(Function, Graph, Image)
+                  : SPUEntryView::Unavailable;
+          if (View == SPUEntryView::Unavailable ||
+              (View == SPUEntryView::Parameters &&
+               Facts.ScalarSPUCallees.contains(Function.Entry))) {
+            Function.Refusal =
+                "it reads words outside the scalar SPU arguments";
+            break;
+          }
+          Function.ShowEntryRegisters = View == SPUEntryView::Registers;
         }
       }
       JumpsSettled = Grows;
@@ -2066,6 +2120,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (Kept)
     Kept->dropBody(I);
   Walked = Kept && !Known ? Kept->walk(I) : nullptr;
+  const size_t Before = PageBudget ? *PageBudget : 0;
   const bool Read = read(Entry, Facts, Purpose::Summary, Known);
   Walked = nullptr;
   if (Kept)
@@ -2073,7 +2128,8 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
-    if (Kept && listsAlike()) {
+    if (Kept && listsAlike() &&
+        (!PageBudget || straightReturn(Function, Before - *PageBudget))) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }
@@ -5558,9 +5614,11 @@ llvm::Error run(const BinaryImage &Image,
     const auto Entry = FindDefinition(Address);
     if (!Entry)
       return true;
-    if (Discover && Needed.insert(*Entry).second)
+    if (!Discover)
+      return Needed.contains(*Entry);
+    if (Needed.insert(*Entry).second)
       Selected.push_back(*Entry);
-    return Needed.count(*Entry) != 0;
+    return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
   const auto CheckReads = [&](bool Discover) {
     if (!RemainingInstructions)
@@ -5584,7 +5642,7 @@ llvm::Error run(const BinaryImage &Image,
     }
     Dependencies.Functions.clear();
     Dependencies.Slots.clear();
-    return Selected.size() <= fast::limits::kMaxViewDependencies;
+    return true;
   };
   // A caller can observe a second result without the printer joining
   // the registers into one integer. Track the inputs to that result too.
@@ -5607,23 +5665,33 @@ llvm::Error run(const BinaryImage &Image,
     Facts.Later = ListedDefinition;
     Facts.Dependencies = &Dependencies;
     Names.ImportReads = &Dependencies.Functions;
-    Follow(*Only, true);
+    if (!Follow(*Only, true))
+      return llvm::Error::success();
     llvm::DenseSet<va_t> NoInferredReturns;
     ReadOnlyBytesScope Reads(Fixups);
     Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
              NoInferredReturns, Budget, &Walks);
+    // Discovery also supplies the first summary pass. Its instructions
+    // count twice, and a page needs a positive balance after both. Stop
+    // at the first charge that cannot leave that balance, even for an odd
+    // allowance.
     const size_t Before = RemainingInstructions;
+    const size_t DiscoveryBudget = Before - Before / 2;
+    RemainingInstructions = DiscoveryBudget;
     for (size_t I = 0; I < Selected.size(); ++I) {
       auto &First = FirstSummaries.emplace_back();
       First.Entry = Selected[I];
       Summary &S = First.Result;
       W.readSummary(First.Entry, Facts, S, TrackSecond ? &First.High : nullptr);
+      if (!RemainingInstructions)
+        return llvm::Error::success();
       First.Jumps = W.findings();
       // A partial walk can still name dependencies for the closure.
       if (S.WalkFailed)
         W.walkedCallees(S);
       for (va_t Address : S.Callees)
-        Follow(Address, true);
+        if (!Follow(Address, true))
+          return llvm::Error::success();
       for (va_t Slot : S.SlotCallees)
         Dependencies.Slots.insert(Slot);
       if (!CheckReads(true))
@@ -5631,13 +5699,8 @@ llvm::Error run(const BinaryImage &Image,
       if (S.WalkFailed)
         S.Callees.clear();
     }
-    // The first pass starts with the same call facts and no inferred
-    // nonreturning functions. Keep its previous budget charge so that
-    // the bounded view yields to whole-image analysis at the same limit.
-    const size_t FirstPassCost = Before - RemainingInstructions;
-    if (FirstPassCost >= RemainingInstructions)
-      return llvm::Error::success();
-    RemainingInstructions -= FirstPassCost;
+    const size_t FirstPassCost = DiscoveryBudget - RemainingInstructions;
+    RemainingInstructions = Before - 2 * FirstPassCost;
 
     llvm::sort(Selected);
     Entries = Selected;
@@ -5821,9 +5884,14 @@ llvm::Error run(const BinaryImage &Image,
   std::atomic<size_t> LargeEntry{NoFunction};
   Worker::WalkBuffers SpareWalkBuffers;
   bool Independent = false;
-  // What a pass read that the next can start from. A bounded view reads few
-  // functions, and the walk is of operations.
-  KeptReadings Readings(Only || Walk ? 0 : Count, keptBound(CodeBytes));
+  // A local listing can reuse the same checked body as a whole-image
+  // read, but need only keep one small body. A foreground request must
+  // still charge every walk, and a walk of operations needs the lifts.
+  const size_t KeptBytes = keptBound(CodeBytes);
+  KeptReadings Readings(
+      (Budget && !singleBodyPage(Image.Arch, View)) || Walk ? 0 : Count,
+      Only ? std::min(KeptBytes, fast::limits::kLocalKeptReadingBytes)
+           : KeptBytes);
   // The register cells below 64 each function or what it calls may write.
   std::vector<uint64_t> Writes(Count);
   const auto ResolveWrites = [&] {
@@ -7910,6 +7978,9 @@ llvm::Error run(const BinaryImage &Image,
     llvm::SmallVector<std::pair<va_t, bool>, 0> Narrowed;
   };
   std::vector<PrintCalls> Calls(Count);
+  if (Image.Arch == Arch::SPU)
+    for (const Summary &S : Summaries)
+      Facts.ScalarSPUCallees.insert(S.Callees.begin(), S.Callees.end());
   if (Registers.ArgumentsOnStack)
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].FailedReturn == ReturnStackFailure::Displaced)
@@ -8079,6 +8150,15 @@ llvm::Error run(const BinaryImage &Image,
         // A caller revisited after refinement can be read again.
         if (Apart && Earlier)
           Readings.dropBody(I);
+        if (Restored && Budget) {
+          // The same walk still counts against the foreground limit.
+          const size_t Cost = W.function().Instructions.size();
+          if (Cost >= *Budget) {
+            *Budget = 0;
+            continue;
+          }
+          *Budget -= Cost;
+        }
         if (!Reuse && !Restored &&
             !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,

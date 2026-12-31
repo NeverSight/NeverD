@@ -42,6 +42,7 @@ BinaryImage stringImage() {
   Img.Arch = Arch::X64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
   std::vector<uint8_t> Rodata(0x100, 0);
   // "中文字符" in GBK.
   put(Rodata, Gbk, {0xD6, 0xD0, 0xCE, 0xC4, 0xD7, 0xD6, 0xB7, 0xFB});
@@ -134,6 +135,93 @@ TEST(CStringComments, CommentsStayInsideTheirDelimiters) {
   // No string starts at bytes that are no text, or in code.
   EXPECT_FALSE(imageStringComment(&Img, RodataVA + Binary));
   EXPECT_FALSE(imageStringComment(&Img, TextVA));
+}
+
+TEST(CStringComments, ShortTextCanAnnotateAnEscapingAddress) {
+  auto Img = stringImage();
+  auto &Bytes = Img.Segments.front().Data;
+  put(Bytes, 0, {'%', 'd', '\n', 0, '*', '/', 0, 0xB4});
+  // A blind scan should still ignore these short prefixes.
+  EXPECT_FALSE(imageStringComment(&Img, RodataVA));
+  EXPECT_FALSE(imageStringComment(&Img, RodataVA + 4));
+  HighFunc F;
+  F.Name = "show";
+  F.Entry = TextVA;
+  F.ReturnType = NdType::makeVoid();
+  for (va_t At : {RodataVA, RodataVA + 4}) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "inspect", 0x1100,
+        {HighExpr::makeConst(At, 8, ConstantAddressProvenance::DataAddress)});
+    F.Body.push_back(std::move(Call));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  for (bool Comments : {true, false}) {
+    Options.EmitComments = Comments;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(Source.find("inspect(\""), NotFound) << Source;
+    EXPECT_NE(Source.find("_bytes[4]"), NotFound) << Source;
+    EXPECT_EQ(Source.find(" /* \"%d\\n\" */") != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find(" /* \"* /\" */") != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find("/* \"*/"), NotFound) << Source;
+  }
+}
+
+TEST(CStringComments, AChoiceShowsTheTextAtEachRetainedAddress) {
+  auto Img = stringImage();
+  put(Img.Segments.front().Data, 0, {'%', 'd', '\n', 0, '*', '/', 0, 0xB4});
+  using Role = ConstantAddressProvenance;
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "choose";
+  F.Entry = TextVA;
+  F.ReturnType = NdType::makeVoid();
+  F.Params = {{"which", Word}};
+  MedVar Param;
+  Param.Kind = MedVar::Param;
+  Param.Id = 0;
+  Param.Size = Word->Size;
+  Param.TheArch = Img.Arch;
+  for (Role First : {Role::DataAddress, Role::Scalar}) {
+    auto Choice =
+        HighExpr::makeBinop(NdOp::SELECT, HighExpr::makeVar(Param, Word),
+                            HighExpr::makeConst(RodataVA, 8, First));
+    Choice->Operands.push_back(
+        HighExpr::makeConst(RodataVA + 4, 8, Role::DataAddress));
+    Choice->Type = Word;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall("inspect", 0x1100, {Choice});
+    F.Body.push_back(std::move(Call));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  for (bool Comments : {true, false}) {
+    Options.EmitComments = Comments;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_NE(Source.find("_bytes[0]"), NotFound) << Source;
+    EXPECT_NE(Source.find("_bytes[4]"), NotFound) << Source;
+    const std::string First = " /* \"%d\\n\" */";
+    const std::string Second = " /* \"* /\" */";
+    EXPECT_EQ(Source.find("_bytes[0]" + First) != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find("_bytes[4]" + Second) != NotFound, Comments)
+        << Source;
+    // The equal-valued scalar in the second choice is still a number.
+    EXPECT_EQ(Source.find(First), Source.rfind(First)) << Source;
+    EXPECT_EQ(Source.find(Second) != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find(Second) != Source.rfind(Second), Comments) << Source;
+    EXPECT_EQ(Source.find("/* \"*/"), NotFound) << Source;
+  }
 }
 
 TEST(CStringComments, ANumberArgumentReadsNoString) {

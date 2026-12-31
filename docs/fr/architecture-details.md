@@ -76,7 +76,9 @@ Le chargeur accepte les exécutables `EM_SPU` gros-boutistes liés statiquement 
 
 Chaque registre contient quatre mots de 32 bits. Un scalaire utilise le mot zéro. Un argument vectoriel occupe un seul registre, même si plusieurs mots sont lus. Une valeur sauvegardée sur la pile peut être transmise directement si elle reste privée et invisible aux fonctions appelées.
 
-Le décodeur reconnaît aussi des instructions dont la traduction reste indisponible. Les opérations entières et quatre comparaisons en simple précision étendue sont prises en charge. Les effets non pris en charge, comme les entrées et sorties sur les canaux, donnent lieu à un diagnostic. Fast signale la fonction omise.
+La traduction couvre les entiers, la simple précision étendue, la double précision et les conversions. Les fonctions auxiliaires de calcul flottant respectent l’ordre des lectures et mises à jour du FPSCR. Les canaux et les interruptions nécessitent un modèle de périphérique. Les signatures des fonctions auxiliaires figurent dans `include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast peut afficher une zone de sauvegarde des registres même si le nombre de paramètres reste inconnu. Il signale alors une restitution partielle et lit les mots dans les registres à l’entrée de la fonction. Les mots sauvegardés ne suffisent pas à établir un prototype variadique.
 
 ## Récupération des valeurs de pile à l’entrée
 

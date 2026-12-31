@@ -1278,6 +1278,46 @@ TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
   EXPECT_NE(Caller.find("dsum(2, 1.5, "), std::string::npos) << C;
 }
 
+// A debug declaration agrees with the register save area. The last named
+// parameter is itself called arguments, the writer's usual va_list name.
+// The calls exercise an empty list and overflow beyond the integer registers.
+TEST_F(X86_64_CallAbi, DebugVariadicForwarderKeepsTheNamedPrefix) {
+#if defined(_WIN32) || !defined(__x86_64__)
+  LinuxX64Entry = fs::path(TEST_SOURCE_DIR).parent_path() /
+                  "emulation/fixtures/linux_process.S";
+#endif
+  expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu", "-g"}, R"C(
+#include <stdarg.h>
+static __attribute__((noinline)) int take(int n, va_list rest) {
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    s += va_arg(rest, int) * (i + 1);
+  return s;
+}
+static __attribute__((noinline)) int relay(int arguments, ...) {
+  va_list cursor;
+  va_start(cursor, arguments);
+  int r = take(arguments, cursor);
+  va_end(cursor);
+  return r;
+}
+int entry(int x) {
+  return relay(0) + relay(1, x) + relay(7, x, 3, 2, 1, 2, 3, x * 2);
+}
+)C",
+                            "entry", {"entry", "relay", "take"},
+                            {0, 1, -1, 7, 1000});
+  if (HasFatalFailure() || IsSkipped())
+    return;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  EXPECT_NE(C.find(" relay(int32_t arguments, ...) {"), std::string::npos) << C;
+  EXPECT_NE(C.find("relay(0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("va_start(cursor, arguments);"), std::string::npos) << C;
+  EXPECT_NE(C.find("va_end(cursor);"), std::string::npos) << C;
+}
+
 // A run that also holds a call through a pointer takes every call's
 // arguments from call-ABI recovery (PipelineHighIR), which fills the
 // integer registers dsum takes as parameters, past the ones a call sets,

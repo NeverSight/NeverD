@@ -672,6 +672,45 @@ TEST(HighCValueAvailability, AmbiguousLabelsAndExceptionEntriesStayUnproved) {
   }
 }
 
+TEST(HighCValueAvailability, AGuardedPointerIsReadAsTheTextNeedsIt) {
+  // A local that has a value on some ways only is declared a pointer and read
+  // as a number, or the other way round. Both arms of the test have the type
+  // of the read then, or C has no type for the whole.
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.EmitComments = false;
+  HighCWriter Writer(OS, Options, nullptr);
+  const TypeRef Pointer = NdType::makePtr(NdType::makeInt(4));
+  Writer.DeferredUnknownFlags["t100"] = "t100_known";
+  Writer.DeferredUnknownFlags["t101"] = "t101_known";
+  Writer.DeclaredCTypes["t100"] = Pointer;
+  Writer.DeclaredCTypes["t101"] = NdType::makeInt(8);
+  const auto Held = local(101, 8);
+  Held->Type = Pointer;
+  const std::string Low = Writer.exprStr(*HighExpr::makeBinop(
+      NdOp::INT_AND, local(100, 8), HighExpr::makeConst(0xFF, 8)));
+  const std::string Object = Writer.exprStr(*Held);
+  EXPECT_NE(Low.find("t100_known ? "), std::string::npos) << Low;
+  EXPECT_NE(Object.find("t101_known ? "), std::string::npos) << Object;
+  compileAndRun("#include <stdint.h>\n"
+                "int main(void) {\n"
+                "  static int32_t Object = 7;\n"
+                "  int32_t *t100 = &Object;\n"
+                "  int64_t t101 = (intptr_t)&Object;\n"
+                "  uint8_t t100_known = 1, t101_known = 1;\n"
+                "  uint64_t Low = " +
+                    Low +
+                    ";\n"
+                    "  int32_t *Held = " +
+                    Object +
+                    ";\n"
+                    "  return Low != ((uintptr_t)&Object & 0xFF) || *Held != 7;"
+                    "\n}\n",
+                {"-Werror"});
+}
+
 TEST(HighCValueAvailability, AnEmptyLastCaseFallsIntoTheDefault) {
   HighStmt Switch;
   Switch.Kind = StmtKind::Switch;

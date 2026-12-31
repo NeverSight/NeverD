@@ -14,6 +14,7 @@
 #include "FastFixedAddresses.h"
 #include "FastImageBytes.h"
 #include "FastPrototype.h"
+#include "SPU/FastSPUArguments.h"
 
 #include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
@@ -21,6 +22,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
@@ -674,6 +676,16 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     else
       type(Size);
   };
+  if (Image.Arch == Arch::SPU && !Space) {
+    // Addresses are offsets in the SPU local store. Separate host
+    // objects for adjacent saves would discard their common base.
+    Out->append("*(");
+    Type();
+    Out->append(" *)__spu_local_store(");
+    value(Address, PrecLowest);
+    Out->push_back(')');
+    return typed(Size, PrecUnary);
+  }
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
@@ -1689,6 +1701,9 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent,
 
 FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
                                              unsigned Low) {
+  // A sum binds tighter than a shift in C. Group both the shifted
+  // value and the count so that e.g. (x - 1) << n is unambiguous.
+  constexpr unsigned ShiftOperand = PrecAdditive + 1;
   const ValueNode &N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::None:
@@ -1709,6 +1724,19 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       if (Delta) {
         Out->append(Delta < 0 ? " - " : " + ");
         decimal(Delta < 0 ? -static_cast<uint64_t>(Delta) : Delta);
+        Out->push_back(')');
+      }
+      return typed(N.Size, PrecPrimary);
+    }
+    if (Image.Arch == Arch::SPU) {
+      if (Offset)
+        Out->push_back('(');
+      Out->append("__spu_entry_word(");
+      decimal(spu::kStackRegister);
+      Out->append(", 0)");
+      if (Offset) {
+        Out->append(Offset < 0 ? " - 0x" : " + 0x");
+        hex(Offset < 0 ? -static_cast<uint64_t>(Offset) : Offset);
         Out->push_back(')');
       }
       return typed(N.Size, PrecPrimary);
@@ -1829,7 +1857,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     hex(All & ~Piece);
     Out->append(") | ");
     const size_t At = Out->size();
-    Shown TN = operand(N.B, Offset ? PrecShift : PrecBitOr + 1, Need::Zero);
+    Shown TN = operand(N.B, Offset ? ShiftOperand : PrecBitOr + 1, Need::Zero);
     if (Offset) {
       // Moved up inside the whole value's type where int would not hold
       // it.
@@ -1996,7 +2024,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = numberOperand(N.A, PrecShift, Cut ? Size : 0);
+    Shown T = numberOperand(N.A, ShiftOperand, Cut ? Size : 0);
     // C shifts in the left operand's type alone. Even a positive int
     // such as 1 cannot be shifted into its sign bit.
     if (T.Bytes < Natural)
@@ -2006,7 +2034,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
               promotedBits(Values, N.A, false) >= T.Bytes * 8u - CountLimit))
       T = cast(At, Out->size(), T.Bytes, false, T);
     Out->append(" << ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     return Close(Wrapped, Prec, Computed(T));
@@ -2019,15 +2047,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::Zero);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::Zero);
     // A narrower type shifts to the same number while the count stays
     // inside it.
     const std::optional<uint64_t> Count = Values.asConstant(N.B);
     if (T.Bytes < Natural && !(Count && *Count < T.Bytes * 8u))
       T = cast(At, Out->size(), N.Size, false, T);
     Out->append(" >> ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     T.Ext = Extension::Zero;
@@ -2035,11 +2063,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::SignedWide);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::SignedWide);
     Out->append(" >> ");
     if (unsignedBound(Values, N.B) < Width) {
-      operand(N.B, PrecShift + 1, Need::Zero);
+      operand(N.B, ShiftOperand, Need::Zero);
     } else {
       // Past the width nothing is left but the sign, as after a shift by
       // one less than the width.
@@ -2182,7 +2210,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     }
     if (oddBytes(N.Size)) {
       const size_t At = Out->size();
-      operand(N.A, PrecShift, Need::Wide);
+      operand(N.A, ShiftOperand, Need::Wide);
       Out->append(" >> ");
       decimal(Offset * 8);
       Shown T = typed(Values.node(N.A).Size, PrecShift);
@@ -2193,7 +2221,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     Out->push_back('(');
     type(N.Size);
     Out->append(")(");
-    operand(N.A, PrecShift, Need::Wide);
+    operand(N.A, ShiftOperand, Need::Wide);
     Out->append(" >> ");
     decimal(Offset * 8);
     Out->push_back(')');
@@ -2237,8 +2265,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     const unsigned Prec = Alone ? PrecShift : PrecBitOr;
     const bool Wrapped = Open(Prec);
     const size_t At = Out->size();
-    Shown TH = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                                : operand(N.A, PrecShift, Need::Zero);
+    Shown TH = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                                : operand(N.A, ShiftOperand, Need::Zero);
     if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");
@@ -3890,6 +3918,19 @@ void FunctionPrinter::arguments(const Statement &S) {
     }
     Argument(V);
   }
+  // A local SPU read sees the values prepared by this caller but
+  // cannot count registers passed through unchanged.
+  if (Image.Arch == Arch::SPU) {
+    const CalleeFacts *Known =
+        Flow->facts() && S.A == NoValue
+            ? Flow->facts()->find(S.Target, S.ThroughSlot)
+            : nullptr;
+    if (!Known || !Known->ArgumentsKnown) {
+      if (!First)
+        Out->push_back(' ');
+      Out->append("/* argument count unknown */");
+    }
+  }
   Out->push_back(')');
 }
 
@@ -4249,6 +4290,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     for (size_t I = 0; I < Operands.size(); ++I) {
       if (I)
         Out->append(", ");
+      // A mapped address can also be a device offset or the next SPU
+      // PC. Keep this use numeric without changing other uses of the
+      // same constant, such as a pointer passed to a function.
+      if (I == 0 && Image.Arch == Arch::SPU &&
+          Values.node(Operands[I]).Kind == ValueKind::Constant) {
+        if (const auto Effect = spu::effect(Which);
+            Effect && Effect->takesWord()) {
+          literal(Values.constantBits(Operands[I]));
+          continue;
+        }
+      }
       if (I == 0 && AsWide)
         pointerTo(Operands[0], Values.node(Operands[1]).Size, S.Space);
       else if (Values.node(Operands[I]).Size == 10)
@@ -8625,6 +8677,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
+  const SPUArguments Incoming = Image.Arch == Arch::SPU && !F.ShowEntryRegisters
+                                    ? spuArguments(Fl, G.Entry)
+                                    : SPUArguments{};
+  const bool Wider = Incoming.needsWiderSignature(Registers);
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
   bool Unprototyped = false;
@@ -8637,10 +8693,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Takes = Known->Arguments;
     if (!Known->Declared)
       refineArguments(Registers, Takes, Reads);
-  } else if (Fl.facts()) {
+  } else if (F.ShowEntryRegisters || Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.
-    Unprototyped = true;
+    Unprototyped = !Wider;
     Takes = {};
   }
   // The integer argument registers the heading lists, by position: the
@@ -8835,11 +8891,27 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // A function with a variable argument list names the ones its facts
   // count, then the variable ones. Where words on the stack are named too,
   // they come first.
-  forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
-                          [&](bool Floating, unsigned I) {
-                            Parameter(Floating ? Registers.FloatArguments[I]
-                                               : Registers.IntegerArguments[I]);
-                          });
+  if (Wider) {
+    for (unsigned I = 0; I < Incoming.Count; ++I) {
+      const uint32_t Cell = SPUArguments::firstWord(I);
+      if (!Incoming.Packed.test(I)) {
+        Parameter(Cell);
+        continue;
+      }
+      if (!First)
+        Text.append(", ");
+      First = false;
+      Text.append("unsigned __int128 ");
+      Text.append(registerName(Cell));
+      Text.append("_in");
+    }
+  } else
+    forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
+                            [&](bool Floating, unsigned I) {
+                              Parameter(Floating
+                                            ? Registers.FloatArguments[I]
+                                            : Registers.IntegerArguments[I]);
+                            });
   if (Variadic && Known->Arguments.Stack == 0)
     Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
@@ -8927,7 +8999,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
              !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
-  if (Unprototyped)
+  if (F.ShowEntryRegisters)
+    Text.append("    // Partial listing. Prototype unknown. Saved words are "
+                "read from entry registers.\n");
+  else if (Unprototyped)
     Text.append(
         "    // Prototype unknown. Incoming registers are shown directly.\n");
   if (Protected)
@@ -9012,6 +9087,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
     Declarations.push_back(' ');
     Declarations.append(registerName(Cell));
+    if (Incoming.packedWord(Cell)) {
+      const unsigned Lane = Cell % spu::kWordsPerRegister;
+      const unsigned Shift =
+          (spu::kWordsPerRegister - 1 - Lane) * spu::kWordBytes * kBitsPerByte;
+      Declarations.append(" = (uint32_t)");
+      if (Shift)
+        Declarations.push_back('(');
+      Declarations.append(registerName(Cell - Lane));
+      Declarations.append("_in");
+      if (Shift) {
+        Declarations.append(" >> ");
+        decimal(Shift);
+        Declarations.push_back(')');
+      }
+      Declarations.append(";\n");
+      continue;
+    }
     Declarations.append(" = __spu_entry_word(");
     decimal(Cell / spu::kWordsPerRegister);
     Declarations.append(", ");

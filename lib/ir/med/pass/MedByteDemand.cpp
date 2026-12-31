@@ -297,7 +297,12 @@ void MedByteDemand::define(const PhiNode &Phi) {
 }
 
 void MedByteDemand::define(const MedOp &Op) {
-  if (Op.Output.Size && !Op.Output.isConst()) {
+  // The entry copies each register it reads onto itself. That says nothing of
+  // what the register holds: a value resting on itself alone would count as
+  // zero (zeroBytes).
+  const bool OntoItself = Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                          medValueKey(Op.Inputs[0]) == medValueKey(Op.Output);
+  if (Op.Output.Size && !Op.Output.isConst() && !OntoItself) {
     const unsigned Output = nodeOf(Op.Output);
     if (!Nodes[Output].Op && !Nodes[Output].Phi)
       Nodes[Output].Op = &Op;

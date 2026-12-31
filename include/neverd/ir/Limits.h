@@ -456,6 +456,12 @@ inline constexpr unsigned kMaxFlagConditionDepth = 8;
 // lib/ir/med/lower/LowToMedCallReturnStruct.cpp
 inline constexpr size_t kLowToMedCallReturnStructWindow = 4;
 
+// lib/ir/med/X86/X86ScalarSigns.cpp
+/// How far a mask's bytes and its address are followed, and how many values
+/// one operand's scalar, or one result's readers, are looked for in.
+inline constexpr unsigned kX86ScalarSignsDepthLimit = 32;
+inline constexpr size_t kX86ScalarSignsWork = 256;
+
 // lib/ir/med/pass/MedConstantPropagation.cpp
 inline constexpr size_t kMedConstantPropagationMaxDefinitions = 65536;
 inline constexpr size_t
@@ -614,11 +620,6 @@ inline constexpr int kHighVariableEditsReadEscapeEscapeVisitsLimit = 100000;
 inline constexpr int kHighVariableEditsStatementUnknownUnknownVisitsLimit =
     100000;
 inline constexpr int kHighVariableEditsStatementUnknownDepthLimit = 200;
-
-// lib/ir/high/lower/CallArgCollection.cpp
-inline constexpr int
-    kCallArgCollectionMedToHighConverterCollectCallArgsInlineUniqueLoadVarsDepthLimit =
-        8;
 
 // lib/ir/high/lower/X86/CallArgCollectionWin64.cpp
 inline constexpr int
@@ -1035,6 +1036,9 @@ inline constexpr int kMedTypePassIsReturnRegRestoreDepthLimit = 8;
 inline constexpr int kMedTypePassIntRetEffWidthRecDepthLimit = 8;
 inline constexpr int kMedTypePassInferReturnTypeStepsLimit = 16;
 inline constexpr int kMedTypePassScalarLeftDepthLimit = 16;
+/// The bitwise operations and copies between a result and the scalars their
+/// masks select from.
+inline constexpr size_t kMedTypePassMaskedFloatOperands = 8;
 
 // include/neverd/ir/med/MedSwitchNorm.h
 inline constexpr int kMedSwitchNormPeelAffineSwitchVarHopLimit = 64;
@@ -1045,9 +1049,6 @@ inline constexpr int kCallArgCollectionConsiderStorePeelLimit = 4;
 /// arguments.
 inline constexpr size_t kCallArgStoreScanBlocks = 64;
 inline constexpr int kCallArgCollectionExprFromWindowValuePeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadPeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadFromWindowsPeelLimit =
-    8;
 
 // lib/ir/high/lower/MedToHigh.cpp
 inline constexpr int kMedToHighMedToHighConverterReduceLateGotosRoundLimit = 8;

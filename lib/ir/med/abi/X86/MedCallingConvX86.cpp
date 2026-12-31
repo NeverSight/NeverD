@@ -19,6 +19,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -339,7 +340,16 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
     if (Reach.LastSelectedRead)
       MaxIdx = std::max(MaxIdx, wordIndex(*Reach.LastSelectedRead));
     if (const auto Open = Reach.openFrom()) {
-      MaxIdx = std::max(MaxIdx, wordIndex(*Open));
+      // A cdecl logger can hand the first unnamed word's address to
+      // a list consumer. Taking that address reads no extra parameter.
+      // Leave the proof of the consumer and cursor to recoverI386LinuxVaList.
+      const auto *Log = x86LinuxLogger(Image, Func.Entry);
+      const bool ListStart = Log && !Log->Scan && Log->FixedCount &&
+                             BaseIdx == 0 && Log->FixedCount == MaxIdx + 1 &&
+                             wordIndex(*Open) == MaxIdx + 1 && !Reach.Walked &&
+                             Reach.Released.size() == 1;
+      if (!ListStart)
+        MaxIdx = std::max(MaxIdx, wordIndex(*Open));
       if (Format == BinaryFormat::COFF && Func.CalleePopBytes > 0) {
         MaxIdx = std::max(MaxIdx, Func.CalleePopBytes / 4 - 1);
       } else {
@@ -857,6 +867,10 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
   // that counted leading zeros and subtracted from the top bit index.
   auto isBsrBsfPreserve = [&](const MedOp &Op) {
     if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3)
+      return false;
+    const MedVar &Old = Op.Inputs[1];
+    if (Old.Kind == MedVar::Reg && Op.Output.Kind == MedVar::Reg &&
+        Old.RegOff != Op.Output.RegOff)
       return false;
     const MedOp *Comp = findDef(Op.Inputs[2]);
     if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs != 2 ||

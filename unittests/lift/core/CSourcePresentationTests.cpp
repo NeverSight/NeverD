@@ -665,6 +665,7 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
     Image.Arch = Architecture;
     Image.Format = BinaryFormat::ELF;
     Image.Bits = Bitness::Bits64;
+    Image.LoadsAtLinkAddress = true;
     Segment Data;
     Data.VA = 0x2000;
     // A one-character C string followed immediately by another string.
@@ -2674,6 +2675,44 @@ TEST(CSourcePresentation, WindowsOmittedWrapperReadsOnlyTheImportABI) {
       EXPECT_EQ(Debug.Structural, 1u);
       EXPECT_EQ(Debug.Spelled, 0u);
     }
+  }
+}
+
+TEST(CSourcePresentation, OnlyTheWholeReturnedEnumTypesAnExtractedLocal) {
+  WindowsCallDebug Debug;
+  Debug.FS.Name = "readMode";
+  Debug.FS.ReturnType = NdType::makeNamedRecord("Mode", 4, true);
+  Debug.FS.ReturnType->FieldDisplayNames = {"Disabled", "Enabled"};
+  Debug.FS.ReturnType->FieldDisplayOffsets = {0, 1};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  for (const auto &[Offset, Width] :
+       {std::pair{0u, 4u}, std::pair{0u, 2u}, std::pair{1u, 4u}}) {
+    SCOPED_TRACE(::testing::Message() << Offset << "/" << Width);
+    auto Call = HighExpr::makeCall(Debug.FS.Name, Debug.FS.Addr, {});
+    Call->Type = NdType::makeInt(8, false);
+    auto Part = HighExpr::makeBinop(NdOp::SUBBYTES, Call,
+                                    HighExpr::makeConst(Offset, 4));
+    Part->Type = NdType::makeInt(Width, false);
+    HighFunc F;
+    F.Name = "report";
+    F.Entry = 0x1000;
+    F.ReturnType = NdType::makeVoid();
+    F.Body = {flowAssign(flowWord(2, Width), Part),
+              forwardingCall("report_value", 0x4000, {flowWord(2, Width)})};
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options, &Debug));
+    EXPECT_EQ(Source.find("    Mode t2;") != std::string::npos,
+              Offset == 0 && Width == 4)
+        << Source;
+    EXPECT_NE(Source.find("report_value(t2);"), std::string::npos) << Source;
   }
 }
 

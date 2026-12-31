@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 
 namespace neverd {
@@ -171,9 +172,9 @@ struct CallArgumentConvention {
   /// through that spill (findFrameLocalLeafCallees).
   bool TargetSpillsSurviveLeafCalls = false;
   /// A printf-family call whose format is a constant string passes the
-  /// arguments its conversions name, each class in its own register bank as
-  /// for any other call and, on x86-64, the rest in stack words: the call
-  /// reads exactly those, in the source's order (FormattedCall).
+  /// arguments its conversions name, in source order and in the carriers
+  /// of this convention (FormattedCall). Win64 binds integer and pointer
+  /// values only, using its shared positional slots.
   bool FormattedCallArguments = false;
   /// A call returns one register value at most (a scalar, a larger record
   /// through caller-owned memory): a volatile register read after a call is
@@ -203,6 +204,17 @@ std::optional<CallingConv> callingConventionOf(Arch A, BinaryFormat F);
 /// has no entry for it.  An entry for that exact format wins over one for
 /// every format of the architecture.
 const CallArgumentConvention *callArgumentConvention(Arch A, BinaryFormat F);
+
+/// A variadic register save area with an independent vector count. Its
+/// entry reads omit spills, so they cannot bound the call's arguments.
+/// A convention with home slots instead keeps its existing fixed prefix.
+inline bool
+hasVariadicRegisterSaveArea(const CallArgumentConvention &Convention,
+                            const std::map<va_t, int> *VariadicFrom,
+                            va_t Entry) {
+  return Convention.VariadicVectorCountRegister && VariadicFrom &&
+         VariadicFrom->count(Entry);
+}
 
 /// Whether the call-graph summary \p Reads of a function lists no parameters
 /// under \p Convention (CallArgumentConvention::SummaryListsNoParameters).

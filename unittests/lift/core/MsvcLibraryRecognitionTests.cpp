@@ -20,6 +20,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <filesystem>
+#include <memory>
 
 using namespace neverd;
 using namespace neverd::sigs;
@@ -338,6 +339,69 @@ TEST_F(MsvcLibraryRecognitionTest, ComSlotTypeAndOrderingNearMissesAbstain) {
   EXPECT_TRUE(recognizeMedLibraryOperations(Original, Image, DB.featurePacks(),
                                             {Receiver})
                   .Matches.empty());
+}
+
+TEST_F(MsvcLibraryRecognitionTest, BoundComReceiverMustAgreeWithTheSlot) {
+  load("atl_com-inline", "msvc-14.44.35207-x64-release-atl-com");
+  auto Result = analyze("nd_com_release_inline");
+  ASSERT_FALSE(Result.MedFuncs.empty());
+  auto &F = Result.MedFuncs.front();
+  const auto Registers =
+      getTargetRegInfo(Arch::X64).integerParamRegs(BinaryFormat::COFF);
+  const MedLibraryReceiver Receiver{Registers[0], "ATL::CComPtr<IUnknown>", 8,
+                                    "test-authenticated-record"};
+  auto Recognized = [&] {
+    return !recognizeMedLibraryOperations(F, Image, DB.featurePacks(),
+                                          {Receiver})
+                .Matches.empty();
+  };
+  MedOp *Call = nullptr;
+  for (auto &Block : F.Blocks)
+    for (auto &Op : Block.Ops)
+      if (!Op.Dead && Op.Opcode == NdOp::INDIR_CALL) {
+        ASSERT_EQ(Call, nullptr);
+        Call = &Op;
+      }
+  ASSERT_NE(Call, nullptr);
+  ASSERT_EQ(Call->NumInputs, 2u);
+  ASSERT_TRUE(Call->IntegerCallSignature);
+  ASSERT_EQ(Call->IntegerCallSignature->Parameters.size(), 1u);
+  const MedOp Original = *Call;
+  EXPECT_TRUE(Recognized());
+
+  // The same slot with another object or an unproved argument is no match.
+  Call->Inputs[1] = MedVar::makeConst(0, 8);
+  EXPECT_FALSE(Recognized());
+  *Call = Original;
+  Call->IntegerCallSignature.reset();
+  EXPECT_FALSE(Recognized());
+  *Call = Original;
+  Call->addInput(MedVar::makeConst(0, 8));
+  EXPECT_FALSE(Recognized());
+  *Call = Original;
+  Call->NumInputs = 1;
+  EXPECT_FALSE(Recognized());
+  *Call = Original;
+  auto Signature = std::make_shared<FixedIntegerCallArguments>(
+      *Original.IntegerCallSignature);
+  auto &Param = Signature->Parameters.front();
+  Call->IntegerCallSignature = Signature;
+  Param.Register = Registers[1];
+  EXPECT_FALSE(Recognized());
+  Param.Register = Registers[0];
+  Param.Bytes = 4;
+  EXPECT_FALSE(Recognized());
+  Param.Bytes = 8;
+  Param.Kind = SourceABICarrierKind::Stack;
+  EXPECT_FALSE(Recognized());
+
+  // An unbound call still uses the receiver established on this path.
+  *Call = Original;
+  Call->NumInputs = 1;
+  Call->IntegerCallSignature.reset();
+  Call->CalleeRegisterArgs = -1;
+  Call->CalleeVectorArgs = -1;
+  EXPECT_TRUE(Recognized());
 }
 
 TEST_F(MsvcLibraryRecognitionTest, InlineAccessorsMapBothSourceRoutes) {

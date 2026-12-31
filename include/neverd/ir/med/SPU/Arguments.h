@@ -18,6 +18,8 @@
 namespace neverd {
 struct MedFunc;
 namespace spu {
+/// Bind device stack and link words before observable local-store accesses.
+bool bindLocalRegisters(MedFunc &Func);
 void recoverPackedArguments(llvm::MutableArrayRef<MedFunc> Functions);
 } // namespace spu
 } // namespace neverd

@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -1065,6 +1066,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
+  const auto RefuseBudget = [&] {
+    Refuse("the foreground FAST instruction budget was reached");
+  };
 
   // Whether a conditional jump of the walk leads to another function.
   bool LeavesUnderCondition = false;
@@ -1206,7 +1210,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       }
       if (InstructionBudget) {
         if (!*InstructionBudget)
-          return Refuse("the foreground FAST instruction budget was reached");
+          return RefuseBudget();
         --*InstructionBudget;
       }
       if (Instructions.size() >= limits::kMaxFunctionInstructions)
@@ -1780,6 +1784,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
+            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+              Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
@@ -1948,6 +1954,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // Anything else under a condition is two parts: the jump over
           // it, one byte long, and the rest, which is what runs. Nothing
           // the rest reads may come from before the jump but registers.
+          if (Image.Arch == Arch::SPU)
+            holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp>(Ops).slice(
+                Insn.First, Insn.Count));
           llvm::SmallVector<NdVar, 8> Written;
           bool Changes = false;
           // A value the rest reads that was made before the jump, as the
@@ -2172,6 +2181,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
+  // A page cannot be published with no work left, even if the last
+  // instruction ended a path. Stop before ordering and evaluating it.
+  // Ordinary walks using a counter can still spend the last instruction.
+  if (Request != ViewRead::None && InstructionBudget && !*InstructionBudget)
+    return RefuseBudget();
   if (LeavesUnderCondition)
     for (size_t I = 0, Count = Instructions.size(); I != Count; ++I)
       splitLeavingJump(Function, I);

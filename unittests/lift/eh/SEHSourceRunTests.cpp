@@ -392,7 +392,12 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
         {{"seh_filter_borrow.c"},
-         "normal 1122330b55667788\nfilter 117a334455a57788",
+         "slot 1122330b55667788\nslot fault 1122334455a57788\n"
+         "normal 1122330b55667788\nfilter 117a334455a57788\n"
+         "touch 1122330b55668b88\nboth 118e334455a58b88\n"
+         "two 1122330b55667788\nrecord 0\npair 11cf334455a57788\nrecord 207\n"
+         "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
+         "207",
          Level,
          Machine::X86});
   }
@@ -584,6 +589,37 @@ TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
                                 "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
                                 "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
+/// On a fault in the callback, read the updated slot from the filter
+/// and the handler. A normal return performs a different set of writes.
+TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_report.c", "callback_slot.c"},
+                                  "0 3 1 1122184455617783 99b8bbccddee3300\n"
+                                  "0 15 0 1130184455613383 99aabbccddeeff00\n"
+                                  "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
+                                  "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
+                                  "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                  Level,
+                                  For});
+    }
+}
+
+TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"printf_paths.c"},
+                                "wide   -31 42 110b334455667788\n"
+                                "short   -7 23\n"
+                                "wide  81 127 11d0334455667788\n"
+                                "counts 36 18 33",
                                 Level,
                                 Machine::X64});
   }

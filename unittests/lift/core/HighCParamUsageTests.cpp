@@ -658,9 +658,14 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
   const TypeRef Record = NdType::makeNamedRecord("Payload", 8);
   Scalar.Params[0].Name = "payload";
   Records.Params[0] = {"payload", NdType::makePtr(Record)};
+  Records.Params[1] = {"item", Record};
   RecordParametersDebug Debug;
   Debug.Function.Addr = DebugOnly.Entry;
-  Debug.Function.Params = {{"payload", NdType::makePtr(Record)}};
+  Debug.Function.Params = {{"payload", NdType::makePtr(Record)},
+                           {"whole", Record},
+                           {"same", NdType::makePtr(Record)},
+                           {"same", NdType::makeInt(8)},
+                           {"arg0", NdType::makePtr(Record)}};
   Debug.Function.PlatformConvention = false;
   MedVar Value;
   Value.Kind = MedVar::Temp;
@@ -683,6 +688,21 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
               Function == &Scalar ? nullptr : Record)
         << Function->Name;
   }
+  // With no placement there is no register-to-parameter correspondence.
+  // A forwarded record value, an ambiguous name and the machine parameter's
+  // own name must all stay untyped as pointers.
+  Writer.CurrentFunc = &DebugOnly;
+  for (const char *Name : {"whole", "same", "arg0"}) {
+    Writer.CopyForward[Writer.varName(Value)] = Name;
+    EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr) << Name;
+  }
+  EXPECT_EQ(Writer.declaredRecordPointee(*makeParam(0)), nullptr);
+  Writer.CopyForward[Writer.varName(Value)] = "payload";
+  Writer.DeclaredCTypes["payload"] = NdType::makeInt(8);
+  EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr);
+  Writer.CurrentFunc = &Records;
+  Writer.CopyForward[Writer.varName(Value)] = "item";
+  EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr);
 }
 
 TEST(HighCParamUsage, SharedExpressionVisitsRetainTheActuallyReadParameter) {

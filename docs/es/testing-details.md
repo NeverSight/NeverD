@@ -92,6 +92,8 @@ Las pruebas de código con estado de máquina para `REP MOVS/STOS` acotado cubre
 
 Comprobar la entrada en la dirección cero, los segmentos mal formados, las codificaciones reservadas y el orden de las cuatro palabras. Verificar que si la función llamada puede leer la pila se impida el reenvío directo del valor guardado y que Fast informe de las entradas no admitidas.
 
+Compruebe los modos de redondeo, los indicadores de excepción y el ancho de los buzones. Pruebe ambas rutas de un salto condicional. Si el destino y el enlace comparten registro, escribir el enlace debe conservar el destino original. Compruebe que `iret` reanuda la ejecución a partir del estado del dispositivo.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

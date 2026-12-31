@@ -92,6 +92,8 @@ Les tests de source à état machine pour `REP MOVS/STOS` borné couvrent les pr
 
 Vérifier le point d’entrée à zéro, les segments mal formés, les codages réservés et l’ordre des quatre mots. Vérifier qu’une fonction appelée capable de lire la pile empêche la transmission directe de la valeur sauvegardée et que Fast signale les entrées non prises en charge.
 
+Vérifiez les modes d’arrondi, les indicateurs d’exception et la largeur des boîtes aux lettres. Testez les deux chemins du branchement conditionnel. Si le lien et la cible utilisent le même registre, l’écriture du lien doit préserver la cible initiale. Vérifiez que `iret` reprend l’exécution à partir de l’état du périphérique.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

@@ -789,6 +789,15 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       Func.ReturnType->Size < RetVal->Type->Size)
     RetVal = sourceBitSlice(RetVal, 0, Func.ReturnType->Size);
 
+  // So is a result whose declaration makes it narrower than the register: a
+  // `bool` in AL has what an earlier value left there above it.
+  if (!UsesFPReturnReg && !Med.FPReturnViaX87 && DeclaredResultBytes &&
+      RetVal->Type && RetVal->Type->Kind == NdTypeKind::Int &&
+      DeclaredResultBytes < RetVal->Type->Size) {
+    RetVal = sourceBitSlice(RetVal, 0, DeclaredResultBytes);
+    Func.ReturnType = NdType::makeInt(DeclaredResultBytes, false);
+  }
+
   if (Med.FPReturnViaX87 && RetVal && RetVal->Type && Func.ReturnType &&
       RetVal->Type->Kind == NdTypeKind::Float &&
       Func.ReturnType->Kind == NdTypeKind::Float &&

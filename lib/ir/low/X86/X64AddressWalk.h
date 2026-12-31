@@ -43,6 +43,15 @@ inline constexpr int64_t homeSlot(size_t Position) {
   return kPointerBytes * (int64_t(Position) + 1);
 }
 
+/// A floating-point intrinsic's bounded access in the ordinary address
+/// space. The address is an input index in the LowIR operation.
+struct FloatingAccess {
+  unsigned Address;
+  unsigned Bytes;
+  bool Writes;
+};
+std::optional<FloatingAccess> floatingAccess(const LowOp &Op);
+
 /// What a walk knows at one point of a body.
 struct WalkState {
   /// The addresses values may hold.

@@ -34,14 +34,13 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
-#include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -135,13 +134,13 @@ private:
   size_t Budget = ::neverd::limits::ir::kHighDemandedBytesVisitBudget;
   llvm::SmallDenseMap<const HighExpr *, BitMask, 16> NodeDemand;
   llvm::SmallDenseMap<HighSourceLocalIdentity, BitMask, 4> VarDemand;
-  llvm::SmallDenseMap<HighSourceLocalIdentity,
-                      llvm::SmallVector<const HighExpr *, 1>, 4>
-      Definitions;
-  llvm::SmallDenseSet<HighSourceLocalIdentity, 4> Assigned;
-  /// Variables a join copy assigns: their definitions need not cover every
-  /// path that reaches a use.
-  llvm::SmallDenseSet<HighSourceLocalIdentity, 4> JoinCopied;
+  // An entry records an assignment even when its value cannot be followed,
+  // as for an intrinsic output. A join copy need not cover every path.
+  struct LocalDefinitions {
+    llvm::SmallVector<const HighExpr *, 1> Values;
+    bool JoinCopied = false;
+  };
+  llvm::SmallDenseMap<HighSourceLocalIdentity, LocalDefinitions, 4> Definitions;
   /// Which bits of each AND operand looked at may be nonzero.
   llvm::SmallDenseMap<const HighExpr *, BitMask, 8> MaybeNonzero;
   /// The status operands of the compare REPs met so far, by the variable
@@ -179,9 +178,8 @@ private:
               MayHaveUnknown = true;
               break;
             }
-            // Assigned only grows. An entry leaf known here cannot become
-            // unknown by the end of the walk. A later definition can only
-            // leave us doing extra work.
+            // Definitions only grows. A known entry leaf stays known.
+            // A later definition can only leave us doing extra work.
             if (!MayHaveUnknown && unknownLeaf(*E))
               MayHaveUnknown = true;
             E->forEachChildExpr([&](const ExprPtr &Child) {
@@ -195,16 +193,15 @@ private:
           S.Kind == StmtKind::Call ? S.CallExpr.get() : S.Val.get();
       if (Call && Call->Kind == ExprKind::Call)
         for (const MedVar &Output : Call->IntrinsicOutputs)
-          Assigned.insert(highSourceLocalIdentity(Output));
+          Definitions.try_emplace(highSourceLocalIdentity(Output));
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Phi)
-        Assigned.insert(highSourceLocalIdentity(S.Dst->Var));
+        Definitions.try_emplace(highSourceLocalIdentity(S.Dst->Var));
       if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var)
         return;
-      Assigned.insert(highSourceLocalIdentity(S.Dst->Var));
-      if (S.IsPhiCopy)
-        JoinCopied.insert(highSourceLocalIdentity(S.Dst->Var));
+      auto &Def = Definitions[highSourceLocalIdentity(S.Dst->Var)];
+      Def.JoinCopied |= S.IsPhiCopy;
       if (S.Val && readOnlyByUses(S.Dst->Var))
-        Definitions[highSourceLocalIdentity(S.Dst->Var)].push_back(S.Val.get());
+        Def.Values.push_back(S.Val.get());
     });
   }
 
@@ -231,11 +228,11 @@ private:
       return nonzeroBytes(E.ConstVal, exprBytes(E), MaskWidth);
     case ExprKind::Var:
     case ExprKind::Phi:
-      if (!JoinCopied.count(highSourceLocalIdentity(E.Var))) {
-        const auto It = Definitions.find(highSourceLocalIdentity(E.Var));
-        if (It != Definitions.end() && It->second.size() == 1 && It->second[0])
-          return maybeNonzeroBits(*It->second[0], Depth + 1, Work) & All;
-      }
+      if (const auto It = Definitions.find(highSourceLocalIdentity(E.Var));
+          It != Definitions.end() && !It->second.JoinCopied &&
+          It->second.Values.size() == 1)
+        return maybeNonzeroBits(*It->second.Values.front(), Depth + 1, Work) &
+               All;
       return All;
     case ExprKind::UnaryOp:
       if (E.Op == NdOp::INT_ZEXT && E.Operands.size() == 1 && Operand(0))
@@ -274,10 +271,18 @@ private:
     if (!E || Mask.isZero() || !Budget)
       return;
     --Budget;
-    auto &Current = NodeDemand.try_emplace(E, MaskWidth, 0).first->second;
-    if ((Current | Mask) == Current)
+    // A literal or a bound input has neither a definition to follow nor
+    // an unknown value to replace. Still charge the edge to the budget.
+    if ((E->Kind == ExprKind::Const || E->Kind == ExprKind::IncomingStack ||
+         E->Kind == ExprKind::EntryRegister) &&
+        E->Operands.empty() && !E->IndirectTarget)
       return;
-    Current |= Mask;
+    if (auto [It, Inserted] = NodeDemand.try_emplace(E, std::move(Mask));
+        !Inserted) {
+      if (Mask.isSubsetOf(It->second))
+        return;
+      It->second |= Mask;
+    }
     Pending.push_back(E);
   }
 
@@ -436,9 +441,6 @@ private:
   }
 
   void propagate(const HighExpr &E) {
-    // Seeding another operand can grow the map, including between
-    // two inputs of the same phi. Hold the mask by value throughout.
-    const BitMask D = NodeDemand.find(&E)->second;
     if (observableEvaluation(E)) {
       demandOperandsOf(E);
       return;
@@ -451,25 +453,28 @@ private:
       E.forEachChildExpr([&](const ExprPtr &C) { demandAll(C); });
       return;
     }
+    // Demanding a child can grow NodeDemand. Keep a value across those
+    // insertions and process any new bits on the next visit.
+    const BitMask D = NodeDemand.find(&E)->second;
     switch (E.Kind) {
     case ExprKind::Phi:
       // A join of incoming values, read as its variable too.
       E.forEachChildExpr([&](const ExprPtr &C) { demand(C.get(), D); });
       [[fallthrough]];
     case ExprKind::Var: {
-      auto &Current =
-          VarDemand.try_emplace(highSourceLocalIdentity(E.Var), MaskWidth, 0)
-              .first->second;
-      if ((Current | D) == Current)
-        return;
-      Current |= D;
-      const auto It = Definitions.find(highSourceLocalIdentity(E.Var));
+      const auto Key = highSourceLocalIdentity(E.Var);
+      auto [Demand, Inserted] = VarDemand.try_emplace(Key, D);
+      if (!Inserted) {
+        if (D.isSubsetOf(Demand->second))
+          return;
+        Demand->second |= D;
+      }
+      const auto It = Definitions.find(Key);
       if (It != Definitions.end())
-        for (const HighExpr *Value : It->second)
-          demand(Value, Current);
+        for (const HighExpr *Value : It->second.Values)
+          demand(Value, Demand->second);
       // A compare REP that returns its flags here reads them in its status.
-      if (const auto Rep =
-              RepStatusByFlags.find(highSourceLocalIdentity(E.Var));
+      if (const auto Rep = RepStatusByFlags.find(Key);
           Rep != RepStatusByFlags.end())
         for (const HighExpr *Status : Rep->second)
           demand(Status, repStatusDemand(Rep->first));
@@ -693,9 +698,9 @@ private:
     if (Count.Kind != ExprKind::Var || !readOnlyByUses(Count.Var))
       return false;
     const auto It = Definitions.find(highSourceLocalIdentity(Count.Var));
-    if (It == Definitions.end() || It->second.empty())
+    if (It == Definitions.end() || It->second.Values.empty())
       return false;
-    for (const HighExpr *Value : It->second)
+    for (const HighExpr *Value : It->second.Values)
       if (!Value || !shiftAmounts(*Value, Out, Depth + 1))
         return false;
     return true;
@@ -713,7 +718,7 @@ private:
         (E.Var.Kind != MedVar::Reg && E.Var.Kind != MedVar::Flag &&
          E.Var.Kind != MedVar::Temp) ||
         E.Var.SSAVer != 0 || E.Var.Id < 0 ||
-        Assigned.count(highSourceLocalIdentity(E.Var)) ||
+        Definitions.count(highSourceLocalIdentity(E.Var)) ||
         isSyntheticEntryStackPointer(E.Var, Func, Architecture))
       return false;
     for (const HighParam &Param : Func.Params)
@@ -725,6 +730,7 @@ private:
 
   void replaceUndemandedLeaves() {
     HighExprSet Seen;
+    llvm::SmallVector<HighExpr *, 16> PendingNodes;
     const auto Zero = [](const ExprPtr &Leaf) {
       ExprPtr Value = HighExpr::makeConst(0, exprBytes(*Leaf));
       if (Leaf->Type)
@@ -739,17 +745,13 @@ private:
         return;
       Slot = Zero(Slot);
     };
-    std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-      if (!E || !Seen.insert(E.get()).second)
+    const auto Enqueue = [&](const ExprPtr &E) {
+      if (!E || (E->Operands.empty() && !E->IndirectTarget))
         return;
-      for (ExprPtr &Operand : E->Operands) {
-        Replace(Operand);
-        Visit(Operand);
-      }
-      if (E->IndirectTarget) {
-        Replace(E->IndirectTarget);
-        Visit(E->IndirectTarget);
-      }
+      // Each parent replaces its own operand slots, but a shared inner
+      // expression needs only one visit, even when a cycle reaches it.
+      if (E.use_count() == 1 || Seen.insert(E.get()).second)
+        PendingNodes.push_back(E.get());
     };
     walkStmts(Func.Body, [&](HighStmt &S) {
       // A variable no use reads a byte of, defined as an unknown value
@@ -761,7 +763,18 @@ private:
         if (It == VarDemand.end() || It->second.isZero())
           S.Val = Zero(S.Val);
       }
-      forEachExpr(S, [&](const ExprPtr &Root) { Visit(Root); });
+      forEachExpr(S, Enqueue);
+      while (!PendingNodes.empty()) {
+        HighExpr *E = PendingNodes.pop_back_val();
+        for (ExprPtr &Operand : E->Operands) {
+          Replace(Operand);
+          Enqueue(Operand);
+        }
+        if (E->IndirectTarget) {
+          Replace(E->IndirectTarget);
+          Enqueue(E->IndirectTarget);
+        }
+      }
     });
   }
 

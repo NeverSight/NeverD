@@ -986,6 +986,15 @@ EmbeddedCRenderer::sourceTypeName(llvm::StringRef Identifier) const {
   return {};
 }
 
+bool EmbeddedCRenderer::namedByHeader(const LocalType &Type) const {
+  const LocalType *Their = render::systemsOwn(
+      Library, Type,
+      Options.SystemLibrary && headerLibrarySystem(*Options.SystemLibrary)
+          ? headerLibrary(*Options.SystemLibrary)
+          : nullptr);
+  return Their && Their->TypedefNamed;
+}
+
 std::string EmbeddedCRenderer::enumeratorName(const EnumDef &Enum,
                                               size_t Index) const {
   return Names->enumerator(Enum, Index);

@@ -47,6 +47,13 @@ set(LLVM_LINK_LLVM_DYLIB   OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/llvm-project/llvm EXCLUDE_FROM_ALL)
 
+# Swift's demangler includes source locations in Release diagnostics. Keep
+# absolute checkout paths out of the signed desktop engine.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(LLVMSwiftDemangle PRIVATE
+    "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-project=llvm-project")
+endif()
+
 # DXContainerInfo.cpp consumes the generated revision header.  Keep this
 # ordering edge in the integrating project so a clean Ninja build cannot
 # compile LLVMMC before the header exists.

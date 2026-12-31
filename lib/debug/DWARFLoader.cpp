@@ -35,6 +35,7 @@
 #include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/types/DWARFArrayBound.h"
 #include "neverd/types/DWARFCallingConvention.h"
 
 #define DEBUG_TYPE "neverd-dwarf-loader"
@@ -1285,22 +1286,6 @@ std::optional<uint64_t> constantAttribute(llvm::DWARFDie Die,
   return std::nullopt;
 }
 
-/// A subrange bound or count.  DW_FORM_sdata is signed and the other
-/// constant forms are not, except that an all-ones upper bound, which
-/// producers write for a zero-length array, is -1.
-std::optional<int64_t> boundValue(const llvm::DWARFFormValue &Value) {
-  if (Value.getForm() == llvm::dwarf::DW_FORM_sdata)
-    return Value.getAsSignedConstant();
-  const std::optional<uint64_t> Unsigned = Value.getAsUnsignedConstant();
-  if (!Unsigned)
-    return std::nullopt;
-  if (*Unsigned == UINT64_MAX)
-    return -1;
-  if (*Unsigned > static_cast<uint64_t>(INT64_MAX))
-    return std::nullopt;
-  return static_cast<int64_t>(*Unsigned);
-}
-
 /// Whether the elements of \p Array, an array type or one of its dimensions,
 /// lie apart from each other.
 bool hasStride(llvm::DWARFDie Array) {
@@ -1316,7 +1301,8 @@ std::optional<uint64_t> dimensionElements(llvm::DWARFDie Dimension) {
       hasStride(Dimension))
     return std::nullopt;
   if (auto Value = Dimension.find(llvm::dwarf::DW_AT_count)) {
-    const std::optional<int64_t> Elements = boundValue(*Value);
+    const std::optional<int64_t> Elements =
+        types::dwarfArrayBound(Dimension, *Value);
     if (!Elements || *Elements < 0)
       return std::nullopt;
     return static_cast<uint64_t>(*Elements);
@@ -1324,10 +1310,8 @@ std::optional<uint64_t> dimensionElements(llvm::DWARFDie Dimension) {
   auto Upper = Dimension.find(llvm::dwarf::DW_AT_upper_bound);
   if (!Upper)
     return 0;
-  const std::optional<int64_t> Last = boundValue(*Upper);
-  std::optional<int64_t> First = 0;
-  if (auto Lower = Dimension.find(llvm::dwarf::DW_AT_lower_bound))
-    First = boundValue(*Lower);
+  const std::optional<int64_t> Last = types::dwarfArrayBound(Dimension, *Upper);
+  const std::optional<int64_t> First = types::dwarfArrayLowerBound(Dimension);
   int64_t Span = 0;
   if (!Last || !First || llvm::SubOverflow(*Last, *First, Span) || Span < -1 ||
       Span == INT64_MAX)

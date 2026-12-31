@@ -16,8 +16,10 @@
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/sdk/Limits.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/AssemblyAnnotationWriter.h"
 #include "llvm/IR/Constants.h"
@@ -33,6 +35,8 @@
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
 
+#include <algorithm>
+#include <cassert>
 #include <map>
 #include <optional>
 #include <set>
@@ -490,7 +494,7 @@ public:
   }
 
   size_t definitionBegin() const { return DefinitionBegin; }
-  llvm::ArrayRef<InstructionText> instructions() const { return Instructions; }
+  llvm::MutableArrayRef<InstructionText> instructions() { return Instructions; }
   /// Each image mirror declared, with where its declaration's line ends.
   llvm::ArrayRef<std::pair<const llvm::GlobalVariable *, size_t>>
   mirrors() const {
@@ -627,39 +631,42 @@ std::string mirrorComment(const llvm::GlobalVariable &Mirror,
   return Block;
 }
 
-/// The image address each global name on each line of \p Text stands for.
+/// Index physical lines and the image address each global name stands for.
 /// An instruction's name of a mirror stands for the byte its constant offset
 /// reaches there; a mirror the instruction reaches at several offsets maps
 /// its names to them in order when it spells as many, else to its first
 /// byte.  Elsewhere a name stands for its global's own address.
-std::vector<LLVMViewReference>
-referencesIn(llvm::StringRef Text, llvm::ArrayRef<InstructionText> Instructions,
-             const llvm::Module &Names) {
-  std::vector<size_t> Starts{0};
-  for (size_t I = 0; I + 1 < Text.size(); ++I)
-    if (Text[I] == '\n')
-      Starts.push_back(I + 1);
-  std::map<size_t, const InstructionText *> ByLine;
-  for (const InstructionText &Instruction : Instructions)
-    ByLine[static_cast<size_t>(
-        std::upper_bound(Starts.begin(), Starts.end(), Instruction.Begin) -
-        Starts.begin() - 1)] = &Instruction;
-  std::vector<LLVMViewReference> References;
-  for (size_t Line = 0; Line < Starts.size(); ++Line) {
-    const auto Found = ByLine.find(Line);
-    const InstructionText *Instruction =
-        Found == ByLine.end() ? nullptr : Found->second;
-    const size_t Begin = Instruction ? Instruction->Begin : Starts[Line];
-    const size_t End =
-        Instruction ? Instruction->End
-                    : std::min(Text.size(), Text.find('\n', Starts[Line]));
+void indexView(LLVMFunctionView &View,
+               llvm::ArrayRef<InstructionText> Instructions,
+               const llvm::Module &Names) {
+  const llvm::StringRef Text(View.Text);
+  // Annotations arrive in print order. The last instruction starting on a
+  // line supplies its range, which may extend over the following lines.
+  size_t Start = 0;
+  while (Start < Text.size()) {
+    const size_t Line = View.LineCount++;
+    if (Line % kLLVMViewLineStride == 0)
+      View.LineBlocks.push_back(Start);
+    const size_t Stop = std::min(Text.size(), Text.find('\n', Start));
+    if (Stop < View.DefinitionBegin)
+      ++View.PreludeLines;
+    if (Stop >= View.DefinitionEnd && Stop < Text.size())
+      ++View.EpilogueLines;
+    const InstructionText *Instruction = nullptr;
+    while (!Instructions.empty() && Instructions.front().Begin <= Stop) {
+      Instruction = &Instructions.front();
+      Instructions = Instructions.drop_front();
+    }
+    const size_t Begin = Instruction ? Instruction->Begin : Start;
+    const size_t End = Instruction ? Instruction->End : Stop;
+    Start = Stop < Text.size() ? Stop + 1 : Stop;
     const auto Spelled = spelledGlobals(Text.slice(Begin, End));
     if (Spelled.empty())
       continue;
-    std::vector<const llvm::GlobalValue *> Globals;
+    llvm::SmallVector<const llvm::GlobalValue *, 2> Globals;
     for (llvm::StringRef Name : Spelled)
       Globals.push_back(Names.getNamedValue(unspelledName(Name)));
-    std::vector<std::optional<va_t>> Addresses(Spelled.size());
+    llvm::SmallVector<std::optional<va_t>, 2> Addresses(Spelled.size());
     for (size_t I = 0; I < Spelled.size(); ++I) {
       if (!Globals[I] || Addresses[I])
         continue;
@@ -684,9 +691,8 @@ referencesIn(llvm::StringRef Text, llvm::ArrayRef<InstructionText> Instructions,
     }
     for (size_t I = 0; I < Spelled.size(); ++I)
       if (Addresses[I])
-        References.push_back({Line, Spelled[I].str(), *Addresses[I]});
+        View.References.push_back({Line, Spelled[I].str(), *Addresses[I]});
   }
-  return References;
 }
 
 /// What a comment says of the image data at \p Address: the name the listing
@@ -735,21 +741,28 @@ std::string addressNote(Session &S,
 
 /// The name the session's function list gives the function at \p Entry,
 /// unless it is only the automatic name of its address (`sub_117F`).
-std::string functionNote(const Session &S, va_t Entry) {
-  for (const FuncInfo &Function : S.Functions) {
-    if (Function.Entry != Entry)
-      continue;
-    llvm::StringRef Name = Function.Name;
-    va_t Named = 0;
-    if (Name.consume_front(kAutoFuncPrefix) && !Name.getAsInteger(16, Named) &&
-        Named == Entry)
-      return {};
-    return commentText(Function.Name);
-  }
-  return {};
+std::string functionNote(Session &S, va_t Entry) {
+  const FuncInfo *Function = S.listedFunctionAt(Entry);
+  if (!Function)
+    return {};
+  llvm::StringRef Name = Function->Name;
+  va_t Named = 0;
+  if (Name.consume_front(kAutoFuncPrefix) && !Name.getAsInteger(16, Named) &&
+      Named == Entry)
+    return {};
+  return commentText(Function->Name);
 }
 
 } // namespace
+
+size_t LLVMFunctionView::lineOffset(size_t Line) const {
+  if (Line >= LineCount)
+    return Text.size();
+  size_t At = LineBlocks[Line / kLLVMViewLineStride];
+  for (size_t I = Line % kLLVMViewLineStride; I; --I)
+    At = Text.find('\n', At) + 1;
+  return At;
+}
 
 LLVMFunctionView neverd::sdk::renderLLVMFunctionView(
     const llvm::Function &F, const BinaryImage &Image,
@@ -766,36 +779,37 @@ LLVMFunctionView neverd::sdk::renderLLVMFunctionView(
     Slice->print(OS, &Notes);
     OS.flush();
     View.DefinitionBegin = Notes.definitionBegin();
-    std::vector<InstructionText> Instructions(Notes.instructions().begin(),
-                                              Notes.instructions().end());
-    // Each mirror's declaration goes under a comment that says what it stands
-    // for.  The printer offers no annotation before a global, so the comments
-    // go in now, the last first, moving what follows them.
-    for (const auto &[Mirror, LineEnd] : llvm::reverse(Notes.mirrors())) {
+    // The printer annotates a global only after its declaration. Assemble
+    // the annotated prefix in print order and move the body just once.
+    size_t From = 0;
+    std::string Prefix;
+    for (const auto &[Mirror, LineEnd] : Notes.mirrors()) {
       const size_t Newline =
           LineEnd ? View.Text.rfind('\n', LineEnd - 1) : std::string::npos;
       const size_t At = Newline == std::string::npos ? 0 : Newline + 1;
+      assert(From <= At && At <= View.DefinitionBegin);
+      Prefix.append(View.Text, From, At - From);
+      From = At;
       const auto Found = Reaches.find(Mirror);
-      const std::string Comment = mirrorComment(
-          *Mirror, Image,
-          Found == Reaches.end() ? llvm::ArrayRef<va_t>()
-                                 : llvm::ArrayRef<va_t>(Found->second),
-          DataNote);
-      View.Text.insert(At, Comment);
-      const auto Move = [&](size_t &Offset) {
-        if (Offset >= At)
-          Offset += Comment.size();
-      };
-      Move(View.DefinitionBegin);
-      for (InstructionText &Text : Instructions) {
-        Move(Text.Begin);
-        Move(Text.End);
+      Prefix += mirrorComment(*Mirror, Image,
+                              Found == Reaches.end()
+                                  ? llvm::ArrayRef<va_t>()
+                                  : llvm::ArrayRef<va_t>(Found->second),
+                              DataNote);
+    }
+    if (!Prefix.empty()) {
+      const size_t Inserted = Prefix.size() - From;
+      View.Text.replace(0, From, Prefix);
+      View.DefinitionBegin += Inserted;
+      for (InstructionText &Text : Notes.instructions()) {
+        Text.Begin += Inserted;
+        Text.End += Inserted;
       }
     }
     const size_t Closed = View.Text.find("\n}\n", View.DefinitionBegin);
     View.DefinitionEnd =
         Closed == std::string::npos ? View.Text.size() : Closed + 3;
-    View.References = referencesIn(View.Text, Instructions, *Slice);
+    indexView(View, Notes.instructions(), *Slice);
     return View;
   }
   // Show the function alone, and say why.
@@ -808,8 +822,7 @@ LLVMFunctionView neverd::sdk::renderLLVMFunctionView(
   F.print(OS, &Notes);
   OS.flush();
   View.DefinitionEnd = View.Text.size();
-  View.References =
-      referencesIn(View.Text, Notes.instructions(), *F.getParent());
+  indexView(View, Notes.instructions(), *F.getParent());
   return View;
 }
 

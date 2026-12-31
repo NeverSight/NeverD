@@ -4,8 +4,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "PipelineCallAbiDetail.h"
 #include "PipelineHighIRDetail.h"
 #include "PipelineLLVMDetail.h"
+#include "PipelineLowIRDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
@@ -141,6 +143,15 @@ public:
   static std::shared_ptr<const void>
   symbolInventory(const PipelineAnalysisCache &Cache) {
     return Cache.Inventory;
+  }
+
+  static auto inventory(const BinaryImage &Image,
+                        PipelineAnalysisCache &Cache) {
+    return PipelineAnalysisCache::SymbolInventory::of(Image, Cache);
+  }
+
+  static auto calleeMemo(PipelineAnalysisCache &Cache) {
+    return Cache.calleeSignatures();
   }
 
   /// The addresses a run sharing \p Cache reads as importCallAddresses
@@ -1174,6 +1185,78 @@ TEST(PipelineOutcome, AnalysisCacheReadsTheSymbolInventoryOnce) {
 
   Cache.reset();
   EXPECT_EQ(PipelineTestPeer::symbolInventory(Cache), nullptr);
+}
+
+TEST(PipelineOutcome, OmittedCalleesShareTheImageCallIndexes) {
+  for (bool MemoFirst : {false, true}) {
+    SCOPED_TRACE(MemoFirst);
+    BinaryImage Image = selectionCacheImage(false);
+    Image.Symbols.front().Name = "worker";
+    Image.IsRelocatable = true;
+    Image.ObjectExternFunctionPointers.emplace(0x3300, "notify");
+    PipelineAnalysisCache Cache;
+    PipelineResult Run;
+    auto Memo = MemoFirst ? PipelineTestPeer::calleeMemo(Cache) : nullptr;
+    if (Memo) {
+      Memo->adopt(Image, Run);
+      EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
+    }
+    auto Inventory = PipelineTestPeer::inventory(Image, Cache);
+    if (!Memo)
+      Memo = PipelineTestPeer::calleeMemo(Cache);
+    Memo->adopt(Image, Run);
+    EXPECT_EQ(&Memo->functionNames(), &Inventory->functionNames(Image));
+    EXPECT_EQ(&Memo->pointerCallees(), &Inventory->Calls->pointerCallees());
+    EXPECT_EQ(Memo->pointerCallees().at(0x3300).ImportName, "notify");
+    const auto *Names = &Memo->functionNames();
+    const auto *Callees = &Memo->pointerCallees();
+
+    // Another selection may change the lift's entries, never its image.
+    Run.KnownFunctionEntries =
+        std::make_shared<const std::set<va_t>>(std::set<va_t>{Image.Entry});
+    Memo->adopt(Image, Run);
+    EXPECT_EQ(&Memo->functionNames(), Names);
+    EXPECT_EQ(&Memo->pointerCallees(), Callees);
+    Cache.reset();
+    Inventory.reset();
+    EXPECT_EQ(&Memo->functionNames(), Names);
+    EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
+    EXPECT_EQ(Memo->pointerCallees().at(0x3300).ImportName, "notify");
+    auto Fresh = PipelineTestPeer::inventory(Image, Cache);
+    EXPECT_NE(&Fresh->functionNames(Image), Names);
+  }
+}
+
+TEST(PipelineOutcome, CalleeNamesFollowSymbolsExportsAndTheAdoptedImage) {
+  BinaryImage Image = selectionCacheImage(false);
+  Image.Symbols.front().Name = "worker";
+  BinaryImage Other = selectionCacheImage(false);
+  Other.Symbols.front().Name = "other_worker";
+  PipelineAnalysisCache Cache;
+  PipelineResult Run;
+  const auto Memo = PipelineTestPeer::calleeMemo(Cache);
+  const auto Check = [&](const BinaryImage &Current, const char *Expected) {
+    const auto Inventory = PipelineTestPeer::inventory(Current, Cache);
+    Memo->adopt(Current, Run);
+    EXPECT_EQ(&Memo->functionNames(), &Inventory->functionNames(Current));
+    EXPECT_EQ(&Memo->pointerCallees(), &Inventory->Calls->pointerCallees());
+    EXPECT_EQ(Memo->functionNames().at(Current.Entry), Expected);
+  };
+  Check(Image, "worker");
+  Image.Exports.push_back({"exported", 1, Image.Entry});
+  Check(Image, "exported");
+  Image.Symbols.push_back(Symbol::makeFunc(0x1200, 1));
+  Image.Symbols.back().Name = "another";
+  Check(Image, "exported");
+  EXPECT_EQ(Memo->functionNames().at(0x1200), "another");
+  Check(Other, "other_worker");
+  EXPECT_EQ(Memo->functionNames().count(0x1200), 0u);
+
+  // A standalone adoption must never read the last inventory by mistake.
+  Memo->adopt(Image, Run);
+  EXPECT_EQ(Memo->functionNames().at(Image.Entry), "exported");
+  Image.Exports.clear();
+  EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
 }
 
 TEST(PipelineOutcome, SelectionsOutsideTheSymbolInventoryKeepTheirOwnFacts) {

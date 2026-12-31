@@ -7,14 +7,17 @@
 #include "../../../lib/backend/c/CSourceRecorder.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/high/HighIR.h"
 
 #include "llvm/ADT/StringRef.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/SourceMgr.h"
@@ -105,6 +108,30 @@ TEST(CSourceDefinitions, CombinedRecordingPublishesOnlyByteExactLocations) {
                               Ordinary));
   EXPECT_TRUE(Map.Definitions.empty());
   EXPECT_TRUE(Map.Anchors.empty());
+}
+
+TEST(CSourceDefinitions, ChecksEveryByteBetweenAndAfterDefinitionMarkers) {
+  const std::string Lead = "/* π */\n";
+  const std::string Body = "int value;\n";
+  const std::string Tail = "int other;\n";
+  const std::string Ordinary = Lead + Body + Tail;
+  CSourceMap Map;
+  CSourceRecorder Recorder(Map, Ordinary);
+  const std::string Annotated = Lead + Recorder.definition(0x1000) + Body +
+                                Recorder.definition(0x1010) + Tail;
+  for (const auto &Changed : {Annotated.substr(1), Annotated + " ",
+                              Annotated.substr(0, Annotated.size() - 1)}) {
+    EXPECT_FALSE(Recorder.finish(Changed, Ordinary));
+    EXPECT_TRUE(Map.Definitions.empty());
+  }
+  std::string Changed = Annotated;
+  Changed[Changed.find(Body)] = 'I';
+  EXPECT_FALSE(Recorder.finish(Changed, Ordinary));
+  EXPECT_TRUE(Map.Definitions.empty());
+  ASSERT_TRUE(Recorder.finish(Annotated, Ordinary));
+  EXPECT_EQ(Map.Definitions,
+            (std::vector<CSourceDefinition>{
+                {0x1000, Lead.size()}, {0x1010, Lead.size() + Body.size()}}));
 }
 
 TEST(CSourceDefinitions, CombinedRecordingRefusesLibraryEvidence) {
@@ -486,6 +513,157 @@ TEST(CSourceDefinitions, HighCRecordsEachTopLevelDefinition) {
   ASSERT_TRUE(HighCEmitter().emit({Funcs[1]}, SingleOS, Options));
   ASSERT_EQ(Map.Definitions.size(), 1u);
   EXPECT_EQ(Map.Definitions[0].Entry, std::optional<va_t>(0x2000));
+}
+
+TEST(CSourceDefinitions, CombinedRecordingKeepsFrameZeroSpans) {
+  constexpr auto Mode = CSourceRecorder::Recording::DefinitionsAndInstructions;
+  const std::string Text = "memset(block, 0, 16);";
+  CSourceMap Map;
+  CSourceRecorder Recorder(Map, Text, Mode);
+  const auto Zero = Recorder.frameZero(0x2000, 32, 8, 16);
+  ASSERT_TRUE(Zero);
+  const std::string Marked = Recorder.definition(0x2000) +
+                             Recorder.begin(*Zero) + Text + Recorder.end(*Zero);
+  ASSERT_TRUE(Recorder.finish(Marked, Text));
+  ASSERT_EQ(Map.FrameZeros.size(), 1u);
+  const auto &Fill = Map.FrameZeros.front();
+  EXPECT_EQ(Fill.Function, 0x2000u);
+  EXPECT_EQ(Fill.RecordBytes, 32u);
+  EXPECT_EQ(Fill.Offset, 8u);
+  EXPECT_EQ(Fill.Bytes, 16u);
+  EXPECT_EQ(Fill.Span, (CSourceSpan{0, Text.size()}));
+
+  CSourceRecorder Changed(Map, Text, Mode);
+  const auto Other = Changed.frameZero(0x2000, 32, 8, 16);
+  ASSERT_TRUE(Other);
+  EXPECT_FALSE(Changed.finish(
+      Changed.begin(*Other) + Text + " " + Changed.end(*Other), Text));
+  EXPECT_TRUE(Map.FrameZeros.empty());
+  EXPECT_TRUE(Map.Definitions.empty());
+}
+
+TEST(CSourceDefinitions, LLVMCCombinesNavigationOnlyWithoutLibraryEvidence) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString("define i64 @answer() { ret i64 17 }",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("answer");
+  rewrite_source::setOriginalVA(*Function, 0x3000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x3000] = Function;
+  Sources.Observations.push_back(
+      {0x3000, {0x3010, 2}, Function->getEntryBlock().getTerminator()});
+  RecordingDebugContext Debug;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    Debug.Queries = 0;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    return Text;
+  };
+  const auto Ordinary = Render(nullptr);
+  const auto Queries = Debug.Queries;
+  ASSERT_GT(Queries, 0u);
+
+  sigs::LibraryRecognition Match;
+  Match.Function = 0x3000;
+  Match.Scope = sigs::LibraryFeatureScope::WholeFunction;
+  Match.Isolated = true;
+  Match.Occurrences = {{0x3010, 2}};
+  const std::vector<sigs::LibraryRecognition> Catalog = {Match};
+  CSourceMap Separate;
+  Separate.Recognitions = &Catalog;
+  EXPECT_EQ(Render(&Separate), Ordinary);
+  EXPECT_EQ(Debug.Queries, 3 * Queries);
+  ASSERT_EQ(Separate.Regions.size(), 1u);
+  EXPECT_TRUE(Separate.Regions.front().Mapped);
+  ASSERT_EQ(Separate.Definitions.size(), 1u);
+  ASSERT_EQ(Separate.Anchors.size(), 1u);
+  const auto CheckNavigation = [&](const CSourceMap &Map) {
+    EXPECT_TRUE(Map.Regions.empty());
+    EXPECT_EQ(Map.Definitions, Separate.Definitions);
+    ASSERT_EQ(Map.Anchors.size(), 1u);
+    EXPECT_EQ(Map.Anchors.front().Function, 0x3000u);
+    EXPECT_EQ(Map.Anchors.front().Span, Separate.Anchors.front().Span);
+    EXPECT_EQ(Map.Anchors.front().Occurrences, Match.Occurrences);
+  };
+
+  CSourceMap Combined;
+  const std::vector<sigs::LibraryRecognition> Empty;
+  for (bool HasCatalog : {false, true}) {
+    SCOPED_TRACE(HasCatalog);
+    Combined.Recognitions = HasCatalog ? &Empty : nullptr;
+    EXPECT_EQ(Render(&Combined), Ordinary);
+    EXPECT_EQ(Debug.Queries, 2 * Queries);
+    CheckNavigation(Combined);
+  }
+
+  // The optional marked rendering fails once. Both independent recordings
+  // can still prove their locations without replacing the ordinary source.
+  Debug.FailAt = Queries + 1;
+  Debug.Throw = true;
+  EXPECT_EQ(Render(&Combined), Ordinary);
+  ASSERT_TRUE(Debug.Failed);
+  CheckNavigation(Combined);
+}
+
+TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i64 @read_next()
+    define i64 @double_result() {
+      %item = call i64 @read_next()
+      %sum = add i64 %item, %item
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("double_result");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, &Function->getEntryBlock().front()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  RecordingDebugContext Debug;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    Debug.Queries = 0;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Function));
+    return Text;
+  };
+  const auto Ordinary = Render(nullptr);
+  const auto Queries = Debug.Queries;
+  ASSERT_GT(Queries, 0u);
+  CSourceMap Map;
+  EXPECT_EQ(Render(&Map), Ordinary);
+  // A single sink reads the same result twice. Only the ordinary projection
+  // has to discover that inlining the call there would repeat its effect.
+  EXPECT_LT(Debug.Queries, 2 * Queries);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Ordinary).drop_front(Map.Definitions[0].Begin);
+  EXPECT_EQ(Body.count("read_next("), 1u) << Ordinary;
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Anchor = Map.Anchors.front();
+  EXPECT_EQ(Anchor.Function, 0x4000u);
+  EXPECT_EQ(Anchor.Occurrences,
+            (std::vector<sigs::LibraryOccurrence>{{0x4010, 0}}));
+  EXPECT_TRUE(llvm::StringRef(Ordinary)
+                  .slice(Anchor.Span.Begin, Anchor.Span.End)
+                  .contains("read_next("));
 }
 
 TEST(CSourceDefinitions, LLVMCRecordsDefinitionsWithoutKnownEntries) {

@@ -94,23 +94,32 @@ public:
   /// Adds what is stated of the function at \p Entry, in place of what was,
   /// with its own copies of the names.
   void add(va_t Entry, StatedFunction Function);
+  /// Give an unlisted \p Entry the declaration at \p Source, if known.
+  /// The entries share storage until either declaration is replaced.
+  bool share(va_t Entry, va_t Source);
   /// What is stated of the function at \p Entry, or null.
   const StatedFunction *find(va_t Entry) const;
   /// Calls \p Visit with each entry and what is stated of its function.
   template <typename Fn> void forEach(Fn Visit) const {
     for (const auto &[Entry, At] : Index)
-      Visit(Entry, Functions[At]);
+      Visit(Entry, Functions[At.Slot]);
   }
   /// Makes room for \p Count functions.
-  void reserve(size_t Count) {
+  void reserve(size_t Count) { reserve(Count, Count); }
+  /// Reserve \p Count entries with \p Distinct declarations between them.
+  void reserve(size_t Count, size_t Distinct) {
     Index.reserve(static_cast<unsigned>(Count));
-    Functions.reserve(Count);
+    Functions.reserve(Distinct);
   }
-  size_t size() const { return Functions.size(); }
-  bool empty() const { return Functions.empty(); }
+  size_t size() const { return Index.size(); }
+  bool empty() const { return Index.empty(); }
 
 private:
-  llvm::DenseMap<va_t, uint32_t> Index;
+  struct Location {
+    uint32_t Slot = 0;
+    bool Shared = false;
+  };
+  llvm::DenseMap<va_t, Location> Index;
   std::vector<StatedFunction> Functions;
   llvm::BumpPtrAllocator Names;
 };

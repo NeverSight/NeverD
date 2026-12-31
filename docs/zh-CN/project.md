@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f135733e12828d295cf9938e8956e12f5dfce6c170645c5e77b8ae53ef42373f -->
+<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
 
 <div align="center">
 
@@ -71,7 +71,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 实验性。avr-gcc 与 Clang 链接的 avr2 至 avr6 内核 8 位 AVR 单片机可执行文件：支持寄存器对的 16 位运算、栈帧、标志位、跳过指令与程序存储器。 | [AVR](../avr.md) |
 | **Motorola 68000** ELF 与裸二进制 | 实验性整数指令提升和 C 输出，支持大端目标文件、静态可执行文件和线性映射的 Mega Drive 卡带。裸映像还可选择 68010 或 68020。 | [68000 分析](architecture-details.md#motorola-68000) |
-| **Cell SPU** ELF | 实验性整数指令提升和 C 输出，支持本地存储中的静态大端 ELF32 可执行文件。遇到通道操作和大多数浮点指令时会停止提升。 | [Cell SPU](architecture-details.md#cell-spu) |
+| **Cell SPU** ELF | 实验性支持本地存储中的静态大端 ELF32 映像。C 输出覆盖整数和浮点运算，访问设备时需要外部辅助函数。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程序 → LLVM、可移植 C11 和安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 实验性的 `neverd mobile`：APK、DEX 和 smali → Java；IPA、`.app` 和 Mach-O → C、Objective-C 和 Swift；JSON 报告。 | [概览](mobile.md)、[Android](android.md)、[iOS](ios.md) |
