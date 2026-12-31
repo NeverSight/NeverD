@@ -247,6 +247,16 @@ public:
   }
 
   void run() {
+    // Bound the byte index before changing any handler entry or prologue.
+    for (const auto &Block : Func.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::LOAD &&
+            (Op.NumInputs != 1 || !chargeAccess(Op.Output.Size)))
+          return;
+        if (Op.Opcode == NdOp::STORE &&
+            (Op.NumInputs != 2 || !chargeAccess(Op.Inputs[1].Size)))
+          return;
+      }
     readSharedPrologue();
     if (!readsLikeItsRuntime())
       return;
@@ -311,6 +321,8 @@ private:
   std::optional<int64_t> SharedSave;
   /// How far below the frame's EBP the runtime's is.
   int64_t RuntimeBias = 0;
+  size_t AccessBudget = limits::kMaxRegistrationEHStateWork;
+
   /// The blocks of the filters clang-cl compiled to functions of their own, in
   /// which EBP is not this frame's, and what those do with this frame.
   std::set<int> FilterBlocks;
@@ -372,6 +384,13 @@ private:
         }
     }
     return (*NextTemporary)++;
+  }
+
+  bool chargeAccess(uint16_t Bytes) {
+    if (!Bytes || Bytes > AccessBudget)
+      return false;
+    AccessBudget -= Bytes;
+    return true;
   }
 
   std::set<int> reachedFrom(int First, const std::set<int> &Stop = {},
@@ -733,6 +752,11 @@ private:
     const auto Uses = outlinedFilterUses(Blocks, *It->second, -Bias);
     if (!Uses)
       return false;
+    // Distinct filter entries can share a suffix. Count each visit.
+    for (const auto &Use : *Uses)
+      if (Use.What != OutlinedFilterUse::Kind::Address &&
+          !chargeAccess(Use.Size))
+        return false;
     FilterBlocks.insert(Reached.begin(), Reached.end());
     FilterUses.insert(FilterUses.end(), Uses->begin(), Uses->end());
     return true;
@@ -926,15 +950,22 @@ private:
       bool FilterWrites = false;
     };
     std::map<int64_t, Slot> Slots;
+    // A handler can read a word after a filter changed just one byte.
+    // Record every byte touched by both the main body and its filters.
+    const auto NoteAccess = [](auto &Uses, int64_t Offset, uint16_t Size,
+                               va_t Address) {
+      for (unsigned I = 0; I < Size; ++I)
+        Uses[static_cast<int32_t>(uint32_t(Offset) + I)].push_back(Address);
+    };
     for (const OutlinedFilterUse &Use : FilterUses)
       switch (Use.What) {
       case OutlinedFilterUse::Kind::Read:
         ++Slots[Use.FromFrame].Reads;
-        Facts.FrameReads[Use.FromFrame].push_back(Use.Addr);
+        NoteAccess(Facts.FrameReads, Use.FromFrame, Use.Size, Use.Addr);
         break;
       case OutlinedFilterUse::Kind::Write:
         Slots[Use.FromFrame].FilterWrites = true;
-        Facts.FrameWrites[Use.FromFrame].push_back(Use.Addr);
+        NoteAccess(Facts.FrameWrites, Use.FromFrame, Use.Size, Use.Addr);
         break;
       case OutlinedFilterUse::Kind::Address:
         Facts.FrameAddressesTaken.insert(Use.FromFrame);
@@ -970,8 +1001,8 @@ private:
           if (const auto It = Local.find(locationOf(Op.Inputs[0]));
               It != Local.end()) {
             Slots[It->second].Writes.push_back(&Op);
-            Facts.FrameWrites[static_cast<int32_t>(It->second)].push_back(
-                Op.Addr);
+            NoteAccess(Facts.FrameWrites, It->second, Op.Inputs[1].Size,
+                       Op.Addr);
           }
           continue;
         }
@@ -980,7 +1011,7 @@ private:
               It != Local.end()) {
             Load = &Op;
             LoadSlot = It->second;
-            Facts.FrameReads[static_cast<int32_t>(LoadSlot)].push_back(Op.Addr);
+            NoteAccess(Facts.FrameReads, LoadSlot, Op.Output.Size, Op.Addr);
             // The prologue's own reads, such as encoding the table pointer.
             if (Op.Addr < Func.Entry || Op.Addr >= Installed)
               ++Slots[LoadSlot].Reads;

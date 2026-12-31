@@ -32640,6 +32640,14 @@ runtime leaves below the record `GetExceptionInformation()` and
 the code in. A filter one expression cannot say keeps its thunk's address and the
 scope still prints.
 
+For an x86 filter, a private store must be private over its entire
+width. The frame records the instructions that touch each byte,
+including accesses in outlined filters relative to the parent frame.
+A write to byte 1 of a word that a handler reads therefore stays in
+the filter expression. The same holds when only the last byte of a
+store is read. The display pass checks the access budget before
+rewriting handler entries.
+
 A `return` or `goto` out of a `__try` compiles to a call of the runtime's
 `_local_unwind(TargetFrame, TargetIp)`. It runs the termination handler of
 each scope the jump leaves, innermost first, with the abnormal flag set and

@@ -824,10 +824,19 @@ RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body, va_t Root,
   Frame.Frames = &Frames;
   Frame.PointersSlot = exceptionPointersSlot();
   Frame.IsPrivate = [&](int64_t Slot, const HighExpr &Written) {
-    if (isFilterTemporary(Slot, Root, false))
+    const uint64_t Size = Written.Type ? Written.Type->Size : Written.Var.Size;
+    const auto Private = [&](bool OrExceptArms) {
+      if (!Size || Size > UINT16_MAX || !llvm::isInt<32>(Slot))
+        return false;
+      for (unsigned I = 0; I < Size; ++I)
+        if (!isFilterTemporary(Slot + I, Root, OrExceptArms))
+          return false;
       return true;
-    if (!callsNamed(&Written, kExceptionCode) ||
-        !isFilterTemporary(Slot, Root, true))
+    };
+    if (Private(false))
+      return true;
+    if (Size != sizeof(uint32_t) || !callsNamed(&Written, kExceptionCode) ||
+        !Private(true))
       return false;
     Codes.insert(Slot);
     return true;

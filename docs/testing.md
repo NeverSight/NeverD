@@ -26554,6 +26554,14 @@ disagree on returning to the caller. `SingleBlockFinallyKeepsHalfOpenMembership`
 checks the direct single-block path, including empty and reversed extents. All run in
 `NeverDSEHTerminationHandlerTests`.
 
+`X86SEHDisplay.AFilterWritesPartOfTheWordItsHandlerReads` checks
+the store in the `__except` expression for each interior byte of a
+four-byte argument. `AHandlerReadsOnlyTheLastByteStoredByTheFilter`
+checks a four-byte write followed by a one-byte read at offsets 3 and
+4. Only the first read overlaps. `CheckFrameAccessWorkBeforeChangingTheBody`
+checks that an invalid width or exhausted budget leaves the original
+body extent alone.
+
 `unittests/lift/eh/X86SEHDisplayTests.cpp`, in the same binary, gives the pipeline
 an x86 `_except_handler3` frame byte for byte: `X86SEHDisplay.*` pins the `__finally`
 holding its body with the `call` gone and the address comment kept, the abnormal
