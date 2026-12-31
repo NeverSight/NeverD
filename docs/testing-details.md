@@ -54,6 +54,7 @@ This reference keeps the detailed suite coverage, fixtures and validation record
 - [macOS HVF backend](#macos-hvf-backend)
 - [Bounded bulk directory attributes](#bounded-bulk-directory-attributes)
 - [Darwin ordinary attribute mutations](#darwin-ordinary-attribute-mutations)
+- [Copying part of an incoming word](#copying-part-of-an-incoming-word)
 - [Win64 callback and variadic forwarding](#win64-callback-and-variadic-forwarding)
 - [Returning addresses into a linked image](#returning-addresses-into-a-linked-image)
 - [Linking named Win64 import thunks](#linking-named-win64-import-thunks)
@@ -27229,6 +27230,16 @@ the reservation and marks only the committed bytes initialized.
 `UnpackDriver.SnapshotPreservesOnlyUnmodifiedLoaderRelocationFacts` checks PE output, an independent DIR64 reader, model rebasing and exclusion of rewritten debug records. `UnpackDriver.SnapshotRelocationFactsBindSourceAndFormatWrites` rejects source/base/order mismatches and excludes formatting replacements even when bytes match. These checks certify diagnostic metadata, not native recovery.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
+
+## Copying part of an incoming word
+
+Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`
+in `NeverDSEHSourceRunTests`. A separate translation unit takes the
+addresses of three 64-bit arguments. The caller requests 0, 1, 4, 7 and
+8 bytes from each. Compare all three destination words including their
+untouched high bytes. The Win32 caller passes the source words on the
+stack. Win64 uses the registers after the output pointer and passes
+the byte count on the stack.
 
 ## Win64 callback and variadic forwarding
 
