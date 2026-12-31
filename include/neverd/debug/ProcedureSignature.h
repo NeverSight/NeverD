@@ -83,20 +83,35 @@ std::optional<FunctionSym>
 microsoftCallScalars(const ProcedureSignature &Signature);
 
 /// What a call of code shared by a function called as \p A and one called as
-/// \p B passes, both of microsoftCallScalars.  Code that is the same for both
-/// reads no argument only one of them is given, no more of another than either
-/// gives, and returns all that either takes.  None where an argument both take
-/// or their results are of different classes, or one alone is variadic.
+/// \p B passes, both of microsoftCallScalars, or with the types the source
+/// names in place of its scalars.  Code that is the same for both reads no
+/// argument only one of them is given, no more of another than either gives,
+/// and returns all that either takes; it has a type only where both name that
+/// one.  None where an argument both take or their results are of different
+/// classes, or one alone is variadic.
 std::optional<FunctionSym> callScalarsOfBoth(FunctionSym A,
                                              const FunctionSym &B);
 
-/// The signatures of a program's procedures.
+/// The signatures of a program's procedures and of its calls through pointers.
 struct ProcedureSignatures {
   std::vector<ProcedureSignature> Distinct;
-  /// Each entry with the index of a signature stated of a procedure there,
-  /// by entry, each pair once. The linker gives identical procedures one
-  /// entry, which then has every signature of theirs.
-  std::vector<std::pair<va_t, uint32_t>> Procedures;
+  /// A place in the code that a procedure type is stated of.
+  struct Place {
+    va_t Address = 0;
+    /// The index in Distinct of the type's signature.
+    uint32_t Signature = 0;
+    /// The type itself, by its index in the records.
+    uint32_t Type = 0;
+
+    auto operator<=>(const Place &) const = default;
+  };
+  /// The entries of the procedures, sorted, each with a type once. The linker
+  /// gives identical procedures one entry, which then has every type of theirs.
+  std::vector<Place> Procedures;
+  /// The instructions of the calls through pointers, likewise, with the type
+  /// of what each calls. A call in code that is the same for several
+  /// procedures has what each of them states.
+  std::vector<Place> CallSites;
   /// Procedures left out: their records do not describe every type they take
   /// or return, or give a calling convention of a language's own.
   size_t Undescribed = 0;

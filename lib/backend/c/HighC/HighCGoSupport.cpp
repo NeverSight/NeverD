@@ -170,9 +170,7 @@ void HighCWriter::collectGoStaticClosures(const std::vector<HighFunc> &Funcs) {
       Visit(Operand);
     Visit(E->IndirectTarget);
     // A number the machine computes with names no closure.
-    if (E->Kind != ExprKind::Const ||
-        E->ConstProvenance == ConstantAddressProvenance::Scalar ||
-        E->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+    if (E->Kind != ExprKind::Const || isPlainNumber(*E) ||
         (E->Type && E->Type->Size != PointerBytes) ||
         GoStaticClosures.count(E->ConstVal))
       return;

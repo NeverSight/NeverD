@@ -1249,16 +1249,6 @@ bool isIdentifier(llvm::StringRef Name) {
                       [](char C) { return llvm::isAlnum(C) || C == '_'; });
 }
 
-namespace {
-
-/// The system's own definition of \p Type, of \p Library, as a header of
-/// \p System gives it (LocalType::Header) and lays it out as the program
-/// does: a type of the same kind and size whose named members are where the
-/// program's are.  Null for a type the program defines its own way, or
-/// where the system gives none.  A record or enumeration the header names
-/// by a typedef alone (`typedef struct {...} pthread_mutex_t;`, <search.h>'s
-/// `typedef enum {...} VISIT;`) has no tag: a unit spells it by that name and
-/// declares no typedef of its own (EmbeddedC's HeaderTypedefs).
 const LocalType *systemsOwn(const TypeLibrary &Library, const LocalType &Type,
                             const TypeLibrary *System) {
   const LocalType *Their = System ? System->find(Type.Name) : nullptr;
@@ -1299,6 +1289,8 @@ const LocalType *systemsOwn(const TypeLibrary &Library, const LocalType &Type,
     return nullptr;
   }
 }
+
+namespace {
 
 /// The types a rendering of \p Roots defines: the roots, what they hold by
 /// value, and the typedefs and enumerations any of these names, which C

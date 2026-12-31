@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -436,6 +437,59 @@ TEST(MedStackDelta, InvalidationRetiresAnswersWithTheirDefinitions) {
   F.Blocks[1].Ops[0].Inputs[1] = MedVar::makeConst(8, 8);
   Defs.invalidate();
   EXPECT_EQ(stackPtrDelta(F, TRI, Last, 0, &Defs), std::nullopt);
+}
+
+TEST(MedStackDelta, ArgumentJoinsFollowWidthAndDefinitionChanges) {
+  MedFunc F;
+  F.Blocks.resize(3);
+  for (int I = 0; I < 3; ++I)
+    F.Blocks[I].Id = I;
+  auto &Join = F.Blocks.back();
+  Join.Preds = {0, 1};
+  MedStackDeltaCache Cache(F, getTargetRegInfo(Arch::X64));
+  const auto Set = [&](const MedVar &V) {
+    return setOnEveryWay(F, V, ValuesLeftByCalls(F), Cache.definitions());
+  };
+  MedVar Whole = rsp(1);
+  Whole.RegOff = x86reg::RDI;
+  EXPECT_TRUE(Set(Whole));
+
+  // A new join invalidates even a negative lookup. Its missing arm
+  // concerns just the whole register.
+  PhiNode Phi;
+  Phi.Output = Whole;
+  Phi.Args = {{0, MedVar::makeConst(5, 8)},
+              {1, MedVar::makeUnspecified(8, Arch::X64)}};
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  EXPECT_FALSE(Set(Whole));
+  MedVar Narrow = Whole;
+  Narrow.Size = 4;
+  EXPECT_TRUE(Set(Narrow));
+
+  // The general SSA lookup becomes ambiguous across widths. Each
+  // argument still follows the join that defines its own width.
+  Phi.Output = Narrow;
+  Phi.Args = {{0, MedVar::makeConst(1, 4)}, {1, MedVar::makeConst(2, 4)}};
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  EXPECT_TRUE(Set(Narrow));
+  EXPECT_FALSE(Set(Whole));
+
+  // An exceptional entry also reaches the call. A temporary's identity
+  // is independent of the register field in its storage.
+  Phi.Output = Whole;
+  Phi.Output.Kind = MedVar::Temp;
+  Phi.Output.Id = 2;
+  Phi.Output.RegOff = 0;
+  Phi.Args = {{0, MedVar::makeConst(5, 8)}, {1, MedVar::makeConst(7, 8)}};
+  Phi.ExceptionalEntry = MedVar::makeUnspecified(8, Arch::X64);
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  MedVar Temp = Phi.Output;
+  Temp.RegOff = x86reg::RDI;
+  EXPECT_FALSE(Set(Temp));
+  EXPECT_FALSE(Set(Whole));
 }
 
 TEST(MedStackDelta, SharedAnswersKeepTheirStackPointerReference) {

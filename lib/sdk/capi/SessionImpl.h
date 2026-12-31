@@ -91,6 +91,9 @@
 #include <vector>
 
 namespace neverd {
+namespace fast {
+class StatedFunctions;
+}
 namespace sdk {
 void preserveAnalystStackObjects(llvm::Module &);
 
@@ -98,7 +101,6 @@ struct LLVMFunctionView;
 struct IRFunctionView;
 struct SourceFunctionView;
 struct FastFunctionsView;
-struct FastPrototypes;
 struct CallReferenceGraph;
 struct ProcessorImage;
 
@@ -279,8 +281,6 @@ struct Session {
   /// goes with it.
   std::unique_ptr<LocalTypesDebugContext> LocalTypesDbg;
   bool LocalTypesChecked = false;
-  /// How many were built, which tells one from the next.
-  uint64_t LocalTypesContexts = 0;
   DebugContext *decompileDebug();
   /// The debug context of an image without debug information, which the
   /// user's declarations complete.
@@ -306,6 +306,7 @@ struct Session {
   /// A changed entry declaration can change its callers' argument reads even
   /// when it hid no named prototype. Keep the image indexes and call graph.
   void declarationsChanged() {
+    FastStated.reset();
     if (LocalTypesDbg)
       LocalTypesDbg->takeDeclarations(functionDeclarations());
     else
@@ -334,6 +335,7 @@ struct Session {
     if (LocalTypesDbg)
       for (const auto &Name : LocalTypesDbg->readTypes())
         ShownTypes.insert(Name.getKey());
+    FastStated.reset();
     LocalTypesDbg.reset();
     LocalTypesChecked = false;
     // The counts of prototyped imports read the declarations it gave.
@@ -438,9 +440,11 @@ struct Session {
   /// again when those change (FastFunctionsView::Listed, imageChanged()),
   /// and outlives the pipeline and its selections.
   std::shared_ptr<FastFunctionsView> FastView;
-  /// What the fast route is told of the functions (statedFunctions()): the
-  /// debug information's statements, kept until a load, and the user's.
-  std::shared_ptr<FastPrototypes> FastStated;
+  /// The debug information's prototypes depend only on the image. The
+  /// table statedFunctions() gives the fast route also reads user
+  /// declarations and the local types they name. Drop it with either.
+  std::shared_ptr<const fast::StatedFunctions> FastDebugPrototypes;
+  std::shared_ptr<const fast::StatedFunctions> FastStated;
   /// The widths of the reads and writes the code of every function states
   /// at each address (dataAccessWidths), and the exact function extents they
   /// were read from. Navigation can keep these image facts, but no output IR.
@@ -639,6 +643,9 @@ struct Session {
   std::optional<FunctionEntryIndex> EntryIndex;
   /// The first function listed at \p Entry.
   std::optional<size_t> functionIndexAt(va_t Entry);
+  /// The first exact match for a listing or annotation. A sorted list
+  /// answers these sparse queries without an image-wide hash table.
+  const FuncInfo *listedFunctionAt(va_t Entry);
   /// Address order for exact lookups without indexing the whole image.
   bool functionsInAddressOrder();
   struct FunctionOrderCheck {
@@ -1190,6 +1197,7 @@ struct Session {
   void imageChanged() {
     FastView.reset();
     FastStated.reset();
+    FastDebugPrototypes.reset();
   }
 
   void clearPipeline() {
@@ -1455,6 +1463,9 @@ struct Session {
     Emitter.setPreserveUnknownSourceValues(true);
     Emitter.setSourceCalleeDeclarations(NativeCalleeDeclarations);
     Emitter.setOriginalImageStorageForSource(OriginalImageStorage);
+    // Only the isolated LLVM view slices all globals down to declarations.
+    Emitter.setDeclarePointerMirrorsForInspection(BodyMask && NoOpt &&
+                                                  !OriginalImageStorage);
     Emitter.setAnalysisRecoveryForSource(OriginalImageStorage);
     Emitter.setAnalystSourceProjection(UsingAnalystCallContracts);
     if (UsingAnalystCallContracts && CallVariant)

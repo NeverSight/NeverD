@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 
 namespace neverd {
@@ -203,6 +204,17 @@ std::optional<CallingConv> callingConventionOf(Arch A, BinaryFormat F);
 /// has no entry for it.  An entry for that exact format wins over one for
 /// every format of the architecture.
 const CallArgumentConvention *callArgumentConvention(Arch A, BinaryFormat F);
+
+/// A variadic register save area with an independent vector count. Its
+/// entry reads omit spills, so they cannot bound the call's arguments.
+/// A convention with home slots instead keeps its existing fixed prefix.
+inline bool
+hasVariadicRegisterSaveArea(const CallArgumentConvention &Convention,
+                            const std::map<va_t, int> *VariadicFrom,
+                            va_t Entry) {
+  return Convention.VariadicVectorCountRegister && VariadicFrom &&
+         VariadicFrom->count(Entry);
+}
 
 /// Whether the call-graph summary \p Reads of a function lists no parameters
 /// under \p Convention (CallArgumentConvention::SummaryListsNoParameters).

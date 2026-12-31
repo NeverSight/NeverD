@@ -41,6 +41,7 @@
 #include "neverd/ir/intrinsics/X86/X86BoundedLeaf.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86Hle.h"
+#include "neverd/ir/intrinsics/X86/X86RegisterShuffle.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Sgx.h"
 #include "neverd/ir/intrinsics/X86/X86SystemState.h"
@@ -792,6 +793,21 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (static_cast<uint64_t>(Id) != Op.Inputs[0].ConstVal)
     return true;
+  // A shuffle defines just its vector result. A load for a memory operand
+  // appears separately, as does any store of the shuffled value.
+  if (const auto Shuffle = x86RegisterShuffle(Id)) {
+    const auto A = Op.Output.TheArch;
+    const auto Vector = [A](const MedVar &V) {
+      // Propagated temporaries can lack a register bank. An explicit
+      // bank, including that of the destination, must still agree.
+      if (V.Kind == MedVar::Temp)
+        return V.TheArch == Arch::Unknown || V.TheArch == A;
+      return V.Kind == MedVar::Reg && V.TheArch == A;
+    };
+    return Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+           !Shuffle->matches(Op, A, Vector,
+                             [](const MedVar &V) { return V.ConstVal; });
+  }
   // The memory form of a selector or descriptor-table store may
   // overwrite a stack argument, but leaves the prepared GPRs alone.
   // A register destination, a load or a malformed store is not this case.

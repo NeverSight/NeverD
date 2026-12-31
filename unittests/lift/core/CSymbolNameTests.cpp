@@ -235,6 +235,54 @@ TEST(CSymbolNames, NumberedMembersKeepTheRulesOfTheirKind) {
   }
 }
 
+TEST(CSymbolNames, AMethodThatReadsLikeAMemberKeepsItsArguments) {
+  // Text::assign(const unsigned char *, int) and operator= both read
+  // Text_assign. Only the operator takes one argument besides its object.
+  const std::string Operator = "??4Text@@QEAAAEAV0@AEBV0@@Z";
+  const std::string Method = "?assign@Text@@QEAAXPEBEH@Z";
+  const auto Arguments = [] {
+    return std::vector{HighExpr::makeConst(64, 8), HighExpr::makeConst(96, 8),
+                       HighExpr::makeConst(7, 8)};
+  };
+  const auto Check = [](const std::string &Source) {
+    llvm::SmallVector<llvm::StringRef, 2> Passed;
+    llvm::StringRef Rest = Source;
+    for (size_t At; (At = Rest.find("  Text_assign")) != NotFound;) {
+      Rest = Rest.drop_front(At + 2);
+      Passed.push_back(Rest.take_until([](char C) { return C == '\n'; }));
+    }
+    ASSERT_EQ(Passed.size(), 2u) << Source;
+    EXPECT_EQ(Passed[0].count(", "), 1u) << Source;
+    EXPECT_EQ(Passed[1].count(", "), 2u) << Source;
+    EXPECT_TRUE(Passed[1].ends_with("7);")) << Source;
+  };
+  Check(emitHighC({function("run", 0x1000,
+                            {callStatement(Operator, 0x2000, Arguments()),
+                             callStatement(Method, 0x2010, Arguments())})},
+                  BinaryFormat::COFF, Arch::X64));
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i64 @"??4Text@@QEAAAEAV0@AEBV0@@Z"(i64, i64, i64)
+declare i64 @"?assign@Text@@QEAAXPEBEH@Z"(i64, i64, i64)
+define void @run() {
+  call i64 @"??4Text@@QEAAAEAV0@AEBV0@@Z"(i64 64, i64 96, i64 7)
+  call i64 @"?assign@Text@@QEAAXPEBEH@Z"(i64 64, i64 96, i64 7)
+  ret void
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  Check(Source);
+}
+
 TEST(CSymbolNames, ABIUnderscoreOnlyWhereTheFormatAddsOne) {
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::MachO, Arch::AArch64));
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::COFF, Arch::X86));

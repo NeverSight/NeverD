@@ -62,6 +62,46 @@ bool hasOrdinaryTypeName(const LocalType &Type) {
          Type.TypedefNamed;
 }
 
+/// The program's record \p Own with the member names \p Header, a system's
+/// record of the same name, has; null where the two differ in more than that.
+///
+/// A C library hides the members a standard does not list from a program that
+/// asks for that standard alone, by a name reserved to it: glibc and musl call
+/// `tm_gmtoff` `__tm_gmtoff` there. It is one record, which a unit can only
+/// take from the header it includes, and the unit asks the header for every
+/// member (`_GNU_SOURCE`).
+std::shared_ptr<const RecordDef>
+withHeaderMemberNames(const TypeLibrary &Library, const LocalType &Own,
+                      const TypeLibrary &Headers, const LocalType &Header) {
+  if (Own.Kind != Header.Kind || !Own.Record || !Header.Record ||
+      !Own.Record->Defined || !Header.Record->Defined ||
+      Own.Record->Size != Header.Record->Size ||
+      Own.Record->Members.size() != Header.Record->Members.size())
+    return nullptr;
+  bool Hidden = false;
+  for (const auto &[Member, Theirs] :
+       llvm::zip_equal(Own.Record->Members, Header.Record->Members)) {
+    if (Member.BitOffset != Theirs.BitOffset ||
+        Member.BitWidth != Theirs.BitWidth)
+      return nullptr;
+    if (Member.Name == Theirs.Name)
+      continue;
+    llvm::StringRef Name = Member.Name;
+    if (!Name.consume_front("__") || Name.empty() || Name != Theirs.Name ||
+        !Member.Type || !Theirs.Type ||
+        Library.sizeOf(*Member.Type) != Headers.sizeOf(*Theirs.Type))
+      return nullptr;
+    Hidden = true;
+  }
+  if (!Hidden)
+    return nullptr;
+  auto Record = std::make_shared<RecordDef>(*Own.Record);
+  for (auto &&[Member, Theirs] :
+       llvm::zip_equal(Record->Members, Header.Record->Members))
+    Member.Name = Theirs.Name;
+  return Record;
+}
+
 /// Compare a named dependency without allocating shared expressions for each
 /// size/alignment query. Each library still resolves the name under its own
 /// definitions, and a missing declaration retains its absent size/alignment.
@@ -290,8 +330,18 @@ HeaderMerge mergeHeaderTypes(TypeLibrary &Library, const TypeLibrary &Headers,
   auto Added = Shared ? std::vector<const LocalType *>() : Headers.types();
   llvm::StringSet<> Gone;
   for (const LocalType *Type : Added) {
-    if (!CopiesHeaderLayout && Library.find(Type->Name))
+    if (const LocalType *Own =
+            CopiesHeaderLayout ? nullptr : Library.find(Type->Name)) {
+      // What the user declared keeps the names the user gave.
+      if (Own->Origin == TypeOrigin::DWARF || Own->Origin == TypeOrigin::PDB)
+        if (auto Record =
+                withHeaderMemberNames(Library, *Own, Headers, *Type)) {
+          LocalType Named = *Own;
+          Named.Record = std::move(Record);
+          Library.define(std::move(Named));
+        }
       continue;
+    }
     LocalType Copy = *Type;
     if (!CopiesHeaderLayout && Library.findPrototype(Type->Name) &&
         hasOrdinaryTypeName(*Type)) {

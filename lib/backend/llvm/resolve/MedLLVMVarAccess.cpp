@@ -808,7 +808,7 @@ MedLLVMEmitter::getPhiIncomingConstant(const MedVar &V, uint16_t OutputSize,
                                        llvm::IRBuilder<> &Builder) {
   assert(V.isConst() && "PHI constant materializer requires a constant");
   if (isExactAddressProvenance(V.Provenance))
-    return getVar(V, Builder);
+    return getVar(phiEdgeIdentity(V, OutputSize), Builder);
   return rawIntegerConstant(*Ctx, sizeToType(OutputSize), V.ConstVal);
 }
 

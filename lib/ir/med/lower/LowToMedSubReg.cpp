@@ -486,8 +486,17 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
   // Phase B2x (x86/x64): the in-block merge above cannot reach a parent read in
   // another block (the value flows through a phi).  Define the wide parent
   // right after such a partial write so buildSsa carries the merged value
-  // across the block boundary.  See LowToMedX86.cpp.
-  mergePartialWritesCrossBlockX86(Func);
+  // across the block boundary.  See LowToMedX86CrossBlock.cpp.
+  const std::map<int, MedVar> SplicedViews =
+      mergePartialWritesCrossBlockX86(Func);
+  // The view a partial write gave the register \p Op splices it into.
+  const auto SplicedView = [&](const MedOp &Op) -> const MedVar * {
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+        Op.Inputs[0].Kind != MedVar::Temp)
+      return nullptr;
+    const auto It = SplicedViews.find(Op.Inputs[0].Id);
+    return It == SplicedViews.end() ? nullptr : &It->second;
+  };
 
   // Phase B3 (ARM/AArch64): reconstruct a full-width NEON Q read from its two
   // more-recent 8-byte D halves within a block.  See LowToMedARM.cpp.
@@ -644,6 +653,12 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
             if (OwnSlice && (From.Size >= NarSz || InputByteOff != 0))
               continue;
           }
+          // A partial write spliced into its register stays the definition of
+          // every view within it.
+          if (const MedVar *Spliced = SplicedView(WideOp);
+              Spliced && Spliced->RegOff <= NarOff &&
+              NarOff + NarSz <= Spliced->RegOff + Spliced->Size)
+            continue;
           int ByteOff;
           if (WideOff == NarOff)
             ByteOff = 0;
@@ -694,9 +709,13 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
         Wide.Size = MOp.Output.Size;
         Wide.RegOff = MOp.Output.RegOff;
         Wide.TheArch = TargetArch;
-        Sub.addInput(Wide);
+        // A splice stays the register's last write in the block, which is what
+        // a call that names no argument, or a return, finds in it: its other
+        // views are read off the spliced value before it.
+        const bool Splice = SplicedView(MOp) != nullptr;
+        Sub.addInput(Splice ? MOp.Inputs[0] : Wide);
         Sub.addInput(MedVar::makeConst(static_cast<uint64_t>(BestByteOff), 4));
-        NPending.push_back({BestOI + 1, std::move(Sub)});
+        NPending.push_back({Splice ? BestOI : BestOI + 1, std::move(Sub)});
       }
 
       std::sort(NPending.begin(), NPending.end(),

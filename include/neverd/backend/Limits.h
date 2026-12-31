@@ -40,6 +40,16 @@ inline constexpr size_t kCSourceRecorderCSourceRecorderPrepareLLVMSourcesWork =
 /// The longest string C promises to translate (C11 5.2.4.1).
 inline constexpr uint64_t kHighCEmitterImageStringMaxBytes = 4095;
 
+// lib/backend/c/HighC/HighCDeclaredObjects.cpp
+/// The initialized bytes up to which a view defines an object of a declared
+/// type whole where it reads only parts of it.
+inline constexpr uint64_t kHighCDeclaredObjectViewBytes = 1024;
+/// The characters a line of a long initializer holds at most.
+inline constexpr size_t kHighCDeclaredObjectLineChars = 96;
+/// The printable units from which an array of plain integers is taken for
+/// text.
+inline constexpr uint64_t kHighCDeclaredObjectMinText = 4;
+
 // lib/backend/c/LLVMC/LLVMCExprWriter.cpp
 inline constexpr unsigned kLLVMCExprWriterCheckConstantFoldBudgetMaxWork = 256;
 inline constexpr unsigned kLLVMCExprWriterCheckConstantFoldBudgetMaxDepth = 32;

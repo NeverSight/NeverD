@@ -63,6 +63,7 @@
 #include "neverd/support/StackSizeMain.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/Object/Binary.h"
 #include "llvm/Object/COFF.h"
@@ -194,6 +195,17 @@ uint64_t listedFunctionSize(const LowFunc &Function,
     return Next != SortedEntries.end() && *Next < End;
   });
   return Size ? std::min(Size, Function.OriginalSize) : Function.OriginalSize;
+}
+
+const FuncInfo *Session::listedFunctionAt(va_t Entry) {
+  if (functionsInAddressOrder()) {
+    const auto At = llvm::partition_point(
+        Functions, [&](const FuncInfo &F) { return F.Entry < Entry; });
+    return At != Functions.end() && At->Entry == Entry ? &*At : nullptr;
+  }
+  if (const auto Index = functionIndexAt(Entry))
+    return &Functions[*Index];
+  return nullptr;
 }
 
 bool Session::functionsInAddressOrder() {

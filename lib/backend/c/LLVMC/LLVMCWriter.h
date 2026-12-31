@@ -431,7 +431,11 @@ public:
   std::optional<TypedAccess>
   typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
                     bool EnterNestedAtZero = true,
-                    NdAccessClass Class = NdAccessClass::Unknown) const;
+                    NdAccessClass Class = NdAccessClass::Unknown,
+                    bool Store = false) const;
+  /// The member whose address valueStr spells as &object->field.
+  std::optional<TypedAccess>
+  addressedRecordMember(const llvm::Value *Ptr) const;
   /// The member \p LI reads, and the member \p SI writes, as wide as the
   /// value and of its class.
   std::optional<TypedAccess> typedLoadAccess(const llvm::LoadInst &LI) const;
@@ -482,6 +486,9 @@ public:
           std::pair<const llvm::CallBase *, const llvm::AllocaInst *>>
           Uses);
   std::string composedReprintText(const llvm::Value *V);
+  /// The load whose own text composedReprintText gives for \p V: \p V itself,
+  /// the one its local home holds, or one of those a PHI joins.
+  const llvm::LoadInst *reprintedRead(const llvm::Value *V) const;
   bool isNamedParamValue(const llvm::Value *V) const;
   bool allocaOnlyHoldsImmediates(const llvm::AllocaInst *Slot) const;
   bool allocaLoadsComposeImmediate(const llvm::AllocaInst *Slot) const;
@@ -767,6 +774,12 @@ public:
   prototypeParameters(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
+  /// The Microsoft special member \p Identifier names, or null.
+  const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
+  /// Return the member that \p Symbol and its identifier agree on, or
+  /// exclude a spurious match from later calls to msvcMember.
+  const MsvcCallee *noteFunctionSymbol(llvm::StringRef Identifier,
+                                       llvm::StringRef Symbol) const;
   /// Whether the local function passes its first argument to the UCRT
   /// narrow formatter without using it as a data address.
   bool forwardsPrintFormat(const llvm::CallBase &Call) const;
@@ -795,7 +808,8 @@ public:
   /// library routine returns as the integer that holds it, and the result a
   /// callee that returns nothing leaves undefined as zero.
   static bool needsCallSiteCType(const llvm::CallBase &Call);
-  std::string callResult(const llvm::CallBase &Call, std::string Expr) const;
+  std::string callResult(const llvm::CallBase &Call, std::string Expr,
+                         const MsvcCallee *Synthetic) const;
   /// MSVC ctor/dtor that returns `this` and whose result is unread. A store
   /// into an alloca that nothing loads does not count. Print the call as a
   /// statement in a non-void function too.
@@ -942,11 +956,11 @@ public:
   /// Whether \p Text is how valueStr spells \p Address as one of the frame's
   /// bytes: a pointer to the frame's array, or to a `char` in it.
   bool spellsFrameBytes(const llvm::Value &Address, llvm::StringRef Text);
-  /// Convert a frame address for an object-pointer parameter. A checked
+  /// Convert an object address for an object-pointer parameter. A checked
   /// header must also see the full extent of a synthesized buffer.
-  std::string frameObjectArgument(const llvm::Value &Pointer, std::string Text,
-                                  const TypeRef &Declared,
-                                  bool Header = true) const;
+  std::string objectAddressArgument(const llvm::Value &Pointer,
+                                    std::string Text, const TypeRef &Declared,
+                                    bool Header = true) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;
@@ -1021,7 +1035,9 @@ public:
   bool isTypedRecordCursorValue(const llvm::Value *V) const;
   bool allocaHasLoad(const llvm::AllocaInst *Slot) const;
   bool cursorSlotIsObserved(const llvm::AllocaInst *Slot) const;
-  std::string ultimateComposedText(const llvm::Value *V);
+  /// \p Type, when given, takes the type the text's field is declared with.
+  std::string ultimateComposedText(const llvm::Value *V,
+                                   TypeRef *Type = nullptr);
 
   //--- Expression rendering (LLVMCExprWriter.cpp) ---
   std::string resolveNdDataName(llvm::StringRef Name) const;
@@ -1259,6 +1275,9 @@ public:
   bool LeavesOutRefusedDefinitions = false;
   /// The identifiers FunctionIdentifiers gives the module's functions.
   std::set<std::string> FunctionIdentifierNames;
+  /// Names whose symbol, checked prototype or observed machine result
+  /// rules out the synthetic Microsoft member declaration.
+  mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifier each routine the user declares, called through its
   /// import, takes where a header the unit includes declares the C library's
   /// routine of its name, by that name (writeIncludes), and the name each
@@ -1531,10 +1550,14 @@ public:
   void bindDebugArguments(const llvm::Function &Fn);
   /// The name the debug signature gives \p Arg, or empty.
   std::string debugArgumentName(const llvm::Argument &Arg) const;
-  /// The debug parameter argument \p ArgNo holds whole, past an MSVC
-  /// indirect result at \p SretParamIdx; none when it holds none.
-  std::optional<size_t> debugParamIndexOf(unsigned ArgNo,
-                                          int SretParamIdx) const;
+  /// ArgDebugBindings, where the arguments are bound by where they arrive.
+  std::optional<llvm::ArrayRef<DebugParamBinding>> boundDebugArguments() const;
+  /// Which argument is the hidden pointer to an MSVC indirect result, and -1
+  /// for none.
+  int debugResultArgument() const;
+  /// The debug parameter argument \p ArgNo holds whole; none when it holds
+  /// none.
+  std::optional<DebugParamBinding> debugParamBindingOf(unsigned ArgNo) const;
   /// The function's address in the image, which a relocatable object's
   /// first function has as zero; none for a function of no address.
   std::optional<va_t> FunctionEntry;
@@ -1801,9 +1824,15 @@ public:
   std::vector<std::string> FoldedLocalNames;
   /// One-use assign diamond printed as `cond ? a : b` at that load.
   std::map<const llvm::LoadInst *, std::string> SelectUseText;
+  /// A field a call prints in place of the local that holds it, and whether
+  /// the field is declared a pointer.
+  struct ForwardedField {
+    std::string Text;
+    bool Pointer = false;
+  };
   /// Join slot whose only live value is one field. The call prints that
   /// field and the assignment is omitted.
-  std::map<const llvm::AllocaInst *, std::string> ForwardedFieldArgs;
+  std::map<const llvm::AllocaInst *, ForwardedField> ForwardedFieldArgs;
   /// Cleanup-return targets printed after the wrap. The resume goto is omitted.
   std::set<const llvm::BasicBlock *> OmitCleanupRetTo;
   /// While a lexical `__finally` clause prints: its last block, whose

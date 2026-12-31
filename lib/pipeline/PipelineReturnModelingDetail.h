@@ -36,6 +36,7 @@ struct MedFunc;
 struct MedReturnReg;
 struct MedOp;
 struct MedVar;
+struct OmittedCalleeBodies;
 struct PipelineResult;
 class DebugContext;
 
@@ -198,9 +199,21 @@ void materializeX64RecordCallSites(
 /// Bind declared scalar floating results to their physical return register,
 /// and propagate the resulting types through forwarding calls in both routes.
 /// A function \p Dbg declares returning its result in an integer register
-/// returns no float, whatever its body leaves in the vector one.
+/// returns no float, whatever its body leaves in the vector one.  With
+/// \p SourceParameterReads, as recoverModuleCallAbi takes it and
+/// \p SourceDeclarations, reads the direct callees the run leaves out that
+/// take or return floats, and settles their results the same way
+/// (OmittedCalleeBodies::FloatResults).
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
-                          const DebugContext *Dbg = nullptr);
+                          const DebugContext *Dbg = nullptr,
+                          bool SourceDeclarations = false,
+                          bool SourceParameterReads = false);
+
+/// Scalar floating widths settled by this selection, including zero for
+/// inferred floating results only observed in the x64 integer register.
+std::map<va_t, uint16_t>
+omittedFloatResults(const BinaryImage &Img, const PipelineResult &Result,
+                    const OmittedCalleeBodies &Omitted);
 
 /// After binding float and record results, keep the caller's value where
 /// a callee preserves RAX (x86-64 register summary) or an argument word (ARM

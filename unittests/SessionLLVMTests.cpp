@@ -18,6 +18,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
@@ -80,6 +81,15 @@ protected:
     Block.Ops.push_back(Return);
     Function.Blocks.push_back(std::move(Block));
     return Function;
+  }
+
+  void preparePointerRun();
+
+  void expectInspectionRefusal(const char *Reason) {
+    EXPECT_EQ(State.ensureFunctionLlvmModule(0x1000, /*NoOpt=*/true), nullptr);
+    EXPECT_NE(State.LastError.find(Reason), std::string::npos)
+        << State.LastError;
+    EXPECT_TRUE(State.FunctionLlvmModules.empty());
   }
 
   Session State;
@@ -856,6 +866,121 @@ TEST_F(SessionLLVMTest, RejectedEmissionDoesNotPublishAModule) {
   EXPECT_NE(State.LastError.find("other_refused at 0x1040"), std::string::npos);
   EXPECT_NE(State.LastError.find("0x1088"), std::string::npos);
   EXPECT_TRUE(State.PipeResult.Success);
+}
+
+void SessionLLVMTest::preparePointerRun() {
+  State.Img.Format = BinaryFormat::COFF;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = Text.FileSz = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  Text.Data[0x80] = 0xff;
+  Text.Data[0x81] = 0xe0; // jmp rax does not prove a callable entry.
+  State.Img.Segments.push_back(std::move(Text));
+
+  Segment Table;
+  Table.VA = 0x3000;
+  Table.Size = Table.FileSz = 24;
+  Table.Flags = SegmentFlags::Readable;
+  Table.Data.resize(Table.Size);
+  writeLE<uint64_t>(Table.Data.data(), 0x1080);
+  writeLE<uint64_t>(Table.Data.data() + 8, 0x1000);
+  writeLE<uint64_t>(Table.Data.data() + 16, 0x3008);
+  State.Img.Segments.push_back(std::move(Table));
+  State.Img.CodePtrRelocSlots = {0x3000, 0x3008};
+  State.Img.DataPtrRelocSlots.insert(0x3010);
+  State.Img.DataPtrRelocTargetOwners.emplace(0x3010, 0x3000);
+
+  // The function reads the second word. Only a definition of the table
+  // would need to bind the first word to a recompiled target.
+  MedFunc Function = sourceFunction();
+  Function.ReturnType = NdType::makeInt(8);
+  MedOp Load;
+  Load.Addr = Function.Entry;
+  Load.Opcode = NdOp::LOAD;
+  Load.Output.Kind = MedVar::Temp;
+  Load.Output.Id = 1;
+  Load.Output.Size = 8;
+  Load.addInput(
+      MedVar::makeConst(0x3008, 8, ConstantAddressProvenance::DataAddress));
+  auto &Ops = Function.Blocks.front().Ops;
+  Ops.front().addInput(Load.Output);
+  Ops.insert(Ops.begin(), Load);
+  State.PipeResult.MedFuncs.push_back(std::move(Function));
+}
+
+TEST_F(SessionLLVMTest, InspectionDeclaresAPointerRunWithoutItsInitializers) {
+  preparePointerRun();
+  const auto *View = State.ensureFunctionLlvmModule(0x1000, /*NoOpt=*/true);
+  ASSERT_TRUE(View) << State.LastError;
+  EXPECT_FALSE(llvm::verifyModule(*View->Module));
+  const auto *Mirror = View->Module->getNamedGlobal("__nd_codeptr_3000");
+  ASSERT_NE(Mirror, nullptr);
+  EXPECT_TRUE(Mirror->isDeclaration());
+  EXPECT_FALSE(Mirror->use_empty());
+  EXPECT_TRUE(Mirror->isConstant());
+  EXPECT_EQ(Mirror->getDataLayout().getTypeAllocSize(Mirror->getValueType()),
+            24u);
+  EXPECT_FALSE(State.Img.VerifiedFunctionEntries.count(0x1080));
+  EXPECT_EQ(View->Module->getFunction("sub_1080"), nullptr);
+
+  // The inspection cache cannot supply an initializer or authorize a body.
+  EXPECT_FALSE(State.ensureLlvmModule(/*NoOpt=*/true));
+  EXPECT_EQ(State.PipeResult.LlvmModule, nullptr);
+  EXPECT_NE(State.LastError.find("targets unresolved address 0x1080"),
+            std::string::npos)
+      << State.LastError;
+  State.clearError();
+  EXPECT_EQ(State.ensureFunctionLlvmModule(0x1000, /*NoOpt=*/false), nullptr);
+  EXPECT_NE(State.LastError.find("targets unresolved address 0x1080"),
+            std::string::npos)
+      << State.LastError;
+  State.clearError();
+  EXPECT_EQ(State.ensureFunctionLlvmModule(0x1000, /*NoOpt=*/true), View);
+}
+
+TEST_F(SessionLLVMTest, InspectionKeepsRuntimeStorageMutable) {
+  preparePointerRun();
+  State.Img.RuntimeCallablePointerSlots.push_back({0x3008});
+  const auto *View = State.ensureFunctionLlvmModule(0x1000, /*NoOpt=*/true);
+  ASSERT_TRUE(View) << State.LastError;
+  const auto *Mirror = View->Module->getNamedGlobal("__nd_codeptr_3000");
+  ASSERT_NE(Mirror, nullptr);
+  EXPECT_TRUE(Mirror->isDeclaration());
+  EXPECT_FALSE(Mirror->isConstant());
+  EXPECT_FALSE(llvm::verifyModule(*View->Module));
+}
+
+TEST_F(SessionLLVMTest, InspectionStillRequiresAProvedRuntimeFallback) {
+  preparePointerRun();
+  State.Img.RuntimeCallablePointerSlots.push_back({0x3000});
+  expectInspectionRefusal("targets unresolved address 0x1080");
+}
+
+TEST_F(SessionLLVMTest, InspectionCannotDiscardConflictingPointerRoles) {
+  preparePointerRun();
+  State.Img.DataPtrRelocSlots.insert(0x3000);
+  expectInspectionRefusal("both a code and a data relocation");
+}
+
+TEST_F(SessionLLVMTest, InspectionRejectsAnUnmappedCodePointer) {
+  preparePointerRun();
+  writeLE<uint64_t>(State.Img.Segments.back().Data.data(), 0x9000);
+  expectInspectionRefusal("targets unresolved address 0x9000");
+}
+
+TEST_F(SessionLLVMTest, InspectionCannotDiscardADataPointersOwner) {
+  preparePointerRun();
+  writeLE<uint64_t>(State.Img.Segments.back().Data.data(), 0x1000);
+  State.Img.DataPtrRelocTargetOwners[0x3010] = 0x9000;
+  expectInspectionRefusal("targets unmaterializable address 0x3008");
+}
+
+TEST_F(SessionLLVMTest, ObjectInspectionStillNeedsTheRelocatedTarget) {
+  preparePointerRun();
+  State.Img.IsRelocatable = true;
+  expectInspectionRefusal("targets unresolved address 0x1080");
 }
 
 TEST_F(SessionLLVMTest, OneFunctionsModuleDoesNotEmitItsSiblings) {

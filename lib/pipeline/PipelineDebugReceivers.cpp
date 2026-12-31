@@ -14,6 +14,9 @@
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/libc/LibCFixedIntegerArguments.h"
+#include "neverd/libc/LibCFloatingArguments.h"
+#include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -134,6 +137,37 @@ DebugPointerOperands debugPointerOperandTypes(const BinaryImage &Image,
                    Native.Opcode == NdOp::INTRINSIC;
     }
   }
+  return Result;
+}
+
+DebugVirtualCallArguments debugCallSiteArguments(const BinaryImage &Image,
+                                                 const LowFunc &Function,
+                                                 const DebugContext &Debug) {
+  DebugVirtualCallArguments Result;
+  for (const auto &Block : Function.Blocks)
+    for (const LowOp &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1)
+        continue;
+      std::optional<va_t> Slot;
+      if (Op.Inputs[0].isConst())
+        Slot = Op.Inputs[0].Offset;
+      // The routine an import names has its own prototype.
+      if (Slot && Image.findImportAt(*Slot))
+        continue;
+      const auto Callee = Debug.resolveCallSite(Op.Addr);
+      if (!Callee)
+        continue;
+      const SourceCallOccurrenceKey Site{Op.Addr, Op.Seq, Op.Opcode, Slot};
+      if (auto Integers = libc::fixedIntegerCallArguments(
+              *Callee, Image.Arch, Image.abiFormat(), &Debug))
+        Result.Integers.emplace(Site, std::move(*Integers));
+      else if (auto Floating = libc::floatingCallArguments(
+                   *Callee, Image.Arch, Image.abiFormat(), &Debug))
+        Result.Floating.emplace(Site, std::move(*Floating));
+      else if (auto Named = libc::variadicCallArguments(*Callee, Image.Arch,
+                                                        Image.abiFormat()))
+        Result.Variadic.emplace(Site, std::move(*Named));
+    }
   return Result;
 }
 

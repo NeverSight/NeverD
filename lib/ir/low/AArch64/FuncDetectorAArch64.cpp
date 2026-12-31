@@ -378,9 +378,10 @@ void FuncDetector::addWindowsArm64Callbacks(
     }
   }
   const auto OriginalSize = Functions.size();
+  std::vector<LowOp> ProbeOps;
   for (va_t Target : Targets)
     if (isPointerTail(Img, Target) ||
-        Probe.verifyFunctionDecode(Img, Dec, Target, false, true))
+        Probe.verifyFunctionDecode(Img, Dec, ProbeOps, Target, false, true))
       Functions.emplace_back(Target, Img.getFunctionNameAt(Target));
   if (OriginalSize != Functions.size())
     llvm::stable_sort(Functions, [](const auto &A, const auto &B) {

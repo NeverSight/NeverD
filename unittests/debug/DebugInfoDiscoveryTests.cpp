@@ -1252,9 +1252,10 @@ struct StatedArray {
 };
 
 /// A variable of each of \p Arrays, the first one at 0x2000 and the others 16
-/// bytes apart.
+/// bytes apart, in a unit of \p Language, which is C unless stated.
 std::vector<uint8_t>
-makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
+makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays,
+                          uint16_t Language = llvm::dwarf::DW_LANG_C99) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev, Info;
   const auto declare =
@@ -1268,7 +1269,7 @@ makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
         appendULEB(Abbrev, 0);
         appendULEB(Abbrev, 0);
       };
-  declare(1, DW_TAG_compile_unit, true, {});
+  declare(1, DW_TAG_compile_unit, true, {{DW_AT_language, DW_FORM_data2}});
   declare(2, DW_TAG_base_type, false,
           {{DW_AT_byte_size, DW_FORM_data1}, {DW_AT_encoding, DW_FORM_data1}});
   declare(3, DW_TAG_structure_type, false, {{DW_AT_byte_size, DW_FORM_data4}});
@@ -1288,6 +1289,7 @@ makeELFDWARFArraysFixture(const std::vector<StatedArray> &Arrays) {
   appendU32LE(Info, 0);
   Info.push_back(8);
   appendULEB(Info, 1);
+  appendU16LE(Info, Language);
   uint32_t Place = 0x2000;
   for (const StatedArray &Array : Arrays) {
     auto Type = static_cast<uint32_t>(Info.size());
@@ -2226,6 +2228,56 @@ TEST(ApplyDebugSymbolsTest, PublishesOnlyAuthenticatedTypedObjectExtents) {
   EXPECT_TRUE(UntrustedImage.ExactDataObjects.empty());
 }
 
+TEST(ApplyDebugSymbolsTest, OneObjectListSuppliesBothExtentsAndNames) {
+  struct CountingContext final : FakeDebugContext {
+    using FakeDebugContext::FakeDebugContext;
+    mutable unsigned Reads = 0;
+    std::vector<DataObjectSym> allDataObjects() const override {
+      ++Reads;
+      return FakeDebugContext::allDataObjects();
+    }
+  } Dbg({},
+        {{"", 0x2040, 16, true},
+         {"sample_count", 0x2010, 4},
+         {"other_count", 0x2010, 4},
+         {"sample_base", 0x2000}},
+        true);
+  BinaryImage Img;
+  EXPECT_EQ(applyDebugSymbols(Img, Dbg), 0u);
+  EXPECT_EQ(Dbg.Reads, 1u);
+  ASSERT_EQ(Img.ExactDataObjects.size(), 3u);
+  EXPECT_EQ(Img.ExactDataObjects[0].Base, 0x2040u);
+  EXPECT_EQ(Img.ExactDataObjects[0].Precision,
+            ExactDataObjectPrecision::TypedBuffer);
+  EXPECT_EQ(Img.ExactDataObjects[1].Base, 0x2010u);
+  EXPECT_EQ(Img.ExactDataObjects[2].Base, 0x2010u);
+  ASSERT_EQ(Img.Symbols.size(), 2u);
+  EXPECT_EQ(Img.Symbols[0].Name, "sample_count");
+  EXPECT_EQ(Img.Symbols[0].Size, 4u);
+  EXPECT_EQ(Img.Symbols[1].Name, "sample_base");
+  EXPECT_EQ(Img.Symbols[1].Size, 0u);
+}
+
+TEST(ApplyDebugSymbolsTest,
+     SeparateCodeAndDataKeepTheirFirstNamesAtHighAddresses) {
+  BinaryImage Img;
+  const va_t End = InvalidVA - 1;
+  Img.Symbols.push_back(Symbol::makeFunc(End));
+  Img.Symbols.push_back(makeNamedFunc(End, "finish_row"));
+  FakeDebugContext Dbg({makeDebugFunc(End, "other_end"),
+                        makeDebugFunc(0x1220, "read_row"),
+                        makeDebugFunc(0x1220, "other_row")},
+                       {{"row_limit", End}, {"row_alias", End}});
+  EXPECT_EQ(applyDebugSymbols(Img, Dbg), 1u);
+  ASSERT_EQ(Img.Symbols.size(), 4u);
+  EXPECT_EQ(Img.Symbols[0].Origin, NameOrigin::Synthesized);
+  EXPECT_EQ(Img.Symbols[1].Name, "finish_row");
+  EXPECT_FALSE(Img.Symbols[2].IsFunc);
+  EXPECT_EQ(Img.Symbols[2].Name, "row_limit");
+  EXPECT_TRUE(Img.Symbols[3].IsFunc);
+  EXPECT_EQ(Img.Symbols[3].Name, "read_row");
+}
+
 TEST(ApplyDebugSymbolsTest, RejectsMalformedAuthenticatedObjectExtents) {
   FakeDebugContext Dbg({},
                        {{"missing", InvalidVA, 8, true},
@@ -3159,6 +3211,30 @@ TEST(DWARFSourceTypes, AnArrayHasEveryDimensionAndNoCutSize) {
     ASSERT_TRUE(Object->second.Type);
     EXPECT_EQ(Shape(Object->second.Type), Case.Shape);
     EXPECT_EQ(Object->second.Size, Case.Bytes);
+  }
+}
+
+TEST(DWARFSourceTypes, AnArrayBeginsAtTheFirstIndexOfItsLanguage) {
+  // The inner dimension states its last index alone, 3. C and Rust count to it
+  // from zero, Ada and Fortran from one.
+  using namespace llvm::dwarf;
+  const std::pair<uint16_t, uint32_t> Cases[] = {{DW_LANG_C99, 4},
+                                                 {DW_LANG_Rust, 4},
+                                                 {DW_LANG_Ada95, 3},
+                                                 {DW_LANG_Fortran90, 3}};
+  for (const auto &[Language, Elements] : Cases) {
+    SCOPED_TRACE(Language);
+    const std::vector<uint8_t> Bytes =
+        makeELFDWARFArraysFixture({StatedArray{4, {3, 4}}}, Language);
+    ScratchDir Dir;
+    const auto Context = DWARFDebugContext::load(
+        Dir.writeBytes("arrays.elf", Bytes), BinaryFormat::ELF,
+        DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context);
+    const auto Object = Context->resolveDataObject(0x2000);
+    ASSERT_TRUE(Object && Object->Type && Object->Type->ElemType);
+    EXPECT_EQ(Object->Type->ElemType->ArrayCount, Elements);
+    EXPECT_EQ(Object->Size, 3u * Elements * 4u);
   }
 }
 

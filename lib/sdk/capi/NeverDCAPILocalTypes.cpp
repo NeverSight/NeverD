@@ -1176,7 +1176,6 @@ DebugContext *Session::decompileDebug() {
       LocalTypeEntryType, programMain(), LocalTypeEntryDeclaration,
       windowsEntryPoints(Img, Dbg.get(), DbgKind));
   LocalTypesDbg->noteDeclarationReads(&UserReads);
-  ++LocalTypesContexts;
   return LocalTypesDbg.get();
 }
 

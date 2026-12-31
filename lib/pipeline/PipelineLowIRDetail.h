@@ -18,6 +18,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ItaniumVTable.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -32,6 +33,8 @@
 
 namespace neverd {
 
+class ImageCallIndexes;
+
 /// What every run reads of an image's symbols: the padding-boundary guesses
 /// (BinaryImage::boundaryGuessFunctionStarts) and the starts of the other
 /// function symbols, sorted and each once.  An image holds tens of thousands
@@ -39,7 +42,8 @@ namespace neverd {
 /// keeps it for the image its owner leaves unchanged; the tables it was read
 /// from guard it, as Impl::matches guards the facts.
 struct PipelineAnalysisCache::SymbolInventory {
-  explicit SymbolInventory(const BinaryImage &Img);
+  SymbolInventory(const BinaryImage &Img,
+                  std::shared_ptr<const ImageCallIndexes> Calls);
 
   /// \p Img's inventory as \p Cache keeps it; one read now when \p Cache
   /// keeps none for \p Img, which it then keeps.
@@ -48,6 +52,11 @@ struct PipelineAnalysisCache::SymbolInventory {
 
   /// Whether this was read from \p Img as it stands.
   bool readFrom(const BinaryImage &Img) const;
+
+  /// Borrow the index already built by a LowIR selection over this
+  /// inventory. Conversion alone does not need to build another one.
+  const ExecutableCodeOwnerIndex *
+  existingCodeOwners(const PipelineAnalysisCache &Cache) const;
 
   /// The name of the function at every address an export or a symbol names
   /// (functionNamesAt), read from \p Img, which this was read from, on the
@@ -73,19 +82,17 @@ struct PipelineAnalysisCache::SymbolInventory {
   const std::vector<va_t> Starts;
   /// The addresses the image's exports name, sorted and each once.
   const std::vector<va_t> ExportStarts;
+  /// Read-only range queries share the sorted fixups of the same unchanged
+  /// image across workers and successive function selections.
+  const ReadOnlyBytesIndex Fixups;
+  const std::shared_ptr<const ImageCallIndexes> Calls;
 
 private:
-  const BinaryImage *Image;
-  const Symbol *SymbolData;
-  size_t SymbolCount;
-  const Export *ExportData;
-  size_t ExportCount;
   const std::pair<va_t, va_t> *RangeData;
   size_t RangeCount;
   size_t ContinuationCount;
   /// BoundaryGuesses leave out the starts code names, which detection adds.
   size_t CodeNamedCount;
-  mutable std::optional<std::map<va_t, std::string>> FunctionNames;
   mutable std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
   mutable std::optional<ItaniumVTableIndex> VirtualTables;
   mutable std::optional<std::vector<std::pair<va_t, va_t>>>
@@ -205,6 +212,7 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls,
                            std::vector<SharedFormattedCall> *Shared = nullptr);
+
 /// The same for \p Blocks, which other roots than the first block enter
 /// where \p HasIndependentRoots: where \p Roots gives the addresses they
 /// begin at, a block one begins begins with nothing known, as the first does
@@ -229,6 +237,10 @@ projectSharedFormattedCalls(const LowFunc &Source,
 /// the front finds: each of a whole image's functions looks up its own.
 std::unordered_map<va_t, size_t>
 firstFunctionAudits(const std::vector<PipelineFunctionAudit> &Audits);
+
+/// Give a checked format its own address operands in source MedIR. A
+/// conversion reading the same machine word can still require the integer.
+void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F);
 
 } // namespace neverd::pipeline_detail
 

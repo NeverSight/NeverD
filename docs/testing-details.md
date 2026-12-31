@@ -9110,6 +9110,9 @@ the GOT's mirror before the definition under a comment saying what it stands
 for, and name the `__libc_start_main` slot as the listing does; pages keep the prelude, epilogue and by-line references
 through small pages, a rename of the slot reaches the comment, and `main`'s
 strings read beside their references.
+`LLVMViewCanSeekAcrossAMultilineInstruction` reads the lines of a long
+switch in reverse order. It checks the physical positions, the prelude
+and epilogue counts and a reference after the switch.
 `LLVMViewMapsEachSpellingOfAMirrorToItsOwnOffset` renders a hand-written
 module: a mirror spelled at two offsets on one line, and on a call whose
 callee prints before its arguments, maps each spelling to its own address, and
@@ -11452,6 +11455,11 @@ routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the
 image's calls recover their arguments module-wide. Each call passes what it
 sets and no `0.0`, the one with stack arguments as HighC prints it too.
+`DebugVariadicForwarderKeepsTheNamedPrefix` compiles and runs the HighC
+projection of a System V x86-64 forwarder with debug information and empty,
+register and stack argument lists. `AVariadicDeclarationMustFitTheSavedRegisters`
+checks colliding names, a fixed signature, a different prefix length, a
+floating parameter and permuted integer registers.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.
@@ -11477,6 +11485,8 @@ other: it returns no float and no path reads one.
 `ARegisterACalleeNeverWritesKeepsTheCallersValue` runs callers that keep a
 value in RAX across calls to callees that write XMM0 and never RAX, one of
 which returns a double a wrapper hands back.
+`AValueKeptAcrossACallNeedsNoOtherReader` runs callers whose kept value
+nothing else reads and whose return is in another block, in both C routes.
 `AAPCS64CallContract.SelectedFloatingRecordsKeepEveryObservedField` covers
 the record such a callee returns in the vector registers, which the call's
 output must stay for until it is bound.
@@ -12241,6 +12251,13 @@ owner of the earlier body cannot authorize reuse after a replacement.
 Keep a tail caller alive as its target appears or disappears. Compare
 each result with a fresh solve to check that reusing the other bodies'
 target lists preserves the current tail classification.
+In `CallRegisterUnread`, reverse the addresses of mutually recursive
+callees and change the observed scalar width between retained solves.
+Compare each result with a fresh solve. A second case forwards a return
+through two callers and checks 4, 8 and 16 bytes at each step. Also
+check that a restored stack argument uses the current callee evidence,
+that a saved byte can escape across a backward edge and that rejecting
+a floating result affects only callers that return it.
 Physical-write cases retain restores and writes crossing family boundaries;
 opaque operations, independent roots and exceptional edges invalidate proof.
 Selected, prepared, cached and whole-image runs compare the separate body
@@ -12285,6 +12302,16 @@ offset is computed once.
 positions across direct/indirect calls, all mixed four-slot masks, stack
 arguments and absolute XMM positions. It retains explicit source operands,
 nonstandard callee register order and SysV's independent register banks.
+For callbacks with stack arguments, `NeverDCallStackRangeTests` checks
+fourth-register forwarding against home slots, reloaded locals, escaped
+addresses, differing stack offsets and intervening calls.
+It pairs a load that ends at the boundary with one that crosses it, checks
+both widths of F16C stores and follows x87 loads of 4, 8 and 10 bytes. It also
+passes a home address to a reader of the first half or all of its bytes and
+rejects a malformed x87 selector as evidence of a bounded read.
+`NeverDWin64CallContractTests` runs both C projections of a direct caller
+whose callback wrapper forwards R9 before the fifth argument. It also
+checks that removing a local load cannot create an extra parameter.
 Run this focused owner and the shared ABI/call-contract suites after
 changing positional recovery.
 

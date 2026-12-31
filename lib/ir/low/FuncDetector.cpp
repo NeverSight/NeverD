@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -63,6 +64,60 @@
 namespace neverd {
 
 namespace func_detect_detail {
+// A dense sweep can visit the same destination thousands of times. One
+// bit per possible target gives the unique addresses in increasing order.
+static bool compactCallTargets(std::vector<va_t> &Targets) {
+  const auto Decrease = std::is_sorted_until(Targets.begin(), Targets.end());
+  if (Decrease == Targets.end()) {
+    Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+    return true;
+  }
+
+  // Even after removing shared low bits, this pair alone can exceed the
+  // storage budget. A sparse sweep then needs no extra pass over the list.
+  constexpr unsigned Bits = std::numeric_limits<va_t>::digits;
+  const va_t Gap = *std::prev(Decrease) - *Decrease;
+  if ((Gap >> std::countr_zero(Gap)) / Bits >= Targets.size())
+    return false;
+
+  const va_t Base = Targets.front();
+  va_t First = Base, Last = Base, Different = 0;
+  for (va_t Target : Targets) {
+    First = std::min(First, Target);
+    Last = std::max(Last, Target);
+    Different |= Target ^ Base;
+  }
+  // A decrease proves Different is nonzero. Every address has the same
+  // low bits as First, including targets with a nonzero residue.
+  const unsigned Shift = std::countr_zero(Different);
+  const va_t LastWord = ((Last - First) >> Shift) / Bits;
+  // Never allocate more bytes than the input. Check the last index before
+  // adding one or converting to the host's size_t.
+  if (LastWord >= Targets.size())
+    return false;
+  std::vector<va_t> Present(LastWord + 1);
+  for (va_t Target : Targets) {
+    const va_t Bit = (Target - First) >> Shift;
+    Present[Bit / Bits] |= va_t{1} << (Bit % Bits);
+  }
+  size_t Count = 0;
+  for (va_t I = 0; I <= LastWord; ++I)
+    for (va_t Word = Present[I]; Word; Word &= Word - 1) {
+      const va_t Bit = I * Bits + std::countr_zero(Word);
+      Targets[Count++] = First + (Bit << Shift);
+    }
+  Targets.resize(Count);
+  return true;
+}
+
+void sortUniqueCallTargets(std::vector<va_t> &Targets) {
+  if (Targets.size() >= limits::kMinFuncScanBitmapEntries &&
+      compactCallTargets(Targets))
+    return;
+  llvm::sort(Targets);
+  Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+}
+
 CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr) {
   if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
        Img.Arch != Arch::AArch64) ||
@@ -159,7 +214,7 @@ bool hasFixedProbeMode(Arch A) {
 }
 
 bool hasBoundedSemanticTerminator(
-    const BinaryImage &Img, Decoder &Dec, va_t Addr,
+    const BinaryImage &Img, Decoder &Dec, std::vector<LowOp> &Ops, va_t Addr,
     const func_detect_detail::Cancellation *Control,
     const libc::NoReturnTargetIndex *Names) {
   constexpr int kMaxInsns = limits::kMaxVerifyInsns;
@@ -204,7 +259,7 @@ bool hasBoundedSemanticTerminator(
         return false;
       if (Dec.isFunctionTerminator(DI)) {
         if (Unit.HasDelaySlot) {
-          std::vector<LowOp> Ops;
+          Ops.clear();
           try {
             Dec.liftUnitToLow(Unit, Ops);
           } catch (const UnliftedInstruction &) {
@@ -217,7 +272,7 @@ bool hasBoundedSemanticTerminator(
       const va_t CallTarget = Dec.directCallTarget(DI);
       if (CallTarget != InvalidVA &&
           libc::isNoReturnLoadedTarget(Img, CallTarget, Names)) {
-        std::vector<LowOp> Ops;
+        Ops.clear();
         try {
           Dec.liftUnitToLow(Unit, Ops);
         } catch (const UnliftedInstruction &) {
@@ -431,8 +486,11 @@ bool RelocatedFunctionEntryVerifier::accepts(va_t Address) {
     (void)Detector.detectImpl(Img, Dec, true);
   }
   const auto [It, Inserted] = Answers.try_emplace(Address, false);
-  if (Inserted && Detector.RelocatedCandidates.count(Address))
-    It->second = Detector.verifyFunctionDecode(Img, Dec, Address, true, true);
+  if (Inserted && Detector.RelocatedCandidates.count(Address)) {
+    std::vector<LowOp> Ops;
+    It->second =
+        Detector.verifyFunctionDecode(Img, Dec, Ops, Address, true, true);
+  }
   return It->second;
 }
 
@@ -449,6 +507,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const auto Release = llvm::scope_exit([&] { Owners = nullptr; });
   std::vector<std::pair<va_t, std::string>> Results;
   std::vector<va_t> VerifiedCandidates;
+  std::vector<LowOp> SerialOps;
 
   if (hasEntryPoint(Img) && Img.isFunctionEntryCandidateAt(Img.Entry)) {
     Entries.insert(Img.Entry);
@@ -689,6 +748,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
             Source != RegistrationPointerRoles->Sources.end() &&
             Source->second == Target)
           continue;
+      // Linked x64 records only the target of an ordinary slot. The first
+      // such slot already admitted it. A jump table never enters this set.
+      if (IsX64LinkedCodeAddresses && RelocationCodeTargets.contains(Target))
+        continue;
       if (Img.DataInCode.count(Target) || !IsEntryCandidate(Target) ||
           IsMachOLocalLabel(Target))
         continue;
@@ -806,6 +869,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
           if (!LocalDec.init(Img))
             return;
           LocalDec.setDetail(false);
+          std::vector<LowOp> LocalOps;
           for (size_t I = Claim(); I < Count; I = Claim()) {
             func_detect_detail::checkCancellation(Cancellation);
             const va_t Addr = MachOFunctionStarts[I];
@@ -814,10 +878,10 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                 !isFunctionEntryMarkerWordAArch64(readLE<uint32_t>(Bytes)) ||
                 !Entries.count(Addr))
               continue;
-            Verified[I] =
-                HasExceptionEntry(Addr) ||
-                Img.VerifiedFunctionEntries.count(Addr) ||
-                verifyFunctionDecode(Img, LocalDec, Addr, false, false, Names);
+            Verified[I] = HasExceptionEntry(Addr) ||
+                          Img.VerifiedFunctionEntries.count(Addr) ||
+                          verifyFunctionDecode(Img, LocalDec, LocalOps, Addr,
+                                               false, false, Names);
           }
         });
         for (size_t I = 0; I < Verified.size(); ++I)
@@ -836,7 +900,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     if (Proofs)
       Preverified = std::move(Proofs->Accepted);
     MarkedEntries = MarkedAArch64Entries;
-    Entries.insert(DirectCallTargets.begin(), DirectCallTargets.end());
+    auto NextEntry = Entries.begin();
+    for (va_t Target : DirectCallTargets)
+      NextEntry = std::next(Entries.insert(NextEntry, Target));
     if (isRISCV(Img.Arch) && !CodeNamedByCode.empty())
       func_detect_detail::recoverRISCVCallEntries(
           Img, Dec, CodeNamedByCode, Entries, DirectCallTargets, Cancellation);
@@ -920,9 +986,11 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   const auto InsideGoFunction = [&](va_t Addr) {
     return goInsideRecordedFunction(Img, Addr);
   };
-  if (Img.Arch != Arch::AArch64 || Img.ExceptionMetadata.GoModule)
-    // ARM64 reaches this point with structurally admitted entries from every
-    // source. A Go image still needs the additional function ownership check.
+  // ARM64 and linked x64 PE/ELF reach this point with structurally admitted
+  // entries from every source. Raw x64 also scans for code pointers. A Go
+  // image still needs the additional function ownership check.
+  if ((Img.Arch != Arch::AArch64 && !IsX64LinkedCodeAddresses) ||
+      Img.ExceptionMetadata.GoModule)
     std::erase_if(Entries, [&](va_t Addr) {
       return !IsEntryCandidate(Addr) || InsideGoFunction(Addr);
     });
@@ -1285,7 +1353,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // so spread that subset across worker threads with per-thread decoders.  A
     // symbol-rich binary (almost everything trusted) leaves NeedVerify small
     // and stays single-threaded, avoiding pointless thread-spawn overhead.
-    auto verifyIdx = [&](Decoder &LocalDec, size_t I) {
+    auto verifyIdx = [&](Decoder &LocalDec, std::vector<LowOp> &Ops, size_t I) {
       const va_t Addr = Results[I].first;
       // A code address alone needs a callable exit. Taking the address of
       // a function already named independently must not make its ordinary
@@ -1301,7 +1369,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                         (!(PaddingOnly &&
                            InsideEvidencedInstruction(LocalDec, Addr)) &&
                          verifyFunctionDecode(
-                             Img, LocalDec, Addr,
+                             Img, LocalDec, Ops, Addr,
                              UntypedCOFFExports.count(Addr) != 0 ||
                                  UnsymbolizedX86Entries.count(Addr) != 0 ||
                                  IsX86LinkedCallOrRelocTarget(Addr) ||
@@ -1323,7 +1391,7 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
       const bool PrevDetail = Dec.detailEnabled();
       Dec.setDetail(Img.Arch == Arch::ARM);
       for (size_t I : NeedVerify)
-        verifyIdx(Dec, I);
+        verifyIdx(Dec, SerialOps, I);
       Dec.setDetail(PrevDetail);
     } else {
       parallelForEach(NeedVerify.size(), [&](auto Claim, size_t Count) {
@@ -1331,8 +1399,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
         if (!LocalDec.init(Img))
           return;
         LocalDec.setDetail(Img.Arch == Arch::ARM);
+        std::vector<LowOp> LocalOps;
         for (size_t P; (P = Claim()) < Count;)
-          verifyIdx(LocalDec, NeedVerify[P]);
+          verifyIdx(LocalDec, LocalOps, NeedVerify[P]);
       });
     }
 
@@ -1359,8 +1428,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     // code, such as a loop entered at its test, and stays inside it.
     if (!RelocationsOnly && (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)) {
       std::set<va_t> Starts;
+      auto NextStart = Starts.begin();
       for (const auto &R : Results)
-        Starts.insert(R.first);
+        NextStart = std::next(Starts.insert(NextStart, R.first));
       const auto UnwindTails = func_detect_detail::checkedUnwindTailTargetsX64(
           Img, Starts, Names, Cancellation);
       const bool PreviousDetail = Dec.detailEnabled();
@@ -1389,8 +1459,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
                             : Target > Forwarder &&
                                   (Next == Starts.end() || Target < *Next))
             continue;
-          if (!verifyFunctionDecode(Img, Dec, Target, false, RestoredFrame,
-                                    Names))
+          if (!verifyFunctionDecode(Img, Dec, SerialOps, Target, false,
+                                    RestoredFrame, Names))
             continue;
           Starts.insert(Target);
           Entries.insert(Target);
@@ -1528,19 +1598,19 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   // which the function that decodes it has to keep.
   std::vector<va_t> CodeNamed;
   if (!RelocationsOnly && hasEntryPoint(Img)) {
-    const std::set<va_t> Guesses = Img.boundaryGuessFunctionStarts();
+    // This pass publishes its confirmations only after the loop.
     const bool PreviousDetail = Dec.detailEnabled();
     Dec.setDetail(Img.Arch == Arch::ARM);
     for (const auto &[Addr, Name] : Results) {
       (void)Name;
       func_detect_detail::checkCancellation(Cancellation);
-      if (!Guesses.count(Addr) || !DirectCallTargets.count(Addr))
+      if (!PaddingGuessStarts.count(Addr) || !DirectCallTargets.count(Addr))
         continue;
       const va_t Normalized = normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
       Dec.resetX86FpuState();
       if (sorted::contains64(VerifiedCandidates.data(),
                              VerifiedCandidates.size(), Normalized) ||
-          verifyFunctionDecode(Img, Dec, Addr, false, false, Names))
+          verifyFunctionDecode(Img, Dec, SerialOps, Addr, false, false, Names))
         CodeNamed.push_back(Normalized);
     }
     Dec.resetX86FpuState();
@@ -1590,7 +1660,8 @@ static bool jumpsThroughDataWord(const BinaryImage &Img,
 }
 
 bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
-                                        va_t Addr, bool KeepInconclusive,
+                                        std::vector<LowOp> &Ops, va_t Addr,
+                                        bool KeepInconclusive,
                                         bool RequireCallableExit,
                                         const libc::NoReturnTargetIndex *Names,
                                         bool PaddingOnly) {
@@ -1646,7 +1717,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
     if (Sz > 0 && !mips::codeModeRangeMatches(Img, Cur, Sz, Dec.currentMode()))
       return false;
     if (Sz > 0 && isMIPS(Img.Arch)) {
-      std::vector<LowOp> Ops;
+      Ops.clear();
       try {
         Dec.liftUnitToLow(Unit, Ops);
       } catch (const UnliftedInstruction &) {
@@ -1691,7 +1762,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const bool NeedsCallableExit =
       RequireCallableExit || (PaddingOnly && StateTransferEnd) ||
       (!SawTerminator && !KeepInconclusive &&
-       !hasBoundedSemanticTerminator(Img, Dec, Addr, Cancellation, Names));
+       !hasBoundedSemanticTerminator(Img, Dec, Ops, Addr, Cancellation, Names));
 
   // A linear walk can encounter RET on one arm while a conditional branch on
   // another arm lands in embedded executable data.  That pattern is common in
@@ -1728,7 +1799,6 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
     using AddressKey = std::pair<va_t, unsigned>;
     llvm::SmallDenseMap<AddressKey, InstructionMode, limits::kMaxVerifyInsns>
         Explored;
-    std::vector<LowOp> Ops;
     Worklist.push_back({Addr, Img.instructionModeAt(Addr)});
     // The words ARM code reads by an offset from the program counter are
     // data it keeps among its instructions, past where a routine returns or
@@ -2383,8 +2453,7 @@ void FuncDetector::scanCallTargets(
   }
   // A target is called from many places. Each copy after the first would
   // miss the hint below and search the whole set for itself.
-  llvm::sort(Found);
-  Found.erase(std::unique(Found.begin(), Found.end()), Found.end());
+  func_detect_detail::sortUniqueCallTargets(Found);
   auto Hint = Out.begin();
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));

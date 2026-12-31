@@ -24,6 +24,7 @@
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CRC.h"
@@ -34,9 +35,10 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <map>
+#include <set>
 #include <span>
 #include <system_error>
+#include <utility>
 
 #define DEBUG_TYPE "neverd-debug-discovery"
 
@@ -44,14 +46,19 @@ namespace neverd {
 
 namespace {
 
+// Only exact lookups use this index. A separate tag leaves every address
+// available, even the integer keys DenseMap can reserve for itself.
+using AddressKey = std::pair<va_t, unsigned>;
+using SymbolIndex = llvm::DenseMap<AddressKey, size_t>;
+
 /// Record as pointers to data the relocated pointers that the image took for
 /// pointers to code but whose targets \p Dbg places in data: at a data
 /// symbol, the image's own among them (\p DataByAddr), or after one that no
 /// function follows.
 void recordDebugDataPointerTargets(BinaryImage &Img, const DebugContext &Dbg,
-                                   const std::map<va_t, size_t> &DataByAddr) {
+                                   const SymbolIndex &DataByAddr) {
   recordDataPointerTargets(Img, [&](va_t Addr) {
-    if (DataByAddr.count(Addr) != 0)
+    if (DataByAddr.contains({Addr, 0}))
       return true;
     return (Dbg.resolveDataObject(Addr) || Dbg.precedingDataSymbol(Addr)) &&
            !Dbg.resolveFunction(Addr);
@@ -63,7 +70,7 @@ void recordDebugDataPointerTargets(BinaryImage &Img, const DebugContext &Dbg,
 /// them: a string literal that an executable section keeps begins no
 /// function, however its first bytes read as a prologue.
 void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
-                                  const std::map<va_t, size_t> &DataByAddr) {
+                                  const SymbolIndex &DataByAddr) {
   const auto IsGuess = [](const Symbol &Sym) {
     return Sym.IsFunc && Sym.IsBoundaryGuess && isSynthesizedFuncName(Sym.Name);
   };
@@ -71,7 +78,7 @@ void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
   std::set<va_t> Refuted;
   for (const Symbol &Sym : Img.Symbols)
     if (IsGuess(Sym) &&
-        (DataByAddr.count(Sym.Addr) != 0 ||
+        (DataByAddr.contains({Sym.Addr, 0}) ||
          (Dbg.resolveDataObject(Sym.Addr) && !Dbg.resolveFunction(Sym.Addr))))
       Refuted.insert(Sym.Addr);
   if (Refuted.empty())
@@ -716,52 +723,51 @@ DebugInfoResult loadDebugInfo(const std::filesystem::path &BinaryPath,
 }
 
 unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
-  const std::vector<FunctionSym> DbgFuncs = Dbg.allFunctions();
-  if (Dbg.hasAuthenticatedObjectExtents()) {
-    for (const DataObjectSym &Object : Dbg.allDataObjects()) {
-      if (Object.Addr == InvalidVA || Object.Size == 0 ||
-          Object.Size > InvalidVA - Object.Addr)
-        continue;
-      Img.ExactDataObjects.push_back(ExactDataObjectExtent{
-          Object.Addr, Object.Size, ExactDataObjectEvidence::AuthenticatedDebug,
-          Object.IsBuffer ? ExactDataObjectPrecision::TypedBuffer
-                          : ExactDataObjectPrecision::TypedNonBuffer});
-    }
-  }
-
   // Names-only data publics (Phase A PDB / MAP) must still name image
   // objects.  Size 0 is intentional: extents stay unauthenticated.
   // Index once: a large MAP can carry tens of thousands of data publics.
-  std::map<va_t, size_t> DataByAddr;
+  SymbolIndex DataByAddr;
   for (size_t I = 0; I < Img.Symbols.size(); ++I) {
     if (!Img.Symbols[I].IsFunc)
-      DataByAddr.try_emplace(Img.Symbols[I].Addr, I);
+      DataByAddr.try_emplace(AddressKey{Img.Symbols[I].Addr, 0}, I);
   }
   // The objects that may lie among code.  A literal, which its symbol names
   // by its text, reads as that text rather than as an object.
   std::vector<va_t> DataObjects;
-  for (const DataObjectSym &Object : Dbg.allDataObjects()) {
+  const bool Authenticated = Dbg.hasAuthenticatedObjectExtents();
+  for (DataObjectSym &Object : Dbg.allDataObjects()) {
+    // Names and extents come from the same list. An unnamed object or
+    // another object at an address already named can still supply an extent.
+    if (Authenticated && Object.Size && Object.Size <= InvalidVA - Object.Addr)
+      Img.ExactDataObjects.push_back(ExactDataObjectExtent{
+          Object.Addr, Object.Size, ExactDataObjectEvidence::AuthenticatedDebug,
+          Object.IsBuffer ? ExactDataObjectPrecision::TypedBuffer
+                          : ExactDataObjectPrecision::TypedNonBuffer});
     if (Object.Name.empty() || Object.Addr == InvalidVA)
       continue;
     if (!isStringLiteralName(Object.Name))
       DataObjects.push_back(Object.Addr);
-    auto It = DataByAddr.find(Object.Addr);
-    if (It != DataByAddr.end()) {
+    const auto [It, Inserted] =
+        DataByAddr.try_emplace(AddressKey{Object.Addr, 0}, Img.Symbols.size());
+    if (!Inserted) {
       Symbol &Existing = Img.Symbols[It->second];
       if (Existing.Name.empty() || Existing.Origin < NameOrigin::Stated) {
-        Existing.Name = Object.Name;
+        Existing.Name = std::move(Object.Name);
         Existing.Origin = NameOrigin::Stated;
       }
       continue;
     }
     Symbol New;
-    New.Name = Object.Name;
+    New.Name = std::move(Object.Name);
     New.Addr = Object.Addr;
     New.Size = Object.Size;
     New.IsFunc = false;
-    DataByAddr.emplace(Object.Addr, Img.Symbols.size());
     Img.Symbols.push_back(std::move(New));
   }
+
+  // Both lists own their strings and types. Let the object list go before
+  // asking the same reader for the functions.
+  std::vector<FunctionSym> DbgFuncs = Dbg.allFunctions();
 
   // A guessed function that a data object refutes claims no pointer to it
   // as one to code, so the guesses go first.
@@ -774,12 +780,13 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
 
   // Index the function symbols once rather than scanning the table per debug
   // entry; both sides run to tens of thousands of entries on a real image.
-  std::map<va_t, size_t> ByAddr;
+  SymbolIndex ByAddr;
+  ByAddr.reserve(DbgFuncs.size());
   for (size_t I = 0; I < Img.Symbols.size(); ++I) {
     const Symbol &S = Img.Symbols[I];
     if (!S.IsFunc)
       continue;
-    auto [It, Inserted] = ByAddr.try_emplace(S.Addr, I);
+    auto [It, Inserted] = ByAddr.try_emplace(AddressKey{S.Addr, 0}, I);
     // One address can carry both a stated name and a placeholder, when a
     // discovery pass minted `sub_` for code the symbol table also describes.
     // The stated one is what decides whether debug info may speak here.
@@ -788,20 +795,20 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
   }
 
   unsigned Applied = 0;
-  for (const FunctionSym &FS : DbgFuncs) {
+  for (FunctionSym &FS : DbgFuncs) {
     if (FS.Name.empty() || FS.Addr == 0)
       continue;
 
-    auto It = ByAddr.find(FS.Addr);
-    if (It == ByAddr.end()) {
+    const auto [It, Inserted] =
+        ByAddr.try_emplace(AddressKey{FS.Addr, 0}, Img.Symbols.size());
+    if (Inserted) {
       Symbol New;
-      New.Name = FS.Name;
+      New.Name = std::move(FS.Name);
       New.Origin = FS.Origin;
       New.Addr = FS.Addr;
       New.Size = FS.Size;
       New.IsFunc = true;
       Img.Symbols.push_back(std::move(New));
-      ByAddr.emplace(FS.Addr, Img.Symbols.size() - 1);
       ++Applied;
       continue;
     }
@@ -811,7 +818,7 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
     Symbol &Existing = Img.Symbols[It->second];
     if (Existing.Origin >= FS.Origin && !Existing.Name.empty())
       continue;
-    Existing.Name = FS.Name;
+    Existing.Name = std::move(FS.Name);
     Existing.Origin = FS.Origin;
     if (Existing.Size == 0)
       Existing.Size = FS.Size;

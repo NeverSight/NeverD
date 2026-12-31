@@ -18,6 +18,7 @@
 #include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
+#include "../CVariableName.h"
 #include "../FloatConversion.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
@@ -371,6 +372,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
   FunctionIdentifiers.clear();
   FunctionIdentifierNames.clear();
+  OrdinaryFunctions.clear();
   FunctionSymbolNames.clear();
   HeaderRoutineCopies.clear();
   FunctionSources.clear();
@@ -379,6 +381,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   CallableGlobalDeclarations.clear();
   CallableImportIdentifiers.clear();
   CallableImportSymbols.clear();
+  llvm::SmallVector<const llvm::Function *> VoidMembers;
   const std::set<std::string> ImportCNames =
       Img ? peImportCNames(*Img) : std::set<std::string>{};
   for (llvm::Function &Fn : Mod) {
@@ -577,6 +580,12 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                      GlobalIdentifierAllocator.allocate(CName, "nd_function"))
             .first;
     FunctionIdentifierNames.insert(Entry->second);
+    const auto *Member =
+        noteFunctionSymbol(Entry->second, FunctionSymbolNames.at(&Fn));
+    if (Member && Member->ReturnKind == MsvcReturnKind::Void &&
+        Fn.isDeclaration() && !Fn.getReturnType()->isVoidTy() &&
+        !Fn.use_empty())
+      VoidMembers.push_back(&Fn);
   }
   for (const auto &Function : Mod)
     for (const auto &Block : Function)
@@ -595,6 +604,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           GlobalIdentifierAllocator.allocate(CName, "nd_import");
       CallableImportIdentifiers.emplace(&Global, Identifier);
       CallableImportSymbols.emplace(Identifier, CName.str());
+      noteFunctionSymbol(Identifier, CName);
     } else if (Global.isDeclaration() && !Global.getName().empty() &&
                data_symbol::isMarked(Global) &&
                !CallableGlobalDeclarations.count(&Global) &&
@@ -605,6 +615,19 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       ExternalDataIdentifiers.emplace(
           &Global, GlobalIdentifierAllocator.allocate(
                        "neverd_data_" + Global.getName().str(), "neverd_data"));
+
+  // Names must be settled before checking which operands a call prints.
+  // A synthetic void prototype cannot supply an observed machine value,
+  // even through a join. Keep the ordinary declaration for all its calls.
+  for (const auto *Callee : VoidMembers)
+    for (const auto *User : Callee->users())
+      if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User);
+          Call && Call->getCalledFunction() == Callee &&
+          SelectedFunctions.contains(*Call->getFunction()) &&
+          valueFeedsPrintedUse(Call)) {
+        OrdinaryFunctions.insert(functionIdentifier(*Callee));
+        break;
+      }
 }
 
 void LLVMCWriter::requireCSpelling(const llvm::Function &Callee) const {
@@ -616,6 +639,23 @@ void LLVMCWriter::requireCSpelling(const llvm::Function &Callee) const {
     return;
   throw std::runtime_error("LLVM intrinsic has no C spelling: " +
                            Callee.getName().str());
+}
+
+const MsvcCallee *LLVMCWriter::msvcMember(llvm::StringRef Identifier) const {
+  if (OrdinaryFunctions.contains(Identifier))
+    return nullptr;
+  return msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
+}
+
+const MsvcCallee *
+LLVMCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
+                                llvm::StringRef Symbol) const {
+  const auto *Member = msvcMember(Identifier);
+  if (Member && !isMsvcCallee(*Member, Symbol)) {
+    OrdinaryFunctions.insert(Identifier);
+    return nullptr;
+  }
+  return Member;
 }
 
 std::string LLVMCWriter::functionIdentifier(const llvm::Function &Fn) const {
@@ -702,6 +742,11 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   // Header conflicts can rename a local import. Key its checked declaration
   // by that final C identifier while retaining the original lookup name.
   prepareSourceImportPrototypes(Mod);
+  // A checked prototype owns both the declaration and the conversions at
+  // every call. Do this only after checking all uses of an imported name.
+  for (const auto &Entry : SourceImportPrototypes)
+    if (msvcMember(Entry.first))
+      OrdinaryFunctions.insert(Entry.first);
   OS << "\n";
   // What follows names the program's records, whose definitions go before
   // it once it is written.
@@ -851,6 +896,11 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     return GlobalIdentifierAllocator.holds(Name) ||
            EmittedGlobalNames.count(Name) || DeclaredCalleeNames.count(Name);
   };
+  // A name that a header the unit includes may give another meaning too.
+  const auto SpelledByTag = [&](const std::string &Name) {
+    return Held(Name) || libc::isKnownFunction(Name) ||
+           libc::headerOfDataObject(Name) || isIntrinsicVectorName(Name);
+  };
   // A record only pointers name, which no definition below completes, is
   // declared incomplete, as HighC declares it, unless a function of the
   // unit or of a C library has its name: it is spelled by its tag
@@ -863,8 +913,7 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       const auto Known = Definitions.Tags.find(Tag);
       const char *Keyword =
           Known != Definitions.Tags.end() && Known->second ? "union" : "struct";
-      if (Held(Tag) || libc::isKnownFunction(Tag) ||
-          libc::headerOfDataObject(Tag)) {
+      if (SpelledByTag(Tag)) {
         // A pointer in a prototype and a cast in its caller need the same
         // tag at file scope.
         OS << Keyword << " " << Tag << ";\n";
@@ -911,8 +960,10 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     throw std::runtime_error(llvm::toString(std::move(Error)));
   // Whole-parameter typedefs can survive even when no library call
   // remains to request their header. Reuse the identifier inventory.
-  if (Words.count("size_t") || Words.count("ptrdiff_t"))
+  if (Words.count("size_t") || Words.count("ptrdiff_t") ||
+      Words.count("wchar_t"))
     OS << "#include <stddef.h>\n";
+  OS << characterTypeAliases(Words.count("char16_t"), Words.count("char32_t"));
   std::vector<TypeRef> Named;
   // Both record callbacks observe the original lexicographic order.
   llvm::sort(Ordered);
@@ -996,8 +1047,7 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
                   Definitions.Enumerations.end());
   DeclareIncomplete(Typedefs);
   for (const std::string &Name : Spelled)
-    if (Held(Name) || libc::isKnownFunction(Name) ||
-        libc::headerOfDataObject(Name)) {
+    if (SpelledByTag(Name)) {
       const char *Keyword = Definitions.Tags[Name] ? "union" : "struct";
       OS << Keyword << " " << Name << ";\n";
       spellTagUses(Text, Name, Keyword);
@@ -2504,6 +2554,12 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
            !LabelTables.count(Widest->second) &&
            ReadOnlyBytes(*Widest->second)->starts_with(*Bytes);
   };
+  struct PublicObject {
+    std::string Storage;
+    uint64_t Offset;
+    uint64_t Size;
+  };
+  std::map<std::string, PublicObject> PublicObjects;
   for (auto &GV : Mod.globals()) {
     if (OnlyFunction && !SelectedGlobals.count(&GV))
       continue;
@@ -2708,7 +2764,72 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
     if (!llvm::isa<llvm::ConstantAggregateZero>(Init))
       OS << " = " << wrapInitializer(constStr(Init));
     OS << ";\n";
+
+    // A writable relocation mirror can also hold ordinary public data.
+    // Other units need the symbol at its byte offset in this definition.
+    // A second definition would split the value that the program updates.
+    if (OnlyFunction || !Dbg || !Img || GV.isConstant() ||
+        GV.hasLocalLinkage() || Opts.Format != BinaryFormat::COFF)
+      continue;
+    const auto Base = parseNdCodePtrSymbol(RawName);
+    if (!Base)
+      continue;
+    const uint64_t Bytes =
+        Mod.getDataLayout().getTypeAllocSize(GV.getValueType()).getFixedValue();
+    for (auto It = ImageDataUses.lower_bound(*Base);
+         It != ImageDataUses.end() && It->first - *Base < Bytes; ++It) {
+      const auto &[Address, Use] = *It;
+      if (Use.CallSlot || Use.AccessBytes.size() != 1 || Opts.userName(Address))
+        continue;
+      const Symbol *Sym = Img->findSymbolAt(Address);
+      if (!Sym || Sym->IsFunc || Sym->IsSection || Sym->Name.empty() ||
+          Sym->Origin != NameOrigin::Stated ||
+          !llvm::isAlpha(Sym->Name.front()) ||
+          !llvm::all_of(Sym->Name,
+                        [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
+          GlobalIdentifierAllocator.holds(Sym->Name) ||
+          Mod.getNamedValue(Sym->Name))
+        continue;
+      const auto Object = Dbg->resolveDataObject(Address);
+      const uint64_t Offset = Address - *Base;
+      if (!Object || !Object->HasLinkerName || Object->Addr != Address ||
+          Object->Name != Sym->Name || !Object->Type || !Object->Size ||
+          Object->Size != Object->Type->Size || Object->Size > Bytes - Offset ||
+          Object->Size != *Use.AccessBytes.begin())
+        continue;
+      auto [Entry, Unique] = PublicObjects.try_emplace(
+          Sym->Name, PublicObject{Name, Offset, Object->Size});
+      if (!Unique)
+        Entry->second.Storage.clear();
+    }
   }
+  if (PublicObjects.empty())
+    return;
+  // C has no declaration for an alias at a nonzero byte offset. Use the
+  // compiler's label prefix for both symbols when emitting assembler names.
+  OS << "#if (defined(__GNUC__) || defined(__clang__)) && "
+        "defined(__USER_LABEL_PREFIX__)\n"
+        "#define __NEVERD_LABEL_STRING_I(x) #x\n"
+        "#define __NEVERD_LABEL_STRING(x) __NEVERD_LABEL_STRING_I(x)\n"
+        "#define __NEVERD_LABEL_PREFIX "
+        "__NEVERD_LABEL_STRING(__USER_LABEL_PREFIX__)\n";
+  for (const auto &[Name, Object] : PublicObjects) {
+    if (Object.Storage.empty() || EmittedGlobalNames.count(Name))
+      continue;
+    OS << "__asm__(\".globl \" __NEVERD_LABEL_PREFIX \"" << Name << "\\n\"\n"
+       << "        \".set \" __NEVERD_LABEL_PREFIX \"" << Name
+       << ", \" __NEVERD_LABEL_PREFIX \"" << Object.Storage << " + "
+       << Object.Offset << "\\n\"\n"
+       << "#if defined(__ELF__)\n"
+       << "        \".size \" __NEVERD_LABEL_PREFIX \"" << Name << ", "
+       << Object.Size << "\\n\"\n"
+       << "#endif\n"
+       << ");\n";
+  }
+  OS << "#undef __NEVERD_LABEL_PREFIX\n"
+        "#undef __NEVERD_LABEL_STRING\n"
+        "#undef __NEVERD_LABEL_STRING_I\n"
+        "#endif\n";
 }
 
 void LLVMCWriter::writeReferencedImageObjects(
@@ -3227,6 +3348,8 @@ std::string LLVMCWriter::sourceImportDeclaration(const FunctionSym &Function,
                                                  llvm::StringRef Name) {
   std::string Params;
   CProjectionIdentifierAllocator Names;
+  for (const auto &Param : Function.Params)
+    reservePrototypeTypeNames(Names, typeToC(Param.second));
   for (const auto &[ParamName, Type] : Function.Params) {
     if (!Params.empty())
       Params += ", ";
@@ -3323,8 +3446,19 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
   return {};
 }
 
+namespace {
+/// Floating and vector arguments require the fixed prototype. In particular,
+/// an ellipsis would promote a scalar float to double at the call.
+bool canUseSyntheticMemberPrototype(const llvm::Function &Fn) {
+  return llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
+    return Type->isFloatingPointTy() || Type->isVectorTy();
+  });
+}
+} // namespace
+
 std::string LLVMCWriter::callResult(const llvm::CallBase &Call,
-                                    std::string Expr) const {
+                                    std::string Expr,
+                                    const MsvcCallee *Synthetic) const {
   llvm::Type *Type = Call.getType();
   if (const auto *Callee = Call.getCalledFunction())
     if (const auto Complex = readLLVMSourceComplexResult(
@@ -3358,9 +3492,17 @@ std::string LLVMCWriter::callResult(const llvm::CallBase &Call,
   if (calleeReturnsNothing(Call))
     return Undefined;
   if (const auto *Callee = Call.getCalledFunction();
-      Callee && Type->isIntegerTy() && !needsCallSiteCType(Call) &&
-      definitionSourceTypes(*Callee).Result.Type)
-    return "((" + typeToCLLVM(Type) + ")(uintptr_t)(" + Expr + "))";
+      Callee && Type->isIntegerTy() && !needsCallSiteCType(Call)) {
+    // The synthetic declaration, like a projected definition, may return
+    // a pointer where LLVM carries the address in an integer register.
+    const bool MemberPointer =
+        Synthetic &&
+        (Synthetic->ReturnKind == MsvcReturnKind::VoidPtr ||
+         Synthetic->ReturnKind == MsvcReturnKind::WCharPtr) &&
+        canUseSyntheticMemberPrototype(*Callee);
+    if (MemberPointer || definitionSourceTypes(*Callee).Result.Type)
+      return "((" + typeToCLLVM(Type) + ")(uintptr_t)(" + Expr + "))";
+  }
   const LibraryCallee Library = libraryCallee(Call);
   if (!Library)
     return Expr;
@@ -3824,23 +3966,31 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
                                Fn.hasExternalWeakLinkage());
         continue;
       }
-    if (const MsvcCallee *Msvc =
-            msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)) {
+    // A selected source body can have a member name too. Its definition
+    // determines the linkage and parameter types of its forward declaration.
+    if (const auto *Msvc = Fn.isDeclaration() ? msvcMember(Name) : nullptr) {
       // Its `this` names its class record, which the unit declares
-      // incomplete first, as HighC does.  A name the unit gives a function
-      // or an object of its own is that, not a type.
+      // incomplete first, as HighC does: the class the debug information
+      // names, else the one its own name spells.  A name the unit gives a
+      // function or an object of its own is that, not a type.
+      std::string Stem = Name;
+      if (const auto Stated = debugFunction(Fn);
+          Stated && !Stated->Params.empty() &&
+          Stated->Params[0].first == "this")
+        if (const TypeRef &This = Stated->Params[0].second;
+            This && This->Kind == NdTypeKind::Ptr && This->Pointee &&
+            This->Pointee->Kind == NdTypeKind::Struct &&
+            !This->Pointee->SourceName.empty())
+          Stem = This->Pointee->SourceName + "_" + Msvc->Match.str();
       if (const std::string Record =
-              cNamedTypeSpelling(msvcSyntheticRecord(Name, *Msvc));
+              cNamedTypeSpelling(msvcSyntheticRecord(Stem, *Msvc));
           !Record.empty() && !GlobalIdentifierAllocator.holds(Record) &&
           !EmittedGlobalNames.count(Record) &&
           SyntheticRecords.insert(Record).second)
         OS << "typedef struct " << Record << " " << Record << ";\n";
-      // C passes no float where a prototype says `...`, but a double.
-      if (llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
-            return Type->isFloatingPointTy() || Type->isVectorTy();
-          })) {
+      if (canUseSyntheticMemberPrototype(Fn)) {
         OS << msvcSyntheticPrototype(
-            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall);
+            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall, Stem);
         const auto [Label, Comment] = LinkLabel(Fn, Name);
         OS << Label << ";" << Comment << "\n";
         continue;

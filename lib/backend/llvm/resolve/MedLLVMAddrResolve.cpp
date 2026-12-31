@@ -18,6 +18,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -720,6 +721,65 @@ std::optional<LoadIndexConstraint> operationIndexConstraint(
                                    VisitedNodes);
 }
 
+/// For a source-level call through array[argument], the exact declaration
+/// bounds the array even if the machine code does not check its subscript.
+/// Do not infer an extent from a neighbouring symbol or an initial target.
+template <typename LookupDefFn>
+std::optional<va_t>
+lastDeclaredCallbackSlot(const DebugContext &Debug, const BinaryImage &Image,
+                         const MedFunc &Func, va_t Base, const MedVar &Term,
+                         unsigned Width, LookupDefFn &&LookupDef) {
+  const MedOp *Scale = LookupDef(Term);
+  if (!Scale || Scale->NumInputs != 2 || Term.Size != Width ||
+      Scale->Inputs[0].Size != Width || !Scale->Inputs[1].isConst())
+    return std::nullopt;
+  const uint64_t Factor = Scale->Inputs[1].ConstVal;
+  if (!(Scale->Opcode == NdOp::INT_MULT && Factor == Width) &&
+      !(Scale->Opcode == NdOp::INT_LEFT && Factor < Width * 8 &&
+        (uint64_t(1) << Factor) == Width))
+    return std::nullopt;
+  MedVar Index = Scale->Inputs[0];
+  const MedOp *Def = LookupDef(Index);
+  if (Def && (Def->Opcode == NdOp::INT_SEXT || Def->Opcode == NdOp::INT_ZEXT) &&
+      Def->NumInputs == 1 && Def->Inputs[0].Size &&
+      Def->Inputs[0].Size < Width) {
+    Index = Def->Inputs[0];
+    Def = LookupDef(Index);
+  }
+  // A register copy of itself can mark a read of the incoming parameter.
+  // A transformed subscript may select a different object in the section.
+  if ((Def && (Def->Opcode != NdOp::COPY || Def->NumInputs != 1 ||
+               !sameIndexValue(Def->Inputs[0], Index))) ||
+      (Index.Kind != MedVar::Reg && Index.Kind != MedVar::Param) ||
+      !llvm::any_of(Func.Params, [&](MedVar Parameter) {
+        if (Parameter.Kind == MedVar::Param && Index.Kind == MedVar::Reg)
+          Parameter.Kind = MedVar::Reg;
+        return sameIndexValue(Parameter, Index);
+      }))
+    return std::nullopt;
+
+  const auto Object = Debug.resolveDataObject(Base);
+  if (!Object || Object->Addr != Base || !Object->Type ||
+      Object->Size > InvalidVA - Base)
+    return std::nullopt;
+  const NdType &Array = *Object->Type;
+  const TypeRef &Element = Array.ElemType;
+  if (Array.Kind != NdTypeKind::Array || !Array.ArrayCount ||
+      Array.ArrayCount > limits::kMaxSSANodes || Object->Size != Array.Size ||
+      Object->Size != uint64_t(Array.ArrayCount) * Width || !Element ||
+      Element->Kind != NdTypeKind::Ptr || Element->Size != Width ||
+      !Element->Pointee || Element->Pointee->Kind != NdTypeKind::Func ||
+      !Image.readVA(Base, Object->Size))
+    return std::nullopt;
+  const va_t End = Base + Object->Size;
+  // All elements need real code relocations. The common role audit below
+  // still checks each one for conflicting storage and uses the live load.
+  for (va_t Slot = Base; Slot < End; Slot += Width)
+    if (!Image.CodePtrRelocSlots.count(Slot))
+      return std::nullopt;
+  return End - Width;
+}
+
 /// Recover the one record lane selected by a conventional `base + index`
 /// address without deciding whether the runtime index itself is relocatable.
 /// The modular result is purely algebraic: multiplying any bit-pattern by 16
@@ -736,7 +796,8 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
     ReadOnlyRunFn &&ReadOnlyRun, const std::set<uint64_t> *KnownBases = nullptr,
     const std::vector<MedVar> *KnownTerms = nullptr,
     bool SubtractKnownTerms = false,
-    const std::optional<LoadIndexConstraint> &Constraint = std::nullopt) {
+    const std::optional<LoadIndexConstraint> &Constraint = std::nullopt,
+    std::optional<va_t> LastDeclaredSlot = std::nullopt) {
   IndexedPointerLaneSummary Result;
   if (!Img || PtrSize == 0 || PtrSize > 8)
     return Result;
@@ -1119,6 +1180,9 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
         return Result;
       Origin = Base + FirstOffset;
       LastBoundedSlot = Base + LastOffset;
+    } else if (!Constraint && LastDeclaredSlot && Combined.Residue == 0 &&
+               Combined.Modulus == PtrSize) {
+      LastBoundedSlot = LastDeclaredSlot;
     }
     const Segment *OriginSegment = Img->getSegmentFor(Origin);
     const Section *OriginSection =
@@ -6717,7 +6781,8 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
                             /*IncludeSymbolizedEvidence=*/true);
   auto pointerLanes = [&](const std::set<uint64_t> *KnownBases,
                           const std::vector<MedVar> *KnownTerms,
-                          bool SubtractKnownTerms) {
+                          bool SubtractKnownTerms,
+                          std::optional<va_t> LastDeclaredSlot = std::nullopt) {
     bool LoopIndex = false;
     const auto IndexDefinition = [&](const MedVar &Value) {
       const MedOp *Def = lookupDef(Value);
@@ -6767,7 +6832,8 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
             CurMedFunc, Result.Load, Img,
             [&](const MedVar &V) { return lookupDef(V); },
             [&](const MedVar &V) { return isStableNumericOffset(V); },
-            AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()));
+            AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()),
+        LastDeclaredSlot);
     // Storage bounds alone say nothing about the iterations of a loop
     // counter. Keep the actual slot roles and require the full call proof.
     Lane.MayUseStorageBounds &= !LoopIndex;
@@ -6787,7 +6853,17 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
         if (!Bases.Complete || Bases.Step || Bases.Seeds.empty())
           return IndexedPointerLaneSummary{};
         std::vector<MedVar> Terms{Term};
-        return pointerLanes(&Bases.Seeds, &Terms, SubtractTerm);
+        std::optional<va_t> LastDeclaredSlot;
+        if (AnalysisRecoveryForSource && Dbg && !RequirePointerWidth &&
+            Result.Load->Output.Size == PtrSize && !Result.ValueAdjustment &&
+            !SubtractTerm && BaseValue.isConst() && BaseValue.Size == PtrSize &&
+            Bases.Seeds.size() == 1 &&
+            *Bases.Seeds.begin() == BaseValue.ConstVal)
+          LastDeclaredSlot = lastDeclaredCallbackSlot(
+              *Dbg, *Img, *CurMedFunc, BaseValue.ConstVal, Term, PtrSize,
+              [&](const MedVar &V) { return lookupDef(V); });
+        return pointerLanes(&Bases.Seeds, &Terms, SubtractTerm,
+                            LastDeclaredSlot);
       };
       Lane = analyzeBaseAndTerm(AddressDef->Inputs[0], AddressDef->Inputs[1],
                                 AddressDef->Opcode == NdOp::INT_SUB);

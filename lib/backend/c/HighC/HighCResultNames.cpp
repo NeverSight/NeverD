@@ -158,21 +158,38 @@ void HighCWriter::collectCallResultNames(const HighFunc &Func) {
       return;
     if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
       return;
-    if (S.Val->Kind != ExprKind::Call || Analysis.OmittedCallResults.count(&S))
+    if (Analysis.OmittedCallResults.count(&S))
       return;
+    const HighExpr *Call = S.Val.get();
+    const bool LowPart =
+        Call->Kind == ExprKind::BinOp && Call->Op == NdOp::SUBBYTES &&
+        Call->Operands.size() == 2 && Call->Operands[0] && Call->Operands[1] &&
+        Call->Operands[1]->Kind == ExprKind::Const &&
+        Call->Operands[1]->ConstVal == 0;
+    if (LowPart)
+      Call = Call->Operands[0].get();
     // The destination does not receive a result: no type or name from it.
-    if (knownVoidCall(*S.Val))
+    if (Call->Kind != ExprKind::Call || knownVoidCall(*Call))
       return;
     const std::string Name = varName(S.Dst->Var);
     if (Name.empty() || ValueForward.count(Name) || FieldForward.count(Name) ||
         CopyForward.count(Name) || Outputs.count(Name) || Locals.count(Name))
       return;
-    TypeRef ReturnType = callResultType(*S.Val);
-    if (auto Carrier = integerCallResultCarrier(*S.Val, ReturnType))
+    TypeRef ReturnType = callResultType(*Call);
+    // A word-sized register may carry a smaller enumeration. Only a low
+    // slice that keeps the entire declared enum still has its type.
+    if (LowPart && (!ReturnType || !ReturnType->IsEnum || !S.Val->Type ||
+                    S.Val->Type->Kind != NdTypeKind::Int || !ReturnType->Size ||
+                    S.Val->Type->Size != ReturnType->Size || !Call->Type ||
+                    Call->Type->Size < ReturnType->Size))
+      return;
+    if (auto Carrier = integerCallResultCarrier(*Call, ReturnType))
       ReturnType = std::move(Carrier);
     if (ReturnType)
       CallResultTypes[Name] = ReturnType;
-    const std::string Stem = callResultStem(callIdentifier(*S.Val));
+    if (LowPart)
+      return;
+    const std::string Stem = callResultStem(callIdentifier(*Call));
     // A local of a file-scope name would hide it from the code: `msg` for
     // td_ta_event_getmsg's result where it calls msg(), or `addrinfo` for
     // getaddrinfo's where it casts to the record's typedef.

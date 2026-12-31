@@ -24,7 +24,9 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowLandingPad.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
@@ -602,7 +604,153 @@ std::optional<SharedFormattedCall> shareFormattedCall(
   return Shared;
 }
 
+// The format word can also supply one or more unnamed operands. Reuse one
+// SSA value per pair of verified conversion roles, specific to this call.
+void selectLogOperands(const X86LinuxPatchSites::Logger &Log,
+                       const MedOp &Choice, llvm::ArrayRef<TypeRef> Left,
+                       llvm::ArrayRef<TypeRef> Right, MedOp &Call,
+                       MedCallInfo *CI, int &Next, size_t I,
+                       std::vector<std::pair<size_t, MedOp>> &Before) {
+  const unsigned Format = 1 + Log.formatIndex();
+  const MedVar Word = Call.Inputs[Format];
+  // Keep the original SSA test. Re-evaluating its machine operation
+  // at the call would repeat an earlier load or other side effect.
+  using Role = ConstantAddressProvenance;
+  std::map<std::pair<Role, Role>, MedVar> Selected;
+  const auto Select = [&](Role Yes, Role No) {
+    auto [At, Added] = Selected.try_emplace({Yes, No});
+    if (!Added)
+      return At->second;
+    MedOp Copy;
+    Copy.Opcode = NdOp::SELECT;
+    Copy.Addr = Choice.Addr;
+    Copy.OriginSeq = Choice.OriginSeq;
+    Copy.Output.Id = Next++;
+    Copy.Output.TheArch = Word.TheArch;
+    Copy.Output.Size = Word.Size;
+    Copy.addInput(Choice.Inputs[0]);
+    Copy.addInput(MedVar::makeConst(Choice.Inputs[1].ConstVal, Word.Size, Yes));
+    Copy.addInput(MedVar::makeConst(Choice.Inputs[2].ConstVal, Word.Size, No));
+    At->second = Copy.Output;
+    Before.emplace_back(I, std::move(Copy));
+    return At->second;
+  };
+  const auto Set = [&](unsigned Index, Role Yes, Role No) {
+    Call.Inputs[Index] = Select(Yes, No);
+    if (CI)
+      CI->Args[Index - 1] = Call.Inputs[Index];
+  };
+  Set(Format, Role::DataAddress, Role::DataAddress);
+  // A clear bit in the joined pointer mask alone is inconclusive:
+  // one conversion can be a pointer and the other an integer.
+  const auto Conversion = [](const TypeRef &Type) {
+    if (Type && Type->Kind == NdTypeKind::Int)
+      return Role::Scalar;
+    if (Type && Type->Kind == NdTypeKind::Ptr)
+      return Role::DataAddress;
+    return Role::Unknown;
+  };
+  for (size_t K = 0; K < Left.size(); ++K) {
+    const unsigned Index = 1 + Log.FixedCount + K;
+    const auto &Tail = Call.Inputs[Index];
+    if (Tail != Word || Tail.Size != Word.Size)
+      continue;
+    const auto Yes = Conversion(Left[K]), No = Conversion(Right[K]);
+    if (Yes != Role::Unknown && No != Role::Unknown)
+      Set(Index, Yes, No);
+  }
+}
+
 } // namespace
+
+void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || Image.IsRelocatable ||
+      Image.functionHasBytePatch(F.Entry))
+    return;
+  std::optional<int> Next;
+  std::map<std::pair<int, int>, MedCallInfo *> Calls;
+  for (auto &Block : F.Blocks) {
+    MedValueMap<const MedOp *> Choices;
+    std::vector<std::pair<size_t, MedOp>> Before;
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      auto &Call = Block.Ops[I];
+      if (Call.Dead)
+        continue;
+      if (Call.Opcode == NdOp::SELECT && Call.NumInputs == 3 &&
+          Call.Inputs.size() >= Call.NumInputs &&
+          Call.Output.Size == Image.getPointerSize() &&
+          Call.Inputs[1].isConst() && Call.Inputs[2].isConst()) {
+        Choices.try_emplace(medValueKey(Call.Output), &Call);
+        continue;
+      }
+      if (Choices.empty() || Call.Opcode != NdOp::CALL ||
+          !Call.ExactArguments || !Call.NumInputs ||
+          Call.NumInputs > 1 + limits::kMaxBoundSourceCallArgs ||
+          Call.NumInputs > Call.Inputs.size() || !Call.Inputs[0].isConst() ||
+          Call.SourceCallHint || Call.IntegerCallSignature ||
+          Call.ScalarCallSignature)
+        continue;
+      const auto *Log = x86LinuxLogger(&Image, Call.Inputs[0].ConstVal);
+      if (!Log || !Log->FixedCount || Log->FixedCount >= Call.NumInputs ||
+          !(Call.ExactPointerInputs & (uint64_t{1} << Log->formatIndex())))
+        continue;
+      const unsigned Format = 1 + Log->formatIndex();
+      const MedVar Word = Call.Inputs[Format];
+      if (Word.isConst() || Word.Size != Image.getPointerSize())
+        continue;
+      const auto *Choice = Choices.lookup(medValueKey(Word));
+      if (!Choice || Word != Choice->Output)
+        continue;
+      const auto Types =
+          [&](const MedVar &V) -> std::optional<std::vector<TypeRef>> {
+        if (V.Size != Word.Size || V.AddressOwnerVA != InvalidVA ||
+            V.Provenance != ConstantAddressProvenance::Unknown)
+          return std::nullopt;
+        auto Units = constantFormat(Image, V.ConstVal, true);
+        if (!Units)
+          return std::nullopt;
+        return linuxFormatArgumentTypes(*Units, Word.Size, Log->Scan);
+      };
+      const auto Left = Types(Choice->Inputs[1]),
+                 Right = Types(Choice->Inputs[2]);
+      if (!Left || !Right || Left->size() != Right->size() ||
+          Left->size() + Log->FixedCount + 1 != Call.NumInputs)
+        continue;
+      if (!Next) {
+        Next = med_calling_conv_detail::nextValueId(F);
+        for (auto &CI : F.CallInfos)
+          Calls.emplace(std::make_pair(CI.BlockId, CI.OpIdx), &CI);
+      }
+      auto It = Calls.find({Block.Id, I});
+      auto *CI = It == Calls.end() ? nullptr : It->second;
+      if (CI &&
+          !std::equal(CI->Args.begin(), CI->Args.end(), Call.Inputs.begin() + 1,
+                      Call.Inputs.begin() + Call.NumInputs,
+                      [](const MedVar &A, const MedVar &B) {
+                        return A == B && A.Size == B.Size;
+                      }))
+        continue;
+      selectLogOperands(*Log, *Choice, *Left, *Right, Call, CI, *Next, I,
+                        Before);
+    }
+    if (Before.empty())
+      continue;
+    // Move the block once and retain the index of every later call.
+    std::vector<MedOp> Ops;
+    Ops.reserve(Block.Ops.size() + Before.size());
+    auto At = Before.begin();
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      while (At != Before.end() && At->first == I) {
+        Ops.push_back(std::move(At->second));
+        ++At;
+      }
+      if (auto It = Calls.find({Block.Id, I}); It != Calls.end())
+        It->second->OpIdx = Ops.size();
+      Ops.push_back(std::move(Block.Ops[I]));
+    }
+    Block.Ops = std::move(Ops);
+  }
+}
 
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls,

@@ -8,6 +8,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/SymbolSpelling.h"
 
@@ -209,7 +210,25 @@ public:
     return false;
   }
   std::optional<Effect> virtualCall(const MedOp &O, const Path &P) {
-    if (O.NumInputs != 1 || !P.This || O.DoesNotReturn)
+    if (!P.This || O.DoesNotReturn || O.ScalarCallSignature ||
+        O.SourceCallHint || O.CalleeVectorArgs > 0 || O.CalleeVectorSlots ||
+        O.CalleeVariadicFrom >= 0 || O.CalleeVariadicRegisterFrom >= 0)
+      return std::nullopt;
+    // A bound Win64 call states its receiver explicitly. Only the complete
+    // one-pointer contract can describe IUnknown::AddRef or Release.
+    if (O.IntegerCallSignature) {
+      if (O.NumInputs != 2 || !hasBoundIntegerCallArguments(O) ||
+          O.CalleeRegisterArgs != 1)
+        return std::nullopt;
+      const auto &Arg = O.IntegerCallSignature->Parameters.front();
+      if (Arg.Kind != SourceABICarrierKind::IntegerRegister ||
+          Arg.Register != Receiver || Arg.Bytes != 8)
+        return std::nullopt;
+      auto Bound = value(O.Inputs[1], P);
+      if (!Bound || !same(*Bound, *P.This))
+        return std::nullopt;
+    } else if (O.NumInputs != 1 || O.CalleeRegisterArgs >= 0 ||
+               O.ExactArguments)
       return std::nullopt;
     auto Target = value(O.Inputs[0], P);
     const auto *Slot = Target ? definition(*Target) : nullptr;
