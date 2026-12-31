@@ -801,7 +801,8 @@ private:
   /// a loop did not hold, after which that cell is no longer assumed.
   bool evaluateOnce();
   bool evaluateBlock(uint32_t Id);
-  bool evaluateInstruction(const ExploredInstruction &Insn);
+  bool evaluateInstruction(const ExploredInstruction &Insn,
+                           llvm::SmallVectorImpl<uint8_t> &Releases);
   /// Marks the operations of every block whose result nothing can see: a
   /// flag written again before it is read, on every path from where it is
   /// written, and a temporary only such flags read. Most of an
@@ -1154,9 +1155,8 @@ private:
   /// Bytes added to the stack pointer by the next instruction, or zero
   /// if it shows no such adjustment.
   uint64_t releasedNext(const ExploredInstruction &Insn) const;
-  /// Bytes a caller releases after the call, possibly after working
-  /// on its result without touching the outgoing words.
-  uint64_t releasedInBlock() const;
+  /// Words released by the caller for each instruction in this block.
+  void stackReleases(llvm::SmallVectorImpl<uint8_t> &Releases) const;
   /// Every path from the instruction after this call replaces the stack
   /// pointer before reading it. Cache the answer at block entries only
   /// when the question crosses a block boundary.

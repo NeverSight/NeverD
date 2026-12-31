@@ -1156,66 +1156,138 @@ uint64_t BlockEvaluator::releasedNext(const ExploredInstruction &Insn) const {
   return 0;
 }
 
-// On a caller-cleanup convention a result can be used before the
-// outgoing words are released. Stop at the next call or control transfer.
-// Only pass a read if its address proves it lies above all released bytes.
-uint64_t BlockEvaluator::releasedInBlock() const {
-  const Block &B = Graph->Blocks[Current];
-  const uint64_t SP = Registers.cellOffset(Registers.StackPointer);
-  const unsigned Width = Registers.AddressBytes;
-  const auto Touches = [&](const WalkVar &V) {
-    return V.isReg() && V.Size && V.Offset < SP + Width &&
-           V.Offset + V.Size > SP;
-  };
-  const WalkVar Stack = WalkVar::reg(SP, Width);
-  uint64_t Available = fast::limits::kMaxStackReach;
-  for (uint32_t I = Instruction; I < B.First + B.Count; ++I) {
-    const ExploredInstruction &Next = Function->Instructions[I];
-    if (Next.Gap || Next.Calls || Next.Leaves != Transfer::None)
-      return 0;
-    const auto Ops = Function->Ops[Next];
-    std::optional<WalkVar> Address;
-    for (const WalkOp &Op : Ops) {
-      if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
-          Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
-          Op.Bind == WalkOp::Binding::None) {
-        const uint64_t Offset = Op.Inputs[1].Offset;
-        // The adjustment must stand alone. A load with post-increment
-        // raises the stack pointer too, but reads a saved value.
-        if ((Ops.size() == 1 && Op.Output == Stack) ||
-            (Ops.size() == 2 && &Op == &Ops.front() && Op.Output.isTemp() &&
-             Ops.back().Opcode == NdOp::COPY && Ops.back().NumInputs == 1 &&
-             Ops.back().Inputs[0] == Op.Output && Ops.back().Output == Stack))
-          return Offset <= Available ? Offset : 0;
-        if (Address || !Op.Output.isTemp() || Op.Output.Size != Width ||
-            Offset >= fast::limits::kMaxStackReach)
-          return 0;
-        Address = Op.Output;
-        Available = std::min(Available, Offset);
-        continue;
-      }
-      if (Touches(Op.Output))
-        return 0;
-      for (unsigned K = 0; K < Op.NumInputs; ++K)
-        if (Touches(Op.Inputs[K]))
-          return 0;
-      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 && Address &&
-          Op.Inputs[0] == *Address) {
-        Address.reset();
-        continue;
-      }
-      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
-          Op.Inputs[0].isConst() &&
-          Op.Inputs[0].Offset ==
-              static_cast<uint64_t>(Intrinsic::RequireAligned))
-        continue;
-      if (!isPure(Op.Opcode) && Op.Opcode != NdOp::NOP)
-        return 0;
-    }
-    if (Address)
-      return 0;
-  }
+// Accept only a stand-alone stack adjustment, including the temporary
+// and copy of an effective address. A load with post-increment raises
+// the stack pointer too, but reads a saved value.
+static uint64_t callerRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack) {
+  if (Ops.empty())
+    return 0;
+  const WalkOp &Add = Ops.front();
+  if (Add.Opcode != NdOp::INT_ADD || Add.NumInputs != 2 ||
+      Add.Inputs[0] != Stack || !Add.Inputs[1].isConst() ||
+      Add.Bind != WalkOp::Binding::None)
+    return 0;
+  if ((Ops.size() == 1 && Add.Output == Stack) ||
+      (Ops.size() == 2 && Add.Output.isTemp() &&
+       Add.Output.Size == Stack.Size && Ops.back().Opcode == NdOp::COPY &&
+       Ops.back().NumInputs == 1 && Ops.back().Inputs[0] == Add.Output &&
+       Ops.back().Output == Stack))
+    return Add.Inputs[1].Offset;
   return 0;
+}
+
+// Walking backwards from a release, account for a whole word pushed
+// for a later call. Independent work can touch memory only above the
+// outstanding bytes. An address taken for any other use stops the walk.
+static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
+                          unsigned Word, bool BeforeCall, uint64_t &Bytes) {
+  const auto Touches = [&](const WalkVar &V) {
+    return V.isReg() && V.Size && V.Offset < Stack.Offset + Stack.Size &&
+           V.Offset + V.Size > Stack.Offset;
+  };
+  const auto Independent = [&](const WalkOp &Step,
+                               std::optional<WalkVar> Address = std::nullopt) {
+    if ((!isPure(Step.Opcode) && Step.Opcode != NdOp::NOP) ||
+        Touches(Step.Output) || Step.Output == Address)
+      return false;
+    for (unsigned K = 0; K < Step.NumInputs; ++K)
+      if (Touches(Step.Inputs[K]) || Step.Inputs[K] == Address)
+        return false;
+    return true;
+  };
+  while (!Ops.empty()) {
+    const WalkOp &Op = Ops.front();
+    Ops = Ops.drop_front();
+    if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+        Op.NumInputs == 2 && Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
+        Op.Bind == WalkOp::Binding::None) {
+      const uint64_t Offset = Op.Inputs[1].Offset;
+      const bool Push = Op.Opcode == NdOp::INT_SUB;
+      if (Push) {
+        if (!BeforeCall || Op.Output != Stack || Offset != Word || Bytes < Word)
+          return false;
+        Bytes -= Word;
+      } else if (!Op.Output.isTemp() || Op.Output.Size != Stack.Size ||
+                 Offset < Bytes || Offset >= fast::limits::kMaxStackReach) {
+        return false;
+      }
+      // A strict-alignment core checks the address before the access.
+      if (Ops.size() >= 2 && Ops[0].Opcode == NdOp::INT_ZEXT &&
+          Ops[0].NumInputs == 1 && Ops[0].Inputs[0] == Op.Output &&
+          Ops[0].Output.isTemp() && Ops[1].Opcode == NdOp::INTRINSIC &&
+          Ops[1].NumInputs == 3 && Ops[1].Inputs[0].isConst() &&
+          Ops[1].Inputs[0].Offset ==
+              static_cast<uint64_t>(Intrinsic::RequireAligned) &&
+          Ops[1].Inputs[1] == Ops[0].Output && Ops[1].Inputs[2].isConst())
+        Ops = Ops.drop_front(2);
+      // A move can set flags between forming the address and storing.
+      while (!Ops.empty() && Independent(Ops.front(), Op.Output))
+        Ops = Ops.drop_front();
+      if (Ops.empty())
+        return false;
+      const WalkOp &Access = Ops.front();
+      if (Access.Opcode == NdOp::STORE && Access.NumInputs == 2) {
+        if (Touches(Access.Inputs[1]) || Access.Inputs[1] == Op.Output ||
+            (Push && Access.Inputs[1].Size != Word))
+          return false;
+      } else if (Push || Access.Opcode != NdOp::LOAD || Access.NumInputs != 1 ||
+                 Touches(Access.Output))
+        return false;
+      if (Access.Inputs[0] != Op.Output)
+        return false;
+      Ops = Ops.drop_front();
+      continue;
+    }
+    if (!Independent(Op))
+      return false;
+  }
+  return true;
+}
+
+void BlockEvaluator::stackReleases(
+    llvm::SmallVectorImpl<uint8_t> &Releases) const {
+  const Block &B = Graph->Blocks[Current];
+  Releases.resize(B.Count);
+  const auto Stack = WalkVar::reg(Registers.cellOffset(Registers.StackPointer),
+                                  Registers.AddressBytes);
+  const unsigned Word = Registers.stackWord();
+  // Work back once per block. A shared adjustment pays for the words
+  // pushed between two calls first. Only the remainder can belong to
+  // the earlier call. Each call still needs stores for all its words.
+  uint64_t Remaining = 0;
+  uint64_t AtCall = 0;
+  uint32_t Call = 0;
+  const auto Record = [&](uint64_t Bytes) {
+    if (Bytes && Bytes / Word <= fast::limits::kMaxStackArguments)
+      Releases[Call] = static_cast<uint8_t>(Bytes / Word);
+  };
+  for (uint32_t I = B.Count; I; --I) {
+    const ExploredInstruction &Insn = Function->Instructions[B.First + I - 1];
+    uint64_t Release = 0;
+    if (!Insn.Gap && Insn.Leaves == Transfer::None) {
+      if (Insn.Calls) {
+        if (AtCall) {
+          Record(AtCall - Remaining);
+          if (AtCall == Remaining)
+            Remaining = 0;
+        }
+        Call = I - 1;
+        AtCall = Remaining;
+        continue;
+      }
+      const auto Ops = Function->Ops[Insn];
+      Release = callerRelease(Ops, Stack);
+      if (!Release && Remaining &&
+          beforeRelease(Ops, Stack, Word, AtCall != 0, Remaining))
+        continue;
+    }
+    Record(AtCall);
+    AtCall = 0;
+    Remaining = Release < fast::limits::kMaxStackReach && Release % Word == 0
+                    ? Release
+                    : 0;
+  }
+  Record(AtCall);
 }
 
 bool BlockEvaluator::replacesStackBeforeUse() {
@@ -3286,7 +3358,8 @@ bool BlockEvaluator::divisionFits(llvm::ArrayRef<Value> Operands) const {
          (!Zeros || Half < Bytes || *By != 1);
 }
 
-bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
+bool BlockEvaluator::evaluateInstruction(
+    const ExploredInstruction &Insn, llvm::SmallVectorImpl<uint8_t> &Releases) {
   Temps.clear();
   InstructionAt = Insn.Address;
   if (Insn.Gap) {
@@ -3903,11 +3976,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           stackProbeBytes(Body->Statements[Id]) == NoValue) {
         unsigned Released = 0;
         if (callerReleasesArguments()) {
-          const uint64_t Bytes = releasedInBlock();
-          const unsigned Word = Registers.stackWord();
-          if (Bytes % Word == 0 &&
-              Bytes / Word <= fast::limits::kMaxStackArguments)
-            Released = static_cast<unsigned>(Bytes / Word);
+          if (Releases.empty())
+            stackReleases(Releases);
+          Released = Releases[Instruction - 1 - Graph->Blocks[Current].First];
         }
         listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer),
                            Released);
@@ -4356,9 +4427,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
 
   Out.FirstStatement = static_cast<uint32_t>(Body->Statements.size());
+  llvm::SmallVector<uint8_t> Releases;
   for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
     Instruction = I + 1;
-    if (!evaluateInstruction(Function->Instructions[I])) {
+    if (!evaluateInstruction(Function->Instructions[I], Releases)) {
       // A reason that names no place gets the instruction's.
       if (!Refusal.empty() && Refusal.find("0x") == std::string::npos)
         Refusal += " at " + hex(Function->Instructions[I].Address);

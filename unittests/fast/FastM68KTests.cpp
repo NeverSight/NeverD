@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 
@@ -403,6 +404,49 @@ TEST(FastM68K, ACallerMayReleaseWordsAfterIndependentWork) {
   Check({0x2f, 0x2f, 0, 4, 0x61, 8, 0x43, 0xef, 0, 8, 0x58, 0x8f, 0x4e, 0x75,
          0x70, 3, 0x4e, 0x75},
         false);
+}
+
+TEST(FastM68K, SharedCleanupSeparatesEachCallsPushes) {
+  const auto Check = [](llvm::ArrayRef<uint8_t> Middle,
+                        llvm::ArrayRef<uint8_t> Release,
+                        const std::string &First, const std::string &Second) {
+    // move.l 4(sp),-(sp); bsr.s first; ...; bsr.s second; ...; rts
+    std::vector<uint8_t> Bytes = {0x2f, 0x2f, 0, 4, 0x61, 0};
+    Bytes.insert(Bytes.end(), Middle.begin(), Middle.end());
+    const auto Call = Bytes.size();
+    Bytes.insert(Bytes.end(), {0x61, 0});
+    Bytes.insert(Bytes.end(), Release.begin(), Release.end());
+    Bytes.insert(Bytes.end(), {0x4e, 0x75});
+    const auto Target = Bytes.size();
+    Bytes[5] = static_cast<uint8_t>(Target - 6);
+    Bytes[Call + 1] = static_cast<uint8_t>(Target + 4 - (Call + 2));
+    Bytes.insert(Bytes.end(), {0x70, 3, 0x4e, 0x75, 0x70, 5, 0x4e, 0x75});
+    const auto Image = image(Bytes);
+    fast::FastDecompileOutput Output;
+    if (auto E =
+            fast::fastDecompileFunction(Image,
+                                        {{Image.Entry, "caller"},
+                                         {Image.Entry + Target, "first"},
+                                         {Image.Entry + Target + 4, "second"}},
+                                        Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(First), std::string::npos) << Text;
+    EXPECT_NE(Text.find(Second), std::string::npos) << Text;
+  };
+  // move.l d0,-(sp); ...; addq.l #8,sp
+  Check({0x2f, 0}, {0x50, 0x8f}, "first(stack_4)", "second(v1)");
+  // move.l 12(sp),-(sp); move.l d0,-(sp); ...; lea 12(sp),sp
+  Check({0x2f, 0x2f, 0, 12, 0x2f, 0}, {0x4f, 0xef, 0, 12}, "first(stack_4)",
+        "second(v1, stack_8)");
+  // Only the second push is released.
+  Check({0x2f, 0}, {0x58, 0x8f}, "first()", "second(v1)");
+  // No intervening pushes, an empty allocation or a read of the
+  // first call's word cannot prove a shared release.
+  Check({}, {0x58, 0x8f}, "first()", "second()");
+  Check({0x59, 0x8f}, {0x50, 0x8f}, "first()", "second()");
+  Check({0x20, 0x17, 0x2f, 0}, {0x50, 0x8f}, "first()", "second()");
 }
 
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
