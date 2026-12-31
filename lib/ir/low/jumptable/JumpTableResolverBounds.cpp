@@ -7562,9 +7562,10 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
   const va_t FoldAt = ByteLoad.Addr;
   std::optional<uint64_t> ProgBase;
   NdVar ProgBaseInput;
-  const LowOp *ProgBaseUse = nullptr;
   NdVar ByteIndex;
-  int ByteIndexFrom = -1;
+  // The address add may be the block's first operation. Record the use
+  // itself so an empty range before it still admits a live-in index.
+  int ByteIndexOp = -1;
   auto tryFold = [&](NdVar V, int Before) -> std::optional<uint64_t> {
     auto [P, D] = peelCopyZext(V, Before);
     if (P.isConst() && Img.dataObjectSizeAt(P.Offset) > 0)
@@ -7580,10 +7581,9 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
   ProgBase = tryFold(LoadAddr, ByteDef - 1);
   if (ProgBase) {
     ProgBaseInput = LoadAddr;
-    ProgBaseUse = &ByteLoad;
     if (NativeLoad) {
       ByteIndex = ByteLoad.Inputs[kAddressMemoryIndexOperand + 1];
-      ByteIndexFrom = ByteDef - 1;
+      ByteIndexOp = ByteDef;
     }
   } else if (!NativeLoad) {
     // Address operands are commonly carried through a COPY (AArch64) or
@@ -7598,26 +7598,28 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
       if (Left && !Right) {
         ProgBase = Left;
         ProgBaseInput = Ops[AddrDef].Inputs[0];
-        ProgBaseUse = &Ops[AddrDef];
         ByteIndex = Ops[AddrDef].Inputs[1];
-        ByteIndexFrom = AddrDef - 1;
+        ByteIndexOp = AddrDef;
       } else if (Right && !Left) {
         ProgBase = Right;
         ProgBaseInput = Ops[AddrDef].Inputs[1];
-        ProgBaseUse = &Ops[AddrDef];
         ByteIndex = Ops[AddrDef].Inputs[0];
-        ByteIndexFrom = AddrDef - 1;
+        ByteIndexOp = AddrDef;
       }
     }
   }
-  if (!ProgBase || !Img.getSegmentFor(*ProgBase))
+  if (!ProgBase || ByteIndexOp < 0 || !Img.getSegmentFor(*ProgBase))
     return false;
+  const LowOp &ByteIndexUse = Ops[ByteIndexOp];
   const uint64_t ProgSize = Img.dataObjectSizeAt(*ProgBase);
   if (ProgSize < 2 || ProgSize > 64)
     return false;
+  // The mask proof reads the program bytes at lift time, whether the
+  // load computes its address or consumes a separate add.
+  if (!exactImmutableDataSpanOwner(Img, *ProgBase, ProgSize))
+    return false;
   if (NativeLoad &&
-      (!NativeLoad->controlIndependentAddressRange(*ProgBase, ProgSize - 1) ||
-       !exactImmutableDataSpanOwner(Img, *ProgBase, ProgSize)))
+      !NativeLoad->controlIndependentAddressRange(*ProgBase, ProgSize - 1))
     return false;
 
   bool PredicateNegated = false;
@@ -7700,15 +7702,12 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
     return false;
   NdVar PcIndex;
   const LowOp *PcIndexUse = nullptr;
-  NdVar LoadIndex;
-  const LowOp *LoadIndexUse = nullptr;
   bool NeedIndexEqualityProof = false;
   if (Blend.Opcode == NdOp::SELECT || Img.Arch == Arch::ARM ||
       Img.Arch == Arch::X86 || Img.Arch == Arch::AArch64) {
     // The bit test and byte load must use the same index. A mask may strip
     // bits only when it preserves every offset inside the sized data object.
-    if (ByteIndexFrom < 0)
-      return false;
+    const int ByteIndexFrom = ByteIndexOp - 1;
     const int PcDef = peelCopyZext(PcValue, PcFrom).second;
     uint64_t RequiredMask = 1;
     while (RequiredMask < ProgSize)
@@ -7730,7 +7729,7 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
       }
     }
     PcIndex = peelCopyZext(PcValue, PcFrom).first;
-    LoadIndex = peelCopyZext(ByteIndex, ByteIndexFrom).first;
+    const NdVar LoadIndex = peelCopyZext(ByteIndex, ByteIndexFrom).first;
     if (!PcIndex.isReg() && !PcIndex.isTemp())
       return false;
     const int PcIndexDef = reachingDefIdx(Ops, PcFrom, PcIndex);
@@ -7739,17 +7738,13 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
       // A compiler may copy the byte-program index before the load, then use
       // its original register for the bit test. Compare the exact values at
       // both uses; lexical register identity is only a fast-path certificate.
-      if (PcFrom + 1 < 0 || PcFrom + 1 >= static_cast<int>(Ops.size()) ||
-          ByteIndexFrom + 1 < 0 ||
-          ByteIndexFrom + 1 >= static_cast<int>(Ops.size()))
+      if (PcFrom + 1 < 0 || PcFrom + 1 >= static_cast<int>(Ops.size()))
         return false;
       // Query the actual operands, not their peeled aliases: the peel may
       // cross a zero extension and leave a narrower value that was never
       // itself an operand of either use.
       PcIndex = PcValue;
-      LoadIndex = ByteIndex;
       PcIndexUse = &Ops[PcFrom + 1];
-      LoadIndexUse = &Ops[ByteIndexFrom + 1];
       NeedIndexEqualityProof = true;
     }
   }
@@ -7770,7 +7765,7 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
   }
   if (Img.Arch == Arch::ARM || Img.Arch == Arch::X86 || Img.Arch == Arch::X64 ||
       Img.Arch == Arch::AArch64) {
-    if (!ConstantUse || !ProgBaseUse || !MaskUse || !OneUse)
+    if (!ConstantUse || !MaskUse || !OneUse)
       return false;
     std::vector<JumpTableValueQuery> Queries;
     auto requireValueAt = [&](NdVar Value, const LowOp &Use, uint64_t Expected,
@@ -7791,7 +7786,7 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
       Queries.push_back(std::move(Query));
     };
     requireValueAt(ConstantInput, *ConstantUse, K, false);
-    requireValueAt(ProgBaseInput, *ProgBaseUse, *ProgBase, true);
+    requireValueAt(ProgBaseInput, ByteIndexUse, *ProgBase, true);
     requireValueAt(MaskInput, *MaskUse, *Mask, false);
     requireValueAt(OneInput, *OneUse, 1, false);
     if (IndexMaskValue) {
@@ -7806,16 +7801,13 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
       SameIndex.UseSeq = PcIndexUse->Seq;
       SameIndex.AllowZeroExtension = true;
       SameIndex.Alternatives.push_back(
-          {LoadIndex, LoadIndexUse->Addr, LoadIndexUse->Seq, false});
+          {ByteIndex, ByteIndexUse.Addr, ByteIndexUse.Seq, false});
       Queries.push_back(std::move(SameIndex));
     }
     // Reading a sized byte program is safe only when the runtime index is
     // confined to that exact object, not merely when its bit-test sibling
     // uses the same register. A guard on the dispatch path may establish it,
     // and an index advanced around a loop has nothing else to bound it.
-    if (ByteIndexFrom + 1 >= static_cast<int>(Ops.size()))
-      return false;
-    const LowOp &ByteIndexUse = Ops[ByteIndexFrom + 1];
     JumpTableValueQuery IndexBound;
     IndexBound.Candidate = ByteIndex;
     IndexBound.UseAddr = ByteIndexUse.Addr;

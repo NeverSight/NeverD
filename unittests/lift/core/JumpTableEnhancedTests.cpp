@@ -13027,17 +13027,15 @@ TEST_F(JTE_AArch64, BitClampRequiresABoundedIdenticalProgramCounter) {
   neverd::BinaryImage &Image = *ImageOrErr;
   neverd::Decoder Decoder;
   ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
-  for (const char *Name :
-       {"byte_clamp", "unrelated_counter", "overrun_counter", "wrong_mask",
-        "writable_bytes", "narrowed_counter"}) {
+  const auto Check = [&](const char *Name, bool ExpectTable) {
     SCOPED_TRACE(Name);
     const auto *Function = Image.findSymbol(Name);
     ASSERT_NE(Function, nullptr);
     neverd::CFGBuilder Builder;
     const auto Low = Builder.build(Image, Decoder, Function->Addr, Name);
-    if (Function->Name != "byte_clamp") {
+    if (!ExpectTable) {
       EXPECT_TRUE(Low.JumpTables.empty());
-      continue;
+      return;
     }
     ASSERT_EQ(Low.JumpTables.size(), 1u);
     const auto &Table = Low.JumpTables.front();
@@ -13045,7 +13043,14 @@ TEST_F(JTE_AArch64, BitClampRequiresABoundedIdenticalProgramCounter) {
     for (unsigned I = 0; I != 5; ++I)
       EXPECT_EQ(Table.Targets[I], Table.InsnAddr + 4 + 8 * I);
     EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
-  }
+  };
+  for (const char *Name : {"byte_clamp", "first_add", "later_add"})
+    Check(Name, true);
+  for (const char *Name :
+       {"unrelated_counter", "overrun_counter", "wrong_mask", "writable_bytes",
+        "narrowed_counter", "first_unrelated", "first_overrun",
+        "replaced_counter", "first_writable", "later_writable"})
+    Check(Name, false);
 }
 
 // `masked_lane_dispatch` bounds `w1 & 0xf` with `cmp w8, #0xc; b.hi`, then
