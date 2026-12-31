@@ -12617,23 +12617,22 @@ TEST(X86LinuxKernelSource, RetpolineSeparatesLoopScratchFromCallbackWords) {
 TEST(X86LinuxKernelSource, RetpolineRecognizesTheSavedTrailingRegister) {
   // R9 is live across the call. A save/reload through the call SP
   // is not a sixth argument followed by a seventh copy of that word.
-  for (bool Restore : {true, false}) {
-    SCOPED_TRACE(Restore);
-    std::vector<uint8_t> Code{0x53, 0x55, 0x51, 0x48,
-                              0x89, 0xfb, 0x48, 0x89,
-                              0xf5, 0x48, 0x89, 0xf2,
-                              0x48, 0x89, 0xf1, 0x49,
-                              0x89, 0xf0, 0x4c, 0x8b,
-                              0x4b, 8, // loop: r9=[rbx+8]
-                              0x4d, 0x85, 0xc9, 0x74,
-                              0x15, 0x48, 0x8b, 0x03,
-                              0x48, 0x89, 0xef,       // rax=[rbx], rdi=rbp
-                              0x4c, 0x89, 0x0c, 0x24, // [rsp]=r9
-                              0xe8, 10,   0,    0,
-                              0,    0x4c, 0x8b, uint8_t(Restore ? 0x0c : 0x14),
-                              0x24, // r9 or r10=[rsp]
-                              0xeb, 0xe2, 0x59, 0x5d,
-                              0x5b, 0xc3};
+  // A load into R9D restores only the low half and clears the high bits.
+  enum class Reload { Same, Other, LowHalf };
+  for (auto R : {Reload::Same, Reload::Other, Reload::LowHalf}) {
+    SCOPED_TRACE(static_cast<int>(R));
+    const uint8_t Rex = R == Reload::LowHalf ? 0x44 : 0x4c;
+    const uint8_t ModRM = R == Reload::Other ? 0x14 : 0x0c;
+    std::vector<uint8_t>
+        Code{0x53, 0x55, 0x51, 0x48, 0x89, 0xfb, 0x48, 0x89,  0xf5, 0x48,
+             0x89, 0xf2, 0x48, 0x89, 0xf1, 0x49, 0x89, 0xf0,  0x4c, 0x8b,
+             0x4b, 8, // loop: r9=[rbx+8]
+             0x4d, 0x85, 0xc9, 0x74, 0x15, 0x48, 0x8b, 0x03,  0x48, 0x89,
+             0xef,                   // rax=[rbx], rdi=rbp
+             0x4c, 0x89, 0x0c, 0x24, // [rsp]=r9
+             0xe8, 10,   0,    0,    0,    Rex,  0x8b, ModRM,
+             0x24, // r9, r10 or r9d=[rsp]
+             0xeb, 0xe2, 0x59, 0x5d, 0x5b, 0xc3};
     const auto Stub = Code.size();
     Code.insert(Code.end(),
                 {0xe8, 1, 0, 0, 0, 0xcc, 0x48, 0x89, 4, 0x24, 0xc3});
@@ -12644,7 +12643,7 @@ TEST(X86LinuxKernelSource, RetpolineRecognizesTheSavedTrailingRegister) {
       ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
       const auto &CI = F.CallInfos.front();
       ASSERT_TRUE(CI.IsIndirect);
-      if (Restore) {
+      if (R == Reload::Same) {
         EXPECT_EQ(CI.Args.size(), 1u) << C.str();
         EXPECT_FALSE(C.contains("no recovered")) << C.str();
       } else {

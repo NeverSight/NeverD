@@ -7388,6 +7388,7 @@ void recoverCallAbi(
                   BlockIds.first(Blk.Preds.front()) == Load);
         };
         size_t PartialTail = IntPart.size();
+        bool CheckedDispatchSave = false;
         if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
             TargetLoadBase && Op.NumInputs == 1 && LocalTarget()) {
           for (size_t J = PartialTail; J; --J) {
@@ -7413,8 +7414,13 @@ void recoverCallAbi(
                 if (StackPart.size() != 1 || StackPartOffsets.front() != 0 ||
                     End != IntPart.size() || StackPart.front().isConst() ||
                     StackPart.front() != IntPart.back() ||
-                    StackPart.front().Size != TRI.PointerSize ||
-                    OI + 2 >= Blk.Ops.size())
+                    StackPart.front().Size != TRI.PointerSize)
+                  break;
+                // The matching store already used the last register. A
+                // gap in setup cannot distinguish a save from a genuine
+                // argument. Leave that decision to the full reload proof.
+                CheckedDispatchSave = true;
+                if (OI + 2 >= Blk.Ops.size())
                   break;
                 const auto &Load = Blk.Ops[OI + 1];
                 const auto &Copy = Blk.Ops[OI + 2];
@@ -7485,7 +7491,8 @@ void recoverCallAbi(
               PartialCallbackRegister(Argument, Argument.RegOff);
           const bool PartialSetup =
               PartialPosition || I >= PartialTail ||
-              (UseIndirectSetup && Op.IndirectArgumentGap &&
+              (UseIndirectSetup && !CheckedDispatchSave &&
+               Op.IndirectArgumentGap &&
                IntPartSlots[I] >= Op.IndirectArgumentGap &&
                !HandedOnRegisters && FoundFP.empty()) ||
               ((TheArch == Arch::AArch64 ||
