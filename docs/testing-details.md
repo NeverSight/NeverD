@@ -1414,6 +1414,13 @@ It checks the entry reads, the format register, the four-byte `long`,
 the width argument of a star conversion and the first stack slot. A
 foreign DLL, writable or incomplete bytes, an overlapping fixup, a patched
 terminator and unsupported conversions must leave the call unbound.
+`SEHSourceRuns.OnlyOnePrintfPathPassesAStackWord` runs a Win64 wrapper
+whose longer format reads a fifth argument. The shorter path receives
+a null pointer and must skip the load. The output and the two formats'
+return counts must agree with the original at all three optimization levels.
+`SysVCallContract.EachPathToASharedCallPassesWhatItsFormatNames` checks
+that LLVM C sees the two argument lists and machine lifting keeps a single
+call.
 `Win64CallContract.RelocatedCallbacksBindTheFinalExternalIdentifier` executes
 direct calls, relocated callback loads and address-taking through both C
 routes at O0/O2 with UBSan. An omitted provider and colliding data/function

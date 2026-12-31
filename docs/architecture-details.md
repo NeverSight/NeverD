@@ -19006,9 +19006,10 @@ call in place of the jump and goes on where the call returns, as the program
 was written. The copied operations take the jump's address, which no label and
 no other call has, so the shared block and its call keep theirs. A path that
 falls through, and one whose format nothing is known of, stay with the shared
-block, whose call is bound only where all that stay agree. Shared operations
-that call, or a block an exception enters or leaves, are not copied, and
-machine views keep the function as it is.
+block, whose call is bound only where all that stay agree. Both HighC and
+LLVM C use this copy when projecting source. Machine lifting keeps the
+original call. A call with a user declaration, shared operations that call
+and blocks with exceptional edges are excluded from copying.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin retains its own

@@ -2498,7 +2498,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (const auto Shared =
               Result.SharedFormattedCalls.find(Result.LowFuncs[I].Entry);
           Shared != Result.SharedFormattedCalls.end() && !Projected &&
-          !Opts.usesMachineMedIR() && Sites == SourceSites.end())
+          medStackProjection(Opts) == MedStackProjection::Source &&
+          Sites == SourceSites.end())
         if (auto Apart = pipeline_detail::projectSharedFormattedCalls(
                 Result.LowFuncs[I], Shared->second, OwnCalls)) {
           Projected = std::make_unique<LowFunc>(std::move(*Apart));

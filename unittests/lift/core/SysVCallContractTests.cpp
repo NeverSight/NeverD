@@ -2195,15 +2195,19 @@ TEST(SysVCallContract, EachPathToASharedCallPassesWhatItsFormatNames) {
       0x41, 0x53, 0xEB, 0x0B, 0x48, 0x8D, 0x35, 0xF9, 0x0F, 0x00, 0x00, 0x48,
       0x83, 0xEC, 0x10, 0x41, 0x52, 0x31, 0xC0, 0xE8, 0x2C, 0x00, 0x00, 0x00,
       0x48, 0x83, 0xC4, 0x18, 0xC3};
-  const auto Lift = [&](const std::vector<uint8_t> &PickCode, const char *First,
-                        const char *Second) {
+  const auto Image = [&](const std::vector<uint8_t> &PickCode,
+                         const char *First, const char *Second) {
     std::vector<uint8_t> Code(0x90, 0xCC);
     put(Code, Pick, PickCode);
     BinaryImage Img =
         makeImportImage(Code, {{Pick, "pick"}}, {{Stub, "sprintf"}});
     addReadOnlyData(Img, Six, First);
     addReadOnlyData(Img, Five, Second);
-    return liftEntries(Img, {Pick});
+    return Img;
+  };
+  const auto Lift = [&](const std::vector<uint8_t> &PickCode, const char *First,
+                        const char *Second) {
+    return liftEntries(Image(PickCode, First, Second), {Pick});
   };
   // The calls of \p Body with \p Format, and what each passes after it.
   const auto Arguments = [](llvm::StringRef Body, llvm::StringRef Format) {
@@ -2217,6 +2221,29 @@ TEST(SysVCallContract, EachPathToASharedCallPassesWhatItsFormatNames) {
   };
   constexpr const char *SixLongs = "%ld %ld %ld %ld %ld %ld.",
                        *FiveLongs = "%ld %ld %ld %ld %ld!";
+  const auto PickImage = Image(TwoPaths, SixLongs, FiveLongs);
+  for (bool Source : {false, true}) {
+    SCOPED_TRACE(Source);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Pick};
+    Options.LiftMode = true;
+    Options.SourceProjection = Source;
+    auto Result = Pipeline().run(PickImage, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    if (!Source) {
+      EXPECT_EQ(Calls.size(), 1u);
+      continue;
+    }
+    std::vector<size_t> Counts;
+    for (const auto &Call : Calls)
+      Counts.push_back(Call.Args.size());
+    llvm::sort(Counts);
+    EXPECT_EQ(Counts, (std::vector<size_t>{7, 8}));
+  }
   const std::string Two = Lift(TwoPaths, SixLongs, FiveLongs);
   const std::string Body = body(Two, "pick");
   ASSERT_FALSE(Body.empty()) << Two;
