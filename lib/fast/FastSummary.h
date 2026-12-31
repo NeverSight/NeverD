@@ -174,8 +174,8 @@ struct ParameterFact {
     /// Memory is reached at it itself or as many bytes from it as some number
     /// says.
     IsBase = 8,
-    /// It is added to an address of the image: an index into what lies
-    /// there.
+    /// It indexes a recovered jump table or is added to an image
+    /// address to index what lies there.
     IsIndex = 16,
     /// An imported routine of the C library takes it as a pointer to
     /// anything, as `free` and `memcpy` do and a `%p` says.

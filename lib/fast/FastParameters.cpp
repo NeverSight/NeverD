@@ -1418,6 +1418,30 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
   reached(Slots, SlotOf, Accesses, LeftOut);
 }
 
+// A recovered table gives direct evidence that its selector is an index.
+// A byte load at constant + index alone cannot distinguish an image base
+// from a field offset when the image also covers address zero. Only mark
+// the selector itself. The address from which it was loaded may still be
+// a pointer.
+template <typename NamedFn>
+static void markCaseIndices(const FunctionGraph &Graph,
+                            const FunctionBody &Body, NamedFn Named) {
+  if (Graph.Cases.empty())
+    return;
+  for (uint32_t Id : Graph.Order) {
+    if (!Graph.Blocks[Id].CaseCount)
+      continue;
+    const auto Ops = Body.statements(Body.Blocks[Id]);
+    if (Ops.empty())
+      continue;
+    const Statement &S = Ops.back();
+    if (S.Kind == StatementKind::ComputedJump && S.B != NoValue &&
+        (S.Jump == JumpKind::Table || S.Jump == JumpKind::Runtime))
+      if (auto *W = Named(S.B))
+        W->Seen |= ParameterFact::IsIndex;
+  }
+}
+
 template <typename NamedFn>
 void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
                              NamedFn Named,
@@ -1502,6 +1526,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
       addElement(*W, Access, Read);
     }
   }
+  markCaseIndices(*Graph, *Body, Named);
   askDestinations(Variables, Named,
                   [&](uint32_t I) { return I < LeftOut.size() && LeftOut[I]; });
 }
@@ -1832,6 +1857,7 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       if (Candidate *W = Variable(At); W && W->Dropped)
         W->touches(Distance, Access.Size);
     }
+  markCaseIndices(*Graph, *Body, Variable);
   // A block whose statements read none of their registers passes none of
   // those.
   askDestinations(

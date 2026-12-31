@@ -1473,6 +1473,40 @@ std::string decompileJumps() {
                                      {0x4010c8, "unrolled"}});
 }
 
+TEST(FastARM, AnIndexAddedToALiteralTableIsAnInteger) {
+  // ldr r2, pool / cmp r0, #2 / bhi other / ldrb r3, [r2, r0]
+  // add pc, pc, r3, lsl #2. The bytes select a call, add or xor.
+  // The address loaded into r2 before the branch belongs to the image.
+  static constexpr uint8_t Text[] = {
+      0x3c, 0x20, 0x9f, 0xe5, 0x02, 0x00, 0x50, 0xe3, 0x09, 0x00, 0x00, 0x8a,
+      0x00, 0x30, 0xd2, 0xe7, 0x03, 0xf1, 0x8f, 0xe0, 0x00, 0x03, 0x05, 0x00,
+      0x10, 0x40, 0x2d, 0xe9, 0x06, 0x00, 0x00, 0xeb, 0x10, 0x80, 0xbd, 0xe8,
+      0xc1, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1, 0x83, 0x00, 0x20, 0xe2,
+      0x1e, 0xff, 0x2f, 0xe1, 0x49, 0x00, 0x20, 0xe2, 0x1e, 0xff, 0x2f, 0xe1,
+      0x7b, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x14, 0x02, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.LoadsAtLinkAddress = true;
+  Image.Entry = 0x213ec;
+  // A file-backed header covers address zero. Small image addresses can
+  // also be record offsets, so the selector itself has to decide.
+  static constexpr uint8_t Header[] = {0x7f, 0x45, 0x4c, 0x46};
+  fasttest::mapBytes(Image, "header", 0, SegmentFlags::Readable,
+                     std::begin(Header), std::end(Header));
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string All =
+      fasttest::decompile(Image, {{Image.Entry, "choose"}, {0x21428, "leaf"}});
+  const std::string Choose = functionText(All, "choose");
+  for (const char *Part : {"uint32_t choose(uint32_t r0)", "switch (r0) {",
+                           "case 2:", "return leaf();"})
+    EXPECT_NE(Choose.find(Part), std::string::npos) << Part << "\n" << All;
+}
+
 TEST(FastARM, ACaseIsReadInTheInstructionSetTheJumpGoesOnIn) {
   const std::string All = decompileJumps();
   for (const auto &[Name, Returned] :
