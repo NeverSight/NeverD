@@ -28,6 +28,11 @@ protected:
 
   void SetUp() override { I.detail = &Detail; }
 
+  bool later(llvm::ArrayRef<uint8_t> Bytes,
+             m68k::Core CPU = m68k::Core::M68020) {
+    return m68k::decode(Bytes, 0x1000, I, true, CPU);
+  }
+
   bool decode(llvm::ArrayRef<uint8_t> Bytes, uint32_t Address = 0x1000,
               bool Text = true) {
     return m68k::decode(Bytes, Address, I, Text);
@@ -176,6 +181,137 @@ TEST_F(M68KDecoder, EmulatorLinesKeepTheirWordAndDoNotReadExtensions) {
   EXPECT_STREQ(I.op_str, "$f200");
   ASSERT_TRUE(decode({0x4a, 0xfc}));
   EXPECT_EQ(I.id, M68K_INS_ILLEGAL);
+}
+
+TEST_F(M68KDecoder, ProcessorSelectsTheBranchWidthBeforeReadingMoreBytes) {
+  for (unsigned CC = 0; CC != 16; ++CC) {
+    const uint8_t Code[] = {uint8_t(0x60 | CC), 0xff, 0xff, 0xff, 0xff, 0xfa};
+    for (auto CPU : {m68k::Core::M68000, m68k::Core::M68010}) {
+      ASSERT_TRUE(m68k::decode(Code, 0x1000, I, true, CPU));
+      EXPECT_EQ(I.size, 2u);
+      EXPECT_EQ(Detail.m68k.operands[0].br_disp.disp, -1);
+      EXPECT_STREQ(I.op_str, "$1001");
+    }
+    ASSERT_TRUE(later(Code));
+    EXPECT_EQ(I.size, 6u);
+    EXPECT_EQ(Detail.m68k.operands[0].br_disp.disp, -6);
+    EXPECT_EQ(Detail.m68k.operands[0].br_disp.disp_size, 4);
+    EXPECT_STREQ(I.op_str, "$ffc");
+    for (size_t Size = 0; Size < sizeof(Code); ++Size) {
+      EXPECT_FALSE(later({Code, Size}));
+      EXPECT_EQ(I.size, 0u);
+    }
+    EXPECT_FALSE(m68k::decode(Code, 0xfffffffc, I, false, m68k::Core::M68020));
+  }
+  EXPECT_FALSE(
+      m68k::decode({0x4e, 0x71}, 0, I, false, static_cast<m68k::Core>(0xff)));
+  ASSERT_TRUE(later({0x60, 0xff, 0xff, 0xff, 0xef, 0xfc}));
+  EXPECT_STREQ(I.op_str, "$fffffffe");
+}
+
+TEST_F(M68KDecoder, DistinguishesControlRegistersAndAlternateSpaceMoves) {
+  constexpr auto CPU = m68k::Core::M68010;
+  EXPECT_FALSE(decode({0x4e, 0x7b, 0x98, 0x01}));
+  ASSERT_TRUE(later({0x4e, 0x7b, 0x98, 0x01}, CPU));
+  EXPECT_EQ(I.id, M68K_INS_MOVEC);
+  EXPECT_STREQ(I.op_str, "a1, vbr");
+  ASSERT_TRUE(later({0x4e, 0x7a, 0x30, 0x01}, CPU));
+  EXPECT_STREQ(I.op_str, "dfc, d3");
+  EXPECT_FALSE(later({0x4e, 0x7a, 0x08, 0x04}, CPU));
+  ASSERT_TRUE(later({0x4e, 0x7a, 0x08, 0x04}));
+  EXPECT_STREQ(I.op_str, "isp, d0");
+  EXPECT_FALSE(later({0x4e, 0x7a, 0x00, 0x03}));
+  EXPECT_FALSE(later({0x4e, 0x7a, 0x00}));
+  ASSERT_TRUE(later({0x0e, 0x90, 0x20, 0x00}, CPU));
+  EXPECT_STREQ(I.mnemonic, "moves.l");
+  EXPECT_STREQ(I.op_str, "(a0), d2");
+  ASSERT_TRUE(later({0x0e, 0x61, 0xf8, 0x00}, CPU));
+  EXPECT_STREQ(I.op_str, "a7, -(a1)");
+  EXPECT_FALSE(later({0x0e, 0x90, 0x20, 0x01}));
+  EXPECT_FALSE(later({0x0e, 0xba, 0x10, 0x00, 0, 2}));
+  EXPECT_FALSE(later({0x0e, 0x01, 0x10, 0x00}));
+}
+
+TEST_F(M68KDecoder, RejectsReservedControlSelectorsAndAlternateSpaceBits) {
+  std::array<uint8_t, 4> Code = {0x4e, 0x7a, 0, 0};
+  for (unsigned Ext = 0; Ext <= UINT16_MAX; ++Ext) {
+    llvm::support::endian::write16be(Code.data() + 2, Ext);
+    Code[0] = 0x4e;
+    Code[1] = 0x7a;
+    const auto Control = Ext & 0xfff;
+    const bool Early = Control < 2 || Control == 0x800 || Control == 0x801;
+    const bool Later = Control < 3 || (Control >= 0x800 && Control <= 0x804);
+    ASSERT_EQ(m68k::decode(Code, 0, I, false, m68k::Core::M68010), Early)
+        << Ext;
+    Code[1] = 0x7b;
+    ASSERT_EQ(m68k::decode(Code, 0, I, false, m68k::Core::M68020), Later)
+        << Ext;
+    Code[0] = 0x0e;
+    Code[1] = 0x90;
+    const bool Move = (Ext % 2048) == 0;
+    ASSERT_EQ(m68k::decode(Code, 0, I, false, m68k::Core::M68010), Move) << Ext;
+    ASSERT_EQ(m68k::decode(Code, 0, I, false, m68k::Core::M68020), Move) << Ext;
+  }
+}
+
+TEST_F(M68KDecoder, SelectsLaterIntegerFormatsWithoutChangingTheBaseCore) {
+  constexpr auto CPU = m68k::Core::M68010;
+  ASSERT_TRUE(later({0x48, 0x4f}, CPU));
+  EXPECT_EQ(I.id, M68K_INS_BKPT);
+  EXPECT_EQ(Detail.m68k.operands[0].imm, 7u);
+  ASSERT_TRUE(later({0x4e, 0x74, 0xff, 0xfc}, CPU));
+  EXPECT_STREQ(I.mnemonic, "rtd");
+  EXPECT_STREQ(I.op_str, "#-4");
+  ASSERT_TRUE(later({0x42, 0xc2}, CPU));
+  EXPECT_STREQ(I.op_str, "ccr, d2");
+  for (auto Bytes :
+       std::array<std::array<uint8_t, 6>, 6>{{{0x48, 0x0e, 0xff, 0xfe, 0, 0},
+                                              {0x49, 0xc7},
+                                              {0x41, 0x01},
+                                              {0x4a, 0x48},
+                                              {0x4a, 0x7c, 0, 2},
+                                              {0x0c, 0x7a, 0, 1, 0, 8}}}) {
+    EXPECT_FALSE(decode(Bytes));
+    EXPECT_FALSE(later(Bytes, CPU));
+    EXPECT_TRUE(later(Bytes));
+  }
+  ASSERT_TRUE(later({0x48, 0x0e, 0xff, 0xfe, 0, 0}));
+  EXPECT_STREQ(I.mnemonic, "link.l");
+  EXPECT_STREQ(I.op_str, "a6, #-131072");
+  EXPECT_EQ(Detail.m68k.operands[1].imm, 0xfffe0000u);
+  ASSERT_TRUE(later({0x49, 0xc7}));
+  EXPECT_STREQ(I.mnemonic, "extb.l");
+  ASSERT_TRUE(later({0x41, 0x01}));
+  EXPECT_STREQ(I.mnemonic, "chk.l");
+  EXPECT_FALSE(later({0x4a, 0x08}));
+  EXPECT_FALSE(later({0xf2, 0, 0, 0}));
+  EXPECT_TRUE(later({0xf2, 0}, CPU));
+  EXPECT_TRUE(later({0xa1, 0x22}));
+}
+
+TEST_F(M68KDecoder, TrapConditionsConsumeOnlyTheSelectedImmediate) {
+  for (unsigned CC = 0; CC < 16; ++CC) {
+    const auto High = uint8_t(0x50 | CC);
+    EXPECT_FALSE(decode({High, 0xfc}));
+    EXPECT_FALSE(later({High, 0xfc}, m68k::Core::M68010));
+    ASSERT_TRUE(later({High, 0xfc}));
+    EXPECT_EQ(Detail.m68k.op_count, 0);
+    EXPECT_EQ(I.size, 2u);
+    const auto Id = I.id;
+    ASSERT_TRUE(later({High, 0xfa, 0x12, 0x34}));
+    EXPECT_EQ(I.id, Id);
+    EXPECT_EQ(Detail.m68k.operands[0].imm, 0x1234u);
+    EXPECT_EQ(I.size, 4u);
+    ASSERT_TRUE(later({High, 0xfb, 0x12, 0x34, 0x56, 0x78}));
+    EXPECT_EQ(I.id, Id);
+    EXPECT_EQ(Detail.m68k.operands[0].imm, 0x12345678u);
+    EXPECT_EQ(I.size, 6u);
+    EXPECT_FALSE(later({High, 0xfb, 0x12, 0x34}));
+    EXPECT_FALSE(later({High, 0xfd, 0x12, 0x34}));
+  }
+  ASSERT_TRUE(later({0x56, 0xfc}));
+  EXPECT_EQ(I.id, M68K_INS_TRAPNE);
+  EXPECT_STREQ(I.mnemonic, "trapne");
 }
 
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {

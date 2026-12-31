@@ -1,4 +1,4 @@
-//===- M68KDecoder.cpp - Base 68000 instruction decoder -------------------===//
+//===- M68KDecoder.cpp - M68000-family instruction decoder ---------------===//
 //
 // NeverD Decompiler
 //
@@ -60,6 +60,33 @@ constexpr Opcode SetConditions[] = {
     {M68K_INS_SGE, "sge"}, {M68K_INS_SLT, "slt"}, {M68K_INS_SGT, "sgt"},
     {M68K_INS_SLE, "sle"}};
 
+constexpr Opcode TrapConditions[] = {
+    {M68K_INS_TRAPT, "trapt"},   {M68K_INS_TRAPF, "trapf"},
+    {M68K_INS_TRAPHI, "traphi"}, {M68K_INS_TRAPLS, "trapls"},
+    {M68K_INS_TRAPCC, "trapcc"}, {M68K_INS_TRAPCS, "trapcs"},
+    {M68K_INS_TRAPNE, "trapne"}, {M68K_INS_TRAPEQ, "trapeq"},
+    {M68K_INS_TRAPVC, "trapvc"}, {M68K_INS_TRAPVS, "trapvs"},
+    {M68K_INS_TRAPPL, "trappl"}, {M68K_INS_TRAPMI, "trapmi"},
+    {M68K_INS_TRAPGE, "trapge"}, {M68K_INS_TRAPLT, "traplt"},
+    {M68K_INS_TRAPGT, "trapgt"}, {M68K_INS_TRAPLE, "traple"}};
+
+struct ControlRegister {
+  unsigned Selector;
+  m68k_reg Reg;
+  const char *Name;
+  Core First;
+};
+
+constexpr ControlRegister ControlRegisters[] = {
+    {0x000, M68K_REG_SFC, "sfc", Core::M68010},
+    {0x001, M68K_REG_DFC, "dfc", Core::M68010},
+    {0x800, M68K_REG_USP, "usp", Core::M68010},
+    {0x801, M68K_REG_VBR, "vbr", Core::M68010},
+    {0x002, M68K_REG_CACR, "cacr", Core::M68020},
+    {0x802, M68K_REG_CAAR, "caar", Core::M68020},
+    {0x803, M68K_REG_MSP, "msp", Core::M68020},
+    {0x804, M68K_REG_ISP, "isp", Core::M68020}};
+
 // Bits 0..6 denote the first seven mode fields. Mode 7 has a separate
 // bit for each legal selector, starting at bit 7 for absolute short.
 enum EASet : unsigned {
@@ -115,11 +142,12 @@ void branch(Operand &O, int32_t Disp, m68k_op_br_disp_size Size) {
   O.br_disp = {Disp, uint8_t(Size)};
 }
 
-// MC68000 only. X and Y name the high and low three-bit register
+// X and Y name the high and low three-bit register
 // fields. OpMode can also carry a destination mode or direction and size.
 struct Reader {
   llvm::ArrayRef<uint8_t> Code;
   cs_m68k &D;
+  Core CPU;
   Operand &A = D.operands[0];
   Operand &B = D.operands[1];
   const uint16_t Bits = llvm::support::endian::read16be(Code.data());
@@ -245,7 +273,19 @@ struct Reader {
                   2, Width);
   }
 
+  bool alternateSpaceMove() {
+    uint16_t Ext;
+    if (!word(Ext) || (Ext & 0x07ff))
+      return false;
+    const bool Store = Ext & 0x0800;
+    reg(Store ? A : B, m68k_reg(M68K_REG_D0 + (Ext >> 12)));
+    return ea(Store ? B : A, Bits, MemoryAlterable, Size) &&
+           finish({M68K_INS_MOVES, "moves"}, 2, Size);
+  }
+
   bool bitsOrImmediate() {
+    if (CPU != Core::M68000 && (Bits & 0xff00) == 0x0e00 && Size)
+      return alternateSpaceMove();
     const bool Dynamic = Bits & 0x0100;
     if (Dynamic && Mode == 1) {
       // MOVEP occupies the address-register holes in dynamic bit operations.
@@ -299,9 +339,27 @@ struct Reader {
       return false;
     if ((Bits & 0x3f) == 0x3c && (X == 0 || X == 1 || X == 5) && Size != Long)
       reg(B, Size == Byte ? M68K_REG_CCR : M68K_REG_SR);
-    else if (!ea(B, Bits, DataAlterable, Size))
-      return false;
+    else {
+      const bool PC = CPU == Core::M68020 && Operation.Id == M68K_INS_CMPI;
+      if (!ea(B, Bits, DataAlterable | (PC ? PCRelative : 0u), Size))
+        return false;
+    }
     return finish(Operation, 2, Size);
+  }
+
+  bool controlMove() {
+    uint16_t Ext;
+    if (!word(Ext))
+      return false;
+    for (const auto &Control : ControlRegisters) {
+      if (Control.Selector != (Ext & 0xfff) || CPU < Control.First)
+        continue;
+      const bool WriteControl = Bits & 1;
+      reg(WriteControl ? B : A, Control.Reg);
+      reg(WriteControl ? A : B, m68k_reg(M68K_REG_D0 + (Ext >> 12)));
+      return finish({M68K_INS_MOVEC, "movec"}, 2, Long, false);
+    }
+    return false;
   }
 
   bool system() {
@@ -332,6 +390,12 @@ struct Reader {
       return literal(A, Word) && finish({M68K_INS_STOP, "stop"}, 1);
     case 0x4e73:
       return finish({M68K_INS_RTE, "rte"}, 0);
+    case 0x4e74:
+      return CPU != Core::M68000 && literal(A, Word) &&
+             finish({M68K_INS_RTD, "rtd"}, 1, Word, false);
+    case 0x4e7a:
+    case 0x4e7b:
+      return controlMove();
     case 0x4e75:
       return finish({M68K_INS_RTS, "rts"}, 0);
     case 0x4e76:
@@ -360,16 +424,30 @@ struct Reader {
   }
 
   bool miscellaneous() {
+    if (CPU != Core::M68000 && (Bits & 0xfff8) == 0x4848) {
+      immediate(A, Y);
+      return finish({M68K_INS_BKPT, "bkpt"}, 1);
+    }
+    if (CPU == Core::M68020 && (Bits & 0xfff8) == 0x4808) {
+      reg(A, addressReg(Y));
+      return literal(B, Long) && finish({M68K_INS_LINK, "link"}, 2, Long);
+    }
+    if (CPU == Core::M68020 && (Bits & 0xfff8) == 0x49c0) {
+      reg(A, dataReg(Y));
+      return finish({M68K_INS_EXTB, "extb"}, 1, Long);
+    }
     if (Bits & 0x0100) {
       if (OpMode == 7) {
         reg(B, addressReg(X));
         return ea(A, Bits, Control, Long) &&
                finish({M68K_INS_LEA, "lea"}, 2, Long, false);
       }
-      if (OpMode != 6)
+      if (OpMode != 6 && !(CPU == Core::M68020 && OpMode == 4))
         return false;
       reg(B, dataReg(X));
-      return ea(A, Bits, Data, Word) && finish({M68K_INS_CHK, "chk"}, 2, Word);
+      const auto Width = OpMode == 4 ? Long : Word;
+      return ea(A, Bits, Data, Width) &&
+             finish({M68K_INS_CHK, "chk"}, 2, Width);
     }
     if (X == 7)
       return system();
@@ -395,7 +473,10 @@ struct Reader {
     if (!Size) {
       switch (X) {
       case 0:
-        reg(A, M68K_REG_SR);
+      case 1:
+        if (X == 1 && CPU == Core::M68000)
+          return false;
+        reg(A, X == 1 ? M68K_REG_CCR : M68K_REG_SR);
         return ea(B, Bits, DataAlterable, Word) &&
                finish({M68K_INS_MOVE, "move"}, 2, Word);
       case 2:
@@ -410,7 +491,8 @@ struct Reader {
         return false;
       }
     }
-    if (!ea(A, Bits, DataAlterable, Size))
+    const auto Allowed = CPU == Core::M68020 && X == 5 ? All : DataAlterable;
+    if (!ea(A, Bits, Allowed, Size))
       return false;
     switch (X) {
     case 0:
@@ -437,6 +519,14 @@ struct Reader {
                     2, Size);
     }
     const unsigned CC = (Bits >> 8) & 15;
+    if (CPU == Core::M68020 && Mode == 7) {
+      if (Y == 4)
+        return finish(TrapConditions[CC], 0);
+      if (Y == 2 || Y == 3) {
+        const auto Width = Y == 2 ? Word : Long;
+        return literal(A, Width) && finish(TrapConditions[CC], 1, Width);
+      }
+    }
     if (Mode != 1)
       return ea(A, Bits, DataAlterable, Byte) &&
              finish(SetConditions[CC], 1, Byte, false);
@@ -450,8 +540,15 @@ struct Reader {
 
   bool relative() {
     const Opcode Operation = Branches[(Bits >> 8) & 15];
-    // On the 68000, $ff is a byte displacement of -1. It does not
-    // introduce the 68020 long branch format.
+    // The low byte $ff is -1 on the 68000 and 68010. On the 68020
+    // it requires a complete long displacement, even at the end of a file.
+    if ((Bits & 255) == 255 && CPU == Core::M68020) {
+      uint16_t Hi, Lo;
+      if (!word(Hi) || !word(Lo))
+        return false;
+      branch(A, int32_t((uint32_t(Hi) << 16) | Lo), M68K_OP_BR_DISP_SIZE_LONG);
+      return finish(Operation, 1, Long);
+    }
     if (Bits & 255) {
       branch(A, int8_t(Bits), M68K_OP_BR_DISP_SIZE_BYTE);
       return finish(Operation, 1, Byte);
@@ -585,6 +682,8 @@ struct Reader {
       return addSubtractCompare(Major);
     case 10:
     case 15:
+      if (Major == 15 && CPU == Core::M68020)
+        return false; // A coprocessor transaction needs its own decoder.
       // The 68000 takes an emulator exception on the opcode word alone.
       // The low twelve bits belong to the handler, which sees the whole word.
       immediate(A, Bits);
@@ -607,31 +706,33 @@ const char *regName(m68k_reg R) {
   switch (R) {
   case M68K_REG_PC:
     return "pc";
-  case M68K_REG_USP:
-    return "usp";
   case M68K_REG_SR:
     return "sr";
   case M68K_REG_CCR:
     return "ccr";
   default:
+    for (const auto &Control : ControlRegisters)
+      if (R == Control.Reg)
+        return Control.Name;
     return "";
   }
 }
 
-void printOperand(llvm::raw_ostream &OS, unsigned Id, const Operand &O,
-                  uint32_t Address) {
+void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
+                  const Operand &O, uint32_t Address) {
   switch (O.type) {
   case M68K_OP_REG:
     OS << regName(O.reg);
     return;
   case M68K_OP_IMM:
-    // MOVEQ sign-extends a byte. LINK adds a signed word to the stack
-    // pointer. Keep the encoded field intact for lifting.
+    // Print the signed adjustment while keeping the encoded field intact.
     if (Id == LineAId || Id == LineFId)
       OS << '$' << llvm::format_hex_no_prefix(O.imm, 4);
     else if (Id == M68K_INS_MOVEQ)
       OS << '#' << llvm::SignExtend32<8>(O.imm);
-    else if (Id == M68K_INS_LINK)
+    else if (Id == M68K_INS_LINK && Width == Long)
+      OS << '#' << int32_t(O.imm);
+    else if (Id == M68K_INS_LINK || Id == M68K_INS_RTD)
       OS << '#' << llvm::SignExtend32<16>(O.imm);
     else
       OS << "#$" << llvm::format_hex_no_prefix(O.imm, 1);
@@ -701,7 +802,7 @@ void print(const Reader &R, cs_insn &Insn) {
   for (unsigned I = 0; I < R.D.op_count; ++I) {
     if (I)
       OS << ", ";
-    printOperand(OS, R.Op.Id, R.D.operands[I], Insn.address);
+    printOperand(OS, R.Op.Id, Width, R.D.operands[I], Insn.address);
   }
   const size_t Size = std::min(Text.size(), sizeof(Insn.op_str) - 1);
   std::memcpy(Insn.op_str, Text.data(), Size);
@@ -711,14 +812,15 @@ void print(const Reader &R, cs_insn &Insn) {
 } // namespace
 
 bool decode(llvm::ArrayRef<uint8_t> Code, uint32_t Address, cs_insn &Insn,
-            bool Text) {
+            bool Text, Core CPU) {
   Insn.size = 0;
   Insn.id = M68K_INS_INVALID;
-  if (!Insn.detail || (Address & 1) || Code.size() < sizeof(uint16_t))
+  if (CPU > Core::M68020 || !Insn.detail || (Address & 1) ||
+      Code.size() < sizeof(uint16_t))
     return false;
   auto &D = Insn.detail->m68k;
   D = {};
-  Reader R{Code, D};
+  Reader R{Code, D, CPU};
   if (!R.parse() || R.Cursor - 1 > UINT32_MAX - Address)
     return false;
   Insn.alias_id = 0;

@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Decode complete 68000 instructions into NeverD's physical operand records.
+/// Decode physical M68000-family instruction records for an explicit core.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_DECODE_M68K_M68KDECODER_H
@@ -19,10 +19,12 @@
 
 namespace neverd::m68k {
 
+enum class Core : uint8_t { M68000, M68010, M68020 };
+
 /// The caller owns the instruction and its detail buffer. A failed decode
 /// publishes no size and must not be used for control flow or lifting.
 bool decode(llvm::ArrayRef<uint8_t> Code, uint32_t Address, cs_insn &Insn,
-            bool Text);
+            bool Text, Core CPU = Core::M68000);
 
 } // namespace neverd::m68k
 
