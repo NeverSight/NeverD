@@ -533,6 +533,72 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, TestingAnEventPreservesTheSampledCallTarget) {
+  ImageFile File;
+  File.instructions(
+      {// AI at address zero is a complete callee.
+       0x1c008183, 0x35000000,
+       // Save the caller's frame, then ila $4,0; bisled $0,$4.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x42000004, 0x35600200, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000,
+       // Reuse the link as the target. Its old value selects the callee.
+       0x24004080, 0x24ff8081, 0x1cf80081, 0x42000000, 0x35600000, 0x1c01c183,
+       0x3400c080, 0x1c080081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "increment");
+  addFunction(*Image, 8, 36, "event_add");
+  addFunction(*Image, 44, 36, "event_echo");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned pending, trace;
+static quad lr = (quad)0x3450 << 96;
+static quad stack = (quad)0x3fff0 << 96;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return r ? stack : lr;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if ((trace == 0 && (a || v != lr)) ||
+        (trace == 1 && (a != 0x3ffd0 || v != stack))) __builtin_trap();
+    ++trace;
+}
+quad neverd_spu_lq(unsigned a) {
+    if (a || trace != 3) __builtin_trap();
+    ++trace;
+    return lr;
+}
+unsigned neverd_spu_external_event(void) {
+    if (trace != 2) __builtin_trap();
+    ++trace;
+    return pending;
+}
+int main(void) {
+    unsigned samples[] = {0,1,0x7fffffff,0x80000000u,0xfffffffeu};
+    for (unsigned i=0; i<sizeof(samples)/sizeof(*samples); ++i)
+        for (pending=0; pending<=1; ++pending) {
+            unsigned x=samples[i], want=x+7+pending*2;
+            trace=0;
+            if ((unsigned)event_add(x)!=want || trace!=4) return 1;
+            trace=0;
+            if ((unsigned)event_echo(x)!=want || trace!=4) return 2;
+        }
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
   ImageFile File;
   // Save link and stack. bisled $0,$4 can leave $3 unchanged.
