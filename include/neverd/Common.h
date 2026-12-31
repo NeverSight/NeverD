@@ -449,6 +449,10 @@ inline bool isSingleInstructionMode(InstructionMode Mode) {
   return false;
 }
 
+inline bool isLaterM68KMode(InstructionMode Mode) {
+  return Mode == InstructionMode::M68010 || Mode == InstructionMode::M68020;
+}
+
 inline bool isMIPSCompressedMode(InstructionMode Mode) {
   return Mode == InstructionMode::MicroMIPS || Mode == InstructionMode::MIPS16;
 }

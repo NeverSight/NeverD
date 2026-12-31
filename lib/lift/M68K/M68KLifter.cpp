@@ -138,9 +138,11 @@ struct State : IntegerLiftState {
   const cs_insn &I;
   const cs_m68k &D;
 
-  explicit State(const cs_insn &I, std::vector<LowOp> &Ops)
-      : IntegerLiftState(I.address, I.size, Ops, Long), I(I),
-        D(I.detail->m68k) {}
+  const Core CPU;
+
+  State(const cs_insn &I, std::vector<LowOp> &Ops, Core CPU)
+      : IntegerLiftState(I.address, I.size, Ops, Long), I(I), D(I.detail->m68k),
+        CPU(CPU) {}
 
   [[noreturn]] void refuse() const {
     throw UnliftedInstruction(Addr, I.mnemonic, I.op_str);
@@ -301,6 +303,13 @@ struct State : IntegerLiftState {
                   {resize(EA, 8), NdVar::scalar(2, 8)});
   }
 
+  void requireDataAlignment(NdVar EA) {
+    // The MC68020 permits unaligned data accesses. A control transfer
+    // still needs an even instruction address on every core.
+    if (CPU != Core::M68020)
+      requireEven(EA);
+  }
+
   Place locate(const Operand &O, uint16_t Bytes) {
     Place P{O, Bytes, {}, 0};
     if (O.type == M68K_OP_IMM || O.type == M68K_OP_REG)
@@ -313,7 +322,7 @@ struct State : IntegerLiftState {
     if (O.address_mode == M68K_AM_REGI_ADDR_POST_INC)
       P.Increment = Delta;
     if (Bytes != 1)
-      requireEven(P.EA);
+      requireDataAlignment(P.EA);
     return P;
   }
 
@@ -356,7 +365,7 @@ struct State : IntegerLiftState {
     if (Value.isReg() && Value.Offset == SP)
       Value = op(NdOp::COPY, Value);
     emit(NdOp::INT_SUB, Stack, {Stack, imm(Long)});
-    requireEven(Stack);
+    requireDataAlignment(Stack);
     emit(NdOp::STORE, {}, {Stack, Value});
   }
 
@@ -408,7 +417,7 @@ struct State : IntegerLiftState {
     auto Base = addressOf(Memory);
     if (!Store && Base.isReg())
       Base = op(NdOp::COPY, Base);
-    requireEven(Base);
+    requireDataAlignment(Base);
     int Offset = 0;
     for (unsigned K = 0; K < 16; ++K) {
       const unsigned Index = Pre ? 15 - K : K;
@@ -417,9 +426,12 @@ struct State : IntegerLiftState {
       if (Pre)
         Offset -= Bytes;
       const auto EA = add(Base, Offset);
-      if (Store)
-        emit(NdOp::STORE, {}, {EA, resize(reg(Index), Bytes)});
-      else
+      if (Store) {
+        auto Value = reg(Index);
+        if (Pre && CPU == Core::M68020 && Value == Base)
+          Value = add(Base, -int32_t(Bytes));
+        emit(NdOp::STORE, {}, {EA, resize(Value, Bytes)});
+      } else
         assign(reg(Index), resize(load(EA, Bytes), Long, true));
       if (!Pre)
         Offset += Bytes;
@@ -768,7 +780,7 @@ struct State : IntegerLiftState {
         refuse();
       const auto Frame = full(A.reg), Stack = full(M68K_REG_A7);
       assign(Stack, Frame);
-      requireEven(Stack);
+      requireDataAlignment(Stack);
       assign(Frame, load(Stack, Long));
       emit(NdOp::INT_ADD, Stack, {Stack, imm(Long)});
       return;
@@ -792,7 +804,7 @@ struct State : IntegerLiftState {
     switch (I.id) {
     case M68K_INS_CLR:
       // On a 68000 CLR to memory reads the old value before writing.
-      if (A.type == M68K_OP_MEM)
+      if (CPU == Core::M68000 && A.type == M68K_OP_MEM)
         (void)read(Dest);
       Value = literal(0, Bytes);
       break;
@@ -820,7 +832,7 @@ struct State : IntegerLiftState {
           Bytes == 1 &&
           (A.type == M68K_OP_MEM || (A.type == M68K_OP_REG && isData(A.reg)))) {
         // As with CLR, the 68000 reads a memory destination first.
-        if (A.type == M68K_OP_MEM)
+        if (CPU == Core::M68000 && A.type == M68K_OP_MEM)
           (void)read(Dest);
         write(Dest, select(predicate(), literal(255, 1), literal(0, 1)));
         return;
@@ -946,10 +958,10 @@ struct State : IntegerLiftState {
 } // namespace
 
 void lift(const cs_insn &I, std::vector<LowOp> &Ops,
-          LowInstructionUndefinedEffects *Undefined) {
+          LowInstructionUndefinedEffects *Undefined, Core CPU) {
   if (!I.detail || I.id == M68K_INS_INVALID)
     throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
-  State S(I, Ops);
+  State S(I, Ops, CPU);
   llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
   std::optional<LowInstructionUndefinedEffects> Draft;
   if (Undefined)

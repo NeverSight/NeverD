@@ -25,6 +25,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/Error.h"
 
 #include <cstdint>
 #include <optional>
@@ -99,6 +100,75 @@ protected:
     return std::nullopt;
   }
 };
+
+TEST_F(M68KInstruction, LaterCoreSelectionIsExplicitForBothDecodePaths) {
+  DecodedInsn Insn;
+  const uint8_t LongBranch[] = {0x60, 0xff, 0, 0, 0, 8};
+  const uint8_t Return[] = {0x4e, 0x74, 0, 4};
+  for (auto Mode : {InstructionMode::M68010, InstructionMode::M68020,
+                    InstructionMode::Default}) {
+    Image.Mode = Mode;
+    ASSERT_TRUE(Dec.init(Image));
+    EXPECT_EQ(Dec.currentMode(), Mode);
+    EXPECT_TRUE(Dec.selectMode(Image, PC));
+    EXPECT_FALSE(Dec.selectMode(Image, PC + 1));
+    const int Size = Mode == InstructionMode::M68020 ? 6 : 2;
+    EXPECT_EQ(Dec.decodeOneLight(LongBranch, 6, PC, Insn), Size);
+    EXPECT_EQ(Dec.decodeOne(LongBranch, 6, PC, Insn), Size);
+    EXPECT_EQ(Dec.decodeOne(Return, 4, PC, Insn),
+              Mode == InstructionMode::Default ? 0 : 4);
+    EXPECT_EQ(Dec.decodeOne(LongBranch, 6, PC + 1, Insn), 0);
+    EXPECT_EQ(Dec.decodeOne(LongBranch, 6, uint64_t{1} << 32, Insn), 0);
+    if (Mode == InstructionMode::M68020) {
+      ASSERT_NO_FATAL_FAILURE(lift(LongBranch));
+      ASSERT_EQ(Ops.back().Opcode, NdOp::BRANCH);
+      EXPECT_EQ(Ops.back().Inputs[0].Offset, PC + 10);
+    }
+  }
+  EXPECT_FALSE(Dec.init(Arch::X64, InstructionMode::M68020));
+  EXPECT_FALSE(Dec.init(Arch::M68K, InstructionMode::Thumb));
+}
+
+TEST_F(M68KInstruction, CoreControlsDataAlignmentAndSavedMovemBase) {
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data() + 1, 0x81020304);
+  for (auto Mode : {InstructionMode::M68020, InstructionMode::M68010,
+                    InstructionMode::Default}) {
+    const bool Later = Mode == InstructionMode::M68020;
+    ASSERT_TRUE(Dec.init(Arch::M68K, Mode));
+    CPU.setRegister(A0, Base + 1);
+    EXPECT_EQ(execute({0x20, 0x10}), Later);
+    if (Later)
+      EXPECT_EQ(CPU.getRegister(D0), 0x81020304u);
+    CPU.setRegister(A0, Base + 32);
+    CPU.setRegister(m68k::SP, Base + 56);
+    // MOVEM.L A0/A7,-(A0) stores the base second. The 68020 stores
+    // the original base minus one transfer, independent of its position.
+    ASSERT_TRUE(execute({0x48, 0xe0, 0, 0x81}));
+    EXPECT_EQ(CPU.getRegister(A0), Base + 24);
+    EXPECT_EQ(read(NdVar::cst(Base + 24, 4), 4), Base + (Later ? 28 : 32));
+    EXPECT_EQ(read(NdVar::cst(Base + 28, 4), 4), Base + 56);
+  }
+}
+
+TEST_F(M68KInstruction, KeepsLaterModeTargetsEvenAndWithinTheAddressSpace) {
+  for (auto Mode : {InstructionMode::M68010, InstructionMode::M68020}) {
+    const auto Preserve = LowInstructionTargetMode::Preserve;
+    auto Target = canonicalizeLowControlTarget(0xfffffffeu, Mode, Preserve);
+    ASSERT_TRUE(bool(Target));
+    EXPECT_EQ(Target->Address, 0xfffffffeu);
+    EXPECT_EQ(Target->Mode, Mode);
+    for (uint64_t Bad : {uint64_t(PC + 1), uint64_t{1} << 32}) {
+      auto Result = canonicalizeLowControlTarget(Bad, Mode, Preserve);
+      EXPECT_FALSE(bool(Result));
+      llvm::consumeError(Result.takeError());
+    }
+    auto Exchange = canonicalizeLowControlTarget(
+        PC, Mode, LowInstructionTargetMode::FromTargetBit0);
+    EXPECT_FALSE(bool(Exchange));
+    llvm::consumeError(Exchange.takeError());
+  }
+}
 
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
@@ -619,25 +689,29 @@ TEST_F(M68KInstruction, EffectiveAddressesAreEvaluatedOnceInOrder) {
   EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
 }
 
-TEST_F(M68KInstruction, MemoryClearAndSetReadBeforeWriting) {
-  for (const uint8_t First : {0x42, 0x50}) {
-    // CLR.B (A0)+ and ST (A0)+ have different size fields.
-    const uint8_t Code[] = {First, uint8_t(First == 0x42 ? 0x18 : 0xd8)};
-    CPU.setRegister(A0, Base);
-    ASSERT_NO_FATAL_FAILURE(lift(Code));
-    bool Loaded = false, Stored = false;
-    for (const auto &Op : Ops) {
-      if (Op.Opcode == NdOp::LOAD)
-        Loaded = true;
-      if (Op.Opcode == NdOp::STORE) {
-        EXPECT_TRUE(Loaded);
-        Stored = true;
+TEST_F(M68KInstruction, MemoryClearAndSetReadBeforeWritingOnlyOn68000) {
+  for (auto Mode : {InstructionMode::M68020, InstructionMode::M68010,
+                    InstructionMode::Default}) {
+    ASSERT_TRUE(Dec.init(Arch::M68K, Mode));
+    for (const uint8_t First : {0x42, 0x50}) {
+      // CLR.B (A0)+ and ST (A0)+ have different size fields.
+      const uint8_t Code[] = {First, uint8_t(First == 0x42 ? 0x18 : 0xd8)};
+      CPU.setRegister(A0, Base);
+      ASSERT_NO_FATAL_FAILURE(lift(Code));
+      bool Loaded = false, Stored = false;
+      for (const auto &Op : Ops) {
+        if (Op.Opcode == NdOp::LOAD)
+          Loaded = true;
+        if (Op.Opcode == NdOp::STORE) {
+          EXPECT_EQ(Loaded, Mode == InstructionMode::Default);
+          Stored = true;
+        }
+        ASSERT_TRUE(CPU.step(Op));
       }
-      ASSERT_TRUE(CPU.step(Op));
+      EXPECT_TRUE(Stored);
+      EXPECT_EQ(CPU.getRegister(A0), Base + 1);
+      EXPECT_EQ(read(NdVar::cst(Base, 4), 1), First == 0x42 ? 0u : 0xffu);
     }
-    EXPECT_TRUE(Stored);
-    EXPECT_EQ(CPU.getRegister(A0), Base + 1);
-    EXPECT_EQ(read(NdVar::cst(Base, 4), 1), First == 0x42 ? 0u : 0xffu);
   }
 }
 

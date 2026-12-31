@@ -419,7 +419,7 @@ private:
   int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                         DecodedInsn &Out);
   /// Install a native integer decoder that uses no Capstone handle.
-  bool initBuiltinInteger(Arch TheArch);
+  bool initBuiltinInteger(Arch TheArch, InstructionMode Mode);
   /// Decode one AVR instruction into the instruction buffer.
   int decodeAVROne(const uint8_t *Bytes, size_t Len, va_t Addr,
                    DecodedInsn &Out);

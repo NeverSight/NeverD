@@ -10,6 +10,7 @@
 #ifndef NEVERD_LIB_DECODE_M68K_M68KDECODER_H
 #define NEVERD_LIB_DECODE_M68K_M68KDECODER_H
 
+#include "neverd/decode/M68K/Core.h"
 #include "neverd/decode/M68K/InstructionIDs.h"
 
 #include "capstone/capstone.h"
@@ -18,8 +19,6 @@
 #include <cstdint>
 
 namespace neverd::m68k {
-
-enum class Core : uint8_t { M68000, M68010, M68020 };
 
 /// The caller owns the instruction and its detail buffer. A failed decode
 /// publishes no size and must not be used for control flow or lifting.

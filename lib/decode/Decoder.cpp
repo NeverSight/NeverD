@@ -41,6 +41,7 @@
 
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -54,6 +55,19 @@
 namespace neverd {
 
 namespace {
+m68k::Core m68kCore(InstructionMode Mode) {
+  switch (Mode) {
+  case InstructionMode::Default:
+    return m68k::Core::M68000;
+  case InstructionMode::M68010:
+    return m68k::Core::M68010;
+  case InstructionMode::M68020:
+    return m68k::Core::M68020;
+  default:
+    llvm_unreachable("invalid 68000 family mode");
+  }
+}
+
 va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
   if (!isMIPS(Target))
     return 0;
@@ -187,8 +201,11 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                         : "unknown instruction mode for decoder\n");
     return false;
   }
+  if (isLaterM68KMode(Mode) && TheArch != Arch::M68K)
+    return false;
   if (isAVR(TheArch) || TheArch == Arch::M68K)
-    return Mode == InstructionMode::Default && initBuiltinInteger(TheArch);
+    return (Mode == InstructionMode::Default || isLaterM68KMode(Mode)) &&
+           initBuiltinInteger(TheArch, Mode);
   cs_arch CsArch;
   cs_mode CsMode;
   std::unique_ptr<X86Lifter> NewX86;
@@ -368,7 +385,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   return true;
 }
 
-bool Decoder::initBuiltinInteger(Arch TheArch) {
+bool Decoder::initBuiltinInteger(Arch TheArch, InstructionMode Mode) {
   // Capstone frees the buffer with the C allocator it took it from.
   auto *NewInsnBuf = static_cast<cs_insn *>(std::calloc(1, sizeof(cs_insn)));
   if (!NewInsnBuf)
@@ -391,7 +408,7 @@ bool Decoder::initBuiltinInteger(Arch TheArch) {
   Handle = 0;
   InsnBuf = NewInsnBuf;
   TargetArch = TheArch;
-  CurrentMode = InstructionMode::Default;
+  CurrentMode = Mode;
   ThumbIT = false;
   ThumbState.resetHandle();
   MIPSISARevision = 0;
@@ -510,6 +527,9 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
   if (Img.Arch == Arch::ARM &&
       !decoder_detail::isARMInstructionAligned(Addr, *Mode))
     return false;
+  if (Img.Arch == Arch::M68K &&
+      (Addr & integerInvalidAddressBits(Img.Arch, RISCV)))
+    return false;
   if (Addr & mipsInvalidAddressBits(Img.Arch, *Mode))
     return false;
   const uint8_t Revision = Img.MIPS ? Img.MIPS->ISARevision : 2;
@@ -581,7 +601,8 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
     return decodeAVROne(Bytes, Len, Addr, Out);
 
   if (TargetArch == Arch::M68K) {
-    if (!m68k::decode({Bytes, Len}, uint32_t(Addr), *InsnBuf, Text))
+    if (!m68k::decode({Bytes, Len}, uint32_t(Addr), *InsnBuf, Text,
+                      m68kCore(CurrentMode)))
       return 0;
     recordPhysicalInsn(InsnBuf, Out);
     return Out.Size;
@@ -891,7 +912,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
         It->second = InvalidVA;
     }
   } else if (TargetArch == Arch::M68K && Insn.Raw) {
-    m68k::lift(*Insn.Raw, Ops, UndefinedEffects);
+    m68k::lift(*Insn.Raw, Ops, UndefinedEffects, m68kCore(CurrentMode));
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }

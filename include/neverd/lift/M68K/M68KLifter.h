@@ -10,6 +10,7 @@
 #ifndef NEVERD_LIFT_M68K_M68KLIFTER_H
 #define NEVERD_LIFT_M68K_M68KLIFTER_H
 
+#include "neverd/decode/M68K/Core.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/IntegerControl.h"
@@ -22,7 +23,8 @@ namespace neverd::m68k {
 
 IntegerControl control(const cs_insn &I);
 void lift(const cs_insn &I, std::vector<LowOp> &Ops,
-          LowInstructionUndefinedEffects *Undefined = nullptr);
+          LowInstructionUndefinedEffects *Undefined = nullptr,
+          Core CPU = Core::M68000);
 
 } // namespace neverd::m68k
 
