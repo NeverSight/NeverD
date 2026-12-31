@@ -4733,8 +4733,11 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     });
   };
 
+  bool HasJump = false;
   std::function<void(std::vector<HighStmt> &, va_t)> Visit;
   Visit = [&](std::vector<HighStmt> &L, va_t Parent) {
+    if (L.empty())
+      return;
     // The addresses of statements L has held. A label search for an address
     // L has none of need not rescan the rest of L for every jump to it:
     // statements leave L freely, and the rewrites that bring one in add it.
@@ -5267,6 +5270,7 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
       }
     }
     for (HighStmt &S : L) {
+      HasJump |= S.Kind == StmtKind::Goto;
       Visit(S.Body, S.Addr);
       Visit(S.ElseBody, 0);
       for (auto &C : S.Cases)
@@ -5277,6 +5281,13 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     }
   };
   Visit(Body, 0);
+
+  // Local folds above also apply to conditionals without jumps. Only
+  // surviving gotos can be spliced, copied past a tail or removed as
+  // fall-throughs. Count them in the traversal of the rewritten lists,
+  // including switch arms and exception handlers.
+  if (!HasJump)
+    return Changed;
 
   // T1g: a block entered only by one goto anywhere in the tree, placed after
   // a terminator and ending in one, is spliced in place of that goto.  The

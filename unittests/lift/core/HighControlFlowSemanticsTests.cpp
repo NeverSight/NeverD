@@ -12594,6 +12594,68 @@ TEST(HighControlFlowSemantics, ImpliedGuardsPreserveSeparateObservations) {
   }
 }
 
+TEST(HighControlFlowSemantics, ConditionalWithoutJumpsStillFoldsItsEmptyArm) {
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = local(0);
+  Branch.ElseBody = {assign(0x1010, 1, 17)};
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 3), Branch, result(0x1020, local(1))};
+  const auto Check = [&] {
+    EXPECT_EQ(execute(F, 0), 17u);
+    EXPECT_EQ(execute(F, 1), 3u);
+  };
+  Check();
+  reduceSingleUseGotos(F.Body, /*SpliceRegions=*/true);
+  Check();
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::If);
+  EXPECT_EQ(F.Body[1].Body.size(), 1u);
+  EXPECT_TRUE(F.Body[1].ElseBody.empty());
+}
+
+TEST(HighControlFlowSemantics,
+     OnlyJumpInACaseDefaultOrHandlerStillFallsThrough) {
+  HighStmt Group;
+  Group.Kind = StmtKind::Block;
+  Group.Addr = 0x1010;
+  Group.Body = {assign(0x1010, 1, 7), jump(0x1014, 0x1020)};
+  const std::vector<HighStmt> Path = {Group, result(0x1020, local(1))};
+  const auto Check = [&](HighStmt Owner) {
+    std::vector<HighStmt> Body = {std::move(Owner)};
+    // The dispatcher also enters the jump. Its address must survive.
+    ASSERT_TRUE(
+        reduceSingleUseGotos(Body, /*SpliceRegions=*/true, {0x1014, 0x1020}));
+    unsigned Anchors = 0;
+    walkStmts(Body, [&](const HighStmt &S) {
+      EXPECT_NE(S.Kind, StmtKind::Goto);
+      if (S.Addr == 0x1014) {
+        EXPECT_EQ(S.Kind, StmtKind::Block);
+        EXPECT_TRUE(S.Body.empty());
+        ++Anchors;
+      }
+    });
+    EXPECT_EQ(Anchors, 1u);
+  };
+
+  HighStmt Switch;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = local(0);
+  Switch.Cases.push_back({1, Path});
+  Check(Switch);
+  Switch.DefaultBody = std::move(Switch.Cases.front().Body);
+  Switch.Cases.front().Body = {result(0x1030, local(0))};
+  Check(Switch);
+
+  HighStmt Try;
+  Try.Kind = StmtKind::SEHTry;
+  Try.Body = {result(0x1030, local(0))};
+  Try.EHClauses.emplace_back();
+  Try.EHClauses.front().HandlerVA = Group.Addr;
+  Try.EHClauseBodies = {Path};
+  Check(Try);
+}
+
 TEST(HighControlFlowSemantics,
      NestedFallthroughArmsKeepOnlyTheirOwnStatements) {
   constexpr unsigned Guards = 128;
