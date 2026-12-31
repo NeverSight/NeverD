@@ -335,6 +335,7 @@ private:
     uint64_t AliasNodes = 0;
     uint64_t StableOffsetProofs = 0;
     uint64_t StableOffsetNodes = 0;
+    uint64_t ScalarReachNodes = 0;
     uint64_t ClosedScalarNodes = 0;
     uint64_t IndexedBaseProofs = 0;
     uint64_t IndexConstraintNodes = 0;

@@ -3135,6 +3135,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     // table offsets).
     if (RemainingScalarReachNodes-- <= 0)
       return false;
+    ++AddressProvenanceWork.ScalarReachNodes;
     ScalarReachState.try_emplace(MemoKey, Reach::Visiting);
     const size_t CutsOnEntry = ReachCuts;
     bool Reaches = false;

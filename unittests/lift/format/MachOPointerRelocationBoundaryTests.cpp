@@ -147,6 +147,10 @@ public:
     return Emitter.AddressProvenanceWork.IndexedBaseNodes;
   }
 
+  static uint64_t scalarReachNodes(const MedLLVMEmitter &Emitter) {
+    return Emitter.AddressProvenanceWork.ScalarReachNodes;
+  }
+
   static uint64_t fragmentReloadProofs(const MedLLVMEmitter &Emitter) {
     return Emitter.AddressProvenanceWork.FragmentReloadProofs;
   }
@@ -31264,6 +31268,10 @@ TEST(LLVMDataPointerInvariantBoundary,
     // share a completed proof of the previous level.
     EXPECT_LE(PathNodes, 4 * Levels + 1);
     EXPECT_EQ(GraphNodes, 0u);
+    // The two inputs of the outer join cover every earlier diamond.
+    // Checking each earlier PHI against its own inputs again is quadratic.
+    EXPECT_LE(MedLLVMProvenanceTestPeer::scalarReachNodes(Emitter),
+              3u * Levels);
     EXPECT_FALSE(
         MedLLVMProvenanceTestPeer::stableOffset(Emitter, F.Address, &Input));
   }
