@@ -668,6 +668,7 @@ def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> Non
     """
     roots = [path for path in dest_bin.iterdir()
              if path.is_file() and not path.is_symlink() and is_cli_executable(path)]
+    roots.extend(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
     reachable = {Path(os.path.abspath(path)) for path in collect_runtime(roots, search)}
     reachable_names = {path.name for path in reachable}
     resolved_reachable: set[Path] | None = None
@@ -861,7 +862,7 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
     source_bin = bin_dir(prefix)
     dest_bin = payload / "bin"
     dest_bin.mkdir(parents=True)
-    search = [source_bin, prefix, prefix / "lib"]
+    search = [source_bin, prefix, prefix / "lib", prefix / "lib64"]
     if (prefix / "NeverD.app" / "Contents" / "Frameworks").is_dir():
         search.append(prefix / "NeverD.app" / "Contents" / "Frameworks")
         search.append(prefix / "NeverD.app" / "Contents" / "MacOS")
@@ -894,7 +895,29 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                 if pe_machine(path) != windows_machine:
                     path.unlink()
 
+    # A desktop install contains more than the linked CPython DLL/shared
+    # object. Keep the matching stdlib and audit its native extensions too.
+    license = Path("share/neverd/licenses/CPython/LICENSE.txt")
+    extensions = []
+    if (prefix / license).is_file():
+        (payload / license.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(prefix / license, payload / license)
+        if windows_machine is not None:
+            for config in source_bin.glob("python3*._pth"):
+                if not config.with_suffix(".dll").is_file():
+                    continue
+                for entry in (config, config.with_suffix(".zip"), *source_bin.glob("*.pyd")):
+                    shutil.copy2(entry, dest_bin)
+        elif platform_id.startswith("linux-"):
+            for folder in ("lib", "lib64"):
+                home = prefix / folder / "python"
+                if (home / "lib").is_dir():
+                    shutil.copytree(home, dest_bin / "python")
+                    extensions = list(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
+                    break
+
     staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
+    staged.extend(extensions)
     if windows_machine is not None:
         runtime = collect_runtime(staged, search, msvc_runtime_dirs=msvc_runtime_dirs,
                                   windows_machine=windows_machine, discover_msvc=True)
@@ -922,7 +945,7 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
     if python_libs:
         copy_python_runtime(dest_bin, python_libs)
-    if python_libs or (source_bin / "sdk").is_dir():
+    if python_libs or (source_bin / "sdk").is_dir() or (prefix / license).is_file():
         copy_python_support(prefix, payload)
 
     licenses = prefix / "bin" / "licenses"
@@ -942,7 +965,9 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
     for path in macho_files:
         if platform_id.startswith("macos-"):
             rewrite_macos(path, dest_bin)
-        elif platform_id.startswith("linux-"):
+        elif platform_id.startswith("linux-") and path.parent == dest_bin:
+            # The nested CPython extensions keep the same relative rpath
+            # back to the engine directory as in the audited desktop tree.
             rewrite_linux(path)
         if path.suffix == "" or path.suffix.lower() == ".exe":
             path.chmod(path.stat().st_mode | stat.S_IEXEC)

@@ -81,12 +81,19 @@ elseif(APPLE)
 else()
   set(_neverd_sdk_dir "${_neverd_engine_libdir}/sdk")
 endif()
-install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/sdk/python/" DESTINATION "${_neverd_sdk_dir}/python"
-  OPTIONAL PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
 cmake_path(GET _neverd_sdk_dir PARENT_PATH _neverd_resource_dir)
-install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/plugins/architectures/zenella"
-  DESTINATION "${_neverd_resource_dir}/plugins/architectures"
-  OPTIONAL PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED OR _neverd_engine_imported)
+  # A standalone GUI can consume an SDK built without CPython.
+  set(_neverd_sdk_optional)
+  if(_neverd_engine_imported AND NOT NEVERD_DESKTOP_PYTHON_RUNTIME)
+    set(_neverd_sdk_optional OPTIONAL)
+  endif()
+  install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/sdk/python/" DESTINATION "${_neverd_sdk_dir}/python"
+    ${_neverd_sdk_optional} PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+  install(DIRECTORY "$<TARGET_FILE_DIR:neverd_shared>/plugins/architectures/zenella"
+    DESTINATION "${_neverd_resource_dir}/plugins/architectures"
+    ${_neverd_sdk_optional} PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+endif()
 if(TARGET neverd)
   install(TARGETS neverd RUNTIME DESTINATION bin)
   if(TARGET neverd-cli)
@@ -126,6 +133,15 @@ if(NEVERD_DESKTOP_PYTHON_RUNTIME)
     PATTERN "vcruntime*.dll" EXCLUDE)
   install(FILES "${NEVERD_DESKTOP_PYTHON_RUNTIME}/LICENSE.txt"
     DESTINATION share/neverd/licenses/CPython)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
+  set(_neverd_python_version "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
+  install(CODE "
+    execute_process(COMMAND \"${Python3_EXECUTABLE}\" -I -S
+      \"${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-gui/stage_linux_python.py\"
+      \"${_neverd_python_version}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
+      \"${_neverd_resource_dir}\" COMMAND_ERROR_IS_FATAL ANY)
+  ")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_property(TARGET neverd-gui PROPERTY INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")

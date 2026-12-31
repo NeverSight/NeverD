@@ -97,6 +97,16 @@ include("@MODULE@")
             self.assertEqual(result.returncode, 0, result.stdout)
         return result
 
+    def test_python_archive_requires_the_official_processor(self):
+        for system, folder in (("Windows", "bin"), ("Linux", "lib64")):
+            with self.subTest(system=system):
+                self.build = self.root / system
+                self.configure(system, "-DNEVERD_PYTHON_PLUGIN_HOST_ENABLED=ON",
+                               f"-D_neverd_resource_dir={folder}")
+                result = self.package(check=False)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"{folder}/plugins/architectures/zenella/zenella.py", result.stdout)
+
     def test_windows_zip(self):
         self.configure("Windows")
         self.package()

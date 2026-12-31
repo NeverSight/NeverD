@@ -119,6 +119,29 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def test_cli_keeps_desktop_python_runtime_with_the_processor(self):
+        for platform, folder, files in (
+                ("windows-x64", "bin", ("python312.dll", "python312.zip",
+                                        "python312._pth", "_ctypes.pyd")),
+                ("linux-x86_64", "lib", ("python/lib/python3.12/encodings/__init__.py",
+                                         "python/lib/python3.12/lib-dynload/_ctypes.so"))):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                prefix = Path(directory) / "stage"
+                cli = Path(directory) / "cli"
+                write_exe(prefix / "bin" / ("neverd.exe" if folder == "bin" else "neverd"))
+                license = Path("share/neverd/licenses/CPython/LICENSE.txt")
+                write_exe(prefix / license)
+                files += ("plugins/architectures/zenella/zenella.py",
+                          "sdk/python/neverd_plugin/__init__.py")
+                for name in (*files, "other.zip", "other._pth"):
+                    write_exe(prefix / folder / name)
+                pack.stage_payload(prefix, cli, platform)
+                for name in files:
+                    self.assertTrue((cli / "bin" / name).is_file(), name)
+                self.assertTrue((cli / license).is_file())
+                self.assertFalse((cli / "bin/other.zip").exists())
+                self.assertFalse((cli / "bin/other._pth").exists())
+
     def test_cli_relocates_only_the_bundled_processor_with_the_sdk(self):
         for folder in ("bin", "lib", "lib64", "NeverD.app/Contents/Resources"):
             with self.subTest(folder=folder), tempfile.TemporaryDirectory() as directory:
