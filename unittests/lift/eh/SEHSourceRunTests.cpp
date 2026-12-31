@@ -481,10 +481,12 @@ TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
 /// pointer returned or saved separately sees a later change through either
 /// alias, including when the reader is the external printf.
 TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
-  for (const char *Level : {"-O0", "-O1"}) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
-        {{"image_text_tables.c"}, "held 850 850 850\nvia 1 1 Xcd Xcd", Level});
+        {{"image_text_tables.c"},
+         "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo",
+         Level});
   }
 }
 

@@ -56,11 +56,25 @@ APART void show_address(char *FromCall) {
          FromCall, Held);
 }
 
+static char Other[] = "lmno";
+static char *const Choices[] = {Message + 1, Other + 1};
+
+APART char *choose(unsigned Index) { return Index ? Other + 1 : Message + 1; }
+
+APART void show_choice(unsigned Index) {
+  char *Selected = choose(Index);
+  Held = Choices[Index];
+  Selected[1] = (char)('Y' + Index);
+  printf("pick %d %s %s\n", Selected == Held, Selected, Held);
+}
+
 int main(void) {
   for (int N = 1; N <= 3; ++N)
     show(N);
   save_address();
   show_address(address());
+  show_choice(0);
+  show_choice(1);
   return 0;
 }
 
