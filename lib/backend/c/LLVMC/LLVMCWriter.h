@@ -187,12 +187,15 @@ public:
   std::string sourceFunctionResultType(const llvm::Function &Function) const;
   static bool canNarrowIntegerParameter(const llvm::Argument &Arg,
                                         const NdType &Declared);
-  /// \p Fn's C declaration of \p Declarator; with \p Params, of its first
-  /// that many parameters only.
-  std::string
-  sourceFunctionDeclaration(const llvm::Function &Fn,
-                            llvm::StringRef Declarator,
-                            std::optional<unsigned> Params = std::nullopt);
+  struct PrototypeParameters {
+    unsigned Fixed;
+    bool Variadic;
+  };
+  /// \p Fn's C declaration of \p Declarator, with the projected parameters
+  /// when a source prototype decides which arguments it takes.
+  std::string sourceFunctionDeclaration(
+      const llvm::Function &Fn, llvm::StringRef Declarator,
+      std::optional<PrototypeParameters> Params = std::nullopt);
   /// The C name of global \p Name: the module names a global by its symbol
   /// (cNameOfLLVMName), but a declaration of an import by the name its
   /// import entry lists, which is already the C name on some formats.
@@ -758,11 +761,10 @@ public:
   /// (userPrototype): the unit declares it as the user does, not through the
   /// header that declares the C library's routine of the name.
   bool userDeclaresRoutine(llvm::StringRef CName) const;
-  /// How many arguments the calls to \p Callee pass where its prototype
-  /// decides them (printedCallArgLimit), which its declaration then takes;
-  /// none where its machine parameters do.
-  std::optional<unsigned>
-  prototypedParamCount(const llvm::Function &Callee) const;
+  /// The parameters the source prototype declares, including the boundary
+  /// between named and variadic arguments. None for a machine declaration.
+  std::optional<PrototypeParameters>
+  prototypeParameters(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
   /// Whether the local function passes its first argument to the UCRT

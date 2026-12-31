@@ -3611,17 +3611,16 @@ LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
   return "__attribute__((stdcall)) ";
 }
 
-std::string
-LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
-                                       llvm::StringRef Declarator,
-                                       std::optional<unsigned> Params) {
+std::string LLVMCWriter::sourceFunctionDeclaration(
+    const llvm::Function &Fn, llvm::StringRef Declarator,
+    std::optional<PrototypeParameters> Params) {
   auto *FT = Fn.getFunctionType();
-  const unsigned Count =
-      Params ? std::min(*Params, FT->getNumParams()) : FT->getNumParams();
+  const unsigned Count = Params ? Params->Fixed : FT->getNumParams();
+  const bool Variadic = Params ? Params->Variadic : FT->isVarArg();
   std::string Result = definitionConvention(Fn).str() +
                        sourceFunctionResultType(Fn) + " " + Declarator.str() +
                        "(";
-  if (Count == 0 && !FT->isVarArg()) {
+  if (Count == 0 && !Variadic) {
     Result += "void";
   } else if (Count) {
     const auto &Types = definitionSourceTypes(Fn);
@@ -3642,7 +3641,7 @@ LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
             FT->getParamType(I),
             Fn.getAttributes().hasParamAttr(I, LLVMSourceSignedParameter));
     }
-    if (FT->isVarArg())
+    if (Variadic)
       Result += ", ...";
   }
   // ISO C before C23 cannot spell only `...`: preserve the existing
@@ -3650,13 +3649,10 @@ LLVMCWriter::sourceFunctionDeclaration(const llvm::Function &Fn,
   return Result + ")";
 }
 
-/// The stack bytes the first \p Params parameters of \p Fn (all without)
-/// take on i386, each a multiple of four.
-static uint64_t argumentSlotBytes(const llvm::Function &Fn,
-                                  std::optional<unsigned> Params) {
+/// The stack bytes the first \p Count parameters of \p Fn take on i386,
+/// each a multiple of four.
+static uint64_t argumentSlotBytes(const llvm::Function &Fn, unsigned Count) {
   const llvm::DataLayout &Layout = Fn.getParent()->getDataLayout();
-  const unsigned Count = std::min(Params.value_or(Fn.arg_size()),
-                                  static_cast<unsigned>(Fn.arg_size()));
   uint64_t Bytes = 0;
   for (unsigned I = 0; I < Count; ++I)
     Bytes += llvm::alignTo(
@@ -3853,7 +3849,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
 
     // Calls the callee's prototype decides pass as many arguments as it
     // takes (printedCallArgLimit), which the declaration takes too.
-    const std::optional<unsigned> Params = prototypedParamCount(Fn);
+    const auto Params = prototypeParameters(Fn);
     if (isMIPS(Opts.TheArch)) {
       OS << mips::sourceCompilerCAttribute(
           Opts.TheArch, Img ? Img : Opts.Image,
@@ -3878,7 +3874,9 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     if (Fn.isDeclaration() && !SourceImportPrototypes.count(Name))
       if (const auto Pops = StdcallPops.find(Name);
           Pops != StdcallPops.end() && Pops->second &&
-          *Pops->second == argumentSlotBytes(Fn, Params))
+          !(Params ? Params->Variadic : Fn.isVarArg()) &&
+          *Pops->second ==
+              argumentSlotBytes(Fn, Params ? Params->Fixed : Fn.arg_size()))
         OS << "__attribute__((stdcall)) ";
     if (const auto Record =
             Fn.isDeclaration() ? mipsRecordDeclaration(Fn) : std::nullopt) {

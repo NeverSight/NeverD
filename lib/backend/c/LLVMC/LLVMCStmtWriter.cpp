@@ -8082,6 +8082,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const auto *Function = SourceImport    ? SourceImport
                          : DebugFunction ? &*DebugFunction
                                          : nullptr;
+  // An external source prototype can put the ellipsis before the last
+  // concrete machine operand. The call-site type owns indirect calls.
+  const auto *CallType = Call.getFunctionType();
+  unsigned VariadicFrom =
+      CallType->isVarArg() ? CallType->getNumParams() : Call.arg_size();
+  if (DirectCallee && DebugFunction && DebugFunction->IsVariadic && !Library &&
+      !Synthetic && !needsCallSiteCType(Call))
+    if (const auto Params = prototypeParameters(*DirectCallee);
+        Params && Params->Variadic)
+      VariadicFrom = Params->Fixed;
   const bool SourceRecord =
       Function &&
       ((Library && Function->Name == Library.Name) || SourceImport ||
@@ -8238,10 +8248,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
         throw std::runtime_error("invalid source scalar argument");
       Argument = "(" + Spelling.str() + ")(" + Argument + ")";
     } else if (Operand->getType()->isIntegerTy(64) &&
-               llvm::isa<llvm::ConstantInt>(Operand) &&
-               Source >= Call.getFunctionType()->getNumParams() &&
-               Call.getFunctionType()->isVarArg() && !BoundedVarargs &&
-               !PointerSpelling) {
+               llvm::isa<llvm::ConstantInt>(Operand) && !BoundedVarargs &&
+               !PointerSpelling && Source >= VariadicFrom) {
       // No parameter converts a literal at an ellipsis. A small or negative
       // i64 otherwise becomes an int, losing the high word or a stack slot.
       Argument = "(uint64_t)(" + Argument + ")";

@@ -4353,8 +4353,8 @@ static bool oneValuePerParameter(const FunctionSym &FS, Arch TheArch,
   });
 }
 
-std::optional<unsigned>
-LLVMCWriter::prototypedParamCount(const llvm::Function &Callee) const {
+std::optional<LLVMCWriter::PrototypeParameters>
+LLVMCWriter::prototypeParameters(const llvm::Function &Callee) const {
   // printedCallArgLimit's prototype case: parameters, and a result returned
   // through a hidden pointer counted unless a member's `this` precedes it.
   // A callee the lift declared variadic, as calls that pass more registers
@@ -4370,8 +4370,18 @@ LLVMCWriter::prototypedParamCount(const llvm::Function &Callee) const {
   if (Indirect && FS->Params.front().first == "this")
     return std::nullopt;
   const size_t Limit = FS->Params.size() + (Indirect ? 1 : 0);
-  return static_cast<unsigned>(
-      std::min<size_t>(Limit, Callee.getFunctionType()->getNumParams()));
+  const auto *Type = Callee.getFunctionType();
+  // A declaration can have a concrete register type for each argument of
+  // the lifted call. The source still takes the unnamed arguments at an
+  // ellipsis. Do not move that boundary into a definition's parameters or
+  // invent named arguments the machine declaration lacks.
+  if (FS->IsVariadic &&
+      (!Callee.isDeclaration() || Opts.PreserveLLVMFunctionTypes ||
+       Limit > Type->getNumParams()))
+    return std::nullopt;
+  return PrototypeParameters{
+      static_cast<unsigned>(std::min<size_t>(Limit, Type->getNumParams())),
+      FS->IsVariadic || Type->isVarArg()};
 }
 
 bool LLVMCWriter::looksLikeHiddenSretOperand(const llvm::Value *Arg) const {
@@ -4699,7 +4709,7 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
         return Clamp(Layout->Positions);
     // If the record declaration could not be projected, the fallback still
     // passes the recovered machine operands. Its source arity may be smaller,
-    // as it is where a parameter takes two values (prototypedParamCount).
+    // as it is where a parameter takes two values (prototypeParameters).
     if (c_library::standaloneIntegerRecord(*FS, Opts) ||
         !oneValuePerParameter(*FS, Opts.TheArch, Opts.Format))
       return Have;

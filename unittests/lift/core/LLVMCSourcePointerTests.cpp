@@ -54,6 +54,127 @@ public:
   bool hasInfo() const override { return true; }
 };
 
+TEST(LLVMCSourcePointers, VariadicDebugParametersKeepTheMachineTail) {
+  // A call can be lifted with a concrete type for every occupied register.
+  // Only the named parameter precedes the ellipsis. The negative word must
+  // still reach va_arg as an entire machine word, not a default int.
+  for (bool Fixed : {false, true}) {
+    SCOPED_TRACE(Fixed);
+    llvm::LLVMContext Context;
+    llvm::Module Module("debug-tail", Context);
+    auto *I32 = llvm::Type::getInt32Ty(Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Signature = Fixed
+                          ? llvm::FunctionType::get(I64, {I32, I64, I64}, false)
+                          : llvm::FunctionType::get(I64, {I32}, true);
+    auto *Reader = llvm::Function::Create(
+        Signature, llvm::GlobalValue::ExternalLinkage, "read_tail", Module);
+    auto *Forward = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "forward_words", Module);
+    rewrite_source::setOriginalVA(*Reader, 0x2000);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Forward));
+    Builder.CreateRet(
+        Builder.CreateCall(Reader, {Builder.getInt32(7), Forward->getArg(0),
+                                    Builder.getInt64(-1)}));
+    PointerContext Debug;
+    auto &Function = Debug.Functions[0x2000];
+    Function.Addr = 0x2000;
+    Function.Name = "read_tail";
+    Function.Params = {{"tag", NdType::makeInt(4, false)}};
+    Function.ReturnType = NdType::makeInt(8, false);
+    Function.IsVariadic = true;
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("read_tail(uint32_t, ...)"), std::string::npos)
+        << Source;
+    const std::string Program = Source + R"c(
+#include <stdarg.h>
+uint64_t read_tail(uint32_t tag, ...) {
+  va_list ap;
+  va_start(ap, tag);
+  uint64_t first = va_arg(ap, uint64_t);
+  uint64_t last = va_arg(ap, uint64_t);
+  va_end(ap);
+  return tag == 7 && last == UINT64_MAX ? first : 0;
+}
+int main(void) {
+  uint64_t word = UINT64_C(0x100000003);
+  return forward_words(word) != word;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
+TEST(LLVMCSourcePointers, VariadicHintsCannotEraseMachineParameters) {
+  enum class Form { Preserve, Missing, NonPlatform, Empty, Definition };
+  for (Form F : {Form::Preserve, Form::Missing, Form::NonPlatform, Form::Empty,
+                 Form::Definition}) {
+    SCOPED_TRACE(static_cast<unsigned>(F));
+    llvm::LLVMContext Context;
+    llvm::Module Module("machine-tail", Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Reader = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64, I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "read_pair", Module);
+    rewrite_source::setOriginalVA(*Reader, 0x2000);
+    const bool Defined = F == Form::Definition;
+    if (Defined) {
+      llvm::IRBuilder<> Body(
+          llvm::BasicBlock::Create(Context, "entry", Reader));
+      Body.CreateRet(Reader->getArg(1));
+    }
+    auto *Forward = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "forward_pair", Module);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Forward));
+    Builder.CreateRet(
+        Builder.CreateCall(Reader, {Builder.getInt64(1), Forward->getArg(0)}));
+    PointerContext Debug;
+    auto &Function = Debug.Functions[0x2000];
+    Function.Addr = 0x2000;
+    Function.Name = "read_pair";
+    Function.ReturnType = NdType::makeInt(8, false);
+    Function.IsVariadic = true;
+    Function.PlatformConvention = F != Form::NonPlatform;
+    if (F != Form::Empty)
+      Function.Params.emplace_back("tag", Function.ReturnType);
+    if (F == Form::Missing) {
+      Function.Params.emplace_back("word", Function.ReturnType);
+      Function.Params.emplace_back("more", Function.ReturnType);
+    }
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    Options.PreserveLLVMFunctionTypes = F == Form::Preserve;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    if (!Defined) {
+      EXPECT_NE(Source.find("read_pair(uint64_t, uint64_t)"), std::string::npos)
+          << Source;
+      Source += R"c(
+uint64_t read_pair(uint64_t tag, uint64_t word) { return word; }
+)c";
+    }
+    Source += R"c(
+int main(void) {
+  uint64_t word = UINT64_C(0x100000003);
+  return forward_pair(word) != word;
+}
+)c";
+    source_call_execution_test::compileAndRun(Source, {"-O2"});
+  }
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
