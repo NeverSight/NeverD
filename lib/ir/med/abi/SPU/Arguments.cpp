@@ -13,6 +13,7 @@
 #include "neverd/ir/med/SPU/Arguments.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/lift/SPU/SPURegisters.h"
@@ -51,15 +52,17 @@ void recoverLeaf(MedFunc &Func) {
       Func.ExactRegisterParameters || Func.StackArgumentsOnly ||
       !Func.IntegerArgumentRegisters.empty() || Func.SourceTypeHint ||
       Func.SourceParametersBound || Func.IsVariadic ||
-      !Func.CallInfos.empty() || Func.ReturnsNoValue ||
-      !Func.MultiReturn.empty() ||
+      !Func.CallInfos.empty() || !Func.MultiReturn.empty() ||
       Func.TypedParams.size() != Func.Params.size())
     return;
   auto &Block = Func.Blocks.front();
   auto &Ops = Block.Ops;
-  if (Ops.empty() || Ops.back().Opcode != NdOp::RETURN || !Block.Phis.empty() ||
-      !Block.Preds.empty() || !Block.Succs.empty() ||
-      !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+  if (Ops.empty() || !Block.Phis.empty() || !Block.Preds.empty() ||
+      !Block.Succs.empty() || !Block.ExceptionalPreds.empty() ||
+      !Block.ExceptionalSuccs.empty())
+    return;
+  const bool Returns = Ops.back().Opcode == NdOp::RETURN;
+  if (Returns ? Func.ReturnsNoValue : Ops.back().Opcode != NdOp::INTRINSIC)
     return;
   const auto End = llvm::find_if_not(Ops, entryWord);
   auto Entries = llvm::make_range(Ops.begin(), End);
@@ -80,9 +83,19 @@ void recoverLeaf(MedFunc &Func) {
   bool Result = false;
   for (const auto &Op : llvm::reverse(Ops)) {
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-        Op.Opcode == NdOp::INTRINSIC)
+        (Op.Opcode == NdOp::RETURN && &Op != &Ops.back()))
       return;
-    if (!Result && Op.Output.Kind == MedVar::Reg &&
+    // Byte demand includes every effect operand, even for a discarded
+    // result or a write before STOP. Only a stopping effect may end the leaf.
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      if (!hasValidMedIntrinsicId(Op))
+        return;
+      const auto E = effect(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
+      if (!E || !spuEffectMedShapeIsValid(Op, Arch::SPU, *E) ||
+          E->terminates() != (&Op == &Ops.back()))
+        return;
+    }
+    if (Returns && !Result && Op.Output.Kind == MedVar::Reg &&
         Op.Output.RegOff == TRI.IntReturnReg) {
       Demand.need(Op.Output, medBytesOf(Op.Output));
       Result = true;
@@ -102,7 +115,7 @@ void recoverLeaf(MedFunc &Func) {
     if (Nonpreferred(Op))
       Packed.set(I);
   }
-  if (Result && Count < Func.Params.size()) {
+  if ((!Returns || Result) && Count < Func.Params.size()) {
     for (unsigned I = Count; I < Func.Params.size(); ++I) {
       const auto &P = Func.Params[I];
       if (P.RegOff != word(kFirstArgument + I) || P.Size != kWordBytes ||

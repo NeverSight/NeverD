@@ -53,7 +53,7 @@ using ELF = llvm::object::ELF32BE;
 struct ImageFile {
   ELF::Ehdr Header{};
   std::array<ELF::Phdr, 2> Programs{};
-  alignas(16) std::array<uint8_t, 80> Text{};
+  alignas(16) std::array<uint8_t, 96> Text{};
   std::array<uint8_t, 16> Data{};
   std::array<ELF::Shdr, 5> Sections{};
   char Names[38] = "\0.text\0.data\0.shstrtab\0.fini\0.SpuGUID";
@@ -102,6 +102,18 @@ struct ImageFile {
     llvm::support::endian::write32be(Text.data(), 0x18010183);     // a $3,$3,$4
     llvm::support::endian::write32be(Text.data() + 4, 0x35000000); // bi $0
     llvm::support::endian::write32be(Data.data(), 0x12345678);
+  }
+
+  void instructions(llvm::ArrayRef<uint32_t> Words) {
+    ASSERT_LE(Words.size(), Text.size() / spu::kInstructionBytes);
+    Sections[1].sh_size = Words.size() * spu::kInstructionBytes;
+    Programs[0].p_filesz = Text.size();
+    Programs[0].p_memsz = Text.size();
+    auto *At = Text.data();
+    for (uint32_t Word : Words) {
+      llvm::support::endian::write32be(At, Word);
+      At += spu::kInstructionBytes;
+    }
   }
 
   llvm::MemoryBufferRef buffer() const {
@@ -294,14 +306,7 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
       0x3e00020c, 0x3e000183, 0x35000000, // orx $3,$3; bi $0
       0x3e00020c, 0x18014183, 0x35000000  // a $3,$3,$5; bi $0
   };
-  File.Sections[1].sh_size = sizeof(Code);
-  File.Programs[0].p_filesz = File.Text.size();
-  File.Programs[0].p_memsz = File.Text.size();
-  auto *At = File.Text.data();
-  for (uint32_t Word : Code) {
-    llvm::support::endian::write32be(At, Word);
-    At += spu::kInstructionBytes;
-  }
+  File.instructions(Code);
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   auto Add = [&](va_t Start, unsigned Bytes, const char *Name) {
@@ -370,14 +375,7 @@ TEST(SPUImage, InsertionsExposeOnlyTheWordsReadByTheSource) {
       0x40800005, 0x3ec00206, 0xb0614186, 0x35000000,
       // il $5,0; cdd $6,0($4); shufb $3,$3,$5,$6; orx $3,$3; bi $0
       0x40800005, 0x3ee00206, 0xb0614186, 0x3e000183, 0x35000000};
-  File.Sections[1].sh_size = sizeof(Code);
-  File.Programs[0].p_filesz = File.Text.size();
-  File.Programs[0].p_memsz = File.Text.size();
-  auto *At = File.Text.data();
-  for (uint32_t Word : Code) {
-    llvm::support::endian::write32be(At, Word);
-    At += spu::kInstructionBytes;
-  }
+  File.instructions(Code);
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   auto First = Symbol::makeFunc(0, 16);
@@ -411,6 +409,103 @@ int main(void) {
         if ((uint32_t)inserted(0x82100408u, i) != ((i & 12) ? 0 : 0x82100408u) ||
             (uint32_t)two_words(pair, i) != 0x90618424u)
             return 1;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
+  ImageFile File;
+  File.instructions({// rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
+                     0x01a00e83, 0x21a00e03, 0x01e00c03, 0x35000000,
+                     // rdch $3,$ch29; il $3,37; bi $0
+                     0x01a00e83, 0x40801283, 0x35000000,
+                     // fscrwr $5,$3; fscrrd $3; bi $0
+                     0x77400185, 0x73000003, 0x35000000,
+                     // csflt $3,$3,127; fscrrd $3; orx $3,$3; bi $0
+                     0x76870183, 0x73000003, 0x3e000183, 0x35000000,
+                     // rchcnt $4,$ch24; rchcnt $3,$ch24; a $3,$3,$4; bi $0
+                     0x01e00c04, 0x01e00c03, 0x18010183, 0x35000000,
+                     // wrch $ch28,$3; stop 0x102; invalid encoding
+                     0x21a00e03, 0x00000102, 0x01a04000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  auto Add = [&](va_t Start, unsigned Bytes, const char *Name) {
+    auto S = Symbol::makeFunc(Start, Bytes);
+    S.Name = Name;
+    Image->Symbols.push_back(std::move(S));
+  };
+  Add(0, 16, "forward_event");
+  Add(16, 12, "discard_event");
+  Add(28, 12, "replace_status");
+  Add(40, 16, "update_status");
+  Add(56, 16, "check_twice");
+  Add(72, 12, "send_and_stop");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 6u);
+    for (const auto &F : R.MedFuncs) {
+      const bool Packed = F.Name == "replace_status" ||
+                          F.Name == "update_status" ||
+                          F.Name == "send_and_stop";
+      ASSERT_EQ(F.Params.size(), Packed ? 1u : 0u) << F.Name;
+      if (Packed)
+        EXPECT_EQ(F.Params.front().Size, spu::kQuadwordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+typedef unsigned __int128 quad;
+static jmp_buf stopped;
+static unsigned count, path, signal_code;
+static quad event, saved, status;
+quad neverd_spu_rdch(unsigned channel) {
+    path = path * 10 + (channel == 29 ? 1 : 9);
+    return event;
+}
+void neverd_spu_wrch(unsigned channel, quad value) {
+    path = path * 10 + (channel == 28 ? 2 : 9);
+    saved = value;
+}
+unsigned neverd_spu_rchcnt(unsigned channel) {
+    path = path * 10 + (channel == 24 ? 3 : 9);
+    return ++count;
+}
+quad neverd_spu_fscrrd(void) { return status; }
+void neverd_spu_fscrwr(quad value) { status = value; }
+void neverd_spu_raise_fpscr(quad value) { status |= value; }
+_Noreturn void neverd_spu_stop(unsigned code) {
+    signal_code = code;
+    longjmp(stopped, 1);
+}
+int main(void) {
+    event = (quad)0xf1234567u << 96 | (quad)0x33333333u << 32 | 5;
+    if (forward_event() != 1 || path != 123 || saved != event)
+        return 1;
+    if (discard_event() != 37 || path != 1231)
+        return 2;
+    if (check_twice() != 5 || path != 123133)
+        return 3;
+    if (replace_status(event) != (0xf1234567u & 0xf07u))
+        return 4;
+    status = (quad)0x400 << 96;
+    if (update_status((quad)1 << 32) != 0x403 ||
+        status != ((quad)0x400 << 96 | (quad)3 << 32))
+        return 5;
+    saved = 0;
+    if (!setjmp(stopped)) {
+        send_and_stop(event);
+        return 6;
+    }
+    if (signal_code != 0x102 || saved != event || path != 1231332)
+        return 7;
     return 0;
 }
 )c");
