@@ -5192,9 +5192,11 @@ TEST(LLVMCPointerAddresses, CtorKeepsIntegerAddressSource) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, MgrOS, Options, nullptr, nullptr, Copy));
   MgrOS.flush();
-  EXPECT_NE(MgrSource.find("CStringT_ctor((void *)(uintptr_t)(arg0), "
-                           "GetManager((void *)(uintptr_t)(arg0)));"),
-            std::string::npos)
+  EXPECT_NE(
+      MgrSource.find(
+          "CStringT_ctor((void *)(uintptr_t)(arg0), "
+          "((uint64_t)(uintptr_t)(GetManager((void *)(uintptr_t)(arg0)))));"),
+      std::string::npos)
       << MgrSource;
   expectCSyntax("#include <stdint.h>\n" + MgrSource, "x86_64-pc-windows-msvc",
                 true);
@@ -5638,8 +5640,12 @@ TEST(LLVMCPointerAddresses, CtorResultLoadedFromHomeStaysAssigned) {
   ASSERT_TRUE(
       LLVMCEmitter().emit(Module, OS, Options, nullptr, nullptr, Function));
   OS.flush();
-  EXPECT_NE(Source.find("= CStringT_ctor("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("= ((uint64_t)(uintptr_t)(CStringT_ctor("),
+            std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("use_made("), std::string::npos) << Source;
+  expectCSyntax("#include <stdint.h>\n" + Source, "x86_64-pc-windows-msvc",
+                true);
 }
 
 TEST(LLVMCPointerAddresses, SingleUseCallInlinesThroughRegisterHome) {

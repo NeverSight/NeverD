@@ -805,7 +805,8 @@ public:
   /// library routine returns as the integer that holds it, and the result a
   /// callee that returns nothing leaves undefined as zero.
   static bool needsCallSiteCType(const llvm::CallBase &Call);
-  std::string callResult(const llvm::CallBase &Call, std::string Expr) const;
+  std::string callResult(const llvm::CallBase &Call, std::string Expr,
+                         const MsvcCallee *Synthetic) const;
   /// MSVC ctor/dtor that returns `this` and whose result is unread. A store
   /// into an alloca that nothing loads does not count. Print the call as a
   /// statement in a non-void function too.

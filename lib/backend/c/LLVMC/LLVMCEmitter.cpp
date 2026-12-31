@@ -3446,8 +3446,19 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
   return {};
 }
 
+namespace {
+/// Floating and vector arguments require the fixed prototype. In particular,
+/// an ellipsis would promote a scalar float to double at the call.
+bool canUseSyntheticMemberPrototype(const llvm::Function &Fn) {
+  return llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
+    return Type->isFloatingPointTy() || Type->isVectorTy();
+  });
+}
+} // namespace
+
 std::string LLVMCWriter::callResult(const llvm::CallBase &Call,
-                                    std::string Expr) const {
+                                    std::string Expr,
+                                    const MsvcCallee *Synthetic) const {
   llvm::Type *Type = Call.getType();
   if (const auto *Callee = Call.getCalledFunction())
     if (const auto Complex = readLLVMSourceComplexResult(
@@ -3481,9 +3492,17 @@ std::string LLVMCWriter::callResult(const llvm::CallBase &Call,
   if (calleeReturnsNothing(Call))
     return Undefined;
   if (const auto *Callee = Call.getCalledFunction();
-      Callee && Type->isIntegerTy() && !needsCallSiteCType(Call) &&
-      definitionSourceTypes(*Callee).Result.Type)
-    return "((" + typeToCLLVM(Type) + ")(uintptr_t)(" + Expr + "))";
+      Callee && Type->isIntegerTy() && !needsCallSiteCType(Call)) {
+    // The synthetic declaration, like a projected definition, may return
+    // a pointer where LLVM carries the address in an integer register.
+    const bool MemberPointer =
+        Synthetic &&
+        (Synthetic->ReturnKind == MsvcReturnKind::VoidPtr ||
+         Synthetic->ReturnKind == MsvcReturnKind::WCharPtr) &&
+        canUseSyntheticMemberPrototype(*Callee);
+    if (MemberPointer || definitionSourceTypes(*Callee).Result.Type)
+      return "((" + typeToCLLVM(Type) + ")(uintptr_t)(" + Expr + "))";
+  }
   const LibraryCallee Library = libraryCallee(Call);
   if (!Library)
     return Expr;
@@ -3967,10 +3986,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
           !EmittedGlobalNames.count(Record) &&
           SyntheticRecords.insert(Record).second)
         OS << "typedef struct " << Record << " " << Record << ";\n";
-      // C passes no float where a prototype says `...`, but a double.
-      if (llvm::none_of(Fn.getFunctionType()->params(), [](llvm::Type *Type) {
-            return Type->isFloatingPointTy() || Type->isVectorTy();
-          })) {
+      if (canUseSyntheticMemberPrototype(Fn)) {
         OS << msvcSyntheticPrototype(
             Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall, Stem);
         const auto [Label, Comment] = LinkLabel(Fn, Name);

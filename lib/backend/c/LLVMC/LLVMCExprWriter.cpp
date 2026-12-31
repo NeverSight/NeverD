@@ -5472,7 +5472,10 @@ bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
   if (!CI)
     return false;
   for (const llvm::User *U : CI->users()) {
-    if (llvm::isa<llvm::ReturnInst>(U))
+    // A non-void caller returning the constructed object consumes the
+    // address even when a join has folded into a direct return.
+    if (llvm::isa<llvm::ReturnInst>(U) &&
+        (Msvc->Kind == MsvcCalleeKind::Dtor || InferredVoid))
       continue;
     const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
     if (!UI)

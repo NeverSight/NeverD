@@ -547,6 +547,60 @@ int main(void) { return try_tiles() != UINT64_C(0x100000005); }
   }
 }
 
+TEST(LLVMCSourcePointers, SyntheticMemberPointersReturnThroughTheMachineWord) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Crate_ctor(ptr)
+    declare i64 @Crate_assign(ptr, ptr)
+    define i64 @select_crate(ptr %slot, ptr %other, i32 %action) {
+    entry:
+      %test = icmp eq i32 %action, 0
+      br i1 %test, label %create, label %copy
+    create:
+      %created = call i64 @Crate_ctor(ptr %slot)
+      br label %done
+    copy:
+      %assigned = call i64 @Crate_assign(ptr %slot, ptr %other)
+      br label %done
+    done:
+      %chosen = phi i64 [ %created, %create ], [ %assigned, %copy ]
+      ret i64 %chosen
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("void* Crate_ctor("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("void* Crate_assign("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+struct Crate { uint64_t item; };
+static int calls;
+void *Crate_ctor(Crate *p, ...) {
+  ++calls; p->item = 5; return p;
+}
+void *Crate_assign(Crate *p, Crate *other) {
+  ++calls; p->item = other->item; return p;
+}
+int main(void) {
+  Crate first = {0}, second = {42};
+  if (select_crate(&first, &second, 0) != (uintptr_t)&first ||
+      first.item != 5 || calls != 1) return 1;
+  return select_crate(&first, &second, 1) != (uintptr_t)&first ||
+         first.item != 42 || second.item != 42 || calls != 2;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=int-conversion"});
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

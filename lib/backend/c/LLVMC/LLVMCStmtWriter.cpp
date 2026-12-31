@@ -8468,7 +8468,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   if (returnsIntegerRegisterPair(Call))
     return "__builtin_bit_cast(" + typeToCLLVM(Call.getType()) + ", " + Expr +
            ")";
-  return Statement ? Expr : callResult(Call, std::move(Expr));
+  return Statement ? Expr : callResult(Call, std::move(Expr), Synthetic);
 }
 
 namespace {
