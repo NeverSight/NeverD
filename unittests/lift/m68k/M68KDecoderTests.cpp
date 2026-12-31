@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace {
 using namespace neverd;
@@ -87,6 +88,23 @@ TEST_F(M68KDecoder, RejectsImpossibleAddressesBeforeLifting) {
   EXPECT_TRUE(decode({0x51, 0x48}));        // SUBQ.W #8,A0
   EXPECT_TRUE(decode({0x01, 0x3c, 0, 1}));  // dynamic BTST of immediate
   EXPECT_TRUE(decode({0x4e, 0x90}));        // JSR (A0)
+}
+
+TEST_F(M68KDecoder, SignedImmediatesKeepTheirEncodedBits) {
+  for (int Value = INT8_MIN; Value <= INT8_MAX; ++Value) {
+    const auto Encoded = static_cast<uint8_t>(Value);
+    ASSERT_TRUE(decode({0x76, Encoded}));
+    ASSERT_EQ(I.id, M68K_INS_MOVEQ);
+    EXPECT_EQ(Detail.m68k.operands[0].imm, Encoded);
+    EXPECT_EQ(I.op_str, "#" + std::to_string(Value) + ", d3");
+  }
+  ASSERT_TRUE(decode({0x4e, 0x56, 0xff, 0xf0}));
+  EXPECT_STREQ(I.op_str, "a6, #-16");
+  EXPECT_EQ(Detail.m68k.operands[1].imm, 0xfff0u);
+  ASSERT_TRUE(decode({0x4e, 0x50, 0x80, 0x00}));
+  EXPECT_STREQ(I.op_str, "a0, #-32768");
+  ASSERT_TRUE(decode({0x00, 0x00, 0x00, 0xff}));
+  EXPECT_STREQ(I.op_str, "#$ff, d0");
 }
 
 TEST_F(M68KDecoder, NormalizesMasksAndPreservesAddressSideEffects) {

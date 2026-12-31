@@ -611,13 +611,21 @@ const char *regName(m68k_reg R) {
   }
 }
 
-void printOperand(llvm::raw_ostream &OS, const Operand &O, uint32_t Address) {
+void printOperand(llvm::raw_ostream &OS, m68k_insn Id, const Operand &O,
+                  uint32_t Address) {
   switch (O.type) {
   case M68K_OP_REG:
     OS << regName(O.reg);
     return;
   case M68K_OP_IMM:
-    OS << "#$" << llvm::format_hex_no_prefix(O.imm, 1);
+    // MOVEQ sign-extends a byte. LINK adds a signed word to the stack
+    // pointer. Keep the encoded field intact for lifting.
+    if (Id == M68K_INS_MOVEQ)
+      OS << '#' << llvm::SignExtend32<8>(O.imm);
+    else if (Id == M68K_INS_LINK)
+      OS << '#' << llvm::SignExtend32<16>(O.imm);
+    else
+      OS << "#$" << llvm::format_hex_no_prefix(O.imm, 1);
     return;
   case M68K_OP_BR_DISP:
     OS << '$'
@@ -684,7 +692,7 @@ void print(const Reader &R, cs_insn &Insn) {
   for (unsigned I = 0; I < R.D.op_count; ++I) {
     if (I)
       OS << ", ";
-    printOperand(OS, R.D.operands[I], Insn.address);
+    printOperand(OS, R.Op.Id, R.D.operands[I], Insn.address);
   }
   const size_t Size = std::min(Text.size(), sizeof(Insn.op_str) - 1);
   std::memcpy(Insn.op_str, Text.data(), Size);
