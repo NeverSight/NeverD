@@ -473,6 +473,89 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, DoubleArithmeticKeepsFullArgumentsAndOrderedStatusEffects) {
+  ImageFile File;
+  File.instructions({// dfm $3,$3,$4; bi $0
+                     0x59c10183, 0x35000000,
+                     // dfnms $3,$4,$5; bi $0
+                     0x6bc14203, 0x35000000,
+                     // dfma $3,$4,$5; il $3,42; bi $0
+                     0x6b814203, 0x40801503, 0x35000000,
+                     // fesd $3,$3; frds $3,$3; bi $0
+                     0x77000183, 0x77200183, 0x35000000,
+                     // frds $3,$3; fscrrd $3; orx $3,$3; bi $0
+                     0x77200183, 0x73000003, 0x3e000183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "product");
+  addFunction(*Image, 8, 8, "subtract_product");
+  addFunction(*Image, 16, 12, "discard_product");
+  addFunction(*Image, 28, 12, "round_trip");
+  addFunction(*Image, 40, 16, "round_flags");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 5u);
+    for (const auto &F : R.MedFuncs) {
+      const bool Fused =
+          F.Name == "subtract_product" || F.Name == "discard_product";
+      ASSERT_EQ(F.Params.size(), Fused                 ? 3u
+                                 : F.Name == "product" ? 2u
+                                                       : 1u)
+          << F.Name;
+      for (const auto &Param : F.Params)
+        EXPECT_EQ(Param.Size, spu::kQuadwordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace;
+static quad left, right, accumulator, status;
+quad neverd_spu_dfm(quad a, quad b) {
+    trace = 1;
+    return a == left && b == right ? b : 0;
+}
+quad neverd_spu_dfnms(quad a, quad b, quad c) {
+    trace = 2;
+    return a == left && b == right && c == accumulator ? c : 0;
+}
+quad neverd_spu_dfma(quad a, quad b, quad c) {
+    trace = a == left && b == right && c == accumulator ? 3 : 4;
+    return a;
+}
+quad neverd_spu_fscrrd(void) { trace = trace * 10 + 5; return status; }
+void neverd_spu_raise_fpscr(quad mask) { trace = trace * 10 + 6; status |= mask; }
+int main(void) {
+    left = (quad)7 << 96 | (quad)9 << 32 | 1;
+    right = (quad)19 << 96 | (quad)11 << 64 | 2;
+    accumulator = (quad)23 << 96 | (quad)13 << 32 | 3;
+    if (product(left, right) != 19 || trace != 1)
+        return 1;
+    if (subtract_product(accumulator, left, right) != 23 || trace != 2)
+        return 2;
+    if (discard_product(accumulator, left, right) != 42 || trace != 3)
+        return 3;
+    trace = 0;
+    quad singles = (quad)0x3f800005 << 96 | (quad)0x80000001u << 32;
+    if (round_trip(singles) != 0x3f800005 || trace != 656 ||
+        status != (quad)0x100 << 32)
+        return 4;
+    trace = 0;
+    quad doubles = (quad)0x3ff00000 << 96 | (quad)1 << 64 | 0x7ff0000000000001ULL;
+    if (round_flags(doubles) != 0xf00 || trace != 565 ||
+        status != ((quad)0x800 << 64 | (quad)0x700 << 32))
+        return 5;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
   ImageFile File;
   File.instructions({// rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0

@@ -2240,9 +2240,9 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
          << Name << "(";
       if (E.Selector)
         OS << "unsigned int";
-      if (E.DataBytes)
-        OS << (E.Selector ? ", " : "") << "unsigned __int128";
-      if (!E.Selector && !E.DataBytes)
+      for (unsigned I = 0; I < E.Quadwords; ++I)
+        OS << (E.Selector || I ? ", " : "") << "unsigned __int128";
+      if (!E.Selector && !E.Quadwords)
         OS << "void";
       OS << ");\n";
     }

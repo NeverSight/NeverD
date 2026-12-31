@@ -16,6 +16,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/SPU/Instruction.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
@@ -180,6 +181,20 @@ struct State : IntegerLiftState {
     return Result;
   }
 
+  // Each operation reads its two rounding modes and updates sticky flags.
+  // Keep both slices in one effect even if a later word write kills RT.
+  bool doubleArithmetic(Intrinsic Id) {
+    const auto A = quadword(D.ra());
+    const auto B = quadword(D.rb());
+    NdVar Result = makeTemp(kQuadwordBytes);
+    if (effect(Id)->Quadwords == 3)
+      emitIntrinsic(Id, Result, {A, B, quadword(D.rt())});
+    else
+      emitIntrinsic(Id, Result, {A, B});
+    write(D.rt(), unpack(Result));
+    return true;
+  }
+
   bool stateAccess() {
     switch (D.opcode()) {
     case Opcode::STOP:
@@ -196,6 +211,20 @@ struct State : IntegerLiftState {
     case Opcode::DSYNC:
       emitVoidIntrinsic(Intrinsic::SPUDataSync);
       return true;
+    case Opcode::DFA:
+      return doubleArithmetic(Intrinsic::SPUDoubleAdd);
+    case Opcode::DFS:
+      return doubleArithmetic(Intrinsic::SPUDoubleSubtract);
+    case Opcode::DFM:
+      return doubleArithmetic(Intrinsic::SPUDoubleMultiply);
+    case Opcode::DFMA:
+      return doubleArithmetic(Intrinsic::SPUDoubleMultiplyAdd);
+    case Opcode::DFMS:
+      return doubleArithmetic(Intrinsic::SPUDoubleMultiplySubtract);
+    case Opcode::DFNMA:
+      return doubleArithmetic(Intrinsic::SPUDoubleNegativeMultiplyAdd);
+    case Opcode::DFNMS:
+      return doubleArithmetic(Intrinsic::SPUDoubleNegativeMultiplySubtract);
     case Opcode::FSCRWR:
       // RT is only a scheduling hint. It receives no value.
       emitVoidIntrinsic(Intrinsic::SPUWriteFPSCR, {quadword(D.ra())});

@@ -3533,16 +3533,17 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     }
     if (const auto Effect = spu::effect(E.IntrinsicId)) {
       if (Opts.TheArch != Arch::SPU || !E.IntrinsicOutputs.empty() ||
-          E.Operands.size() !=
-              unsigned(Effect->Selector) + (Effect->DataBytes != 0) ||
+          E.Operands.size() != unsigned(Effect->Selector) + Effect->Quadwords ||
           (E.Type ? E.Type->Size : 0) != Effect->ResultBytes ||
           (Effect->Selector &&
            (!E.Operands[0] || E.Operands[0]->Kind != ExprKind::Const ||
-            !Effect->acceptsSelector(E.Operands[0]->ConstVal))) ||
-          (Effect->DataBytes &&
-           (!E.Operands.back() || !E.Operands.back()->Type ||
-            E.Operands.back()->Type->Size != Effect->DataBytes)))
+            !Effect->acceptsSelector(E.Operands[0]->ConstVal))))
         throw std::runtime_error("invalid SPU instruction effect");
+      for (unsigned I = 0; I < Effect->Quadwords; ++I) {
+        const auto &Data = E.Operands[Effect->Selector + I];
+        if (!Data || !Data->Type || Data->Type->Size != spu::kQuadwordBytes)
+          throw std::runtime_error("invalid SPU quadword input");
+      }
     }
     if (integer_memory::owns(E.IntrinsicId)) {
       if (E.Operands.empty() || E.Operands.front()->Kind != ExprKind::Const)

@@ -10,18 +10,25 @@
 ///
 //===----------------------------------------------------------------------===//
 
-// ID, stable value, source name, result bytes, selector, data bytes.
+// ID, stable value, source name, result bytes, selector, quadword inputs.
 NEVERD_SPU_EFFECT(SPUReadFPSCR, 18166, "neverd_spu_fscrrd", 16, false, 0)
-NEVERD_SPU_EFFECT(SPUWriteFPSCR, 18167, "neverd_spu_fscrwr", 0, false, 16)
-NEVERD_SPU_EFFECT(SPURaiseFPSCR, 18168, "neverd_spu_raise_fpscr", 0, false, 16)
+NEVERD_SPU_EFFECT(SPUWriteFPSCR, 18167, "neverd_spu_fscrwr", 0, false, 1)
+NEVERD_SPU_EFFECT(SPURaiseFPSCR, 18168, "neverd_spu_raise_fpscr", 0, false, 1)
 NEVERD_SPU_EFFECT(SPUReadChannel, 18169, "neverd_spu_rdch", 16, true, 0)
-NEVERD_SPU_EFFECT(SPUWriteChannel, 18170, "neverd_spu_wrch", 0, true, 16)
+NEVERD_SPU_EFFECT(SPUWriteChannel, 18170, "neverd_spu_wrch", 0, true, 1)
 NEVERD_SPU_EFFECT(SPUChannelCount, 18171, "neverd_spu_rchcnt", 4, true, 0)
 NEVERD_SPU_EFFECT(SPUReadSpecial, 18172, "neverd_spu_mfspr", 16, true, 0)
-NEVERD_SPU_EFFECT(SPUWriteSpecial, 18173, "neverd_spu_mtspr", 0, true, 16)
+NEVERD_SPU_EFFECT(SPUWriteSpecial, 18173, "neverd_spu_mtspr", 0, true, 1)
 NEVERD_SPU_EFFECT(SPUSync, 18174, "neverd_spu_sync", 0, false, 0)
 NEVERD_SPU_EFFECT(SPUChannelSync, 18175, "neverd_spu_syncc", 0, false, 0)
 NEVERD_SPU_EFFECT(SPUDataSync, 18176, "neverd_spu_dsync", 0, false, 0)
 NEVERD_SPU_EFFECT(SPUStop, 18177, "neverd_spu_stop", 0, true, 0)
 NEVERD_SPU_EFFECT(SPUStopD, 18178, "neverd_spu_stopd", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUDoubleAdd, 18179, "neverd_spu_dfa", 16, false, 2)
+NEVERD_SPU_EFFECT(SPUDoubleSubtract, 18180, "neverd_spu_dfs", 16, false, 2)
+NEVERD_SPU_EFFECT(SPUDoubleMultiply, 18181, "neverd_spu_dfm", 16, false, 2)
+NEVERD_SPU_EFFECT(SPUDoubleMultiplyAdd, 18182, "neverd_spu_dfma", 16, false, 3)
+NEVERD_SPU_EFFECT(SPUDoubleMultiplySubtract, 18183, "neverd_spu_dfms", 16, false, 3)
+NEVERD_SPU_EFFECT(SPUDoubleNegativeMultiplyAdd, 18184, "neverd_spu_dfnma", 16, false, 3)
+NEVERD_SPU_EFFECT(SPUDoubleNegativeMultiplySubtract, 18185, "neverd_spu_dfnms", 16, false, 3)
 #undef NEVERD_SPU_EFFECT

@@ -14,6 +14,7 @@
 #define NEVERD_IR_INTRINSICS_SPU_EFFECTS_H
 
 #include "neverd/Common.h"
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include <cstdint>
@@ -25,7 +26,7 @@ struct Effect {
   Intrinsic Id;
   unsigned ResultBytes;
   bool Selector;
-  unsigned DataBytes;
+  unsigned Quadwords;
 
   constexpr bool terminates() const {
     return Id == Intrinsic::SPUStop || Id == Intrinsic::SPUStopD;
@@ -41,7 +42,7 @@ struct Effect {
   template <typename Operation, typename ReadConstant>
   bool matches(Arch A, const Operation &Op, ReadConstant Bits) const {
     if (A != Arch::SPU || Op.Opcode != NdOp::INTRINSIC ||
-        Op.NumInputs != 1u + Selector + (DataBytes != 0) ||
+        Op.NumInputs != 1u + Selector + Quadwords ||
         Op.Output.Size != ResultBytes ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
@@ -52,7 +53,10 @@ struct Effect {
         (!Op.Inputs[1].isConst() || Op.Inputs[1].Size != sizeof(uint32_t) ||
          !acceptsSelector(Bits(Op.Inputs[1]))))
       return false;
-    return !DataBytes || Op.Inputs[1 + Selector].Size == DataBytes;
+    for (unsigned I = 0; I < Quadwords; ++I)
+      if (Op.Inputs[1 + Selector + I].Size != kQuadwordBytes)
+        return false;
+    return true;
   }
 };
 

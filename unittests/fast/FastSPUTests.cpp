@@ -114,6 +114,21 @@ TEST(FastSPU, StatusAccessSurvivesEvenIfOnlyOneWordIsReturned) {
       << Out;
 }
 
+TEST(FastSPU, DiscardingAFusedResultStillReadsTheOldDestination) {
+  // dfma $3,$4,$5; il $3,42; bi $0
+  const auto Image = spuWords({0x6b814203, 0x40801503, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "discard"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r3_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r4_in"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("unsigned __int128 r5_in"), std::string::npos) << Out;
+  const auto Call = Out.find("neverd_spu_dfma(");
+  ASSERT_NE(Call, std::string::npos) << Out;
+  EXPECT_LT(Call, Out.find("return ")) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_dfma(", Call + 1), std::string::npos) << Out;
+}
+
 TEST(FastSPU, ControlEffectsKeepDistinctSynchronizationsAndRegisterNumbers) {
   // mfspr $3,$sp5; sync; syncc; dsync; mtspr $sp5,$3; bi $0
   const auto Image = spuWords(

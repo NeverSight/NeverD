@@ -497,6 +497,129 @@ TEST_F(SPUInstruction, RoundDoubleDistinguishesSpecialInputs) {
   expect(5, {0, 0x300, 0x700, 0});
 }
 
+TEST_F(SPUInstruction, DoubleArithmeticUsesTheOldOperandsAndAccumulatesFlags) {
+  set(4, {0x800, 0x100, 7, 3});
+  execute(0x77400200); // Up in slice 0, nearest in slice 1.
+  set(4, {0x3ff00000, 0, 0x3ff00000, 0});
+  set(5, {0x00100000, 0, 0x00100000, 0});
+  execute(0x59814203); // dfa $3,$4,$5
+  expect(3, {0x3ff00000, 1, 0x3ff00000, 0});
+  execute(0x59a14204); // dfs $4,$4,$5
+  expect(4, {0x3ff00000, 0, 0x3ff00000, 0});
+  execute(0x73000005);
+  expect(5, {0x800, 0x900, 0x807, 3});
+
+  set(4, {0x7ff00000, 0, 0x80000000, 1});
+  set(5, {0xfff00000, 0, 0x7ff00000, 0});
+  execute(0x59814203);
+  expect(3, {0x7ff80000, 0, 0x7ff00000, 0});
+  execute(0x59c14205); // dfm $5,$4,$5
+  expect(5, {0xfff00000, 0, 0x7ff80000, 0});
+  execute(0x73000005);
+  expect(5, {0x800, 0xd00, 0xd07, 3});
+}
+
+TEST_F(SPUInstruction, DoubleMultiplyReportsRangeAfterPrecisionRounding) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x00100000, 0, 0x00100000, 0});
+  set(5, {0x3fefffff, 0xffffffff, 0x3fe00000, 0});
+  execute(0x59c14203);
+  expect(3, {0x00100000, 0, 0x00080000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0x1800, 0, 0});
+
+  set(4, {0x500, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x7fefffff, 0xffffffff, 0xffefffff, 0xffffffff});
+  set(5, {0x40000000, 0, 0xbff00000, 0});
+  execute(0x59814203);
+  expect(3, {0x7fefffff, 0xffffffff, 0xffefffff, 0xffffffff});
+  execute(0x73000005);
+  expect(5, {0x500, 0x800, 0x800, 0});
+  set(5, {0x40000000, 0, 0x40000000, 0});
+  execute(0x59c14203);
+  expect(3, {0x7fefffff, 0xffffffff, 0xffefffff, 0xffffffff});
+  execute(0x73000005);
+  expect(5, {0x500, 0x2800, 0x2800, 0});
+}
+
+TEST_F(SPUInstruction, DoubleFusedVariantsReadRTAndRoundOnlyOnce) {
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  // (1 + 2^-52) * (1 - 2^-52) - 1 is exactly -2^-104.
+  set(4, {0x3ff00000, 1, 0x40000000, 0});
+  set(5, {0x3fefffff, 0xfffffffe, 0x40080000, 0});
+  set(3, {0xbff00000, 0, 0x40100000, 0});
+  execute(0x6b814203); // dfma $3,$4,$5
+  expect(3, {0xb9700000, 0, 0x40240000, 0});
+  set(3, {0x3ff00000, 0, 0x40100000, 0});
+  execute(0x6ba14203); // dfms $3,$4,$5
+  expect(3, {0xb9700000, 0, 0x40000000, 0});
+  set(3, {0xbff00000, 0, 0x40100000, 0});
+  execute(0x6be14203); // dfnma $3,$4,$5
+  expect(3, {0x39700000, 0, 0xc0240000, 0});
+  set(3, {0x3ff00000, 0, 0x40100000, 0});
+  execute(0x6bc14203); // dfnms $3,$4,$5
+  expect(3, {0x39700000, 0, 0xc0000000, 0});
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+}
+
+TEST_F(SPUInstruction, DoubleNegationFollowsRoundingAndLeavesNaNsPositive) {
+  set(4, {0xb00, 0, 0, 0});
+  execute(0x77400200);
+  set(4, {0x3ff00000, 0, 0x3ff00000, 0});
+  set(5, {0x3ff00000, 0, 0x3ff00000, 0});
+  set(3, {0x00100000, 0, 0x00100000, 0});
+  execute(0x6be14203);
+  expect(3, {0xbff00000, 1, 0xbff00000, 0});
+  set(3, {0x3ff00000, 0, 0x3ff00000, 0});
+  execute(0x6bc14203);
+  expect(3, {0x80000000, 0, 0, 0});
+  set(3, {0xfff80000, 1, 0x7ff00000, 1});
+  execute(0x6be14203);
+  expect(3, {0x7ff80000, 0, 0x7ff80000, 0});
+  execute(0x73000005);
+  expect(5, {0xb00, 0xa00, 0xe00, 0});
+}
+
+TEST_F(SPUInstruction, DoubleEffectsRequireAllOperandsAndKnownRounding) {
+  set(3, {0, 0, 0, 0});
+  set(4, {0, 0, 0, 0});
+  set(5, {0x7ff00000, 0, 0x7ff00000, 0});
+  translate(0x6b814203);
+  for (const auto &Op : Ops) {
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      EXPECT_FALSE(CPU.step(Op));
+      break;
+    }
+    ASSERT_TRUE(CPU.step(Op));
+  }
+  execute(0x77400200);
+  translate(0x6b814203);
+  unsigned Effects = 0;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      ++Effects;
+      ASSERT_EQ(Op.NumInputs, 4u);
+      auto Short = Op;
+      --Short.NumInputs;
+      EXPECT_FALSE(CPU.step(Short));
+      for (unsigned I = 1; I < Op.NumInputs; ++I) {
+        auto Truncated = Op;
+        Truncated.Inputs[I].Size = spu::kWordBytes;
+        EXPECT_FALSE(CPU.step(Truncated));
+      }
+      break;
+    }
+    ASSERT_TRUE(CPU.step(Op));
+  }
+  EXPECT_EQ(Effects, 1u);
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+}
+
 TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
   set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
   execute(0x762b4203); // cflts $3,$4,0

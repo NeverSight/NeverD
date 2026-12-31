@@ -15,6 +15,8 @@
 
 #include "neverd/ir/low/NdOpEmulator.h"
 
+#include "SPU/DoubleArithmetic.h"
+
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/ir/X86/X87Constant.h"
@@ -47,6 +49,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -828,6 +831,44 @@ bool NdOpEmulator::stepWithState(
       if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
+      if (E->Quadwords >= 2) {
+        auto Status = getRegisterBytes(spu::kFPSCR);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) || !Status ||
+            Status->size() != spu::kQuadwordBytes)
+          return false;
+        // Wide LowIR values use least significant byte first. The SPU
+        // numbers its slices from the high end of the register.
+        namespace endian = llvm::support::endian;
+        std::array<std::array<uint64_t, 2>, 3> Operands{};
+        if (E->Selector || E->Quadwords > Operands.size())
+          return false;
+        for (unsigned I = 0; I < E->Quadwords; ++I) {
+          const auto &Input = Op.Inputs[1 + I];
+          if ((!Input.isReg() && !Input.isTemp() && !Input.isConst()) ||
+              !knownOperandBytes(Input, 0, spu::kQuadwordBytes))
+            return false;
+          const auto Bytes = readOperandBytes(Input);
+          Operands[I] = {endian::read64le(Bytes.data() + sizeof(uint64_t)),
+                         endian::read64le(Bytes.data())};
+        }
+        const auto Control = endian::read32le(
+            Status->data() + spu::kQuadwordBytes - spu::kWordBytes);
+        std::array<uint8_t, spu::kQuadwordBytes> Result;
+        for (unsigned I = 0; I < Operands[0].size(); ++I) {
+          const auto R = spu::evaluateDouble(Id, Operands[0][I], Operands[1][I],
+                                             Operands[2][I],
+                                             (Control >> (10 - 2 * I)) & 3);
+          if (!R)
+            return false;
+          endian::write64le(Result.data() + (1 - I) * sizeof(uint64_t),
+                            R->Bits);
+          auto *Slot = Status->data() + (2 - I) * spu::kWordBytes;
+          endian::write32le(Slot, endian::read32le(Slot) | R->Flags);
+        }
+        writeOutputBytes(Op.Output, Result);
+        setRegisterBytes(spu::kFPSCR, *Status);
+        return true;
+      }
       // No environment is available for external registers, device
       // transactions, synchronization or stop signals.
       if (Id != Intrinsic::SPUReadFPSCR && Id != Intrinsic::SPUWriteFPSCR &&

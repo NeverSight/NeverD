@@ -379,17 +379,17 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
   if (const auto E = spu::effect(IC)) {
     if (!spuEffectMedShapeIsValid(Op, TargetArch, *E))
       return refuseUnhandled();
-    // There is no native SPU TargetMachine. Keep the device transaction
-    // visible as a single effectful runtime call, even for a dead result.
+    // There is no native SPU TargetMachine. Keep device and FPSCR
+    // updates visible as one runtime call, even for a dead result.
     llvm::SmallVector<llvm::Type *, 2> Types;
     llvm::SmallVector<llvm::Value *, 2> Args;
     if (E->Selector)
       Args.push_back(Builder.getInt32(Op.Inputs[1].ConstVal));
-    if (E->DataBytes) {
-      const auto &Data = Op.Inputs[1 + E->Selector];
+    for (unsigned I = 0; I < E->Quadwords; ++I) {
+      const auto &Data = Op.Inputs[1 + E->Selector + I];
       rejectEscapingAddressFragment(Data, "SPU state");
       auto *V = getVar(Data, Builder);
-      if (!V->getType()->isIntegerTy(E->DataBytes * 8))
+      if (!V->getType()->isIntegerTy(spu::kQuadwordBytes * 8))
         return refuseUnhandled();
       Args.push_back(V);
     }
