@@ -3100,15 +3100,24 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // vector-reduction DAG (x64v52_redsw8 hung in this walk).  A visiting
   // mark treats a back-edge as "not a finite reaching path"; a completed
   // miss or hit is reused.  Exhaustion is fail-closed.
-  llvm::DenseMap<std::pair<Key, Key>, uint8_t> ScalarReachState;
+  enum class Reach { Visiting, Hit, Miss, AcyclicMiss };
+  llvm::DenseMap<std::pair<Key, Key>, Reach> ScalarReachState;
+  // An acyclic value walk through a PHI proves that no incoming value
+  // reaches that same PHI. Retain only completed walks on this proof's SSA
+  // graph. A backedge, cut-off path or frame lookup makes that inconclusive.
+  llvm::DenseSet<const PhiNode *> AcyclicPhis;
+  size_t ReachCuts = 0;
   int RemainingScalarReachNodes =
       ::neverd::limits::backend::kMedLLVMAddrResolveRemainingScalarReachNodes;
   std::function<bool(const MedVar &, const Key &, int)> scalarValueReaches =
       [&](const MedVar &Start, const Key &Target, int Depth) -> bool {
     if (Depth >
-            ::neverd::limits::backend::
-                kMedLLVMAddrResolveMedLLVMEmitterValueIsStableAddressOffsetImplScalarValueReachesDepthLimit ||
-        Start.isConst())
+        ::neverd::limits::backend::
+            kMedLLVMAddrResolveMedLLVMEmitterValueIsStableAddressOffsetImplScalarValueReachesDepthLimit) {
+      ++ReachCuts;
+      return false;
+    }
+    if (Start.isConst())
       return false;
     const Key StartKey = keyOf(Start);
     if (StartKey == Target)
@@ -3116,7 +3125,9 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     const auto MemoKey = std::make_pair(StartKey, Target);
     if (auto It = ScalarReachState.find(MemoKey);
         It != ScalarReachState.end()) {
-      return It->second == 3;
+      if (It->second == Reach::Visiting || It->second == Reach::Miss)
+        ++ReachCuts;
+      return It->second == Reach::Hit;
     }
     // Bound unique (node, target) pairs, not every DAG edge.  Memo hits must
     // not consume the allowance, and a budget abort must not be cached as a
@@ -3124,22 +3135,28 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     // table offsets).
     if (RemainingScalarReachNodes-- <= 0)
       return false;
-    ScalarReachState.try_emplace(MemoKey, 1);
+    ScalarReachState.try_emplace(MemoKey, Reach::Visiting);
+    const size_t CutsOnEntry = ReachCuts;
     bool Reaches = false;
     auto explore = [&](const MedVar &Next) {
       if (!Reaches)
         Reaches = scalarValueReaches(Next, Target, Depth + 1);
     };
-    if (const PhiNode *Phi = lookupPhi(Start)) {
-      for (const auto &[Pred, Arg] : Phi->Args)
-        if (classifyPhiIncomingEdge(*Phi, Pred) ==
-            PhiEdgeFeasibility::ProvenFeasible)
+    const PhiNode *Phi = lookupPhi(Start);
+    if (Phi) {
+      for (const auto &[Pred, Arg] : Phi->Args) {
+        const auto Edge = classifyPhiIncomingEdge(*Phi, Pred);
+        if (Edge == PhiEdgeFeasibility::ProvenFeasible)
           explore(Arg);
+        else if (Edge != PhiEdgeFeasibility::Infeasible)
+          ++ReachCuts;
+      }
     } else if (const MedOp *Def = lookupDef(Start);
                Def && Def->NumInputs >= 1) {
       if (auto Forwarded = pointerPreservingInput(*Def)) {
         explore(*Forwarded);
       } else if (Def->Opcode == NdOp::LOAD) {
+        ++ReachCuts;
         if (Def->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
           std::vector<MedVar> Sources;
           if (collectFrameReloadSources(*Def, Sources) && !Sources.empty())
@@ -3188,11 +3205,16 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       }
     }
     if (Reaches)
-      ScalarReachState[MemoKey] = 3;
-    else if (RemainingScalarReachNodes > 0)
-      ScalarReachState[MemoKey] = 2;
-    else
+      ScalarReachState[MemoKey] = Reach::Hit;
+    else if (RemainingScalarReachNodes <= 0)
       ScalarReachState.erase(MemoKey);
+    else if (ReachCuts != CutsOnEntry)
+      ScalarReachState[MemoKey] = Reach::Miss;
+    else {
+      ScalarReachState[MemoKey] = Reach::AcyclicMiss;
+      if (Phi)
+        AcyclicPhis.insert(Phi);
+    }
     return Reaches;
   };
   std::function<bool(const MedVar &, const std::set<Key> &)>
@@ -3729,6 +3751,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
 
     if (const PhiNode *Nested = lookupPhi(Start)) {
       bool SawRecurrence = false;
+      const bool Acyclic = AcyclicPhis.contains(Nested);
       struct PhiArm {
         int Pred = -1;
         MedVar Arg;
@@ -3743,7 +3766,7 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
           return stableOffsetFailure("unknown-phi-edge", Start, Depth);
         Arms.push_back(
             {NestedPred, NestedArg,
-             scalarValueReaches(NestedArg, keyOf(Start), 0) ||
+             (!Acyclic && scalarValueReaches(NestedArg, keyOf(Start), 0)) ||
                  phiIncomingClosesFeasibleControlCycle(*Nested, NestedPred)});
         SawRecurrence |= Arms.back().Recurrent;
       }
