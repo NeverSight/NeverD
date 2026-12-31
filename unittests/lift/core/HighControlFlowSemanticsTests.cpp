@@ -7430,6 +7430,54 @@ TEST(HighControlFlowSemantics, CopyStabilityFollowsAdditionalWrites) {
   Check(Expression);
 }
 
+TEST(HighControlFlowSemantics, AddressedLocalIsNotTheStorageItReads) {
+  auto Read = assign(0x1000, 2, 0);
+  Read.Val = HighExpr::makeLoad(local(9), Read.Dst->Type);
+  auto Address = std::make_shared<HighExpr>();
+  Address->Kind = ExprKind::Addr;
+  Address->Operands = {local(2)};
+  HighStmt Observe;
+  Observe.Kind = StmtKind::Call;
+  Observe.CallExpr = HighExpr::makeCall("observe", 0x2000, {Address});
+  HighFunc F;
+  F.Body = {Read, Observe};
+  // observe(&copy) may modify copy. It must never become observe(&*source).
+  EXPECT_FALSE(inlineAdjacentLoads(F));
+  EXPECT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(Address->Operands[0]->Kind, ExprKind::Var);
+
+  Observe.CallExpr->Operands = {local(2)};
+  F.Body = {Read, Observe};
+  ASSERT_TRUE(inlineAdjacentLoads(F));
+  EXPECT_EQ(Observe.CallExpr->Operands[0], Read.Val);
+}
+
+TEST(HighControlFlowSemantics, AddressedLocalKeepsTheTimeOfACopy) {
+  auto Address = std::make_shared<HighExpr>();
+  Address->Kind = ExprKind::Addr;
+  Address->Operands = {local(1)};
+  HighStmt Remember;
+  Remember.Kind = StmtKind::Call;
+  Remember.CallExpr = HighExpr::makeCall("remember", 0x2000, {Address});
+  auto Value = assign(0x1004, 2, 7);
+  HighStmt Inspect;
+  Inspect.Kind = StmtKind::Call;
+  Inspect.CallExpr = HighExpr::makeCall("inspect", 0x3000, {});
+  auto Copy = assign(0x100c, 1, 0);
+  Copy.Val = local(2);
+  HighFunc F;
+  // inspect() may read the earlier value at the remembered address.
+  F.Body = {Remember, Value, Inspect, Copy};
+  EXPECT_FALSE(foldCopiesIntoDefinitions(F));
+  EXPECT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[1].Dst->Var.Id, 2);
+
+  F.Body = {Value, Inspect, Copy};
+  ASSERT_TRUE(foldCopiesIntoDefinitions(F));
+  EXPECT_EQ(F.Body.size(), 2u);
+  EXPECT_EQ(F.Body[0].Dst->Var.Id, 1);
+}
+
 TEST(HighControlFlowSemantics, CopyStabilityPropagatesALateSelfRead) {
   auto Dependent = assign(0x1000, 1, 0);
   Dependent.Val = local(2);
