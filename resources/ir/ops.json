@@ -1449,6 +1449,24 @@
             "ru": "Точное произведение равно 1 − 2^-54. При слитом вычислении результат ровно −2^-54; при FLOAT_MULT с последующим FLOAT_ADD произведение сначала округлилось бы до 1.0, и результат был бы 0.0.",
             "ar": "الناتج الدقيق هو 1 − 2^-54. في العملية المدمجة تكون النتيجة −2^-54 تمامًا؛ أما مع FLOAT_MULT يليه FLOAT_ADD فيُقرَّب الناتج أولًا إلى 1.0 وتصبح النتيجة 0.0."
           }
+        },
+        {
+          "op": "FLOAT_FMA xmm0:4 = xmm1:4 xmm2:4 xmm3:4",
+          "before": [["xmm1", "0x3fc00000"], ["xmm2", "0x3f800001"], ["xmm3", "0xa1800000"]],
+          "after": [["xmm0", "1.5000001192092896"]],
+          "note": {
+            "en": "The product lies halfway between two single-precision numbers. The tiny negative addend makes the lower one nearer.",
+            "zh-CN": "乘积恰好位于两个相邻的单精度数正中间。加上这个极小的负数后，结果就更接近较小的那个数。",
+            "zh-TW": "乘積恰好位於兩個相鄰的單精度數正中間。加上這個極小的負數後，結果就更接近較小的那個數。",
+            "ja": "積は隣り合う単精度の値のちょうど中間にあります。ごく小さな負の数を足すと、小さいほうの値に近づきます。",
+            "ko": "곱은 이웃한 두 단정밀도 수의 정확한 중간값입니다. 아주 작은 음수를 더하면 더 작은 쪽에 가까워집니다.",
+            "fr": "Le produit est à mi-chemin entre deux nombres consécutifs en simple précision. L’ajout d’un très petit terme négatif le rapproche du plus petit des deux.",
+            "de": "Das Produkt liegt genau zwischen zwei benachbarten Zahlen einfacher Genauigkeit. Der winzige negative Summand bringt das Ergebnis näher an die kleinere Zahl.",
+            "es": "El producto está justo a medio camino entre dos números consecutivos de precisión simple. El diminuto sumando negativo acerca el resultado al menor de los dos.",
+            "it": "Il prodotto è esattamente a metà tra due numeri consecutivi in precisione singola. Il piccolissimo addendo negativo avvicina il risultato al minore dei due.",
+            "ru": "Произведение лежит ровно посередине между соседними числами одинарной точности. Из-за малого отрицательного слагаемого результат ближе к меньшему из них.",
+            "ar": "يقع حاصل الضرب في منتصف المسافة بين عددين متجاورين بالدقة الأحادية. وعند إضافة عدد سالب ضئيل جدًا تصبح النتيجة أقرب إلى الأصغر منهما."
+          }
         }
       ],
       "see": ["FLOAT_MULT", "FLOAT_ADD"]
@@ -1512,6 +1530,24 @@
             "it": "Un float a precisione singola ha 24 bit di precisione, quindi 16777217 (2^24 + 1) viene arrotondato a 16777216.",
             "ru": "У числа одинарной точности 24 бита точности, поэтому 16777217 (2^24 + 1) округляется до 16777216.",
             "ar": "للعدد العائم ذي الدقة الأحادية دقة 24 بتًّا، لذا يُقرَّب 16777217 (2^24 + 1) إلى 16777216."
+          }
+        },
+        {
+          "op": "FLOAT_INT2FLOAT xmm0:4 = rax:8",
+          "before": [["rax", "0x4000004000000001"]],
+          "after": [["xmm0", "4.611686568183202e+18"]],
+          "note": {
+            "en": "The integer is just above the midpoint. Rounding to double precision first would discard the last bit and make it look like a tie.",
+            "zh-CN": "这个整数刚好比中点大一点。如果先舍入到双精度，就会丢掉最低位，看起来像是恰好落在中点上。",
+            "zh-TW": "這個整數略大於中點。如果先捨入到雙精度，就會丟失最低位，看起來像是恰好落在中點上。",
+            "ja": "整数は中点をわずかに上回ります。先に倍精度に丸めると最下位ビットが失われ、ちょうど中点にあるように見えます。",
+            "ko": "이 정수는 중간값보다 조금 큽니다. 먼저 배정밀도로 반올림하면 최하위 비트가 사라져 정확히 중간값인 것처럼 보입니다.",
+            "fr": "L’entier est juste au-dessus du point médian. Un premier arrondi en double précision supprimerait le bit de poids faible et donnerait l’impression d’une égalité des distances.",
+            "de": "Die ganze Zahl liegt knapp über der Mitte. Beim Runden auf doppelte Genauigkeit ginge das letzte Bit verloren und der Wert läge scheinbar genau in der Mitte.",
+            "es": "El entero está justo por encima del punto medio. Redondear primero a doble precisión eliminaría el último bit y haría que pareciera estar justo en el punto medio.",
+            "it": "L’intero supera di poco il punto medio. Un primo arrotondamento in precisione doppia eliminerebbe l’ultimo bit, facendo apparire il valore equidistante dai due estremi.",
+            "ru": "Целое число чуть выше середины интервала. Если сначала округлить его до двойной точности, младший бит потеряется и число окажется ровно посередине.",
+            "ar": "يزيد العدد الصحيح قليلًا عن نقطة المنتصف. لو قُرّب أولًا إلى الدقة المزدوجة لفقد البت الأقل وزنًا وبدا كأنه يقع عند المنتصف تمامًا."
           }
         }
       ],
@@ -2498,6 +2534,24 @@
             "it": "Letto senza segno, 0xfffffffe è 4294967294 (FLOAT_INT2FLOAT darebbe −2).",
             "ru": "Как беззнаковое число 0xfffffffe равно 4294967294 (FLOAT_INT2FLOAT дал бы −2).",
             "ar": "عند قراءته بدون إشارة يكون 0xfffffffe هو 4294967294 (أما FLOAT_INT2FLOAT فيعطي −2)."
+          }
+        },
+        {
+          "op": "FLOAT_UINT2FLOAT xmm0:4 = rax:8",
+          "before": [["rax", "0x8000008000000001"]],
+          "after": [["xmm0", "9.223373136366404e+18"]],
+          "note": {
+            "en": "The top bit is set, but the input is unsigned. The low bit puts it just above the midpoint, so it rounds up.",
+            "zh-CN": "最高位已置位，但输入是无符号数。最低位使它略大于中点，因此舍入到较大的数。",
+            "zh-TW": "最高位已設為一，但輸入是無號數。最低位使它略大於中點，因此捨入到較大的數。",
+            "ja": "最上位ビットが立っていますが、入力は符号なしです。最下位ビットの分だけ中点を上回るため、大きいほうに丸められます。",
+            "ko": "최상위 비트가 켜져 있지만 입력은 부호 없는 수입니다. 최하위 비트 때문에 중간값을 조금 넘어 큰 쪽으로 반올림됩니다.",
+            "fr": "Le bit de poids fort est à un, mais l’entrée n’est pas signée. Le bit de poids faible place la valeur juste au-dessus du point médian, donc elle est arrondie au nombre supérieur.",
+            "de": "Das höchste Bit ist gesetzt, die Eingabe ist aber vorzeichenlos. Das niedrigste Bit hebt den Wert knapp über die Mitte, daher wird aufgerundet.",
+            "es": "El bit más significativo está activado, pero la entrada no tiene signo. El bit menos significativo sitúa el valor justo por encima del punto medio, por lo que se redondea hacia arriba.",
+            "it": "Il bit più significativo è impostato, ma l’ingresso è senza segno. Il bit meno significativo porta il valore appena oltre il punto medio, quindi si arrotonda per eccesso.",
+            "ru": "Старший бит установлен, но входное число беззнаковое. Из-за младшего бита оно чуть выше середины интервала и округляется в большую сторону.",
+            "ar": "البت الأعلى مضبوط، لكن المدخل عدد غير موقّع. يرفع البت الأدنى القيمة قليلًا فوق نقطة المنتصف، فتُقرّب إلى العدد الأكبر."
           }
         }
       ],

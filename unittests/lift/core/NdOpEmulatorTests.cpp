@@ -698,6 +698,37 @@ TEST_F(NdOpEmulatorTest, DivByZeroNoOutput) {
   EXPECT_FALSE(Emu.getRegister(8).has_value());
 }
 
+TEST_F(NdOpEmulatorTest, StrictDivisionRefusesUndefinedQuotientsAndRemainders) {
+  for (uint16_t Bytes : {1, 2, 4, 8}) {
+    const uint64_t Sign = UINT64_C(1) << (Bytes * 8 - 1);
+    const uint64_t Ones = Sign | (Sign - 1);
+    for (auto Code :
+         {NdOp::INT_DIV, NdOp::INT_REM, NdOp::INT_SDIV, NdOp::INT_SREM}) {
+      const bool Signed = Code == NdOp::INT_SDIV || Code == NdOp::INT_SREM;
+      const bool Remainder = Code == NdOp::INT_REM || Code == NdOp::INT_SREM;
+      for (uint64_t Divisor : {UINT64_C(0), UINT64_C(1), Ones}) {
+        SCOPED_TRACE(testing::Message() << unsigned(Code) << ":" << Bytes
+                                        << " bytes / " << Divisor);
+        NdOpEmulator Emu(Img);
+        Emu.setStrictMode(true);
+        LowOp Op;
+        Op.Opcode = Code;
+        Op.Output = NdVar::tmp(0x100, Bytes);
+        Op.addInput(NdVar::scalar(Sign, Bytes));
+        Op.addInput(NdVar::scalar(Divisor, Bytes));
+        if (!Divisor || (Signed && Divisor == Ones)) {
+          EXPECT_FALSE(Emu.step(Op));
+          EXPECT_FALSE(Emu.getRegister(Op.Output.Offset).has_value());
+        } else {
+          ASSERT_TRUE(Emu.step(Op));
+          EXPECT_EQ(Emu.getRegister(Op.Output.Offset),
+                    Remainder ? Sign % Divisor : Sign / Divisor);
+        }
+      }
+    }
+  }
+}
+
 TEST_F(NdOpEmulatorTest, SignedDivAndRem) {
   NdOpEmulator Emu(Img);
   Emu.setRegister(0, static_cast<uint64_t>(-15));
