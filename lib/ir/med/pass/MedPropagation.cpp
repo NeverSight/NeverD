@@ -1012,15 +1012,14 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         uint64_t Result = 0;
         switch (Op.Opcode) {
         case NdOp::INT_LEFT:
-          Result = B->Value >= InBits ? 0 : A->Value << B->Value;
-          break;
         case NdOp::INT_RIGHT:
-          Result = B->Value >= InBits ? 0 : Unsigned(A->Value) >> B->Value;
+        case NdOp::INT_ASHR: {
+          const auto Shifted = medConstantShift(Op, A->Value, B->Value);
+          if (!Shifted)
+            continue;
+          Result = *Shifted;
           break;
-        case NdOp::INT_ASHR:
-          Result = static_cast<uint64_t>(
-              Signed(A->Value) >> (B->Value >= InBits ? InBits - 1 : B->Value));
-          break;
+        }
         case NdOp::INT_EQUAL:
           Result = Unsigned(A->Value) == Unsigned(B->Value);
           break;

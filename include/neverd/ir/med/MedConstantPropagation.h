@@ -16,6 +16,7 @@
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
 #include <optional>
 #include <set>
 
@@ -30,6 +31,12 @@ struct MedVar;
 /// Evaluate a scalar extension or byte slice of a known constant. Keep its
 /// provenance and decline views of addresses or values wider than a word.
 std::optional<MedVar> medConstantView(const MedOp &View, const MedVar &Input);
+
+/// Shift known scalar operands at their declared widths. Return the shifted
+/// input bits before conversion to the destination. A wider operand needs
+/// more than the scalar folder's word; leave that operation intact.
+std::optional<uint64_t> medConstantShift(const MedOp &Op, uint64_t Value,
+                                         uint64_t Count);
 
 /// A boolean fixed by comparing the same, equally sized SSA observation.
 /// Unspecified values and distinct occurrences remain input-dependent.

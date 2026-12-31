@@ -628,41 +628,42 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     Result = Builder.CreateXor(L, R, "xor");
     break;
   }
-  case NdOp::INT_LEFT: {
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR: {
     // Shift operands are bit patterns, but an explicitly relocatable code
     // occurrence must first become ptrtoint(function/blockaddress).  The
     // occurrence-aware helper leaves ordinary ARM MOVT immediates raw even
     // when their numeric value collides with a relocation VA.
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *Zero = llvm::ConstantInt::get(L->getType(), 0);
+    auto ShiftInput = [&](uint8_t Idx) {
+      auto *V = GetRelocatableIdentityInput(Idx);
+      return V->getType()->isPointerTy()
+                 ? Builder.CreatePtrToInt(V, sizeToType(Op.Inputs[Idx].Size))
+                 : V;
+    };
+    auto *L = ShiftInput(0);
+    auto *R = ShiftInput(1);
+    // Only the left operand sets the width and sign bit. Check the complete
+    // unsigned count before narrowing it to LLVM's required operand type.
+    auto *Ty = L->getType();
+    const unsigned Bits = Ty->getIntegerBitWidth();
+    if (R->getType()->getIntegerBitWidth() < Bits)
+      R = Builder.CreateZExt(R, Ty);
     auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *Shifted = Builder.CreateShl(L, Builder.CreateURem(R, Limit), "shl");
-    Result = Builder.CreateSelect(Safe, Shifted, Zero);
-    break;
-  }
-  case NdOp::INT_RIGHT: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *Zero = llvm::ConstantInt::get(L->getType(), 0);
-    auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *Shifted = Builder.CreateLShr(L, Builder.CreateURem(R, Limit), "lshr");
-    Result = Builder.CreateSelect(Safe, Shifted, Zero);
-    break;
-  }
-  case NdOp::INT_ASHR: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
-    unsigned Bits = L->getType()->getIntegerBitWidth();
-    auto *MaxShift = llvm::ConstantInt::get(R->getType(), Bits - 1);
-    auto *Limit = llvm::ConstantInt::get(R->getType(), Bits);
-    auto *Safe = Builder.CreateICmpULT(R, Limit);
-    auto *ClampedR = Builder.CreateSelect(Safe, R, MaxShift);
-    Result = Builder.CreateAShr(L, ClampedR, "ashr");
+    auto *InRange = Builder.CreateICmpULT(R, Limit);
+    if (Op.Opcode == NdOp::INT_ASHR) {
+      auto *Last = llvm::ConstantInt::get(R->getType(), Bits - 1);
+      auto *Count = Builder.CreateSelect(InRange, R, Last);
+      Result =
+          Builder.CreateAShr(L, Builder.CreateZExtOrTrunc(Count, Ty), "ashr");
+      break;
+    }
+    auto *Count = Builder.CreateZExtOrTrunc(Builder.CreateURem(R, Limit), Ty);
+    auto *Shifted = Op.Opcode == NdOp::INT_LEFT
+                        ? Builder.CreateShl(L, Count, "shl")
+                        : Builder.CreateLShr(L, Count, "lshr");
+    Result =
+        Builder.CreateSelect(InRange, Shifted, llvm::ConstantInt::get(Ty, 0));
     break;
   }
   case NdOp::INT_EQUAL: {
