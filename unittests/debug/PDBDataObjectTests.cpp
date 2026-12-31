@@ -15,6 +15,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
+#include "neverd/debug/Limits.h"
 #include "neverd/debug/PDBLoader.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/loader/BinaryImage.h"
@@ -369,6 +370,47 @@ TEST(PDBDataObjects, ADeclaredTypeIsTheOneTheProgramDefines) {
     EXPECT_EQ(Head->Type->Kind, NdTypeKind::Struct);
     EXPECT_EQ(Head->Type->SourceName, "Node");
     EXPECT_EQ(Head->Type->Size, 24u);
+  });
+}
+
+// Several definitions share a display name and a hash bucket. A class with
+// a unique name needs that exact name. A union without one still needs the
+// right kind of record. Look up both sides of a run of unrelated types.
+TEST(PDBDataObjects, ResolvesOnlyTheMatchingDeclarationInATypeBucket) {
+  Program P;
+  const auto Record = [&](llvm::StringRef Unique, unsigned Bytes) {
+    const ClassOptions Options =
+        Bytes ? ClassOptions::HasUniqueName
+              : ClassOptions::HasUniqueName | ClassOptions::ForwardReference;
+    return P.type(ClassRecord(TypeRecordKind::Struct, 0, Options, TypeIndex(),
+                              TypeIndex(), TypeIndex(), Bytes, "Parcel",
+                              Unique));
+  };
+  const TypeIndex Small = Record(".?AUParcel@East@@", 0);
+  const TypeIndex Large = Record(".?AUParcel@West@@", 0);
+  const TypeIndex Unknown = Record(".?AUParcel@North@@", 0);
+  const TypeIndex Choice = P.type(UnionRecord(0, ClassOptions::ForwardReference,
+                                              TypeIndex(), 0, "Parcel", ""));
+  Record(".?AUParcel@East@@", 8);
+  for (size_t I = 0; I < limits::debug::kPDBSignatureRunRecords; ++I)
+    P.array(Int32, (I + 1) * 4);
+  Record(".?AUParcel@West@@", 24);
+  P.type(UnionRecord(0, ClassOptions::None, TypeIndex(), 12, "Parcel", ""));
+  P.variable("Small", 0x10, Small);
+  P.variable("Large", 0x30, Large);
+  P.variable("Choice", 0x60, Choice);
+  P.variable("Unknown", 0x80, Unknown);
+  P.read([](const PDBDebugContext &Context, bool) {
+    for (const auto &[Offset, Size] :
+         {std::pair{0x30u, 24u}, {0x10u, 8u}, {0x60u, 12u}}) {
+      const va_t Address = Data + Offset;
+      EXPECT_EQ(Context.sizedObjectBefore(Address),
+                Extent(std::pair(Address, Size)));
+      const auto Object = Context.resolveDataObject(Address);
+      ASSERT_TRUE(Object && Object->Type);
+      EXPECT_EQ(Object->Type->Size, Size);
+    }
+    EXPECT_EQ(Context.sizedObjectBefore(Data + 0x80), Extent());
   });
 }
 

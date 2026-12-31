@@ -9,9 +9,14 @@
 #include "neverd/debug/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/DebugInfo/CodeView/TypeRecordHelpers.h"
 #include "llvm/DebugInfo/PDB/Native/RawConstants.h"
 #include "llvm/DebugInfo/PDB/Native/RawTypes.h"
+#include "llvm/DebugInfo/PDB/Native/TpiHashing.h"
+#include "llvm/DebugInfo/PDB/Native/TpiStream.h"
+#include "llvm/Support/BinaryStreamArray.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/Error.h"
 
 // Parallel.h includes the Windows SDK for worker stacks. Its IMAGE_SYM_*
 // macros must not precede LLVM's COFF declarations and inline definitions.
@@ -20,12 +25,95 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::pdb_loader_detail;
 using namespace llvm::codeview;
 using llvm::support::endian::read16le;
 using llvm::support::endian::read32le;
+
+PDBTypeDefinitionIndex::PDBTypeDefinitionIndex(llvm::pdb::TpiStream &Stream)
+    : Types(Stream) {
+  const uint32_t First = Types.TypeIndexBegin();
+  const uint32_t Buckets = Types.getNumHashBuckets();
+  const auto Hashes = Types.getHashValues();
+  if (First != TypeIndex::FirstNonSimpleIndex ||
+      Types.TypeIndexEnd() <= First ||
+      Hashes.size() != Types.TypeIndexEnd() - First ||
+      Buckets < llvm::pdb::MinTpiHashBuckets ||
+      Buckets > llvm::pdb::MaxTpiHashBuckets)
+    return;
+
+  // Prepend in reverse so each chain visits candidates in file order.
+  // Read a run at a time, even when the hash stream spans disjoint blocks.
+  // Publish neither table if the stream cannot account for every type.
+  std::vector<uint32_t> Starts(Buckets), Links(Hashes.size());
+  const auto Bytes = Hashes.getUnderlyingStream();
+  constexpr size_t Run = limits::debug::kPDBSignatureRunRecords;
+  for (size_t End = Links.size(); End;) {
+    const size_t Begin = (End - 1) / Run * Run;
+    llvm::ArrayRef<uint8_t> Part;
+    if (auto Err = Bytes.readBytes(Begin * sizeof(uint32_t),
+                                   (End - Begin) * sizeof(uint32_t), Part)) {
+      llvm::consumeError(std::move(Err));
+      return;
+    }
+    while (End > Begin) {
+      --End;
+      const uint32_t Bucket =
+          read32le(Part.data() + (End - Begin) * sizeof(uint32_t));
+      if (Bucket >= Buckets)
+        return;
+      Links[End] =
+          std::exchange(Starts[Bucket], First + static_cast<uint32_t>(End));
+    }
+  }
+  Heads = std::move(Starts);
+  Next = std::move(Links);
+}
+
+std::optional<TypeIndex> PDBTypeDefinitionIndex::find(TypeIndex Forward) const {
+  if (Heads.empty() || Forward.isSimple())
+    return std::nullopt;
+  const auto Record = Types.tryGetType(Forward);
+  if (!Record || !isUdtForwardRef(*Record))
+    return std::nullopt;
+  auto Query = llvm::pdb::hashTagRecord(*Record);
+  if (!Query) {
+    llvm::consumeError(Query.takeError());
+    return std::nullopt;
+  }
+
+  // LLVM's tag hash selects candidates. A declaration with a unique name
+  // requires that name even if the displayed names agree.
+  const auto SameName = [](const auto &Declaration, const auto &Candidate) {
+    if (!Declaration.hasUniqueName())
+      return Declaration.getName() == Candidate.getName();
+    return Candidate.hasUniqueName() &&
+           Declaration.getUniqueName() == Candidate.getUniqueName();
+  };
+  for (uint32_t I = Heads[Query->FullRecordHash % Heads.size()]; I;
+       I = Next[I - TypeIndex::FirstNonSimpleIndex]) {
+    const auto Candidate = Types.tryGetType(TypeIndex(I));
+    if (!Candidate)
+      return std::nullopt;
+    if (Candidate->kind() != Record->kind())
+      continue;
+    auto Match = llvm::pdb::hashTagRecord(*Candidate);
+    if (!Match) {
+      llvm::consumeError(Match.takeError());
+      return std::nullopt;
+    }
+    if (Match->FullRecordHash != Query->FullRecordHash)
+      continue;
+    if (Query->isTag2Record()
+            ? SameName(Query->getTag2Record(), Match->getTag2Record())
+            : SameName(Query->getRecord(), Match->getRecord()))
+      return TypeIndex(I);
+  }
+  return std::nullopt;
+}
 
 PDBTypeStream::PDBTypeStream(const llvm::pdb::PDBFile &File, uint32_t Index)
     : Stream(File, Index) {

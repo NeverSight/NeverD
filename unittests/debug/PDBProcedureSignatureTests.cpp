@@ -1046,6 +1046,33 @@ TEST(PDBFunctionType, AHandlersRecordsNameWhatItsFunctionHas) {
   });
 }
 
+// A declaration without a unique name takes the first matching definition
+// in the type stream. Without the index it stays incomplete, while a direct
+// reference to a definition still carries its size.
+TEST(PDBFunctionType, ResolvesAForwardRecordOnlyWithItsTypeIndex) {
+  for (bool Unindexed : {false, true}) {
+    SCOPED_TRACE(Unindexed);
+    Program P;
+    const TypeIndex Declared = P.named(TypeRecordKind::Struct, "Ticket", 0,
+                                       ClassOptions::ForwardReference);
+    P.record("Ticket", 16);
+    const TypeIndex Other = P.named(TypeRecordKind::Struct, "Ticket", 32);
+    P.add({{0x000, P.function(Declared, {})}, {0x010, P.function(Other, {})}});
+    P.read(
+        [&](const PDBDebugContext &Context) {
+          const auto ViaName = Context.resolveFunction(ImageBase + TextRVA);
+          const auto Direct =
+              Context.resolveFunction(ImageBase + TextRVA + 0x10);
+          ASSERT_TRUE(ViaName && ViaName->ReturnType);
+          ASSERT_TRUE(Direct && Direct->ReturnType);
+          EXPECT_EQ(ViaName->ReturnType->SourceName, "Ticket");
+          EXPECT_EQ(ViaName->ReturnType->Size, Unindexed ? 0u : 16u);
+          EXPECT_EQ(Direct->ReturnType->Size, 32u);
+        },
+        Unindexed);
+  }
+}
+
 TEST(PDBFunctionType, OptionsTellHowASmallRecordComesBack) {
   Program P;
   const TypeIndex Small = P.record("Small", 8);

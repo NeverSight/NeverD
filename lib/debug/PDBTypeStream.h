@@ -29,10 +29,32 @@
 #include <vector>
 
 namespace llvm::pdb {
+class TpiStream;
 struct TpiStreamHeader;
 } // namespace llvm::pdb
 
 namespace neverd::pdb_loader_detail {
+
+/// A type stream's forward declarations and definitions share the same
+/// lookup rules as LLVM's TpiStream::findFullDeclForForwardRef. Keep one
+/// link per type instead of growing a separate vector in each bucket.
+/// The caller serializes access to the stream, which owns the records.
+class PDBTypeDefinitionIndex {
+public:
+  explicit PDBTypeDefinitionIndex(llvm::pdb::TpiStream &Stream);
+
+  /// The matching record in stream order, or none when the declaration
+  /// cannot be resolved. A missing name index supplies no definition.
+  std::optional<llvm::codeview::TypeIndex>
+  find(llvm::codeview::TypeIndex Forward) const;
+
+private:
+  llvm::pdb::TpiStream &Types;
+  /// Both tables hold type indices. Zero ends a chain, since the stream
+  /// only contains non-simple types.
+  std::vector<uint32_t> Heads;
+  std::vector<uint32_t> Next;
+};
 
 /// A stream of type records, by index.
 class PDBTypeStream {

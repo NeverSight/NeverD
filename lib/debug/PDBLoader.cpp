@@ -963,6 +963,7 @@ struct PDBDebugContext::Impl {
     bool Indexed = false;
     bool Valid = false;
     llvm::pdb::TpiStream *Stream = nullptr;
+    std::optional<pdb_loader_detail::PDBTypeDefinitionIndex> Definitions;
     std::map<uint32_t, TypeRef> Cache;
   };
   mutable TypeGraph Tpi;
@@ -1242,6 +1243,8 @@ struct PDBDebugContext::Impl {
   returnDeclaration(llvm::codeview::TypeIndex TI) const;
   void loadRecordParameters(uint32_t ModuleIndex) const;
   void ensureGraph(TypeGraph &Graph, bool UseIpi) const;
+  std::optional<llvm::codeview::TypeIndex>
+  definitionOf(llvm::codeview::TypeIndex Forward, bool UseIpi) const;
   void noteRecordFields(const TypeRef &Named,
                         llvm::codeview::TypeIndex FieldList, bool UseIpi) const;
   void ensureRecordFields(const TypeRef &Ty) const;
@@ -1294,6 +1297,22 @@ void PDBDebugContext::Impl::ensureGraph(TypeGraph &Graph, bool UseIpi) const {
   }
   Graph.Stream = &*StreamOr;
   Graph.Valid = Graph.Stream != nullptr;
+}
+
+std::optional<llvm::codeview::TypeIndex>
+PDBDebugContext::Impl::definitionOf(llvm::codeview::TypeIndex Forward,
+                                    bool UseIpi) const {
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  TypeGraph &Graph = UseIpi ? Ipi : Tpi;
+  ensureGraph(Graph, UseIpi);
+  if (!Graph.Valid || !Graph.Stream)
+    return std::nullopt;
+  if (!Graph.Definitions)
+    Graph.Definitions.emplace(*Graph.Stream);
+  const auto Found = Graph.Definitions->find(Forward);
+  if (Found && *Found != Forward)
+    return Found;
+  return std::nullopt;
 }
 
 void PDBDebugContext::Impl::noteRecordFields(
@@ -1570,23 +1589,9 @@ PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
           udtSpelling(Union.getName(), Union.getUniqueName());
       if (Name.empty())
         return {};
-      if (Union.isForwardRef() && !Self.isNoneType()) {
-        std::optional<llvm::codeview::TypeIndex> Full;
-        {
-          std::lock_guard<std::mutex> Guard(TypeMutex);
-          TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-          ensureGraph(Graph, UseIpi);
-          if (Graph.Valid && Graph.Stream) {
-            auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-            if (FullOr)
-              Full = *FullOr;
-            else
-              llvm::consumeError(FullOr.takeError());
-          }
-        }
-        if (Full && *Full != Self)
+      if (Union.isForwardRef() && !Self.isNoneType())
+        if (auto Full = definitionOf(Self, UseIpi))
           return Recurse(*Full);
-      }
       TypeRef Named =
           NdType::makeNamedRecord(Name, boundedTypeSize(Union.getSize()));
       Named->Passing = NdRecordPassing::Microsoft;
@@ -1600,23 +1605,9 @@ PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
     const std::string Name = udtSpelling(Rec.getName(), Rec.getUniqueName());
     if (Name.empty())
       return {};
-    if (Rec.isForwardRef() && !Self.isNoneType()) {
-      std::optional<llvm::codeview::TypeIndex> Full;
-      {
-        std::lock_guard<std::mutex> Guard(TypeMutex);
-        TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-        ensureGraph(Graph, UseIpi);
-        if (Graph.Valid && Graph.Stream) {
-          auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-          if (FullOr)
-            Full = *FullOr;
-          else
-            llvm::consumeError(FullOr.takeError());
-        }
-      }
-      if (Full && *Full != Self)
+    if (Rec.isForwardRef() && !Self.isNoneType())
+      if (auto Full = definitionOf(Self, UseIpi))
         return Recurse(*Full);
-    }
     // The program follows the Microsoft C++ ABI, whose class traits PDB
     // does not record.
     TypeRef Named =
@@ -1634,23 +1625,9 @@ PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
     const std::string Name = udtSpelling(Rec.getName(), Rec.getUniqueName());
     if (Name.empty())
       return {};
-    if (Rec.isForwardRef() && !Self.isNoneType()) {
-      std::optional<llvm::codeview::TypeIndex> Full;
-      {
-        std::lock_guard<std::mutex> Guard(TypeMutex);
-        TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-        ensureGraph(Graph, UseIpi);
-        if (Graph.Valid && Graph.Stream) {
-          auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-          if (FullOr)
-            Full = *FullOr;
-          else
-            llvm::consumeError(FullOr.takeError());
-        }
-      }
-      if (Full && *Full != Self)
+    if (Rec.isForwardRef() && !Self.isNoneType())
+      if (auto Full = definitionOf(Self, UseIpi))
         return Recurse(*Full);
-    }
     // An enumeration is as wide and signed as its underlying integer, which
     // a convention passes it as.
     const TypeRef Underlying = Recurse(Rec.getUnderlyingType());
@@ -1735,15 +1712,8 @@ uint64_t PDBDebugContext::Impl::declaredBytes(size_t Index) const {
       Types, Data.Declarations.objects()[Index].Type, PtrSize);
   if (!Extent.Named.isNoneType()) {
     joinTypePrefetch();
-    std::lock_guard<std::mutex> Guard(TypeMutex);
-    ensureGraph(Tpi, /*UseIpi=*/false);
-    if (Tpi.Valid && Tpi.Stream) {
-      auto Full = Tpi.Stream->findFullDeclForForwardRef(Extent.Named);
-      if (!Full)
-        llvm::consumeError(Full.takeError());
-      else if (*Full != Extent.Named)
-        Extent = pdb_loader_detail::objectExtent(Types, *Full, PtrSize);
-    }
+    if (auto Full = definitionOf(Extent.Named, /*UseIpi=*/false))
+      Extent = pdb_loader_detail::objectExtent(Types, *Full, PtrSize);
   }
   if (Extent.Bytes == std::numeric_limits<uint64_t>::max())
     Extent.Bytes = 0;
@@ -3403,15 +3373,8 @@ PDBDebugContext::Impl::recordParameter(llvm::codeview::TypeIndex TI,
       if (!ForwardName.empty())
         return std::nullopt;
       ForwardName = C.getName().str();
-      std::lock_guard<std::mutex> Guard(TypeMutex);
-      if (!Tpi.Valid || !Tpi.Stream)
-        return std::nullopt;
-      auto Full = Tpi.Stream->findFullDeclForForwardRef(TI);
-      if (!Full) {
-        llvm::consumeError(Full.takeError());
-        return std::nullopt;
-      }
-      if (*Full == TI)
+      const auto Full = definitionOf(TI, /*UseIpi=*/false);
+      if (!Full)
         return std::nullopt;
       TI = *Full;
       continue;
