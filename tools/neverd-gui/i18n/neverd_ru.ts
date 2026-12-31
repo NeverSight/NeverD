@@ -5535,6 +5535,10 @@ Double-click to go to the declaration.</source>
         <translation>Быстрый просмотр · только текущая функция</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>Быстрый режим пропустил эту функцию (%1). Для полной декомпиляции отключите быстрый режим.</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Быстрый псевдокод, для чтения</translation>
     </message>
@@ -5639,10 +5643,6 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Fast</source>
         <translation>Быстро</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>Быстрый псевдокод пропускает эту функцию: %1. Показана полная декомпиляция.</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>

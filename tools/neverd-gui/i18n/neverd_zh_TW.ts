@@ -5525,6 +5525,10 @@ Double-click to go to the declaration.</source>
         <translation>快速預覽 · 僅目前函式</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>快速模式已略過此函式（%1）。關閉快速模式即可查看完整反編譯結果。</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>快速虛擬碼，供閱讀</translation>
     </message>
@@ -5629,10 +5633,6 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Fast</source>
         <translation>快速</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>快速虛擬碼略去了此函式：%1。正在顯示完整反編譯。</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>

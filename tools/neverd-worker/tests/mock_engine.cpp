@@ -3013,8 +3013,12 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                        {"mapping_status", "unsupported_architecture"},
                        {"reason", "fast decompile reads x86-64 code only"}}
                       .dump());
+    // A preview may be readable before a cross-function fact rules out
+    // the final page. Hold that page at the same gate as a successful read.
     const bool leftOut =
-        path.ends_with("fast-left-out.bin") && address == Base + 16;
+        (path.ends_with("fast-left-out.bin") && address == Base + 16) ||
+        (!preview && path.ends_with("fast-preview.bin") &&
+         address == Base + 48);
     const std::string name =
         "function_" + std::to_string((address - Base) / 16);
     const std::vector<std::string> lines =

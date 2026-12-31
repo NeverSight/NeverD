@@ -7770,13 +7770,43 @@ private slots:
         QStringLiteral("includes and declarations")));
   }
 
-  void fastPseudocodeGivesWayWhereItHasNoText() {
+  void aSkippedFunctionDiscardsItsFastPreview() {
+    QTemporaryDir directory;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    session.setFastViews(true);
+    const auto path = writeFixture(directory, "fast-preview.bin");
+    session.open(path);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    CodeText code(session);
+    QSignalSpy declined(&code, &CodeText::fastDeclined);
+    code.load(Base + 48, "fast");
+    QTRY_VERIFY(code.status().contains("preview") &&
+                code.allText().contains("return 5;"));
+    code.selectAddress(Base + 51);
+    QFile ready(path + ".release-fast");
+    QVERIFY(ready.open(QIODevice::WriteOnly));
+    ready.close();
+    QTRY_VERIFY(!declined.isEmpty() || code.status().contains("x87"));
+    QCOMPARE(declined.size(), 0);
+    QCOMPARE(code.function(), std::optional<Address>(Base + 48));
+    QCOMPARE(code.representation(), QStringLiteral("fast"));
+    QVERIFY(!code.complete());
+    QVERIFY(code.allText().isEmpty());
+    QVERIFY(!code.currentAddress());
+    QVERIFY(!code.findText("return 5;", true));
+    QCOMPARE(CodeTextTestAccess::shownLines(code), QStringList{code.status()});
+    code.load(Base, "fast");
+    QTRY_VERIFY(code.complete());
+    QVERIFY(code.allText().contains("return 7;"));
+  }
+
+  void fastPseudocodeFallsBackOnlyForUnsupportedPrograms() {
     SourceDefaults::instance().setFast(true);
     const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });
     QTemporaryDir directory;
     {
-      // A function the fast route leaves out shows its full decompilation,
-      // and the status line says why; the next function is fast again.
+      // A refusal for one function must not launch a full read or turn off
+      // fast pseudocode for the next function.
       Workbench bench;
       LoadDialogAcceptor loads;
       bench.window->openFile(writeFixture(directory, "fast-left-out.bin"));
@@ -7787,24 +7817,36 @@ private slots:
       bench.action(ActionId::ViewPseudocode)->trigger();
       auto *view = bench.codeView(QStringLiteral("source"));
       QVERIFY(view);
-      QTRY_VERIFY(view->text()->complete() &&
-                  view->text()->representation() == QLatin1String("source"));
-      const auto said = [view](const QString &text) {
-        for (auto *label : view->findChildren<QLabel *>())
-          if (label->text().contains(text))
-            return true;
-        return false;
-      };
-      QTRY_VERIFY(said(QStringLiteral(
-          "Fast pseudocode leaves this function out: it uses the x87 "
-          "register stack. Showing the full decompilation.")));
+      auto *code = view->text();
+      QTRY_VERIFY(code->complete() || code->status().contains("x87"));
+      QCOMPARE(code->representation(), QStringLiteral("fast"));
+      QVERIFY(!code->complete());
+      QVERIFY(code->allText().isEmpty());
+      QVERIFY(!code->currentAddress());
+      const auto diagnostic = QStringLiteral(
+          "Fast skipped this function (it uses the x87 register stack). "
+          "Turn off Fast for full decompilation.");
+      QCOMPARE(code->status(), diagnostic);
+      QCOMPARE(CodeTextTestAccess::shownLines(*code), QStringList{diagnostic});
       auto *fast =
           view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
       QVERIFY(fast && fast->isChecked() && fast->isEnabled());
       view->showFunction(Base);
-      QTRY_VERIFY(view->text()->complete() &&
-                  view->text()->representation() == QLatin1String("fast"));
-      QVERIFY(!said(QStringLiteral("leaves this function out")));
+      QTRY_VERIFY(code->complete());
+      QCOMPARE(code->representation(), QStringLiteral("fast"));
+      QVERIFY(!code->status().contains("x87"));
+      QVERIFY(code->allText().contains("return 7;"));
+      view->showFunction(Base + 16);
+      QTRY_COMPARE(code->status(), diagnostic);
+      fast->click();
+      QTRY_VERIFY(code->complete());
+      QCOMPARE(code->function(), std::optional<Address>(Base + 16));
+      QCOMPARE(code->representation(), QStringLiteral("source"));
+      QVERIFY(!code->allText().isEmpty());
+      QVERIFY(!code->status().contains("x87"));
+      fast->click();
+      QTRY_COMPARE(code->status(), diagnostic);
+      QVERIFY(code->allText().isEmpty());
     }
     {
       // A program the fast route does not read shows the full

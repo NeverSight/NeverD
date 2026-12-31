@@ -1333,60 +1333,13 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           return;
         }
         const auto message = workerDiagnostic(reason);
-        loading_ = false;
-        pendingAddress_.reset();
-        if (representation_ == CodeView::fastRepresentation()) {
-          if (code == QLatin1String("unsupported")) {
-            emit fastDeclined(true, message);
-            return;
-          }
-          // Show a read error in place of any previous document. Only
-          // takePage can report that FAST left this function out.
-          ++DocumentVersion;
-          clearPageData();
-        }
-        placeAfterLoad_.reset();
-        selectAllAfterLoad_ = false;
-        if (refreshPages_) {
-          refreshPages_.reset();
-          interrupted_ = true;
-          status_ = tr("Could not refresh source: %1").arg(message);
-          emit statusChanged();
+        if (representation_ == CodeView::fastRepresentation() &&
+            code == QLatin1String("unsupported")) {
+          loading_ = false;
+          emit fastDeclined(message);
           return;
         }
-        if (!lines_.isEmpty() && sourceOptions_ != renderedOptions_) {
-          sourceOptions_ = renderedOptions_;
-          status_ = tr("Transformation failed: %1").arg(message);
-          emit statusChanged();
-          return;
-        }
-        // Symbolic simplification never keeps a function from showing: its
-        // ordinary source follows.
-        if (sourceOptions_.value("symbolic").toBool()) {
-          showOrdinary(tr("Transformation failed: %1").arg(message));
-          return;
-        }
-        // A refused function reads in no language and names nothing.
-        editNames_.clear();
-        editMetadata_ = true;
-        sourceNames_.clear();
-        sourceNameIndex_.clear();
-        unread_ = 0;
-        if (!pageLanguage_.isEmpty()) {
-          pageLanguage_.clear();
-          emit languageChanged();
-        }
-        lines_.clear();
-        Line line;
-        line.styled.text = message;
-        line.styled.spans = {{0, int(message.size()), Comment, std::nullopt}};
-        lines_.append(std::move(line));
-        ++linesStamp_;
-        widestLine_ = message.size();
-        status_ = message;
-        updateRange();
-        updateView();
-        emit statusChanged();
+        showReadFailure(message);
       },
       boundedFast ? QueryService::QuerySpec::Visible
                   : QueryService::QuerySpec::Normal);
@@ -1394,18 +1347,69 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
     ownerFastRead_ = read;
 }
 
+void CodeText::showReadFailure(const QString &message) {
+  loading_ = false;
+  pendingAddress_.reset();
+  placeAfterLoad_.reset();
+  selectAllAfterLoad_ = false;
+  if (representation_ == CodeView::fastRepresentation()) {
+    // A skipped function or a failed page supersedes any preview, including
+    // its instruction mappings. Leave the full read to the user.
+    ++DocumentVersion;
+    selectedAddress_.reset();
+    clearPageData();
+  } else if (refreshPages_) {
+    refreshPages_.reset();
+    interrupted_ = true;
+    status_ = tr("Could not refresh source: %1").arg(message);
+    emit statusChanged();
+    return;
+  } else if (!lines_.isEmpty() && sourceOptions_ != renderedOptions_) {
+    sourceOptions_ = renderedOptions_;
+    status_ = tr("Transformation failed: %1").arg(message);
+    emit statusChanged();
+    return;
+  } else if (sourceOptions_.value("symbolic").toBool()) {
+    // If simplification failed, keep the ordinary source available.
+    showOrdinary(tr("Transformation failed: %1").arg(message));
+    return;
+  }
+  // A refused function reads in no language and names nothing.
+  editNames_.clear();
+  editMetadata_ = true;
+  sourceNames_.clear();
+  sourceNameIndex_.clear();
+  unread_ = 0;
+  if (!pageLanguage_.isEmpty()) {
+    pageLanguage_.clear();
+    emit languageChanged();
+  }
+  lines_.clear();
+  Line line;
+  line.styled.text = message;
+  line.styled.spans = {{0, int(message.size()), Comment, std::nullopt}};
+  lines_.append(std::move(line));
+  ++linesStamp_;
+  widestLine_ = message.size();
+  status_ = message;
+  updateRange();
+  updateView();
+  emit statusChanged();
+}
+
 std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
-  // Fast pseudocode without the function's text gives way to another view
-  // of the function, which the window chooses: the route does not read the
-  // program, or leaves this function out.
   if (offset == 0 && representation_ == CodeView::fastRepresentation()) {
     const auto mapping = payload.value("mapping_status").toString();
-    const bool program = mapping == QLatin1String("unsupported_architecture") ||
-                         mapping == QLatin1String("unsupported_representation");
-    if (program || payload.contains("left_out")) {
+    if (mapping == QLatin1String("unsupported_architecture") ||
+        mapping == QLatin1String("unsupported_representation")) {
       loading_ = false;
-      emit fastDeclined(
-          program, payload.value(program ? "reason" : "left_out").toString());
+      emit fastDeclined(payload.value("reason").toString());
+      return std::nullopt;
+    }
+    if (payload.contains("left_out")) {
+      showReadFailure(tr("Fast skipped this function (%1). Turn off Fast for "
+                         "full decompilation.")
+                          .arg(payload.value("left_out").toString()));
       return std::nullopt;
     }
   }
@@ -4264,8 +4268,7 @@ bool CodeView::offersFast(const QString &representation) {
 QString CodeView::shownRepresentation() const {
   const QString chosen = representation();
   if (session_.format() == QLatin1String("Plugin") || !offersFast(chosen) ||
-      !SourceDefaults::instance().fast() || !fastReads_ ||
-      (fastLeftOut_ && text_->function() == fastLeftOut_))
+      !SourceDefaults::instance().fast() || !fastReads_)
     return chosen;
   return fastRepresentation();
 }
@@ -4406,34 +4409,19 @@ CodeView::CodeView(Session &session, const QString &representation,
           this, &CodeView::updateStatus);
   connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
           [this] {
-            fastLeftOut_.reset();
-            fastNote_.clear();
             if (offersFast(this->representation()))
               showAgain();
             else
               updateStatus();
           });
-  // Without the fast text of a function the window shows its full
-  // decompilation and says why; without the fast route for the program the
-  // toggle cannot act, and says why.
-  connect(text_, &CodeText::fastDeclined, this,
-          [this](bool program, const QString &reason) {
-            if (program) {
-              fastReads_ = false;
-              fastRefusal_ = reason;
-            } else {
-              fastLeftOut_ = text_->function();
-              fastNote_ = tr("Fast pseudocode leaves this function out: %1. "
-                             "Showing the full decompilation.")
-                              .arg(reason);
-            }
-            showAgain();
-          });
+  connect(text_, &CodeText::fastDeclined, this, [this](const QString &reason) {
+    fastReads_ = false;
+    fastRefusal_ = reason;
+    showAgain();
+  });
   connect(&session_, &Session::opened, this, [this] {
     fastReads_ = true;
     fastRefusal_.clear();
-    fastLeftOut_.reset();
-    fastNote_.clear();
     updateStatus();
   });
   connect(&session_, &Session::opened, this, &CodeView::updateRepresentations);
@@ -4667,10 +4655,6 @@ void CodeView::updateRepresentations() {
 }
 
 void CodeView::showFunction(Address function, bool refresh) {
-  if (fastLeftOut_ && *fastLeftOut_ != function) {
-    fastLeftOut_.reset();
-    fastNote_.clear();
-  }
   const QString shown = shownRepresentation();
   // The fast text keeps no analysis of the function for a refresh to drop.
   text_->load(function, shown, std::nullopt,
@@ -4728,7 +4712,7 @@ void CodeView::updateStatus() {
   const QString note = !fastReads_ && offersFast(representation()) &&
                                SourceDefaults::instance().fast()
                            ? fast_->toolTip()
-                           : fastNote_;
+                           : QString();
   status_->setText(note.isEmpty()     ? status
                    : status.isEmpty() ? note
                                       : note + QStringLiteral(" · ") + status);

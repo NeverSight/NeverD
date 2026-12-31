@@ -5530,6 +5530,10 @@ Double-click to go to the declaration.</translation>
         <translation>Fast preview · current function only</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>Fast skipped this function (%1). Turn off Fast for full decompilation.</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Fast pseudocode, for reading</translation>
     </message>
@@ -5634,10 +5638,6 @@ Double-click to go to the declaration.</translation>
     <message>
         <source>Fast</source>
         <translation>Fast</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>

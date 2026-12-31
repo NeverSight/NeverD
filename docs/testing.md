@@ -18059,9 +18059,12 @@ reason, the text kept through the default pipeline's analysis and selection
 of a function, and read again after a rename and a byte patch. The
 workbench's `pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode`,
 `optionsSayWhetherEachStartIsFast` and
-`fastPseudocodeGivesWayWhereItHasNoText` check the pseudocode window's Fast
+`fastPseudocodeFallsBackOnlyForUnsupportedPrograms` check the pseudocode window's Fast
 toggle, its start setting and the padlock at the row's end against the
-fixture engine's `fast-*.bin` programs. On the AArch64 image it
+fixture engine's `fast-*.bin` programs. A skipped function stays in Fast
+until the user switches it off. `aSkippedFunctionDiscardsItsFastPreview`
+also checks the case where the window already shows a preliminary page.
+On the AArch64 image it
 asserts what differs there: a return through the link register, a signed and
 saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack

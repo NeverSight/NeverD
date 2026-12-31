@@ -326,11 +326,9 @@ public:
                                                              int column) const;
 
 signals:
-  /// A page of fast pseudocode came without the function's text: \p program
-  /// when the fast route does not read the loaded program at all, otherwise
-  /// because it leaves this function out; \p reason says why. The text is
-  /// left as it was for the window to show the function another way.
-  void fastDeclined(bool program, const QString &reason);
+  /// The fast route does not support this program. A refusal for a
+  /// single function stays in the fast view.
+  void fastDeclined(const QString &reason);
   /// The cursor moved to a row mapped to \p address, not by selectAddress or
   /// revealAddress following the disassembly.
   void locationChanged(neverd::gui::Address address);
@@ -375,6 +373,7 @@ private:
   void requestFastPreview(quint64 serial);
   void cancelOwnerFastRead();
   void clearPageData();
+  void showReadFailure(const QString &message);
   bool showsFastPreview() const;
   void request(int offset, quint64 serial, bool refresh = false,
                bool allowWholeSource = true, bool tryBoundedFast = true);
@@ -822,10 +821,6 @@ private:
   /// Whether the fast route reads the loaded program; until a page says it
   /// does not, it is taken to.
   bool fastReads_ = true;
-  /// The function the fast route leaves out that the window shows the full
-  /// decompilation of instead, and why it is left out.
-  std::optional<Address> fastLeftOut_;
-  QString fastNote_;
   /// Why the fast route does not read the loaded program.
   QString fastRefusal_;
 };

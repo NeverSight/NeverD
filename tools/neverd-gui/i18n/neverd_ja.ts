@@ -5525,6 +5525,10 @@ Double-click to go to the declaration.</source>
         <translation>高速プレビュー · 現在の関数のみ</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>高速モードでこの関数をスキップしました（%1）。完全に逆コンパイルするには高速モードをオフにしてください。</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>高速疑似コード（読むため）</translation>
     </message>
@@ -5629,10 +5633,6 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Fast</source>
         <translation>高速</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>高速疑似コードはこの関数を除外しています: %1。完全な逆コンパイル結果を表示しています。</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>

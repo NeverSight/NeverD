@@ -5550,6 +5550,10 @@ Double-click to go to the declaration.</source>
         <translation>معاينة سريعة · الدالة الحالية فقط</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>تخطى الوضع السريع هذه الدالة (%1). أوقف الوضع السريع لفك الترجمة بالكامل.</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>شيفرة زائفة سريعة، للقراءة</translation>
     </message>
@@ -5654,10 +5658,6 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Fast</source>
         <translation>سريع</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>تتجاهل الشيفرة الزائفة السريعة هذه الدالة: %1. يُعرض فك الترجمة الكامل.</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>

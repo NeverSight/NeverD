@@ -1090,14 +1090,14 @@ renames it in the fast text too. The mode is one for every pseudocode window
 and lasts until the workbench closes; **Options > General > Start in fast
 pseudocode** makes every start begin with it on. The padlock that keeps the
 window on its function stands at the end of the row.
-If a fast page fails to load, the window shows the diagnostic and stays
-in Fast. Turn Fast off to request full decompilation.
-A function the fast route leaves out shows its full decompilation, and the
-status line says why the fast route left it out. For a program the fast
-route does not read, the window shows the full decompilation and unchecks
-the disabled toggle. Its tooltip and the status line give the reason. Opening
-another program honors the selected mode again. The toggle applies to Pseudocode and C;
-LLVM C and the IR views hide it.
+
+If a fast page fails to load or the fast route skips the selected
+function, the window shows the reason and stays in Fast. You can move
+on to another function or turn Fast off to request full decompilation.
+Only when the program itself is unsupported does the window switch to
+full decompilation and disable the Fast toggle. Its tooltip and the status line
+give the reason. Opening another program honors the selected mode again.
+The toggle applies to Pseudocode and C. LLVM C and the IR views hide it.
 
 For a 32-bit ARM file missing ARM/Thumb entry markers, **Load a new file** and
 **Reload the input file** offer **ARM/Thumb function modes**. Enter each known

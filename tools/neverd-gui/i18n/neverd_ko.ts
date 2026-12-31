@@ -5525,6 +5525,10 @@ Double-click to go to the declaration.</source>
         <translation>빠른 미리 보기 · 현재 함수만</translation>
     </message>
     <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>고속 모드에서 이 함수를 건너뛰었습니다(%1). 전체 디컴파일을 하려면 고속 모드를 끄세요.</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>빠른 의사 코드, 읽기용</translation>
     </message>
@@ -5629,10 +5633,6 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Fast</source>
         <translation>고속</translation>
-    </message>
-    <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>빠른 의사 코드에서 이 함수가 제외되었습니다: %1. 전체 디컴파일 결과를 표시합니다.</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
