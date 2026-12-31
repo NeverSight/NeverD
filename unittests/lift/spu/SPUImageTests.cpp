@@ -20,6 +20,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/LoadCandidate.h"
@@ -670,6 +671,109 @@ int main(void) {
     restored_link();
     if (reads) return 1;
     return saved_link() != 0x10204186 || reads != 1;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, OnlyWellFormedRegisterEffectsCanPreserveArgumentSetup) {
+  auto Id = [](Intrinsic I) {
+    return MedVar::makeConst(static_cast<uint64_t>(I), sizeof(Intrinsic));
+  };
+  MedOp Mode;
+  Mode.Opcode = NdOp::INTRINSIC;
+  Mode.addInput(Id(Intrinsic::SPUSetInterrupts));
+  Mode.addInput(MedVar::makeConst(1, 4));
+  EXPECT_FALSE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+  Mode.Inputs[1].ConstVal = 3;
+  EXPECT_TRUE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+  Mode.Inputs[0] = Id(Intrinsic::SPUInterruptReturn);
+  Mode.Inputs[1].ConstVal = 1;
+  EXPECT_TRUE(endsCallArgumentSetup(Mode, /*RegistersOnly=*/true));
+
+  MedOp Store;
+  Store.Opcode = NdOp::INTRINSIC;
+  Store.addInput(Id(Intrinsic::SPUStoreQuadword));
+  Store.addInput(MedVar::makeConst(0, 4));
+  MedVar Value;
+  Value.Size = 16;
+  Value.Kind = MedVar::Temp;
+  Value.TheArch = Arch::SPU;
+  Store.addInput(Value);
+  EXPECT_FALSE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+  EXPECT_TRUE(endsCallStackSetup(Store));
+  Store.DoesNotReturn = true;
+  EXPECT_TRUE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+  Store.DoesNotReturn = false;
+  Store.Inputs[1].ConstVal = 1;
+  EXPECT_TRUE(endsCallArgumentSetup(Store, /*RegistersOnly=*/true));
+}
+
+TEST(SPUImage, IncomingAndPreparedWordsReachAFrameReadingCallee) {
+  ImageFile File;
+  File.instructions({// use_link adds the preferred word of the incoming link.
+                     0x18000183, 0x35000000,
+                     // Forward the parameter through bisle $0,$4.
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x42000004, 0x35240200,
+                     0x1c01c183, 0x3400c080, 0x1c080081, 0x35000000,
+                     // il $3,37 before bisld $0,$4.
+                     0x24004080, 0x24ff8081, 0x1cf80081, 0x40801283, 0x42000004,
+                     0x35280200, 0x1c01c183, 0x3400c080, 0x1c080081,
+                     0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "use_link");
+  addFunction(*Image, 8, 36, "framed");
+  addFunction(*Image, 44, 40, "framed_imm");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace, link;
+quad neverd_spu_entry_register(unsigned r) {
+    if (r > 1) __builtin_trap();
+    return (quad)(r ? 0x400 : link) << 96;
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if ((trace == 0 && (a != 0x410 || v != 0)) ||
+        (trace == 1 && (a != 0x3e0 || v != (quad)0x400 << 96)))
+        __builtin_trap();
+    ++trace;
+}
+void neverd_spu_set_interrupts(unsigned mode) {
+    if (trace != 2 || (mode != 1 && mode != 2)) __builtin_trap();
+    trace += mode;
+}
+void neverd_spu_enter_frame(unsigned pc, quad sp) {
+    if ((trace == 3 && pc != 28) || (trace == 4 && pc != 68) ||
+        (trace != 3 && trace != 4) || (sp >> 96) != 0x3e0) __builtin_trap();
+    link = pc;
+    trace = 5;
+}
+void neverd_spu_leave_frame(void) {
+    if (trace != 5) __builtin_trap();
+    link = 0;
+    ++trace;
+}
+quad neverd_spu_lq(unsigned a) {
+    if (trace != 6 || a != 0x410) __builtin_trap();
+    ++trace;
+    return 0;
+}
+int main(void) {
+    if ((unsigned)framed(0xfffffff0u) != 0xfffffff0u + 28 + 7 || trace != 7)
+        return 1;
+    trace = 0;
+    if (framed_imm() != 37 + 68 + 7 || trace != 7) return 2;
+    return 0;
 }
 )c");
   }

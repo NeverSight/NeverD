@@ -40,6 +40,17 @@ struct Effect {
            Id == Intrinsic::SPUStoreQuadword;
   }
 
+  // These effects keep forwarded register arguments. Local-store
+  // accesses can still overlap outgoing memory arguments.
+  constexpr bool preservesCallSetup(bool RegistersOnly) const {
+    return Id == Intrinsic::SPUExternalEvent ||
+           Id == Intrinsic::SPUSetInterrupts ||
+           Id == Intrinsic::SPUStackPointer ||
+           Id == Intrinsic::SPUEntryRegister ||
+           Id == Intrinsic::SPUEnterFrame || Id == Intrinsic::SPULeaveFrame ||
+           (RegistersOnly && accessesLocalStore());
+  }
+
   // Halt predicates and local-store offsets can be computed words.
   constexpr bool takesWord() const {
     return Selector || Id == Intrinsic::SPUHaltIf || accessesLocalStore();
