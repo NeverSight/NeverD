@@ -13,6 +13,7 @@
 #include "../lib/ir/low/FuncDetectorDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
@@ -47,6 +48,39 @@ BinaryImage makeCodeFixture(va_t Entry, std::vector<uint8_t> Bytes) {
   Seg.Data = std::move(Bytes);
   Img.Segments.push_back(std::move(Seg));
   return Img;
+}
+
+TEST(FunctionAdmission, CallTargetsKeepTheirOrderAcrossSparseAndDenseSweeps) {
+  const auto Check = [](std::vector<va_t> Targets) {
+    const std::set<va_t> Expected(Targets.begin(), Targets.end());
+    func_detect_detail::sortUniqueCallTargets(Targets);
+    EXPECT_TRUE(llvm::equal(Targets, Expected));
+  };
+  Check({});
+  Check({17});
+  constexpr size_t Min = limits::kMinFuncScanBitmapEntries;
+  for (size_t N : {Min - 1, Min, Min + 1, 2 * Min}) {
+    SCOPED_TRACE(N);
+    Check(std::vector<va_t>(N, 13));
+    std::vector<va_t> Dense, Ordered, HighBit, Wide;
+    for (size_t I = 0; I < N; ++I) {
+      // The entries share low bits, but are not aligned at zero. Use
+      // targets at both ends of bitmap words near the address ceiling.
+      const va_t Index = (I * 37) % 129;
+      Dense.push_back((InvalidVA - 2) - (Index << 12));
+      Ordered.push_back(I / 3);
+      HighBit.push_back(13 | (va_t(I & 1) << 63));
+      Wide.push_back(I & 1 ? I : InvalidVA - 1 - I);
+    }
+    Check(Dense);
+    Check(Ordered);
+    Check(HighBit);
+    Check(Wide);
+    // The first decreasing pair fits. A later outlier forces the
+    // comparison sort, without a range-sized allocation.
+    Dense.back() = 7;
+    Check(Dense);
+  }
 }
 
 TEST(FunctionAdmission, CompactCallQueryUsesOnlyTheExactInstruction) {

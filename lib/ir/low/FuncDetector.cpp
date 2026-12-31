@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -63,6 +64,60 @@
 namespace neverd {
 
 namespace func_detect_detail {
+// A dense sweep can visit the same destination thousands of times. One
+// bit per possible target gives the unique addresses in increasing order.
+static bool compactCallTargets(std::vector<va_t> &Targets) {
+  const auto Decrease = std::is_sorted_until(Targets.begin(), Targets.end());
+  if (Decrease == Targets.end()) {
+    Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+    return true;
+  }
+
+  // Even after removing shared low bits, this pair alone can exceed the
+  // storage budget. A sparse sweep then needs no extra pass over the list.
+  constexpr unsigned Bits = std::numeric_limits<va_t>::digits;
+  const va_t Gap = *std::prev(Decrease) - *Decrease;
+  if ((Gap >> std::countr_zero(Gap)) / Bits >= Targets.size())
+    return false;
+
+  const va_t Base = Targets.front();
+  va_t First = Base, Last = Base, Different = 0;
+  for (va_t Target : Targets) {
+    First = std::min(First, Target);
+    Last = std::max(Last, Target);
+    Different |= Target ^ Base;
+  }
+  // A decrease proves Different is nonzero. Every address has the same
+  // low bits as First, including targets with a nonzero residue.
+  const unsigned Shift = std::countr_zero(Different);
+  const va_t LastWord = ((Last - First) >> Shift) / Bits;
+  // Never allocate more bytes than the input. Check the last index before
+  // adding one or converting to the host's size_t.
+  if (LastWord >= Targets.size())
+    return false;
+  std::vector<va_t> Present(LastWord + 1);
+  for (va_t Target : Targets) {
+    const va_t Bit = (Target - First) >> Shift;
+    Present[Bit / Bits] |= va_t{1} << (Bit % Bits);
+  }
+  size_t Count = 0;
+  for (va_t I = 0; I <= LastWord; ++I)
+    for (va_t Word = Present[I]; Word; Word &= Word - 1) {
+      const va_t Bit = I * Bits + std::countr_zero(Word);
+      Targets[Count++] = First + (Bit << Shift);
+    }
+  Targets.resize(Count);
+  return true;
+}
+
+void sortUniqueCallTargets(std::vector<va_t> &Targets) {
+  if (Targets.size() >= limits::kMinFuncScanBitmapEntries &&
+      compactCallTargets(Targets))
+    return;
+  llvm::sort(Targets);
+  Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+}
+
 CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr) {
   if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
        Img.Arch != Arch::AArch64) ||
@@ -2392,8 +2447,7 @@ void FuncDetector::scanCallTargets(
   }
   // A target is called from many places. Each copy after the first would
   // miss the hint below and search the whole set for itself.
-  llvm::sort(Found);
-  Found.erase(std::unique(Found.begin(), Found.end()), Found.end());
+  func_detect_detail::sortUniqueCallTargets(Found);
   auto Hint = Out.begin();
   for (va_t Target : Found)
     Hint = std::next(Out.insert(Hint, Target));

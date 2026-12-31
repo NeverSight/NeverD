@@ -851,6 +851,10 @@ constexpr size_t kMinFuncScanPiece = 16 * 1024;
 /// finish, so with several each a slow core holds up only its last piece.
 constexpr size_t kFuncScanPiecesPerWorker = 8;
 
+/// Below this many direct calls, sorting costs less than setting up a
+/// bitmap. Larger sweeps still use the comparison sort for sparse targets.
+constexpr size_t kMinFuncScanBitmapEntries = 256;
+
 /// Instructions of a binary file's x86 code read for evidence of its
 /// platform, and bytes of other code: enough for thousands of call sites,
 /// and a bounded share of opening a large file.
