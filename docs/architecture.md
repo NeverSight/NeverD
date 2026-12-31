@@ -8426,13 +8426,16 @@ stack pointer and adjust EAX or RAX by adding or subtracting an immediate.
 On Win64 the forwarder may also store EAX or RAX to a fixed location in
 writable image data. It can add or subtract a word of the same width
 from readable image data. This can be a memory operand or a register
-loaded by the preceding instruction in a straight-line wrapper. Both C
-views keep the read after the call, since the callback can change that
-word. A RIP-relative access must use the instruction's own constant
+loaded by the preceding instruction. Both C views keep the read after
+the call, since the callback can change that word. A RIP-relative
+access must use the instruction's own constant
 base and displacement. A Win64 branch can skip an update if it tests
 the integer result and both paths reach the same return. LowIR checks
-the effects on both paths. ABI recovery checks that the same branch
-and return still surround the update after SSA.
+the effects on both paths. If the entry, conditional update and common
+return form the whole function, the load can reuse an argument register.
+Its new value cannot reach the earlier call. Independent entries or
+edges back to the call preclude this proof. ABI recovery checks that
+the same branch and return still surround the update after SSA.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of

@@ -79,6 +79,20 @@ template <class Block> struct CallbackReturnPath {
   const Block &Exit;
 };
 
+/// After checking the return or callbackReturnPath, the operations from
+/// the call to the exit cannot feed the call if those blocks form the
+/// entire function and the call is in its predecessor-free entry.
+template <class Body, class Block>
+bool wholeWin64CallbackReturn(const BinaryImage &Img, const Body &Blocks,
+                              const Block &Call) {
+  if (Blocks.size() == 1)
+    return isolatedWin64Return(Img, Call);
+  return Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
+         Blocks.size() == 3 && &Blocks.front() == &Call && Call.Preds.empty() &&
+         Call.StartAddr < Call.EndAddr && !Call.Ops.empty() &&
+         Call.Ops.back().Opcode == NdOp::COND_BR;
+}
+
 /// A branch over the update and a fall-through into that same return.
 /// LowIR proves the test and the effects. MedIR checks that the one call
 /// still has those paths after SSA construction. The block lookup must

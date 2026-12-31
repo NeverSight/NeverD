@@ -2606,6 +2606,49 @@ TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
                                       .NumInputs = 1,
                                       .Addr = C.StartAddr});
   }));
+
+  // On the fall-through path, MOV reuses a register that was live at
+  // the call. Its value cannot reach the call on either way to RET.
+  constexpr va_t Data = Text + 0x1000;
+  auto &Object = Image.Segments.emplace_back();
+  Object.VA = Data;
+  Object.Size = 8;
+  Object.Flags = SegmentFlags::Readable;
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto Value = NdVar::tmp(0x10008, 8);
+  Step.EndAddr = Done.StartAddr = Text + 17;
+  Done.EndAddr = Done.StartAddr + 1;
+  Done.Ops.back().Addr = Done.StartAddr;
+  Call.Ops.back().Inputs[0] = NdVar::address(Done.StartAddr, 8);
+  Step.Ops = {{.Opcode = NdOp::LOAD,
+               .Output = Value,
+               .Inputs = {NdVar::dataAddress(Data, 8)},
+               .NumInputs = 1,
+               .Addr = Step.StartAddr},
+              {.Opcode = NdOp::COPY,
+               .Output = RCX,
+               .Inputs = {Value},
+               .NumInputs = 1,
+               .Addr = Step.StartAddr},
+              {.Opcode = NdOp::INT_ADD,
+               .Output = RAX,
+               .Inputs = {RAX, RCX},
+               .NumInputs = 2,
+               .Addr = Step.StartAddr + 7}};
+  EXPECT_TRUE(Forwards(Func));
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &C) {
+    C.Succs.push_back(A.Id);
+    A.Preds.push_back(C.Id);
+  }));
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &) { A.Preds.push_back(17); }));
+  EXPECT_TRUE(Reject(
+      [](auto &, auto &B, auto &) { B.ExceptionalSuccs.emplace_back(); }));
+  EXPECT_TRUE(
+      Reject([&](auto &, auto &B, auto &) { B.Ops[0].Inputs[0] = RCX; }));
+  EXPECT_TRUE(Reject(
+      [](auto &A, auto &B, auto &) { A.Ops.insert(A.Ops.begin(), B.Ops[1]); }));
+  Func.ModuleAnalysisRoots.insert(Step.StartAddr);
+  EXPECT_FALSE(Forwards(Func));
 }
 
 TEST(Win64CallContract, ADirectCallCanTakeTheWholeResultOfACallback) {

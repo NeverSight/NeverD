@@ -690,6 +690,69 @@ TEST(MedCallABI, OnlyTheReturnPathCanReuseAnArgumentRegister) {
   EXPECT_FALSE(forwardsIndirectly(F, Image));
 }
 
+TEST(MedCallABI, AGuardedLoadReusesAnArgumentOnlyOnTheReturnPath) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  const auto Target = reg(1, 0, 8, x86reg::RDX, Arch::X64);
+  const auto Result = reg(2, 1, 8, x86reg::RAX, Arch::X64);
+  const auto Added = reg(2, 2, 8, x86reg::RAX, Arch::X64);
+  const auto Final = reg(2, 3, 8, x86reg::RAX, Arch::X64);
+  const auto Sign = temp(3, 1, 1, Arch::X64);
+  const auto Value = temp(4, 1, 8, Arch::X64);
+  const auto Scratch = reg(5, 1, 8, x86reg::RCX, Arch::X64);
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.ForwardsArguments = true;
+  F.Blocks.resize(3);
+  auto &Call = F.Blocks[0], &Done = F.Blocks[1], &Step = F.Blocks[2];
+  Call.Id = 7;
+  Step.Id = 11;
+  Done.Id = 13;
+  Call.StartAddr = F.Entry;
+  Call.EndAddr = Step.StartAddr = F.Entry + 7;
+  Step.EndAddr = Done.StartAddr = F.Entry + 17;
+  Done.EndAddr = F.Entry + 18;
+  Call.Succs = {Done.Id, Step.Id};
+  Step.Preds = {Call.Id};
+  Step.Succs = {Done.Id};
+  Done.Preds = {Call.Id, Step.Id};
+  Call.Ops = {
+      unary(NdOp::INDIR_CALL, Result, Target),
+      binary(NdOp::INT_SLESS, Sign, Result, MedVar::makeConst(0, 8)),
+      binary(NdOp::COND_BR, {}, MedVar::makeConst(Done.StartAddr, 8), Sign)};
+  Step.Ops = {unary(NdOp::LOAD, Value, MedVar::makeConst(0x2000, 8)),
+              unary(NdOp::COPY, Scratch, Value),
+              binary(NdOp::INT_ADD, Added, Result, Scratch)};
+  Done.Phis.push_back({Final, {{Call.Id, Result}, {Step.Id, Added}}});
+  Done.Ops = {unary(NdOp::RETURN, {}, Final)};
+  EXPECT_TRUE(forwardsIndirectly(F, Image));
+  const auto Entry = reg(5, 0, 8, x86reg::RCX, Arch::X64);
+  const auto Joined = reg(5, 2, 8, x86reg::RCX, Arch::X64);
+  Done.Phis.push_back({Joined, {{Call.Id, Entry}, {Step.Id, Scratch}}});
+  EXPECT_TRUE(forwardsIndirectly(F, Image));
+  const auto Reject = [&](auto Mutate) {
+    auto Other = F;
+    Mutate(Other.Blocks[0], Other.Blocks[1], Other.Blocks[2]);
+    return !forwardsIndirectly(Other, Image);
+  };
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &) { A.Preds.push_back(17); }));
+  EXPECT_TRUE(Reject(
+      [](auto &A, auto &B, auto &) { A.Phis.push_back(B.Phis.back()); }));
+  EXPECT_TRUE(Reject(
+      [](auto &, auto &B, auto &) { B.Role = MedBlockRole::HandlerResume; }));
+  EXPECT_TRUE(Reject(
+      [](auto &, auto &, auto &C) { C.ExceptionalPreds.emplace_back(); }));
+  EXPECT_TRUE(Reject([](auto &A, auto &, auto &C) {
+    C.Ops.insert(C.Ops.begin(), A.Ops.front());
+  }));
+  EXPECT_TRUE(Reject(
+      [](auto &A, auto &, auto &C) { A.Ops.insert(A.Ops.begin(), C.Ops[1]); }));
+  F.ModuleAnalysisRoots.insert(Step.StartAddr);
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+}
+
 TEST(MedCallABI, CallbackTableAddressDoesNotReplaceTheActualFirstArgument) {
   for (Arch A : {Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

@@ -528,7 +528,8 @@ TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
                                 "64 59 59 59 349 344 84 84\n"
                                 "105 58 2147483648 112\n"
                                 "168 77 158 76\n"
-                                "106 56 14 8 33",
+                                "106 56 14 8 33\n"
+                                "140 57 92 2147483648 14",
                                 Level});
   }
 }

@@ -3090,19 +3090,22 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
               gprFamilyOf(Img.Arch, Register))
         Arguments |= GPRFamilyMask(1) << *Family;
     const RegisterStep *Hands = &Steps[Forward];
-    const bool CheckedReturn = !Direct && UnknownTailJumps.empty() &&
-                               F.Blocks.size() == 1 &&
-                               detail::isolatedWin64Return(Img, Block);
+    const bool CheckedReturn =
+        !Direct && UnknownTailJumps.empty() &&
+        detail::wholeWin64CallbackReturn(Img, F.Blocks, Block);
     const bool Passes =
         Arguments &&
         (Direct ? Effect.Callees == std::set<va_t>{Through}
                 : Effect.Callees.empty()) &&
         llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
-          // returnsAfterArgumentCall already checked the suffix of this
-          // isolated block. A scratch register in it cannot feed the call.
+          // returnsAfterArgumentCall checked every path from the call
+          // to RET. Only the prefix can set an argument of that call.
           auto BeforeReturn = llvm::ArrayRef(B.Steps);
-          if (CheckedReturn)
+          if (CheckedReturn) {
+            if (&B != &Effect.Blocks[SiteBlock])
+              return true;
             BeforeReturn = BeforeReturn.take_front(Forward + 1);
+          }
           return llvm::all_of(BeforeReturn, [&](const RegisterStep &Step) {
             if (Consumes && &Step == &Steps[SiteOp - 1])
               return true; // The checked copy of the result.

@@ -52,6 +52,13 @@ NOINLINE Word total(Word A, Word B, Word C, Word D, Routine Fn) {
   return Value + Saved;
 }
 
+NOINLINE Word credit(Word A, Word B, Word C, Word D, Routine Fn) {
+  Word Value = Fn(A, B, C, D);
+  if (Value >> 63)
+    return Value;
+  return Value + Saved;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -96,6 +103,11 @@ int main(void) {
   unsigned Delta = difference(11, 7, 5, 9, mix);
   printf("%u %u %u %u %u\n", (unsigned)Sum, (unsigned)(Sum >> 32),
          (unsigned)Saved, (unsigned)(Saved >> 32), Delta);
+  Word Added = credit(0x20000000dULL, 0x300000007ULL, 0x50000000bULL,
+                      0x700000011ULL, change);
+  Word Skipped = credit(11, 0x8000000000000007ULL, 5, 3, change);
+  printf("%u %u %u %u %u\n", (unsigned)Added, (unsigned)(Added >> 32),
+         (unsigned)Skipped, (unsigned)(Skipped >> 32), (unsigned)Saved);
   return 0;
 }
 

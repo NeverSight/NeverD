@@ -102,10 +102,16 @@ bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
   // Where the function defines each value, and its one indirect call.
   std::map<Key, const MedOp *> Defs;
   const MedOp *Call = nullptr;
+  bool GuardedReturn = false;
   for (const MedBlock &Block : Func.Blocks) {
-    bool Returning = false;
-    if (llvm::any_of(Block.Phis,
-                     [&](const auto &Phi) { return IsArgument(Phi.Output); }))
+    bool Returning = GuardedReturn;
+    if (Returning && Block.isRuntimeEntry())
+      return false;
+    // The common exit can also join the scratch register's two
+    // versions. This definition is downstream of the callback.
+    if (!GuardedReturn && llvm::any_of(Block.Phis, [&](const auto &Phi) {
+          return IsArgument(Phi.Output);
+        }))
       return false;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
@@ -132,8 +138,18 @@ bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
         // incoming argument of this one. Check both calls and the copy
         // before skipping over the result's use.
         const size_t Next = I + 2;
-        Returning = Func.Blocks.size() == 1 && !Block.isRuntimeEntry() &&
-                    !Op.IsTailCall && detail::isolatedWin64Return(Img, Block);
+        Returning = !Block.isRuntimeEntry() && !Op.IsTailCall &&
+                    detail::wholeWin64CallbackReturn(Img, Func.Blocks, Block);
+        if (Returning && Last.Opcode == NdOp::COND_BR) {
+          // The entry is first. Both remaining blocks follow the call,
+          // in either storage order, with no independent entry.
+          if (!Block.isFunctionEntry(Func.Entry) ||
+              llvm::any_of(Func.ModuleAnalysisRoots,
+                           [&](va_t Root) { return Root != Func.Entry; }))
+            return false;
+          GuardedReturn = true;
+          continue;
+        }
         if (Returning &&
             detail::callsWithCallbackResult(
                 Img, Block, Next,
