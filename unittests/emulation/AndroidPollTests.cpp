@@ -238,6 +238,19 @@ TEST_P(AndroidPoll, ExtentSeeksUseBothBionicAliases) {
   }
 }
 
+TEST_P(AndroidPoll, UnlinkKeepsTheOpenObjectAcrossBionicAndRawCalls) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileCreationTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("unlink_open", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
 TEST_P(AndroidPoll, ResourceAndPolicyQueriesPreserveBionicErrno) {
   selectFixture("system");
   Options.StackSize = 524288;

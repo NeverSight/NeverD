@@ -117,12 +117,6 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
        File->UID != UserID))
     return unsupported(Result,
                        "Linux file unlink permission case is unmodeled");
-  for (const auto &[FD, Description] : Descriptors) {
-    if (const auto *Open = std::get_if<OpenFile>(Description.get());
-        Open && Open->Path == Key)
-      return unsupported(Result,
-                         "Linux file unlink with an open file is unmodeled");
-  }
   if (hasDirectoryCursor(Parent))
     return unsupported(Result, "Linux file unlink with an advanced parent "
                                "directory cursor is unmodeled");
@@ -155,7 +149,11 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
   auto UpdatedDirectory = *Directory;
   UpdatedDirectory.Size -= TmpfsDirectoryEntryBytes;
   UpdatedDirectory.ModificationTime = UpdatedDirectory.ChangeTime = *Now;
-  mutableFile(Key).Metadata = UpdatedFile;
+  // An open description keeps its original object key. A later creation at
+  // the same pathname gets a new key, inode and write reservation.
+  auto &Object = mutableFile(Key);
+  Object.Metadata = UpdatedFile;
+  Object.UnlinkedPath = std::move(Path->Name);
   DirectoryMetadata.insert_or_assign(Parent, UpdatedDirectory);
   FileNames = std::move(Names);
   ++FileUnlinkCount;

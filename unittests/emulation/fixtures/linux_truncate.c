@@ -15,6 +15,9 @@ enum {
   Write = 1,
   Truncate = 76,
   Ftruncate = 77,
+  UnlinkAt = 263,
+  ReadlinkAt = 267,
+  Stat = 5,
   Exit = 60
 };
 #else
@@ -27,6 +30,9 @@ enum {
   Write = 64,
   Truncate = 45,
   Ftruncate = 46,
+  UnlinkAt = 35,
+  ReadlinkAt = 78,
+  Stat = 80,
   Exit = 93
 };
 #endif
@@ -156,10 +162,70 @@ U seek_extents(U Route) {
   return 0;
 }
 
+static long remove_file(U Route, const char *Path) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern int unlink(const char *), unlinkat(int, const char *, int);
+    *__errno() = 74;
+    int R = Route == 2 ? unlink(Path) : unlinkat(-100, Path, 0);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, UnlinkAt, -100, (U)Path, 0, 0, 0, 0);
+}
+
+U unlink_open(U Route) {
+  const char *Path = "/fixture/data";
+  const U Link = (U) "/proc/self/fd/4";
+  static const char Deleted[] = "/fixture/data (deleted)";
+  char Buf[32];
+  U Status[18];
+  long FD = call6(OpenAt, -100, (U)Path, 2, 0, 0, 0);
+  if (FD != 3 || call6(Dup, FD, 0, 0, 0, 0, 0) != 4 ||
+      call6(Close, FD, 0, 0, 0, 0, 0) || remove_file(Route, Path) ||
+      remove_file(Route, Path) != -2 ||
+      call6(OpenAt, -100, (U)Path, 0, 0, 0, 0) != -2)
+    return 1;
+  if (call6(Stat, 4, (U)Status, 0, 0, 0, 0) || Status[1] != 42 ||
+      Status[6] != 6)
+    return 2;
+#if defined(__x86_64__)
+  if (Status[2] != 0)
+    return 3;
+#else
+  if ((Status[2] >> 32) != 0)
+    return 3;
+#endif
+  if (call6(OpenAt, -100, (U)Path, 0102, 0600, 0, 0) != 3 ||
+      call6(Stat, 3, (U)Status, 0, 0, 0, 0) || Status[1] == 42 ||
+      Status[6] != 0 ||
+      call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) !=
+          sizeof(Deleted) - 1)
+    return 4;
+  for (U I = 0; I < sizeof(Deleted) - 1; ++I)
+    if (Buf[I] != Deleted[I])
+      return 5;
+  if (resize(Route, Ftruncate, 4, 2) ||
+      call6(Write, 4, (U) "A", 1, 0, 0, 0) != 1 ||
+      call6(Write, 3, (U) "new", 3, 0, 0, 0) != 3 ||
+      call6(ReadAt, 4, (U)Buf, 8, 0, 0, 0) != 2 || Buf[0] != 'A' ||
+      (unsigned char)Buf[1] != 0xff || call6(Close, 4, 0, 0, 0, 0, 0) ||
+      call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) != -2 ||
+      call6(ReadAt, 3, (U)Buf, 8, 0, 0, 0) != 3 || Buf[0] != 'n' ||
+      Buf[1] != 'e' || Buf[2] != 'w')
+    return 6;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
-  U Status = Stack[0] > 1 && *(char *)Stack[2] == 's' ? seek_extents(0)
-                                                      : truncate_io(0);
+  U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
+  U Status = Mode == 's'   ? seek_extents(0)
+             : Mode == 'u' ? unlink_open(0)
+                           : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();
 }

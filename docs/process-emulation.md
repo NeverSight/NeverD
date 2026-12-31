@@ -1321,7 +1321,7 @@ Three independent `linux_files` grants enable bounded namespace changes:
 | --- | --- |
 | `file_creations` | Array of `{ "path": "/work/data", "write_limit": 8192, "count": 2 }`. `count` defaults to one; all counts together admit at most 64 future regular-file objects. |
 | `file_renames` | `{ "parents": ["/work"], "limit": 2 }`. Up to 64 parents and 64 successful same-directory moves from a single-link tracked file to an absent name. |
-| `file_unlinks` | `{ "parents": ["/work"], "limit": 2 }`. Up to 64 parents and 64 successful removals of closed, single-link tracked regular files. |
+| `file_unlinks` | `{ "parents": ["/work"], "limit": 2 }`. Up to 64 parents and 64 successful removals of names of single-link tracked regular files. |
 
 Each parent needs the [explicit noatime tmpfs directory provider](android-directory-creation.md)
 and a realtime clock. Creation and unlink also require a persistent entry in
@@ -1340,9 +1340,18 @@ unlink require all open descriptions of the parent to have offset zero.
 Reading entries advances a shared cursor, and `lseek(fd, 0, SEEK_SET)`
 through any duplicate rewinds it. An independent open has its own cursor.
 This avoids reassigning directory cookies partway through a listing.
-An open target of unlink, captured mapping identity, replacement destination,
-cross-directory rename, hard-link removal or exhausted grant stops explicitly
-before mutation.
+An existing captured mapping, replacement destination, cross-directory
+rename, hard-link removal or exhausted grant stops explicitly before mutation.
+
+An [unlink](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3448-L3464)
+removes the directory entry even while the file is open. The old file's link
+count becomes zero. Its descriptors and duplicates retain their access modes,
+offsets, data, write reservation, inode and declared extended attributes.
+A new file at the same name needs a separate creation grant. It cannot see
+the old bytes. The [live descriptor links](linux-live-proc.md) display the
+last linked name followed by ` (deleted)`. Closing the last descriptor
+makes that object unreachable. Its reservation stays charged for the
+lifetime of the workload.
 
 Raw x64/AArch64 calls, Bionic `rename`/`renameat` and `unlink`/`unlinkat`, and
 variadic `syscall` share this owner. Bionic alone translates negative Linux

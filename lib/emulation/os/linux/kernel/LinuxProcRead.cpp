@@ -113,9 +113,11 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
     }
     uint64_t Position = 0;
     uint32_t Flags = 0;
+    const LinuxFileMetadata *Regular = nullptr;
     if (const auto *F = std::get_if<OpenFile>(I->second.get())) {
       Position = F->Offset;
       Flags = F->Flags;
+      Regular = F->Metadata;
     } else if (const auto *D = std::get_if<OpenDirectory>(I->second.get())) {
       Position = D->Offset;
       Flags = D->Flags;
@@ -128,8 +130,8 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
       return Unsupported(
           "fdinfo requires modeled inode and file-operation state");
     }
-    // The open file stores an object key, while inode() consumes a live name.
-    // Share the same namespace projection as /proc/pid/fd symlink reads.
+    // fdinfo reports the inode of the open object. Its displayed name can
+    // end in " (deleted)" and collide with an unrelated live file.
     auto Name = descriptorPath(FD);
     if (!Name)
       return Unsupported("fdinfo descriptor has no live catalogue identity");
@@ -137,7 +139,8 @@ LinuxFiles::procRecords(const OpenProcFile &File, ProcessResult &Result,
     Flags = inodeStatusFlags(Flags);
     if (CloseOnExec.contains(FD))
       Flags |= OpenCloseOnExec;
-    auto Number = inode(Path);
+    auto Number =
+        Regular ? llvm::Expected<uint64_t>(Regular->Inode) : inode(Path);
     if (!Number)
       return Number.takeError();
     OS << "pos:\t" << Position << "\nflags:\t0" << llvm::format("%o", Flags)

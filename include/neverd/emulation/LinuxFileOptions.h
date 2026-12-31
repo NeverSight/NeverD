@@ -84,9 +84,10 @@ struct LinuxFileRenameOptions {
   uint32_t Limit = MaxOperations;
 };
 
-/// Separate opt-in for removing closed, single-link tracked regular files.
+/// Separate opt-in for removing names of single-link tracked regular files.
 /// Parents require explicit persistent directories and noatime tmpfs metadata.
-/// Open file/parent descriptors and captured mappings remain unmodeled.
+/// Open files retain the unlinked object. Advanced directory cursors and
+/// captured mappings still prevent removal.
 struct LinuxFileUnlinkOptions {
   static constexpr uint32_t MaxParents =
       limits::emulation::kMaxLinuxFileUnlinkParents;

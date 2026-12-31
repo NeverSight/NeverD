@@ -445,9 +445,14 @@ TEST_P(LinuxFileNamespace, ExtendedAttributesFollowFileIdentityAcrossRename) {
   Put(Base + 256, "user.v");
   EXPECT_EQ(call(ServiceKind::FGetXAttr, FD, Base + 256, Base + 512, 8), 3u);
   EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{1, 0, 3}));
-  ASSERT_EQ(call(ServiceKind::Close, FD), 0u);
   ASSERT_EQ(call(ServiceKind::Unlink, Base + 128), 0u);
   EXPECT_EQ(call(ServiceKind::ListXAttr, Base + 128), uint64_t(-2));
+  EXPECT_EQ(call(ServiceKind::FListXAttr, FD), 7u);
+  Put(Base + 256, "user.v");
+  ASSERT_EQ(call(ServiceKind::FGetXAttr, FD, Base + 256, Base + 512, 3), 3u);
+  EXPECT_EQ(bytes(Base + 512, 3), (std::vector<uint8_t>{1, 0, 3}));
+  ASSERT_EQ(call(ServiceKind::Close, FD), 0u);
+  EXPECT_EQ(call(ServiceKind::FListXAttr, FD), uint64_t(-9));
 }
 
 TEST_P(LinuxFileNamespace, ExtendedAttributeWritesNeverInventPartialCopies) {
@@ -543,7 +548,8 @@ TEST_P(LinuxFileNamespace, UnlinkRefusalsPreserveNamesMetadataAndGuestBytes) {
     auto &F = *Options.LinuxFiles;
     auto &M = F.Metadata.at("/files/data");
     auto &D = F.DirectoryCreation->Parents.at("/files");
-    if (mode == 0)
+    // Mode 9 holds an open alias while the mutation grant is absent.
+    if (mode == 0 || mode == 9)
       F.FileUnlinks.reset();
     if (mode == 1) {
       auto other = directorySnapshot();
@@ -2202,6 +2208,72 @@ TEST_P(LinuxFileNamespace, TruncateSeparatesARenamedFileFromItsReplacement) {
   EXPECT_EQ(bytes(Base + 512, 2), (std::vector<uint8_t>{'a', 'b'}));
   ASSERT_EQ(call(ServiceKind::Read, 4, Base + 512, 8), 7u);
   EXPECT_EQ(bytes(Base + 512, 7), (std::vector<uint8_t>(7, 0)));
+}
+
+TEST_P(LinuxFileNamespace, UnlinkPreservesTheLastNameAndActualOpenInode) {
+  enableFileCreation(Options, "/files/moved", 8);
+  auto &F = *Options.LinuxFiles;
+  F.DynamicProc = LinuxProcOptions{"fixture", 12};
+  // Give a different file the exact name displayed for the removed one.
+  const std::string Display = "/files/moved (deleted)";
+  F.Files[Display] = {'d', 'e', 'f'};
+  auto &Other = F.Metadata[Display];
+  Other = F.Metadata.at("/files/data");
+  Other.Inode = 105;
+  F.DirectoryCreation->Parents.at("/files").Size = 80;
+  llvm::cantFail(linux_model::validateFileOptions(F));
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  const auto Original = open("/files/data", 2);
+  ASSERT_EQ(Original, 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, Original), 4u);
+  ASSERT_EQ(call(ServiceKind::Read, Original, Base + 512, 1), 1u);
+  const char Name[] = "/files/moved";
+  llvm::cantFail(cpu().write(
+      Base + 128, llvm::ArrayRef<uint8_t>(
+                      reinterpret_cast<const uint8_t *>(Name), sizeof(Name))));
+  ASSERT_EQ(call(ServiceKind::Rename, Base, Base + 128), 0u);
+  auto Expected = stat(Original);
+  ASSERT_EQ(call(ServiceKind::Close, Original), 0u);
+  Options.LinuxTime->Clocks[0] = {101, 321};
+  ASSERT_EQ(call(ServiceKind::UnlinkAt, uint64_t(-100), Base + 128, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::Truncate, Base + 128, 0), uint64_t(-2));
+  if (GetParam() == GuestArchitecture::X64)
+    llvm::support::endian::write64le(Expected.data() + 16, 0);
+  else
+    llvm::support::endian::write32le(Expected.data() + 20, 0);
+  llvm::support::endian::write64le(Expected.data() + 104, 101);
+  llvm::support::endian::write64le(Expected.data() + 112, 321);
+  EXPECT_EQ(stat(4), Expected);
+
+  ASSERT_EQ(call(ServiceKind::OpenAt, uint64_t(-100), Base + 128, 0102, 0600),
+            3u);
+  const auto NewInode = llvm::support::endian::read64le(stat(3).data() + 8);
+  EXPECT_NE(NewInode, 42u);
+  EXPECT_NE(NewInode, 105u);
+  path("/proc/self/fd/4");
+  ASSERT_EQ(call(ServiceKind::ReadlinkAt, UINT64_MAX, Base, Base + 512, 128),
+            Display.size());
+  EXPECT_EQ(bytes(Base + 512, Display.size()),
+            (std::vector<uint8_t>(Display.begin(), Display.end())));
+  ASSERT_EQ(open("/proc/self/fdinfo/4"), 5u);
+  const bool X64 = GetParam() == GuestArchitecture::X64;
+  const std::string Info = std::string("pos:\t1\nflags:\t") +
+                           (X64 ? "0100002" : "0400002") +
+                           "\nmnt_id:\t1\nino:\t42\n";
+  ASSERT_EQ(call(ServiceKind::Read, 5, Base + 4096, 256), Info.size());
+  EXPECT_EQ(bytes(Base + 4096, Info.size()),
+            (std::vector<uint8_t>(Info.begin(), Info.end())));
+  ASSERT_EQ(call(ServiceKind::Ftruncate, 4, 2), 0u);
+  ASSERT_EQ(call(ServiceKind::Read, 4, Base + 512, 8), 1u);
+  EXPECT_EQ(bytes(Base + 512, 1), (std::vector<uint8_t>{'b'}));
+  EXPECT_EQ(call(ServiceKind::Read, 3, Base + 512, 8), 0u);
+  ASSERT_EQ(call(ServiceKind::Close, 4), 0u);
+  path("/proc/self/fd/4");
+  EXPECT_EQ(call(ServiceKind::ReadlinkAt, UINT64_MAX, Base, Base + 512, 128),
+            uint64_t(-2));
+  ASSERT_EQ(open(Display.c_str()), 4u);
+  EXPECT_EQ(llvm::support::endian::read64le(stat(4).data() + 8), 105u);
 }
 
 TEST_P(LinuxFileNamespace, TruncateDistinguishesPipesFromUnspecifiedStreams) {

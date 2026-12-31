@@ -153,6 +153,8 @@ private:
     bool Changed = false;
     std::optional<LinuxFileMetadata> Metadata;
     std::set<uint64_t> AllocatedPages;
+    // Last linked pathname, used solely for /proc/<pid>/fd display.
+    std::string UnlinkedPath;
   };
   struct OpenProcFile {
     std::string Path;

@@ -29,7 +29,7 @@ explicit catalogue inputs. No host process, device or filesystem is consulted.
 | `/proc/self/status`, `task/TID/status` | Current thread state, model identity, FD capacity and mapped size |
 | `/proc/self/comm`, `task/TID/comm` | Current name of the leader or the specified thread followed by a newline |
 | `/proc/self/fdinfo/FD` | Current shared open-description offset, status flags and per-FD CLOEXEC |
-| `/proc/self/fd/FD` | Current descriptor membership and its catalogue pathname |
+| `/proc/self/fd/FD` | Current descriptor membership and its visible pathname, including the last linked name of an unlinked file |
 
 `/proc/1000` names the same process. `/proc/thread-self` resolves to the calling
 thread's task directory at open time. Task subdirectories expose maps, status,
@@ -45,6 +45,13 @@ Waiting means a cooperative join, once, mutex or sleep wait, and a finished
 group leader is retained as a zombie while children remain. RSS, capabilities,
 signal masks, cgroups and resource statistics are **not** inferred or printed
 as zeros. A missing field is not evidence about that unmodeled subsystem.
+
+An open file keeps its last linked pathname after unlink. The kernel-style
+[link text](https://github.com/torvalds/linux/blob/v6.12/fs/d_path.c#L238-L274)
+ends in ` (deleted)`. The suffix can also occur in a real filename.
+[FD info](https://github.com/torvalds/linux/blob/v6.12/fs/proc/fd.c#L22-L59)
+uses the inode of the open file even when its name is reused or when a
+different file has that exact display name.
 
 FD info includes pos, octal flags, mnt_id and ino. Mount IDs 1 (catalogue) and
 2 (live proc) and unspecified inode numbers are workload-local identities,
