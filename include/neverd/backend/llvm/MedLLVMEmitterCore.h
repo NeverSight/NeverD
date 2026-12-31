@@ -762,6 +762,10 @@ private:
   /// Every other STORE of the fragment is a true value escape.
   bool addressFragmentCanStayInLocalFrameSlot(const MedVar &SlotAddr,
                                               uint16_t StoredSize) const;
+  /// Every aliasing read must have exact reaching stores. A non-null
+  /// OnlyRead also excludes other reads and escapes of interior bytes.
+  bool frameSlotHasProvenReads(const MedVar &SlotAddr, uint16_t StoredSize,
+                               const MedOp *OnlyRead) const;
   bool rejectEscapingAddressFragment(const MedVar &V,
                                      const char *SinkDescription) const;
   /// The non-recursive core of getVarSymbolizesDataConstant.  This excludes
@@ -1222,6 +1226,11 @@ private:
   /// const string pointers) may have its read-only pointer symbolized at the
   /// store.
   bool frameSlotReloadUsedLocally(const MedVar &StoreAddr) const;
+  struct FrameReturnCopy {
+    const MedOp *Store = nullptr;
+    const MedOp *Reload = nullptr;
+  };
+  FrameReturnCopy findFrameReturnCopy() const;
 
   /// The read-only image address whose rebuilt counterpart a store of
   /// \p Stored to \p StoreAddr writes in its place, or nothing where the store

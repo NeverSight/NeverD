@@ -638,6 +638,12 @@ bool MedLLVMEmitter::occurrenceHasAddressFragmentTaint(const MedVar &V) const {
 
 bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
     const MedVar &SlotAddr, uint16_t StoredSize) const {
+  return frameSlotHasProvenReads(SlotAddr, StoredSize, nullptr);
+}
+
+bool MedLLVMEmitter::frameSlotHasProvenReads(const MedVar &SlotAddr,
+                                             uint16_t StoredSize,
+                                             const MedOp *OnlyRead) const {
   const auto Slot = canonicalFrameSlotKey(SlotAddr);
   if (!Slot || StoredSize == 0 || stackSlotAddressEscapes(SlotAddr))
     return false;
@@ -675,16 +681,30 @@ bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
   // disappear from the function-wide taint graph and escape after the join.
   if (!CurMedFunc)
     return false;
+  bool Verified = false;
+  if (OnlyRead)
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (const auto &Arg : Call.Args)
+        if (readMayAliasStoredSlot(Arg, 1))
+          return false;
   for (const MedBlock &Block : CurMedFunc->Blocks)
     for (const MedOp &Op : Block.Ops) {
+      if (OnlyRead && Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          readMayAliasStoredSlot(Op.Inputs[1], 1))
+        return false;
       if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
         continue;
       if (!readMayAliasStoredSlot(Op.Inputs[0], Op.Output.Size))
         continue;
+      if (OnlyRead && &Op != OnlyRead)
+        return false;
       std::vector<MedVar> Sources;
       if (!collectFrameReloadSources(Op, Sources) || Sources.empty())
         return false;
+      Verified = true;
     }
+  if (OnlyRead && !Verified)
+    return false;
   for (const MedBlock &Block : CurMedFunc->Blocks)
     for (const MedOp &Op : Block.Ops) {
       std::optional<uint8_t> AddressInput;

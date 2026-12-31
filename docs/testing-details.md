@@ -15680,6 +15680,12 @@ do not claim native execution on other ISAs or arbitrary call preservation.
 and unread slots, checks local arithmetic versus forwarded returns, and rejects
 stale results after a proof-phase or function change. A segment-relative LOAD
 cannot retain a previous default-space slot's result.
+`AnUnobservedSpillCanForwardTheReturnedAddress` copies a pointer chosen
+on two paths through a second slot. Across x86, x64, ARM and AArch64, it
+checks ordinary and atomic observers, byte slices, overlapping reads,
+incomplete writes, calls, PHI inputs and escapes of an interior address.
+A slot in caller storage or one byte beyond either frame boundary must
+keep its ordinary local use.
 `LocalReloadUsesKeepForwardingAndValueIdentity` reverses CFG and block-vector
 order and checks widening, low/high slicing, different SSA versions and value
 kinds, and width views of the same value against the previous predicate.

@@ -29111,6 +29111,133 @@ TEST(LLVMFrameSlotProof, LocalReloadQueriesShareTheLoadAddressIndex) {
     }
 }
 
+TEST(LLVMFrameSlotProof, AnUnobservedSpillCanForwardTheReturnedAddress) {
+  enum class Use {
+    Return,
+    Dereference,
+    ExtraRead,
+    Overlap,
+    AtomicRead,
+    InteriorEscape,
+    ViaCall,
+    ViaPhi,
+    UpperByte,
+    SavedInterior,
+    CallerSlot,
+    AcrossEntry,
+    BelowFrame,
+    PartialWrite,
+    Escaped,
+    MissingDefinition,
+    ReplacedValue,
+  };
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (Use Kind :
+         {Use::Return, Use::Dereference, Use::ExtraRead, Use::Overlap,
+          Use::AtomicRead, Use::InteriorEscape, Use::ViaCall, Use::ViaPhi,
+          Use::UpperByte, Use::SavedInterior, Use::CallerSlot, Use::AcrossEntry,
+          Use::BelowFrame, Use::PartialWrite, Use::Escaped,
+          Use::MissingDefinition, Use::ReplacedValue}) {
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(static_cast<int>(Kind));
+      FrameSlotProofFixture F(Target);
+      F.SP.SSAVer = 0;
+      F.Func.FrameSize = 2 * F.Width;
+      const MedVar First = F.temp(), Last = F.temp();
+      const auto Number = [&](uint64_t N) {
+        return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+      };
+      F.op(0, NdOp::INT_SUB, First,
+           {F.SP, Number(F.Func.FrameSize + (Kind == Use::BelowFrame))});
+      if (Kind == Use::CallerSlot)
+        F.op(0, NdOp::INT_ADD, Last, {F.SP, Number(F.Width)});
+      else
+        F.op(0, NdOp::INT_SUB, Last,
+             {F.SP, Number(F.Width - (Kind == Use::AcrossEntry))});
+      const int Left = F.addBlock(), Right = F.addBlock(), Join = F.addBlock();
+      F.edge(0, Left);
+      F.edge(0, Right);
+      F.edge(Left, Join);
+      F.edge(Right, Join);
+      const MedVar Data = MedVar::makeConst(0x403010, F.Width,
+                                            ConstantAddressProvenance::Address);
+      F.op(Left, NdOp::STORE, {}, {First, Data});
+      if (Kind != Use::MissingDefinition) {
+        MedVar Runtime = F.temp();
+        F.op(Right, NdOp::CALL, Runtime, {Number(0x401000)});
+        F.op(Right, NdOp::STORE, {}, {First, Runtime});
+      }
+      const MedVar Picked = F.temp(), Result = F.temp();
+      F.op(Join, NdOp::LOAD, Picked, {First});
+      F.op(Join, NdOp::STORE, {}, {Last, Picked});
+      if (Kind == Use::ExtraRead)
+        F.op(Join, NdOp::LOAD, F.temp(), {Last});
+      if (Kind == Use::Overlap) {
+        const MedVar At = F.temp();
+        F.op(Join, NdOp::INT_ADD, At, {Last, Number(1)});
+        F.op(Join, NdOp::LOAD, F.temp(), {At});
+      }
+      if (Kind == Use::PartialWrite)
+        F.op(Join, NdOp::STORE, {}, {Last, MedVar::makeConst(0, 1)});
+      if (Kind == Use::Escaped)
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), Last});
+      if (Kind == Use::ReplacedValue)
+        F.op(Join, NdOp::STORE, {}, {Last, Number(0)});
+      F.op(Join, NdOp::LOAD, Result, {Last});
+      if (Kind == Use::AtomicRead) {
+        F.op(Join, NdOp::ATOMIC_XCHG, F.temp(), {Last, Number(1)});
+        F.Func.Blocks[Join].Ops.back().MemoryOrdering =
+            NdMemoryOrdering::Relaxed;
+      }
+      if (Kind == Use::InteriorEscape || Kind == Use::ViaCall) {
+        const MedVar Arg = F.temp();
+        if (Kind == Use::InteriorEscape)
+          F.op(Join, NdOp::INT_ADD, Arg, {First, Number(1)});
+        else
+          F.op(Join, NdOp::COPY, Arg, {Result});
+        MedCallInfo Call;
+        Call.BlockId = Join;
+        Call.OpIdx = F.Func.Blocks[Join].Ops.size();
+        Call.TargetAddr = 0x401100;
+        Call.Args = {Arg};
+        F.op(Join, NdOp::CALL, {}, {Number(Call.TargetAddr)});
+        F.Func.CallInfos.push_back(std::move(Call));
+      }
+      if (Kind == Use::Dereference)
+        F.op(Join, NdOp::LOAD, F.temp(), {Result});
+      if (Kind == Use::UpperByte) {
+        auto Byte = F.temp();
+        Byte.Size = 1;
+        F.op(Join, NdOp::SUBBYTES, Byte, {Picked, Number(1)});
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), Byte});
+      }
+      if (Kind == Use::SavedInterior) {
+        const auto At = F.temp();
+        F.op(Join, NdOp::INT_ADD, At, {Last, Number(1)});
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), At});
+      }
+      int Exit = Join;
+      if (Kind == Use::ViaPhi) {
+        Exit = F.addBlock();
+        F.edge(Join, Exit);
+        const MedVar Merged = F.temp();
+        F.Func.Blocks[Exit].Phis.push_back({Merged, {{Join, Picked}}});
+        F.op(Exit, NdOp::LOAD, F.temp(), {Merged});
+      }
+      F.op(Exit, NdOp::RETURN, {}, {Result});
+      BinaryImage Image;
+      Image.Arch = Target;
+      Image.Format = BinaryFormat::COFF;
+      Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      MedLLVMEmitter Emitter;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, F.Func, Image,
+                                                      Target, Image.Format);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::slotReloadUsedLocally(Emitter, First),
+          Kind != Use::Return);
+    }
+}
+
 TEST(LLVMFrameSlotProof, LocalReloadUsesKeepForwardingAndValueIdentity) {
   for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

@@ -15180,6 +15180,17 @@ values stored to it (`collectFrameReloadSources`). As a PHI's recurrent arm
 does, a stored value that is the slot's reload advanced by a stable offset
 (`slot = &table[0]; ...; slot = slot + 4`, a loop's pointer spilled across the
 calls in its body) carries the role of the initializers, which alone prove it.
+
+At low optimization levels the compiler may copy the selected word into
+a second slot just before returning it. LLVM lowering treats that store
+as forwarding only if both slots fit below the entry stack pointer
+inside the recovered frame. Each slot needs a single exact read, every
+path must initialize both and the last read must return the first word
+unchanged.
+An overlapping access, an exposed interior address or a second consumer
+can require the original bits. The proof checks call arguments and PHI
+inputs as well as the uses in ordinary instructions.
+
 A frame slot's key follows the stack pointer through each loop header that
 merges it, where a call's pushed arguments are popped on the way back
 (`canonicalFrameSlotKey`). The walk from one value closes a cycle only back
