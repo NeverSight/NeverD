@@ -890,7 +890,10 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   const llvm::StringRef Plain = SourceRecorder
                                     ? SourceRecorder->plain(Text, Storage)
                                     : llvm::StringRef(Text);
-  std::set<std::string> Words;
+  // A word may occur at every access. Borrow each distinct spelling from
+  // the plain text until the tag inventory is complete, before rewriting it.
+  llvm::DenseSet<llvm::StringRef> Words;
+  llvm::SmallVector<llvm::StringRef> Ordered;
   if (auto Error =
           csyntax::forEachToken(Plain, [&](const csyntax::Token &Token) {
             if (Token.Kind != csyntax::TokenKind::Identifier)
@@ -898,12 +901,12 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
             // A function's declarator or direct call does not name a
             // record (entry() beside POSIX struct entry). Other uses of
             // the same word can still request the tag.
-            std::string Word = Token.Text.str();
             const size_t End = Token.Offset + Token.Text.size();
             if (End < Plain.size() && Plain[End] == '(' &&
-                FunctionIdentifierNames.count(Word))
+                FunctionIdentifierNames.count(Token.Text.str()))
               return;
-            Words.insert(std::move(Word));
+            if (Words.insert(Token.Text).second)
+              Ordered.push_back(Token.Text);
           }))
     throw std::runtime_error(llvm::toString(std::move(Error)));
   // Whole-parameter typedefs can survive even when no library call
@@ -911,20 +914,25 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   if (Words.count("size_t") || Words.count("ptrdiff_t"))
     OS << "#include <stddef.h>\n";
   std::vector<TypeRef> Named;
-  Named.reserve(Words.size());
-  for (const std::string &Word : Words)
-    if (!HeaderCallRecords.count(Word)) {
-      std::string Source =
-          Opts.RecordSourceName ? Opts.RecordSourceName(Word) : "";
-      if (Source.empty())
-        Source = Word;
-      if (AccessedRecords.count(Source))
-        continue;
-      TypeRef Type = NdType::makeNamedRecord(Source, 0);
-      if (RecordPointerTags.count(Word) && !MemberRecords.count(Source))
-        Type = NdType::makePtr(Type);
-      Named.push_back(std::move(Type));
-    }
+  // Both record callbacks observe the original lexicographic order.
+  llvm::sort(Ordered);
+  Named.reserve(Ordered.size());
+  for (llvm::StringRef Spelling : Ordered) {
+    std::string Word = Spelling.str();
+    if (HeaderCallRecords.count(Word))
+      continue;
+    const bool Pointer = RecordPointerTags.count(Word);
+    std::string Source =
+        Opts.RecordSourceName ? Opts.RecordSourceName(Spelling) : "";
+    if (Source.empty())
+      Source = std::move(Word);
+    if (AccessedRecords.count(Source))
+      continue;
+    TypeRef Type = NdType::makeNamedRecord(std::move(Source), 0);
+    if (Pointer && !MemberRecords.count(Type->SourceName))
+      Type = NdType::makePtr(Type);
+    Named.push_back(std::move(Type));
+  }
   // And the records whose members it reads, which it need not spell.
   for (const std::string &Name : MemberRecords)
     if (!Words.count(Name) && !HeaderCallRecords.count(Name) &&
