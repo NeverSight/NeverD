@@ -2039,6 +2039,41 @@ TEST(CallRegisterUnread, ASavedVectorArgumentIsRead) {
         << K;
 }
 
+TEST(CallRegisterUnread, OnlyCoveredBytesStopAtAnOverwrittenFamily) {
+  constexpr uint8_t Last =
+      kX64VectorFamilyBase + kX64VectorArgumentFamilies - 1;
+  constexpr uint8_t First = kX64VectorFamilyBase;
+  constexpr auto LastBit = GPRFamilyMask{1} << Last;
+  constexpr auto Arguments = vectorArgumentFamilies(kX64VectorArgumentFamilies);
+  RegisterStep Call, Read, Write;
+  Call.Callee = 2;
+  Read.Reads[First] = sizeof(double);
+  Read.Reads[Last] = sizeof(double);
+  auto Caller = body({Call, Write, Read});
+  Caller.Callees.insert(Call.Callee);
+  auto Target = body({});
+  Target.Writes = LastBit;
+  const LocalRegisterEffectRefs Bodies{{1, &Caller}, {2, &Target}};
+  for (uint8_t Bytes : {4, 8}) {
+    SCOPED_TRACE(static_cast<int>(Bytes));
+    Caller.Blocks[0].Steps[1].LowWrites[First] = Bytes;
+    const auto Summary = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+    const auto &Reads = Summary.EntryReads.at(1);
+    EXPECT_EQ(Reads[First], Bytes < sizeof(double) ? sizeof(double) : 0u);
+    EXPECT_EQ(Reads[Last], 0);
+  }
+  // A bitwise operation can require both input registers in full.
+  // The preceding scalar write settles only its own register.
+  Write.LowWrites[First] = sizeof(float);
+  RegisterStep Mix;
+  Mix.Bitwise = {First, First, Last};
+  Caller = body({Write, Mix});
+  const auto Summary = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+  const auto &Reads = Summary.EntryReads.at(1);
+  EXPECT_EQ(Reads[First], 0);
+  EXPECT_EQ(Reads[Last], kX64VectorFamilyBytes);
+}
+
 TEST(CallRegisterUnread, ARecursiveScalarUsePrecedesTheReturnCopyDefault) {
   // The caller copies XMM2 to XMM0, then either returns it or passes it
   // through a pair of mutually recursive functions. A known scalar read of

@@ -3918,9 +3918,14 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
     bool operator==(const LiveFamilies &) const = default;
   };
   auto Clear = [](LiveFamilies &Live, GPRFamilyMask Mask) {
-    for (size_t I = 0; I < Live.Widths.size(); ++I)
-      if ((Mask >> I) & 1)
-        Live.Widths[I] = 0;
+    // Most steps kill at most one family. The high bits of a write
+    // summary can carry result flags, which have no entry width.
+    for (auto Bits = Mask; Bits; Bits &= Bits - 1) {
+      const unsigned I = std::countr_zero(Bits);
+      if (I >= Live.Widths.size())
+        break;
+      Live.Widths[I] = 0;
+    }
     Live.Whole &= ~Mask;
   };
   auto EndLives = [&](LiveFamilies &Live, const RegisterStep &Step) {
@@ -4137,9 +4142,10 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
   LiveFamilies &Entry = State.front().In;
   if (F.WrittenBeforeArgumentReads)
     Clear(Entry, F.WrittenBeforeArgumentReads);
-  for (size_t I = 0; I < Entry.Widths.size(); ++I)
-    if ((Entry.Whole >> I) & 1)
-      Entry.Widths[I] = familyBytes(I);
+  if (Entry.Whole)
+    for (size_t I = 0; I < Entry.Widths.size(); ++I)
+      if ((Entry.Whole >> I) & 1)
+        Entry.Widths[I] = familyBytes(I);
   return Entry.Widths;
 }
 
