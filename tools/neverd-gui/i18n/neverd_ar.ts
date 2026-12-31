@@ -5546,6 +5546,10 @@ Double-click to go to the declaration.</source>
         <translation>يستمر التحليل في الخلفية</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>معاينة سريعة · الدالة الحالية فقط</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>شيفرة زائفة سريعة، للقراءة</translation>
     </message>

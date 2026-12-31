@@ -7261,6 +7261,135 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(prepared(), 2, OpenTimeoutMs);
   }
 
+  void aFastPageLimitDoesNotRequestAFullDecompile() {
+    QTemporaryDir directory;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    session.open(writeFixture(directory, "fast-page-limit.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    CodeText code(session);
+    code.load(Base, "source");
+    QTRY_VERIFY_WITH_TIMEOUT(code.complete(), OpenTimeoutMs);
+    QVERIFY(!code.allText().isEmpty());
+    QSignalSpy declined(&code, &CodeText::fastDeclined);
+    code.load(Base, "fast");
+    QTRY_VERIFY(!declined.isEmpty() || code.status().contains("byte budget"));
+    QCOMPARE(declined.size(), 0);
+    QCOMPARE(code.function(), std::optional<Address>(Base));
+    QVERIFY(code.status().contains("byte budget"));
+    QVERIFY(code.allText().isEmpty());
+    QVERIFY(!code.currentAddress());
+    QVERIFY(!code.complete());
+    // Full source remains available when explicitly selected.
+    code.load(Base, "source");
+    QTRY_VERIFY_WITH_TIMEOUT(code.complete(), OpenTimeoutMs);
+    QVERIFY(!code.allText().isEmpty());
+  }
+
+  void fastPreviewYieldsToTheRequestedFunctionsExactPages() {
+    QTemporaryDir directory;
+    QStringList diagnostics;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    connect(&session, &Session::message, this,
+            [&](const QString &text, int) { diagnostics.append(text); });
+    const auto count = [&](const char *marker) {
+      return diagnostics.join('\n').count(QLatin1String(marker));
+    };
+    session.setFastViews(true);
+    const auto path = writeFixture(directory, "fast-preview.bin");
+    session.open(path);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(count("fixture fast view preparing"), 1,
+                              OpenTimeoutMs);
+    int previews = 0;
+    CodeText code(session);
+    code.show();
+    QSignalSpy refused(&code, &CodeText::fastDeclined);
+    const auto preview = [&] {
+      return !code.complete() && code.status().contains("preview") &&
+             code.allText().contains("return 5;");
+    };
+    code.load(Base, "fast");
+    QTRY_VERIFY(preview());
+    QCOMPARE(count("fixture fast view prepared"), 0);
+    // The second function cannot be previewed. An optional miss is no
+    // reason to switch the window away from fast pseudocode.
+    code.load(Base + 16, "fast");
+    QTRY_COMPARE(count("fixture preview unavailable"), 1);
+    QCOMPARE(refused.size(), 0);
+    QVERIFY(!code.complete());
+
+    // The replica is still held at the gate. Neither of the other
+    // functions' reads may replace what the user chose last.
+    code.load(Base + 32, "fast");
+    QTRY_VERIFY(preview());
+    code.selectAddress(Base + 35);
+    QCOMPARE(count("fixture fast view prepared"), 0);
+    QFile ready(path + ".release-fast");
+    QVERIFY(ready.open(QIODevice::WriteOnly));
+    ready.close();
+    QTRY_VERIFY_WITH_TIMEOUT(code.complete(), OpenTimeoutMs);
+    QCOMPARE(code.function(), std::optional<Address>(Base + 32));
+    QCOMPARE(code.currentAddress(), std::optional<Address>(Base + 35));
+    QCOMPARE(code.allText().count("return 7;"), 1);
+    QVERIFY(!code.allText().contains("return 5;"));
+    QVERIFY(code.status().startsWith("Fast pseudocode, for reading"));
+    QCOMPARE(count("fixture fast view preparing"), 1);
+    QCOMPARE(count("fixture fast view prepared"), 1);
+    QCOMPARE(refused.size(), 0);
+
+    // A warm replica answers directly, even with the first preview in
+    // the owner's query cache.
+    connect(&code, &CodeText::statusChanged, &code,
+            [&] { previews += code.status().contains("preview"); });
+    code.load(Base, "fast");
+    QTRY_VERIFY_WITH_TIMEOUT(code.complete(), OpenTimeoutMs);
+    QCOMPARE(previews, 0);
+    QVERIFY(code.allText().contains("return 7;"));
+  }
+
+  void aLateFastPreviewCannotReplaceTheFinishedFunction() {
+    QTemporaryDir directory;
+    QStringList diagnostics;
+    Session session(QString::fromLocal8Bit(TEST_WORKER));
+    connect(&session, &Session::message, this,
+            [&](const QString &text, int) { diagnostics.append(text); });
+    const auto seen = [&](const char *marker) {
+      return diagnostics.join('\n').contains(QLatin1String(marker));
+    };
+    session.setFastViews(true);
+    const auto path = writeFixture(directory, "fast-preview-late.bin");
+    session.open(path);
+    QTRY_VERIFY_WITH_TIMEOUT(seen("fixture fast view preparing"),
+                             OpenTimeoutMs);
+    int previews = 0;
+    CodeText code(session);
+    connect(&code, &CodeText::statusChanged, this,
+            [&] { previews += code.allText().contains("return 5;"); });
+    code.load(Base, "fast");
+    QTRY_VERIFY(seen("fixture preview waiting"));
+    QFile ready(path + ".release-fast");
+    QVERIFY(ready.open(QIODevice::WriteOnly));
+    ready.close();
+    QTRY_VERIFY(code.complete());
+    QVERIFY(code.allText().contains("return 7;"));
+    const auto exact = code.allText();
+    QFile late(path + ".release-preview");
+    QVERIFY(late.open(QIODevice::WriteOnly));
+    late.close();
+    QTRY_VERIFY(seen("fixture preview released"));
+    // A round trip on the same owner finishes after the late answer.
+    bool read = false;
+    session.read("decompile",
+                 {{"address", hexAddress(Base + 16)},
+                  {"representation", "fast"},
+                  {"fast_preview", true}},
+                 &code, [&](const QJsonObject &) { read = true; });
+    QTRY_VERIFY(read);
+    QVERIFY(code.complete());
+    QCOMPARE(code.allText(), exact);
+    QCOMPARE(previews, 0);
+  }
+
   void aReadLetGoOfWhileTheFastTextIsReadKeepsTheReplica() {
     // A read that waits behind the whole read of the fast text and is let go
     // of had its replica started over once its grace ran out, which would

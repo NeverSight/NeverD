@@ -57,6 +57,11 @@ public:
   /// the owner has a project, so that no fast page waits for the read, which
   /// a large program's first page otherwise does for seconds.
   void setFastViews(bool fast);
+  /// Includes a cold replica that still needs its snapshot. Once the
+  /// read-ahead has finished, a preview would only compete with a warm page.
+  bool waitingForFastView() const {
+    return fastViews_ && (!fastPrepared_ || !fastPreparing_.isEmpty());
+  }
   static bool handles(const QString &operation);
 
 signals:
@@ -229,6 +234,9 @@ public:
   /// AnalysisService::setFastViews, in the replica that reads every fast
   /// page (queries).
   void setFastViews(bool fast) { lanes_.front().service->setFastViews(fast); }
+  bool waitingForFastView() const {
+    return lanes_.front().service->waitingForFastView();
+  }
   void startIdleRenders(const QJsonObject &openingSnapshot = {}) {
     lanes_.front().service->startIdleRenders(openingSnapshot);
   }

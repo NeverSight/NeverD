@@ -5526,6 +5526,10 @@ Double-click to go to the declaration.</translation>
         <translation>Analysis continues in background</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Fast preview · current function only</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Fast pseudocode, for reading</translation>
     </message>

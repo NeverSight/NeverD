@@ -803,6 +803,17 @@ void CodeText::scrollContentsBy(int, int) {
   updateView();
 }
 
+void CodeText::cancelOwnerFastRead() {
+  if (ownerFastRead_)
+    session_.queries().unsubscribe(std::exchange(ownerFastRead_, 0));
+}
+
+bool CodeText::showsFastPreview() const {
+  return representation_ == CodeView::fastRepresentation() &&
+         !lines_.isEmpty() && !pages_.isEmpty() &&
+         pages_.front().value("function_only").toBool();
+}
+
 void CodeText::cancel(bool finishRunning) {
   ++serial_;
   refreshPages_.reset();
@@ -810,28 +821,20 @@ void CodeText::cancel(bool finishRunning) {
   // Cancelling hidden-pane work leaves the displayed document and its exact
   // instruction selection intact. A replacement document clears it below.
   statusNote_.clear();
-  if (boundedFastRead_)
-    session_.queries().unsubscribe(std::exchange(boundedFastRead_, 0));
+  cancelOwnerFastRead();
   session_.cancelAnalysisReads(this, finishRunning);
   if (loading_) {
     sourceOptions_ = renderedOptions_;
     interrupted_ = true;
     loading_ = false;
-    status_ = finishRunning ? tr("Analysis continues in background")
-                            : tr("Cancelled");
+    if (!showsFastPreview())
+      status_ = finishRunning ? tr("Analysis continues in background")
+                              : tr("Cancelled");
     emit statusChanged();
   }
 }
 
-void CodeText::clear() {
-  ++DocumentVersion;
-  firstDisplayedLine_ = 1;
-  complete_ = false;
-  cancel();
-  selectedAddress_.reset();
-  placeAfterLoad_.reset();
-  keptPlaces_.clear();
-  clearHelperHistory();
+void CodeText::clearPageData() {
   source_.clear();
   sourceBytes_ = renderedChars_ = renderedRows_ = widestLine_ = 0;
   interrupted_ = false;
@@ -856,10 +859,6 @@ void CodeText::clear() {
   blockStructureAfterLoad_.clear();
   lines_.clear();
   ++linesStamp_;
-  function_.reset();
-  sourceOptions_ = {};
-  renderedOptions_ = {};
-  status_.clear();
   cursorLine_ = cursorColumn_ = 0;
   anchor_.reset();
   selecting_ = false;
@@ -870,6 +869,22 @@ void CodeText::clear() {
   editMetadata_ = false;
   sourceNameIndex_.clear();
   unread_ = 0;
+}
+
+void CodeText::clear() {
+  ++DocumentVersion;
+  firstDisplayedLine_ = 1;
+  complete_ = false;
+  cancel();
+  selectedAddress_.reset();
+  placeAfterLoad_.reset();
+  keptPlaces_.clear();
+  clearHelperHistory();
+  clearPageData();
+  function_.reset();
+  sourceOptions_ = {};
+  renderedOptions_ = {};
+  status_.clear();
   updateRange();
   updateView();
   if (!pageLanguage_.isEmpty()) {
@@ -1038,9 +1053,10 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
     return serial;
   if (!displayRefresh) {
     emit foldingChanged();
-    status_ = sourceOptions_.contains("interpreter_recovery")
-                  ? tr("Recovering interpreter control flow…")
-                  : tr("Decompiling…");
+    if (!showsFastPreview())
+      status_ = sourceOptions_.contains("interpreter_recovery")
+                    ? tr("Recovering interpreter control flow…")
+                    : tr("Decompiling…");
   }
   emit statusChanged();
   return serial;
@@ -1232,6 +1248,33 @@ void CodeText::makeReadyFor(Address address, const QString &name, int most) {
   }
 }
 
+void CodeText::requestFastPreview(quint64 serial) {
+  QJsonObject payload{{"address", hexAddress(*function_)},
+                      {"representation", CodeView::fastRepresentation()},
+                      {"fast_preview", true},
+                      {"offset", 0},
+                      {"limit", pageLines_}};
+  ownerFastRead_ = session_.read(
+      QStringLiteral("decompile"), payload, this,
+      [this, serial](const QJsonObject &page) {
+        if (serial != serial_ || !ownerFastRead_)
+          return;
+        ownerFastRead_ = 0;
+        if (!page.value("function_only").toBool() ||
+            page.contains("left_out") ||
+            page.value("text").toString().isEmpty())
+          return;
+        // Use the same projection as a first page with more to come. The
+        // replica alone can complete the document or decline this function.
+        appendPage(page, 0);
+        rebuildLines(true);
+        status_ = tr("Fast preview · current function only");
+        emit statusChanged();
+      },
+      [](const QString &, const QString &) {},
+      QueryService::QuerySpec::Visible);
+}
+
 void CodeText::request(int offset, quint64 serial, bool refresh,
                        bool allowWholeSource, bool tryBoundedFast) {
   if (!function_)
@@ -1261,7 +1304,9 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         if (serial != serial_)
           return;
         if (boundedFast)
-          boundedFastRead_ = 0;
+          ownerFastRead_ = 0;
+        else
+          cancelOwnerFastRead();
         if (const auto next = takePage(payload, offset))
           request(*next, serial, false, true, boundedFast);
       },
@@ -1270,12 +1315,16 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
         if (serial != serial_)
           return;
         if (boundedFast) {
-          boundedFastRead_ = 0;
+          ownerFastRead_ = 0;
           if (code == QLatin1String("needs_full_fast_analysis")) {
+            if (offset == 0 && lines_.isEmpty() &&
+                session_.canPreviewFastView())
+              requestFastPreview(serial);
             request(offset, serial, refresh, wholeSource, false);
             return;
           }
-        }
+        } else
+          cancelOwnerFastRead();
         if (code == QLatin1String("budget_exceeded") &&
             (wholeSource ||
              pageLines_ > ::neverd::limits::gui::kCodeViewPageLines)) {
@@ -1284,17 +1333,18 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           return;
         }
         const auto message = workerDiagnostic(reason);
-        // Fast pseudocode that cannot be had gives way to another view of
-        // the function, as a page without its text does: for the program
-        // where the engine has none.
-        if (representation_ == CodeView::fastRepresentation()) {
-          loading_ = false;
-          pendingAddress_.reset();
-          emit fastDeclined(code == QLatin1String("unsupported"), message);
-          return;
-        }
         loading_ = false;
         pendingAddress_.reset();
+        if (representation_ == CodeView::fastRepresentation()) {
+          if (code == QLatin1String("unsupported")) {
+            emit fastDeclined(true, message);
+            return;
+          }
+          // Show a read error in place of any previous document. Only
+          // takePage can report that FAST left this function out.
+          ++DocumentVersion;
+          clearPageData();
+        }
         placeAfterLoad_.reset();
         selectAllAfterLoad_ = false;
         if (refreshPages_) {
@@ -1341,7 +1391,7 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
       boundedFast ? QueryService::QuerySpec::Visible
                   : QueryService::QuerySpec::Normal);
   if (boundedFast)
-    boundedFastRead_ = read;
+    ownerFastRead_ = read;
 }
 
 std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
@@ -1358,6 +1408,18 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
           program, payload.value(program ? "reason" : "left_out").toString());
       return std::nullopt;
     }
+  }
+  // appendPage at offset zero replaces all preview rows and mappings.
+  // Keep a navigation request made during the wait, or the instruction
+  // the user reached in the preview if it is mapped in both readings.
+  const bool replacingPreview = offset == 0 && showsFastPreview();
+  if (replacingPreview) {
+    ++DocumentVersion;
+    if (!pendingAddress_)
+      pendingAddress_ = currentAddress();
+    placeAfterLoad_ = currentPlace();
+    anchor_.reset();
+    cursorColumn_ = 0;
   }
   if (offset == 0 && payload.contains("recovery_report")) {
     RecoveryReport = payload.value("recovery_report").toObject();
@@ -1419,6 +1481,10 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
       // A page whose next is on its way shows meanwhile.
       if (!pagesHere_)
         rebuildLines(true);
+      if (replacingPreview) {
+        status_ = tr("Decompiling…");
+        emit statusChanged();
+      }
       return next.toInt();
     }
   }

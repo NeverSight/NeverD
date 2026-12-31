@@ -5521,6 +5521,10 @@ Double-click to go to the declaration.</source>
         <translation>解析はバックグラウンドで続行中</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>高速プレビュー · 現在の関数のみ</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>高速疑似コード（読むため）</translation>
     </message>

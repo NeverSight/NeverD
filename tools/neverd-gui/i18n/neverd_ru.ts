@@ -5531,6 +5531,10 @@ Double-click to go to the declaration.</source>
         <translation>Анализ продолжается в фоновом режиме</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Быстрый просмотр · только текущая функция</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Быстрый псевдокод, для чтения</translation>
     </message>

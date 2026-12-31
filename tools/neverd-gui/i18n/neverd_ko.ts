@@ -5521,6 +5521,10 @@ Double-click to go to the declaration.</source>
         <translation>백그라운드에서 분석 계속 중</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>빠른 미리 보기 · 현재 함수만</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>빠른 의사 코드, 읽기용</translation>
     </message>

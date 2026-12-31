@@ -5526,6 +5526,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Analyse wird im Hintergrund fortgesetzt</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Schnellvorschau · nur aktuelle Funktion</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Schneller Pseudocode, zum Lesen</translation>
     </message>

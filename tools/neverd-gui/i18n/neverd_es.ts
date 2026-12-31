@@ -5526,6 +5526,10 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>El análisis continúa en segundo plano</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Vista previa rápida · solo la función actual</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Pseudocódigo rápido, para leer</translation>
     </message>

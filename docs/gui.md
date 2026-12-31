@@ -1067,15 +1067,21 @@ double-clicking it goes to the function. A name an image spells with control
 characters, and that no scheme reads, is never copied into a comment.
 
 Beside its representation selector the pseudocode window has a **Fast**
-toggle, off when the workbench starts: on, the window shows the fast
-decompile route's text, which the engine writes for every function of the
-program in one run. While Fast is on, that run starts as soon as the program
-is open (for a large program, once its functions are found), when Fast is
-turned on and again after a rename, so each function opens at once once the
-run is done, and one shown sooner waits for the rest of it. It is for reading
-and less exact than the full
-decompilation: it reads no analysis of the function, and its names, types
-and edits are the full decompilation's, as are the window's transformations,
+toggle, off when the workbench starts. Turning it on starts a background
+read of the program, as does opening a file with Fast on (once its functions
+are found) or renaming a function. The workbench can show a page earlier
+when it can establish the same text and instruction map independently.
+
+While that read is pending, a blank window may first show **Fast preview ·
+current function only**. This is one page from the selected native function.
+Its call and return information may change when the program's text arrives.
+The preview stops at its instruction limit. The window keeps waiting for
+the program page if the preview is unavailable. Changing functions drops
+the old request. The program page replaces the preview and follows any
+instruction selected during the wait.
+
+Fast pseudocode is for reading and less exact than the full decompilation.
+Its names, types and edits are the full decompilation's, as are the window's transformations,
 which stay hidden while Fast is on; an edit of a local name or a number taken
 from the fast text is refused, and Ctrl+F5 still writes the full
 decompilation. The line of each statement leads to its instruction, and the
@@ -1084,6 +1090,8 @@ renames it in the fast text too. The mode is one for every pseudocode window
 and lasts until the workbench closes; **Options > General > Start in fast
 pseudocode** makes every start begin with it on. The padlock that keeps the
 window on its function stands at the end of the row.
+If a fast page fails to load, the window shows the diagnostic and stays
+in Fast. Turn Fast off to request full decompilation.
 A function the fast route leaves out shows its full decompilation, and the
 status line says why the fast route left it out. For a program the fast
 route does not read, the window shows the full decompilation and unchecks

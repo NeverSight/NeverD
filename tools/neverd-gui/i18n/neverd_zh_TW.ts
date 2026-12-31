@@ -5521,6 +5521,10 @@ Double-click to go to the declaration.</source>
         <translation>分析在背景繼續</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>快速預覽 · 僅目前函式</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>快速虛擬碼，供閱讀</translation>
     </message>

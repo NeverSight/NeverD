@@ -478,7 +478,8 @@ Session::read(const QString &operation, const QJsonObject &payload,
   // finishes a Full request. The owner returns a miss before a whole-image
   // read.
   const bool boundedFast = operation == QLatin1String("decompile") &&
-                           payload.value("bounded_fast").toBool();
+                           (payload.value("bounded_fast").toBool() ||
+                            payload.value("fast_preview").toBool());
   auto &service = !boundedFast && AnalysisService::handles(operation)
                       ? analysis_.queries(payload, owner ? owner : &reads_)
                       : queries_;

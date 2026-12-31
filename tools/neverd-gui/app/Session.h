@@ -141,6 +141,10 @@ public:
   bool reportsBoundedFastView() const {
     return capabilities_.contains(QStringLiteral("bounded_fast_view"));
   }
+  bool canPreviewFastView() const {
+    return capabilities_.contains(QStringLiteral("fast_preview")) &&
+           analysis_.waitingForFastView();
+  }
   /// Whether the code windows show fast pseudocode: the analysis replica then
   /// reads the whole program's fast text ahead of any page of it, for each
   /// file opened (AnalysisService::setFastViews).

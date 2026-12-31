@@ -371,6 +371,11 @@ private:
   quint64 beginLoad(Address function, const QString &representation,
                     std::optional<QJsonObject> options, bool here,
                     bool refresh = false);
+  /// A marked first page while the replica reads the whole program.
+  void requestFastPreview(quint64 serial);
+  void cancelOwnerFastRead();
+  void clearPageData();
+  bool showsFastPreview() const;
   void request(int offset, quint64 serial, bool refresh = false,
                bool allowWholeSource = true, bool tryBoundedFast = true);
   /// Takes a page of the text being read, at \p offset: the offset of the
@@ -574,7 +579,7 @@ private:
   QJsonObject sourceOptions_, renderedOptions_;
   QJsonObject RecoveryReport, RecoveryOptions;
   quint64 serial_ = 0;
-  quint64 boundedFastRead_ = 0;
+  quint64 ownerFastRead_ = 0;
   quint64 DocumentVersion = 0;
   bool inComment_ = false, loading_ = false, foldAfterLoad_ = false;
   bool complete_ = false;
