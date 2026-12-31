@@ -914,6 +914,25 @@ TEST_F(ObjectInspector, RegisteredLoaderRowsHaveAnInspectorDisposition) {
   }
 }
 
+TEST_F(ObjectInspector, LinuxPayloadLoadersDoNotAdvertiseInspectorActions) {
+  // The ELF profile still applies to an unpacked ELF file.
+  const auto Matrix = query("", json::Object{{"action", "capabilities"}});
+  const auto *Rows = Matrix.getArray("capabilities");
+  ASSERT_TRUE(Rows);
+  for (StringRef Loader : {"linux-boot", "linux-module"}) {
+    const auto It =
+        std::find_if(Rows->begin(), Rows->end(), [&](const json::Value &Value) {
+          return Value.getAsObject()->getString("container") == Loader;
+        });
+    ASSERT_NE(It, Rows->end()) << Loader.str();
+    const auto &Row = *It->getAsObject();
+    EXPECT_EQ(Row.getString("input_kind"), "native");
+    for (StringRef Action : {"inspect", "extract", "edit-preview", "write"})
+      EXPECT_EQ(Row.getBoolean(Action), false)
+          << Loader.str() << " " << Action.str();
+  }
+}
+
 TEST_F(ObjectInspector, ConsoleAndChipImagesAreLeftToTheDecompiler) {
   // Each format's own magic names an XBE and a PS-X EXE.
   std::string Xbox(0x200, '\0');

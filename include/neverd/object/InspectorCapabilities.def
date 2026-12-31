@@ -66,6 +66,12 @@ NEVERD_OBJECT_PROFILE("native", "firmware", "extracted-members", "selected",
 NEVERD_OBJECT_PROFILE("native", "firmware", "outer-container", "selected",
                       "container", false, false, false, false,
                       "No common outer writer or container reader")
+NEVERD_OBJECT_PROFILE("native", "linux-boot", "kernel-payload",
+                      "i386,x86_64,aarch64", "image", false, false, false,
+                      false, "Kernel payload loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "linux-module", "compressed-elf",
+                      "i386,x86_64,aarch64", "object", false, false, false,
+                      false, "Compressed module loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("native", "ne", "windows,os2", "x86-16", "image", false,
                       false, false, false,
                       "Structure and 16-bit code listed by neverd ne")
