@@ -1388,6 +1388,8 @@ struct ARMModeDiscovery::State {
   EntryStartup Startup;
   InlineDispatch Dispatch;
   llvm::DenseMap<va_t, InlineDispatch> Dispatches;
+  // The first instruction after an inline table, when a slot selects it.
+  llvm::DenseSet<va_t> CasesAfterTables;
   bool FollowedDispatch = false;
   bool FollowTables = true;
   // A PC-relative load proves that what it reads is data: the literal pool a
@@ -1648,6 +1650,23 @@ struct ARMModeDiscovery::State {
   bool matchesThumbFrame(const ExceptionFunction &Fn, ThumbFrame Frame);
   llvm::Error followThumbFrames();
 
+  // The padding scan runs between the two phases of mode discovery.
+  // A final zero in a table or its alignment followed by a push can
+  // make a case that saves LR around a call look like a new routine.
+  // Use only the final paths. Preserve calls and independent entries.
+  llvm::Error finish() {
+    if (llvm::Error E = followThumbFrames())
+      return E;
+    if (!CasesAfterTables.empty())
+      llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
+        return Sym.IsFunc && Sym.IsBoundaryGuess && !Sym.Size &&
+               CasesAfterTables.contains(Sym.Addr) &&
+               !Entries.count({Sym.Addr, InstructionMode::ARM}) &&
+               !Img.ARMCodeModeEntries.count(Sym.Addr);
+      });
+    return llvm::Error::success();
+  }
+
   /// Whether the words at \p Address read as the first instructions of an
   /// ARM routine: each decodes, in the section the first is in, up to one
   /// that does not go on to the next or to the bound. The procedure call
@@ -1783,9 +1802,14 @@ struct ARMModeDiscovery::State {
       return;
     if (D.Kind != InlineDispatch::Slots::Branches)
       FoundLiterals |= Literals.insert(D.Table, D.Table + Size);
-    for (const auto &Case : Cases)
+    const va_t After = llvm::alignTo(D.Table + Size, arm::kInsnSize);
+    for (const auto &Case : Cases) {
+      if ((Bytes || D.Kind == InlineDispatch::Slots::Addresses) &&
+          Case.first == After)
+        CasesAfterTables.insert(After);
       if (Origins.try_emplace(Case, Branch).second)
         Pending.push_back(Case);
+    }
     FollowedDispatch = true;
   }
 
@@ -1834,6 +1858,7 @@ struct ARMModeDiscovery::State {
       LiteralTransferCandidates.clear();
       TakenAddresses.clear();
       Entries.clear();
+      CasesAfterTables.clear();
       Origins.clear();
       Conflict.reset();
       Paths.clear();
@@ -2644,7 +2669,7 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
         GuardedModes(Site, [&](va_t, InstructionMode) { Guarded = true; });
         return Guarded && !Covered(Site.Pad);
       }))
-    return D.followThumbFrames();
+    return D.finish();
   // `_Unwind_SetIP` keeps the Thumb bit of the PC it replaces, so a landing
   // pad runs in the mode of the code its call site guards.  The pads of the
   // call sites the passes decoded start paths of their own, which add to what
@@ -2676,7 +2701,7 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
     if (llvm::Error E = D.run())
       return E;
   D.publish();
-  return D.followThumbFrames();
+  return D.finish();
 }
 
 llvm::Error discoverARMReachableModes(BinaryImage &Img) {

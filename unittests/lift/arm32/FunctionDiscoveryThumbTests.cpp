@@ -709,6 +709,36 @@ TEST(FunctionDiscoveryARM, WordScaledByteTablesExposeTheCaseOnlyCall) {
   }
 }
 
+TEST(FunctionDiscoveryARM, PaddingCannotSplitTheFirstCaseFromItsTable) {
+  auto Check = [](BinaryImage Img, va_t Case, bool Entry) {
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    scanPaddingBoundaries(Img);
+    if (llvm::Error Err = Discovery.followLandingPads())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_EQ(
+        std::any_of(Img.Symbols.begin(), Img.Symbols.end(),
+                    [&](const auto &S) { return S.IsFunc && S.Addr == Case; }),
+        Entry);
+  };
+  auto Code = indexedARMCode(false);
+  Check(indexedARMImage(Code), 0x1018, false);
+  Check(indexedARMImage(byteARMCode(false, true)), 0x101c, false);
+
+  // A sized symbol or a separate call is independent evidence even
+  // when the same prologue is an entry in the jump table.
+  auto Named = indexedARMImage(Code);
+  Named.Symbols.push_back(Symbol::makeFunc(0x1018, 12));
+  Check(std::move(Named), 0x1018, true);
+  Code[10] = 0xebfffffa; // bl 0x1018 from the default arm
+  Check(indexedARMImage(Code), 0x1018, true);
+  // A real prologue after a table, but not selected by any slot.
+  Code = indexedARMCode(false);
+  Code[3] = 0x1024;
+  Check(indexedARMImage(Code), 0x1018, true);
+}
+
 TEST(FunctionDiscoveryARM, SlidingImagesKeepOnlyRelativeInlineTables) {
   auto Check = [](BinaryImage Img, va_t Case, bool Relative) {
     Img.LoadsAtLinkAddress = false;

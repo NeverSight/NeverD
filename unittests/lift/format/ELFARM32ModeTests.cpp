@@ -4857,6 +4857,13 @@ _start:
       if (IntoData)
         continue;
       const auto Entry = "sub_" + llvm::utohexstr(Stripped->Entry);
+      const auto Fast =
+          exec(ndBin(),
+               {"fast-decompile", tmpFile(Name + "-stripped.elf").string()});
+      ASSERT_TRUE(Fast.ok()) << Fast.err;
+      EXPECT_EQ(Fast.out.find("is left out"), std::string::npos) << Fast.out;
+      EXPECT_NE(Fast.out.find(Entry + "("), std::string::npos) << Fast.out;
+      EXPECT_NE(Fast.out.find("switch ("), std::string::npos) << Fast.out;
       for (bool LLVM : {false, true}) {
         SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
         std::vector<std::string> Args{"decompile",
