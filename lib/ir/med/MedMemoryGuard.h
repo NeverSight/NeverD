@@ -34,7 +34,9 @@ inline bool isMemoryPreservingGuard(const MedOp &Op, Arch Target) {
   if (Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord) ||
       Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSTrapIf))
     return mipsScalarMedShapeIsValid(Op, Target);
-  if (Target == Arch::M68K && m68k::validTrap(Op, Target))
+  if (Target == Arch::M68K &&
+      Op.Inputs[0].ConstVal != uint64_t(Intrinsic::M68KInstructionException) &&
+      m68k::validTrap(Op, Target))
     return true;
   return Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned) &&
          (Op.NumInputs == 3 || Op.NumInputs == 4) &&

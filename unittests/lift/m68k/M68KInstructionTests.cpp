@@ -13,6 +13,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
@@ -183,9 +184,9 @@ TEST_F(M68KInstruction, TextlessDecodeRetainsThePhysicalOperands) {
 
 TEST_F(M68KInstruction, UnsupportedAndMisalignedTransfersLeaveNoPartialLift) {
   DecodedInsn Insn;
-  // TRAP requires an exception context. BRA.S +1 names an odd PC.
+  // RESET is privileged. BRA.S +1 names an odd PC.
   for (const std::vector<uint8_t> Code :
-       {std::vector<uint8_t>{0x4e, 0x40}, std::vector<uint8_t>{0x60, 0x01}}) {
+       {std::vector<uint8_t>{0x4e, 0x70}, std::vector<uint8_t>{0x60, 0x01}}) {
     ASSERT_EQ(Dec.decodeOne(Code.data(), Code.size(), PC, Insn), 2);
     Ops.assign(1, LowOp{});
     Ops.front().Addr = PC - 2;
@@ -382,6 +383,69 @@ TEST_F(M68KInstruction, BoundsAndOverflowExceptionsTestSignedConditions) {
   EXPECT_TRUE(execute({0x4e, 0x76})); // TRAPV
   CPU.setRegister(m68k::V, 1);
   EXPECT_FALSE(execute({0x4e, 0x76}));
+}
+
+TEST_F(M68KInstruction, ExplicitExceptionsStopAtTheirOpcodeWord) {
+  for (unsigned Word = 0; Word <= UINT16_MAX; ++Word) {
+    const auto Id = Intrinsic::M68KInstructionException;
+    std::optional<unsigned> Vector;
+    if (Word == 0x4afc)
+      Vector = 4;
+    else if (Word >= 0x4e40 && Word <= 0x4e4f)
+      Vector = 32 + Word - 0x4e40;
+    else if (Word >= 0xa000 && Word <= 0xafff)
+      Vector = 10;
+    else if (Word >= 0xf000)
+      Vector = 11;
+    ASSERT_EQ(m68k::exceptionVector(Id, Word), Vector) << Word;
+    ASSERT_EQ(intrinsicNeverReturns(Id, Word), Vector.has_value()) << Word;
+    if (!Vector)
+      continue;
+    const uint8_t Bytes[] = {uint8_t(Word >> 8), uint8_t(Word), 0x70, 0x01};
+    DecodedInsn Insn;
+    ASSERT_EQ(Dec.decodeOneForLift(Bytes, sizeof(Bytes), PC, Insn), 2);
+    ASSERT_TRUE(Dec.isFunctionTerminator(Insn)) << Word;
+    Ops.clear();
+    LowUndefinedTransfer Transfer;
+    Dec.liftWithUndefinedTransfer(Insn, Ops, {}, {}, Transfer);
+    ASSERT_TRUE(Transfer.Complete);
+    ASSERT_TRUE(Transfer.Effects.empty());
+    ASSERT_EQ(Ops.size(), 1u);
+    const auto &Trap = Ops.front();
+    EXPECT_EQ(Trap.Opcode, NdOp::INTRINSIC);
+    EXPECT_EQ(Trap.Addr, PC);
+    ASSERT_EQ(Trap.NumInputs, 2u);
+    EXPECT_EQ(Trap.Inputs[0].Offset, uint64_t(Id));
+    EXPECT_EQ(Trap.Inputs[1], NdVar::scalar(Word, 2));
+    ASSERT_TRUE(m68k::validTrap(Trap, Arch::M68K));
+    EXPECT_FALSE(CPU.step(Trap));
+  }
+}
+
+TEST_F(M68KInstruction, ExceptionWordsCannotBePredicatesOrAddresses) {
+  lift({0xa0, 0x12});
+  ASSERT_EQ(Ops.size(), 1u);
+  auto Trap = Ops.front();
+  EXPECT_FALSE(m68k::validTrap(Trap, Arch::ARM));
+  EXPECT_FALSE(
+      intrinsicNeverReturns(Intrinsic::M68KInstructionException, std::nullopt));
+  for (const auto Field :
+       {NdVar::reg(D0, 2), NdVar::scalar(1, 1), NdVar::scalar(0xa012, 4),
+        NdVar::scalar(0, 2), NdVar::scalar(0x4e76, 2),
+        NdVar::scalar(0x14e40, 2), NdVar::address(0xa012, 2)}) {
+    Trap.Inputs[1] = Field;
+    EXPECT_FALSE(m68k::validTrap(Trap, Arch::M68K));
+    EXPECT_FALSE(CPU.step(Trap));
+  }
+
+  const uint8_t Code[] = {0xf0, 0x00};
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), 2);
+  Insn.Raw->detail->m68k.operands[0].imm = 0xa000;
+  EXPECT_FALSE(Dec.isFunctionTerminator(Insn));
+  const auto Before = Ops;
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_EQ(Ops, Before);
 }
 
 TEST_F(M68KInstruction, ExceptionGuardsRequireAnExactPredicate) {

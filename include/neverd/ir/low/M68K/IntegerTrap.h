@@ -21,6 +21,9 @@ inline bool validTrap(const LowOp &Op, Arch Target) {
       Op.Inputs[0].Offset >= uint64_t(Intrinsic::_Count))
     return false;
   const auto &P = Op.Inputs[1];
+  if (isAddressProvenance(Op.Inputs[0].Provenance) ||
+      (P.isConst() && isAddressProvenance(P.Provenance)))
+    return false;
   if (!P.isConst() && !P.isReg() && !P.isTemp())
     return false;
   return validTrap(Target, static_cast<Intrinsic>(Op.Inputs[0].Offset),

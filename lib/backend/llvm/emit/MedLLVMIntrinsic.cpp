@@ -730,7 +730,7 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
     Builder.CreateUnreachable();
     Builder.SetInsertPoint(Continue);
   };
-  if (m68k::exceptionVector(IC)) {
+  if (m68k::isIntegerTrap(IC)) {
     if (!m68k::validTrap(Op, TargetArch))
       llvm::report_fatal_error(m68k::MalformedTrap);
     auto *Predicate = getVar(Op.Inputs[1], Builder);

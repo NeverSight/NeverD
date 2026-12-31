@@ -903,6 +903,10 @@ bool NdOpEmulator::stepWithState(
   if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
       Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    // There is no normal successor for an exception opcode. A handler and
+    // its eventual return are outside this interpreter's execution model.
+    if (Id == Intrinsic::M68KInstructionException)
+      return false;
     if (m68k::exceptionVector(Id))
       return m68k::validTrap(Op, Img.Arch) &&
              knownOperandBytes(Op.Inputs[1], 0, 1) &&

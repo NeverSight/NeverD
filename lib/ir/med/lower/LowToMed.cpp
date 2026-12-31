@@ -2590,7 +2590,7 @@ MedFunc LowToMedConverter::convertFunction(
         HasAArch64SystemRegister |=
             TheArch == Arch::AArch64 &&
             (Id == Intrinsic::Mrs || Id == Intrinsic::Msr);
-        if (m68k::exceptionVector(Id) && !m68k::validTrap(Op, TheArch))
+        if (m68k::isIntegerTrap(Id) && !m68k::validTrap(Op, TheArch))
           throw LowToMedConversionError(m68k::MalformedTrap);
         if (mips::isScalarIntrinsic(Id) &&
             !mipsScalarLowShapeIsValid(Op, TheArch))

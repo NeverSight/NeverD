@@ -22,6 +22,9 @@ inline bool validTrap(const MedOp &Op, Arch Target) {
       Op.Inputs[0].ConstVal >= uint64_t(Intrinsic::_Count))
     return false;
   const auto &P = Op.Inputs[1];
+  if (isAddressProvenance(Op.Inputs[0].Provenance) ||
+      (P.isConst() && isAddressProvenance(P.Provenance)))
+    return false;
   if (!P.isConst() && ((P.Kind != MedVar::Reg && P.Kind != MedVar::Temp &&
                         P.Kind != MedVar::Param) ||
                        (P.TheArch != Arch::Unknown && P.TheArch != Target)))

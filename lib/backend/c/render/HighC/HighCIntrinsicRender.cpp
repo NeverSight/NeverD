@@ -80,7 +80,7 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
     DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
-  if (Call.Kind == ExprKind::Call && m68k::exceptionVector(Call.IntrinsicId)) {
+  if (Call.Kind == ExprKind::Call && m68k::isIntegerTrap(Call.IntrinsicId)) {
     const HighExpr *P =
         Call.Operands.size() == 1 ? Call.Operands.front().get() : nullptr;
     if (!P || !P->Type || P->Type->Kind != NdTypeKind::Int || PrimaryDst ||

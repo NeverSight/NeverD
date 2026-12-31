@@ -653,6 +653,9 @@ enum class Intrinsic : uint16_t {
 #define NEVERD_M68K_INTEGER_TRAP(Name, Value, ...) Name = Value,
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
 
+  // The instruction word identifies ILLEGAL, a line emulator or TRAP #n.
+  M68KInstructionException = 18160,
+
   _Count = 21000
 };
 

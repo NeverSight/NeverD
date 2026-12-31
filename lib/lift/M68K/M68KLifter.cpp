@@ -14,10 +14,13 @@
 #include "../IntegerLiftState.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/M68K/InstructionIDs.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/Endian.h"
 
 #include <bit>
 #include <cstdint>
@@ -70,12 +73,42 @@ bool isCountedBranch(const cs_insn &I) {
          (I.bytes[1] & 0xf8) == 0xc8;
 }
 
+bool isInstructionException(const cs_insn &I) {
+  if (I.size != Word)
+    return false;
+  const auto Bits = llvm::support::endian::read16be(I.bytes);
+  const auto E = instructionException(Bits);
+  if (!E)
+    return false;
+  const auto &D = I.detail->m68k;
+  if (D.op_size.type != M68K_SIZE_TYPE_CPU ||
+      D.op_size.cpu_size != M68K_CPU_SIZE_NONE)
+    return false;
+  const auto Matches = [&](unsigned Id, unsigned Field) {
+    return I.id == Id && D.op_count == 1 && D.operands[0].type == M68K_OP_IMM &&
+           D.operands[0].imm == Field;
+  };
+  switch (E->Operation) {
+  case InstructionException::Illegal:
+    return I.id == M68K_INS_ILLEGAL && !D.op_count;
+  case InstructionException::LineA:
+    return Matches(LineAId, Bits);
+  case InstructionException::LineF:
+    return Matches(LineFId, Bits);
+  case InstructionException::Trap:
+    return Matches(M68K_INS_TRAP, Bits & 15);
+  }
+  return false;
+}
+
 } // namespace
 
 IntegerControl control(const cs_insn &I) {
   if (!I.detail)
     return {};
   const auto &D = I.detail->m68k;
+  if (isInstructionException(I))
+    return {NdOp::INTRINSIC};
   if (I.id == M68K_INS_RTS)
     return {NdOp::RETURN};
   if ((I.bytes[0] & 0xf0) == 0x60 || isCountedBranch(I)) {
@@ -396,6 +429,12 @@ struct State : IntegerLiftState {
   }
 
   void branch(IntegerControl Flow) {
+    if (Flow.Opcode == NdOp::INTRINSIC) {
+      emitIntrinsic(Intrinsic::M68KInstructionException, {},
+                    {literal(llvm::support::endian::read16be(I.bytes), Word)});
+      Audited = true;
+      return;
+    }
     if (Flow.Opcode == NdOp::RETURN) {
       emit(NdOp::RETURN, {}, {full(M68K_REG_D0)});
       return;

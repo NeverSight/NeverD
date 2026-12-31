@@ -110,6 +110,7 @@ struct CNameTable {
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
     C(Intrinsic::PPCTrap, "__builtin_trap");
+    C(Intrinsic::M68KInstructionException, "neverd_m68k_instruction_exception");
 #define NEVERD_M68K_INTEGER_TRAP(Name, Value, Vector, Spelling)                \
   C(Intrinsic::Name, Spelling);
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
@@ -182,7 +183,7 @@ bool isUnconditionalTrapIntrinsic(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
   if (Id == Intrinsic::Brk || Id == Intrinsic::MIPSTrapIf)
     return intrinsicNeverReturns(Id, Operand);
-  if (m68k::exceptionVector(Id))
+  if (m68k::isIntegerTrap(Id))
     return intrinsicNeverReturns(Id, Operand);
   const auto *Name = intrinsicCName(Id, Operand);
   return Name &&
@@ -262,6 +263,7 @@ struct SideEffectTable {
     SIDEEFFECT(Intrinsic::PPCFAdd);
     SIDEEFFECT(Intrinsic::PPCFMul);
     SIDEEFFECT(Intrinsic::PPCTrap);
+    SIDEEFFECT(Intrinsic::M68KInstructionException);
 #define NEVERD_M68K_INTEGER_TRAP(Name, ...) SIDEEFFECT(Intrinsic::Name);
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
     SIDEEFFECT(Intrinsic::X86LinuxStackPointer);

@@ -656,6 +656,32 @@ int main(void) {
   }
 }
 
+TEST(M68KObject, ExceptionalArmsDoNotFallThroughToTheNormalReturn) {
+  for (unsigned Word : {0x4afc, 0x4e4b, 0xa035, 0xf280}) {
+    SCOPED_TRACE(Word);
+    // MOVE.L 4(SP),D0 / BNE.S return / exception / RTS
+    const uint8_t Code[] = {
+        0x20,          0x2f, 0,   4, 0x66, 2, uint8_t(Word >> 8),
+        uint8_t(Word), 0x4e, 0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    const auto Driver = R"(
+int main(void) {
+    const uint32_t a[] = {1, 17, -17u, UINT32_C(1) << 31, UINT32_MAX};
+    for (unsigned i = 0; i < sizeof(a) / sizeof(*a); ++i)
+        if ((uint32_t)SUBJECT(a[i]) != a[i]) return 1;
+    return 0;
+}
+)";
+    verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::Arithmetic,
+                 Driver);
+  }
+}
+
 TEST(M68KObject, AlignmentChecksDoNotExposeStackArgumentAddresses) {
   // MOVE.W disp(SP),D0; EXT.L D0; RTS. An immutable big-endian slot
   // contributes its high word at +4 and its low word at +6. Preserving

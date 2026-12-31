@@ -29772,7 +29772,11 @@ X intact and makes the other four flags arbitrary. The execution model
 records one possible set of values for those bits. Code relying on their
 values is not portable between implementations. Division by zero, failed
 bounds checks and TRAPV with V set stop at exception vectors 5, 6 and 7.
-Both C routes emit a conditional trap. They do not execute a guest handler.
+Both C routes emit a conditional trap. ILLEGAL, line A, line F and TRAP
+enter [vectors 4, 10, 11 and 32 through 47](https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf#page=92)
+unconditionally. The IR keeps the original opcode word at the exception
+address. Execution ends at the exception. Neither source route runs a
+guest handler or predicts whether it might resume the instruction stream.
 Unmodeled instructions, including privileged operations, fail explicitly.
 
 Under System V the first stack slot begins at entry SP + 4. A narrow scalar

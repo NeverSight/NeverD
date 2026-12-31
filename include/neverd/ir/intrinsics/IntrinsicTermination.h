@@ -65,6 +65,8 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   case Intrinsic::X86SmmReturnContext:
   case Intrinsic::X86SgxTransferAtContext:
     return true;
+  case Intrinsic::M68KInstructionException:
+    return m68k::exceptionVector(Id, Operand).has_value();
 #define NEVERD_M68K_INTEGER_TRAP(Name, ...) case Intrinsic::Name:
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
     return Operand == 1;
