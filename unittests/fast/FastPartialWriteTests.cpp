@@ -218,6 +218,36 @@ void expectHasNo(const std::string &Text, const char *Name,
         << Function;
 }
 
+TEST(FastPartialWrite, ABitScanOnTheNegativeEdgeNeedsNoOldDestination) {
+  // TEST RDI, RDI. Only change JS to JNS. Both functions scan RDI into
+  // RSI and return it on the taken edge. JNS admits a zero source.
+  const uint8_t Code[] = {0x48, 0x85, 0xff, 0x78, 0x03, 0x31, 0xc0, 0xc3,
+                          0x48, 0x0f, 0xbd, 0xf7, 0x48, 0x89, 0xf0, 0xc3,
+                          0x48, 0x85, 0xff, 0x79, 0x03, 0x31, 0xc0, 0xc3,
+                          0x48, 0x0f, 0xbd, 0xf7, 0x48, 0x89, 0xf0, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Base;
+  Image.Entry = Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const auto Text = fasttest::decompile(
+      Image, {{Image.Entry, "negative"}, {Image.Entry + 16, "nonnegative"}});
+  const auto Signature = [&](const char *Name) {
+    const auto Function = functionText(Text, Name);
+    return Function.substr(0, Function.find(')'));
+  };
+  const auto Negative = Signature("negative");
+  const auto Nonnegative = Signature("nonnegative");
+  EXPECT_NE(Negative.find("rdi"), std::string::npos) << Text;
+  EXPECT_NE(Nonnegative.find("rdi"), std::string::npos) << Text;
+  EXPECT_EQ(Negative.find("rsi"), std::string::npos) << Text;
+  EXPECT_NE(Nonnegative.find("rsi"), std::string::npos) << Text;
+}
+
 // Win64 leaves the rest of a narrow argument's register unspecified, and a
 // compiler sets only the byte. The byte is the argument, though the function
 // called reads the whole register: what the register held before is no
