@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.165"
+  version: "1.166"
   qt-version: "6.x"
   category: conceptual
   changelog: "Distinguish a focused pane from a selected page, check F5 during language changes, and keep navigation feedback clear while dragging."
@@ -61,7 +61,11 @@ addresses shorten. Filter two names with the same long prefix. Can you see
 the hit, tell the endings apart and still copy the full value? Press Down
 once in a jump filter and keep typing. Check the row and the caret. Turn
 wrapping off, reach the last match and press Next. Can you still see your
-position? In a short settings list, expand a confirmation on the last row,
+position? Change language there. The count and the range message should
+stay distinct, even in a mirrored window. Compare two alternative keys
+with a single chord. At large type, check the last line of a wrapped
+paragraph and the last visible item, not just the height of the panel.
+In a short settings list, expand a confirmation on the last row,
 then cancel it by keyboard. Check which button has focus and where it is
 on screen. Open references on a line that uses the same variable twice.
 Can you distinguish the two uses even after narrowing the code column?

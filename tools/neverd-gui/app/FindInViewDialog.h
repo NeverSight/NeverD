@@ -52,7 +52,9 @@ private:
   void refreshDocument();
   void rebuildMatches(bool select);
   void step(bool forward, bool skipSelected = true);
-  void updateStatus();
+  enum class RangeEdge { None, Start, End };
+  void updateStatus(RangeEdge edge = RangeEdge::None);
+  QString statusText() const;
   std::pair<int, int> selection() const;
   QPointer<CodeText> Code;
   QPointer<ListingView> Listing;
@@ -68,6 +70,7 @@ private:
   QString Document;
   QVector<int> Matches;
   ViewSearchQuery Query;
+  RangeEdge Reached = RangeEdge::None;
   bool Ready = false, Pending = false, Selecting = false;
 };
 

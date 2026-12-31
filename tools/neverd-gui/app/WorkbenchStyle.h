@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QProxyStyle>
+#include <QStringList>
 #include <initializer_list>
 
 class QDialogButtonBox;
@@ -36,6 +37,10 @@ QRect iconButtonFaceRect(const QRect &target, int side);
 QSize keyHintSize(const QFontMetrics &metrics, const QString &keys);
 void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
                   const QColor &ink);
+QSize keyHintsSize(const QFontMetrics &metrics, const QStringList &labels);
+void paintKeyHints(QPainter &painter, const QRect &bounds,
+                   const QStringList &labels, Qt::LayoutDirection direction,
+                   const QColor &ink);
 
 /// Align a wrapping message and its leading glyph on the first line.
 void setStatusMessage(QLabel &label, QLabel &glyph, const QString &text);
@@ -60,6 +65,10 @@ QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol);
 /// existing button, including its text, menu, shortcuts and Return behavior.
 void styleCommandButton(QPushButton &button, const QString &iconName);
 void styleCommandButton(QPushButton &button, const QIcon &symbol);
+
+/// Insert a flat footer action on its own. Align the ink to the content;
+/// keep the full pointer target by letting it reach into the margin.
+QLayoutItem *leadingCommandItem(QPushButton &button);
 
 /// Place a leading flat reset command on the content edge. Insert the
 /// returned item into the dialog layout instead of adding the box again.

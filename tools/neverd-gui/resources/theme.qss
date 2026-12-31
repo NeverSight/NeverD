@@ -123,7 +123,9 @@ QListWidget[readPanel="true"] { padding: 3px; }
 QListWidget[readPanel="true"]::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
 QListView[readPanel="true"]::item:hover:!selected,
 QTreeView[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
-QListView[readPanel="true"]::item:selected { background: ${ReadPanelSelection}; }
+QListView[readPanel="true"]::item:selected,
+QTreeWidget#processors::item:selected,
+QTreeWidget#processors::branch:selected { background: ${ReadPanelSelection}; }
 /* Leave the command row breathing room without reducing the visible log. */
 QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }
@@ -188,6 +190,9 @@ QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
 QLabel#calculatorExpression { background: ${ChoiceField}; padding: 5px 8px; border-radius: 5px; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }
+QLabel[statusTone="heading"] { font-weight: 600; }
+QLabel#findInViewStatus[statusTone="match"],
+QLabel#findInViewStatus[statusTone="miss"] { font-weight: 500; }
 /* Roles belong to the two inputs, not to the added/removed line colors. */
 QLabel[comparisonSide="primary"], QLabel[comparisonSide="secondary"] { background: ${Base}; padding: 2px 6px; border-radius: 4px; }
 QLabel[comparisonSide="primary"] { color: ${IconNavigation}; }

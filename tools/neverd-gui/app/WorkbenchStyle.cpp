@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QLayoutItem>
 #include <QLineEdit>
+#include <QMargins>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -883,21 +884,31 @@ private:
   Qt::LayoutDirection direction_;
 };
 
-/// Extend only the leading hit area into the margin. The standard box
-/// still owns the button order, focus, and the trailing edge.
-class ResetRow final : public QWidgetItem {
+/// A single button moves intact. A button box expands at the leading edge
+/// only: the standard box still owns the order, focus and trailing actions.
+class LeadingCommandRow final : public QWidgetItem {
 public:
-  ResetRow(QDialogButtonBox &box, int inset)
-      : QWidgetItem(&box), inset_(inset) {}
+  LeadingCommandRow(QWidget &row, QPushButton &first) : QWidgetItem(&row) {
+    first.ensurePolished();
+    QStyleOptionButton option;
+    option.initFrom(&first);
+    const auto contents = first.style()->subElementRect(
+        QStyle::SE_PushButtonContents, &option, &first);
+    const int inset = contents.left();
+    margins_ = QMargins(inset, 0, &row == &first ? -inset : 0, 0);
+  }
 
   void setGeometry(const QRect &bounds) override {
-    QWidgetItem::setGeometry(
-        QStyle::visualRect(widget()->layoutDirection(), bounds,
-                           bounds.adjusted(-inset_, 0, 0, 0)));
+    // In high contrast the permanent outline, rather than the caption,
+    // is the first visible edge. Hover and focus must never move a button.
+    if (Theme::instance().highContrast())
+      return QWidgetItem::setGeometry(bounds);
+    QWidgetItem::setGeometry(QStyle::visualRect(
+        widget()->layoutDirection(), bounds, bounds.marginsAdded(margins_)));
   }
 
 private:
-  int inset_;
+  QMargins margins_;
 };
 
 class FilterEdit final : public QLineEdit {
@@ -961,6 +972,32 @@ void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
   painter.setPen(ink);
   // Mirror the keycap, not its chord (e.g. Command before F).
   painter.drawText(bounds, Qt::AlignCenter | Qt::TextForceLeftToRight, keys);
+}
+
+QSize keyHintsSize(const QFontMetrics &metrics, const QStringList &labels) {
+  QSize group(0, 0);
+  for (const auto &label : labels) {
+    const auto cap = keyHintSize(metrics, label);
+    if (group.width())
+      group.rwidth() += ::neverd::limits::gui_config::kKeyHintInset;
+    group.rwidth() += cap.width();
+    group.setHeight(cap.height());
+  }
+  return group;
+}
+
+void paintKeyHints(QPainter &painter, const QRect &bounds,
+                   const QStringList &labels, Qt::LayoutDirection direction,
+                   const QColor &ink) {
+  // Mirror the sequence of alternatives, not the chord on each cap.
+  const QFontMetrics metrics(painter.font());
+  auto origin = bounds.topLeft();
+  for (const auto &label : labels) {
+    const QRect cap(origin, keyHintSize(metrics, label));
+    paintKeyHint(painter, QStyle::visualRect(direction, bounds, cap), label,
+                 ink);
+    origin.rx() += cap.width() + ::neverd::limits::gui_config::kKeyHintInset;
+  }
 }
 
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
@@ -1051,6 +1088,11 @@ void styleCommandButton(QPushButton &button, const QIcon &symbol) {
   button.setFlat(true);
 }
 
+QLayoutItem *leadingCommandItem(QPushButton &button) {
+  button.setFlat(true);
+  return new LeadingCommandRow(button, button);
+}
+
 QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset) {
   const bool defaults =
       box.standardButton(&reset) == QDialogButtonBox::RestoreDefaults;
@@ -1076,11 +1118,7 @@ QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset) {
     reset.setIconSize(QSize(side + extra, side));
     reset.setIcon(QIcon(new ResetGlyph(reset)));
   }
-  QStyleOptionButton option;
-  option.initFrom(&reset);
-  const auto contents = reset.style()->subElementRect(
-      QStyle::SE_PushButtonContents, &option, &reset);
-  return new ResetRow(box, contents.left());
+  return new LeadingCommandRow(box, reset);
 }
 
 WorkbenchStyle::WorkbenchStyle()

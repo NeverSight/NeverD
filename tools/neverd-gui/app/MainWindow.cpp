@@ -118,6 +118,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QIcon>
 #include <QInputDialog>
 #include <QItemSelectionModel>
@@ -831,16 +832,32 @@ class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
   static constexpr int SourceTitleRole = Qt::UserRole + 2;
+  static constexpr int LabelsRole = Qt::UserRole + 3;
   using QStyledItemDelegate::QStyledItemDelegate;
 
   QSize sizeHint(const QStyleOptionViewItem &option,
                  const QModelIndex &index) const override {
     auto size = QStyledItemDelegate::sizeHint(option, index);
     if (index.column() == 1 && !index.data(UnassignedRole).toBool())
-      size = size.expandedTo(
-          keyHintSize(option.fontMetrics, index.data().toString()) +
-          QSize(2 * margin, 0));
+      size =
+          size.expandedTo(keyHintsSize(option.fontMetrics,
+                                       index.data(LabelsRole).toStringList()) +
+                          QSize(2 * margin, 0));
     return size;
+  }
+
+  bool helpEvent(QHelpEvent *event, QAbstractItemView *view,
+                 const QStyleOptionViewItem &option,
+                 const QModelIndex &index) override {
+    if (event->type() == QEvent::ToolTip && index.column() == 1 &&
+        !index.data(UnassignedRole).toBool()) {
+      // Scrolling can hide a binding even in a column wide enough for both.
+      const auto hint =
+          keyBounds(option, index.data(LabelsRole).toStringList());
+      if (!hint.isEmpty() && view->viewport()->rect().contains(hint))
+        return false;
+    }
+    return QStyledItemDelegate::helpEvent(event, view, option, index);
   }
 
   void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -849,29 +866,37 @@ public:
       return QStyledItemDelegate::paint(painter, option, index);
     QStyleOptionViewItem item = option;
     initStyleOption(&item, index);
-    const auto keys = item.text;
-    const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
-    const auto size = keyHintSize(item.fontMetrics, keys);
-    if (size.width() > bounds.width())
+    const auto keys = index.data(LabelsRole).toStringList();
+    const auto hint = keyBounds(item, keys);
+    if (hint.isEmpty())
       return QStyledItemDelegate::paint(painter, option, index);
     // Let the view paint selection and focus; the cap is just the label.
     item.text.clear();
     const auto *style =
         item.widget ? item.widget->style() : QApplication::style();
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, item.widget);
-    const auto hint = QStyle::alignedRect(
-        item.direction, Qt::AlignLeading | Qt::AlignVCenter, size, bounds);
     const auto role = item.state & QStyle::State_Selected
                           ? QPalette::HighlightedText
                           : QPalette::Text;
     painter->save();
     painter->setFont(item.font);
-    paintKeyHint(*painter, hint, keys, item.palette.color(role));
+    paintKeyHints(*painter, hint, keys, item.direction,
+                  item.palette.color(role));
     painter->restore();
   }
 
 private:
   static constexpr int margin = ::neverd::limits::gui_config::kKeyHintInset;
+
+  static QRect keyBounds(const QStyleOptionViewItem &item,
+                         const QStringList &keys) {
+    const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
+    const auto size = keyHintsSize(item.fontMetrics, keys);
+    if (size.width() > bounds.width())
+      return {};
+    return QStyle::alignedRect(
+        item.direction, Qt::AlignLeading | Qt::AlignVCenter, size, bounds);
+  }
 
 protected:
   void initStyleOption(QStyleOptionViewItem *option,
@@ -884,6 +909,9 @@ protected:
       option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
+    } else if (index.column() == 1) {
+      // Preserve key order when a narrow column falls back to plain text.
+      option->text = leftToRight(option->text);
     }
   }
 };
@@ -6334,12 +6362,16 @@ void MainWindow::showShortcuts() {
     item->setIcon(0, icon.isNull() ? noIcon : icon);
     item->setText(0, withoutMnemonic(text));
     item->setData(0, ShortcutDelegate::SourceTitleRole, sourceTitle);
-    const auto hint = shortcutHint(keys);
-    item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
-    if (hint.isEmpty()) {
-      item->setToolTip(1, item->text(1));
+    const auto labels = shortcutLabels(keys);
+    item->setText(1, labels.isEmpty() ? tr("Unassigned")
+                                      : labels.join(QStringLiteral(", ")));
+    if (labels.isEmpty())
       item->setData(1, ShortcutDelegate::UnassignedRole, true);
-    }
+    else
+      item->setData(1, ShortcutDelegate::LabelsRole, labels);
+    // Keep all alternatives available even after narrowing the column.
+    item->setToolTip(1, labels.isEmpty() ? item->text(1)
+                                         : leftToRight(item->text(1)));
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
                   QStringList{item->text(0), sourceTitle, item->text(1),
@@ -6520,12 +6552,12 @@ void MainWindow::showCommandPalette() {
       if (!action->isEnabled())
         continue;
       const QString label = withoutMnemonic(action->text());
-      const auto hint = shortcutHint(action->shortcuts());
+      const auto keys = action->shortcuts();
+      const auto labels = shortcutLabels(keys);
       const auto source = action->property("sourceTitle").toString();
       if (!words.isEmpty()) {
-        QStringList fields{
-            label, source, hint,
-            shortcutHint(action->shortcuts(), QKeySequence::PortableText)};
+        QStringList fields{label, source, labels.join(QStringLiteral(", ")),
+                           shortcutHint(keys, QKeySequence::PortableText)};
         // A tab and its command need not have the same title: "Hex view"
         // is opened by "Hex dump". Search descriptions for phrases, but
         // don't flood a one-word search with incidental matches.
@@ -6539,7 +6571,7 @@ void MainWindow::showCommandPalette() {
       }
       auto *item = new QListWidgetItem(action->icon(), label, list);
       item->setStatusTip(action->statusTip());
-      item->setData(SecondaryTextDelegate::SecondaryTextRole, hint);
+      item->setData(SecondaryTextDelegate::SecondaryTextRole, labels);
       item->setData(SecondaryTextDelegate::SearchAliasRole,
                     commandAlias(words, label, source));
       item->setData(Qt::UserRole, action->objectName());

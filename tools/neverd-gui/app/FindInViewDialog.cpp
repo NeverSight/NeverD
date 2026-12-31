@@ -75,13 +75,16 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Previous->setFocusPolicy(Qt::TabFocus);
   Next->setFocusPolicy(Qt::TabFocus);
   Next->setDefault(true);
+  // Tab moves the focus outline, not the primary action. Return on a
+  // focused command is handled separately in eventFilter().
+  Previous->setAutoDefault(false);
   Previous->setFlat(true);
 
   auto *layout = new QVBoxLayout(this);
   layout->setSizeConstraint(QLayout::SetMinimumSize);
   auto *scope = new QHBoxLayout;
   scope->addWidget(ScopeIcon);
-  scope->addWidget(Scope, 1);
+  scope->addWidget(Scope, 1, Qt::AlignLeading);
   layout->addLayout(scope);
   auto *row = new QHBoxLayout;
   auto *label = new QLabel(this);
@@ -100,7 +103,9 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   // A boundary and Clear filters are mutually exclusive. Share their slot
   // so neither displaces the count or the buttons at the minimum width.
   auto *result = new QGridLayout;
-  result->addWidget(Status, 0, 0);
+  // Anchor the count by the dialog direction, not the first strong
+  // character of the translation. The spare space goes between the labels.
+  result->addWidget(Status, 0, 0, Qt::AlignLeading);
   result->setColumnStretch(0, 1);
   result->addWidget(Boundary, 0, 1, Qt::AlignTrailing);
   Relax->setObjectName(QStringLiteral("findInViewRelax"));
@@ -114,8 +119,8 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   auto *buttons = new QHBoxLayout;
   auto *close = new QPushButton(this);
   close->setObjectName(QStringLiteral("findInViewClose"));
-  close->setFlat(true);
-  buttons->addWidget(close);
+  close->setAutoDefault(false);
+  buttons->addItem(leadingCommandItem(*close));
   buttons->addStretch();
   buttons->addWidget(Previous);
   buttons->addWidget(Next);
@@ -147,7 +152,8 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
     setShortcutHint(*Previous, QKeySequence(Qt::SHIFT | Qt::Key_F3));
     setShortcutHint(*Next, QKeySequence(Qt::Key_F3));
     updateScope();
-    updateStatus();
+    // A new language changes the wording, not the last step's outcome.
+    updateStatus(Reached);
   });
   Delay.setSingleShot(true);
   Delay.setInterval(::neverd::limits::gui::kFindInViewDebounceMs);
@@ -164,7 +170,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   for (auto *option : {MatchCase, WholeWords})
     connect(option, &QCheckBox::toggled, this,
             [this] { rebuildMatches(true); });
-  connect(Wrap, &QCheckBox::toggled, this, &FindInViewDialog::updateStatus);
+  connect(Wrap, &QCheckBox::toggled, this, [this] { updateStatus(); });
   connect(Relax, &QToolButton::clicked, this, [this] {
     // Apply both changes before selecting a result, not one match per box.
     const QSignalBlocker blockCase(MatchCase), blockWords(WholeWords);
@@ -230,12 +236,12 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing,
     Connections.append(connect(Code, &CodeText::statusChanged, this,
                                &FindInViewDialog::refreshDocument));
     Connections.append(connect(Code, &CodeText::cursorChanged, this,
-                               &FindInViewDialog::updateStatus));
+                               [this] { updateStatus(); }));
   } else {
     Connections.append(connect(Listing, &ListingView::searchDocumentChanged,
                                this, &FindInViewDialog::refreshDocument));
     Connections.append(connect(Listing, &ListingView::cursorChanged, this,
-                               &FindInViewDialog::updateStatus));
+                               [this] { updateStatus(); }));
   }
   const QString seed = Code ? Code->searchSeed() : Listing->searchSeed();
   if (!seed.isEmpty())
@@ -339,10 +345,7 @@ void FindInViewDialog::step(bool forward, bool skipSelected) {
   }
   if (index < 0 || index >= Matches.size()) {
     if (!Wrap->isChecked()) {
-      updateStatus();
-      Boundary->setText(forward ? tr("End of search range")
-                                : tr("Start of search range"));
-      Boundary->show();
+      updateStatus(forward ? RangeEdge::End : RangeEdge::Start);
       return;
     }
     index = forward ? 0 : int(Matches.size()) - 1;
@@ -354,43 +357,46 @@ void FindInViewDialog::step(bool forward, bool skipSelected) {
   updateStatus();
 }
 
-void FindInViewDialog::updateStatus() {
+void FindInViewDialog::updateStatus(RangeEdge edge) {
+  Reached = edge;
   const bool available = Ready && !Matches.isEmpty();
   Previous->setEnabled(available);
   Next->setEnabled(available);
-  Boundary->hide();
   const bool settled = Ready && !Delay.isActive() && !Query.Text.isEmpty();
   setStatusTone(*Status, !settled    ? QString()
                          : available ? QStringLiteral("match")
                                      : QStringLiteral("miss"));
   Relax->setVisible(settled && !available &&
                     (MatchCase->isChecked() || WholeWords->isChecked()));
-  if (!Ready) {
-    Status->setText(Code && Code->loading()
-                        ? tr("Waiting for source…")
-                        : tr("No searchable text available"));
-    return;
+  QString feedback = statusText();
+  Status->setText(feedback);
+  if (edge != RangeEdge::None) {
+    Boundary->setText(edge == RangeEdge::End ? tr("End of search range")
+                                             : tr("Start of search range"));
+    feedback += QLatin1Char('\n') + Boundary->text();
   }
-  if (Input->text().isEmpty()) {
-    Status->setText(tr("Enter text to find"));
-    return;
-  }
-  if (Delay.isActive()) {
-    Status->setText(tr("Searching…"));
-    return;
-  }
-  if (Matches.isEmpty()) {
-    Status->setText(tr("No matches"));
-    return;
-  }
+  Boundary->setVisible(edge != RangeEdge::None);
+  Input->setAccessibleDescription(feedback);
+}
+
+QString FindInViewDialog::statusText() const {
+  if (!Ready)
+    return Code && Code->loading() ? tr("Waiting for source…")
+                                   : tr("No searchable text available");
+  if (Input->text().isEmpty())
+    return tr("Enter text to find");
+  if (Delay.isActive())
+    return tr("Searching…");
+  if (Matches.isEmpty())
+    return tr("No matches");
   const auto [begin, end] = selection();
   const auto at = std::lower_bound(Matches.cbegin(), Matches.cend(), begin);
   const int current =
       at != Matches.cend() && *at == begin && end - begin == Query.Text.size()
           ? int(at - Matches.cbegin()) + 1
           : 0;
-  Status->setText(current ? tr("%1 of %2").arg(current).arg(Matches.size())
-                          : tr("%n matches", nullptr, Matches.size()));
+  return current ? tr("%1 of %2").arg(current).arg(Matches.size())
+                 : tr("%n matches", nullptr, Matches.size());
 }
 
 bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {

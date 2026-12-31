@@ -8200,7 +8200,11 @@ script generation, a local tar swap with rollback, a CLI swap that keeps
 user data, and channel defaults:
 only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
-Install Command and a portable archive download. `NeverDUpdateCLI` checks
+Install Command and a portable archive download. `releaseNotesFitWrappedText`
+compares a single wrapped paragraph with a longer one. Only the latter
+should scroll. Check the leading Skip action in both layout directions:
+align the text in regular themes and the outline in high contrast.
+`NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
 HTTP fixture, including CLI archive names when the running binary is a
 standalone CLI install. `NeverDHarness.Update` covers the Harness update bridge and
@@ -8329,6 +8333,12 @@ list and details modes: switching modes should not enlarge the glyphs.
 label fits, then narrows it again and reopens the same chooser. Check the
 location and type labels in a non-English Open and Save As window too:
 `NeverDGuiLanguages` covers both catalog keys even without Qt language packs.
+`loadFileKeepsItsChoicesAndFeedbackTogether` checks the format list, the
+position of an error relative to its field and the options, and a round
+trip between a header and raw bytes without losing a draft.
+`loadListKeepsFiveCompleteRows` puts a taller font in a middle row, checks
+the fifth row and reaches the next one by keyboard. Run
+`loadGroupsFitTranslatedOptions` for the enlarged captions and checkboxes.
 `loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
 question open. Its icon should match a fresh rendering, and its focused
 answer must remain the default.
@@ -8531,9 +8541,13 @@ window; report that missing native coverage separately from offscreen checks.
 `NeverDGuiController::classicJumpChoosersSelectAndCancel` exercises actual
 Ctrl+E/P/L/S keys, filtering, Enter, cancellation and navigation history with
 the fixture worker. `shortcutsCanBeFoundByKeyAndScope` checks the shortcut
-browser's scoped Ctrl+E commands, both comment keys and unassigned actions
-using native and portable key spellings. It also filters until the scrollbar
-disappears, drags both dividers and clears the filter without resetting them.
+browser's scoped Ctrl+E commands, separate caps for both comment keys and
+unassigned actions using native and portable key spellings.
+`commandPickerUsesOneSurface` mirrors a comma key and a multi-stroke shortcut
+as separate caps without reversing the text on either one.
+The shortcut browser test also filters until the scrollbar disappears,
+drags both dividers and clears the filter without resetting them. Compare
+hover over two fully visible keys with hover when the viewport hides one.
 `shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
 priority note above the actions in a narrow window, and the count beside
 Close even with no matches, in both layout directions.
@@ -8873,6 +8887,8 @@ open menu and checks contrast on the command field. In
 `commandPaletteUsesListSelection`, check the leading cue before and after
 moving the keyboard selection and mirroring the list. Filter to one match
 and then none. The field stays put and the empty state uses the footer space.
+`findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
+switches languages without changing the selection or dropping the message.
 `findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
 keyboard access and the boundary message in both directions.
 `calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,

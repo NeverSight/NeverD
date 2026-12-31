@@ -1766,6 +1766,12 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   modified selection keys to the field. Use the search lens to signal focus
   without a bright inner frame. Preserve the focus outline in high contrast.
   Fit keycaps to the font: a single key is at least as wide as it is tall.
+  Give each binding its own cap, not each character. Keep the original
+  sequence list: a comma can be a key or part of a multi-stroke binding.
+  Mirror the group but keep strokes in order within each cap. Search by
+  either alternative and narrow the column until the full hint needs hover.
+  Also scroll a wide column past the viewport edge: show help when one cap
+  is out of view, not when both are visible.
   Keep them non-interactive and distinct from a button. Drop the key before eliding
   a command name in the palette; keep the key column in shortcut help.
   Polish the view before it can cache the first row. Open on whole rows,
@@ -2203,6 +2209,11 @@ replacement and deletion with Cancel as the default.
   column secondary ink and keep the same hover and high-contrast selection
   edge across the entire row. Pick the last use, shrink the window and
   verify that its row is still visible, without resetting horizontal scroll.
+- In Find in view, turn wrapping off and step past a match. The count
+  stays on the leading edge, even beside a boundary written in the
+  opposite direction. Change language without losing the boundary, selected
+  text or accessible feedback. Tab between Previous and Close: the outline
+  moves, not the primary accent. Return still activates the focused button.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
@@ -2279,10 +2290,16 @@ replacement and deletion with Cancel as the default.
   after End, not the list's height or the unelided width of a row.
   In the processor tree give short codes their own trailing column and
   translated descriptions the remaining width.
+  Use the dialog's `readPanel` surface for both lists, not a sunken code
+  canvas. Check the fifth row again after changing the reading size.
+  Align a header's processor value with the fields that follow it. Let a
+  long translated label take its own row before clipping the input example.
 - In **Load as**, distinguish a focused row from an explicit choice.
   A format inferred only from the name must not enable OK on open.
   Mark the first invalid field's label and show a short reason with a
-  glyph. Keep the full value accessible. Correct it and change formats:
+  glyph immediately below the form, before the unrelated option groups.
+  Let the label and glyph carry the error color, not a whole paragraph
+  of guidance. Keep the full value accessible. Correct it and change formats:
   retire the marker without losing the draft. Test multiline feedback
   next to real checkboxes, not just the height of their group box.
 - A processor stated by a header is a fact, not a choice. Use its translated
@@ -2360,6 +2377,13 @@ replacement and deletion with Cancel as the default.
   Exercise these states with a local server and real layout passes.
 - For updates, checking is not an offer. Do not show empty release notes or
   an inert Download button. A current installation has Close, not Later.
+  Try a release written as one paragraph. Measure the wrapped document,
+  not the block count. Fit short notes, cap longer ones and keep the actions
+  on screen. Align the ink of the leading action with the content while
+  retaining the padding for hover and keyboard focus. In high contrast
+  align its permanent outline instead, without moving it on hover. In RTL,
+  check that the version pair starts at the same edge as the status even
+  if the pair contains only numbers and an arrow.
   Fit long commands above the actions and reserve the wider of Copy and
   Copied. Check narrow windows, large text, RTL and reopening after close.
 

@@ -69,6 +69,7 @@
 #include "TypeLibrariesView.h"
 #include "TypePickerDialog.h"
 #include "WindowFrame.h"
+#include "WorkbenchStyle.h"
 #include "WorkerCodes.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -141,6 +142,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
+#include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QSysInfo>
 #include <QTabBar>
@@ -820,10 +822,10 @@ void checkOpenTypeView(QWidget &view, const QString &name, auto check) {
   const auto previous = theme.choice();
   const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
   const auto captures = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
-  for (const auto mode :
-       {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
-        Theme::Mode::HighContrastDark}) {
-    theme.setMode(mode);
+  for (const auto choice :
+       {Theme::Choice::Light, Theme::Choice::Dark, Theme::Choice::System,
+        Theme::Choice::HighContrastLight, Theme::Choice::HighContrastDark}) {
+    theme.setChoice(choice);
     check(theme);
     if (!captures.isEmpty()) {
       QCoreApplication::processEvents();
@@ -4876,6 +4878,39 @@ private slots:
         QDir().mkpath(captures);
         QVERIFY(dialog->grab().save(captures + "/shortcuts.png"));
       }
+      const auto index = tree->currentIndex().siblingAtColumn(1);
+      QCOMPARE(index.data().toString(), QStringLiteral(";, /"));
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES")) {
+        checkOpenTypeView(*dialog, "shortcuts", [](const Theme &) {});
+        dialog->setLayoutDirection(Qt::RightToLeft);
+        checkOpenTypeView(*dialog, "shortcuts-rtl", [](const Theme &) {});
+      }
+      // The punctuation binds two alternatives, not a single chord.
+      QStyleOptionViewItem option;
+      option.initFrom(tree);
+      option.widget = tree;
+      const auto size =
+          tree->itemDelegateForIndex(index)->sizeHint(option, index);
+      QVERIFY(size.width() > keyHintSize(option.fontMetrics, ";").width() +
+                                 keyHintSize(option.fontMetrics, "/").width());
+      QCOMPARE(index.data(Qt::ToolTipRole).toString(), index.data().toString());
+
+      // A scrolled column may have room for two caps while the viewport
+      // only shows one. Only then should a tooltip repeat the bindings.
+      const auto showHint = [&] {
+        const auto point =
+            option.rect.intersected(tree->viewport()->rect()).center();
+        QHelpEvent event(QEvent::ToolTip, point,
+                         tree->viewport()->mapToGlobal(point));
+        return tree->itemDelegateForIndex(index)->helpEvent(&event, tree,
+                                                            option, index);
+      };
+      option.rect = QRect(QPoint(), size);
+      QVERIFY(!showHint());
+      option.rect.moveLeft(tree->viewport()->width() - size.width() / 2);
+      QVERIFY(showHint());
+      QTRY_COMPARE(QToolTip::text(), index.data(Qt::ToolTipRole).toString());
+      QToolTip::hideText();
     });
     answer.start(10);
     bench.action(ActionId::OptionsShortcuts)->trigger();
@@ -5605,6 +5640,8 @@ private slots:
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(boundary->text(), QStringLiteral("Start of search range"));
+    QVERIFY(input->accessibleDescription().contains(status->text()));
+    QVERIFY(input->accessibleDescription().contains(boundary->text()));
     dialog->layout()->activate();
     QCOMPARE(previous->geometry(), buttonRow);
     const auto direction = dialog->layoutDirection();
@@ -5622,11 +5659,32 @@ private slots:
         QVERIFY(boundary->width() >= boundary->minimumSizeHint().width());
         QVERIFY(!boundary->geometry().intersects(status->geometry()));
         QCOMPARE(boundary->x() < status->x(), dialog->isRightToLeft());
+        // The count stays beside the leading margin even when the text
+        // itself reads in the other direction.
+        QVERIFY(status->width() <= status->sizeHint().width());
+        const auto leading = [dialog](QWidget *widget) {
+          return dialog->isRightToLeft() ? widget->geometry().right()
+                                         : widget->x();
+        };
+        QCOMPARE(leading(status), leading(caseSensitive));
+        if (palette.highContrast()) {
+          QCOMPARE(leading(close), leading(status));
+          return;
+        }
+        QStyleOptionButton option;
+        option.initFrom(close);
+        const auto caption =
+            close->style()
+                ->subElementRect(QStyle::SE_PushButtonContents, &option, close)
+                .translated(close->pos());
+        QCOMPARE(dialog->isRightToLeft() ? caption.right() : caption.left(),
+                 leading(status));
       });
     }
     dialog->setLayoutDirection(direction);
     clickOption(wrap);
     QVERIFY(!boundary->isVisible());
+    QVERIFY(!input->accessibleDescription().contains("Start of search range"));
     input->setText("V7");
     QTRY_VERIFY(status->text().contains(" of "));
     clickOption(caseSensitive);
@@ -5674,7 +5732,13 @@ private slots:
     input->setText("if (");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->selectedText(), QStringLiteral("if ("));
-    close->setFocus(Qt::TabFocusReason);
+    auto *next = dialog->findChild<QPushButton *>("findInViewNext");
+    QVERIFY(next);
+    for (auto *button : {previous, close}) {
+      button->setFocus(Qt::TabFocusReason);
+      QVERIFY(button->hasFocus());
+      QVERIFY(next->isDefault());
+    }
     QTest::keyClick(close, Qt::Key_Return);
     QVERIFY(!dialog->isVisible());
   }
@@ -18986,6 +19050,8 @@ private slots:
       auto *assembly = dialog->findChild<QComboBox *>("optionsInlineAssembly");
       auto *channel = dialog->findChild<QComboBox *>("optionsUpdateChannel");
       QVERIFY(theme && bytes && prefix && assembly && channel);
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+        checkOpenTypeView(*dialog, "general", [](const Theme &) {});
       for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
         dialog->setLayoutDirection(direction);
         dialog->resize(1, 1);
@@ -19081,6 +19147,10 @@ private slots:
         auto *sample = dialog->findChild<QWidget *>("appearancePreview");
         QVERIFY(sample && sample->isVisible());
         QVERIFY(!sample->accessibleName().isEmpty());
+        const auto directory = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+        if (!accept && !directory.isEmpty())
+          QVERIFY(dialog->grab().save(directory + "/options-" +
+                                      QTest::currentDataTag() + ".png"));
         if (!general) {
           const auto labels = dialog->findChildren<QLabel *>();
           QVERIFY(std::any_of(

@@ -194,20 +194,23 @@ bool SecondaryTextDelegate::helpEvent(QHelpEvent *event,
                                       const QModelIndex &index) {
   if (event->type() == QEvent::ToolTip &&
       (hint_ == Hint::Address || hint_ == Hint::Shortcut)) {
-    const auto hint = index.data(SecondaryTextRole).toString();
+    const auto value = index.data(SecondaryTextRole);
     auto label = index.data().toString();
     bool clipped;
-    if (hint_ == Hint::Shortcut && priority_ == Priority::Title &&
-        !hint.isEmpty()) {
+    const auto labels =
+        hint_ == Hint::Shortcut ? value.toStringList() : QStringList();
+    if (priority_ == Priority::Title && !labels.isEmpty()) {
       QStyleOptionViewItem item = option;
       initStyleOption(&item, index);
       const auto key =
-          keyHintSize(QFontMetrics(font_.value_or(item.font)), hint);
+          keyHintsSize(QFontMetrics(font_.value_or(item.font)), labels);
       clipped = hintSpace(item, key.width()).room <
                 item.fontMetrics.horizontalAdvance(item.text);
       if (clipped)
-        label += QLatin1Char('\n') + leftToRight(hint);
+        label +=
+            QLatin1Char('\n') + leftToRight(labels.join(QStringLiteral(", ")));
     } else {
+      const auto hint = value.toString();
       int needed = QStyledItemDelegate::sizeHint(option, index).width();
       if (hint_ == Hint::Address && !hint.isEmpty() &&
           !addressLine(option, hint))
@@ -228,15 +231,18 @@ bool SecondaryTextDelegate::helpEvent(QHelpEvent *event,
 void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
                                   const QModelIndex &index) const {
-  const QString secondary = index.data(SecondaryTextRole).toString();
+  const bool key = hint_ == Hint::Shortcut;
+  const auto value = index.data(SecondaryTextRole);
+  const auto labels = key ? value.toStringList() : QStringList();
+  const auto secondary = key ? QString() : value.toString();
+  const bool hasHint = key ? !labels.isEmpty() : !secondary.isEmpty();
   QString alias = index.data(SearchAliasRole).toString();
   // The command Return will run can differ from the one under the mouse.
   // High contrast already outlines the selected row.
   const bool markCommand = hint_ == Hint::Shortcut &&
                            (option.state & QStyle::State_Selected) &&
                            !Theme::instance().highContrast();
-  if (!markCommand && secondary.isEmpty() && alias.isEmpty() &&
-      words_.isEmpty()) {
+  if (!markCommand && !hasHint && alias.isEmpty() && words_.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
   }
@@ -246,17 +252,16 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const QStyle *style = widget ? widget->style() : QApplication::style();
   const QFont font = font_.value_or(item.font);
   const QFontMetrics metrics(font);
-  const bool key = hint_ == Hint::Shortcut;
   const QSize size =
-      key ? keyHintSize(metrics, secondary)
+      key ? keyHintsSize(metrics, labels)
           : QSize(metrics.horizontalAdvance(secondary), item.rect.height());
   const int width = size.width();
   const auto [text, right, room] = hintSpace(item, width);
   // A command name comes before its shortcut or source. Address lists
   // keep the address visible even when the symbol name has to elide.
-  const bool showHint = !secondary.isEmpty() &&
-                        (priority_ == Priority::Hint ||
-                         room >= item.fontMetrics.horizontalAdvance(item.text));
+  const bool showHint =
+      hasHint && (priority_ == Priority::Hint ||
+                  room >= item.fontMetrics.horizontalAdvance(item.text));
   const bool selected = item.state & QStyle::State_Selected;
   const int line = addressLine(item, secondary);
   QRect hintSlot(right - width + 1, item.rect.top(), width, item.rect.height());
@@ -354,7 +359,7 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   if (key) {
     const auto hint =
         QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, slot);
-    paintKeyHint(*painter, hint, secondary, color);
+    paintKeyHints(*painter, hint, labels, item.direction, color);
   } else {
     painter->setPen(color);
     painter->drawText(slot, Qt::AlignCenter, secondary);
