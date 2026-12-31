@@ -5897,8 +5897,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         continue;
       }
       // A slot holding a header address holds `__ImageBase`'s.
-      const bool HeaderTarget =
-          Opts.Image->imageBaseOffset(Target).has_value();
+      const bool HeaderTarget = Opts.Image->imageBaseOffset(Target).has_value();
       if (HeaderTarget) {
         ReachesImageBase = true;
       } else if (linkedObjectAt(Target)) {

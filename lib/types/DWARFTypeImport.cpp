@@ -10,8 +10,8 @@
 #include "neverd/types/DWARFCallingConvention.h"
 #include "neverd/types/Limits.h"
 
-#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"

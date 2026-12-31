@@ -5,14 +5,15 @@
 //===----------------------------------------------------------------------===//
 //
 // Guards the #500 i386 register-parameter scratch heuristic
-// (`liveInOnlyFeedsScratch` / `isBsrBsfPreserve`) for the regparm-callee variant
-// (the OptStress211-215 probes cover the cdecl entry function).  That fix drops
-// a "live-in" register parameter whose only use is the BSR/BSF zero-source
-// preserve `SELECT(src==0, old_dst, (bits-1)-clz)`.  A GENUINE i386 regparm
-// argument used ONLY as that preserve value has the same MedIR shape, so the
-// heuristic must keep it: a static regparm callee whose second argument feeds
-// only the bsr/bsf preserve must still round-trip, returning the argument when
-// the scan source is zero.  -O2 (the optimizer-on baseline the recovery targets).
+// (`liveInOnlyFeedsScratch` / `isBsrBsfPreserve`) for the regparm-callee
+// variant (the OptStress211-215 probes cover the cdecl entry function).  That
+// fix drops a "live-in" register parameter whose only use is the BSR/BSF
+// zero-source preserve `SELECT(src==0, old_dst, (bits-1)-clz)`.  A GENUINE i386
+// regparm argument used ONLY as that preserve value has the same MedIR shape,
+// so the heuristic must keep it: a static regparm callee whose second argument
+// feeds only the bsr/bsf preserve must still round-trip, returning the argument
+// when the scan source is zero.  -O2 (the optimizer-on baseline the recovery
+// targets).
 //
 //===----------------------------------------------------------------------===//
 

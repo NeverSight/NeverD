@@ -144,4 +144,5 @@ static const std::vector<RoundTripTC> kARM = makeLcSwTC("armlcsw", "int");
 INSTANTIATE_TEST_SUITE_P(LcSw, X64LcSwRT, ::testing::ValuesIn(kX64), rtTCName);
 INSTANTIATE_TEST_SUITE_P(LcSw, X86LcSwRT, ::testing::ValuesIn(kX86), rtTCName);
 INSTANTIATE_TEST_SUITE_P(LcSw, A64LcSwRT, ::testing::ValuesIn(kA64), rtTCName);
-INSTANTIATE_TEST_SUITE_P(LcSw, ARM32LcSwRT, ::testing::ValuesIn(kARM), rtTCName);
+INSTANTIATE_TEST_SUITE_P(LcSw, ARM32LcSwRT, ::testing::ValuesIn(kARM),
+                         rtTCName);

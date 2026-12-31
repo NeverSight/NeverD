@@ -3052,8 +3052,8 @@ int main(void) {
 }
 )";
   static constexpr std::pair<const char *, const char *> Calls[] = {
-      {"do_pair", "pair("},   {"do_reals", "reals("}, {"do_mixed", "mixed("},
-      {"do_big", "big("},     {"do_wide", "wide("},   {"do_half", "half("},
+      {"do_pair", "pair("},   {"do_reals", "reals("},  {"do_mixed", "mixed("},
+      {"do_big", "big("},     {"do_wide", "wide("},    {"do_half", "half("},
       {"do_times", "times("}, {"tail_first", "pair("}, {"tail_half", "half("}};
   const auto Library = sharedLibrary("x86_64-linux-gnu", "constptr", Code);
   auto Loaded = loadBinary(Library);
