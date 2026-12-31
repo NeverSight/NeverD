@@ -5932,6 +5932,34 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
     return false;
   };
 
+  // The guard for a late entry into a try can put the original first
+  // instruction in an else arm. Both still have the try's address. C puts
+  // the label on the try, before the guard. Only that first occurrence can
+  // be a fall-through. Keep the jump if another try shares the address.
+  std::optional<std::unordered_set<va_t>> TryLabels;
+  const auto StartsLabel = [&](const HighStmt &Next) {
+    if (AddressStarts[Next.Addr] == 1)
+      return true;
+    if (Next.Kind != StmtKind::SEHTry || !jumpsTo(Next.Addr))
+      return false;
+    if (!TryLabels) {
+      TryLabels.emplace();
+      std::unordered_set<va_t> Seen;
+      walkAddressGroups(Body, [&](const HighStmt &S, bool StartsGroup) {
+        if (!StartsGroup || !jumpsTo(S.Addr))
+          return;
+        const bool First = Seen.insert(S.Addr).second;
+        if (S.Kind != StmtKind::SEHTry)
+          return;
+        if (First)
+          TryLabels->insert(S.Addr);
+        else
+          TryLabels->erase(S.Addr);
+      });
+    }
+    return TryLabels->count(Next.Addr) != 0;
+  };
+
   // T5: a goto ending an if/else/block body whose target is exactly the
   // statement that runs next after that construct is a fall-through.
   // T6: `if (c) { ...; goto F; } rest...` where F follows the whole list
@@ -5975,9 +6003,8 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
           va_t Next = Follow;
           if (I + 1 < End) {
             const va_t Following = L[I + 1].Addr;
-            Next = Following != L[I].Addr && AddressStarts[Following] == 1
-                       ? Following
-                       : InvalidVA;
+            Next = Following != L[I].Addr && StartsLabel(L[I + 1]) ? Following
+                                                                   : InvalidVA;
           }
           HighStmt &S = L[I];
           switch (S.Kind) {
