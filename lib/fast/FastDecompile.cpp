@@ -721,6 +721,9 @@ public:
   /// Whether \p From and \p To are the ends of a table of functions of the
   /// image, each word of which is one or empty.
   bool isFunctionTable(fast::Value From, fast::Value To) const;
+  /// The branch compares the result with the value the other arm
+  /// substitutes for it.
+  bool selectsResult(uint32_t Id, fast::Value V) const;
   /// Whether \p V loads a complete stack argument as wide as the result cell.
   bool resultStackWord(fast::Value V) const;
   /// Fills in \p Out what \p V, which a way out leaves in the integer
@@ -3472,6 +3475,54 @@ void Worker::handsBackAgain(const Statement &Call, Summary &Out) const {
     Out.Shape.Open = true;
 }
 
+// A compare can be the last use of a value in the result register
+// because it selects between that value and the other operand. Require
+// a direct join and an arm that only puts the other operand in the
+// result register. A test followed by a conditional store proves no result.
+bool Worker::selectsResult(uint32_t Id, fast::Value V) const {
+  const Block &B = Graph.Blocks[Id];
+  if (B.Next == NoBlock || B.Taken == NoBlock || B.Next == B.Taken ||
+      B.Next == Id || B.Taken == Id)
+    return false;
+  const auto Statements = Body.statements(Body.Blocks[Id]);
+  if (Statements.empty() || Statements.back().Kind != StatementKind::Branch)
+    return false;
+  const auto &Test = Values.node(Statements.back().A);
+  if (Test.Kind != ValueKind::Operation ||
+      (Test.Opcode != NdOp::INT_LESS && Test.Opcode != NdOp::INT_LESSEQUAL &&
+       Test.Opcode != NdOp::INT_SLESS && Test.Opcode != NdOp::INT_SLESSEQUAL))
+    return false;
+  const auto Other = Test.A == V ? Test.B : Test.B == V ? Test.A : NoValue;
+  const uint32_t Result = Registers.IntegerResult;
+  if (Other == NoValue || Other == V ||
+      Values.node(V).Size != Registers.cellBytes(Result) ||
+      Values.node(Other).Size != Values.node(V).Size)
+    return false;
+  const auto Copies = [&](uint32_t Arm, uint32_t Join) {
+    const Block &Step = Graph.Blocks[Arm];
+    const BlockBody &Move = Body.Blocks[Arm];
+    if (Step.PredCount != 1 || Step.ExceptionEntry || Step.Next != Join ||
+        Step.Taken != NoBlock || Step.CaseCount ||
+        !Body.statements(Move).empty() || Move.ResultUses[0] != ResultWritten)
+      return false;
+    for (const auto &Out : Body.outs(Move)) {
+      if (Out.Cell != Result)
+        continue;
+      if (Out.V == Other)
+        return true;
+      const auto &In = Values.node(Out.V);
+      if (In.Kind != ValueKind::Entry || In.B != Arm ||
+          In.Size != Values.node(Other).Size)
+        return false;
+      return llvm::any_of(Body.outs(Body.Blocks[Id]), [&](const CellValue &C) {
+        return C.Cell == In.A && C.V == Other;
+      });
+    }
+    return false;
+  };
+  return Copies(B.Next, B.Taken) || Copies(B.Taken, B.Next);
+}
+
 bool Worker::resultStackWord(fast::Value V) const {
   const auto &Word = Values.node(V);
   return Registers.ListsStackArguments && Word.Kind == ValueKind::Load &&
@@ -3824,8 +3875,9 @@ void Worker::resultEvidence(Summary &Out) {
       if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
           !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
         Out.ResultUsed = true;
-      else if (Way == ReadLater ||
-               (B.ResultUses[0] & (ResultReadSince | ResultLeftOver)) ||
+      else if (Way == ReadLater || (B.ResultUses[0] & ResultLeftOver) ||
+               ((B.ResultUses[0] & ResultReadSince) &&
+                !selectsResult(At, Left->V)) ||
                Registers.isProtectorCheck(
                    Values, Left->V,
                    [&](va_t Slot) { return Names.importAt(Slot); }) ||

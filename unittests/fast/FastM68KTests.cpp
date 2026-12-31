@@ -247,6 +247,31 @@ TEST(FastM68K, AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf) {
   EXPECT_NE(Out.find("((uint16_t *)&stack_8)[1]"), std::string::npos) << Out;
 }
 
+TEST(FastM68K, ReturningEitherComparedValueKeepsTheResult) {
+  const auto Check = [](uint8_t Branch, uint8_t Move, bool Returned) {
+    // idle: moveq #0,d0; rts
+    // pick: move.l 8(sp),d1; moveq #0,d0; move.b 7(sp),d0
+    // cmp.l d0,d1; bcc.s done; move.l d1,d0; done: rts
+    // pass: bra.s pick
+    const auto Image = image({0x70,   0, 0x4e, 0x75, 0x22, 0x2f, 0,    8,
+                              0x70,   0, 0x10, 0x2f, 0,    7,    0xb2, 0x80,
+                              Branch, 2, 0x20, Move, 0x4e, 0x75, 0x60, 0xec});
+    const auto Out = fasttest::decompile(Image, {{Image.Entry, "idle"},
+                                                 {Image.Entry + 4, "pick"},
+                                                 {Image.Entry + 22, "pass"}});
+    const auto Pick = fasttest::functionText(Out, "pick");
+    EXPECT_NE(Pick.find(Returned ? "uint32_t pick(" : "void pick("),
+              std::string::npos)
+        << Out;
+    if (Returned)
+      EXPECT_NE(Pick.find("return "), std::string::npos) << Out;
+  };
+  Check(0x64, 1, true);
+  Check(0x65, 1, true);
+  // A conditional store to (a0) leaves only the value used to compare.
+  Check(0x64, 0x81, false);
+}
+
 TEST(FastM68K, ComparedInputCanBeReturnedBesideATailCall) {
   // difference: move.l 4(sp),d0; sub.l 8(sp),d0; rts
   // pick: move.l 4(sp),d0; move.l 8(sp),d1; cmp.l d0,d1; bne.s swap; rts
