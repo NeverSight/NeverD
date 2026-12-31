@@ -215,6 +215,14 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees,
                             const LowFunc *SourceLow, bool RegisterArguments) {
+  lowtomed_detail::modelCallWideIntReturn(
+      Func, TheArch, ForceI64Callees, SourceLow, nullptr, RegisterArguments);
+}
+
+void lowtomed_detail::modelCallWideIntReturn(
+    MedFunc &Func, Arch TheArch, const std::set<va_t> *ForceI64Callees,
+    const LowFunc *SourceLow, const X86LinuxCalls *LinuxCalls,
+    bool RegisterArguments) {
   const auto &TRI = getTargetRegInfo(TheArch);
   // Only 32-bit targets that return a 64-bit integer in a register pair (i386
   // EDX:EAX, ARM32 R1:R0), and the AVR, which returns a 32-bit one in two
@@ -431,6 +439,12 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
            callPreservesRegisterBytes(TheArch, Op.CallPreservedGPRs, HiReg,
                                       Half)))
         continue;
+      // The linked i386 Xen call returns one word in AX. A SETcc into DL
+      // can read the rest of the scratch register without claiming it as
+      // another result. Do not widen this call or the module declaration.
+      if (TheArch == Arch::X86 && LinuxCalls && LinuxCalls->XenTrampoline &&
+          LinuxCalls->i386XenCall(Op) && !callForced(Op))
+        continue;
 
       // The call returns i64 only when the caller consumes BOTH halves the same
       // way: both read straight-line before being redefined, or both carried to
@@ -508,11 +522,26 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
                          succHasRegPhi(ExitId, LoReg) &&
                          succHasRegPhi(ExitId, HiReg);
+      // Two scratch phis alone cannot widen a linked i386 word result.
+      // An opaque consumer can prevent the unread proof below without
+      // actually reading the high half. Keep real pair observations and
+      // declarations independent of this fallback.
+      if (LoopCarried && TheArch == Arch::X86 && LinuxCalls &&
+          Op.Opcode == NdOp::CALL && !Op.SourceCallHint &&
+          Op.IntegerCallSignature && Op.NumInputs && Op.Inputs[0].isConst()) {
+        const auto Target = Op.Inputs[0].ConstVal;
+        if (const auto It = LinuxCalls->Direct.find(Target);
+            It != LinuxCalls->Direct.end() && It->second.Result == LoReg &&
+            It->second.ResultBytes <= Half &&
+            !LinuxCalls->Pairs.contains(Target) &&
+            It->second.Arguments == *Op.IntegerCallSignature)
+          LoopCarried = false;
+      }
       // A dead merge of either register at a loop join carries no word of a
       // result. Check the original operations, before propagation can remove
       // the full overwrite or turn a copy into an apparent register use.
-      // The i386 convention passes nothing in EDX. The pipeline asks the bodies
-      // whether a function of the module's own takes an argument there.
+      // The i386 stack convention passes nothing in EDX. The pipeline asks the
+      // bodies whether a function of the module's own takes an argument there.
       if (LoopCarried && SourceLow) {
         const auto takesHigh = [&](const LowOp &) -> std::optional<bool> {
           if (TheArch == Arch::X86 && !RegisterArguments)

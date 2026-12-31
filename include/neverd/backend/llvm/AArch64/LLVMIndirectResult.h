@@ -10,7 +10,7 @@
 /// as its last argument (MedCallInfo::IndirectResultArgument). C passes X8
 /// only for a record wider than two registers, so source C states both ends
 /// as native code does: a call of code that is not such a function's body
-/// goes through the support library's neverd_aarch64_call_with_result, which
+/// goes through a neverd_aarch64_call_with_result bridge, which
 /// LLVM C prints for each call this module marks
 /// (AArch64ResultStorageC.h), and such a function's symbol names a native
 /// entry that moves X8 to the parameter and branches to the body.
@@ -44,15 +44,15 @@ inline constexpr char kAArch64IndirectResultCall[] =
 /// takes the storage in, and the body's name, as "<register>:<body>".
 inline constexpr char kAArch64IndirectResultEntry[] =
     "neverd.aarch64.indirect-result-entry";
-/// The support routine (resources/c-support/neverd_abi.h).
+/// The full eight-word bridge (resources/c-support/neverd_abi.h).
 inline constexpr char kAArch64CallWithResult[] =
     "neverd_aarch64_call_with_result";
 /// What a body's name begins with.
 inline constexpr char kAArch64IndirectResultBodyPrefix[] = "neverd_x8_body_";
 /// The integer arguments the support routine passes on, in X0 to X7: its
 /// callee and the storage arrive in X0 and X1, it moves each argument two
-/// registers down and loads the last two from the stack, where 64-bit words
-/// arrive (each argument's C type is a word).
+/// registers down and loads only supplied stack words
+/// (AArch64ResultStorageC.h).
 inline constexpr unsigned kAArch64CallWithResultIntegerArguments = 8;
 
 /// A function whose result storage in X8 has no C form, and why: the name
@@ -66,8 +66,9 @@ struct AArch64IndirectResultRefusal {
 /// does, for source C. Each function marked kAArch64IndirectResultParam gives
 /// its name, linkage and every use but a direct call to a native entry, a
 /// naked function marked kAArch64IndirectResultEntry, and keeps a name of its
-/// own. A function whose body takes the storage past X7, or after a record,
-/// is left as it was and listed in the result.
+/// own. Past X7 the numeric field is the total integer word count; only
+/// fixed scalar signatures with full-width stack words can append storage.
+/// Other unsupported layouts remain unchanged and are listed in the result.
 std::vector<AArch64IndirectResultRefusal>
 stateAArch64IndirectResults(llvm::Module &M);
 

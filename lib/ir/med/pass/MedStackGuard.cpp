@@ -11,8 +11,9 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
-#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <optional>
@@ -62,9 +63,30 @@ bool derives(const MedOp &Op, const MedValueMap<char> &Guard) {
 }
 
 bool isValue(const MedVar &Value) { return Value.Size && !Value.isConst(); }
+
+// A guard check tests the two words directly, or tests their difference
+// (SUB or XOR) against zero. Keep the polarity and failure edge with the
+// caller; peeling the zero test only identifies the two operands.
+const MedOp *
+guardOperands(const MedOp *Test,
+              llvm::function_ref<const MedOp *(const MedVar &)> Source) {
+  if (Test && Test->NumInputs == 2 &&
+      (Test->Opcode == NdOp::INT_EQUAL || Test->Opcode == NdOp::INT_NOTEQUAL))
+    for (unsigned I : {0u, 1u})
+      if (Test->Inputs[I].isConst() && !Test->Inputs[I].ConstVal)
+        if (const MedOp *Made = Source(Test->Inputs[1 - I]);
+            Made && Made->NumInputs == 2 &&
+            (Made->Opcode == NdOp::INT_SUB || Made->Opcode == NdOp::INT_XOR))
+          return Made;
+  return Test;
+}
 } // namespace
 
 MedStackGuard::MedStackGuard(const MedFunc &Func, Arch Target) {
+  collectThreadGuard(Func, Target);
+}
+
+void MedStackGuard::collectThreadGuard(const MedFunc &Func, Arch Target) {
   const std::optional<GuardSlot> Slot = guardSlotOf(Target);
   if (!Slot)
     return;
@@ -163,16 +185,22 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, Arch Target) {
   }
 }
 
-MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
-    : MedStackGuard(Func, Image.Arch) {
-  if (Image.Arch != Arch::ARM || !Image.isELF() || Image.IsRelocatable ||
-      Func.Blocks.empty() || Image.ImportStubIndices.empty())
+MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image) {
+  // The kernel and userspace assign different meanings to FS and GS.
+  if (!Image.X86LinuxSites)
+    collectThreadGuard(Func, Image.Arch);
+  const auto *Kernel = Image.X86LinuxSites && Image.X86LinuxSites->Protector
+                           ? &*Image.X86LinuxSites->Protector
+                           : nullptr;
+  if ((!Kernel &&
+       (Image.Arch != Arch::ARM || Image.ImportStubIndices.empty())) ||
+      !Image.isELF() || Image.IsRelocatable || Func.Blocks.empty())
     return;
 
   // A compiler-generated comparison branches to a terminal failure call
   // on mismatch. An arbitrary comparison of a global with a local is not
   // evidence that the return register holds no result.
-  llvm::SmallDenseMap<int, va_t, 2> Failures;
+  llvm::SmallDenseSet<int, 2> Failures;
   for (const auto &Block : Func.Blocks) {
     if (!Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
         Block.Ops.empty())
@@ -181,10 +209,11 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
     if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
       continue;
     const auto Target = Op.Inputs[0].ConstVal;
-    const auto *Import = Image.findImportStubAt(Target);
-    if (Import && Import->Name == "__stack_chk_fail" &&
+    const auto *Import = Kernel ? nullptr : Image.findImportStubAt(Target);
+    if ((Kernel ? Target == Kernel->Failure
+                : Import && Import->Name == "__stack_chk_fail") &&
         !Image.functionHasBytePatch(Target))
-      Failures.try_emplace(Block.Id, Block.StartAddr);
+      Failures.insert(Block.Id);
   }
   if (Failures.empty())
     return;
@@ -250,6 +279,15 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
     return uint32_t(*Offset + Add->Inputs[1].ConstVal);
   };
   const auto Guard = [&](const MedVar &V) {
+    if (Kernel) {
+      const auto *Read = Def(V);
+      const auto Space = Image.Arch == Arch::X64 ? NdMemoryAddressSpace::X86GS
+                                                 : NdMemoryAddressSpace::X86FS;
+      return Read && Read->Opcode == NdOp::LOAD && Read->NumInputs == 1 &&
+             Read->MemoryAddressSpace == Space && Read->Output.Size == Word &&
+             Read->Inputs[0].isConst() &&
+             Read->Inputs[0].ConstVal == Kernel->Guard;
+    }
     const auto *Load = WordLoad(V);
     const auto *Pointer = Load ? WordLoad(Load->Inputs[0]) : nullptr;
     if (!Pointer)
@@ -265,36 +303,77 @@ MedStackGuard::MedStackGuard(const MedFunc &Func, const BinaryImage &Image)
 
   EntryStackOffsetProof Frame(Func, Image.Arch, Image.abiFormat(),
                               Func.EntryKind);
-  std::optional<int64_t> Saved;
+  const MedVar *Saved = nullptr;
   for (const auto &Op : Func.Blocks.front().Ops)
     if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         Guard(Op.Inputs[1])) {
-      Saved = Frame.offset(Op.Inputs[0]);
+      Saved = &Op.Inputs[0];
       break;
     }
-  if (!Saved || *Saved > -int64_t(Word))
+  const auto &Inherited = Func.InheritedGuard;
+  if (!Saved && (!Kernel || !Inherited))
     return;
+  const auto SameSlot = [&](const MedVar &Address) {
+    if (Saved)
+      return Frame.samePrivateSlot(*Saved, Address, Word);
+    if (!Inherited->FramePointer)
+      return Frame.offset(Address) == Inherited->Offset;
+    // i386 addresses are extended after the native-width EBP addition.
+    const auto *Add = Def(Address);
+    if (Word == 4 && Add && Add->Opcode == NdOp::INT_ZEXT &&
+        Add->NumInputs == 1)
+      Add = Def(Add->Inputs[0]);
+    if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
+        Add->Output.Size != Word || !Add->Inputs[1].isConst() ||
+        Add->Inputs[1].Size != Word)
+      return false;
+    const auto &Base = Add->Inputs[0];
+    const auto Displacement = Add->Inputs[1].ConstVal;
+    const int64_t Offset =
+        Word == 4 ? int32_t(Displacement) : int64_t(Displacement);
+    return Offset == Inherited->Offset && Base.Kind == MedVar::Reg &&
+           !Base.SSAVer && Base.Size == Word && TRI.isFramePointer(Base.RegOff);
+  };
   for (const auto &Block : Func.Blocks) {
     if (Block.Succs.size() != 2 || Block.Ops.empty())
       continue;
     const auto &Branch = Block.Ops.back();
     if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
-        !Branch.Inputs[0].isConst() || !llvm::any_of(Block.Succs, [&](int Id) {
-          const auto It = Failures.find(Id);
-          return It != Failures.end() &&
-                 It->second == Branch.Inputs[0].ConstVal;
-        }))
+        !Branch.Inputs[0].isConst())
       continue;
+    // The compiler can jump to the successful epilogue and leave the
+    // mismatch as fallthrough. Successor order does not encode polarity.
+    const int A = Block.Succs[0], B = Block.Succs[1];
+    const bool FailsA = Failures.contains(A);
+    if (FailsA == Failures.contains(B))
+      continue;
+    const auto Target = Branch.Inputs[0].ConstVal;
+    const bool TakesA = Func.Blocks[A].StartAddr == Target;
+    if (TakesA == (Func.Blocks[B].StartAddr == Target))
+      continue;
+    const bool JumpsToFailure = TakesA == FailsA;
     const auto *Compare = Def(Branch.Inputs[1]);
-    if (!Compare || Compare->Opcode != NdOp::INT_NOTEQUAL ||
-        Compare->NumInputs != 2)
+    if (!Compare || Compare->NumInputs != 2 ||
+        (JumpsToFailure ? Compare->Opcode != NdOp::INT_NOTEQUAL
+                        : !Kernel || Compare->Opcode != NdOp::INT_EQUAL))
       continue;
+    if (Kernel)
+      Compare = guardOperands(Compare, Def);
     for (unsigned I : {0u, 1u}) {
       const auto *Reload = WordLoad(Compare->Inputs[1 - I]);
-      if (!Reload || !Guard(Compare->Inputs[I]) ||
-          Frame.offset(Reload->Inputs[0]) != Saved)
+      if (!Reload || !Guard(Compare->Inputs[I]) || !SameSlot(Reload->Inputs[0]))
         continue;
+      // x86 exposes both outputs of the check: the flag test and the
+      // accumulator difference. Match the exact two SSA inputs. A later
+      // write to EAX on the success edge is not part of the check.
+      if (Kernel)
+        for (const auto &Op : Block.Ops)
+          if ((Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_XOR) &&
+              Op.NumInputs == 2 && Op.Output.Size == Word &&
+              Op.Inputs[0] == Compare->Inputs[1 - I] &&
+              Op.Inputs[1] == Compare->Inputs[I])
+            Values.try_emplace(medValueKey(Op.Output), 1);
       for (const auto &Input : {Compare->Inputs[0], Compare->Inputs[1]})
         Values.try_emplace(medValueKey(Input), 1);
       for (const auto &Op : Block.Ops)
@@ -328,7 +407,8 @@ std::set<int64_t> stackGuardWords(
     const MedFunc &Func, const BinaryImage &Image,
     llvm::function_ref<std::optional<int64_t>(const MedVar &)> PlaceOf) {
   std::set<int64_t> Words;
-  const MedStackGuard Guard(Func, Image.Arch);
+  const auto Guard =
+      Image.X86LinuxSites ? MedStackGuard{} : MedStackGuard(Func, Image.Arch);
   std::vector<int> Reports;
   for (const MedCallInfo &Call : Func.CallInfos)
     if (reportsSmashedStack(Call, Image))
@@ -372,17 +452,7 @@ std::set<int64_t> stackGuardWords(
     const MedOp *Test = Source(Block.Ops.back().Inputs[1]);
     while (Test && Test->Opcode == NdOp::BOOL_NOT)
       Test = Source(Test->Inputs[0]);
-    // `subs x8, x8, x9; b.ne` compares the difference with zero.
-    if (Test &&
-        (Test->Opcode == NdOp::INT_EQUAL || Test->Opcode == NdOp::INT_NOTEQUAL))
-      for (unsigned I : {0u, 1u})
-        if (Test->Inputs[I].isConst() && !Test->Inputs[I].ConstVal)
-          if (const MedOp *Made = Source(Test->Inputs[1 - I]);
-              Made && (Made->Opcode == NdOp::INT_SUB ||
-                       Made->Opcode == NdOp::INT_XOR)) {
-            Test = Made;
-            break;
-          }
+    Test = guardOperands(Test, Source);
     if (!Test || Test->NumInputs != 2)
       continue;
     switch (Test->Opcode) {

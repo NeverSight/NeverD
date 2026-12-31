@@ -2031,6 +2031,60 @@ TEST(HighControlFlowSemantics, ACallWhoseResultNothingReadsStandsAlone) {
   }
 }
 
+TEST(HighControlFlowSemantics, LoopCarriedPhiCopiesNeedAnObservableRead) {
+  // A branch can leave a register alone or overwrite it with a call.
+  // Copies around the loop must not make the register a result by themselves.
+  for (bool Read : {false, true}) {
+    SCOPED_TRACE(Read);
+    auto Log = assign(0x1008, 1, 0);
+    Log.Val = HighExpr::makeCall("log_event", 0x5000, {local(3)});
+    auto Keep = assign(0x100C, 1, 0);
+    Keep.IsPhiCopy = true;
+    Keep.Val = local(2);
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = local(3);
+    Branch.Body = {Log};
+    Branch.ElseBody = {Keep};
+    auto Back = assign(0x1010, 2, 0);
+    Back.IsPhiCopy = true;
+    Back.Val = local(1);
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Cond = local(0);
+    Loop.Body = {Branch, Back};
+    HighFunc F;
+    F.Body = {assign(0x1000, 2, 1), assign(0x1004, 3, 5), Loop,
+              result(0x1014, Read ? local(2) : HighExpr::makeConst(0, 8))};
+    EXPECT_EQ(eliminateHighDeadResults(F), !Read);
+    const auto &Body = F.Body[2].Body;
+    const auto &Call = Body[0].Body.front();
+    EXPECT_EQ(Call.Kind, Read ? StmtKind::Assign : StmtKind::ExprStmt);
+    ASSERT_TRUE(Call.Val);
+    EXPECT_EQ(Call.Val->CallTarget, "log_event");
+    ASSERT_EQ(Call.Val->Operands.size(), 1u);
+    EXPECT_EQ(Body[0].ElseBody.front().Kind,
+              Read ? StmtKind::Assign : StmtKind::Nop);
+    EXPECT_EQ(Body[1].Kind, Read ? StmtKind::Assign : StmtKind::Nop);
+  }
+}
+
+TEST(HighControlFlowSemantics, UnreadCarrierKeepsIntrinsicOutputs) {
+  // The assignment owns the output bindings, even when its scalar carrier
+  // is dead. The expression-statement form only emits the instruction.
+  auto Read = assign(0x1000, 1, 0);
+  Read.Val = HighExpr::makeCall("rdtsc", InvalidVA, {});
+  Read.Val->IntrinsicId = Intrinsic::Rdtsc;
+  Read.Val->IntrinsicOutputs = {local(2)->Var, local(3)->Var};
+  HighFunc F;
+  F.Body = {Read, result(0x1004, local(3))};
+  EXPECT_FALSE(eliminateHighDeadResults(F));
+  ASSERT_EQ(F.Body.front().Kind, StmtKind::Assign);
+  EXPECT_TRUE(F.Body.front().Dst);
+  ASSERT_TRUE(F.Body.front().Val);
+  EXPECT_EQ(F.Body.front().Val->IntrinsicOutputs.size(), 2u);
+}
+
 TEST(HighControlFlowSemantics, DeadIntegerViewPhiCopiesPreserveEffectBarriers) {
   for (unsigned Variant = 0; Variant != 8; ++Variant) {
     SCOPED_TRACE(Variant);
@@ -3914,6 +3968,40 @@ TEST(HighControlFlowSemantics, TruncatedWideArithmeticDropsUnreadUpperHalves) {
   Observed.Body = {result(0, Full)};
   simplifyAllExprs(Observed.Body);
   EXPECT_TRUE(HasUndef(Observed.Body[0].RetVal));
+}
+
+TEST(HighControlFlowSemantics, LowRegisterChoiceCarriesOnlyTheSelectedSlice) {
+  // A fault writes a full error register, but its handler reads Wn. Keep
+  // SELECT at the transfer boundary so availability follows the chosen
+  // payload. A shared parent can still read the original whole register.
+  for (bool Cast : {false, true}) {
+    auto Old = local(1);
+    Old->Type = NdType::makeInt(8, false);
+    auto Word = HighExpr::makeBinop(
+        NdOp::SELECT, local(0),
+        HighExpr::makeConst(uint64_t(-14), 8,
+                            ConstantAddressProvenance::Scalar));
+    Word->Operands.push_back(Old);
+    Word->Type = Old->Type;
+    auto Low = byteSlice(Word, 0, 4);
+    if (Cast) {
+      Low->Kind = ExprKind::Cast;
+      Low->CastTo = Low->Type;
+      Low->Operands = {Word};
+    }
+    HighFunc F;
+    F.Body = {assign(0, 1, UINT64_C(0x123456789abcdef0)), result(4, Low)};
+    simplifyAllExprs(F.Body);
+    const auto &Choice = F.Body.back().RetVal;
+    ASSERT_EQ(Choice->Op, NdOp::SELECT);
+    ASSERT_EQ(Choice->Operands.size(), 3u);
+    EXPECT_EQ(Choice->Type->Size, 4);
+    EXPECT_EQ(Choice->Operands[1]->Type->Size, 4);
+    EXPECT_EQ(Choice->Operands[2]->Type->Size, 4);
+    EXPECT_EQ(Word->Operands[2]->Type->Size, 8);
+    EXPECT_EQ(execute(F, 0), UINT32_C(0x9abcdef0));
+    EXPECT_EQ(execute(F, 1), uint32_t(-14));
+  }
 }
 
 TEST(HighControlFlowSemantics, AnUnknownByteSliceTravelsAsAnUnknownValue) {
@@ -11919,17 +12007,24 @@ TEST(HighControlFlowSemantics, TailCopiesStayInTheirTryProtection) {
   EXPECT_EQ(F.Body.front().Body.back().Kind, StmtKind::Goto);
 }
 
-TEST(HighControlFlowSemantics, ASharedKernelWarningKeepsOneTableEntry) {
+TEST(HighControlFlowSemantics, ASharedKernelSiteKeepsOneTableEntry) {
   // For WARN_ONCE, executing one copy per path is not equivalent to a
   // single site: each copy would acquire its own "already warned" bit.
-  for (const auto Id : {Intrinsic::None, Intrinsic::X86LinuxWarn,
-                        Intrinsic::X86LinuxJumpLabel}) {
+  for (const auto Id :
+       {Intrinsic::None, Intrinsic::X86LinuxWarn, Intrinsic::X86LinuxJumpLabel,
+        Intrinsic::A64_LinuxAlternativeApplied, Intrinsic::A64_LinuxFaultLoad,
+        Intrinsic::A64_LinuxFaultStore, Intrinsic::A64_LinuxKVMAT}) {
+    SCOPED_TRACE(static_cast<unsigned>(Id));
     HighStmt Event;
     Event.Kind = StmtKind::Call;
     Event.Addr = 0x1020;
     Event.CallExpr =
         HighExpr::makeCall("observe", 0, {HighExpr::makeConst(3, 2)});
     Event.CallExpr->IntrinsicId = Id;
+    auto Peer = HighExpr::makeCall("observe", 0, {HighExpr::makeConst(3, 2)});
+    Peer->IntrinsicId = Id;
+    EXPECT_TRUE(Event.CallExpr->structuralEq(*Event.CallExpr));
+    EXPECT_EQ(Event.CallExpr->structuralEq(*Peer), Id == Intrinsic::None);
     HighFunc F;
     F.Body = {assign(0x1000, 1, 7), conditional(0x1004, 0x1020),
               assign(0x1008, 1, 5), Event, result(0x1024, local(1))};

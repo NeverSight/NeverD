@@ -32,17 +32,21 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxFault.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportedMemoryCopy.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationSharedCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -146,6 +150,51 @@ bool intrinsicOnlyChecksForAFault(const LowOp &Op) {
          Op.Inputs[0].Offset < static_cast<uint64_t>(Intrinsic::_Count) &&
          Op.Output.Size == 0 &&
          onlyChecksForAFault(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+}
+
+// These ordered accesses have one explicit address. A kernel faulting
+// exclusive store also returns a (status, fault) pair, hence LinuxFaultLoad.
+// This is an address proof only: no write is assumed to have succeeded.
+const NdVar *orderedAArch64Address(const LowOp &Op) {
+  if (Op.Opcode == NdOp::LOAD &&
+      Op.MemoryOrdering == NdMemoryOrdering::Acquire &&
+      Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+      Op.NumInputs == 1 && Op.Output.Size &&
+      Op.Inputs[0].Size == kAddressMemoryPointerBytes)
+    return &Op.Inputs[0];
+  if (Op.Opcode == NdOp::ATOMIC_ADD && Op.NumInputs == 2 &&
+      Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+    const auto Memory = lowMemoryOperands(Op);
+    if (Memory.Complete && Memory.Address->Size == kAddressMemoryPointerBytes)
+      return Memory.Address;
+  }
+  if (const auto Memory = lowIntrinsicMemoryOperands(Op);
+      Memory.Complete && Memory.Address->Size == kAddressMemoryPointerBytes)
+    return Memory.Address;
+  if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs < 4 ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
+      Op.Inputs[0].Offset !=
+          static_cast<uint64_t>(Intrinsic::A64_LinuxFaultLoad) ||
+      !Op.Output.isTemp() || Op.Output.Size != 16 || !Op.Inputs[1].isConst() ||
+      Op.Inputs[1].Size != 4 || !Op.Inputs[2].isConst() ||
+      Op.Inputs[2].Size != 2 || !Op.Inputs[3].isReg() ||
+      Op.Inputs[3].Size != 8 ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return nullptr;
+  const auto Access =
+      aarch64_linux::Access::get(Op.Inputs[1].Offset, Op.Inputs[2].Offset);
+  if (!Access)
+    return nullptr;
+  if (Access->Op.Action == aarch64_linux::Effect::LoadExclusive)
+    return Op.NumInputs == 4 && Op.MemoryOrdering == NdMemoryOrdering::Relaxed
+               ? &Op.Inputs[3]
+               : nullptr;
+  if (Access->Op.Action == aarch64_linux::Effect::StoreExclusive &&
+      Op.NumInputs == 5 && Op.Inputs[4].isReg() && Op.Inputs[4].Size == 8 &&
+      (Op.MemoryOrdering == NdMemoryOrdering::Release ||
+       Op.MemoryOrdering == NdMemoryOrdering::Relaxed))
+    return &Op.Inputs[3];
+  return nullptr;
 }
 
 bool intrinsicMayClobberFrameMemory(const LowOp &Op) {
@@ -1214,6 +1263,20 @@ struct ResolverValueExpr {
     ContainsUnresolvedDependencies |= Value->ContainsUnresolvedDependencies;
   }
 };
+
+static bool readsAArch64VirtualInterruptType(const ResolverValueExpr &Expr) {
+  if (Expr.Opcode != NdOp::INTRINSIC || Expr.Size != 8 ||
+      Expr.Inputs.size() != 2)
+    return false;
+  const auto &ID = Expr.Inputs[0];
+  const auto &Reg = Expr.Inputs[1];
+  return ID->K == ResolverValueExpr::Kind::Constant &&
+         ID->Size == sizeof(Intrinsic) &&
+         ID->Constant == static_cast<unsigned>(Intrinsic::Mrs) &&
+         Reg->K == ResolverValueExpr::Kind::Constant && Reg->Size == 2 &&
+         Reg->Provenance == ConstantAddressProvenance::Scalar &&
+         Reg->Constant == AARCH64_SYSREG_ICH_VTR_EL2;
+}
 
 static ResolverValue resolverRoot(uint16_t Size, std::string Root,
                                   bool Unresolved = false) {
@@ -2719,6 +2782,7 @@ static bool resolverPredicateCanFilter(NdOp Opcode,
     return Mode != ResolverPredicateMode::Equality;
   case NdOp::BOOL_AND:
   case NdOp::BOOL_OR:
+  case NdOp::INT_CARRY:
     return Mode == ResolverPredicateMode::Joined;
   default:
     return false;
@@ -6560,6 +6624,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   // is final and stays cached; one that met any may still turn true once the
   // ancestor finds a frame seed on another arm.
   size_t FrameAddressTaintPendingHits = 0;
+  std::vector<decltype(FrameAddressTaintMemo)::iterator> PendingFrameLanes;
   // Remaining taint-walk steps for this candidate's whole private-frame audit.
   // A dispatch that is not the spilled-GOT shape can drive the walk for
   // millions of steps; cutting it off here keeps that branch unresolved
@@ -7051,6 +7116,38 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       } else if ((Constant = constantOnEveryPath(Right))) {
         Compared = Left;
       }
+    }
+    // At one width, carry((x - end) + count) with 0 < count <= end
+    // requires the subtraction to wrap. The edge therefore admits exactly
+    // end - count <= x < end. Constrain the original lane, not a later
+    // rebased selector: its own arithmetic and every join still need proof.
+    if (Predicate->Opcode == NdOp::INT_CARRY) {
+      if (!Taken || !Compared || !Constant || !Constant->Constant ||
+          Constant->Provenance != ConstantAddressProvenance::Scalar ||
+          Constant->Size != Compared->Size ||
+          Compared->Size != Value.Value->Size ||
+          Compared->K != ResolverValueExpr::Kind::Transform ||
+          !Compared->HasOpcode || Compared->Opcode != NdOp::INT_SUB ||
+          Compared->Inputs.size() != 2)
+        return Value;
+      const auto &Lane = Compared->Inputs[0];
+      const auto &End = Compared->Inputs[1];
+      if (!Lane || !End || Lane->Size != Compared->Size ||
+          End->Size != Compared->Size ||
+          End->K != ResolverValueExpr::Kind::Constant ||
+          End->Provenance != ConstantAddressProvenance::Scalar ||
+          End->Constant < Constant->Constant ||
+          !sameResolverValueForEdge(Lane, Value.Value, 0))
+        return Value;
+      auto Lower = budgetedResolverConstraint(
+          Value.Value, End->Constant - Constant->Constant,
+          ResolverConstraintKind::UnsignedGreaterOrEqual, consumeEvidence);
+      if (!Lower)
+        return resolverInvalid();
+      auto Both = budgetedResolverConstraint(
+          Lower, End->Constant, ResolverConstraintKind::UnsignedLessThan,
+          consumeEvidence);
+      return Both ? resolverValue(Both) : resolverInvalid();
     }
     // Integer predicates compare at the common input width, as in
     // symbolizeJumpTableIntegerOperation. Extend only the scalar immediate;
@@ -7924,72 +8021,99 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return Walk(Address, Before, 0);
   };
 
+  // An alternative can overwrite the stored value or the address arithmetic
+  // without changing the CFG. Check the immutable slice once, only if a
+  // private AArch64 spill needs additional address evidence.
+  std::optional<bool> FixedFrameCode;
+  auto fixedFrameCode = [&] {
+    if (FixedFrameCode)
+      return *FixedFrameCode;
+    if (CurrentImg->Arch != Arch::AArch64 || Insns.empty() ||
+        Insns.rbegin()->first > InvalidVA - 4)
+      return false;
+    const va_t First = Insns.begin()->first, End = Insns.rbegin()->first + 4;
+    const auto *Kernel = CurrentImg->AArch64LinuxKernel.get();
+    if (!consumeEvidence(CurrentImg->BytePatchRanges.size() * 2))
+      return false;
+    if (Kernel && Kernel->AlternativeSites.empty() &&
+        !consumeEvidence(Kernel->TableSize / 4))
+      return false;
+    FixedFrameCode =
+        Kernel ? !Kernel->mayPatchInstructions(*CurrentImg, First, End)
+               : !CurrentImg->hasBytePatchIn(First, End - First);
+    return *FixedFrameCode;
+  };
+
   // A frame store through a bounded index (`ring[i & 15] = v`) writes only
   // within [frame + c, frame + c + max + size).  An index is bounded when every
   // definition reaching the store bounds it: an AND with a constant mask or a
   // zero extension from at most two bytes, optionally scaled by a small
-  // constant.  A path back to a root, a partial or predicated write, or a call
-  // on the way leaves the index unbounded.
+  // constant. An indexed AArch64 store can also select between bounded
+  // values. A live-in, partial or predicated write, or an unproved call
+  // clobber leaves the index unbounded.
   struct FrameStoreRange {
     uint64_t Base;
     int64_t Begin;
     int64_t End;
   };
+  using Occurrence = std::pair<int, int>;
+  using Occurrences = llvm::SmallVector<Occurrence, 4>;
+  // Collects the definitions of V that reach the point after Ops[From] of
+  // Blk.  A block entered again adds nothing: its other entries supply the
+  // value that flows around the cycle.
+  // Membership is queried, never iterated. Keep the existing logical
+  // lookup charge and predecessor order while avoiding per-node allocation.
+  using VisitedBlocks = llvm::SmallDenseSet<int, 8>;
+  auto reachingDefs = [&](const auto &Self, int Blk, int From, const NdVar &V,
+                          VisitedBlocks &Visited, Occurrences &Defs,
+                          bool Private) -> bool {
+    const std::vector<LowOp> &Ops = Graph.Blocks[Blk].Ops;
+    for (int I = std::min(From, static_cast<int>(Ops.size()) - 1); I >= 0;
+         --I) {
+      if (!consumeEvidence())
+        return false;
+      const LowOp &Op = Ops[I];
+      // A call or an intrinsic may write the register without naming it as
+      // its output.  A check that only faults writes none (the alignment
+      // check of the `movaps` that clears the ring before its first store).
+      if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+          (!Private || !callPreservesLane(Op, viewOf(V))))
+        return false;
+      // The private AArch64 walk also admits validated memory/value
+      // intrinsics. Their complete register outputs are checked below.
+      if (Op.Opcode == NdOp::INTRINSIC && !intrinsicOnlyChecksForAFault(Op) &&
+          (!Private || (!lowAArch64AddressMemoryShapeIsValid(Op) &&
+                        !lowIntrinsicHasOnlyValueEffects(Op))))
+        return false;
+      const NdVar &Out = Op.Output;
+      if (Out.Space != V.Space || Out.Size == 0 ||
+          Out.Offset >= V.Offset + V.Size || V.Offset >= Out.Offset + Out.Size)
+        continue;
+      const std::optional<bool> Guarded = instructionIsGuarded(Op.Addr);
+      if (Out.Offset != V.Offset || Out.Size != V.Size || !Guarded ||
+          *Guarded || Defs.size() >= 16)
+        return false;
+      Defs.emplace_back(Blk, I);
+      return true;
+    }
+    if (IsRootBlock[Blk] || Graph.Blocks[Blk].Preds.empty() ||
+        !consumeEvidence(orderedSetLookupWork(Visited.size()) + 2))
+      return false;
+    if (!Visited.insert(Blk).second)
+      return true;
+    for (int Pred : Graph.Blocks[Blk].Preds)
+      if (Pred < 0 || Pred >= static_cast<int>(Graph.Blocks.size()) ||
+          !Self(Self, Pred, static_cast<int>(Graph.Blocks[Pred].Ops.size()) - 1,
+                V, Visited, Defs, Private))
+        return false;
+    return true;
+  };
   auto boundedFrameStoreRange =
-      [&](int Block, int Before, const NdVar &Address,
-          uint16_t StoreSize) -> std::optional<FrameStoreRange> {
+      [&](int Block, int Before, const NdVar &Address, uint16_t StoreSize,
+          const LowOp *Indexed = nullptr) -> std::optional<FrameStoreRange> {
     if (Block < 0 || Block >= static_cast<int>(Graph.Blocks.size()) ||
         StoreSize == 0)
       return std::nullopt;
-    using Occurrence = std::pair<int, int>;
-    // Collects the definitions of V that reach the point after Ops[From] of
-    // Blk.  A block entered again adds nothing: its other entries supply the
-    // value that flows around the cycle.
-    // Membership is queried, never iterated. Keep the existing logical
-    // lookup charge and predecessor order while avoiding per-node allocation.
-    using VisitedBlocks = llvm::SmallDenseSet<int, 8>;
-    std::function<bool(int, int, const NdVar &, VisitedBlocks &,
-                       std::vector<Occurrence> &)>
-        reachingDefs = [&](int Blk, int From, const NdVar &V,
-                           VisitedBlocks &Visited,
-                           std::vector<Occurrence> &Defs) -> bool {
-      const std::vector<LowOp> &Ops = Graph.Blocks[Blk].Ops;
-      for (int I = std::min(From, static_cast<int>(Ops.size()) - 1); I >= 0;
-           --I) {
-        if (!consumeEvidence())
-          return false;
-        const LowOp &Op = Ops[I];
-        // A call or an intrinsic may write the register without naming it as
-        // its output.  A check that only faults writes none (the alignment
-        // check of the `movaps` that clears the ring before its first store).
-        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-            (Op.Opcode == NdOp::INTRINSIC && !intrinsicOnlyChecksForAFault(Op)))
-          return false;
-        const NdVar &Out = Op.Output;
-        if (Out.Space != V.Space || Out.Size == 0 ||
-            Out.Offset >= V.Offset + V.Size ||
-            V.Offset >= Out.Offset + Out.Size)
-          continue;
-        const std::optional<bool> Guarded = instructionIsGuarded(Op.Addr);
-        if (Out.Offset != V.Offset || Out.Size != V.Size || !Guarded ||
-            *Guarded || Defs.size() >= 16)
-          return false;
-        Defs.emplace_back(Blk, I);
-        return true;
-      }
-      if (IsRootBlock[Blk] || Graph.Blocks[Blk].Preds.empty() ||
-          !consumeEvidence(orderedSetLookupWork(Visited.size()) + 2))
-        return false;
-      if (!Visited.insert(Blk).second)
-        return true;
-      for (int Pred : Graph.Blocks[Blk].Preds)
-        if (Pred < 0 || Pred >= static_cast<int>(Graph.Blocks.size()) ||
-            !reachingDefs(Pred,
-                          static_cast<int>(Graph.Blocks[Pred].Ops.size()) - 1,
-                          V, Visited, Defs))
-          return false;
-      return true;
-    };
     auto numeric = [](const NdVar &V) -> std::optional<int64_t> {
       if (!V.isConst() || V.Size == 0 || V.Size > 8 ||
           isAddressProvenance(V.Provenance))
@@ -8000,11 +8124,19 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     std::function<std::optional<uint64_t>(const NdVar &, int, int, unsigned)>
         indexMax = [&](const NdVar &V, int Blk, int From,
                        unsigned Depth) -> std::optional<uint64_t> {
+      if (Indexed && V.isConst()) {
+        const auto N = numeric(V);
+        if (N && *N >= 0)
+          return static_cast<uint64_t>(*N);
+        return std::nullopt;
+      }
       if (Depth >= limits::kMaxQuasiCopyDepth || (!V.isReg() && !V.isTemp()))
         return std::nullopt;
       VisitedBlocks Visited;
-      std::vector<Occurrence> Defs;
-      if (!reachingDefs(Blk, From, V, Visited, Defs) || Defs.empty())
+      Occurrences Defs;
+      if (!reachingDefs(reachingDefs, Blk, From, V, Visited, Defs,
+                        Indexed != nullptr) ||
+          Defs.empty())
         return std::nullopt;
       uint64_t Bound = 0;
       for (const auto &[DefBlock, DefIdx] : Defs) {
@@ -8012,6 +8144,19 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         std::optional<uint64_t> Max;
         if (Def.NumInputs >= 1) {
           switch (Def.Opcode) {
+          case NdOp::SELECT:
+            if (Indexed && Def.NumInputs == 3 && Def.Inputs[1].Size == V.Size &&
+                Def.Inputs[2].Size == V.Size) {
+              const auto L =
+                  indexMax(Def.Inputs[1], DefBlock, DefIdx - 1, Depth + 1);
+              if (!L)
+                break;
+              const auto R =
+                  indexMax(Def.Inputs[2], DefBlock, DefIdx - 1, Depth + 1);
+              if (R)
+                Max = std::max(*L, *R);
+            }
+            break;
           case NdOp::COPY:
             if (Def.Inputs[0].Size == V.Size)
               Max = indexMax(Def.Inputs[0], DefBlock, DefIdx - 1, Depth + 1);
@@ -8050,14 +8195,36 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       }
       return Bound;
     };
+    if (Indexed) {
+      // The validated register-offset STR scales the full X index. Bound
+      // it before scaling, and include the complete final write in the span.
+      const auto Store = aarch64AddressMemoryInstruction(
+          Indexed->Inputs[kAddressMemoryWordOperand + 1].Offset);
+      uint64_t Base;
+      int64_t Offset;
+      if (!Store->usesFullWidthIndex() || !fixedFrameCode() ||
+          !canonicalFrameSlotKey(Block, Before, Address, Base, Offset))
+        return std::nullopt;
+      const auto Max = indexMax(Indexed->Inputs[kAddressMemoryIndexOperand + 1],
+                                Block, Before, 0);
+      if (!Max ||
+          *Max > (::neverd::limits::ir::kJumpTableResolverSliceMaxIndexSpan >>
+                  Store->indexShift()))
+        return std::nullopt;
+      auto End = stackCheckedOffset(
+          Offset, (*Max << Store->indexShift()) + StoreSize, false);
+      if (End)
+        return FrameStoreRange{Base, Offset, *End};
+      return std::nullopt;
+    }
     // The address itself is formed by the store's own instruction.
     const std::vector<LowOp> &Ops = Graph.Blocks[Block].Ops;
     auto localDef = [&](int From, const NdVar &V) {
       VisitedBlocks Visited;
-      std::vector<Occurrence> Defs;
+      Occurrences Defs;
       Visited.insert(Block);
-      if (!reachingDefs(Block, From, V, Visited, Defs) || Defs.size() != 1 ||
-          Defs.front().first != Block)
+      if (!reachingDefs(reachingDefs, Block, From, V, Visited, Defs, false) ||
+          Defs.size() != 1 || Defs.front().first != Block)
         return -1;
       return Defs.front().second;
     };
@@ -8123,10 +8290,9 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   // pointer first written to memory is caught at that STORE before any later
   // reload could obscure its origin.
   std::function<std::optional<bool>(int, int, const NdVar &, unsigned)>
-      mayDependOnCurrentFrameAddress;
-  mayDependOnCurrentFrameAddress = [&](int Block, int Before,
-                                       const NdVar &Value,
-                                       unsigned Depth) -> std::optional<bool> {
+      walkFrameTaint;
+  walkFrameTaint = [&](int Block, int Before, const NdVar &Value,
+                       unsigned Depth) -> std::optional<bool> {
     if (PrivateFrameTaintWork == 0) {
       QueryResolverAnalysisIncomplete = true;
       return std::nullopt;
@@ -8177,12 +8343,12 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return std::nullopt;
     MemoIt = FrameAddressTaintMemo.try_emplace(Key, std::nullopt).first;
     const size_t PendingHitsAtEntry = FrameAddressTaintPendingHits;
-    // Cache a settled answer; erase a provisional false.
+    // A provisional false can be shared inside this search only.
     auto finish = [&](bool Tainted) {
       if (Tainted || FrameAddressTaintPendingHits == PendingHitsAtEntry)
         MemoIt->second = Tainted;
       else
-        FrameAddressTaintMemo.erase(MemoIt);
+        PendingFrameLanes.push_back(MemoIt);
       return Tainted;
     };
 
@@ -8222,7 +8388,10 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         continue;
 
       const bool PartialOverwrite = Output.Begin > Query.Begin || OEnd < QEnd;
+      // The original indexed LDR and a scalar LOAD read the same kind of
+      // fresh value; a frame-derived stored pointer is checked at publication.
       const bool FreshValue =
+          (lowAArch64AddressLoadShapeIsValid(Def) && fixedFrameCode()) ||
           Def.Opcode == NdOp::LOAD || Def.Opcode == NdOp::CALL ||
           Def.Opcode == NdOp::INDIR_CALL || Def.Opcode == NdOp::ATOMIC_XCHG ||
           Def.Opcode == NdOp::ATOMIC_ADD || Def.Opcode == NdOp::ATOMIC_CMPXCHG;
@@ -8241,8 +8410,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
             FrameAddressTaintMemo.erase(MemoIt);
             return std::nullopt;
           }
-          const std::optional<bool> InputTaint = mayDependOnCurrentFrameAddress(
-              Block, I, Def.Inputs[Input], Depth + 1);
+          const std::optional<bool> InputTaint =
+              walkFrameTaint(Block, I, Def.Inputs[Input], Depth + 1);
           if (!InputTaint) {
             FrameAddressTaintMemo.erase(MemoIt);
             return std::nullopt;
@@ -8261,7 +8430,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       // a byte/halfword clobber could hide an escaped frame address.
       if (*Guarded || PartialOverwrite) {
         const std::optional<bool> Old =
-            mayDependOnCurrentFrameAddress(Block, I, Value, Depth + 1);
+            walkFrameTaint(Block, I, Value, Depth + 1);
         if (!Old) {
           FrameAddressTaintMemo.erase(MemoIt);
           return std::nullopt;
@@ -8282,9 +8451,9 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         QueryResolverAnalysisIncomplete = true;
         return std::nullopt;
       }
-      const std::optional<bool> Incoming = mayDependOnCurrentFrameAddress(
-          Pred, static_cast<int>(Graph.Blocks[Pred].Ops.size()), Value,
-          Depth + 1);
+      const std::optional<bool> Incoming =
+          walkFrameTaint(Pred, static_cast<int>(Graph.Blocks[Pred].Ops.size()),
+                         Value, Depth + 1);
       if (!Incoming) {
         FrameAddressTaintMemo.erase(MemoIt);
         return std::nullopt;
@@ -8294,6 +8463,63 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return finish(Tainted);
   };
 
+  // This is an OR over all reaching definitions. A cycle that has not
+  // reached a seed need not be traversed again on another predecessor in
+  // the same search. Only a complete, seed-free search settles every such
+  // lane as false; a hit on any other path or an incomplete search discards
+  // the provisional answers before the next independent query.
+  auto mayDependOnCurrentFrameAddress = [&](int Block, int Before,
+                                            const NdVar &Value) {
+    const auto Tainted = walkFrameTaint(Block, Before, Value, 0);
+    for (auto Pending : PendingFrameLanes) {
+      if (!Tainted || *Tainted)
+        FrameAddressTaintMemo.erase(Pending);
+      else
+        Pending->second = false;
+    }
+    PendingFrameLanes.clear();
+    return Tainted;
+  };
+
+  // A merged pointer may select an external destination on one edge
+  // and a local scratch cell on another. With the private-slot audit
+  // already established, every definition must independently be foreign
+  // or a disjoint exact frame cell. Follow only unmodified pointer copies.
+  auto disjointPrivateStores = [&](int Block, int Before, const NdVar &Address,
+                                   uint16_t WriteSize, uint64_t Base,
+                                   int64_t Offset, uint16_t Size) {
+    if (!WriteSize || QueryResolverAnalysisIncomplete || !fixedFrameCode())
+      return false;
+    auto Check = [&](const auto &Self, int B, int From, const NdVar &Value,
+                     unsigned Depth) -> bool {
+      if (Depth >= limits::kMaxQuasiCopyDepth || Value.Size != 8 ||
+          (!Value.isReg() && !Value.isTemp()) || !consumeEvidence())
+        return false;
+      VisitedBlocks Visited;
+      Occurrences Defs;
+      if (!reachingDefs(reachingDefs, B, From, Value, Visited, Defs, true) ||
+          Defs.empty())
+        return false;
+      for (const auto &[At, I] : Defs) {
+        const auto &Def = Graph.Blocks[At].Ops[I];
+        uint64_t OtherBase;
+        int64_t OtherOffset;
+        if (canonicalFrameSlotKey(At, I, Def.Output, OtherBase, OtherOffset)) {
+          if (frameCellsMayOverlap(OtherBase, OtherOffset, WriteSize, Base,
+                                   Offset, Size))
+            return false;
+          continue;
+        }
+        if (mayDependOnCurrentFrameAddress(At, I + 1, Def.Output) == false)
+          continue;
+        if (Def.Opcode != NdOp::COPY || Def.NumInputs != 1 ||
+            !Self(Self, At, I - 1, Def.Inputs[0], Depth + 1))
+          return false;
+      }
+      return !QueryResolverAnalysisIncomplete;
+    };
+    return Check(Check, Block, Before, Address, 0);
+  };
   // A cell's audit depends only on the graph and on the use whose reaching
   // blocks it scans (-1: every block), so it outlives one query.
   using PrivateFrameSlotKey = std::tuple<uint64_t, int64_t, uint16_t, int>;
@@ -8305,6 +8531,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   // that use, and no execution that leaves such a block (a landing pad that
   // resumes unwinding) comes back to it.
   std::vector<bool> ReachesActiveUse;
+  std::optional<bool> FixedResumeCode;
   int ActiveUseBlock = -1;
   auto activeUseReachers = [&]() -> std::optional<bool> {
     if (!ReachesActiveUse.empty())
@@ -8341,6 +8568,40 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     ActiveUseBlock = UseBlock;
     return true;
   };
+  // A separate case may have an alternative (for example an atomic
+  // update) after the dispatch. It cannot affect the interrupted frame
+  // unless it reaches the selector. For a checked KCFI handler, verify
+  // every predecessor, including backedges. A VHE per-CPU offset read
+  // changes neither its destination nor its effects on the private slot.
+  auto stableFrameEffectsToSelector =
+      [&](const AArch64LinuxKernelMetadata &Kernel) {
+        if (fixedFrameCode())
+          return true;
+        if (FixedResumeCode)
+          return *FixedResumeCode;
+        FixedResumeCode = false;
+        if (!CurrentImg->BytePatchRanges.empty() ||
+            Kernel.AlternativeSites.empty() || activeUseReachers() != true ||
+            !consumeEvidence(Graph.Blocks.size()))
+          return false;
+        const size_t Lookup =
+            orderedSetLookupWork(Kernel.AlternativeSites.size());
+        for (size_t I = 0; I < Graph.Blocks.size(); ++I) {
+          if (!ReachesActiveUse[I])
+            continue;
+          const auto &B = Graph.Blocks[I];
+          if (!B.LastInsn || B.LastInsn->Addr > InvalidVA - 4 ||
+              !consumeEvidence(Lookup))
+            return false;
+          const va_t End = B.LastInsn->Addr + 4;
+          if (Kernel.mayPatchInstructions(*CurrentImg, B.Start, End) &&
+              (!consumeEvidence(Kernel.TableSize / 4) ||
+               !Kernel.onlyPerCPUOffsetPatches(*CurrentImg, B.Start, End)))
+            return false;
+        }
+        FixedResumeCode = true;
+        return true;
+      };
   auto currentFrameAddressesRemainPrivate =
       [&](uint64_t SlotBase, int64_t SlotOffset,
           uint16_t SlotSize) -> std::optional<bool> {
@@ -8386,7 +8647,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                                     PointerSize, SlotBase, SlotOffset,
                                     SlotSize);
       }
-      return mayDependOnCurrentFrameAddress(Block, Before, Value, 0);
+      return mayDependOnCurrentFrameAddress(Block, Before, Value);
     };
     if (!consumeEvidence(Graph.Blocks.size()))
       return std::nullopt;
@@ -8609,8 +8870,23 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       const auto Kind = detail::resolverMemoryCandidate(Op);
       using MemoryCandidate = detail::ResolverMemoryCandidate;
       if (Kind == MemoryCandidate::OrderedAccess) {
-        // Synchronization may change escaped frame memory even when this
-        // access names a disjoint cell. Retain the ordinary reload barrier.
+        // Synchronization may change escaped frame memory. Reuse the call
+        // and unknown-store proofs only for an unescaped frame slot and a
+        // known access whose address cannot derive from this activation.
+        if (ActiveValueQuery &&
+            ActiveValueQuery->AllowPrivateFrameMemoryAcrossCalls &&
+            CurrentImg->Arch == Arch::AArch64) {
+          if (const NdVar *Address = orderedAArch64Address(Op)) {
+            const auto Private =
+                currentFrameAddressesRemainPrivate(SlotBase, SlotOffset, Size);
+            if (Private && *Private) {
+              const auto Derived =
+                  mayDependOnCurrentFrameAddress(Block, I, *Address);
+              if (Derived && !*Derived)
+                continue;
+            }
+          }
+        }
         Found = true;
         Result = resolverInvalid();
         break;
@@ -8744,6 +9020,37 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       }
       if (ExactDisjointMemset)
         continue;
+      // A Linux WARN or a checked KCFI break resumes with its exception
+      // frame below the interrupted SP. The privacy walk includes the
+      // target and type register inputs of the KCFI handler.
+      // Only an unescaped local spill inside the live activation can use
+      // this fact. Keep the BRK, its continuation and its memory clobber.
+      if (ClobberingIntrinsic && ActiveValueQuery &&
+          ActiveValueQuery->AllowPrivateFrameMemoryAcrossCalls &&
+          CurrentImg->Arch == Arch::AArch64 && CurrentImg->AArch64LinuxKernel &&
+          SlotBase == TRI.StackPointer && SlotOffset <= -int64_t(Size)) {
+        const auto &Kernel = *CurrentImg->AArch64LinuxKernel;
+        const bool Resume =
+            (isLinuxCFIBreak(Op) && stableFrameEffectsToSelector(Kernel)) ||
+            (Op.NumInputs == 2 && Op.Inputs[0].isConst() &&
+             Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::Brk) &&
+             Op.Inputs[1].isConst() &&
+             Op.Inputs[1].Offset == kAArch64LinuxBugBreakCode &&
+             consumeEvidence(
+                 orderedSetLookupWork(Kernel.WarningSites.size())) &&
+             consumeEvidence(CurrentImg->BytePatchRanges.size() * 2) &&
+             Kernel.isWarningAt(Op.Addr, *CurrentImg) && fixedFrameCode());
+        uint64_t Base;
+        int64_t SP;
+        if (Resume &&
+            canonicalFrameSlotKey(Block, I - 1,
+                                  NdVar::reg(TRI.StackPointer, TRI.PointerSize),
+                                  Base, SP) &&
+            Base == SlotBase && SP <= SlotOffset &&
+            currentFrameAddressesRemainPrivate(SlotBase, SlotOffset, Size) ==
+                true)
+          continue;
+      }
       bool PrivateFrameCall = false;
       if (IsCall && ActiveValueQuery &&
           ActiveValueQuery->AllowPrivateFrameMemoryAcrossCalls) {
@@ -8757,6 +9064,34 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       }
       if (PrivateFrameCall)
         continue;
+      // An original register-offset STR has two address inputs, not
+      // the one address of an ordinary STORE. Prove a foreign address
+      // or a disjoint frame interval, and require the same private slot.
+      if (ClobberingIntrinsic && ActiveValueQuery &&
+          ActiveValueQuery->AllowPrivateFrameMemoryAcrossCalls &&
+          CurrentImg->Arch == Arch::AArch64 && !Op.Output.Size &&
+          lowAArch64AddressMemoryShapeIsValid(Op)) {
+        const auto Store = aarch64AddressMemoryInstruction(
+            Op.Inputs[kAddressMemoryWordOperand + 1].Offset);
+        if (Store->hasRegisterIndex() && !Store->stackBase() &&
+            !Store->isVector() &&
+            currentFrameAddressesRemainPrivate(SlotBase, SlotOffset, Size) ==
+                true) {
+          const NdVar &Base = Op.Inputs[kAddressMemoryBaseOperand + 1];
+          if (mayDependOnCurrentFrameAddress(Block, I, Base) == false &&
+              mayDependOnCurrentFrameAddress(
+                  Block, I, Op.Inputs[kAddressMemoryIndexOperand + 1]) == false)
+            continue;
+          const auto Written = boundedFrameStoreRange(
+              Block, I - 1, Base, Store->accessBytes(), &Op);
+          if (Written &&
+              !frameCellsMayOverlap(
+                  Written->Base, Written->Begin,
+                  static_cast<uint64_t>(Written->End - Written->Begin),
+                  SlotBase, SlotOffset, Size))
+            continue;
+        }
+      }
       if (IsCall || ClobberingIntrinsic ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
         Found = true;
@@ -8796,9 +9131,13 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                                                            Size);
               if (Foreign && *Foreign) {
                 const std::optional<bool> Derived =
-                    mayDependOnCurrentFrameAddress(Block, I, Address, 0);
+                    mayDependOnCurrentFrameAddress(Block, I, Address);
                 Foreign =
                     Derived ? std::optional<bool>{!*Derived} : std::nullopt;
+                if (IsStore && Derived && *Derived)
+                  Foreign =
+                      disjointPrivateStores(Block, I - 1, Address, WriteSize,
+                                            SlotBase, SlotOffset, Size);
               }
             }
             if (!Foreign) {
@@ -8988,13 +9327,15 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       // same value for a proof of the arithmetic around it. A taint query only
       // asks what a value reaches, and this arm is the walk already under way.
       const auto closedCycle = [&] {
-        return !ResolvingTaint && Walks.closesThroughComputation(Entry.Pending)
-                   ? resolverValue(namedResolverRoot(
-                         V.Size, "CV",
-                         {Graph.Blocks[Block].Start,
-                          static_cast<uint64_t>(Before),
-                          static_cast<uint64_t>(V.Space), V.Offset, V.Size}))
-                   : resolverCycle(&V);
+        if (!ResolvingTaint && Walks.closesThroughComputation(Entry.Pending))
+          return resolverValue(namedResolverRoot(
+              V.Size, "CV",
+              {Graph.Blocks[Block].Start, static_cast<uint64_t>(Before),
+               static_cast<uint64_t>(V.Space), V.Offset, V.Size}));
+        // Only a hit on the active definition closes a cycle of V. A
+        // completed walk may have copied a different lane's cycle token:
+        // two restores of that saved value must see the very same token.
+        return Entry.Result ? *Entry.Result : resolverCycle(&V);
       };
       if (!Entry.Result) {
         Walks.observe(Entry.Pending);
@@ -9024,7 +9365,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     } else {
       MemoIt->second.Walk.Result.reset();
     }
-    ResolverWalks::Scope Walk(Walks);
+    ResolverWalks::Scope Walk(Walks, &V);
     MemoIt->second.Walk.Pending = Walk.Self;
 
     const ResolverFlowBlock &B = Graph.Blocks[Block];
@@ -10175,7 +10516,22 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
 
     if (Result.Kind != ResolverResultKind::Cycle)
       ++ResolverMemoGeneration;
-    MemoIt->second.Walk = {Result, ResolverMemoGeneration, Walk.finish()};
+    // A nested save/restore loop closes the saved register's own cycle.
+    // When its only remaining input is one live outer register, carry that
+    // lane back to the outer loop. Only whole-lane copies propagate a tagged
+    // cycle; a computed update, memory walk or competing input cannot do so.
+    const bool ClosesCopy =
+        !ResolvingTaint && sameCycleLane(Result, V) && V.isReg() &&
+        V.Size == TRI.PointerSize &&
+        Walks.Frames.back().Dependencies.LastIdentity == Walk.Self.LastIdentity;
+    const auto Pending = Walk.finish();
+    if (ClosesCopy && !Pending.empty() && Pending.First == Pending.Last &&
+        !Walks.closesThroughComputation(Pending)) {
+      const NdVar *Outer = Walks.Frames[Pending.First].Lane;
+      if (Outer && Outer->isReg() && Outer->Size == V.Size)
+        Result = resolverCycle(Outer);
+    }
+    MemoIt->second.Walk = {Result, ResolverMemoGeneration, Pending};
     return Result;
   };
 
@@ -11070,6 +11426,18 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           Result = unknown(Node);
           break;
         }
+        // Arm GIC: ICH_VTR_EL2.PREbits [28:26] is at most 6. This
+        // excludes a zero shift in 7 - PREbits. Constrain just this
+        // occurrence, not the containing register or a sibling merge arm.
+        if (ActivePathConstraints && CurrentImg->Arch == Arch::AArch64 &&
+            readsAArch64VirtualInterruptType(*Node)) {
+          Result = unknown(Node);
+          if (!Result || !consumeSymbolWork(3) ||
+              !appendPathConstraint(
+                  Ctx.mkUle(Ctx.mkExtract(Result, 26, 3), Ctx.mkConst(3, 6))))
+            return {};
+          break;
+        }
         std::vector<symbolic::SymRef> Inputs;
         if (!consumeSymbolProduct(Node->Inputs.size(), 2) ||
             !consumeSymbolWork(2))
@@ -11565,6 +11933,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     const JumpTableValueQuery &Query = Queries[QueryIndex];
     ActiveValueQuery = &Query;
     ReachesActiveUse.clear();
+    FixedResumeCode.reset();
     ActiveUseBlock = -1;
     const bool OccurrenceRootMode =
         Query.UseDefinedAlternativesAsOccurrenceRoots;

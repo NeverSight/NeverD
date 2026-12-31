@@ -16,14 +16,30 @@
 
 namespace neverd::detail {
 
-/// The Linux selector precedes the original instruction's effects. A plain
-/// selector without effects is an ordinary conditional branch.
-inline bool isLinuxAlternativeGuard(llvm::ArrayRef<LowOp> Ops) {
-  return Ops.size() > 3 && Ops[0].Opcode == NdOp::INTRINSIC &&
-         Ops[0].NumInputs == 2 && Ops[0].Inputs[0].isConst() &&
-         Ops[0].Inputs[0].Offset ==
-             static_cast<uint64_t>(Intrinsic::A64_LinuxAlternativeApplied) &&
-         Ops[1].Opcode == NdOp::INT_NOTEQUAL && Ops[2].Opcode == NdOp::COND_BR;
+/// A selected Linux alternative skips the original instruction. A faulting
+/// load with an out-of-line handler skips its destination writeback.
+inline bool isLinuxInstructionGuard(llvm::ArrayRef<LowOp> Ops) {
+  if (Ops.size() < 4 || Ops[0].Opcode != NdOp::INTRINSIC || !Ops[0].NumInputs ||
+      !Ops[0].Inputs[0].isConst())
+    return false;
+  switch (static_cast<Intrinsic>(Ops[0].Inputs[0].Offset)) {
+  case Intrinsic::A64_LinuxAlternativeApplied:
+    return Ops[0].NumInputs == 2 && Ops[1].Opcode == NdOp::INT_NOTEQUAL &&
+           Ops[2].Opcode == NdOp::COND_BR;
+  case Intrinsic::A64_LinuxFaultLoad:
+    // An exclusive access may also restore its error register before
+    // branching, from an immediate or a zero-extended W register.
+    return Ops.size() >= 5 && Ops.size() <= 7 &&
+           (Ops[0].NumInputs == 4 || Ops[0].NumInputs == 5) &&
+           Ops[1].Opcode == NdOp::SUBBYTES &&
+           Ops[2].Opcode == NdOp::INT_NOTEQUAL &&
+           (Ops.size() < 7 || Ops[3].Opcode == NdOp::INT_ZEXT) &&
+           (Ops.size() < 6 || Ops[Ops.size() - 3].Opcode == NdOp::SELECT) &&
+           Ops[Ops.size() - 2].Opcode == NdOp::COND_BR &&
+           Ops.back().Opcode == NdOp::SUBBYTES;
+  default:
+    return false;
+  }
 }
 
 /// Recognize a guard that skips the remainder of an execution unit. Ordinary
@@ -31,7 +47,7 @@ inline bool isLinuxAlternativeGuard(llvm::ArrayRef<LowOp> Ops) {
 /// guard register-only slot effects and their final transfer.
 inline bool hasInstructionGuard(llvm::ArrayRef<LowOp> Ops, va_t NextAddress,
                                 bool Delayed) {
-  if (isLinuxAlternativeGuard(Ops))
+  if (isLinuxInstructionGuard(Ops))
     return true;
   std::optional<size_t> Guard;
   for (size_t I = 0; I < Ops.size(); ++I) {

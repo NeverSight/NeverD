@@ -87,6 +87,12 @@ actual command, not only the pages the SDK returns.
   A fixed-width access wholly inside a proven scalar may use the member's
   address plus the residual byte offset. Prove both ends from the emitted
   declarations, not from `var_mNN` names or the nearest field.
+- A byte or halfword load at the start of a larger spill is not a copy of
+  the spill. Check both the displayed predicate and any temporary forwarded
+  before the slot alias is invalidated. Keep the tested bytes zero while
+  varying only the other bytes, then invert that control. Compare write
+  addresses, widths and values, not just the function result. Repeat with
+  the original batch selection as well as a single function.
 - Treat `&record.member` and array decay as possible exposure of **other
   bytes**, not just the named member. A copy starting at an eight-byte
   field can cover the next 24 bytes. Where the only use is a type-erased
@@ -244,6 +250,33 @@ Put the decision in one emitter helper and keep HighC/LLVMC consistent.
   An ordinary call left as an `ExprStmt` after dropping its dead destination
   is a statement, not a read of the return register. Use `callStatementText`;
   `HighCResultNames.OnlyAReadWidensTheCallResult` checks both cases.
+
+## Linux kernel reprojection
+
+- Check the argument just before the first stack word even when the
+  callee never reads that register. Compare the **ordered** arguments
+  at the call, not just the final result. For direct amd64 calls verify
+  the linked symbol, fixed scalar BTF declaration, stack extent and
+  reaching setup on every edge. Test the isolated caller and the pair;
+  a variadic declaration, alias or missing write must not authorize a
+  register read. See `ExplicitRegisterBeforeAConfirmedStackTail`.
+
+- Compare the linked ELF and the matching source before inferring a
+  pointer role. Move code and data independently in two layouts. Compare
+  actual named objects, relocations and byte offsets. One object's end
+  can equal another's start in the input but not the relinked output.
+  An FS/GS cursor and a flat address can also have identical bits.
+- Bind `neverd.image-code` at the stated slot to the real linked target.
+  Do not synthesize it as the start of a nearby function plus an offset.
+  A weak assembly label is not necessarily a function. Verify initial
+  fields before executing calls; read name bytes and callback fields
+  separately in mixed records.
+- Exercise HighC, LLVMC and LLVMC-O0, each recompiled at O0 and O2.
+  Check access width and ordered reads and writes, not just final bytes:
+  two mask decisions can share one load and a nested counter can return
+  to its original value after two observable writes. Record stopping at
+  a real callback separately from a complete return. Missing bindings
+  or an exhausted runner are not successful executions.
 
 ## How to change it
 

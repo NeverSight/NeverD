@@ -2170,6 +2170,50 @@ int main(void) {
 )c");
 }
 
+TEST(HighCPointerAddresses, LinkedELFEmptyLabelDoesNotNameAdjacentStorage) {
+  constexpr va_t At = 0x140003260;
+  auto Img = makeImageObjectFixture(At, {0}, true);
+  Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
+  Img.Symbols.push_back({"empty_key", At, 0, false});
+  Img.Symbols.push_back({"state_byte", At, 1, false});
+  HighFunc F;
+  F.Name = "get_state";
+  F.ReturnType = NdType::makeInt(1, false);
+  returnValue(F, HighExpr::makeLoad(HighExpr::makeConst(At, 8), F.ReturnType));
+  const auto Check = [&](llvm::StringRef Expected) {
+    CEmitterOptions O;
+    O.Image = &Img;
+    O.TheArch = Img.Arch;
+    O.Format = Img.Format;
+    HighCEmitter Prepared, Plain;
+    Prepared.prepareImageFunctionNames(Img);
+    const auto Emit = [&](HighCEmitter &E) {
+      std::string Code;
+      llvm::raw_string_ostream Out(Code);
+      EXPECT_TRUE(E.emit({F}, Out, O));
+      Out.flush();
+      return Code;
+    };
+    const auto Code = Emit(Plain);
+    EXPECT_EQ(Code, Emit(Prepared));
+    EXPECT_TRUE(llvm::StringRef(Code).contains(Expected)) << Code;
+    EXPECT_EQ(Img.findSymbolAt(At), &Img.Symbols.front());
+    EXPECT_EQ(collectImageNameIndex(Img).symbolAt(At), &Img.Symbols.front());
+  };
+  Check("empty_key"); // not backed by a defined object
+  Img.ExactDataObjects.push_back({At, 1});
+  Check("state_byte");
+  Img.IsRelocatable = true;
+  Check("empty_key");
+  Img.IsRelocatable = false;
+  Img.Symbols.front().Origin = NameOrigin::User;
+  Check("empty_key");
+  Img.Symbols.front().Origin = NameOrigin::Stated;
+  Img.Symbols.push_back({"other_byte", At, 1, false});
+  Check("empty_key"); // ambiguous
+}
+
 TEST(HighCPointerAddresses, PreparedImageDataObjectsPreserveEmission) {
   // An emitter prepared for an image reads its data objects once for every
   // emission over it; each reads the objects a fresh emitter reads.  The
@@ -3852,6 +3896,88 @@ int main(void) {
   struct field *array[2] = {&first, &second};
   struct list l = {array, 2};
   return element_b(&l, 1) == 42 ? 0 : 1;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, ComputedByteAddressPassesAsAPointer) {
+  using namespace typed_conversion_test;
+  const auto Ptr = NdType::makePtr();
+  const auto Word = NdType::makeInt(8, false);
+  const auto Byte = NdType::makeInt(1, false);
+  HighFunc Caller = machineFunction("at_offset", 0x401000, 2);
+  Caller.Params[0].Type = Ptr;
+  auto Stride =
+      HighExpr::makeBinop(NdOp::INT_LEFT, word(1), HighExpr::makeConst(4, 8));
+  Stride->Type = Word;
+  auto Row = HighExpr::makeBinop(NdOp::INT_ADD, word(0), Stride);
+  Row->Type = Word;
+  auto Field =
+      HighExpr::makeBinop(NdOp::INT_ADD, Row, HighExpr::makeConst(8, 8));
+  // The final IR type is a pointer, but both additions operate in bytes.
+  Field->Type = Ptr;
+  auto Read = HighExpr::makeCall("read_field", 0x402000, {Field});
+  Read->Type = Caller.ReturnType;
+  returnValue(Caller, Read);
+  HighFunc Reader = machineFunction("read_field", 0x402000, 1);
+  Reader.Params[0].Type = Ptr;
+  auto Loaded =
+      HighExpr::makeUnary(NdOp::INT_ZEXT, HighExpr::makeLoad(word(0), Byte));
+  Loaded->Type = Reader.ReturnType;
+  returnValue(Reader, Loaded);
+
+  FunctionsDbg Dbg;
+  const auto Source = emit({Caller, Reader}, Dbg, "", {});
+  expectCSyntaxWithOptions(Source, {"-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  uint8_t data[48] = {0};
+  data[8] = 3;
+  data[40] = 19;
+  return at_offset(data, 0) != 3 || at_offset(data, 2) != 19;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, CountsTheBitsOfTaggedAddresses) {
+  using namespace typed_conversion_test;
+  const auto Ptr = NdType::makePtr(NdType::makeInt(1, false));
+  HighFunc Prefix = machineFunction("tag_zeros", 0x401000, 1);
+  Prefix.Params[0].Type = Ptr;
+  auto Shift = HighExpr::makeBinop(NdOp::INT_RIGHT, parameter(0, Ptr),
+                                   HighExpr::makeConst(18, 8));
+  Shift->Type = Ptr;
+  auto Tag =
+      HighExpr::makeBinop(NdOp::INT_AND, Shift, HighExpr::makeConst(3, 8));
+  Tag->Type = Ptr;
+  auto Zeros = HighExpr::makeUnary(NdOp::LZCOUNT, Tag);
+  Zeros->Type = Prefix.ReturnType;
+  returnValue(Prefix, Zeros);
+
+  HighFunc Pop = machineFunction("address_ones", 0x402000, 1);
+  Pop.Params[0].Type = Ptr;
+  auto Ones = HighExpr::makeUnary(NdOp::POPCOUNT, parameter(0, Ptr));
+  Ones->Type = Pop.ReturnType;
+  returnValue(Pop, Ones);
+
+  const auto Narrow = emitFunctions({Prefix, Pop}, Arch::X86);
+  EXPECT_NE(Narrow.find("__builtin_clz(value) : 32"), std::string::npos);
+  EXPECT_NE(Narrow.find("__builtin_popcount("), std::string::npos);
+  expectCSyntaxWithOptions(Narrow, {"--target=i386-linux-gnu", "-ffreestanding",
+                                    "-Werror=int-conversion"});
+
+  const auto Source = emitFunctions({Prefix, Pop});
+  expectCSyntaxWithOptions(Source, {"-Werror=int-conversion"});
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  static const unsigned expected[] = {64, 63, 62, 62};
+  for (unsigned i = 0; i != 4; ++i) {
+    uintptr_t bits = (UINT64_C(1) << 63) | (i << 18) | 1;
+    if (tag_zeros((void *)bits) != expected[i] ||
+        address_ones((void *)bits) != 2 + (i & 1) + (i >> 1))
+      return 1;
+  }
+  return 0;
 }
 )c");
 }
@@ -29459,7 +29585,20 @@ TEST(HighCPointerAddresses, AnObservedAccessIsOneVolatileAccess) {
     Func.Body = {std::move(Unread), std::move(Store)};
     return Func;
   };
-  std::string Source = emitFunctions({Observe("word", 8), Observe("wide", 16)});
+  // An observed pointer slot is volatile, not its pointee. The machine
+  // argument may render as an address-sized integer in the store.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Publish = pointerFunction("publish", NdType::makeVoid());
+  Publish.Params[0].Type = Publish.Params[1].Type = Pointer;
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = parameter(0, Pointer);
+  Store.StoreVal = parameter(1, Pointer);
+  Store.ObservedStore = true;
+  Publish.Body.push_back(std::move(Store));
+  std::string Source =
+      emitFunctions({Observe("word", 8), Observe("wide", 16), Publish});
+  EXPECT_NE(Source.find("*(void* volatile *)"), std::string::npos) << Source;
   for (const char *Unread :
        {"(void)*(const volatile uint64_t *)(uintptr_t)(arg0);",
         "(void)((const volatile struct __attribute__((packed, may_alias)) { "
@@ -29468,6 +29607,9 @@ TEST(HighCPointerAddresses, AnObservedAccessIsOneVolatileAccess) {
   Source += R"(
 int main(void) {
   _Alignas(16) unsigned char from[48], to[48];
+  void *slot = 0;
+  publish(&slot, from);
+  if (slot != from) return 2;
   for (int offset = 0; offset < 16; ++offset) {
     for (int i = 0; i < 48; ++i)
       from[i] = (unsigned char)(i * 5 + offset), to[i] = 0;

@@ -33,9 +33,21 @@ struct KernelTextNames;
 
 /// A callback record keeps the CPU capability in the lower 15 bits.
 inline constexpr uint16_t kAArch64LinuxAlternativeCallback = 1u << 15;
+/// ALTERNATIVE_CB(..., ARM64_ALWAYS_SYSTEM, callback).
+inline constexpr uint16_t kAArch64LinuxAlwaysCallback =
+    kAArch64LinuxAlternativeCallback | 1;
 
 constexpr bool isAArch64LinuxAlternativeCapability(uint64_t Value) {
   return Value < kAArch64LinuxAlternativeCallback;
+}
+
+/// The op0:op1:CRn:CRm:op2 field of MRS Xt, TPIDR_EL1.
+inline constexpr uint16_t kAArch64LinuxPerCPUField = 0xc684;
+
+/// Legacy callbacks encode ARM64_NCAPS, proven from the enclosing table.
+constexpr bool isAArch64LinuxHypVACapability(uint64_t Value) {
+  return Value == kAArch64LinuxAlwaysCallback ||
+         (Value > 1 && isAArch64LinuxAlternativeCapability(Value));
 }
 
 struct AArch64LinuxAlternative {
@@ -47,6 +59,8 @@ struct AArch64LinuxAlternative {
   uint8_t Size;
   bool BranchWhenApplied = false;
   bool ReplacementNops = false;
+  /// Neither arm contains a control transfer, including internal branches.
+  bool StraightLine = false;
 
   va_t continuation() const { return Site + Size; }
   bool containsReplacement(va_t Address) const {
@@ -69,6 +83,18 @@ struct AArch64LinuxJumpLabel {
   bool InitiallyTaken;
 };
 
+/// Both displacements in an arm64 exception entry are relative to their
+/// own field. Keep the record address for invalidation after byte edits.
+struct AArch64LinuxExceptionSite {
+  enum Kind { Legacy, Typed, KVM };
+  va_t PC, Fixup, Record;
+  Kind Format;
+  uint16_t Type = 0, Data = 0;
+
+  unsigned size() const { return Format == Typed ? 12 : 8; }
+  bool isKVMTranslation(const BinaryImage &Image) const;
+};
+
 /// Source contracts of named arm64 Linux routines.
 enum class AArch64LinuxRoutineABI {
   AddressAndSize,
@@ -77,7 +103,11 @@ enum class AArch64LinuxRoutineABI {
   CRC32,
   RangeReturnsInt,
   RangeReturnsLong,
+  ClearUser,
+  CopyUser,
   PageTableEntry,
+  PageTableInstall,
+  PageTagSync,
   CopyToUserPage,
   ClearPage,
   CopyPage,
@@ -94,6 +124,14 @@ enum class AArch64LinuxRoutineABI {
   UserReturnWork,
   ExceptionTrampoline,
   BootModeInit,
+  BootModeInitFlags,
+  BootModeInitMMU,
+  KVMHostExit,
+  KVMHostEnter,
+  KVMHostAbort,
+  KVMIOMMUHostDABT,
+  KVMGuestFault,
+  KVMAddressTranslation,
   SmcccQuirk,
   KVMGuestEntry,
   KVMLoadFPSIMD,
@@ -165,8 +203,258 @@ enum class AArch64LinuxRoutineABI {
   WorkerWakingUp,
   WarnSlowpathNull,
   AtomicFetch,
-  AtomicFetch64
+  AtomicFetch64,
+  FileIoctl,
+  CheckClassChanging,
+  KillFAsync,
+  KillFAsyncRCU,
+  MTEPageClear,
+  MTEPageCopy,
+  MTEPageStorage,
+  SmcccRegisterPair,
+  ExceptionFrame,
+  ExceptionVectors,
+  SDEICompleteResume,
+  KVMHostPanic,
+  KVMForwardSMC,
+  RCUQuiescentState,
+  GFPZone,
+  NodePageAllocation,
+  EFIEnterKernel,
+  EFIEnterKernelMMU,
+  RandomInitEarly,
+  EFIPrimaryOffset,
+  AllocateZeroedPage,
+  FtraceDump,
+  BoolFunction,
+  WordFunction,
+  KVMHypInitProtection,
+  CFICheckFail,
+  CFIFailureHandler,
+  CFIFailureReport,
+  KVMDebugSwitch,
+  KVMVCPURun,
+  KVMVCPUHandler,
+  KVMVGICv3State,
+  DelayCycles,
+  PerCPUAllocationDump,
+  KVMVGICPut,
+  KVMVGICv4Put,
+  KVMVGICv4Load,
+  KVMTimerState,
+  KVMVPEResident,
+  KVMVPENonResident,
+  KVMArchVCPULoad,
+  KVMVCPUBlock,
+  KVMVGICv3SetLR,
+  KVMVCPUCheckBlock,
+  FinishRCUWait,
+  KVMInit,
+  KVMSwitchParams,
+  KVMSwitchPGD,
+  ContextTrackingTransition,
+  ContextTrackingState,
+  KPTIRemap,
+  KPTIRemapWithPTE,
+  KVMHostStage2Memattr,
+  CopyUserString,
+  UserStringLength,
+  IOMAPFinishIOEnds,
+  BootTimeTimespec,
+  TCPTasklet,
+  TCPTaskletData,
+  SocketFree,
+  WorkCallback,
+  DRMModeSetInit,
+  DRMModeSetContext,
+  FilemapRemoveFolio,
+  F2FSDecompressStep,
+  FindVirtZone,
+  GF128TableMultiply,
+  PolyvalMultiply,
+  GHashUpdate,
+  DummyKeyIdentifier,
+  DummyKeyIdentifierStatus,
+  PIParseCommandLine,
+  KVMGuestSMCCC,
+  FreeUnrefPage,
+  FreePageOrder,
+  FreePagesOK,
+  FreePagesCore,
+  KVMIOMMUIdmap,
+  KVMIOMMUIdmapStatus,
+  KVMIOMMUIdmapComplete,
+  BinderDebug,
+  CFICheck,
+  NAPIDisable,
+  TickCancelSchedTimer,
+  PerfClockEvent,
+  PerfClockEventAdd,
+  EnableMTE,
+  StaticKeyUpdate,
+  AuditSyscallExit,
+  CollectSignal,
+  AddSITEntry,
+  TimerCheckWorkaround,
+  CheckUsemapSection,
+  SetSMPIpiRange,
+  OptionalCPU,
+  KernelNEON,
+  ArmPMUFreeIRQ,
+  ArmPMUFreeIRQWithBank,
+  DRMGTFModeComplex,
+  KVMArchInit,
+  KVMInitStatus,
+  IRQModifyStatus,
+  MgmtDeviceFound,
+  MgmtDeviceFoundWithInstant,
+  DeviceLog,
+  KeyLink,
+  WakeIRQInsert,
+  KVMHypExecMappings,
+  KVMHypIOMappings,
+  KVMHypPrivateMapping,
+  LockClassInit,
+  FrequencyConstraintsInit,
+  DeviceQoSAllocate,
+  OptionalTracePointer,
+  SparseInitNode,
+  SparseBufferInit,
+  SparseBufferFree,
+  SparseBufferAlloc,
+  GetResourceUsage,
+  FreeAllocation,
+  UFSHPBDestroyLU,
+  PCIFixupDevice,
+  PCIFixupDebugStart,
+  PCIFixupDebugReport,
+  DebugRegisterRead,
+  DebugRegisterWrite,
+  EFIRuntimeWork,
+  NullaryVoidHook,
+  EFISaveFlags,
+  EFICheckFlags,
+  EFIReboot,
+  EFIResetSystem,
+  CPUIdleReflect,
+  TickUserMode,
+  AccountProcessTick,
+  RaiseSoftIRQ,
+  TimerMigrationCheck,
+  RateLimit,
+  BreakHookDispatch,
+  SysInstrDispatch,
+  IRQChipWord,
+  IRQChipGetState,
+  IRQChipSetState,
+  IRQGetState,
+  IRQSetState,
+  TProxyTimeWait4,
+  TProxyTimeWait6,
+  TProxyGetSock4,
+  TProxyGetSock6,
+  InetLookupListener,
+  Inet6LookupListener,
+  InetLookupEstablished,
+  Inet6LookupEstablished,
+  VGICSetPhysState,
+  VGICGetPhysLineLevel,
+  AllocateExactPages,
+  FreeExactPages,
+  DRMPrivateObjectInit,
+  KVMDestroyHypVM,
+  KVMGuestInitHook,
+  KVMHostDonateGuestSGList,
+  KVMIOMMUInitHyp,
+  KVMStage2Map,
+  KVMStage2Unmap,
+  KVMStage2Split,
+  SVELoadFromFPSIMD,
+  SetVectorQuads,
+  SVEStatePair,
+  SVESaveFFR,
+  SVELoadFFR,
+  SVELoadQuads,
+  SVEFlushFFR,
+  SMEStateZT,
+  Poly1305Init,
+  Poly1305Blocks,
+  Poly1305Emit,
+  Poly1305BlocksNeon,
+  KVMTimerShouldFire,
+  KVMTimerUpdateIRQ,
+  KVMVGICMapActive,
+  KVMTraceHostHCall,
+  KVMTraceHostHCallID,
+  KVMTraceReserveEntry,
+  KVMPSCIRelay,
+  KVMPSCIRelayID,
+  KVMPSCIHandler,
+  KVMPSCICPUOn,
+  KVMPSCICall,
+  KVMModuleLoad,
+  KVMModuleLoadToken,
+  KVMModuleUnmap,
+  GunyahMsgSend,
+  GunyahMsgRecv,
+  GunyahRMCall,
+  KVMModuleUnmapFixed,
+  KVMModuleAllocDirect,
+  VmallocToPFN,
+  LogReadMMIO,
+  LogPostReadMMIO,
+  LogWriteMMIO,
+  LogPostWriteMMIO,
+  AuditSyscallEntry,
+  TimekeepingRead,
+  TimekeepingClockRead
 };
+
+constexpr bool aarch64LinuxMMIOTrace(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return ABI == Kind::LogReadMMIO || ABI == Kind::LogPostReadMMIO ||
+         ABI == Kind::LogWriteMMIO || ABI == Kind::LogPostWriteMMIO;
+}
+
+constexpr bool aarch64LinuxTProxy(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return ABI == Kind::TProxyTimeWait4 || ABI == Kind::TProxyTimeWait6 ||
+         ABI == Kind::TProxyGetSock4 || ABI == Kind::TProxyGetSock6;
+}
+
+constexpr bool aarch64LinuxInetListener(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::InetLookupListener ||
+         ABI == AArch64LinuxRoutineABI::Inet6LookupListener;
+}
+
+constexpr bool aarch64LinuxInetLookup(AArch64LinuxRoutineABI ABI) {
+  return aarch64LinuxInetListener(ABI) ||
+         ABI == AArch64LinuxRoutineABI::InetLookupEstablished ||
+         ABI == AArch64LinuxRoutineABI::Inet6LookupEstablished;
+}
+
+constexpr bool aarch64LinuxESRDispatch(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::BreakHookDispatch ||
+         ABI == AArch64LinuxRoutineABI::SysInstrDispatch;
+}
+
+constexpr bool aarch64LinuxIRQDispatch(AArch64LinuxRoutineABI ABI) {
+  using Kind = AArch64LinuxRoutineABI;
+  return ABI == Kind::IRQChipWord || ABI == Kind::IRQChipGetState ||
+         ABI == Kind::IRQChipSetState || ABI == Kind::IRQGetState ||
+         ABI == Kind::IRQSetState;
+}
+
+/// Routines whose indirect call has a checked, source-level signature.
+constexpr bool aarch64LinuxGuardedCallback(AArch64LinuxRoutineABI ABI) {
+  return aarch64LinuxESRDispatch(ABI) || aarch64LinuxIRQDispatch(ABI) ||
+         ABI == AArch64LinuxRoutineABI::PSCICpuSuspendEnter ||
+         ABI == AArch64LinuxRoutineABI::ArmPMUFreeIRQ ||
+         ABI == AArch64LinuxRoutineABI::PCIFixupDevice ||
+         ABI == AArch64LinuxRoutineABI::CPUIdleReflect ||
+         ABI == AArch64LinuxRoutineABI::EFIReboot ||
+         ABI == AArch64LinuxRoutineABI::CheckClassChanging;
+}
 
 constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::ClearPage ||
@@ -175,14 +463,51 @@ constexpr bool aarch64LinuxMemoryRoutine(AArch64LinuxRoutineABI ABI) {
          ABI == AArch64LinuxRoutineABI::MemorySet;
 }
 
+constexpr bool aarch64LinuxBootModeRoutine(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::BootModeInit ||
+         ABI == AArch64LinuxRoutineABI::BootModeInitFlags ||
+         ABI == AArch64LinuxRoutineABI::BootModeInitMMU;
+}
+
+/// A direct call to this ABI has no normal return edge.
+constexpr bool aarch64LinuxNoReturnRoutine(AArch64LinuxRoutineABI ABI) {
+  return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
+         ABI == AArch64LinuxRoutineABI::EFIEnterKernel ||
+         ABI == AArch64LinuxRoutineABI::EFIEnterKernelMMU ||
+         ABI == AArch64LinuxRoutineABI::KVMHostPanic ||
+         ABI == AArch64LinuxRoutineABI::Panic ||
+         ABI == AArch64LinuxRoutineABI::FortifyPanic ||
+         ABI == AArch64LinuxRoutineABI::FortifyPanicSizes;
+}
+
+/// Firmware or a change of exception level can resume a saved caller
+/// even though the ordinary control-flow graph does not reach a RET.
+constexpr bool aarch64LinuxResumesCaller(AArch64LinuxRoutineABI ABI) {
+  // The ERET in __guest_enter enters the guest, not the C caller. The
+  // host's saved link is restored by the separately entered exit path.
+  return aarch64LinuxBootModeRoutine(ABI) ||
+         ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+         ABI == AArch64LinuxRoutineABI::SDEICompleteResume;
+}
+
 constexpr bool aarch64LinuxHasPhysicalEntry(AArch64LinuxRoutineABI ABI) {
   return ABI == AArch64LinuxRoutineABI::TailBranchContinuation ||
          ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+         ABI == AArch64LinuxRoutineABI::Poly1305BlocksNeon ||
+         ABI == AArch64LinuxRoutineABI::KVMSwitchParams ||
+         ABI == AArch64LinuxRoutineABI::KVMSwitchPGD ||
          ABI == AArch64LinuxRoutineABI::UserReturnWork ||
          ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
-         ABI == AArch64LinuxRoutineABI::BootModeInit ||
+         ABI == AArch64LinuxRoutineABI::ExceptionFrame ||
+         ABI == AArch64LinuxRoutineABI::ExceptionVectors ||
+         aarch64LinuxResumesCaller(ABI) ||
+         ABI == AArch64LinuxRoutineABI::KVMHostExit ||
+         ABI == AArch64LinuxRoutineABI::KVMHostEnter ||
+         ABI == AArch64LinuxRoutineABI::KVMHostPanic ||
+         ABI == AArch64LinuxRoutineABI::KVMForwardSMC ||
          ABI == AArch64LinuxRoutineABI::SmcccQuirk ||
-         ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+         ABI == AArch64LinuxRoutineABI::SmcccRegisterPair ||
+         ABI == AArch64LinuxRoutineABI::EFIEnterKernelMMU ||
          ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper;
 }
 
@@ -194,18 +519,72 @@ struct AArch64LinuxPhysicalPatch {
   bool Callback;
 };
 
+/// Storage used by kvm_ksym_ref(). Values are linked addresses and byte
+/// extents, not the boot-time contents of the two translation words.
+struct AArch64LinuxHypAlias {
+  std::pair<va_t, uint64_t> KimageVoffset{};
+  std::pair<va_t, uint64_t> MemstartAddr{};
+  std::pair<va_t, uint64_t> PerCPUBase{};
+};
+
 struct AArch64LinuxKernelMetadata {
   va_t TableStart = 0;
   uint64_t TableSize = 0;
+  /// Disjoint source spans, including opaque callbacks and rejected records.
+  /// These only disqualify fixed-instruction proofs, never supply CFG edges.
+  std::vector<std::pair<va_t, va_t>> AlternativeSites;
+  bool mayPatchInstructions(const BinaryImage &Image, va_t Begin,
+                            va_t End) const;
+  /// All nonempty patches here are MRS TPIDR_EL1 -> TPIDR_EL2 with the
+  /// same destination. This proves register effects, not equal values.
+  /// Only consult the physical records after a positive patch lookup.
+  bool onlyPerCPUOffsetPatches(const BinaryImage &Image, va_t Begin,
+                               va_t End) const;
   /// Address and extent of alt_cb_patch_nops. Its code is not replacement
   /// storage; edits anywhere in the helper invalidate its selectors.
   std::pair<va_t, uint64_t> NopCallback{};
+  /// The callback materializes a 64-bit translation offset in the MOVZ
+  /// destination. Its sorted sites are data producers, not CFG selectors.
+  std::pair<va_t, uint64_t> PhysvirtCallback{};
+  std::vector<va_t> PhysvirtOffsetSites;
+  bool isPhysvirtOffsetSite(const BinaryImage &Image, va_t Site) const;
+  std::pair<va_t, uint64_t> HypVAUpdateCallback{};
+  /// (site, original capability), sorted and disjoint.
+  std::vector<std::pair<va_t, uint16_t>> HypVAUpdateSites;
+  std::optional<uint16_t> hypVAUpdateCapability(const BinaryImage &Image,
+                                                va_t Site) const;
+  /// A single read in either configuration, with the same GPR and
+  /// width. Change only the memory ordering or the per-CPU register.
+  struct LoadAlternative {
+    enum class Form : uint8_t { Acquire, RCpc, PerCPU };
+    va_t Replacement;
+    uint16_t Capability;
+    uint8_t Bytes;
+    Form Kind;
+  };
+  llvm::DenseMap<va_t, LoadAlternative> LoadAlternatives;
+  const LoadAlternative *loadAlternative(const BinaryImage &Image,
+                                         va_t Site) const;
   bool Android12 = false;
   bool Android13HostSetup = false;
-  /// Sorted by patch site. Records contain a control transfer in either arm.
+  /// Sorted by patch site. Includes modeled changes to fallthrough effects
+  /// as well as records containing a control transfer in either arm.
   std::vector<AArch64LinuxAlternative> Alternatives;
   /// Sorted by patch site. Each NOP or B can be installed by its static key.
   std::vector<AArch64LinuxJumpLabel> JumpLabels;
+  /// Unique faulting PCs, including accesses made by out-of-line handlers.
+  std::vector<AArch64LinuxExceptionSite> ExceptionSites;
+  /// Legacy linker bounds for out-of-line .fixup instructions.
+  std::pair<va_t, va_t> FixupText{};
+  llvm::ArrayRef<AArch64LinuxExceptionSite> exceptionSitesIn(va_t Begin,
+                                                             va_t End) const;
+  /// Assembly routines whose exceptional PCs and destinations are owned.
+  /// A separate .fixup fragment never enlarges the main symbol.
+  struct ExceptionBody {
+    va_t End;
+    va_t Fragment = 0, FragmentEnd = 0;
+  };
+  std::map<va_t, ExceptionBody> ExceptionBodies;
   /// Replacement instructions encoded for their runtime PCs in the Image.
   std::vector<uint8_t> ReplacementCode;
   /// Replacement transfers to addresses outside the selected byte range.
@@ -226,6 +605,33 @@ struct AArch64LinuxKernelMetadata {
   }
   /// Kernel-declared source ABIs, keyed by entry.
   std::map<va_t, AArch64LinuxRoutineABI> RoutineABIs;
+  /// The idmap returns to its supplied continuation, not LR. Only this
+  /// proved invocation has an independently checked non-returning target.
+  struct PGDTransfer {
+    va_t Caller, Site, Switch, Finalise, HostEnter;
+  };
+  std::optional<PGDTransfer> InitTransfer;
+  bool transfersToHost(const BinaryImage &Image, va_t Caller, va_t Site) const;
+  /// Bounds of the verified libstub code, starting at the PE entry. Its
+  /// private callees need not have symbols in a flat Image.
+  std::pair<va_t, va_t> EFIStubGap{};
+  /// BLR site and possible callback entry, ordered by site then entry.
+  /// Different callers can supply different targets to one indirect call.
+  std::vector<std::pair<va_t, va_t>> EFICallbacks;
+  /// VBAR selects a 2 KiB page of sixteen 128-byte execution slots.
+  static constexpr unsigned VectorStride = 128;
+  static constexpr unsigned VectorAlignment = 16 * VectorStride;
+  static constexpr unsigned UserVectorOffset = VectorAlignment / 2;
+  /// EL0 slots have separate cleanup entries in vectors. In each KPTI
+  /// trampoline page only the EL0 half has instructions.
+  va_t EL1Vectors = InvalidVA, TrampVectors = InvalidVA;
+  /// Validated array bounds, independent of shorter slot aliases and FDEs.
+  std::map<va_t, va_t> VectorEnds;
+  bool isExceptionVectorTable(va_t Entry) const {
+    return VectorEnds.contains(Entry);
+  }
+  std::optional<va_t> vectorEnd(const BinaryImage &Image, va_t Entry) const;
+
   /// Additional caller-saved X registers proved to survive a kernel helper.
   std::vector<std::pair<va_t, uint32_t>> PreservedGPRs;
   /// Separate code fragments which branch back into their owner's frame.
@@ -235,14 +641,28 @@ struct AArch64LinuxKernelMetadata {
     uint64_t OwnerSize;
   };
   std::map<va_t, ColdContinuation> ColdContinuations;
+  /// Machine-split ranges that rejoin an exception-bearing parent frame.
+  /// Unlike linear cold continuations, they have no standalone entry ABI.
+  std::map<va_t, ColdContinuation> SplitContinuations;
+  bool ownsSplitContinuation(va_t Entry, va_t Target) const;
 
-  /// A pair of PC-relative __kvm_ex_table records inside a guest exit.
-  /// Keep both record addresses for invalidation on edits to the image.
+  /// Envelopes of validated guest exits. ExceptionSites holds the
+  /// individual records, including the addresses needed for invalidation.
   struct GuestExitWindow {
-    va_t Start, Fixup, End;
-    va_t StartRecord, EndRecord;
+    va_t Entry, Start, End;
+    // Set only after a matching save, panic and restore sequence proves
+    // the enclosing assembly object, independently of the ISB pair.
+    va_t Owner = InvalidVA, Panic = InvalidVA, Restore = InvalidVA;
   };
   std::vector<GuestExitWindow> GuestExitWindows;
+  /// Only physical assembly bodies need disconnected fixup roots. C
+  /// accesses already lift the resumed control flow and register effects.
+  struct AssemblyExceptions {
+    llvm::ArrayRef<AArch64LinuxExceptionSite> Main, Fragment;
+    const GuestExitWindow *Guest = nullptr;
+  };
+  AssemblyExceptions assemblyExceptions(const BinaryImage &Image,
+                                        va_t Entry) const;
 
   /// Input prefix (including x0) for each named nVHE dispatch table slot.
   struct KVMHostCall {
@@ -252,8 +672,12 @@ struct AArch64LinuxKernelMetadata {
   va_t KVMHostCallTable = 0;
   std::pair<va_t, uint64_t> KVMHostCallRelocations{};
   std::vector<KVMHostCall> KVMHostCalls;
-  unsigned kvmHostCallInputCount(const BinaryImage &Image,
-                                 uint64_t FunctionId) const;
+  /// A relay may forward a dynamic selector. Guest SMCCC services and
+  /// the private host table share an ID range.
+  /// Return zero if this caller and conduit do not establish a contract.
+  unsigned smcccCallInputCount(const BinaryImage &Image, va_t Caller,
+                               std::optional<uint64_t> Selector,
+                               bool IsHVC) const;
 
   /// Address-ordered bounds from embedded kallsyms. Text starts supplement
   /// an actual call target without promoting internal labels to functions.
@@ -265,10 +689,10 @@ struct AArch64LinuxKernelMetadata {
   /// Compressed spellings of the admitted starts. Text labels are not
   /// function symbols and do not authorize automatic names.
   std::shared_ptr<const linux_arm64::KernelTextNames> EmbeddedTextNames;
-  /// Check an exact text spelling at Address. A nonzero Length must
-  /// also fit before the next symbol; this does not prove a function end.
+  /// A literal body cannot extend into a replacement or beyond a proved
+  /// range. Only a new entry also needs to fit before the next label.
   bool supportsTextLabel(va_t Address, llvm::StringRef Name,
-                         uint64_t Length = 0) const;
+                         uint64_t Length = 0, bool Discovered = false) const;
   std::optional<va_t> LinkedTextBase;
   /// Kernel linker reservations and section boundaries establish addresses
   /// without establishing the presence of file-backed bytes.
@@ -284,17 +708,21 @@ struct AArch64LinuxKernelMetadata {
   va_t BootEnd = 0;
   /// Half-open interval populated at boot before becoming read-only.
   std::pair<va_t, va_t> ReadOnlyAfterInit{};
-  /// Linker-delimited constant data in a flat Image or mixed EFI mapping.
+  /// Constant data bounded by linker symbols or the kernel mapping.
   std::pair<va_t, va_t> ReadOnlyData{};
   /// The kallsyms address base may be relocated at boot.
   std::optional<va_t> KallsymsRelativeBase;
   /// The nVHE s64 translation offset is initialized outside that interval.
   std::optional<va_t> HypPhysvirtOffset;
+  AArch64LinuxHypAlias HypAlias;
   /// Some kallsyms tables omit every nVHE symbol inside .hyp.rodata,
   /// where the linker mixes boot writes with constants.
   std::pair<va_t, va_t> UnnamedHypROData{};
   /// Non-warning BRK sites established by the image's Linux bug table.
   std::vector<va_t> FatalBugSites;
+  /// Exactly one validated, resumable WARN record. An unknown BRK or
+  /// conflicting records permit a continuation but prove no handler ABI.
+  std::vector<va_t> WarningSites;
   va_t BugTableStart = 0;
   uint64_t BugTableSize = 0;
   /// File-backed boot RELA table in analysis coordinates, before any
@@ -303,6 +731,7 @@ struct AArch64LinuxKernelMetadata {
   std::optional<std::pair<va_t, uint64_t>> embeddedDataAt(va_t Address) const;
   bool hasEmbeddedTextStart(va_t Address) const;
   bool isFatalBugAt(va_t Address, const BinaryImage &Image) const;
+  bool isWarningAt(va_t Address, const BinaryImage &Image) const;
 };
 
 inline constexpr uint16_t kAArch64LinuxBugBreakCode = 0x800;
@@ -314,7 +743,7 @@ uint64_t aarch64LinuxImageSize(llvm::ArrayRef<uint8_t> Header);
 bool isAArch64LinuxKernelImage(const BinaryImage &Image);
 
 /// Linux boot-mode initialization returns through ERET to the link supplied
-/// by BL. Its w0 result is available at the original caller's continuation.
+/// by BL. The caller receives the mode in w0 and any flags in x0[63:32].
 bool aarch64LinuxExceptionReturnToCaller(const BinaryImage &Image, va_t Entry);
 
 /// Read linked ELF alternatives or the embedded symbols in a flat Linux Image.

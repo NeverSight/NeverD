@@ -41,8 +41,8 @@ public:
   /// them.  The C libraries of x86 Linux and Android keep the guard in the
   /// thread control block, at %fs:0x28 (x86-64) and %gs:0x14 (i386).
   MedStackGuard(const MedFunc &Func, Arch Target);
-  /// Also recognize a linked ARM32 ELF guard by its import binding, the
-  /// saved frame word, the comparison and the terminal failure call.
+  /// For linked ARM32 ELF imports and Linux x86 per-CPU guards, require
+  /// the saved frame word, the comparison and the terminal failure call.
   MedStackGuard(const MedFunc &Func, const BinaryImage &Image);
 
   /// Whether the function reads the guard at all.
@@ -56,6 +56,7 @@ public:
   }
 
 private:
+  void collectThreadGuard(const MedFunc &Func, Arch Target);
   MedValueMap<char> Values;
 };
 

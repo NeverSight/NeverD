@@ -18,6 +18,10 @@
 #include <limits>
 #include <vector>
 
+namespace neverd {
+struct NdVar;
+}
+
 namespace neverd::detail {
 
 /// Tracks dependencies on active recursive value/memory queries. A memoized
@@ -48,6 +52,8 @@ struct ResolverPendingWalks {
     // The deepest active walk, this one or an enclosing one, reading the inputs
     // of a definition that computes.
     uint32_t DeepestComputation;
+    // Valid only during this activation; memory walks have no lane.
+    const NdVar *Lane;
   };
 
   std::vector<Frame> Frames;
@@ -85,7 +91,8 @@ struct ResolverPendingWalks {
     ResolverPendingWalks &Owner;
     Pending Self;
     bool Finished = false;
-    explicit Scope(ResolverPendingWalks &Owner) : Owner(Owner) {
+    explicit Scope(ResolverPendingWalks &Owner, const NdVar *Lane = nullptr)
+        : Owner(Owner) {
       assert(Owner.Frames.size() < std::numeric_limits<uint32_t>::max());
       const uint32_t Depth = Owner.Frames.size();
       Self = {++Owner.NextIdentity, Depth, Depth};
@@ -93,7 +100,7 @@ struct ResolverPendingWalks {
         Self.Bits[Depth / 64] = uint64_t{1} << (Depth % 64);
       const uint32_t Enclosing =
           Depth ? Owner.Frames.back().DeepestComputation : NoComputation;
-      Owner.Frames.push_back({Self.LastIdentity, {}, Enclosing});
+      Owner.Frames.push_back({Self.LastIdentity, {}, Enclosing, Lane});
     }
     Scope(const Scope &) = delete;
     Scope &operator=(const Scope &) = delete;

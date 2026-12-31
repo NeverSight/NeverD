@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
+#include "../../ELFLinkNames.h"
 #include "../../RelocatedCodePointer.h"
 
 #include "neverd/ArchSupport.h"
@@ -1386,7 +1387,9 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
         // A proven callable entry names a function even when surrounding
         // data/code-byte reads use the original image's storage. That storage
         // contract cannot erase a serialized callable's ISA tag.
-        llvm::Constant *Code = resolveImageFunctionEntry(Address);
+        llvm::Constant *Code = resolveLinkedAssemblyStorage(V);
+        if (!Code)
+          Code = resolveImageFunctionEntry(Address);
         // A tagged Thumb pointer normally needs a callable entry. A proven
         // handler continuation instead names an instruction of its parent.
         // Resolve that instruction with the same rules as an untagged one.
@@ -1866,7 +1869,8 @@ bool MedLLVMEmitter::namesNoCode(const MedVar &V) {
   if (V.Size != 0 && PointerSize != 0 && V.Size < PointerSize)
     return false;
   const auto namesCode = [&](va_t Address) {
-    return resolveImageFunctionEntry(Address) ||
+    return linkedAssemblyLabel(Img, Address, V.AddressOwnerVA) ||
+           resolveImageFunctionEntry(Address) ||
            resolveImageFunctionAddress(Address) ||
            resolveSymbolStringLiteral(Address);
   };

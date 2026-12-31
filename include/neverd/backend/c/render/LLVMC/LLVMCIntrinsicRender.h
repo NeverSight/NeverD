@@ -134,6 +134,9 @@ std::string renderX86SegmentedStore(
 //--- Arch-specific (LLVMCIntrinsicRenderARM.cpp) ---
 /// A single modeled MRS whose captured integer can be reused by freeze.
 bool isAArch64SystemRegisterRead(Arch TheArch, const llvm::CallInst &Call);
+/// A load with two ordered variants captures one integer in either case.
+/// False for another assembly identity; malformed owned calls throw.
+bool validateAArch64LinuxLoadCall(Arch TheArch, const llvm::CallInst &Call);
 /// False for another assembly identity; malformed owned calls throw.
 bool validateAArch64AddressMemoryCall(Arch TheArch, const llvm::CallInst &Call);
 /// Validate the original GPR/SIMD writeback call before source filtering.

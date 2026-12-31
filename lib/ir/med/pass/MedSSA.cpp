@@ -563,6 +563,11 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                   It->second.UserStore == X86LinuxCall::Store::Checked &&
                   It->second.Arguments == *Op.IntegerCallSignature;
     }
+    // The i386 Xen inline wrapper declares all payload registers clobbered,
+    // including unused ones. BX, SI and DI normally survive an i386 C call.
+    const bool ScratchXen = TargetArch == Arch::X86 && LinuxCalls &&
+                            LinuxCalls->XenTrampoline &&
+                            LinuxCalls->i386XenCall(Op);
     bool SharesTOC = false;
     if (PPC64 && Op.Opcode == NdOp::CALL && Op.NumInputs &&
         Op.Inputs[0].isConst()) {
@@ -584,6 +589,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (const auto It = RegVarOfId.find(Id);
             It != RegVarOfId.end() && !(SharesTOC && RegOff == TOCRegister) &&
             ((ScratchBX && RegOff / 8 == x86reg::RBX / 8) ||
+             (ScratchXen &&
+              (RegOff / 8 == x86reg::RBX / 8 || RegOff / 8 == x86reg::RSI / 8 ||
+               RegOff / 8 == x86reg::RDI / 8)) ||
              callClobbersRegister(Op, RegOff, It->second.Size, TRI,
                                   TargetFormat)))
           Result.push_back(Id);

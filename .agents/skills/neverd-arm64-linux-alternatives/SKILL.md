@@ -42,6 +42,12 @@ patch range. Check that storage bytes never claim an independent entry or
 contribute to the function's contiguous extent. A callback record requires
 its callback's patch behavior. [Linux patch application](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/alternative.c)
 
+Compare the complete entry sets, not just the old entries. For each new
+unlabelled frame after a return, check the paired ELF size, direct callers
+and prefix guards. Include the EFI stub outside kallsyms. As a negative,
+branch over a BRK into a shared PACIASP after BTI and check that only the
+landing pad owns the common path.
+
 For KVM guest exits compare `arch/arm64/kvm/hyp/entry.S` and the
 `_kvm_extable` macro to both signed displacements in each record. The two
 local PCs straddle a single ISB. Neither is a C function, and the first RET
@@ -50,6 +56,187 @@ exception handler, that ELR/ESR/SPSR and the saved exit code survive, and
 that RAS bytes remain in the replacement subsection. Keep the following
 FPSIMD functions separate even without BTI. Test VHE and nVHE separately;
 a stripped namespace is not evidence for borrowing the other's symbols.
+
+For `idmap_kpti_install_ng_mappings`, compare `arch/arm64/mm/proc.S` with
+the C caller's `kpti_remap_fn`. The CPU that updates the page tables returns
+after clearing the rendezvous word. The remaining walk labels and the
+CBNZ W0 secondary path can still belong to the same routine. Check the
+exclusive increment, WFE backedge and saved TTBR1 restore. A B into
+`wait_linear_map_split_to_ptes` shares the loop, not the intervening type
+word or the second entry's prologue. Compare physical sizes and reachable
+PCs separately. Both remap ABIs return void: check whether X3 survives
+the TTBR1 read via X5 and becomes the temporary PTE cursor in X0. Test
+both ABIs with the same banner, including an aliased label, a displaced
+branch and a patch in the shared loop as negative controls.
+
+For VGIC calls compare each receiver, result and optional argument with
+this build's BTF. The v2/v3 and v4 changes need not be backported together.
+Recheck the same caller with and without selecting the callee. When an
+int return is spilled through X0, inspect the last definition on every
+normal exit. A W0 write zeros its high word; a C prototype does not.
+Keep a mixed W0/X0 negative test and a true 64-bit guest exit code.
+For a wrapper forwarding a typed W0 result, separate the source type
+from the zero-extended X0 carrier. Check every return against the same
+call-bound extension. Recheck with a later W0 replacement and an ORR
+setting bit 32. Compile the three C outputs both unoptimized and optimized
+and include a callee result with bit 31 set.
+
+For a wider range audit, first enumerate every exception and alternatives
+row independently. Compare sites and merged replacement intervals, then
+the instruction PCs owned by each CFG. Do not count a callback target as
+storage. Even an unmodelled callback invalidates a proof of fixed bytes at
+its site. Empty macro expansions do not reserve a word. Account for
+physical replay separately from ordinary reachability: padding, an SB
+after ERET, and a fault-only continuation are three different cases.
+
+* Walk the exception records again at each reached fixup. Older kernels
+  can fault a second time in `.fixup`. Check the graph from each physical
+  fault PC, not just the set of possible destinations: two PCs may share
+  a landing pad. Keep disconnected fixups out of the main byte extent.
+  Verify the C API, CLI JSON and DOT edges as well as the emitted C;
+  replay of assembly alone does not prove the graph contains these blocks.
+  A nearby cold fragment or the end label of a protected interval is not
+  an independent entry without additional evidence.
+* Match `hyp-stub.S`, `hyp-entry.S`, `host.S` and `entry.S` against the
+  **same build**. Check the active VBAR slot's transfer as well as the
+  symbol spelling. A 128-byte slot need not use all its bytes. Compare the
+  final transfer to the symbol size before assuming a whole page. A short
+  unwind record must not erase the rest of a proved array.
+* For KPTI exclude the empty half of **each** table, retain BL's LR write
+  without a synthetic call and check each EL0 cleanup root at slot + 4.
+  Check the page operand of ADRP separately from the resolved address;
+  a rebased first page can start outside the mapped input.
+* On kernels using `entry_handler`, check all 16 branches out of
+  `vectors`, not just the slot array. A local STT_NOTYPE save frame
+  calls the corresponding `*_handler` with SP and branches to
+  `ret_to_kernel` or `ret_to_user`. Check the GPR pairs, compat W0
+  normalization and any DIT prefix. A different callee, swapped slot or
+  patched transfer must not establish this contract. Reassemble the
+  original callback records even when their fallthrough is not part of
+  the static path. Count the post-ERET barrier separately.
+* For an exception window inside `__guest_enter`, select the inner
+  `__guest_exit` separately. Neither endpoint of the ISB window is a
+  function. Resolve each signed table field from its **own** address and
+  check that both PCs reach the same fixup after the ordinary RET. A
+  correct extent and emitted table do not prove the fixup is in the CFG.
+  Check the two exceptional predecessors, the normal return and the last
+  instruction of the fixup independently. Exercise the RAS alternative
+  with zero and nonzero status and compare where it writes the result.
+* Test the outer guest entry, inner exit, run and debug-switch functions
+  both alone and in a single unit. Compare the register actually passed
+  with the registers saved for a later host restore. Check the low and
+  high parts of the exit code separately. Verify the PAC/SCS frame and
+  both debug-switch field accesses before naming an anonymous pair.
+* For a masked switch followed by a branch to the next function, try
+  both guard orientations. For each, vary the mask, comparison, alternative
+  and a second path into the default. Proving one edge infeasible does
+  not authorize removing another entry. In the VGIC pair, count all
+  indexed system-register accesses and preserve the genuine helper call.
+* Match an EFI callback to the BLR that consumes the argument on every
+  incoming path. Check references, not just raw pointer values, at a
+  different load base. A direct optimized BL can pass fewer live words
+  than an indirect callback; do not manufacture operands to match the
+  indirect prototype. Distinguish separately addressed stack outputs
+  from real zero-valued stack arguments.
+* On CPU resume, distinguish PC-relative constants from the block ending
+  in the register branch. Check `enter_vhe` against its last real transfer,
+  not the padding before the next entry. Keep a fallthrough case as a
+  negative control. For EFI, relocate the image and its transfer target
+  independently; `_text` at address zero is not a null pointer.
+* Compare displaced instructions in stripped Image and unstripped ELF.
+  LLD can put STT_FUNC on an erratum fragment. Require a local label, a
+  matching ADRP and access register, and the exact B out / B back to the
+  next instruction. Preserve independent aliases. A BL or a different
+  rejoin is not this pattern. Check the enclosing function's instruction
+  set, not just disappearance of a synthetic entry.
+* BTI c after an indirect jump may start an executable switch slot.
+  Confirm the bounded selector and both joins before classifying it.
+  Compare the individual target addresses, not just the table length.
+  Include an out-of-range lane, an alternate predecessor and a late
+  clobber as negatives; never turn an unproved path into a default edge.
+* For a host exit, follow the context save through X29, the X18 single
+  transfer, the restore starting at X8 on panic, and the context-free
+  branch to ERET. Check the end of the speculation barrier in both
+  forms. A forward SMC that saves its context in X18 can transfer X0–X17
+  in both directions. It does not have the ordinary SMCCC return shape.
+* For LDTR/STTR, exclusives and AT, force both outcomes. Check the
+  effective address, width, loaded value, error register, writes and
+  resumption PC. A missing switch case can drop an entire set of rows.
+  In a split copy helper, verify ownership through the actual rejoin;
+  do not fill the gap up to the next symbol.
+* Check the instructions at the rejoin even if neither arm branches.
+  A single NOP can be replaced by an immediate PAN, UAO, TCO or DIT write.
+  Preserve the original path and the capability choice on both normal and
+  fault completion. Check both PREL32 fields after relinking. Assemble TCO
+  with `+memtag` (for example `-march=armv8.5-a+memtag`); newer architecture
+  levels alone need not enable that extension. Keep wrong-width, non-NOP
+  and reserved-immediate cases as negative controls.
+* Check non-branching maintenance records too. A second TLBI after a DSB
+  can repeat the *same* invalidation and register. Compare the ordered
+  stream (including the operand), not a set of unique instructions.
+  Exercise both versions of DC and IC and both barrier forms. A NOP arm
+  still has a continuation; replacement bytes are not an extra entry.
+  Compile with `-Werror=asm-operand-widths`: constant propagation to zero
+  must not turn an Xt operand into a W register. Patch **every** compiled
+  selector for the capability, including copies made by optimization.
+  When the optimized route retains fewer sites, verify the original
+  comparison and both linked symbol addresses before accepting the fold.
+  A replay of the system instruction stream does not prove hardware
+  TLB or cache behavior.
+* A change in ordering alone is not a branch. For LDR to LDAR and LDAR
+  to LDAPR, check the zero offset, access width, Rn and Rt on **both**
+  words. Require unique ownership of site and storage. Try a duplicate
+  owner, an overlapping range and a byte edit of each word or the table.
+  Include a second valid copy whose instructions have no patch model.
+  It still owns the overlapping bytes. An adjacent copy remains independent.
+  Keep one read, even if its result is discarded. Compare the two linked
+  instructions and both PREL32 relocations after compiling each C route.
+  Exercise all four scalar widths, with the patch enabled and disabled.
+  A value replay verifies access and data flow, not hardware ordering.
+* In optimized LLVMC, freeze the captured load and a comparison derived
+  from it. Keep one read on each path. Invalid capability, result width,
+  side effects or an undefined address must still fail. Run
+  `LLVMCVoidAnalysis.FreezeOfLinuxAlternativeLoadCapturesOneRead`.
+  If raw and emitted site counts differ, compare paths first: LLVM can
+  move identical reads from two exclusive arms before their branch, and
+  HighC can print the same shared tail on both arms of a returning WARN.
+* Inspect the first call after a patched load. Verify its source arity
+  **and** the incoming argument registers on execution. A missing argument
+  can still reach the callee by accident if the compiler leaves that
+  register untouched. Check an unmodified x1 through x3, a redefined
+  argument and a call whose result is used. Keep register-only forwarding
+  separate from proof about a stack slot.
+* Test DAIF and ICC_PMR_EL1 on the save, condition and restore paths,
+  including the Xt used by the replacement for an immediate MSR.
+  A straight-line patch inside a leaf must not erase the boundary
+  between two typed frames. Move the patch onto the hash or exit, or
+  introduce a replacement RET, as negative controls.
+* For boot paths check the width of the mode read, CurrentEL register,
+  high flags, and the MMU-on arm in the actual build. Check the end of
+  `__primary_switched` before accepting linker alignment as code.
+  Treat KCFI words, CFI dispatch slots and executable aliases separately.
+  An internal PACIASP on its own is not an independent entry.
+* A CFI slot's B can target the same address as a linker boundary. Check
+  the slot width and the independent callable alias or FDE, then compare
+  standalone and batch CFGs. Never transfer the destination body into the
+  slot. In typed hyp text compare the raw size with the linked function
+  even if a known ABI already published an owner. Check the word before
+  the next entry, branches to it, and alternate and exception records.
+  A matched host body may differ in ADRP/ADD relocation fields only.
+  Keep a targeted prefix executable until the guard is proved by LowIR.
+* For a stackless `mov Xn, lr; ... bl ...; ret Xn` check the instruction
+  bytes, every intervening call and each possible incoming edge. Test a
+  Wn or W30 overwrite on just one path, an SP reference, another entry,
+  a patched byte and a BR instead of RET. Compare the caller's argument
+  setup too: a correct private body alone does not prove an ordinary C ABI.
+
+Run the full `NeverDArm64LinuxAlternatives` CTest label, including Ranges,
+KVM, EL1Vectors, HypInit and EFIHandoff. For real Image/vmlinux pairs,
+record the input digests,
+the entry list, PC coverage and per-route C failures. Relink the three
+projections at O0 and O2 before comparing bytes and PREL fields. Keep
+the original address, relocated symbol address and offset distinct.
+Report projection coverage, reassembly and execution as separate counts.
 
 Check `alt_cb_patch_nops` by exact executable entry, callback bit, zero
 replacement length and a one-word B at the site. Do not follow callback code
@@ -189,6 +376,71 @@ A table size is not a bound on an arbitrary incoming register. Keep
 unproved edges visible. Do not delete failure rows, clip a walk to a symbol
 size, or turn the following word into a NOP or an invented trap.
 
+Audit unresolved `BR` instructions even in zero-sized raw symbols. Compare
+the reachable instruction PCs and the **ordered** table slots with the
+paired ELF. Correct start and end addresses can still conceal missing
+cases. For `CCMP`, check both flags on the fallback (C=1, Z=0 excludes
+LS). For a W copy reached by LS-taken and HI-fallthrough paths, prove the
+same bound on both and exclude a third predecessor. A repeated extraction
+must read the same unchanged field, not merely the same register number.
+For a private entry, check the entire entry-to-dispatch interval and every
+caller, including the nonzero condition before a masked RBIT/CLZ.
+Check incoming edges to the **middle** of the caller proof as well. A
+branch to the caller entry still executes the mask; a branch past it does
+not. Inspect replacement words on non-branch definitions. A comparison of
+Wn cannot bound a later Xn load unless all reaching definitions prove the
+high half. When the value comes from a spill, test a write to just the high
+half and the final byte of the largest indexed write. Keep unknown or
+escaping destinations conservative.
+
+For a rotated loop inspect all preheaders, the initial branch that skips
+the step, every latch and the last case. For a second switch on `i - k`,
+require `IndexDomainAuthenticated` on the first table and reconstruct the
+exact suffix that can fall through. Check dynamic patches over the selector
+definitions, not just branches. Recompile all three C outputs and compare
+ordered effects for each selector, including the final slot.
+
+Repeat a single-entry test in a multi-function module with writable table
+storage. If only the batch loses edges, compare the recovered slots before
+and after module arbitration. A dense slot list must not spend one physical
+index record per byte. Inspect the branch register on the normal case edge
+separately from exception edges, later address calculations, independent
+pointer arguments and one-past global references. Do not mark the whole
+section immutable or raise the proof budget to make a batch pass.
+
+When an unrelated callback store vetoes the dispatch, inspect both lanes
+of STP on every predecessor. Compare relaxed ADR against unrelaxed
+ADRP/ADD and verify each target in the flat text index and the linked
+module's entries. Test a missing low half, a clobber, a new entry between
+the two instructions, incoming patch and exception edges, and overlap
+with either lane's target. For calls, distinguish uncertainty in a
+rootless frame argument from uncertainty in the pointer itself. Both
+controls are in `ModuleJumpTableBudget.CallbackAddressesStaySeparateFromUnknownArguments`.
+
+If slots may change, test the **loaded offset** not just the original
+selector. Include a caller that writes the table before dispatch, repeated
+offsets, high-bit byte and halfword values, signed word offsets, and a
+changed value outside the proven set. The last must still fail visibly.
+Verify the exact load occurrence after conversion and the stored bytes
+after relinking. Compare a legitimate default trap separately from an
+unconditional trap that replaced every case.
+
+For a shared printk exit verify the selected body's BTF definition and
+every return path. A later W0/X0 assignment is not a residual call result.
+Check co-located aliases and duplicate names in the original compressed
+labels, including labels not published as functions. For format pointers
+check %s versus %p, a second reader or explicit owner, overlapping string
+suffixes and relocation at another base. Do not shrink the owner based
+only on printable initial bytes.
+
+For an indexed `%s` table, compare the linker-delimited RELR words with
+the paired ELF section. Validate every selected slot at the linked base;
+repeat at a second load address and relink the C at a third. Include an
+orphan bitmap, repeated anchor, missing bit, scalar consumer and a later
+stack reload as negative tests. A shared outgoing store address in two
+branches is not proof that there were two stack allocations. Check for
+reads or escapes before counting a spill as a copy of the call argument.
+
 For a range supplied by callers, compare the raw Image and the linked
 vmlinux. A supplied size may turn the very same invalid path into a tail
 transfer or stop the walk after a BL. Count all direct invocations, including
@@ -216,6 +468,26 @@ availability, resolution of indirect control flow and source equivalence
 as separate results.
 
 ## Kernel type evidence
+
+Run `check_kvm_range_calls` against both encodings. Include separate BTF
+IDs for the same opaque first parameter. Change a member offset and then
+a different pointer parameter: neither change can justify a shorter call.
+Do not infer member types from this receiver exception.
+
+Run `check_btf_call_joins` when changing shared-exit result inference.
+Compare Image and ELF in HighC, LLVMC and LLVMC-O0. Check both status and
+cleanup paths, explicit W0 rewrites, indirect calls, input width conflicts
+and missing or duplicate BTF. For anonymous Image entries, vary PAC keys,
+aliases, homonyms and interior labels. Assert that no new function name
+appears and that all calls and stores survive.
+
+For KCFI resumes, compare each entry's decoded PC set and table targets,
+not just exit counts. Run
+`AArch64GuardCoverage.CheckedBreakKeepsOnlyAPrivateDispatchSpill`.
+Trace both the type and target as possible escaping pointers. Perturb the
+upper word of the spill, each guard instruction and the destination of a
+VHE per-CPU read. Keep unrelated cases, the actual BRK, and the original
+call. Inspect O0 for hidden state traps inside the type argument itself.
 
 In Local Types, separate the program's own records from system headers.
 Open the Image with the real load options, then issue a paged
@@ -279,6 +551,17 @@ the data bytes too. A repacked ELF can have stale `PT_LOAD` offsets even
 when all the selected instructions match. Check the allocated sections
 against the boot header and the matching Image before trusting an initializer.
 
+In the verified PE stub compare each missing start **and its end** with
+the matching ELF, including gaps between reachable calls. Exercise both
+an unmarked framed helper and a leaf with multiple exits. Corrupt a frame
+spill through a copy of FP, add an incoming edge or a page-relative data
+reference, and move the only call to the following entry inside the gap.
+None may justify a new split. Test a lone RET with and without a real call
+separately. If an equivalent RET has no independent reference in the raw
+image, keep it unclassified rather than importing another build's symbol.
+Run `scripts/tests/test_arm64_linux_efi.py` and compare plain HighC and
+both LLVMC optimization levels at a second load base as well.
+
 Follow `__schedule` through the page address, `kimage_voffset` load,
 subtraction, store and system-register use. Check the arm64 linker script,
 `mmu_context.h` and early boot stores. A linker reservation can lie in a gap
@@ -339,6 +622,13 @@ jump back into its interior. Test the owner and fragment independently.
 Only a linear fragment with both edges proved can replay the live
 registers as a naked continuation. Include a mismatched name, an incoming
 call and a return to the owner's first instruction as negative controls.
+With and without `__split_text_start/end`, check incoming edges to the
+interior too. A second owner, a BL or a callable alias can invalidate the
+entire fragment. Distinguish CBZ Xn from BL, and a type word between frames
+from a branch. Attribute alternative edges to their installed instruction,
+not to the storage address. Include a static key initially encoded as NOP.
+Verify both `funcs` and explicit selection: declining a naked continuation
+does not by itself prove a new callable entry.
 
 ## Compiler-owned arm64 return protection
 
@@ -376,7 +666,183 @@ push/pop order in the new object at O0 and O2. A separately rendered x18
 use or an unproved return path needs its explicit instruction semantics.
 [Clang ShadowCallStack](https://clang.llvm.org/docs/ShadowCallStack.html)
 
+## Machine accesses at absolute zero
+
+If the original code selects a null base and then dereferences it, check
+the address operand before C emission. Do not substitute a return or trap
+based on a null constant. Compare both mapped and unmapped page zero with
+the original instruction, including write bytes and the faulting path, in
+HighC, LLVMC and LLVMC O0 recompiled at O0 and O2. Retain ordinary
+accesses through a register, including stores of the value zero. Check the
+negative controls for image aliases and non-default address spaces before
+widening the rule. Run the `check_kernel_absolute_zero` regression in
+`scripts/tests/test_arm64_linux_alternatives.py`.
+
 ## Call contracts and return registers
+
+When a callback appears to consume or return X0, compare a single-entry
+export with an export including its callers. For the DMA rebalance observer
+check the source contract, the lack of a result consumer and unrelated
+residual helper returns. A known prototype does not prove a function extent.
+Keep the unnamed, non-kernel and actual return cases as controls.
+Run `check_dma_rebalance` and `check_hoisted_kernel_pointer` in
+`scripts/tests/test_arm64_linux_alternatives.py`.
+
+A loop may keep a mask pointer in a callee-saved register even if only the
+callee reads the object. Check the address at the first and subsequent calls
+after moving the image data. Follow whole-word copies and selects, not
+arithmetic inputs, narrow values, fragments or same-bit integers. Reuse the
+image owner's extent instead of manufacturing a separate cell for every
+suffix. Run `CImageObjects.KernelRODataArgumentsKeepTheirImageOwner` and
+`CImageObjects.KernelCallEscapesAnAnonymousLinkedDataRecord`. Compare both
+loaders and all three exports, at O0 and O2, with empty and nonempty masks;
+check call arguments and per-CPU stores, not just the final return.
+
+For list validation, separate the controller's C type from the machine
+definition it consumes. A byte result does not define the rest of W0.
+For an X0 spill, prove the W0 write (and thus X0 zero extension) on all
+returning paths of the actual callee. Test a partial or missing definition,
+a patched callee and a conflicting alias. Never widen other narrow results
+by analogy. An observer called after the update need not consume the flag.
+
+For an early exit before the first scalar use (for example,
+`__audit_uring_entry`), check the unique void prototype in **this** image
+and the exact W0 mask on the single-entry work arm. The bypass and the
+last helper's register are not results. A wider live-in, an unmasked
+read or forwarding W0 to an unknown call invalidates narrowing. Keep the
+negative cases in `check_guarded_scalar_observer` and the separate clock
+and syscall prototypes in `check_split_void_exits`. A known signature
+does not certify a function extent. For execution, derive the task
+register from the actual MRS and the context layout from matching types;
+poison the other register and upper bytes, compare the timestamp
+destination, context writes and bypass on all three outputs.
+
+Run `check_narrow_result_spill`, `check_btf_checked_record`,
+`check_btf_record_cleanup` and `check_legacy_list_release` on both loaders.
+Distinguish no BTF from a contradictory definition. Check an unused owner
+in X0 with a record in X1, and a single saved receiver whose list field and
+release callback use that same receiver. Change each origin separately.
+Exercise both validation outcomes, the bypass and last reference, and
+null and non-null release callbacks in all three C modes. Compare callback
+arguments and list bytes at each call as well as on return. Check automatic
+`funcs` ownership independently of the name printed for an explicit query.
+
+Run `check_loop_call_entry` for entry words whose only first-use is a
+loop call. Check the first invocation and the carried value separately.
+Replace the initial word with a constant, then with a clobbering call.
+Only the untouched path can add a parameter. In all three C exports
+check the argument count and the backedge, not just absence of a trap.
+
+For raw images, check the complete compressed kallsyms token, even when
+it extends past a common prefix (for example `Trandom_init_` or
+`Tsynchronize_`). Compare the bound call with the ELF body. For
+`kvm_hyp_init_protection`, check whether the incoming W0 is read or
+definitely overwritten before use; do not select a prototype by release.
+When adding a named routine, test a first dictionary token extending well
+past the initial letter. A one-byte prefix may pass a different name's
+filter by accident. Compare a flat Image against its paired ELF with the
+same function selected alone and as a callee. Include both an unrelated
+LL/SC retry or LSE operation and one that replaces an argument register.
+Check the width and the actual use of the replaced value, not just arity.
+
+For CFI, distinguish the two-pointer check from the three-pointer
+callback. Only give a jump slot the callback contract after verifying
+the branch destination. Test the same slot aimed at an unrelated body.
+For local callbacks, check full dot and dollar linkage hashes and a short
+lookalike. Do not infer a return from the final X0 in a void callback, or
+confuse an older tasklet's unsigned-long data with a new tasklet pointer.
+
+Check the dispatcher `__cfi_check(uint64_t, void *, void *)` separately
+from `__cfi_check_fail(void *, void *)`. A handler can return in permissive
+builds. Compare a proved terminal call and a returning call with an
+observable store. Retain the call itself, and do not promote termination
+at one site to a declaration for all sites. Compile HighC with
+`-Wuninitialized -Wsometimes-uninitialized`; a new fallthrough into a
+shared label can expose a value defined only on another path.
+
+Repeat the caller alone, with its slot and target, and after enough unrelated
+wrappers to exhaust the normal transitive reads. Check plain B and BTI+B,
+a caller that passes X0 through BL, and another that adjusts X0 before calling
+the same consumer. Include unused leading registers, an explicit X1 setup,
+an overwritten next word, an indirect call and a constant-returning target.
+Inspect both the actual arguments and uses of any out-pointers, not just the
+prototype. Recompile all three C views. Bind declared external original-image
+storage to its actual bytes; never use a function stub for a data symbol.
+For a faultable load, compare normal execution and the fixup reached through
+each binary's own exception table, including the call after the join.
+
+A large C result can leave a helper's count, a pointer into the caller's
+frame, or a consumed scalar in X0. Compare the result bytes at the incoming
+X8, not the value of that scratch register. Check the same function as a
+root and as an omitted callee. For a BTF result, follow typedefs and
+qualifiers but never a pointer. A wide FP aggregate is not sufficient:
+corroborate the result with actual writes or forwarding to a constructor.
+For a nested call, distinguish a local temporary from the real result
+slot. Exercise an intervening MRS to X9 **and** one that overwrites X8.
+Retain negative controls for missing or ambiguous names, changing a real
+W0 status after the call, and a caller consuming that status. Compare all
+three views with `-Wreturn-stack-address` enabled.
+
+Test the last direct writer both alone and under its constructor. A W0
+scratch definition used in arithmetic is not necessarily a status. Check
+the second argument against the actual store intervals and the declared
+writable struct size. Mutate a gap, overlap, base writeback, extra live-in,
+const pointee and genuine status. Run the same inputs with distinct X8 and
+X1 destinations and check all bytes, including the guards on both sides.
+
+For an early return on a narrow status, test the original load on the
+returning arm even if no later expression uses it. A volatile pointee is
+not a volatile pointer. Bind the access to the particular load and to
+this image's own BTF, not a matching numeric type ID in another file.
+At an intervening call, a proven unary receiver does not read W1, but
+that does not prove a later use is dead. Check a second argument, a
+forwarded W1, a delayed receiver save, and aliases of either definition.
+At O0 and O2 compare every externally visible access, call arguments,
+and written bytes. Report reordering of independent ordinary operations
+separately from a missing volatile event; don't add barriers to fit a trace.
+
+For traced MMIO, compare the image's BTF with `include/asm-generic/io.h`.
+The pre-read has no value argument; the other hooks take the value before
+the width in **bits**. The access site and the caller's return address are
+distinct; an older hook may take only the site. Test with unselected hooks
+and poison the caller-saved registers on return. A void post-write does not
+define a C result, and a later W0 definition must still reach the caller.
+Match a store by its SSA pointer, width and stored bits, not proximity to
+the trace. Try a different address, high half, width and an intervening call.
+Exercise both trace keys independently and apply the actual load replacement
+from the alternatives table. Compare the access count, size, bytes, hook
+arguments and order in HighC, LLVMC and LLVMC O0 after recompilation.
+
+For a private register call, distinguish a read of W8 from an X8
+aggregate-result address. Check incoming SIMD values, not just register
+names: a definition of an alias can kill an input. A caller must prepare
+the required values along the same path to the BL. Test a split setup,
+an intervening call, a true result buffer and a noncontiguous leaf.
+Compare separate selection with caller and target selected together.
+Check a leaf that updates Q0 and Q1 in place with high-Q inputs. Recompile
+all three views at O0 and O2 and compare the machine words, including the
+setup and the live results. For a detached dispatch, verify each relocated
+target and its distance from the ADR anchor. Drop the target proof or move
+a patch from a gap onto an emitted instruction as negative controls. Never
+copy an unproved indirect edge or discard its continuation.
+For Android HVC dispatch, verify the slot order against the **matching**
+host table and handler sources. Do not import a neighbouring release's
+arity or assume that every load between MOVZ and MOVK writes W0.
+
+For no-argument RCU and printk helpers, keep caller arguments and result
+widths separate from temporaries live across the call. Test a common
+logging call with several incoming formats. Only fixed read-only formats
+prove an argument count; retain real extra conversions. Check that
+`ftrace_dump` receives the 32-bit mode, while a similarly named function
+can still have an unrelated signature.
+
+Inspect each predecessor's outgoing stack bytes at a call join, including
+partial W stores into an earlier X slot. An initialized low lane is not
+proof of the high lane's value. Check the complete format, table slot
+and pointee against `__ro_after_init` before using image bytes as fixed
+evidence. Recompile the resulting prototypes and bodies together: in
+`ext4_compat_ioctl`, for example, a parameter named `file` must not hide a
+typedef needed in a later cast. Check both debug and source prototypes.
 
 Compare the normal, KASAN and lock-debug builds separately. Check the
 actual uses in the emitted function, not just its declaration. A fixed
@@ -409,6 +875,50 @@ the LSE replacement and the exclusive retry loop. To exercise a failed
 store, change the counter between LDXR and STXR and require a second
 attempt. Do not skip the store or supply its status in the harness.
 
+Check a suspected missing function both alone and with the same neighbours
+as the failing export. Compare the requested entry list with the three
+emission manifests, including skipped entries and diagnostics. For an
+imprecise VBAR source at a join, inspect *both* predecessors and the
+installed alternative. A B/NOP selector can precede a scheduled stack
+guard load. Change the load to clobber the vector register (including its
+W view), add an independent entry, or change the replacement to write a
+register: none of those cases proves a vector-table bound. Recheck the
+other jump tables in the batch, not just the vector installer.
+
+If selecting a KVM initializer changes a different routine's recovered
+arity, compare the pre- and post-arbitration jump tables. Check the link
+address, linear mapping and `kern_hyp_va` callback as *aliases of storage*,
+not as equal pointer values. Validate both translation words, the tied
+register, the x4 move and any intervening SMCCC hint. A shifted argument,
+another entry or a second unbounded publication must not inherit that
+proof. Re-run the same selection on both Image and vmlinux: a separate
+ELF relocation can still point at the first byte after a table.
+
+Compare the normalized instruction sets for each paired Image and ELF
+entry, not just the number of functions or recovered tables. A switch
+may lose an entire subgraph without losing its entry. For dense tables
+compare the physical slot order, repeated targets, and unresolved branches
+before and after adding unrelated sized symbols. Charge indexed work only
+when the entry and whole-instruction checks use that image's owner index.
+Never combine two neighboring extents into one instruction owner or raise
+the proof budget to conceal a full inventory scan.
+
+For VGIC dispatch check the latch, bias and suffix against the **whole**
+lifted instruction. A non-flag-setting ADD/SUB need not copy its inputs;
+do not use the old flag-copy count or a fixed sequence number as proof.
+Check W-to-X zero extension and its actual use sequence, and reject a
+flag update or mismatched width. Compare the reachable PC set and unsafe
+exits even when lift coverage says complete. On arithmetic lifter changes
+also run the counter-read / self-XOR / SP-add / XZR-load dependency case.
+
+When only the paired ELF still rejects the table, follow the relocation
+back to its field. For trace eval maps verify both linker bounds, the
+pointer and row symbols, both field relocations, the system string and
+the independently linked event probe. `TRACE_DEFINE_ENUM` uses the bare
+token; `TRACE_DEFINE_SIZEOF` uses the same symbol suffix but the full
+`sizeof(type)` spelling. Change the type, size, terminator and provenance
+in separate negative tests. Never exempt arbitrary one-past pointers.
+
 For the Linux SMCCC wrappers, check the first four result registers and the
 post-call x6 used by the Qualcomm quirk path. A regenerated store of the
 incoming x6 can look correct when the test firmware leaves x6 untouched.
@@ -428,15 +938,91 @@ registers. The Android 12 table belongs to 5.10. Android 13 on 5.10 and
 ordinal referring to a different handler. Include an untyped setup vector
 with a zero first slot and a populated handler index. Reject misaligned
 targets before lookup. `InvalidVA` is also a reserved LLVM DenseMap key,
-so an unchecked lookup can change the result between builds. Keep the existing raw-call contract for an unproved
-selector. Check declarations and callers of `cpu_idle_poll` for no
+so an unchecked lookup can change the result between builds. Keep the
+existing raw-call contract for an unproved selector.
+
+Check the three signatures separately for the nVHE PSCI relay: a boolean
+host handler (context, optionally a u32 ID), a word-returning 0.2 handler
+and a signed CPU_ON result. Each can issue a four-input SMC. On a reset
+path, firmware cleanup takes no arguments even if X1 is live. Run the
+host alone and with both callees. A replacement before the relay bounds
+the preceding vector, not the rest of nVHE. In a raw Image without names
+compare the paired ELF call targets, context transfers, guarded CPU table
+loads and return slots. Redirect one call or put its selector in replacement
+storage: the proof must fail without creating a function or a symbol.
+For the corresponding ticket lock, rebase the containing data and check
+both the exclusive loop and the LSE alternative use the relocated address.
+
+Check declarations and callers of `cpu_idle_poll` for no
 parameters. Select `do_idle` alone and compare the call's return contract
 against the poll body. Follow x0 after the final trace and IRQ operations.
+
+When a KVM SMCCC result appears uninitialized in emitted C, check **both**
+the definition and every incoming edge. In particular an invented X5–X7
+input may have introduced a non-returning diagnostic ahead of the real
+definition. Never initialize the result to zero or remove that diagnostic
+instead of proving the input contract. Check guest UID and KVM feature
+queries with both conduits, including an unrelated vendor as a negative
+control. For a version-dependent private service, compare `DECLARE_REG`
+in the matching `arch/arm64/kvm/hyp/nvhe/hyp-main.c` with the linked
+handler's saved-context LDR/LDPs, not its name, release or ordinal alone.
+Keep the actual selector including its SVE hint. Require a complete input
+prefix and reject holes, stale base registers and out-of-body guards.
+Check the result separately: an isolated wrapper that tests X0 and then
+moves W1 to W0 must return the low word of the second output on both the
+normal and WARN-resume paths. Also check X2/X3 and leave an unobserved
+X0 alone as a negative control. A void function with correct HVC inputs
+does not satisfy the secondary-output test.
+Run `check_kvm_guest_queries`, `check_kvm_handler_inputs` and
+`check_kvm_call_context` in the arm64 Linux alternatives suite. Verify
+HighC, LLVMC and LLVMC O0, including use of X3 as a result when it was
+not an input.
+
+For a split HVC selector, decompile the caller alone, then alongside the
+wrapper and its callee. Compare the register operands at the original BL,
+the wrapper's MedIR parameters and the tied HVC inputs separately. For
+example, a memslot flush can call a range helper with three arguments and
+a full flush with one. Eight arguments or a missing-state trap only when
+the helper is omitted points to signature recovery, not function bounds.
+Use the same service proof for both source views; verify that the memo
+does not reuse it in a machine conversion or vice versa. Keep a wrapper
+that reads X7 to prepare a lower HVC register as a negative control.
 
 For a value live across a list check, compare the exact saves and restores
 of x9 through x15 with `include/linux/list.h` in the matched build.
 `CONFIG_DEBUG_LIST` can change the calling convention. Remove a restore
 in the fixture and require the unknown-state diagnostic to return.
+
+Do not classify a KVM service by its immediate alone. The guest-facing
+`ARM_SMCCC_KVM_FUNC_*` numbers in `include/linux/arm-smccc.h` overlap
+the host's private nVHE slots. A guest mapping call still supplies the
+physical address and attributes when the same Image contains a private
+table with a shorter entry. Compare HVC and SMC, including reserved zero
+arguments and input-only X4-X6. Test an unknown guest selector overlapping
+a known private slot. For private handlers, match saved-register reads
+against the corresponding `hyp-main.c` and leave variable widths untyped.
+Track the saved host context through copies, paired loads and base
+writeback. A following LDUR may use a negative offset from the updated
+base. Do not count stores by `hyp_reqs_smccc_encode` or `errno_to_smccc` as
+incoming registers. Compare KMI variants separately: the same handler
+name can gain a parameter even within a major.minor release. Verify the
+caller's caller too. In particular, a selector-only sync must not give
+`handle_exit` six extra parameters when exported with the vCPU run loop.
+
+When a work item finishes with a call on a stack-resident context, check
+the callee's declaration even if it compiled down to RET. Recompile all
+three outputs with return-stack-address diagnostics enabled. A returned
+pointer into that frame must not be hidden by changing the return type
+without confirming the incoming context, last call and consuming code.
+
+For an outlined page-table setter, compare the original four-argument
+form with a build retaining only the slot and descriptor. Require the body
+to consume the incoming words before any opaque call. The upper bound on
+tag synchronization inputs is not a fixed prototype. Include callers both
+with and without the stage-2 memory attribute wrapper selected. Use a
+nonzero high half and a noncanonical low byte for its second argument;
+the actual transfer into X2, not the source-level boolean, decides whether
+to retain the whole word or zero-extend a W register.
 
 Check arity on the instruction stream and in the paired declarations,
 including `tlb_remove_table`, `get_safe_page`, `move_huge_pmd` and the
@@ -491,6 +1077,61 @@ to zero without changing the surrounding register writes. Do not
 forward the WARN_ONCE page or flag as printf arguments. An unknown format
 does not justify dropping a trailing argument.
 
+For the device loggers in `drivers/base/core.c`, X0 is a device pointer
+and X1 is the format. Do not use the integer prefix of `binder_debug`.
+Check every incoming literal, including both arms of a CSEL before a
+common block. Keep the widest needed suffix and retain unknown inputs
+if an arm is dynamic or mutable. Verify the declaration and call in all
+three projections, not just the disappearance of a missing-state trap.
+
+A void device logger clobbers X0; it cannot supply the next call's
+first argument. Check the cleanup routine's actual reads on every path
+before allowing an empty first slot. Keep X1 in its own slot. A real
+write to X0 after the logger wins. When X0 is read and no value is
+available, check the diagnostic even at LLVMC -O0: lowering an unknown
+to a frozen undef can silently supply a constant. Keep an integer
+logger such as printk as the negative control.
+
+Check kernel calls both alone and alongside their definitions. A libc
+homonym is not ABI evidence in a kernel image. For example, the native
+and compat getrusage wrappers pass current, who and the address of the
+kernel buffer. Inspect the third argument, the kernel declaration and
+the copy to userspace; a header for the two-argument libc function is
+not a substitute. Run the same checks against the matching ELF.
+
+For a GKI trace hook, compare the hook declaration, the actual call and
+the wrapper's first use of X0. A wrapper specialized for a NULL payload
+can set up *both* iterator arguments internally. Do not forward the
+caller's stale X0 in that case. Require the existing all-path unread
+proof and an exact hook contract: other hooks with the same prefix can
+take different arguments. Vary the enabled CPU bit, the preemption
+count and the incoming X0 independently; check the iterator arguments
+and the counter writes, including when preemption is requested.
+
+For a missing value near a replacement boundary, first compare the PCs in
+the owning function. If they agree, inspect the next call and its ABI.
+For example, `kvm_init_vector_slots(void)` needs neither the previous
+status nor the high half of X0. In `drm_gtf_mode_complex` the two trailing
+ints occupy separate slots, not two 64-bit values. For `mgmt_device_found`
+check the halfword, pointer and byte in the incoming stack area against
+`hci_core.h` and check for the extra timestamp in newer declarations.
+Do not fill uninitialized padding or extend the caller to make it pass.
+
+Compare source declarations with the actual live-ins and result writes.
+With key notifications compiled out, `__key_link` can leave X0 unread.
+Only an all-path unread proof and an undetermined SSA operand allow an
+empty placeholder. X1 and X2 stay in place. Inspect the typed operation
+before ABI recovery copies the operands into its summary. Test a supplied
+X0 and a conditional X0 read as controls.
+
+For a specialized `add_sibling_node_sorted`, require a W0 input and proof
+that X1 is not forwarded. The source returns false on allocation failure;
+an untested print count surviving to RET instead proves the boolean was
+discarded. Never infer that from the symbol or a printk call alone. Check
+an explicit W0 assignment, a retained list pointer and the alternate
+acquire-load path. Relink the C at two bases and compare helper arguments,
+non-frame writes and final list bytes for insertion, duplicate and failure.
+
 For `cpuidle_select`, compare the two-argument
 [4.16](https://github.com/torvalds/linux/blob/v4.16/drivers/cpuidle/cpuidle.c)
 form with [4.17](https://github.com/torvalds/linux/blob/v4.17/drivers/cpuidle/cpuidle.c)
@@ -499,6 +1140,37 @@ the call to the reload after it. A governor callback can change that byte.
 Check all three arguments and the conditional call to
 `tick_nohz_idle_retain_tick` in optimized LLVM C as well. With an omitted
 output pointer the optimizer can fold the branch even when O0 retains it.
+
+For an unknown X0 at an init-section join, check the actual callee
+before changing function bounds. In `mm/sparse.c`, `sparse_init_nid`
+takes the node ID and three word-sized values; `sparse_buffer_fini`
+takes no parameters. Neither returns a value. Test both the empty and
+nonempty buffer paths, including the final pointer clear. In a build
+with an out-of-line `sparse_buffer_free`, the call takes the byte count;
+in a build that calls `memblock_free` directly, check the address and
+size against that build. Don't carry an older version's physical address
+prototype across the change to the pointer API.
+
+For a local buffer passed in x0, check whether the direct helper actually
+preserves that register. A pointer to the caller's own temporary can then
+reach RET without being a result (for example, a time conversion through
+`set_normalized_timespec64`). Check the exact argument definition and the
+entry-SP offset on every exit. Test the body alone and together with a
+forwarding thunk. A consumer beyond the thunk, a fresh w0 after the call,
+or an address in the outer frame must still have a value. Compare the
+stores through the buffer and the final destination, not only the prototype.
+At a shared exit, prove each incoming register independently. For a list
+cursor, only equality to the local head at pointer width on the actual exit
+edge establishes the address. Keep the load on the backedge. Invert the
+condition, narrow the comparison to w0, and try a slot at entry SP as
+negative controls. Check the call that consumes the result through a thunk.
+
+When a one-byte helper result (for example a list check in
+`__purge_vmap_area_lazy`) produces an LLVMC-O0 trap, follow the remaining
+seven bytes from the call clobber through every PHI. A closed cycle is not
+a read. Verify that a full-width return or other real user beyond that
+cycle still fails on missing state. Run the emitted C at O0 and O2 and
+check the helper's side effects and call count.
 
 Clang and GCC can erase the unused source return. When a GCC clone joins
 several exits, inspect each x0 input to the return PHI. A path that leaves
@@ -531,6 +1203,83 @@ into multi-character kallsyms tokens in the flat Image fixture to exercise
 the compressed-name filter.
 Compare the RCU and context-tracking forms of idle entry and exit. The
 broadcast-expiry check returns an integer; the idle hooks return void.
+For `rcu_eqs_enter` and `rcu_eqs_exit`, a source boolean can disappear
+in idle-only builds. Require the unread-register proof before omitting
+it; repeat with a real read on just one path. Do not extend that rule to
+clock PMU callbacks: an unused flags slot still belongs to their fixed
+callback ABI, and only add returns a status. Compare the setup chain
+both alone and in the same unit as its callees. Check lock sites on
+both sides of the key update for accidentally forwarded X0 values.
+For PCI fixups compare each pass with `drivers/pci/quirks.c`. Rebase
+the table with its hook targets. Check the signed displacement from
+each hook field, the shared end/start labels, an empty pass and the
+disabled final pass. Compare hook order and device arguments, not just
+the dispatcher's void result. Exercise both a slowpath guard and a
+KCFI check with a negative type control. Keep timing calls and traps.
+For the debug-register dispatchers compare all four banks, both ends of
+each bank and the default path. The read returns a full word; the write
+issues ISB even on the warning path. In the EFI runtime worker check the
+zero-argument SIMD and map hooks in isolation and in a shared unit. The
+flags save has a real result; the check does not.
+
+For `cpuidle_reflect` and `efi_reboot`, check the actual guarded BLR.
+The governor gets a pointer and a signed W1; the EFI reset callback gets
+W0 and X1–X3. Neither defines X0 on return. Check the fast path, the CFI
+slow path (including a W-only spill), ordinary and normalized KCFI, and
+one mismatched type. Keep the original guard and BRK. A callback type is
+not a symbol: emit both functions in one module as well as individually.
+Check the call count and arguments after recompilation; a missing call
+with a `bad source call` diagnostic can still compile without a warning.
+For `update_process_times`, check the path that skips IRQ work and the
+one that runs it. Preserve user mode across the calls and do not forward
+X0 through a void scheduler or timer hook.
+
+For a breakpoint or system instruction hook, derive the ESR width from
+the exact checked prototype. Kernel backports can use either a word or
+a long. The breakpoint hook takes the register frame first; the system
+instruction hook takes it second. At an IRQ chip dispatch, distinguish
+the incoming IRQ number from the full descriptor member pointer passed
+to the chip, and distinguish a byte setter from a pointer getter. Exercise
+a fast dispatch, the slow spill/reload, a missing method, a nonzero high
+word and a mismatched KCFI ID. Keep the original exceptional edge.
+
+For TProxy time-wait lookups, test a unit containing both caller and
+callee as well as a standalone caller. Check the actual call, not just
+the prototype or a successful compile. Preserve an unmodified transport
+offset, a word-sized IPv4 address and the final stack argument. Exercise
+both zero and nonzero redirect ports. Vary the upper half of a W register
+carrying a logical 16-bit port through MOV, REV16 and paired spills.
+For the inet lookup functions the optional hash table shifts later
+arguments, including the stack boundary. Require an unambiguous matching
+BTF declaration, including record identities, not a version or widths
+alone. At relink, compare the address of a static hash table against the
+matched symbol, even if the zero-filled storage extends past the file.
+
+Recompile a batch **without a symbol listing** as well as a single entry.
+A CSEL can choose between writable list heads before the first LDAR or
+LDAPR. Rebase both heads, including the sentinel comparison; do not turn
+the predicate into an address. Compare empty, nonmatching and matching
+lists under both runtime choices. The listing alone can otherwise hide a
+literal image address in C.
+
+For `__efi_rt_asm_wrapper`, distinguish the two named arguments (target
+and stringified service) from the five registers shifted by the assembly.
+Use a service prototype only for an unchanged direct target and a complete
+immutable name. At a shared BL, prove the same arity on **every** incoming
+edge and recover X2 onward from the incoming definitions. Test different
+arities, boot-writable names, and two equal-arity arms with no local setup
+at the join. Never count the name as a printf format or pad to the largest
+caller. Compare the worker alone and with the physical wrapper in HighC,
+LLVMC and LLVMC-O0. Include the pointer-to-arguments and inline-arguments
+layouts, a nonzero status, completion and the invalid-service path. In the
+joint unit verify the real stack handoff, X18 restoration and the error
+helper with a simulated firmware call; do not invoke host firmware.
+In HighC put an unused literal **between** two anonymous, read-only
+service names. The join must retain the two names, not the surrounding
+data. Test actual storage bounds, not just the number of arguments.
+Do not substitute a string for a named object, mutable storage, or
+an address that also escapes to a non-text consumer.
+
 When a disabled tracepoint leaves the poll's own frame in x0, prove the
 frame offset on every return. For a tracepoint range check, distinguish a
 relocated address used by the comparison from a scalar with the same bits.
@@ -581,6 +1330,18 @@ a conventional stack save. For bodies with ADR, ADRP, literal loads or
 external branches, check the ELF relocations to the original mapped addresses.
 The boot trampoline's literal pool begins after its tail transfer. A
 standalone link supplies those labels at the corresponding mapped destinations.
+For early relocation, distinguish the private `__relocate_kernel` in
+`head.S` (X23 slide, sometimes X24 read **and written** across invocations)
+from the C `__pi_relocate_kernel` (X0 slide). Match each body to its own
+symbol extent. Execute the same RELA and RELR tables with fresh, unchanged
+and changed prior slides as applicable. Compare register state, every
+target word and unchanged bytes, not just the number of stores.
+In the PI relocator, an empty-range check and the loop can materialize
+the same linker address twice. Put the recompiled object both below and
+above the mapped Image. Check the guard, cursor and end together: do not
+iterate from an external symbol towards an unrelated local array. The
+same boundary may also be one past the preceding table. An isolated
+address with no walk must still resolve to the linker symbol.
 [Linux context switch](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/entry.S) ·
 [Linux suspend and resume](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/sleep.S)
 

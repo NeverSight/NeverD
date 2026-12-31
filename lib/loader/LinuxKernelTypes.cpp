@@ -31,6 +31,12 @@ bool isLinuxKernelTypeImage(const BinaryImage &Image) {
     if (!Image.ELFMetadata || !Image.ELFMetadata->Interpreter.empty() ||
         !Image.DynInfo.NeededLibs.empty())
       return false;
+    // A linked arm64 boot Image may merge the exception table or init
+    // sections. The loader already verified the boot header before it
+    // published kernel routine ABIs. A section name alone is not enough.
+    if (Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel &&
+        !Image.AArch64LinuxKernel->RoutineABIs.empty())
+      return true;
     return Image.hasSection(".init.text") && Image.hasSection("__ex_table") &&
            (Image.hasSection("__ksymtab") ||
             Image.hasSection(".altinstructions"));

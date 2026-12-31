@@ -442,6 +442,8 @@ TEST(LLVMScalarDecision, HostCompilerCopyKeepsBinary80BitsAndNamedText) {
   Source Input(R"(
 @f0x3FFF8000000000000008 = global x86_fp80 f0x3FFF8000000000000008
 @text = constant [24 x i8] c"f0x3FFF8000000000000008\00"
+@extended = constant x86_fp80 3.000000e+00
+@ordinary = constant double 3.000000e+00
 define x86_fp80 @f(i1 %choose) {
 entry:
   br i1 %choose, label %f0x3FFF8000000000000008, label %other
@@ -464,6 +466,8 @@ join:
   EXPECT_EQ(Input.text(), Before);
   EXPECT_NE(Text.find("x86_fp80 0xK3FFF8000000000000008"), std::string::npos);
   EXPECT_NE(Text.find("0xKBFFF8000000000000008"), std::string::npos);
+  EXPECT_NE(Text.find("x86_fp80 0xK4000C000000000000000"), std::string::npos);
+  EXPECT_NE(Text.find("double 3.000000e+00"), std::string::npos);
   for (llvm::StringRef Named :
        {"@f0x3FFF8000000000000008",
         "f0x3FFF8000000000000008:", "%f0x3FFF8000000000000008",

@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/decode/AArch64/AArch64AtomicEncoding.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64Atomic.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -107,24 +108,6 @@ bool AArch64Lifter::liftAtomic(LiftState &S, const cs_insn *Insn,
     }
   };
 
-  auto builtinAtomicOrdering = [](NdMemoryOrdering Ordering) -> uint64_t {
-    switch (Ordering) {
-    case NdMemoryOrdering::Relaxed:
-      return 0;
-    case NdMemoryOrdering::Acquire:
-      return 2;
-    case NdMemoryOrdering::Release:
-      return 3;
-    case NdMemoryOrdering::AcquireRelease:
-      return 4;
-    case NdMemoryOrdering::SequentiallyConsistent:
-      return 5;
-    case NdMemoryOrdering::None:
-      break;
-    }
-    llvm_unreachable("scalar LSE RMW requires memory ordering");
-  };
-
   auto emitScalarAtomicRMW = [&](Intrinsic Id, const NdVar &EA,
                                  const NdVar &Operand, uint16_t Asz,
                                  bool StoreForm) {
@@ -132,7 +115,7 @@ bool AArch64Lifter::liftAtomic(LiftState &S, const cs_insn *Insn,
     NdVar OldVal = S.makeTemp(Asz);
     S.emitIntrinsic(Id, OldVal,
                     {Operand, EA, NdVar::cst(Asz, 2),
-                     NdVar::cst(builtinAtomicOrdering(Ordering), 1)},
+                     NdVar::cst(*aarch64AtomicOrder(Ordering), 1)},
                     Ordering);
     writeLoadOpResult(OldVal, StoreForm);
   };

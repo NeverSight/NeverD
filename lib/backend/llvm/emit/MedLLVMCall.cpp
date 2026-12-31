@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../ELFLinkNames.h"
+#include "../AArch64/LinuxCallDeclaration.h"
 #include "../MIPS/LLVMRecordABI.h"
 #include "../eh/SEHHandlerResume.h"
 
@@ -1086,17 +1088,30 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     return {};
   };
-  auto resolveCalleeName = [&]() -> std::string {
+  std::string ResolvedCalleeName = [&]() -> std::string {
     std::string Name = calleeSymbol();
+    if (IndirectImportName.empty() && Img && CallAddr > 1 &&
+        Op.Opcode == NdOp::CALL) {
+      // A source spelling can belong to several file-local functions.
+      // Use the name reserved for this definition, not the first one
+      // found by spelling. Import veneers still call through the import.
+      const auto It = EmittedFuncNames.find(CallAddr);
+      if (It == EmittedFuncNames.end())
+        qualifyELFLinkName(ELFLinkOwners, *Img, CallAddr, Name);
+      else if (hasELFLinkNames(*Img) && It->second != Name &&
+               !It->second.empty() && !Img->findImportAt(CallAddr) &&
+               !Img->findImportStubAt(CallAddr))
+        return It->second;
+    }
     if (IndirectImportName.empty() && Img && CallAddr > 1 && !Name.empty())
       if (auto Shadow =
               peImportShadowName(PEImportCNames, *Img, CallAddr, Name))
         return std::move(*Shadow);
     return Name;
-  };
+  }();
 
   const std::optional<counted_write::Semantics> SafetyShape =
-      counted_write::classify(resolveCalleeName(), TargetFormat);
+      counted_write::classify(ResolvedCalleeName, TargetFormat);
   auto AttachSafetyCallsite = [&](llvm::CallBase &Call) {
     if (!SafetyShape || !CurMedFunc || BlockId < 0 || OpIdx < 0 ||
         Op.OriginSeq < 0 || Op.CallSiteId == 0)
@@ -1121,12 +1136,18 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       CI->SourceCallHint) {
     const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
     if (Op.Opcode == NdOp::CALL) {
-      KernelDeclaration = ABIs.contains(CallAddr);
+      // A direct BTF binding need not have a well-known routine role. Use
+      // the fixed declaration bound to this occurrence and this target,
+      // not an unknown external's variadic fallback when the body is absent.
+      KernelDeclaration = ABIs.contains(CallAddr) ||
+                          (Op.SourceCallHint == CI->SourceCallHint &&
+                           aarch64LinuxDirectDeclaration(*CI, CallAddr));
     } else if (CurMedFunc) {
       const auto Entry = ABIs.find(CurMedFunc->Entry);
       KernelDeclaration =
-          Entry != ABIs.end() &&
-          Entry->second == AArch64LinuxRoutineABI::PSCICpuSuspendEnter;
+          (Entry != ABIs.end() && aarch64LinuxGuardedCallback(Entry->second)) ||
+          Img->AArch64LinuxKernel->transfersToHost(*Img, CurMedFunc->Entry,
+                                                   Op.Addr);
     }
   }
   const bool NativeValueCall =
@@ -1322,7 +1343,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                        Hint.AnalystFixedCount >= 0);
     llvm::Value *Callable = Target;
     if (!Callable) {
-      auto Name = resolveCalleeName();
+      auto Name = ResolvedCalleeName;
       if (Name.empty() && CallAddr)
         Name = CI->TargetName.empty()
                    ? (kAutoFuncPrefix + llvm::utohexstr(CallAddr)).str()
@@ -1346,14 +1367,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         auto *Declaration = llvm::Function::Create(
             DeclarationType, llvm::GlobalValue::ExternalLinkage, Name, Mod);
         Declaration->setCallingConv(Convention);
-        if (KernelDeclaration && !Analyst && DeclarationType == FT) {
-          const auto &Result = Hint.Signature.ReturnType;
-          if (Result->Kind == NdTypeKind::Int && Result->IsSigned)
-            Declaration->addFnAttr(LLVMSourceSignedResult);
-          for (auto &Argument : Declaration->args())
-            writeLLVMSourceScalarParameter(Argument,
-                                           Bindings[Argument.getArgNo()].Type);
-        }
+        if (KernelDeclaration && !Analyst && DeclarationType == FT)
+          setAArch64LinuxDeclarationTypes(*Declaration, Hint.Signature,
+                                          Bindings);
         Callable = Declaration;
       }
       if (auto *Function = llvm::dyn_cast<llvm::Function>(Callable))
@@ -1549,8 +1565,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   }
 
   if (Op.Opcode == NdOp::CALL && CI && Args.size() >= 3) {
-    std::string LibNameStr = resolveCalleeName();
-    llvm::StringRef LibName = stripLeadingUnderscores(LibNameStr);
+    llvm::StringRef LibName = stripLeadingUnderscores(ResolvedCalleeName);
     // A planned Microsoft C++ invoke must keep a call with an exact
     // source address. This includes calls before the first try if the
     // language handler must check a cookie while unwinding.
@@ -1585,7 +1600,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
   llvm::Function *Callee = nullptr;
   if (Op.Opcode == NdOp::CALL || !IndirectImportName.empty()) {
-    std::string CalleeName = resolveCalleeName();
+    std::string CalleeName = std::move(ResolvedCalleeName);
     // An import whose prototype the user declares passes what call-ABI
     // recovery gave it, which the tables do not count.
     const bool PrototypeArguments =
@@ -2029,6 +2044,22 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
 
       if (!Callee) {
         auto StubName = (kAutoFuncPrefix + llvm::utohexstr(CallAddr)).str();
+        // An unnamed Linux call may target a retained callback. Use the
+        // same exact entry symbol as the address materializer, regardless
+        // of which use appears first. This is a link decision, not evidence
+        // for a library prototype or a different calling convention.
+        if (PreserveUnknownSourceValues && Img && Img->X86LinuxSites &&
+            Img->isELF() && CallAddr > 1 && !EmittedFuncNames.count(CallAddr) &&
+            !Img->findImportAt(CallAddr) && !Img->findImportStubAt(CallAddr)) {
+          const auto *Symbol = imageFunctionSymbolsAt(CallAddr).first;
+          if (Symbol && Symbol->Origin == NameOrigin::Stated &&
+              !Symbol->Name.empty() &&
+              !Symbol->Name.starts_with(kAutoFuncPrefix)) {
+            StubName =
+                llvm_name::fromObjectSymbol(Symbol->Name, TargetFormat).str();
+            qualifyELFLinkName(ELFLinkOwners, *Img, CallAddr, StubName);
+          }
+        }
         Callee = Mod->getFunction(StubName);
         if (!Callee) {
           auto *StubTy = undescribedCalleeType(false);
@@ -2342,6 +2373,17 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             }
           }
         }
+      } else if (const int SourceIndex = ArgumentIndices[AI];
+                 TargetArch == Arch::AArch64 && CalleeTy->isVarArg() && CI &&
+                 CI->VarArgFixedCount > 0 &&
+                 SourceIndex >= CI->VarArgFixedCount &&
+                 static_cast<size_t>(SourceIndex) < CI->ArgReadBytes.size() &&
+                 CI->ArgReadBytes[SourceIndex] == 4 &&
+                 CI->FloatingRegisterArgCount == 0 &&
+                 AV->getType()->isIntegerTy(64)) {
+        // An ellipsis has no LLVM parameter type to enforce the low W
+        // view proven by the caller's integer format contract.
+        AV = Builder.CreateTrunc(AV, I32Ty, "read_word");
       } else if (CalleeTy->isVarArg() &&
                  ExactInput(ArgumentIndices[AI], Op.ExactPointerInputs) &&
                  AV->getType()->isIntegerTy(
@@ -2410,11 +2452,17 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         CalleeTy->getReturnType()->isVoidTy() ? "" : "call");
     Call->setCallingConv(Callee->getCallingConv());
     if (Callee->isDeclaration() && Callable == Callee && !Callee->isVarArg() &&
-        TargetArch == Arch::X86) {
-      if (auto Prefix = i386LinuxWordRegparm(Img, Op, Callee->arg_size(), CI))
-        Callee->addFnAttr(LLVMSourceI386Regparm, std::to_string(*Prefix));
-      else if (i386LinuxECXArgument(Img, Op, Callee->arg_size()))
-        Callee->addFnAttr(LLVMSourceI386ECXArgument);
+        (TargetArch == Arch::X86 || TargetArch == Arch::X64)) {
+      if (auto Helper = x86LinuxRegisterHelperName(Img, Op, Callee->arg_size(),
+                                                   Callee->getName());
+          !Helper.empty())
+        Callee->addFnAttr(LLVMSourceX86LinuxRegisterHelper, Helper);
+      else if (TargetArch == Arch::X86) {
+        if (auto Prefix = i386LinuxWordRegparm(Img, Op, Callee->arg_size(), CI))
+          Callee->addFnAttr(LLVMSourceI386Regparm, std::to_string(*Prefix));
+        else if (i386LinuxECXArgument(Img, Op, Callee->arg_size()))
+          Callee->addFnAttr(LLVMSourceI386ECXArgument);
+      }
     }
     if (Callee->isDeclaration() &&
         isWin64WordPairCall(Op, TargetArch, TargetFormat))
@@ -2532,6 +2580,18 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       IRetTy = llvm::Type::getX86_FP80Ty(*Ctx);
     } else if (AggregateRetTy) {
       IRetTy = AggregateRetTy;
+    } else if (TargetArch == Arch::X86 && Op.IntegerCallSignature &&
+               Op.Output.Kind == MedVar::Reg && Op.Output.Size == 1 &&
+               Op.Output.RegOff == ITRI.IntReturnReg && !Op.IsTailCall && CI &&
+               CI->IsIndirect && CI->ArgumentsFromPrototype &&
+               CI->VarArgFixedCount < 0 && CI->SourceCalleeType &&
+               !CI->SourceCalleeType->FunctionVariadic) {
+      // A byte use alone is not a declaration. Only bind AL when the
+      // checked result and the observed register lane agree.
+      const auto &Result = CI->SourceCalleeType->RetType;
+      if (Result && Result->Kind == NdTypeKind::Int && Result->Size == 1 &&
+          !Result->IsSigned)
+        IRetTy = Builder.getInt8Ty();
     }
     // A bound scalar occurrence already owns the complete source ABI,
     // including stack-passed floats and integer results. Reuse that checked
@@ -2767,10 +2827,15 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // A void source callee does not define its machine return register.
     // Keep a consumed register value explicitly unknown, never a void SSA
     // operand or an invented zero.
-    if (Result && Result->getType()->isVoidTy())
-      Result = Builder.CreateFreeze(
-          llvm::UndefValue::get(sizeToType(Op.Output.Size)),
-          "void_call_result_unknown");
+    if (Result && Result->getType()->isVoidTy()) {
+      auto *Ty = llvm::cast<llvm::IntegerType>(sizeToType(Op.Output.Size));
+      // Like other clobbers, a consumed void result must survive source
+      // optimization as an unknown. A freeze of undef may fold to zero.
+      Result = PreserveUnknownSourceValues
+                   ? llvm_source_unknown::create(Builder, Ty)
+                   : Builder.CreateFreeze(llvm::UndefValue::get(Ty),
+                                          "void_call_result_unknown");
+    }
     // A scalar float/double returned through the x87 stack (i386 st0) is held
     // in the 80-bit ST register as the widened FP value, not raw bits: fp-
     // extend it to x86_fp80 so the caller's `fstp` conversion (FLOAT2FLOAT

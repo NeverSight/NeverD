@@ -535,9 +535,10 @@ static bool isKernelLiteral(const StoredModule &Mod) {
 
 static bool agreesWithKernelText(const AArch64LinuxKernelMetadata &Kernel,
                                  va_t Address, const StoredModule &Mod,
-                                 uint64_t Length = 0) {
+                                 bool Discovered) {
   return llvm::all_of(Mod.publicNames(), [&](const StoredName &Public) {
-    return Kernel.supportsTextLabel(Address, Public.Name, Length);
+    return Kernel.supportsTextLabel(Address, Public.Name, Mod.TotalLen,
+                                    Discovered);
   });
 }
 
@@ -573,7 +574,7 @@ void SignatureDB::apply(const BinaryImage &Img,
       if (const auto &Kernel = Img.AArch64LinuxKernel;
           Kernel && Kernel->EmbeddedTextNames &&
           Kernel->hasEmbeddedTextStart(Addr) && isKernelLiteral(Mod) &&
-          !agreesWithKernelText(*Kernel, Addr, Mod))
+          !agreesWithKernelText(*Kernel, Addr, Mod, /*Discovered=*/true))
         continue;
       Hits.push_back(Hit);
       // A short required clause needs an explicit unpruned source body before
@@ -632,8 +633,8 @@ void SignatureDB::probeKernelText(const BinaryImage &Img,
       if (!isKernelLiteral(Mod))
         continue;
       auto [It, Inserted] = Proposals.try_emplace(Hit.Address, Hit.Module);
-      if (!Inserted ||
-          !agreesWithKernelText(*Kernel, Hit.Address, Mod, Mod.TotalLen))
+      if (!Inserted || !agreesWithKernelText(*Kernel, Hit.Address, Mod,
+                                             /*Discovered=*/false))
         It->second = NoModule;
     }
   }

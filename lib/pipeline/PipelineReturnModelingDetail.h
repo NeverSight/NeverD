@@ -127,6 +127,12 @@ void recoverPackedScalarReturnFromCallers(const BinaryImage &Img,
 void propagateStructReturnForwarderShapes(const BinaryImage &Img,
                                           PipelineResult &Result);
 
+/// A nearby caller of an independently framed implementation of this
+/// kernel function's type observes both integer return words.
+bool observedTypedKernelPair(const BinaryImage &Image,
+                             const PipelineResult &Result, const LowFunc &Leaf,
+                             llvm::ArrayRef<MedReturnReg> Pair);
+
 /// What may reveal a callee's multi-register return shape.
 enum class StructReturnEvidence : uint8_t {
   /// Only a direct caller's reads of the fields after the call.  A body that
@@ -159,10 +165,23 @@ bool returnsStructFields(const MedFunc &Function,
                          BinaryFormat Format, bool PreservedArguments = true,
                          const std::set<va_t> *RecordCallees = nullptr);
 
+/// Only the particular incoming PHI operand at \p ZeroInput is proven zero.
+/// Other edges carrying the same register still need their own writes.
+bool returnsStructFields(const MedFunc &Function,
+                         llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
+                         BinaryFormat Format, bool PreservedArguments,
+                         const std::set<va_t> *RecordCallees,
+                         const MedVar *ZeroInput);
+
+/// AArch64 Rust: prove a tagged pair computed across a shared return.
+bool recoverJoinedTaggedPair(MedFunc &F, const TargetRegInfo &TRI,
+                             BinaryFormat Format);
+
 /// Recover a multi-register (or single wide-vector) return shape from a
 /// callee's own body when no direct caller reveals it.  AArch64 only.
 void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
-                                 StructReturnEvidence Evidence);
+                                 StructReturnEvidence Evidence,
+                                 const DebugContext *Dbg = nullptr);
 
 /// A direct call that leaves its result where a later call takes it
 /// (inPlaceRecordCalls), and whether that later callee reads the first word
@@ -184,11 +203,22 @@ inPlaceRecordCalls(const MedFunc &Caller,
                    const std::map<va_t, GPRReadWidths> &EntryReads,
                    const TargetRegInfo &TRI, BinaryFormat Format);
 
+/// A direct CALL + RETURN that takes a proven AArch64 X0:X1 pair.
+/// Argument recovery needs those operations adjacent. It edits the contents
+/// of blocks but keeps their identity and the call site.
+struct DeferredPairTail {
+  MedFunc *Caller;
+  size_t Block;
+  uint32_t Site;
+  va_t Target;
+};
+
 /// Materialize the multi-register return at every direct call site to a known
 /// register-returning callee, including chained sites whose result no explicit
 /// op reads.  AArch64 only.
-void materializeKnownStructReturnCallSites(const BinaryImage &Img,
-                                           PipelineResult &Result);
+void materializeKnownStructReturnCallSites(
+    const BinaryImage &Img, PipelineResult &Result,
+    std::vector<DeferredPairTail> *Tails = nullptr);
 
 /// Materialize retained and proven omitted x64 callees' register fields.
 void materializeX64RecordCallSites(
@@ -269,7 +299,8 @@ void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result);
 /// forwarding call produces every field register the RETURN reassembles.
 /// 64-bit targets.
 void remodelStructReturnForwarderCalls(const BinaryImage &Img,
-                                       PipelineResult &Result);
+                                       PipelineResult &Result,
+                                       llvm::ArrayRef<DeferredPairTail> Tails);
 
 /// Give a function of this module and each direct call of it one register
 /// record.  The passes above type a call by what its own caller reads of

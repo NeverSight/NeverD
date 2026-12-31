@@ -32,6 +32,9 @@ namespace neverd::med_calling_conv_detail {
 using ValueKey = std::tuple<MedVar::VarKind, int, int>;
 using ValueSet = llvm::DenseSet<ValueKey>;
 
+/// True for leaves that write only below their own entry SP.
+bool frameLocalLeaf(const MedFunc &F, const TargetRegInfo &TRI);
+
 /// An authenticated byte read, including instruction-owned FP memory sources.
 /// Scalar FP sources can use a proven immutable incoming argument. Packed
 /// sources retain their instruction-owned memory/alignment effects and homes.
@@ -125,8 +128,10 @@ bool liveInOnlyFeedsScratchOrReturns(const MedFunc &Func, uint64_t ParamRegOff);
 /// Whether \p RegOff's incoming value reaches a use other than being pushed
 /// or returned (MedCallingConvX86.cpp): a push that only reserves a stack
 /// slot stores the register without reading it as a value, and a return
-/// reads the return register whatever the function returns.
-bool liveInReachesNonPushUse(const MedFunc &Func, uint64_t RegOff);
+/// reads the return register whatever the function returns. A regparm
+/// argument copied into the return register is an explicit value use.
+bool liveInReachesNonPushUse(const MedFunc &Func, uint64_t RegOff,
+                             bool IncludeReturnedWord = false);
 
 /// Whether \p RegOff's incoming value reaches an operation whose effect or
 /// result the function goes on to use, other than a push or a return

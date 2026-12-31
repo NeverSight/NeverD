@@ -44,6 +44,7 @@ struct MedValueReads;
 struct BinaryImage;
 struct CalleeEntryRegisters;
 struct AnalysisCacheWarmup;
+struct DeferredPairTail;
 struct OmittedCalleeBodies;
 struct PipelineResult;
 struct CallArgumentConvention;
@@ -54,11 +55,17 @@ struct Symbol;
 /// callee signatures for either source of call arguments, identically in
 /// selected-function recovery and cache warmup.
 bool needsCallSignatureRecovery(const CallArgumentConvention *Convention);
+
+/// PrivateBL is only for direct BL targets from a verified arm64 Linux
+/// register-transfer candidate, not tail jumps or ordinary call summaries.
+enum class OmittedCalleeOrigin { KnownEntry, PrivateBL };
+
 /// Visit complete bounded lifts of omitted callees before source conversion.
 void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
-    llvm::function_ref<void(const LowFunc &)> Visit);
+    llvm::function_ref<void(const LowFunc &)> Visit,
+    OmittedCalleeOrigin Origin = OmittedCalleeOrigin::KnownEntry);
 
 /// Observe native n32/n64 direct targets in the same way for frame
 /// qualification and call recovery, including omitted original bodies.
@@ -152,6 +159,7 @@ struct OmittedCalleeMemo {
     int RecoveryTotalArity = 0;
     uint16_t FPReturnSize = 0;
     bool IsVariadic = false;
+    bool HasSret = false;
     std::vector<uint64_t> FPRegs;
     std::map<uint64_t, uint16_t> FPScalarBytes;
     std::vector<uint64_t> IntegerArgumentRegisters;
@@ -241,6 +249,7 @@ struct OmittedCalleeMemo {
     int RegArity = 0;
     int TotalArity = 0;
     bool IsVariadic = false;
+    bool HasSret = false;
     std::optional<std::vector<uint64_t>> IntRegs;
     int FPArity = 0;
     std::vector<uint64_t> FPRegs;
@@ -268,6 +277,9 @@ struct OmittedCalleeMemo {
     /// arguments or parameters from them, or Go's register ABI reads them.
     /// AArch64's publishes them for record proofs alone.
     bool EntryReads = true;
+    /// An arm64 kernel source conversion may bind a verified SMCCC
+    /// service. Its live-ins are not a machine call contract.
+    bool KernelServiceInputs = false;
     /// What Body, Probes and Recoveries count against the memo's bound.
     size_t Bytes = 0;
     /// The forwarder probes of Body under different summaries, the one used
@@ -311,7 +323,8 @@ struct OmittedCalleeMemo {
     /// the memo's Globals stamp does.
     std::shared_ptr<const GlobalSignature> Global;
     /// Whether \p Result's summaries read as they did for the conversion.
-    bool readsHold(const PipelineResult &Result) const;
+    bool readsHold(const PipelineResult &Result,
+                   bool UseKernelServices = false) const;
   };
   /// The probes kept of each conversion's body.  The selections around a
   /// forwarder hold different summaries of its callees, and a callee many
@@ -339,7 +352,8 @@ struct OmittedCalleeMemo {
     uint64_t LastUsed = 0;
     /// The conversion \p Result's summaries hold for, now the one used last;
     /// null where none does.
-    const Conversion *conversionFor(const PipelineResult &Result);
+    const Conversion *conversionFor(const PipelineResult &Result,
+                                    bool UseKernelServices = false);
   };
   /// The bodies the memo holds at most, counted by their blocks, operations
   /// and external operands (keep): bodies of a large image's every callee hold
@@ -505,7 +519,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations = false,
                           bool SourceParameterReads = false,
-                          const DebugContext *Dbg = nullptr);
+                          const DebugContext *Dbg = nullptr,
+                          llvm::ArrayRef<DeferredPairTail> PairTails = {});
 
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them

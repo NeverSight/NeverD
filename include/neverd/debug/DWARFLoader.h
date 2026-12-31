@@ -19,6 +19,8 @@
 #include "llvm/Support/Error.h"
 #include "llvm/TargetParser/Triple.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -139,6 +141,8 @@ public:
 
   /// Subset of the sorted entries with an unambiguous, signature-bearing
   /// C definition matching a stated function in the same linked image.
+  /// An exact constant-propagation copy can inherit absence of a result
+  /// from its abstract prototype, never the original parameter list.
   static std::vector<va_t>
   embeddedVoidDefinitions(const BinaryImage &Image,
                           std::span<const va_t> Entries);
@@ -154,18 +158,83 @@ public:
   embeddedParameterlessDefinitions(const BinaryImage &Image,
                                    std::span<const va_t> Entries);
 
-  /// Widths of fixed C parameters whose entry locations prove the
+  /// Proved i386 register forwarding, keyed by return PC. A visitor
+  /// takes a saved cursor and a context, not the full bank.
+  struct I386RegisterForward {
+    va_t Caller;
+    uint64_t TargetRegister;
+    bool ReturnsPair = false;
+    // A visitor reloads the target and data from the same record
+    // (RecordRegister != 0) or from distinct CFA-relative spill slots.
+    uint8_t CursorRegister = 0;
+    int8_t TargetOffset = 0;
+    int8_t ContextOffset = 0;
+    uint8_t RecordRegister = 0;
+    // If present, the table contains visit(item) and next(item).
+    // Both accept just the cursor, rather than a separate context.
+    std::optional<int8_t> NextMethodOffset = std::nullopt;
+    // A byte-output member takes a receiver, an index and this many
+    // output pointers. Only a proved status method returns a word.
+    uint8_t Outputs : 7 = 0;
+    uint8_t ReturnsStatus : 1 = 0;
+  };
+  /// For a same-origin inline dispatch: caller, scope, return PC, target
+  /// register, and the receiver/low/high carriers at the start of the scope.
+  /// A proved path names two data members, not a static callee.
+  using I386MethodLookup =
+      llvm::function_ref<std::optional<std::array<uint32_t, 2>>(
+          va_t, va_t, va_t, uint64_t, const std::array<uint64_t, 3> &)>;
+
+  /// The two loads and live arguments of a possible local-output call.
+  /// Zero SavedRegister means a direct receiver reload from HomeCFA.
+  struct I386OutputCall {
+    uint32_t Table, Member;
+    int32_t HomeCFA, FirstCFA, Bias;
+    uint64_t SavedRegister, IndexRegister;
+    uint8_t Count;
+    // A receiver retained in a nonvolatile register may be accompanied
+    // by separate homes for the index and the address of the output.
+    struct Spills {
+      int32_t IndexCFA, OutputCFA;
+    };
+    std::optional<Spills> Reload;
+  };
+  using I386OutputLookup = llvm::function_ref<std::optional<I386OutputCall>(
+      va_t Caller, va_t PC, uint64_t Target)>;
+
+  /// Widths of fixed C parameters whose physical locations prove the
   /// i386 regparm(3) prefix and consecutive CFA-relative stack suffix.
+  /// Widths above eight bytes denote whole-word stack records. A partial
+  /// record location needs matching member, call-site and CFA evidence;
+  /// neither its size nor a later spill establishes the incoming layout.
   /// As above, require sorted linked entries and no hidden result.
-  static std::map<va_t, std::vector<uint16_t>>
-  embeddedI386RegparmParameters(const BinaryImage &Image,
-                                std::span<const va_t> Entries);
+  static std::map<va_t, std::vector<uint16_t>> embeddedI386RegparmParameters(
+      const BinaryImage &Image, std::span<const va_t> Entries,
+      std::map<va_t, I386RegisterForward> *Forwards = nullptr,
+      I386MethodLookup Lookup = nullptr, I386OutputLookup Outputs = nullptr);
 
   /// Pointer positions in fixed C signatures with one integer carrier per
   /// parameter and no hidden result. Entries must be sorted as above.
   static std::map<va_t, std::vector<bool>>
   embeddedWordPointerParameters(const BinaryImage &Image,
                                 std::span<const va_t> Entries);
+
+  /// One linked x86 word load whose value feeds a single-bit test.
+  /// The register is the source architecture's physical address register.
+  struct WordBitRead {
+    va_t Entry;
+    va_t PC;
+    uint16_t Size;
+    uint64_t Base;
+    int64_t Displacement;
+    unsigned Bit;
+  };
+
+  /// Indices for which an embedded C inline signature and both concrete
+  /// parameter locations describe this bit of this volatile word.
+  static std::vector<size_t>
+  embeddedVolatileBitReads(const BinaryImage &Image,
+                           std::span<const WordBitRead> Reads);
 
   /// \p RequiredArch picks the slice of a universal file, a .dSYM's among
   /// them, and refuses an object of another architecture.

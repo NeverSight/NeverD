@@ -1011,6 +1011,34 @@ class DefinedLowBytes {
     return Called;
   }
 
+  // A zero extension makes a dynamic mask. A 32-bit register write on
+  // x86-64 also extends into its 64-bit parent, read back as its low view.
+  // Peel that view once; every extension then strictly decreases the width.
+  bool clearsAbove(const MedVar &V, uint16_t Low) const {
+    auto Definition = [&](const MedVar &Part) -> const MedOp * {
+      if (Part.isConst() || Part.Kind == MedVar::Unspecified)
+        return nullptr;
+      const Key K{Part.Id, Part.SSAVer};
+      const auto D = Defs.find(K);
+      if (D == Defs.end() || D->second->Output.Size != Part.Size ||
+          Clobbers.count(K) || Phis.count(K))
+        return nullptr;
+      return D->second;
+    };
+    const MedOp *Op = Definition(V);
+    if (Op && Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
+        Op->Inputs[1].isConst() && !Op->Inputs[1].ConstVal &&
+        Op->Inputs[0].Size > V.Size)
+      Op = Definition(Op->Inputs[0]);
+    while (Op && Op->Opcode == NdOp::INT_ZEXT && Op->NumInputs == 1 &&
+           Op->Inputs[0].Size && Op->Inputs[0].Size < Op->Output.Size) {
+      if (Op->Inputs[0].Size <= Low)
+        return true;
+      Op = Definition(Op->Inputs[0]);
+    }
+    return false;
+  }
+
   uint16_t evaluate(const MedVar &Value) const {
     const Key K{Value.Id, Value.SSAVer};
     if (const auto C = Clobbers.find(K); C != Clobbers.end())
@@ -1093,8 +1121,15 @@ class DefinedLowBytes {
       // A value XORed with itself is zero, whatever it held.
       if (Op.Opcode == NdOp::INT_XOR && !A.isConst() && A == B)
         return Value.Size;
-      if (!A.isConst() && !B.isConst())
-        return std::min((*this)(A), (*this)(B));
+      if (!A.isConst() && !B.isConst()) {
+        const uint16_t Left = (*this)(A), Right = (*this)(B);
+        const uint16_t Low = std::min(Left, Right);
+        if (Op.Opcode == NdOp::INT_AND && Low && Low < Value.Size &&
+            ((Left == Value.Size && clearsAbove(A, Low)) ||
+             (Right == Value.Size && clearsAbove(B, Low))))
+          return Value.Size;
+        return Low;
+      }
       if (A.isConst() != B.isConst()) {
         const MedVar &Read = A.isConst() ? B : A;
         const uint64_t Mask = (A.isConst() ? A : B).ConstVal;
@@ -1498,6 +1533,47 @@ branchTestedValues(const MedFunc &Func,
       }
     }
   return BranchTested;
+}
+
+TypeRef forwardedAArch64WordResult(const MedFunc &Func) {
+  if (Func.SourceTypeHint || !Func.MultiReturn.empty())
+    return {};
+  const auto X0 = getTargetRegInfo(Arch::AArch64).IntReturnReg;
+  TypeRef Result;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+      continue;
+    // The extension emitted by bindSourceCalls belongs to the call, not
+    // to the wrapper. A later W0 rewrite is a different result, even if
+    // its low bits happen to agree. Do not look through another call or
+    // assume what reached the exit from another block.
+    auto Ops = llvm::ArrayRef(Block.Ops).drop_back();
+    while (!Ops.empty()) {
+      const auto &Op = Ops.back();
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          !Op.IntrinsicOutputs.empty())
+        return {};
+      if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == X0)
+        break;
+      Ops = Ops.drop_back();
+    }
+    if (Ops.size() < 2)
+      return {};
+    const auto &Extend = Ops.back();
+    const auto &Call = Ops[Ops.size() - 2];
+    if (Extend.Opcode != NdOp::INT_ZEXT || Extend.Output.Size != 8 ||
+        Extend.NumInputs != 1 || Extend.Inputs[0].Size != 4 ||
+        Call.Opcode != NdOp::CALL || !Call.SourceCallHint ||
+        Call.Addr != Extend.Addr || Call.Output.Kind != MedVar::Temp ||
+        Call.Output.Size != 4 || Call.Output != Extend.Inputs[0])
+      return {};
+    const auto &Type = Call.SourceCallHint->Signature.ReturnType;
+    if (!Type || Type->Kind != NdTypeKind::Int || Type->Size != 4 ||
+        (Result && Result->IsSigned != Type->IsSigned))
+      return {};
+    Result = Type;
+  }
+  return Result;
 }
 
 static TypeRef
@@ -2267,6 +2343,9 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       DefinedReturnBytes = Cap;
     }
   }
+  if (TheArch == Arch::AArch64 && IntSize == 4)
+    if (auto Forwarded = forwardedAArch64WordResult(Func))
+      return Forwarded;
   if (IntSize)
     return NdType::makeInt(IntSize, /*S=*/IntSize != ZeroExtendedSize);
   return NdType::makeInt(DefaultSize);
@@ -2738,7 +2817,9 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   if (Func.AArch64SVEContextRestore && Parameters.empty() &&
       Hint.ReturnType->Kind == NdTypeKind::Void) {
     // A naked continuation uses the physical register bank. The registers
-    // read by its assembly do not require C parameter bindings.
+    // read by its assembly do not require C parameter bindings. Do not
+    // promote them again when a BL forwards the bank to a boot helper.
+    Func.ExactRegisterParameters = true;
     Func.Params.clear();
     Func.TypedParams.clear();
     Func.ReturnType = Hint.ReturnType;
@@ -2924,7 +3005,20 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   for (const auto &Call : Func.CallInfos)
     for (const auto &Argument : Call.Args)
       RecordUse(Argument);
-  if (!Func.Blocks.empty())
+  // A validated physical body with an exact register plan can use
+  // scratch live-ins outside that plan. For instance, LDG reads the old
+  // destination while replacing only its tag. The assembly preserves the
+  // entire register; the source prototype need not accept it from C.
+  const bool BoundPhysicalBank =
+      TheArch == Arch::AArch64 && Func.AArch64SVEContextRestore &&
+      Func.ExactRegisterParameters &&
+      std::equal(Parameters.begin(), Parameters.end(), Func.Params.begin(),
+                 Func.Params.end(), [](const auto &P, const MedVar &V) {
+                   return P.Location.Kind ==
+                              SourceABICarrierKind::IntegerRegister &&
+                          P.Location.RegisterOffset == V.RegOff;
+                 });
+  if (!BoundPhysicalBank && !Func.Blocks.empty())
     for (const auto &Op : Func.Blocks.front().Ops) {
       if (Op.Opcode != NdOp::COPY)
         break;

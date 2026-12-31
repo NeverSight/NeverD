@@ -9,6 +9,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/IntegerCallArguments.h"
+#include "neverd/ir/SourceTypeHint.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -17,8 +18,11 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <array>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 struct BinaryImage;
@@ -27,6 +31,7 @@ struct MedFunc;
 struct MedBlock;
 struct MedCallInfo;
 struct MedOp;
+struct MedVar;
 struct LowFunc;
 struct LowBlock;
 struct X86LinuxCalls;
@@ -54,13 +59,21 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
                                          const MedFunc &Func,
                                          const X86LinuxCalls *Calls = nullptr);
 
+/// Record a proved parent guard home before lowering physical stack
+/// inputs to parameters. Uses the same linked-call index as frame recovery.
+void bindX86LinuxColdGuard(const BinaryImage &Image, MedFunc &Func,
+                           const X86LinuxCalls &Calls);
+
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
                                                Arch TheArch);
 
-/// The actual destination of a linked, intact amd64 Xen static call.
+/// The actual destination of a linked, intact x86 Xen static call.
 llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S);
+
+/// A selected source bridge forwards unnamed words without a va_list.
+bool isX86LinuxXenBridge(const BinaryImage *Image, const MedFunc &Func);
 
 /// Machine operands of an assembly helper, not a C regparm prefix.
 struct X86LinuxCall {
@@ -114,13 +127,15 @@ struct X86LinuxCalls {
   llvm::DenseMap<va_t, ExceptionFrame> ExceptionFrames;
   const ExceptionFrame *exceptionTransfer(va_t Entry, const MedOp &Op) const;
   llvm::DenseSet<va_t> TaskPrinters;
-  std::optional<X86LinuxCall> siteCall(const MedFunc &Caller,
+  std::optional<X86LinuxCall> siteCall(Arch TheArch, const MedFunc &Caller,
                                        const MedBlock &Block, const MedOp &Call,
                                        std::optional<uint64_t> XenSelector,
                                        bool Source) const;
   /// A selector carried through a preserved register can become an
   /// exact integer only after SSA copy and constant propagation.
   void refineXenArguments(MedFunc &Func, const BinaryImage *Image) const;
+  /// An i386 Xen call may also overwrite the usual callee-saved BX, SI, DI.
+  bool i386XenCall(const MedOp &Op) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *
@@ -133,19 +148,19 @@ struct X86LinuxCalls {
       CalleeSaveVoid,
       Flags,
       PageWord,
-      PageStore,
+      VoidPair,
       VcpuPreempted,
       SpinUnlock,
       Void,
-      VoidDI,
+      VoidWord,
       ReadCR2
     };
     Contract ABI;
 
     bool returnsVoid() const {
       return ABI == Contract::CalleeSaveVoid || ABI == Contract::SpinUnlock ||
-             ABI == Contract::Void || ABI == Contract::VoidDI ||
-             ABI == Contract::PageStore;
+             ABI == Contract::Void || ABI == Contract::VoidWord ||
+             ABI == Contract::VoidPair;
     }
 
     llvm::ArrayRef<uint64_t> argumentRegisters(Arch A) const;
@@ -170,11 +185,17 @@ struct X86LinuxCalls {
   // identity of the method selected at runtime.
   va_t ApicPointer = InvalidVA;
   llvm::DenseMap<uint32_t, X86LinuxCall> ApicMethods;
-  // i386 regparm widths by member offset, only where the linked
-  // sched_class implementations agree on the actual method.
+  // i386 scheduler signatures by member offset, only where the linked
+  // implementations agree. This does not bind a runtime target.
   llvm::DenseMap<uint32_t, unsigned> SchedulerMethods;
   // A linked function-pointer variable, not the current value of its link.
   va_t Fib6FlushSlot = InvalidVA;
+  /// A forwarded receiver and doubleword must reach the full regparm
+  /// bank. Return only the two field offsets, never a resolved method.
+  std::optional<std::array<uint32_t, 2>>
+  i386ForwardedMethod(const BinaryImage &Image, const LowFunc &Func, va_t Begin,
+                      va_t ReturnPC, uint64_t Target,
+                      const std::array<uint64_t, 3> &Inputs) const;
   // A caller-specific member proof can apply to both CALL *reg and a
   // retpoline even in kernels without an APIC method table.
   static bool i386MemberCaller(llvm::StringRef Owner);
@@ -189,6 +210,17 @@ struct X86LinuxCalls {
   /// a linked operations table supplies the register signature.
   struct CallbackIndex;
   std::shared_ptr<CallbackIndex> Callbacks;
+  /// Width of one parameter of a unique linked scalar definition. The
+  /// caller supplies the independently established total including stack.
+  uint8_t fixedParameterBytes(const BinaryImage &Image, va_t Entry,
+                              unsigned Index, unsigned Total) const;
+  /// Checked source-only word result for a linked scalar definition.
+  std::optional<SourceFunctionTypeHint> wordResult(const BinaryImage &Image,
+                                                   const LowFunc &Body,
+                                                   const MedFunc &Func) const;
+  // A cached slot can admit a site check. The slot alone never proves
+  // the physical arguments or result of the indirect call.
+  bool isI386EventPredicateSlot(va_t Slot) const;
   std::optional<X86LinuxCall> slotCallback(const BinaryImage &Image,
                                            va_t Slot) const;
   // Only the address pair is indexed eagerly. The two BTF prototypes
@@ -211,6 +243,11 @@ struct X86LinuxCalls {
   wideSlotCall(const BinaryImage &Image, const LowFunc &Func,
                const LowBlock &Block, size_t Index, std::optional<va_t> Slot,
                size_t &Work) const;
+
+  // i386 only. A nonzero linked template and its dynamic offsets are
+  // different objects. Retain only unambiguous, half-open template ranges.
+  va_t PerCpuOffsetTable = InvalidVA;
+  std::vector<std::pair<va_t, va_t>> PerCpuObjects;
 };
 
 std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
@@ -223,6 +260,15 @@ bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 /// not the first register of the kernel's regparm(3) convention.
 bool i386LinuxECXArgument(const BinaryImage *Image, const MedOp &Op,
                           size_t Count);
+
+/// Width encoded by an exact getuser.S or putuser.S entry name, or zero.
+uint16_t x86LinuxUserAccessBytes(llvm::StringRef Name, bool Store);
+
+/// A bound assembly helper which cannot use a C register prefix. The
+/// resolved callee and its register contract must still agree.
+llvm::StringRef x86LinuxRegisterHelperName(const BinaryImage *Image,
+                                           const MedOp &Op, size_t Count,
+                                           llvm::StringRef Name);
 
 /// Register prefix for a fixed i386 Linux call projected as words.
 /// Only needed when the stack starts before the third register is used.
@@ -256,6 +302,29 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 /// Bind only the machine inputs of a proved Linux exchange. Unknown protocols
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
+
+/// Rebind a retained register immediate only when the unchanged word
+/// reaches a call operand, word return or word store. Run after
+/// SSA, before copy propagation can merge a literal with the same bits.
+void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
+                                 MedFunc &Func);
+
+/// Keep a passed one-past operand in its array when this direct call's
+/// original fields and its callee's forward walk identify the same range.
+void bindX86LinuxCursorArguments(
+    const BinaryImage &Image, const LowBlock &Low, MedOp &Op, MedCallInfo *Call,
+    llvm::MutableArrayRef<MedVar> Args,
+    llvm::function_ref<const MedFunc *(va_t)> Body);
+
+/// A local i386 regparm call can acquire its argument operands only after
+/// SSA propagation. Bind data and callback addresses from the retained
+/// field of the actual defining move collected by ABI recovery.
+void bindI386LinuxAddressArgument(const BinaryImage &Image, va_t Entry,
+                                  const MedOp &Setup, MedVar &Argument);
+
+/// Retain an otherwise unread field access before the call result replaces
+/// its destination. Run before copy propagation and the first SSA pruning.
+void preserveX86LinuxDiscardedReads(MedFunc &Func, Arch TheArch);
 
 /// An observable field store publishes the frame link established by
 /// this function, not the address of a local copy of the saved BP.

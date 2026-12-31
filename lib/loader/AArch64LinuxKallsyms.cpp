@@ -11,11 +11,14 @@
 
 #include "AArch64LinuxKallsyms.h"
 
+#include "AArch64LinuxEL1Vectors.h"
 #include "LinuxKallsyms.h"
 
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LinuxKernelNoReturn.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -32,14 +35,182 @@
 #include <array>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
 namespace neverd::linux_arm64 {
+
+// Check a contiguous table in-place. Do not inflate the image into a set
+// of hundreds of thousands of pointer slots. Only the canonical forward
+// stream is evidence: a bitmap without an anchor or a repeated slot is not.
+static bool packedPointers(const BinaryImage &Image,
+                           const AArch64LinuxKernelMetadata &Kernel, va_t First,
+                           va_t End) {
+  va_t Begin = 0, Limit = 0;
+  for (const auto &[At, Label] : Kernel.LinkerAddresses) {
+    if (Label.Name == "__pi_relr_start" || Label.Name == "__relr_start")
+      Begin = At;
+    if (Label.Name == "__pi_relr_end" || Label.Name == "__relr_end")
+      Limit = At;
+  }
+  if (!Begin || Limit <= Begin || (Begin | Limit) % 8 ||
+      Image.hasBytePatchIn(Begin, Limit - Begin))
+    return false;
+  const uint8_t *Data = Image.readVA(Begin, Limit - Begin);
+  if (!Data)
+    return false;
+  va_t Cursor = 0;
+  for (size_t I = 0; I < Limit - Begin; I += 8) {
+    const uint64_t Word = readLE<uint64_t>(Data + I);
+    const bool Bitmap = Word & 1;
+    if (!Bitmap) {
+      if (Word < Cursor || Word % 8)
+        return false;
+      Cursor = Word;
+    }
+    const unsigned Count = Bitmap ? 63 : 1;
+    if (!Cursor || Cursor > InvalidVA - Count * 8)
+      return false;
+    const va_t Next = Cursor + Count * 8;
+    if (First < End && First >= Cursor && First < Next) {
+      const unsigned Skip = (First - Cursor) / 8;
+      const unsigned Need = (std::min(End, Next) - First) / 8;
+      const uint64_t Mask = ((uint64_t{1} << Need) - 1) << (Skip + 1);
+      if (Bitmap && (Word & Mask) != Mask)
+        return false;
+      First += Need * 8;
+    }
+    Cursor = Next;
+  }
+  return First == End;
+}
+
+std::optional<va_t> pointerTableLinkBase(const BinaryImage &Image, va_t Table,
+                                         uint64_t Bytes) {
+  const auto *Kernel = Image.AArch64LinuxKernel.get();
+  if (!Kernel || !Bytes || (Table | Bytes) % 8 || Table < Image.Base ||
+      Bytes > constantDataBytes(*Kernel, Table) ||
+      Image.hasBytePatchIn(Table, Bytes))
+    return std::nullopt;
+  if (Image.isELF()) {
+    for (va_t Slot = Table; Slot < Table + Bytes; Slot += 8)
+      if (!Image.DataPtrRelocSlots.count(Slot) ||
+          Image.CodePtrRelocSlots.count(Slot))
+        return std::nullopt;
+    return Image.Base;
+  }
+  const va_t Base = Kernel->LinkedTextBase.value_or(0);
+  if (!Base || Table + Bytes - Image.Base > InvalidVA - Base ||
+      (Kernel->KallsymsRelativeBase &&
+       Image.hasBytePatchIn(*Kernel->KallsymsRelativeBase, 8)))
+    return std::nullopt;
+  const va_t First = Base + (Table - Image.Base);
+  if (!packedPointers(Image, *Kernel, First, First + Bytes))
+    return std::nullopt;
+  return Base;
+}
+
+std::optional<AArch64LinuxRoutineABI> cfiCallbackABI(llvm::StringRef Name) {
+  using ABI = AArch64LinuxRoutineABI;
+  // The CPU and task clock PMUs share the same callback types. Only add
+  // reports a status; stop and del can leave hrtimer_cancel's int in W0.
+  if (auto Method = Name; Method.consume_front("cpu_clock_event_") ||
+                          Method.consume_front("task_clock_event_")) {
+    if (const auto [Base, Hash] = Method.rsplit('.');
+        !Base.empty() && Hash.size() == 32 &&
+        llvm::all_of(Hash, llvm::isHexDigit))
+      Method = Base;
+    return llvm::StringSwitch<std::optional<ABI>>(Method)
+        .Case("add", ABI::PerfClockEventAdd)
+        .Cases({"del", "start", "stop"}, ABI::PerfClockEvent)
+        .Default(std::nullopt);
+  }
+  // Local callbacks can have a dot- or dollar-separated ThinLTO hash.
+  // Reject partial hashes and derived names, including the slot itself.
+  static constexpr std::pair<llvm::StringLiteral, ABI> Local[] = {
+      {"call_break_hook", ABI::BreakHookDispatch},
+      {"drm_self_refresh_helper_entry_work", ABI::WorkCallback},
+      {"efi_call_rts", ABI::EFIRuntimeWork},
+      {"get_boottime_timespec", ABI::BootTimeTimespec},
+      {"partition_irq_get_irqchip_state", ABI::IRQChipGetState},
+      {"partition_irq_set_irqchip_state", ABI::IRQChipSetState},
+      {"partition_irq_set_type", ABI::IRQChipWord},
+      {"read_wb_reg", ABI::DebugRegisterRead},
+      {"tcp_tasklet_func", ABI::TCPTasklet},
+      {"write_wb_reg", ABI::DebugRegisterWrite}};
+  for (const auto &[Base, Kind] : Local) {
+    llvm::StringRef Suffix = Name;
+    if (!Suffix.consume_front(Base))
+      continue;
+    if (Suffix.empty() || (Suffix.size() == 33 &&
+                           (Suffix.front() == '.' || Suffix.front() == '$') &&
+                           llvm::all_of(Suffix.drop_front(), llvm::isHexDigit)))
+      return Kind;
+    return std::nullopt;
+  }
+  return llvm::StringSwitch<std::optional<ABI>>(Name)
+      .Cases({"printk", "_printk"}, ABI::Printk)
+      .Case("panic", ABI::Panic)
+      .Case("sk_free", ABI::SocketFree)
+      .Case("__free_pages", ABI::FreePageOrder)
+      .Cases({"__rcu_read_lock", "__rcu_read_unlock", "bpf_rcu_read_lock",
+              "bpf_rcu_read_unlock"},
+             ABI::VoidFunction)
+      .Cases({"__ubsan_handle_cfi_check_fail",
+              "__ubsan_handle_cfi_check_fail_abort"},
+             ABI::CFIFailureHandler)
+      .Default(std::nullopt);
+}
 
 // The cache and page interfaces are defined in arch/arm64/include/asm,
 // with the cache wrappers in arch/arm64/mm/flush.c. The version-specific
 // context switch and alternatives contracts are admitted by the loader.
 // The CRC entries and software fallbacks use linux/crc32.h.
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
+  // The head.S relocation loop runs before a C stack exists. X23 is the
+  // slide; RELR can also consume and update X24 across repeated calls.
+  // Do not confer that private ABI on the later __pi_relocate_kernel C code.
+  if (Name == "__relocate_kernel")
+    return AArch64LinuxRoutineABI::MachineContinuation;
+  if (Name == "__pi___parse_cmdline")
+    return AArch64LinuxRoutineABI::PIParseCommandLine;
+  // These network interfaces are external definitions, not PI aliases,
+  // CFI slots or specialized LTO clones. A listener needs this build's
+  // BTF as well: its hash table argument can disappear.
+  using ABI = AArch64LinuxRoutineABI;
+  // drivers/dma/dmaengine.c: this local void(void) observer can outlive
+  // the inlined dma_device_put. Bind only its own spelling and signature,
+  // never a clone, PI alias or the gap to the following kallsyms label.
+  if (Name == "dma_channel_rebalance")
+    return ABI::NullaryVoidHook;
+  // External interfaces from linux/audit.h and linux/timekeeping.h.
+  // Keep PI copies, clones and the bool-returning auxiliary clock distinct.
+  if (Name == "__audit_syscall_entry")
+    return ABI::AuditSyscallEntry;
+  if (Name == "__audit_uring_exit")
+    return ABI::AuditSyscallExit;
+  if (Name.starts_with("ktime_get_"))
+    return llvm::StringSwitch<std::optional<ABI>>(Name)
+        .Cases({"ktime_get_ts64", "ktime_get_raw_ts64", "ktime_get_real_ts64",
+                "ktime_get_coarse_ts64", "ktime_get_coarse_real_ts64",
+                "ktime_get_real_ts64_mg", "ktime_get_coarse_real_ts64_mg"},
+               ABI::TimekeepingRead)
+        .Case("ktime_get_clock_ts64", ABI::TimekeepingClockRead)
+        .Default(std::nullopt);
+  if (Name.starts_with("nf_tproxy_"))
+    return llvm::StringSwitch<std::optional<ABI>>(Name)
+        .Case("nf_tproxy_handle_time_wait4", ABI::TProxyTimeWait4)
+        .Case("nf_tproxy_handle_time_wait6", ABI::TProxyTimeWait6)
+        .Case("nf_tproxy_get_sock_v4", ABI::TProxyGetSock4)
+        .Case("nf_tproxy_get_sock_v6", ABI::TProxyGetSock6)
+        .Default(std::nullopt);
+  if (Name == "__inet_lookup_listener")
+    return ABI::InetLookupListener;
+  if (Name == "inet6_lookup_listener")
+    return ABI::Inet6LookupListener;
+  if (Name == "__inet_lookup_established")
+    return ABI::InetLookupEstablished;
+  if (Name == "__inet6_lookup_established")
+    return ABI::Inet6LookupEstablished;
   Name.consume_front("__pi_");
   // Local linkage can append a 32-digit hash. Only recognize the exact
   // suffix so derived symbols such as CFI jump entries keep their own ABI.
@@ -47,15 +218,72 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       !Base.empty() && Hash.size() == 32 &&
       llvm::all_of(Hash, llvm::isHexDigit))
     Name = Base;
-  using ABI = AArch64LinuxRoutineABI;
-  // Only these hyp assembly entries have the same contract in both
+  if (auto Callback = cfiCallbackABI(Name))
+    return Callback;
+  // The separately linked hypervisor prefixes even the position-independent
+  // aliases. Only the shared memory entry points keep the host ABI; do not
+  // strip the nVHE namespace for arbitrary private helpers.
+  if (auto Memory = Name; Memory.consume_front("__kvm_nvhe_")) {
+    Memory.consume_front("__pi_");
+    if (Memory == "clear_page")
+      return ABI::ClearPage;
+    if (Memory == "copy_page")
+      return ABI::CopyPage;
+    if (Memory == "__memset" || Memory == "memset")
+      return ABI::MemorySet;
+    if (Memory == "__memcpy" || Memory == "memcpy" || Memory == "__memmove" ||
+        Memory == "memmove")
+      return ABI::MemoryCopy;
+  }
+  // A local LTO definition can use a dot instead of a dollar separator.
+  // Do not extend this rule to arbitrary clones or decorated jump slots.
+  if (auto Fault = Name; Fault.consume_front("__kvm_nvhe_") ||
+                         Fault.starts_with("kvm_hyp_handle_") ||
+                         Fault.starts_with("fixup_guest_exit")) {
+    if (const auto [Base, Hash] = Fault.rsplit('.');
+        !Base.empty() && Hash.size() == 32 &&
+        llvm::all_of(Hash, llvm::isHexDigit))
+      Fault = Base;
+    if (Fault == "fixup_guest_exit" || Fault == "kvm_hyp_handle_memory_fault" ||
+        Fault == "kvm_hyp_handle_dabt_low")
+      return ABI::KVMGuestFault;
+    if (Fault == "host_stage2_unmap_dev_all")
+      return ABI::IntFunction;
+    if (Fault == "pkvm_iommu_host_dabt_handler")
+      return ABI::KVMIOMMUHostDABT;
+    if (Fault == "handle_host_mem_abort")
+      return ABI::KVMHostAbort;
+    if (Fault == "handle___kvm_vcpu_run")
+      return ABI::KVMVCPUHandler;
+  }
+  // A private writer is only a candidate until its dispatch is checked.
+  if (Name == "__gic_v3_set_lr" || Name == "__kvm_nvhe___gic_v3_set_lr")
+    return ABI::KVMVGICv3SetLR;
+  // kvm_hyp.h declares the same CPU-interface parameter in both builds.
+  if (auto VGIC = Name; VGIC.consume_front("__kvm_nvhe___vgic_v3_") ||
+                        VGIC.consume_front("__vgic_v3_")) {
+    if (VGIC == "init_lrs")
+      return ABI::VoidFunction;
+    if (VGIC == "save_state" || VGIC == "restore_state" ||
+        VGIC == "activate_traps" || VGIC == "deactivate_traps")
+      return ABI::KVMVGICv3State;
+  }
+  // Only these hyp entries have the same contract in both
   // namespaces. Do not apply host ABI rules to arbitrary nVHE helpers.
   if (auto Hyp = Name;
       Hyp.consume_front("__kvm_nvhe_") &&
-      (Hyp == "__guest_enter" || Hyp == "__guest_exit" ||
-       Hyp == "__guest_exit_panic" || Hyp == "__fpsimd_save_state" ||
-       Hyp == "__fpsimd_restore_state"))
+      (Hyp == "__kvm_vcpu_run" || Hyp == "__guest_enter" ||
+       Hyp == "__guest_exit" || Hyp == "__guest_exit_panic" ||
+       Hyp == "__debug_switch_to_guest" || Hyp == "__debug_switch_to_host" ||
+       Hyp == "__fpsimd_save_state" || Hyp == "__fpsimd_restore_state" ||
+       Hyp == "__sve_save_state" || Hyp == "__sve_restore_state"))
     Name = Hyp;
+  // Clang also emits a dot-separated local name for the VHE worker.
+  // A CFI jump slot is not the worker, even when its hash agrees.
+  if (const auto [Base, Hash] = Name.rsplit('.');
+      Base == "__kvm_vcpu_run_vhe" && Hash.size() == 32 &&
+      llvm::all_of(Hash, llvm::isHexDigit))
+    return ABI::KVMVCPURun;
   // Fixed-width KASAN callbacks take just the address. Only the N forms
   // take a byte count. Do not match the reporting hooks or arbitrary clones.
   if (auto Access = Name; Access.consume_front("__asan_load") ||
@@ -85,7 +313,8 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   if (!Name.empty() && llvm::isDigit(Name.back())) {
     if (const auto [Base, Id] = Name.rsplit(".llvm.");
         (Base == "do_idle" || Base == "__schedule" ||
-         Base == "flush_smp_call_function_queue") &&
+         Base == "flush_smp_call_function_queue" ||
+         Base == "tick_nohz_irq_enter") &&
         !Id.empty() && llvm::all_of(Id, llvm::isDigit))
       Name = Base;
   }
@@ -100,232 +329,616 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   // Nearly all embedded names miss. Index the fixed declarations once,
   // keeping the family and suffix rules above this exact lookup.
   static const llvm::StringMap<ABI> Fixed = {
-      {"__apply_alternatives", ABI::ApplyAlternatives},
-      {"__arm_smccc_hvc", ABI::SmcccQuirk},
-      {"__arm_smccc_smc", ABI::SmcccQuirk},
-      {"__arm_smccc_sve_check", ABI::SmcccSVECheck},
-      {"__bad_stack", ABI::MachineContinuation},
-      {"__bp_harden_hyp_vecs", ABI::TailBranchContinuation},
-      {"__cfi_slowpath", ABI::CFISlowPath},
-      {"__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic},
-      {"__clean_dcache_area_poc", ABI::AddressAndSize},
-      {"__clean_dcache_area_pop", ABI::AddressAndSize},
-      {"__clean_dcache_area_pou", ABI::AddressAndSize},
-      {"__cpu_suspend_enter", ABI::SuspendEnter},
-      {"__cpu_suspend_exit", ABI::VoidFunction},
+      {"check_class_changing", ABI::CheckClassChanging},
+      {"kill_fasync", ABI::KillFAsync},
+      {"kill_fasync_rcu", ABI::KillFAsyncRCU},
+      // file_operations::{unlocked,compat}_ioctl and their shared
+      // dispatchers. Do not infer this prototype from an _ioctl suffix:
+      // blkdev_ioctl on older kernels has a different four-argument ABI.
+      {"__ext4_ioctl", ABI::FileIoctl},
+      {"ext4_ioctl", ABI::FileIoctl},
+      {"ext4_compat_ioctl", ABI::FileIoctl},
+      {"vfs_ioctl", ABI::FileIoctl},
+      {"compat_ptr_ioctl", ABI::FileIoctl},
+      {"compat_blkdev_ioctl", ABI::FileIoctl},
+      {"ppp_ioctl", ABI::FileIoctl},
+      {"ppp_compat_ioctl", ABI::FileIoctl},
+      {"sock_ioctl", ABI::FileIoctl},
+      {"compat_sock_ioctl", ABI::FileIoctl},
+      {"tty_ioctl", ABI::FileIoctl},
+      {"tty_compat_ioctl", ABI::FileIoctl},
+      {"crc32_le", ABI::CRC32},
+      {"crc32_le_base", ABI::CRC32},
       {"__crc32c_le", ABI::CRC32},
       {"__crc32c_le_base", ABI::CRC32},
-      {"__dma_clean_area", ABI::AddressAndSize},
-      {"__dma_flush_area", ABI::AddressAndSize},
-      {"__dma_inv_area", ABI::AddressAndSize},
-      {"__dma_map_area", ABI::DMAWithDirection},
-      {"__dma_unmap_area", ABI::DMAWithDirection},
-      // linux/interrupt.h. The routine can share its address with the
-      // boundary of the softirq entry section even on a BTF-enabled link.
-      {"__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper},
-      {"__flush_cache_user_range", ABI::RangeReturnsLong},
       {"__flush_dcache_area", ABI::AddressAndSize},
-      {"__flush_icache_range", ABI::StartAndEnd},
-      {"__fortify_panic", ABI::FortifyPanicSizes},
-      {"__get_free_pages", ABI::AllocatePages},
-      {"__fpsimd_restore_state", ABI::FPSIMDContext},
-      {"__fpsimd_save_state", ABI::FPSIMDContext},
-      {"__guest_enter", ABI::KVMGuestEntry},
-      {"__guest_exit", ABI::MachineContinuation},
-      {"__guest_exit_panic", ABI::MachineContinuation},
-      {"__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD},
       {"__inval_dcache_area", ABI::AddressAndSize},
-      {"__list_add_valid_or_report", ABI::ListAddCheck},
-      {"__list_del_entry_valid_or_report", ABI::ListDeleteCheck},
+      {"sync_icache_aliases", ABI::AddressAndSize},
+      {"__sync_icache_dcache", ABI::PageTableEntry},
+      {"set_pte_at", ABI::PageTableInstall},
+      {"set_pmd_at", ABI::PageTableInstall},
+      {"set_pud_at", ABI::PageTableInstall},
+      {"mte_sync_tags", ABI::PageTagSync},
+      {"copy_to_user_page", ABI::CopyToUserPage},
+      {"clear_page", ABI::ClearPage},
+      // asm/mte.h: X0 advances through a page, it is not a return value.
+      // These use allocation tags, not the ordinary page-copy body.
+      {"mte_clear_page_tags", ABI::MTEPageClear},
+      {"mte_zero_clear_page_tags", ABI::MTEPageClear},
+      {"mte_copy_page_tags", ABI::MTEPageCopy},
+      {"mte_save_page_tags", ABI::MTEPageStorage},
+      {"mte_restore_page_tags", ABI::MTEPageStorage},
       {"__memcpy", ABI::MemoryCopy},
       {"__memmove", ABI::MemoryCopy},
       {"__memset", ABI::MemorySet},
-      {"__mmap_switched", ABI::TailBranchContinuation},
+      {"__arch_clear_user", ABI::ClearUser},
+      {"__arch_copy_from_user", ABI::CopyUser},
+      {"__arch_copy_to_user", ABI::CopyUser},
+      {"__arch_copy_in_user", ABI::CopyUser},
+      {"mte_copy_tags_from_user", ABI::CopyUser},
+      {"mte_copy_tags_to_user", ABI::CopyUser},
+      {"strncpy_from_user", ABI::CopyUserString},
+      {"strncpy_from_user_nofault", ABI::CopyUserString},
+      {"strnlen_user", ABI::UserStringLength},
+      {"strnlen_user_nofault", ABI::UserStringLength},
+      // The singular private helper can return a count on newer kernels.
+      {"iomap_finish_ioends", ABI::IOMAPFinishIOEnds},
+      {"drm_modeset_acquire_init", ABI::DRMModeSetInit},
+      {"drm_gtf_mode_complex", ABI::DRMGTFModeComplex},
+      {"drm_atomic_private_obj_init", ABI::DRMPrivateObjectInit},
+      {"drm_modeset_drop_locks", ABI::DRMModeSetContext},
+      {"drm_modeset_acquire_fini", ABI::DRMModeSetContext},
+      {"__filemap_remove_folio", ABI::FilemapRemoveFolio},
+      {"f2fs_handle_step_decompress", ABI::F2FSDecompressStep},
+      {"find_virt_zone", ABI::FindVirtZone},
+      {"sun6i_r_intc_shutdown", ABI::VoidFunction},
+      {"gf128mul_4k_bbe", ABI::GF128TableMultiply},
+      {"gf128mul_4k_lle", ABI::GF128TableMultiply},
+      {"polyval_mul_non4k", ABI::PolyvalMultiply},
+      {"ghash_do_update", ABI::GHashUpdate},
+      {"fscrypt_get_test_dummy_key_identifier", ABI::DummyKeyIdentifier},
+      {"copy_page", ABI::CopyPage},
+      {"copy_highpage", ABI::CopyHighPage},
+      {"copy_user_highpage", ABI::CopyUserHighPage},
+      {"fpsimd_save_state", ABI::FPSIMDContext},
+      {"fpsimd_load_state", ABI::FPSIMDContext},
+      {"__fpsimd_save_state", ABI::FPSIMDContext},
+      {"__fpsimd_restore_state", ABI::FPSIMDContext},
+      {"__sve_save_state", ABI::SVEStatePair},
+      {"__sve_restore_state", ABI::SVEStatePair},
+      {"sve_load_from_fpsimd_state", ABI::SVELoadFromFPSIMD},
+      {"sve_get_vl", ABI::UnsignedFunction},
+      {"sme_get_vl", ABI::UnsignedFunction},
+      {"sve_set_vq", ABI::SetVectorQuads},
+      {"sme_set_vq", ABI::SetVectorQuads},
+      {"sve_save_state", ABI::SVESaveFFR},
+      {"sve_load_state", ABI::SVELoadFFR},
+      {"sve_flush_live", ABI::SVEFlushFFR},
+      {"sme_save_state", ABI::SMEStateZT},
+      {"sme_load_state", ABI::SMEStateZT},
+      {"cpu_switch_to", ABI::TaskContextSwitch},
+      {"__cpu_suspend_enter", ABI::SuspendEnter},
+      {"cpu_do_suspend", ABI::SuspendRegisters},
+      {"cpu_do_resume", ABI::SuspendRegisters},
+      {"ret_from_fork", ABI::TailBranchContinuation},
       {"__primary_switch", ABI::TailBranchContinuation},
       {"__primary_switched", ABI::TailBranchContinuation},
-      {"__sanitizer_cov_trace_pc", ABI::VoidFunction},
-      {"__schedule", ABI::Schedule},
+      {"__mmap_switched", ABI::TailBranchContinuation},
+      {"secondary_entry", ABI::TailBranchContinuation},
+      {"secondary_startup", ABI::TailBranchContinuation},
+      {"cpu_resume", ABI::TailBranchContinuation},
+      {"__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper},
+      {"efi_reboot", ABI::EFIReboot},
+      {"virt_efi_reset_system", ABI::EFIResetSystem},
+      {"__efi_fpsimd_begin", ABI::NullaryVoidHook},
+      {"__efi_fpsimd_end", ABI::NullaryVoidHook},
+      {"efi_virtmap_load", ABI::NullaryVoidHook},
+      {"efi_virtmap_unload", ABI::NullaryVoidHook},
+      {"efi_call_virt_save_flags", ABI::EFISaveFlags},
+      {"efi_call_virt_check_flags", ABI::EFICheckFlags},
+      {"___ratelimit", ABI::RateLimit},
+      {"cpuidle_reflect", ABI::CPUIdleReflect},
+      {"do_sysinstr", ABI::SysInstrDispatch},
+      {"irq_chip_set_type_parent", ABI::IRQChipWord},
+      {"irq_chip_set_wake_parent", ABI::IRQChipWord},
+      {"__irq_get_irqchip_state", ABI::IRQChipGetState},
+      {"irq_chip_get_parent_state", ABI::IRQChipGetState},
+      {"irq_chip_set_parent_state", ABI::IRQChipSetState},
+      {"irq_get_irqchip_state", ABI::IRQGetState},
+      {"irq_set_irqchip_state", ABI::IRQSetState},
+      // kernel/time/timer.c: the hooks around the optional IRQ-work call
+      // do not exchange values via X0. The mode and IRQ number use W0.
+      {"update_process_times", ABI::TickUserMode},
+      {"rcu_sched_clock_irq", ABI::TickUserMode},
+      {"account_process_tick", ABI::AccountProcessTick},
+      {"raise_softirq", ABI::RaiseSoftIRQ},
+      {"__raise_softirq_irqoff", ABI::RaiseSoftIRQ},
+      {"raise_ktimers_thread", ABI::RaiseSoftIRQ},
+      {"tmigr_requires_handle_remote", ABI::TimerMigrationCheck},
+      {"hrtimer_run_queues", ABI::NullaryVoidHook},
+      {"run_local_timers", ABI::NullaryVoidHook},
+      {"irq_work_tick", ABI::NullaryVoidHook},
+      {"sched_tick", ABI::NullaryVoidHook},
+      {"run_posix_cpu_timers", ABI::NullaryVoidHook},
+      {"tick_irq_enter", ABI::NullaryVoidHook},
+      {"irq_enter", ABI::NullaryVoidHook},
+      {"tick_check_oneshot_broadcast_this_cpu", ABI::NullaryVoidHook},
+      {"tick_nohz_irq_enter", ABI::NullaryVoidHook},
+      {"syscore_resume", ABI::NullaryVoidHook},
+      {"__delay", ABI::DelayCycles},
+      {"pcpu_dump_alloc_info", ABI::PerCPUAllocationDump},
+      {"__kvm_vcpu_run", ABI::KVMVCPURun},
+      {"__kvm_vcpu_run_vhe", ABI::KVMVCPURun},
+      {"__guest_enter", ABI::KVMGuestEntry},
+      {"__kvm_at_s1e01", ABI::KVMAddressTranslation},
+      {"__kvm_at_s1e2", ABI::KVMAddressTranslation},
+      {"__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD},
+      {"kvm_skip_instr32", ABI::KVMSkipInstruction32},
+      {"kvm_arch_vcpu_load", ABI::KVMArchVCPULoad},
+      {"kvm_arch_init", ABI::KVMArchInit},
+      {"kvm_init_vector_slots", ABI::KVMInitStatus},
+      {"kvm_arm_init_sve", ABI::KVMInitStatus},
+      {"kvm_set_ipa_limit", ABI::KVMInitStatus},
+      {"finalize_hyp_mode", ABI::KVMInitStatus},
+      {"mgmt_device_found", ABI::MgmtDeviceFound},
+      {"kvm_vcpu_block", ABI::KVMVCPUBlock},
+      {"kvm_vcpu_check_block", ABI::KVMVCPUCheckBlock},
+      {"finish_rcuwait", ABI::FinishRCUWait},
+      {"vcpu_load", ABI::KVMVCPUOperation},
+      {"vcpu_put", ABI::KVMVCPUOperation},
+      {"kvm_arch_vcpu_put", ABI::KVMVCPUOperation},
+      {"kvm_arch_vcpu_blocking", ABI::KVMVCPUOperation},
+      {"kvm_arch_vcpu_unblocking", ABI::KVMVCPUOperation},
+      {"kvm_vgic_vmcr_sync", ABI::KVMVCPUOperation},
+      {"vgic_v2_vmcr_sync", ABI::KVMVCPUOperation},
+      {"vgic_v3_vmcr_sync", ABI::KVMVCPUOperation},
+      {"kvm_vcpu_wfi", ABI::KVMVCPUOperation},
+      {"kvm_vcpu_halt", ABI::KVMVCPUOperation},
+      {"kvm_vcpu_load_sysregs_vhe", ABI::KVMVCPUOperation},
+      {"kvm_vcpu_put_sysregs_vhe", ABI::KVMVCPUOperation},
+      {"kvm_vgic_load", ABI::KVMVCPUOperation},
+      {"vgic_v2_load", ABI::KVMVCPUOperation},
+      {"vgic_v3_load", ABI::KVMVCPUOperation},
+      {"kvm_timer_vcpu_load", ABI::KVMVCPUOperation},
+      {"kvm_timer_vcpu_put", ABI::KVMVCPUOperation},
+      {"kvm_timer_vcpu_load_gic", ABI::KVMTimerState},
+      {"kvm_timer_vcpu_load_nogic", ABI::KVMVCPUOperation},
+      {"kvm_timer_should_fire", ABI::KVMTimerShouldFire},
+      {"kvm_timer_update_irq", ABI::KVMTimerUpdateIRQ},
+      {"kvm_vgic_map_is_active", ABI::KVMVGICMapActive},
+      {"__kvm_nvhe_trace_host_hcall", ABI::KVMTraceHostHCall},
+      {"__kvm_nvhe_tracing_reserve_entry", ABI::KVMTraceReserveEntry},
+      {"__kvm_nvhe_tracing_commit_entry", ABI::VoidFunction},
+      {"__kvm_nvhe___hyp_enter", ABI::VoidFunction},
+      {"__kvm_nvhe___hyp_exit", ABI::VoidFunction},
+      {"__kvm_nvhe_kvm_host_psci_handler", ABI::KVMPSCIRelay},
+      {"__kvm_nvhe_psci_0_2_handler", ABI::KVMPSCIHandler},
+      {"__kvm_nvhe_psci_cpu_on", ABI::KVMPSCICPUOn},
+      {"__kvm_nvhe_psci_call", ABI::KVMPSCICall},
+      {"__kvm_nvhe_pkvm_clear_pvmfw_pages", ABI::VoidFunction},
+      {"__kvm_nvhe_pkvm_poison_pvmfw_pages", ABI::VoidFunction},
+      {"__kvm_nvhe_cpu_logical_map", ABI::LogicalCPUMap},
+      {"__kvm_nvhe___hyp_per_cpu_offset", ABI::LogicalCPUMap},
+      {"__pkvm_load_el2_module", ABI::KVMModuleLoad},
+      {"pkvm_unmap_module_sections", ABI::KVMModuleUnmap},
+      {"pkvm_el2_mod_alloc_mod_direct", ABI::KVMModuleAllocDirect},
+      {"vmalloc_to_pfn", ABI::VmallocToPFN},
+      {"gh_hypercall_msgq_send", ABI::GunyahMsgSend},
+      {"gh_hypercall_msgq_recv", ABI::GunyahMsgRecv},
+      {"gh_rm_call", ABI::GunyahRMCall},
+      {"gunyah_hypercall_msgq_send", ABI::GunyahMsgSend},
+      {"gunyah_hypercall_msgq_recv", ABI::GunyahMsgRecv},
+      {"gunyah_rm_call", ABI::GunyahRMCall},
+      // Backports add a blocking argument independently to the dispatch
+      // and v4 paths. Neither the load ABI nor a release number proves it.
+      {"kvm_vgic_put", ABI::KVMVGICPut},
+      {"vgic_v2_put", ABI::KVMVGICPut},
+      {"vgic_v3_put", ABI::KVMVGICPut},
+      {"vgic_v4_put", ABI::KVMVGICv4Put},
+      {"vgic_v4_load", ABI::KVMVGICv4Load},
+      {"vgic_irq_set_phys_active", ABI::VGICSetPhysState},
+      {"vgic_irq_set_phys_pending", ABI::VGICSetPhysState},
+      {"vgic_get_phys_line_level", ABI::VGICGetPhysLineLevel},
+      {"timer_save_state", ABI::KVMTimerState},
+      {"timer_restore_state", ABI::KVMTimerState},
+      {"its_make_vpe_resident", ABI::KVMVPEResident},
+      {"its_make_vpe_non_resident", ABI::KVMVPENonResident},
+      {"__debug_switch_to_guest", ABI::KVMDebugSwitch},
+      {"__debug_switch_to_host", ABI::KVMDebugSwitch},
+      {"get_timer_map", ABI::KVMTimerMap},
+      {"create_hyp_mappings", ABI::KVMHypMappings},
+      {"create_hyp_exec_mappings", ABI::KVMHypExecMappings},
+      {"create_hyp_io_mappings", ABI::KVMHypIOMappings},
+      {"__create_hyp_private_mapping", ABI::KVMHypPrivateMapping},
+      // The Android host wrapper is void, unlike the nVHE implementation.
+      {"pkvm_host_set_stage2_memattr", ABI::KVMHostStage2Memattr},
+      {"__pkvm_host_donate_guest_sglist", ABI::KVMHostDonateGuestSGList},
+      {"kvm_iommu_init_hyp", ABI::KVMIOMMUInitHyp},
+      {"pkvm_pgtable_stage2_map", ABI::KVMStage2Map},
+      {"__pkvm_pgtable_stage2_unmap", ABI::KVMStage2Unmap},
+      {"__pkvm_pgtable_stage2_split", ABI::KVMStage2Split},
+      {"pkvm_destroy_hyp_vm", ABI::KVMDestroyHypVM},
+      {"__pkvm_destroy_hyp_vm", ABI::KVMDestroyHypVM},
+      {"__kvm_nvhe_kvm_iommu_host_stage2_idmap", ABI::KVMIOMMUIdmap},
+      {"__kvm_nvhe_kvm_iommu_host_stage2_idmap_complete",
+       ABI::KVMIOMMUIdmapComplete},
+      {"getrusage", ABI::GetResourceUsage},
+      {"kfree", ABI::FreeAllocation},
+      {"kvfree", ABI::FreeAllocation},
+      {"alloc_pages_exact", ABI::AllocateExactPages},
+      {"alloc_pages_exact_noprof", ABI::AllocateExactPages},
+      {"free_pages_exact", ABI::FreeExactPages},
+      {"free_unref_page", ABI::FreeUnrefPage},
+      {"__free_pages_ok", ABI::FreePagesOK},
+      {"__free_frozen_pages", ABI::FreePagesOK},
+      {"__free_pages_core", ABI::FreePagesCore},
+      // The architecture hooks take no arguments, even on builds that
+      // implement them using SMCCC and keep X0 live across a patched call.
+      {"kvm_arm_init_hyp_services", ABI::KVMGuestInitHook},
+      {"pkvm_init_hyp_services", ABI::KVMGuestInitHook},
+      {"kvm_arm_target_impl_cpu_init", ABI::KVMGuestInitHook},
+      // These issue the public guest SMCCC calls, not host_hcall slots.
+      // This identifies the protocol, not the enclosing C function type.
+      {"ioremap_phys_range_hook", ABI::KVMGuestSMCCC},
+      {"iounmap_phys_range_hook", ABI::KVMGuestSMCCC},
+      {"kvm_init_hyp_services", ABI::KVMGuestSMCCC},
+      {"kvm_init_ioremap_services", ABI::KVMGuestSMCCC},
+      {"kvm_init_memshare_services", ABI::KVMGuestSMCCC},
+      {"kvm_init_memrelinquish_services", ABI::KVMGuestSMCCC},
+      {"kvm_page_relinquish", ABI::KVMGuestSMCCC},
+      {"set_memory_encrypted", ABI::KVMGuestSMCCC},
+      {"set_memory_decrypted", ABI::KVMGuestSMCCC},
+      {"pkvm_page_relinquish", ABI::KVMGuestSMCCC},
+      {"pkvm_device_pm_on", ABI::KVMGuestSMCCC},
+      {"pkvm_device_pm_off", ABI::KVMGuestSMCCC},
+      {"pviommu_set_dev_pasid", ABI::KVMGuestSMCCC},
+      {"pviommu_remove_dev_pasid", ABI::KVMGuestSMCCC},
+      {"pviommu_domain_alloc", ABI::KVMGuestSMCCC},
+      {"pviommu_domain_alloc_paging", ABI::KVMGuestSMCCC},
+      {"pviommu_domain_free", ABI::KVMGuestSMCCC},
+      {"pviommu_map_pages", ABI::KVMGuestSMCCC},
+      {"pviommu_unmap_pages", ABI::KVMGuestSMCCC},
+      {"pviommu_probe", ABI::KVMGuestSMCCC},
+      {"pviommu_release_device", ABI::KVMGuestSMCCC},
+      {"kvm_hyp_init_protection", ABI::KVMHypInitProtection},
+      {"cpu_hyp_reinit", ABI::KVMCPUReinit},
+      {"cpu_idle_poll", ABI::CPUIdlePoll},
+      {"cpuidle_select", ABI::CPUIdleSelect},
+      {"trace_cpu_idle", ABI::TraceCPUIdle},
+      {"trace_cpu_idle_rcuidle", ABI::TraceCPUIdle},
+      {"hrtimer_cancel", ABI::HRTimerCancel},
+      {"napi_disable", ABI::NAPIDisable},
+      {"tick_cancel_sched_timer", ABI::TickCancelSchedTimer},
+      {"__audit_syscall_exit", ABI::AuditSyscallExit},
+      {"collect_signal", ABI::CollectSignal},
+      {"add_sit_entry", ABI::AddSITEntry},
+      {"arch_timer_check_ool_workaround", ABI::TimerCheckWorkaround},
+      {"check_usemap_section_nr", ABI::CheckUsemapSection},
+      {"pci_fixup_device", ABI::PCIFixupDevice},
+      {"fixup_debug_start", ABI::PCIFixupDebugStart},
+      {"fixup_debug_report", ABI::PCIFixupDebugReport},
+      {"sparse_init_nid", ABI::SparseInitNode},
+      {"sparse_init", ABI::VoidFunction},
+      {"sparse_buffer_fini", ABI::VoidFunction},
+      {"sparse_buffer_init", ABI::SparseBufferInit},
+      {"sparse_buffer_free", ABI::SparseBufferFree},
+      {"sparse_buffer_alloc", ABI::SparseBufferAlloc},
+      {"set_smp_ipi_range", ABI::SetSMPIpiRange},
+      {"irq_modify_status", ABI::IRQModifyStatus},
+      {"invalidate_bh_lrus_cpu", ABI::OptionalCPU},
+      {"ipi_setup", ABI::OptionalCPU},
+      {"kernel_neon_begin", ABI::KernelNEON},
+      {"kernel_neon_end", ABI::KernelNEON},
+      {"log_read_mmio", ABI::LogReadMMIO},
+      {"log_post_read_mmio", ABI::LogPostReadMMIO},
+      {"log_write_mmio", ABI::LogWriteMMIO},
+      {"log_post_write_mmio", ABI::LogPostWriteMMIO},
+      // These Android hooks have a single void * payload. Their local
+      // wrappers may pass NULL to the iterator without reading X0.
+      {"__do_trace_android_vh_check_uninterruptible_tasks_dn",
+       ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_early_resume_begin", ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_jiffies_update", ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_resume_begin", ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_resume_end", ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_tick_nohz_idle_stop_tick",
+       ABI::OptionalTracePointer},
+      {"__do_trace_android_vh_update_topology_flags_workfn",
+       ABI::OptionalTracePointer},
+      {"armpmu_free_irq", ABI::ArmPMUFreeIRQ},
+      {"add_sibling_node_sorted", ABI::WakeIRQInsert},
+      {"prandom_u32", ABI::UnsignedFunction},
+      {"finish_task_switch", ABI::FinishTaskSwitch},
+      {"rcu_note_context_switch", ABI::RCUNoteContextSwitch},
+      {"rcu_note_context_switch.cfi", ABI::RCUNoteContextSwitch},
+      {"rcu_qs", ABI::RCUQuiescentState},
+      {"rcu_prepare_for_idle", ABI::RCUPrepareForIdle},
+      {"synchronize_rcu", ABI::VoidFunction},
+      {"synchronize_rcu_expedited", ABI::VoidFunction},
+      {"random_init_early", ABI::RandomInitEarly},
+      // An indirect clocksource read inside either clock does not
+      // consume the previous timestamp. sched_clock_cpu takes a CPU.
+      {"sched_clock", ABI::WordFunction},
+      {"sched_clock_noinstr", ABI::WordFunction},
+      {"sched_clock_suspend", ABI::IntFunction},
+      {"mte_enable_kernel_store_only", ABI::IntFunction},
+      {"cpu_enable_mte", ABI::EnableMTE},
+      {"cpus_read_lock", ABI::VoidFunction},
+      {"cpus_read_unlock", ABI::VoidFunction},
+      {"cpus_write_lock", ABI::VoidFunction},
+      {"cpus_write_unlock", ABI::VoidFunction},
+      {"static_key_enable", ABI::StaticKeyUpdate},
+      {"static_key_enable_cpuslocked", ABI::StaticKeyUpdate},
+      {"static_key_disable", ABI::StaticKeyUpdate},
+      {"static_key_disable_cpuslocked", ABI::StaticKeyUpdate},
+      {"sched_clock_resume", ABI::VoidFunction},
+      {"kasan_init_hw_tags_cpu", ABI::VoidFunction},
+      {"mte_cpu_setup", ABI::VoidFunction},
+      {"mte_enable_kernel_sync", ABI::VoidFunction},
+      {"mte_enable_kernel_async", ABI::VoidFunction},
+      {"mte_enable_kernel_asymm", ABI::VoidFunction},
+      {"rcu_dynticks_eqs_enter", ABI::VoidFunction},
+      {"rcu_dynticks_eqs_exit", ABI::VoidFunction},
+      {"sched_ttwu_pending", ABI::PendingWakeups},
+      {"ktime_get", ABI::KernelTime},
+      {"walt_ktime_clock", ABI::WALTClock},
+      {"wq_worker_waking_up", ABI::WorkerWakingUp},
+      {"warn_slowpath_null", ABI::WarnSlowpathNull},
+      {"fortify_panic", ABI::FortifyPanic},
+      {"__fortify_panic", ABI::FortifyPanicSizes},
+      {"tlb_remove_table", ABI::TLBRemoveTable},
+      {"get_safe_page", ABI::GetSafePage},
+      {"move_huge_pmd", ABI::MoveHugePMD},
+      // Before list hardening the full check was out of line. Both
+      // versions return bool; the save frame, not the suffix, establishes
+      // which scratch registers survive the call.
+      {"__list_add_valid", ABI::ListAddCheck},
+      {"__list_del_entry_valid", ABI::ListDeleteCheck},
+      {"__list_add_valid_or_report", ABI::ListAddCheck},
+      {"__list_del_entry_valid_or_report", ABI::ListDeleteCheck},
+      {"cpu_hyp_init_context", ABI::VoidFunction},
+      {"cpu_hyp_init_features", ABI::VoidFunction},
+      {"cpu_init_hyp_mode", ABI::VoidFunction},
+      {"disable_trace_on_warning", ABI::VoidFunction},
+      {"init_cpu_logical_map", ABI::VoidFunction},
+      {"pkvm_hyp_init_ptrauth", ABI::VoidFunction},
+      // The status of hyp_trace_init_events is ignored. None of these
+      // helpers consumes it, including after the patched feature branch.
+      // kvm_hyp_init_protection itself has both zero- and one-argument forms.
+      {"init_psci_relay", ABI::BoolFunction},
+      {"get_random_u64", ABI::WordFunction},
+      {"hyp_panic", ABI::NoReturnVoidFunction},
+      {"__kvm_nvhe_hyp_panic", ABI::NoReturnVoidFunction},
+      {"do_task_dead", ABI::NoReturnVoidFunction},
+      {"start_kernel", ABI::NoReturnVoidFunction},
+      {"__stack_chk_fail", ABI::NoReturnVoidFunction},
+      // include/linux/cpu.h declares the terminal CPU hotplug hook.
+      {"arch_cpu_idle_dead", ABI::NoReturnVoidFunction},
+      {"kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg},
+      {"kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg},
+      {"work_pending", ABI::UserReturnWork},
+      {"tramp_exit_native", ABI::ExceptionTrampoline},
+      {"tramp_exit_compat", ABI::ExceptionTrampoline},
+      {"init_kernel_el", ABI::BootModeInit},
+      {"init_el1", ABI::BootModeInit},
+      {"init_el2", ABI::BootModeInit},
+      {"__arm_smccc_smc", ABI::SmcccQuirk},
+      {"__arm_smccc_hvc", ABI::SmcccQuirk},
+      {"__arm_smccc_sve_check", ABI::SmcccSVECheck},
+      {"has_spectre_bhb_fw_mitigation", ABI::SpectreBHBHasFirmwareMitigation},
       {"__secondary_switched", ABI::MachineContinuation},
-      {"__stack_chk_fail", ABI::VoidFunction},
+      {"__bad_stack", ABI::MachineContinuation},
+      {"kretprobe_trampoline", ABI::MachineContinuation},
+      {"ret_to_user", ABI::MachineContinuation},
+      {"finish_ret_to_user", ABI::MachineContinuation},
+      {"__guest_exit", ABI::MachineContinuation},
+      {"__guest_exit_panic", ABI::MachineContinuation},
+      {"el0_sync", ABI::MachineContinuation},
+      {"el0_irq", ABI::MachineContinuation},
+      {"el0_error", ABI::MachineContinuation},
+      {"el0_sync_compat", ABI::MachineContinuation},
+      {"el0_irq_compat", ABI::MachineContinuation},
+      {"el0_error_compat", ABI::MachineContinuation},
+      {"el0_irq_naked", ABI::MachineContinuation},
+      {"el0_error_naked", ABI::MachineContinuation},
+      {"el0_sync_invalid", ABI::MachineContinuation},
+      {"el0_irq_invalid", ABI::MachineContinuation},
+      {"el0_fiq_invalid", ABI::MachineContinuation},
+      {"el0_error_invalid", ABI::MachineContinuation},
+      {"el0_fiq_invalid_compat", ABI::MachineContinuation},
+      {"el1_sync", ABI::MachineContinuation},
+      {"el1_trap", ABI::MachineContinuation},
+      {"el1_irq", ABI::MachineContinuation},
+      {"el1_error", ABI::MachineContinuation},
+      {"el1_sync_invalid", ABI::MachineContinuation},
+      {"el1_irq_invalid", ABI::MachineContinuation},
+      {"el1_fiq_invalid", ABI::MachineContinuation},
+      {"el1_error_invalid", ABI::MachineContinuation},
+      {"el2_sync", ABI::MachineContinuation},
+      {"el2_error", ABI::MachineContinuation},
       {"__swpan_entry_el0", ABI::MachineContinuation},
       {"__swpan_entry_el1", ABI::MachineContinuation},
       {"__swpan_exit_el0", ABI::MachineContinuation},
       {"__swpan_exit_el1", ABI::MachineContinuation},
-      {"__sync_icache_dcache", ABI::PageTableEntry},
-      // asm-generic/bug.h declares a returning void logger, even where
-      // printk returns int and panic never returns.
-      {"_printk", ABI::Printk},
-      {"_raw_spin_lock", ABI::RawSpinLock},
-      {"_raw_spin_lock_bh", ABI::RawSpinLock},
-      {"_raw_spin_lock_irq", ABI::RawSpinLock},
-      {"_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave},
-      {"_raw_spin_unlock", ABI::RawSpinLock},
-      {"_raw_spin_unlock_bh", ABI::RawSpinLock},
-      {"_raw_spin_unlock_irq", ABI::RawSpinLock},
-      {"_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore},
-      {"arch_cpu_idle", ABI::VoidFunction},
-      {"arch_cpu_idle.cfi", ABI::VoidFunction},
-      // include/linux/cpu.h declares the terminal CPU hotplug hook.
-      {"arch_cpu_idle_dead", ABI::NoReturnVoidFunction},
-      {"arch_cpu_idle_enter", ABI::VoidFunction},
-      {"arch_cpu_idle_exit", ABI::VoidFunction},
-      {"arch_local_irq_enable", ABI::VoidFunction},
-      {"arm64_notify_segfault", ABI::NotifySegfault},
-      {"blkcg_maybe_throttle_current", ABI::VoidFunction},
-      {"check_and_switch_context", ABI::SwitchMemoryContext},
-      {"clear_page", ABI::ClearPage},
-      {"copy_highpage", ABI::CopyHighPage},
-      {"copy_page", ABI::CopyPage},
-      {"copy_to_user_page", ABI::CopyToUserPage},
-      {"copy_user_highpage", ABI::CopyUserHighPage},
-      {"cpu_do_resume", ABI::SuspendRegisters},
-      {"cpu_do_suspend", ABI::SuspendRegisters},
-      {"cpu_hyp_init_features", ABI::VoidFunction},
-      {"cpu_hyp_reinit", ABI::KVMCPUReinit},
-      {"cpu_idle_poll", ABI::CPUIdlePoll},
-      {"cpu_init_hyp_mode", ABI::VoidFunction},
-      {"cpu_logical_map", ABI::LogicalCPUMap},
-      {"cpu_pm_enter", ABI::IntFunction},
-      {"cpu_pm_exit", ABI::IntFunction},
-      {"cpu_resume", ABI::TailBranchContinuation},
-      {"cpu_switch_to", ABI::TaskContextSwitch},
-      {"cpuhp_report_idle_dead", ABI::VoidFunction},
-      {"cpuidle_select", ABI::CPUIdleSelect},
-      {"crc32_le", ABI::CRC32},
-      {"crc32_le_base", ABI::CRC32},
-      {"create_hyp_mappings", ABI::KVMHypMappings},
-      {"ct_idle_enter", ABI::VoidFunction},
-      {"ct_idle_exit", ABI::VoidFunction},
-      {"dcache_clean_inval_poc", ABI::StartAndEnd},
-      {"dcache_clean_poc", ABI::StartAndEnd},
-      {"dcache_clean_pop", ABI::StartAndEnd},
-      {"dcache_clean_pou", ABI::StartAndEnd},
-      {"dcache_inval_poc", ABI::StartAndEnd},
-      {"default_idle_call", ABI::VoidFunction},
-      {"do_idle", ABI::VoidFunction},
-      {"do_notify_resume", ABI::NotifyResume},
-      {"do_task_dead", ABI::NoReturnVoidFunction},
-      {"el0_error", ABI::MachineContinuation},
-      {"el0_error_compat", ABI::MachineContinuation},
-      {"el0_error_invalid", ABI::MachineContinuation},
-      {"el0_error_naked", ABI::MachineContinuation},
-      {"el0_fiq_invalid", ABI::MachineContinuation},
-      {"el0_fiq_invalid_compat", ABI::MachineContinuation},
-      {"el0_irq", ABI::MachineContinuation},
-      {"el0_irq_compat", ABI::MachineContinuation},
-      {"el0_irq_invalid", ABI::MachineContinuation},
-      {"el0_irq_naked", ABI::MachineContinuation},
-      {"el0_sync", ABI::MachineContinuation},
-      {"el0_sync_compat", ABI::MachineContinuation},
-      {"el0_sync_invalid", ABI::MachineContinuation},
-      {"el1_error", ABI::MachineContinuation},
-      {"el1_error_invalid", ABI::MachineContinuation},
-      {"el1_fiq_invalid", ABI::MachineContinuation},
-      {"el1_irq", ABI::MachineContinuation},
-      {"el1_irq_invalid", ABI::MachineContinuation},
-      {"el1_sync", ABI::MachineContinuation},
-      {"el1_sync_invalid", ABI::MachineContinuation},
-      {"el1_trap", ABI::MachineContinuation},
-      {"el2_error", ABI::MachineContinuation},
-      {"el2_sync", ABI::MachineContinuation},
+      {"mutate_to_vhe", ABI::MachineContinuation},
       {"enter_vhe", ABI::MachineContinuation},
-      {"finish_ret_to_user", ABI::MachineContinuation},
-      {"finish_task_switch", ABI::FinishTaskSwitch},
-      {"flush_smp_call_function_from_idle", ABI::VoidFunction},
-      {"flush_smp_call_function_queue", ABI::FlushSMPCallQueue},
-      {"fortify_panic", ABI::FortifyPanic},
-      {"fpsimd_load_state", ABI::FPSIMDContext},
+      {"switch_to_vhe", ABI::MachineContinuation},
+      {"sdei_handler_abort", ABI::VoidFunction},
+      {"do_idle", ABI::VoidFunction},
+      {"cpu_do_idle", ABI::VoidFunction},
+      {"__cpu_suspend_exit", ABI::VoidFunction},
+      {"rcu_irq_enter_irqson", ABI::VoidFunction},
+      {"rcu_irq_exit_irqson", ABI::VoidFunction},
+      {"schedule", ABI::VoidFunction},
+      {"schedule_preempt_disabled", ABI::VoidFunction},
+      {"scheduler_tick", ABI::VoidFunction},
+      {"topology_scale_freq_tick", ABI::VoidFunction},
+      {"perf_event_task_tick", ABI::VoidFunction},
+      {"recalc_sigpending", ABI::VoidFunction},
+      {"local_bh_enable", ABI::VoidFunction},
+      {"task_work_run", ABI::VoidFunction},
+      {"fpsimd_save", ABI::VoidFunction},
       {"fpsimd_restore_current_state", ABI::VoidFunction},
-      {"fpsimd_save_and_flush_cpu_state", ABI::VoidFunction},
-      {"fpsimd_save_state", ABI::FPSIMDContext},
       {"fpsimd_save_user_state", ABI::VoidFunction},
-      {"get_safe_page", ABI::GetSafePage},
-      {"get_timer_map", ABI::KVMTimerMap},
-      {"has_spectre_bhb_fw_mitigation", ABI::SpectreBHBHasFirmwareMitigation},
-      {"hrtimer_cancel", ABI::HRTimerCancel},
-      {"init_el1", ABI::BootModeInit},
-      {"init_el2", ABI::BootModeInit},
-      {"init_kernel_el", ABI::BootModeInit},
-      {"invalidate_icache_range", ABI::RangeReturnsInt},
+      {"fpsimd_save_and_flush_cpu_state", ABI::VoidFunction},
+      {"mem_cgroup_handle_over_high", ABI::VoidFunction},
+      {"blkcg_maybe_throttle_current", ABI::VoidFunction},
+      {"mte_suspend_enter", ABI::VoidFunction},
+      {"kasan_report_async", ABI::VoidFunction},
+      {"vgic_v2_init_lrs", ABI::VoidFunction},
+      {"mlock_drain_local", ABI::VoidFunction},
+      {"migrate_disable", ABI::VoidFunction},
+      {"migrate_enable", ABI::VoidFunction},
+      {"__migrate_disable", ABI::VoidFunction},
+      {"__migrate_enable", ABI::VoidFunction},
+      {"___migrate_enable", ABI::VoidFunction},
+      {"rcu_idle_enter", ABI::VoidFunction},
+      {"rcu_idle_exit", ABI::VoidFunction},
+      {"kvm_arm_init_debug", ABI::VoidFunction},
+      {"kvm_vgic_init_cpu_hardware", ABI::VoidFunction},
+      {"preempt_schedule", ABI::VoidFunction},
+      {"preempt_schedule_common", ABI::VoidFunction},
+      {"preempt_schedule_notrace", ABI::VoidFunction},
+      {"flush_smp_call_function_queue", ABI::FlushSMPCallQueue},
+      {"__schedule", ABI::Schedule},
+      {"ftrace_dump", ABI::FtraceDump},
+      {"warn_slowpath_fmt", ABI::WarnSlowpathFormat},
+      {"binder_debug", ABI::BinderDebug},
+      {"_dev_emerg", ABI::DeviceLog},
+      {"_dev_alert", ABI::DeviceLog},
+      {"_dev_crit", ABI::DeviceLog},
+      {"_dev_err", ABI::DeviceLog},
+      {"_dev_warn", ABI::DeviceLog},
+      {"_dev_notice", ABI::DeviceLog},
+      {"_dev_info", ABI::DeviceLog},
+      {"warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint},
+      {"printk_nmi_enter", ABI::VoidFunction},
+      {"printk_nmi_exit", ABI::VoidFunction},
+      {"printk_nmi_direct_enter", ABI::VoidFunction},
+      {"printk_nmi_direct_exit", ABI::VoidFunction},
+      {"__printk_safe_enter", ABI::VoidFunction},
+      {"__printk_safe_exit", ABI::VoidFunction},
+      {"invoke_rcu_core_kthread", ABI::VoidFunction},
+      // An early return can leave X0 untouched. Use the same unread-X0
+      // body proof for these RCU helpers, not a forced empty prototype.
+      {"rcu_eqs_enter", ABI::RCUEnterCommon},
+      {"rcu_eqs_exit", ABI::RCUEnterCommon},
+      {"rcu_eqs_enter_common", ABI::RCUEnterCommon},
+      {"rcu_cleanup_after_idle", ABI::RCUEnterCommon},
+      {"invoke_rcu_core", ABI::RCUEnterCommon},
+      {"rcu_softirq_qs", ABI::RCUEnterCommon},
+      // The private context transition may be called only from idle.
+      // Its two source parameters are not necessarily physical arguments.
+      {"ct_kernel_enter", ABI::ContextTrackingTransition},
+      {"ct_kernel_exit", ABI::ContextTrackingTransition},
+      {"ct_kernel_enter_state", ABI::ContextTrackingState},
+      {"ct_kernel_exit_state", ABI::ContextTrackingState},
+      {"ct_irq_enter", ABI::VoidFunction},
+      {"ct_irq_exit", ABI::VoidFunction},
+      {"ct_irq_enter_irqson", ABI::VoidFunction},
+      {"ct_irq_exit_irqson", ABI::VoidFunction},
+      {"ct_nmi_enter", ABI::VoidFunction},
+      {"ct_nmi_exit", ABI::VoidFunction},
+      {"lock_release", ABI::LockRelease},
+      {"__init_rwsem", ABI::LockClassInit},
+      {"__mutex_init", ABI::LockClassInit},
+      {"__init_waitqueue_head", ABI::LockClassInit},
+      {"__init_swait_queue_head", ABI::LockClassInit},
+      {"freq_constraints_init", ABI::FrequencyConstraintsInit},
+      {"dev_pm_qos_constraints_allocate", ABI::DeviceQoSAllocate},
+      {"__key_link", ABI::KeyLink},
+      {"ufshpb_destroy_lu", ABI::UFSHPBDestroyLU},
+      {"_raw_spin_lock", ABI::RawSpinLock},
+      {"_raw_spin_lock_irq", ABI::RawSpinLock},
+      {"_raw_spin_lock_bh", ABI::RawSpinLock},
+      {"_raw_spin_unlock", ABI::RawSpinLock},
+      {"_raw_spin_unlock_irq", ABI::RawSpinLock},
+      {"_raw_spin_unlock_bh", ABI::RawSpinLock},
+      {"_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave},
+      {"_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore},
+      {"rcu_nmi_enter", ABI::VoidFunction},
+      {"rcu_nmi_exit", ABI::VoidFunction},
+      {"rcu_irq_enter", ABI::VoidFunction},
+      {"rcu_irq_exit", ABI::VoidFunction},
+      {"rcu_irq_enter.cfi", ABI::VoidFunction},
+      {"rcu_irq_exit.cfi", ABI::VoidFunction},
+      {"rcu_idle_enter.cfi", ABI::VoidFunction},
+      {"rcu_idle_exit.cfi", ABI::VoidFunction},
       {"irq_work_run", ABI::VoidFunction},
       {"irq_work_run.cfi", ABI::VoidFunction},
-      {"kretprobe_trampoline", ABI::MachineContinuation},
-      {"ktime_get", ABI::KernelTime},
-      {"kvm_arm_init_debug", ABI::VoidFunction},
-      {"kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg},
-      {"kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg},
-      {"kvm_skip_instr32", ABI::KVMSkipInstruction32},
-      {"kvm_timer_vcpu_load", ABI::KVMVCPUOperation},
-      {"kvm_timer_vcpu_put", ABI::KVMVCPUOperation},
-      {"kvm_vgic_init_cpu_hardware", ABI::VoidFunction},
-      {"kvm_vgic_load", ABI::KVMVCPUOperation},
-      {"kvm_vgic_put", ABI::KVMVCPUOperation},
-      {"lock_release", ABI::LockRelease},
-      {"mem_cgroup_handle_over_high", ABI::VoidFunction},
-      {"move_huge_pmd", ABI::MoveHugePMD},
-      {"mte_suspend_enter", ABI::VoidFunction},
-      {"mutate_to_vhe", ABI::MachineContinuation},
-      {"panic", ABI::Panic},
-      {"preempt_schedule", ABI::VoidFunction},
-      {"preempt_schedule_notrace", ABI::VoidFunction},
-      {"printk", ABI::Printk},
-      {"psci_0_2_get_version", ABI::UnsignedFunction},
-      {"psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter},
+      {"arch_cpu_idle", ABI::VoidFunction},
+      {"arch_cpu_idle.cfi", ABI::VoidFunction},
+      {"trace_hardirqs_on", ABI::VoidFunction},
+      {"trace_hardirqs_off", ABI::VoidFunction},
       {"quiet_vmstat", ABI::VoidFunction},
       {"quiet_vmstat.cfi", ABI::VoidFunction},
-      {"rcu_eqs_enter_common", ABI::RCUEnterCommon},
-      {"rcu_idle_enter", ABI::VoidFunction},
-      {"rcu_idle_enter.cfi", ABI::VoidFunction},
-      {"rcu_idle_exit", ABI::VoidFunction},
-      {"rcu_idle_exit.cfi", ABI::VoidFunction},
-      {"rcu_irq_enter", ABI::VoidFunction},
-      {"rcu_irq_enter.cfi", ABI::VoidFunction},
-      {"rcu_irq_enter_irqson", ABI::VoidFunction},
-      {"rcu_irq_exit", ABI::VoidFunction},
-      {"rcu_irq_exit.cfi", ABI::VoidFunction},
-      {"rcu_irq_exit_irqson", ABI::VoidFunction},
-      {"rcu_nocb_flush_deferred_wakeup", ABI::VoidFunction},
-      {"rcu_note_context_switch", ABI::RCUNoteContextSwitch},
-      {"rcu_note_context_switch.cfi", ABI::RCUNoteContextSwitch},
-      {"rcu_prepare_for_idle", ABI::RCUPrepareForIdle},
-      {"read_sanitised_ftr_reg", ABI::FeatureRegister},
-      {"ret_from_fork", ABI::TailBranchContinuation},
-      {"ret_to_user", ABI::MachineContinuation},
-      {"sched_ttwu_pending", ABI::PendingWakeups},
-      {"schedule", ABI::VoidFunction},
-      {"schedule_idle", ABI::VoidFunction},
-      {"secondary_entry", ABI::TailBranchContinuation},
-      {"secondary_startup", ABI::TailBranchContinuation},
-      {"shmem_read_header", ABI::SCMIReadHeader},
-      {"smccc_soc_init", ABI::IntFunction},
-      {"spectre_bhb_loop_affected", ABI::SpectreBHBLoops},
-      {"spectre_v4_enable_mitigation", ABI::EnableSpectreV4},
-      {"start_kernel", ABI::NoReturnVoidFunction},
-      {"switch_to_vhe", ABI::MachineContinuation},
-      {"sync_icache_aliases", ABI::AddressAndSize},
-      {"task_work_run", ABI::VoidFunction},
-      {"tick_check_broadcast_expired", ABI::IntFunction},
+      {"__sanitizer_cov_trace_pc", ABI::VoidFunction},
+      {"amu_scale_freq_tick", ABI::VoidFunction},
+      {"update_freq_counters_refs", ABI::VoidFunction},
+      {"arch_local_irq_enable", ABI::VoidFunction},
+      {"arch_cpu_idle_enter", ABI::VoidFunction},
+      {"arch_cpu_idle_exit", ABI::VoidFunction},
+      {"ct_idle_enter", ABI::VoidFunction},
+      {"ct_idle_exit", ABI::VoidFunction},
+      {"cpuhp_report_idle_dead", ABI::VoidFunction},
+      {"default_idle_call", ABI::VoidFunction},
       {"tick_nohz_idle_enter", ABI::VoidFunction},
-      {"tick_nohz_idle_exit", ABI::VoidFunction},
+      {"tick_nohz_idle_stop_tick", ABI::VoidFunction},
       {"tick_nohz_idle_restart_tick", ABI::VoidFunction},
       {"tick_nohz_idle_retain_tick", ABI::VoidFunction},
-      {"tick_nohz_idle_stop_tick", ABI::VoidFunction},
-      {"tlb_remove_table", ABI::TLBRemoveTable},
-      {"trace_cpu_idle", ABI::TraceCPUIdle},
-      {"trace_cpu_idle_rcuidle", ABI::TraceCPUIdle},
-      {"trace_hardirqs_off", ABI::VoidFunction},
-      {"trace_hardirqs_on", ABI::VoidFunction},
-      {"tramp_exit_compat", ABI::ExceptionTrampoline},
-      {"tramp_exit_native", ABI::ExceptionTrampoline},
+      {"tick_nohz_idle_exit", ABI::VoidFunction},
+      {"flush_smp_call_function_from_idle", ABI::VoidFunction},
+      {"rcu_nocb_flush_deferred_wakeup", ABI::VoidFunction},
+      {"schedule_idle", ABI::VoidFunction},
+      {"cpu_pm_enter", ABI::IntFunction},
+      {"cpu_pm_exit", ABI::IntFunction},
+      {"hyp_trace_init_events", ABI::IntFunction},
+      {"init_hyp_mode", ABI::IntFunction},
+      {"init_pkvm_host_sve_state", ABI::IntFunction},
+      {"smccc_soc_init", ABI::IntFunction},
+      {"tick_check_broadcast_expired", ABI::IntFunction},
+      {"psci_0_2_get_version", ABI::UnsignedFunction},
+      {"psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter},
+      {"__get_free_pages", ABI::AllocatePages},
+      {"get_free_pages_noprof", ABI::AllocatePages},
+      {"get_zeroed_page", ABI::AllocateZeroedPage},
+      {"get_zeroed_page_noprof", ABI::AllocateZeroedPage},
+      {"gfp_zone", ABI::GFPZone},
+      {"__alloc_pages_nodemask", ABI::NodePageAllocation},
+      {"__alloc_pages", ABI::NodePageAllocation},
+      {"__alloc_pages_noprof", ABI::NodePageAllocation},
+      {"arm64_notify_segfault", ABI::NotifySegfault},
+      {"do_notify_resume", ABI::NotifyResume},
+      {"cpu_logical_map", ABI::LogicalCPUMap},
+      {"read_sanitised_ftr_reg", ABI::FeatureRegister},
+      {"spectre_bhb_loop_affected", ABI::SpectreBHBLoops},
+      {"shmem_read_header", ABI::SCMIReadHeader},
+      {"__cfi_check", ABI::CFICheck},
+      {"__cfi_slowpath", ABI::CFISlowPath},
+      {"__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic},
+      {"__cfi_check_fail", ABI::CFICheckFail},
+      {"handle_cfi_failure", ABI::CFIFailureReport},
       {"uao_thread_switch", ABI::UserAccessOverride},
-      {"vgic_v3_load", ABI::KVMVCPUOperation},
-      {"vgic_v3_put", ABI::KVMVCPUOperation},
-      {"walt_ktime_clock", ABI::WALTClock},
-      {"warn_slowpath_fmt", ABI::WarnSlowpathFormat},
-      {"warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint},
-      {"warn_slowpath_null", ABI::WarnSlowpathNull},
-      {"work_pending", ABI::UserReturnWork},
-      {"wq_worker_waking_up", ABI::WorkerWakingUp}};
+      {"spectre_v4_enable_mitigation", ABI::EnableSpectreV4},
+      {"check_and_switch_context", ABI::SwitchMemoryContext},
+      {"__apply_alternatives", ABI::ApplyAlternatives},
+      {"__clean_dcache_area_poc", ABI::AddressAndSize},
+      {"__clean_dcache_area_pop", ABI::AddressAndSize},
+      {"__clean_dcache_area_pou", ABI::AddressAndSize},
+      {"__dma_inv_area", ABI::AddressAndSize},
+      {"__dma_clean_area", ABI::AddressAndSize},
+      {"__dma_flush_area", ABI::AddressAndSize},
+      {"__dma_map_area", ABI::DMAWithDirection},
+      {"__dma_unmap_area", ABI::DMAWithDirection},
+      {"__flush_icache_range", ABI::StartAndEnd},
+      {"__flush_cache_user_range", ABI::RangeReturnsLong},
+      {"caches_clean_inval_user_pou", ABI::RangeReturnsLong},
+      {"invalidate_icache_range", ABI::RangeReturnsInt},
+      {"dcache_clean_inval_poc", ABI::StartAndEnd},
+      {"dcache_inval_poc", ABI::StartAndEnd},
+      {"dcache_clean_poc", ABI::StartAndEnd},
+      {"dcache_clean_pop", ABI::StartAndEnd},
+      {"dcache_clean_pou", ABI::StartAndEnd}};
   const auto It = Fixed.find(Name);
   if (It != Fixed.end())
     return It->second;
@@ -712,106 +1325,286 @@ struct NameToken {
 std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
   static constexpr llvm::StringLiteral Prefixes[]{
       "_",
+      "account_process_tick",
+      "add_sibling_node_sorted",
+      "add_sit_entry",
+      "alloc_pages_exact",
       "alt_cb_patch_nops",
+      "amu_scale_freq_tick",
       "arch_cpu_idle",
       "arch_local_irq_enable",
+      "arch_timer_check_ool_workaround",
       "arm64_notify_",
       "arm64_serror_panic",
+      "arm_smccc_1_2_",
+      "armpmu_free_irq",
+      "binder_debug",
       "blkcg_maybe_throttle_current",
+      "bpf_rcu_read_",
+      "caches_clean_inval_user_pou",
+      "call_break_hook",
       "check_and_switch_context",
+      "check_class_changing",
+      "check_usemap_section_nr",
       "clear_page",
+      "collect_signal",
+      "compat_blkdev_ioctl",
+      "compat_ptr_ioctl",
+      "compat_sock_ioctl",
       "copy_",
       "cpu_",
       "cpuhp_report_idle_dead",
+      "cpuidle_reflect",
       "cpuidle_select",
+      "cpus_read_",
+      "cpus_write_",
       "crc32_",
-      "create_hyp_mappings",
+      "create_hyp_",
       "ct_idle_",
+      "ct_irq_",
+      "ct_kernel_",
+      "ct_nmi_",
       "d",
+      "efi_call_",
+      "efi_reboot",
+      "efi_virtmap_",
       "el0_",
+      "el0t_",
       "el1_",
+      "el1h_",
+      "el1t_",
       "el2_",
+      "el2h_",
+      "el2t_",
+      "elx_sync",
       "enter_vhe",
+      "ext4_compat_ioctl",
+      "ext4_ioctl",
+      "f2fs_handle_step_decompress",
+      "finalize_hyp_mode",
+      "find_virt_zone",
+      "finish_rcuwait",
       "finish_ret_to_",
       "finish_task_switch",
+      "fixup_debug_",
+      "fixup_guest_exit",
       "flush_smp_call_function_",
       "fortify_panic",
       "fpsimd_",
+      "free_pages_exact",
+      "free_unref_page",
+      "freq_constraints_init",
+      "fscrypt_get_test_dummy_key_identifier",
+      "ftrace_dump",
+      "get_boottime_timespec",
+      "get_free_pages",
+      "get_random_u64",
       "get_safe_page",
       "get_timer_map",
+      "get_zeroed_page",
+      "getrusage",
+      "gf128mul_4k_",
+      "gfp_zone",
+      "gh_hypercall_msgq_",
+      "gh_rm_call",
+      "ghash_do_update",
+      "gunyah_hypercall_msgq_",
+      "gunyah_rm_call",
+      "handle_cfi_failure",
       "has_spectre_bhb_fw_mitigation",
+      "hibernate_el2_vectors",
       "hrtimer_cancel",
-      "idmap_pg_dir",
+      "hrtimer_run_queues",
+      "hyp_panic",
+      "hyp_trace_init_events",
+      "idmap_",
+      "inet6_lookup_listener",
       "init_",
+      "invalidate_bh_lrus_cpu",
       "invalidate_icache_range",
+      "invoke_rcu_core",
+      "iomap_finish_ioends",
+      "ioremap_phys_range_hook",
+      "iounmap_phys_range_hook",
+      "ipi_setup",
+      "irq_chip_",
+      "irq_enter",
+      "irq_get_irqchip_state",
+      "irq_modify_status",
+      "irq_set_irqchip_state",
       "irq_work_run",
+      "irq_work_tick",
+      "its_make_vpe_",
       "kallsyms_names",
+      "kasan_init_hw_tags_cpu",
+      "kasan_report_async",
+      "kernel_neon_",
+      "kfree",
+      "kill_fasync",
+      "kimage_voffset",
       "kretprobe_trampoline",
       "kthread_exit",
       "ktime_get",
       "kunit_try_catch_throw",
+      "kvfree",
+      "kvm_arch_init",
+      "kvm_arch_vcpu_",
       "kvm_arm_init_debug",
+      "kvm_arm_init_hyp_services",
+      "kvm_arm_init_sve",
+      "kvm_arm_target_impl_cpu_init",
       "kvm_arm_timer_",
+      "kvm_hyp_handle_",
+      "kvm_hyp_init_protection",
+      "kvm_init_",
+      "kvm_iommu_init_hyp",
+      "kvm_page_relinquish",
+      "kvm_patch_physvirt_offset",
+      "kvm_set_ipa_limit",
       "kvm_skip_instr32",
-      "kvm_timer_vcpu_",
+      "kvm_timer_",
+      "kvm_update_va_mask",
+      "kvm_vcpu_",
       "kvm_vgic_",
       "linux_banner",
+      "local_bh_enable",
       "local_cpu_stop",
       "lock_release",
       "make_task_dead",
       "mem_cgroup_handle_over_high",
+      "memstart_addr",
+      "mgmt_device_found",
+      "migrate_",
+      "mlock_drain_local",
       "move_huge_pmd",
-      "mte_suspend_enter",
+      "mte_",
       "mutate_to_vhe",
+      "napi_disable",
+      "nf_tproxy_",
       "nmi_panic_self_stop",
       "panic",
+      "partition_irq_",
+      "pci_fixup_device",
+      "pcpu_dump_alloc_info",
+      "perf_event_task_tick",
+      "pkvm_destroy_hyp_vm",
+      "pkvm_device_pm_",
+      "pkvm_el2_mod_alloc_mod_direct",
+      "pkvm_host_set_stage2_memattr",
+      "pkvm_hyp_init_ptrauth",
+      "pkvm_init_hyp_services",
+      "pkvm_page_relinquish",
+      "pkvm_pgtable_stage2_map",
+      "pkvm_unmap_module_sections",
+      "poly1305_",
+      "polyval_mul_non4k",
+      "ppp_compat_ioctl",
+      "ppp_ioctl",
+      "prandom_u32",
       "preempt_schedule",
       "primary_entry",
       "printk",
       "psci_0_2_get_version",
       "psci_cpu_suspend_enter",
+      "pviommu_",
       "quiet_vmstat",
-      "rcu_eqs_enter_common",
+      "raise_ktimers_thread",
+      "raise_softirq",
+      "random_init_early",
+      "rcu_cleanup_after_idle",
+      "rcu_dynticks_eqs_",
+      "rcu_eqs_",
       "rcu_idle_",
       "rcu_irq_",
+      "rcu_nmi_",
       "rcu_nocb_flush_deferred_wakeup",
       "rcu_note_context_switch",
       "rcu_prepare_for_idle",
+      "rcu_qs",
+      "rcu_sched_clock_irq",
+      "rcu_softirq_qs",
       "read_sanitised_ftr_reg",
+      "read_wb_reg",
+      "recalc_sigpending",
+      "report_cfi_failure",
       "reserved_pg_dir",
       "ret_",
+      "run_local_timers",
+      "run_posix_cpu_timers",
       "rust_begin_unwind",
       "rust_helper_BUG",
       "rust_panic",
+      "sched_clock",
+      "sched_tick",
       "sched_ttwu_pending",
       "schedule",
+      "sdei_handler_abort",
       "secondary_",
+      "set_memory_",
+      "set_p",
+      "set_smp_ipi_range",
       "shmem_read_header",
+      "sk_free",
       "skb_",
       "smccc_soc_init",
+      "sme_",
+      "sock_ioctl",
+      "sparse_",
       "spectre_",
       "start_kernel",
+      "static_key_disable",
+      "static_key_enable",
       "stext",
+      "strncpy_from_user",
+      "strnlen_user",
+      "sun6i_r_intc_shutdown",
+      "sve_",
       "swapper_pg_dir",
       "switch_to_vhe",
+      "swsusp_arch_suspend_exit",
       "sync_icache_aliases",
+      "synchronize_rcu",
+      "syscore_resume",
+      "task_clock_event_",
       "task_work_run",
+      "tcp_tasklet_func",
+      "tick_cancel_sched_timer",
       "tick_check_broadcast_expired",
+      "tick_check_oneshot_broadcast_this_cpu",
+      "tick_irq_enter",
       "tick_nohz_idle_",
+      "tick_nohz_irq_enter",
+      "timer_restore_state",
+      "timer_save_state",
       "tlb_remove_table",
+      "tmigr_requires_handle_remote",
+      "topology_scale_freq_tick",
       "trace_cpu_idle",
       "trace_hardirqs_",
-      "tramp_exit_",
+      "tramp_exit",
       "tramp_pg_dir",
+      "tramp_vectors",
+      "tty_compat_ioctl",
+      "tty_ioctl",
       "uao_thread_",
+      "ufshpb_destroy_lu",
+      "update_freq_counters_refs",
+      "update_process_times",
       "usercopy_abort",
+      "vcpu_load",
+      "vcpu_put",
       "vectors",
-      "vgic_v3_",
+      "vfs_ioctl",
+      "vgic_",
+      "virt_efi_reset_system",
+      "vmalloc_to_pfn",
       "vpanic",
+      "wait_linear_map_split_to_ptes",
       "walt_ktime_clock",
       "warn_slowpath_",
       "work_pending",
-      "wq_worker_waking_up"};
+      "wq_worker_waking_up",
+      "write_wb_reg"};
   const auto Possible = [&](llvm::StringRef Fragment) {
     const auto Matches = [&](llvm::StringRef Prefix) {
       return Fragment.starts_with(Prefix) || Prefix.starts_with(Fragment);
@@ -822,7 +1615,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
   for (size_t I = 0; I < Result.size(); ++I) {
     const auto Token = Dictionary[I];
     const bool First = Token.empty() ||
-                       (llvm::StringRef("TtWwRrDdB").contains(Token.front()) &&
+                       (llvm::StringRef("TtWwRrDdBb").contains(Token.front()) &&
                         Possible(Token.drop_front()));
     Result[I] = {First, Token.size() == 1, Possible(Token),
                  Token.starts_with("t"), Token.ends_with("d")};
@@ -851,15 +1644,24 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
   std::optional<size_t> StartText, CreateTables, EnableMMU, NopCallback;
+  std::optional<size_t> PhysvirtCallback, HypVAUpdateCallback;
   std::optional<size_t> JumpStart, JumpEnd, KVMExStart, KVMExEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
+  std::optional<size_t> CFIStart, CFIEnd;
+  std::optional<size_t> SplitStart, SplitEnd, EntryTextEnd;
+  std::optional<size_t> FrameStart, FrameEnd, ExStart, ExEnd, TrampEnd;
+  bool FramePI = false, FrameEndPI = false;
   const auto FlatEntry = flatBootEntry(Bytes);
   ImageMarkers Image;
   std::optional<size_t> HypPhysvirtOffset, HypStart, HypEnd;
+  std::optional<size_t> KimageVoffset, MemstartAddr, HypPerCPUBase;
   std::vector<std::pair<size_t, std::string>> LinkerAddresses;
   std::vector<NamedRoutine> Routines;
   std::vector<std::pair<size_t, std::string>> ColdParts;
-  std::optional<size_t> KVMHostTable, RelaStart, RelaEnd, RelocateKernel;
+  std::optional<size_t> KVMHostTable, RelaStart, RelaEnd, RelrStart, RelrEnd;
+  std::optional<size_t> RelocateKernel;
+  bool RelrPI = false, RelrEndPI = false;
+  std::optional<size_t> HoldingPenRelease;
   bool AmbiguousRela = false;
   auto recordRela = [&](std::optional<size_t> &Slot, size_t Index) {
     if (Slot)
@@ -905,16 +1707,34 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       continue;
     const auto Symbol = Name.drop_front();
     const char Type = Name.front();
+    // Local BSS contributes only the PI page-table labels.
+    if (Type == 'b' && !Symbol.starts_with("__pi_init_"))
+      continue;
     if (Type == 'T' || Type == 'R') {
       if (Symbol == "__start___kvm_ex_table")
-        KVMExStart = I;
+        KVMExStart = KVMExStart ? Count : I;
       else if (Symbol == "__stop___kvm_ex_table")
-        KVMExEnd = I;
+        KVMExEnd = KVMExEnd ? Count : I;
     }
+    if (Type == 'T' &&
+        (Symbol == "__cfi_jt_start" || Symbol == "__cfi_jt_end")) {
+      auto &Bound = Symbol == "__cfi_jt_start" ? CFIStart : CFIEnd;
+      Bound = Bound ? Count : I;
+    }
+    if (Type == 'T' && Symbol == "__split_text_start")
+      SplitStart = SplitStart ? Count : I;
+    if (Type == 'T' && Symbol == "__split_text_end")
+      SplitEnd = SplitEnd ? Count : I;
+    if (Type == 'T' && Symbol == "__entry_text_end")
+      EntryTextEnd = EntryTextEnd ? Count : I;
     // A linker assignment inherits the preceding output section's type.
     // The page directories follow either data or executable trampoline text.
     if ((llvm::StringRef("TDRB").contains(Type) && isLinkerAddress(Symbol)) ||
-        (Type == 'T' && isVectorTable(Symbol)))
+        (llvm::StringRef("trdb").contains(Type) &&
+         Symbol.starts_with("__pi_") &&
+         (isInitPageTable(Symbol) || Symbol == "__pi___eh_frame_start" ||
+          Symbol == "__pi___eh_frame_end")) ||
+        ((Type == 'T' || Type == 't') && isVectorTable(Symbol)))
       LinkerAddresses.emplace_back(I, Symbol.str());
     if (Type == 'B' && Symbol == "__bss_stop")
       BSSStop = I;
@@ -922,7 +1742,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       BSSStart = I;
     if (Symbol == "_etext")
       Image.set(Image.EndText, I);
-    if (FlatEntry)
+    // EFI Images already describe their segments. Their PI code still
+    // refers to the linker boundaries inside the writable section.
+    if (FlatEntry || ((Symbol.starts_with("__init") || Symbol == "_sdata") &&
+                      llvm::StringRef("TDRB").contains(Type)))
       Image.record(Symbol, Type, I);
     else if (Type == 'T' && Symbol == "_sinittext")
       Image.set(Image.Init, I);
@@ -933,6 +1756,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         Text = I;
       else if (Symbol == "_stext")
         StartText = I;
+      else if (Symbol == "__entry_tramp_text_end")
+        TrampEnd = TrampEnd ? Count : I;
       else if (Symbol == "primary_entry" || Symbol == "stext")
         Image.set(Image.BootEntry, I);
       else if (Symbol == "__create_page_tables")
@@ -943,20 +1768,63 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         recordRela(RelocateKernel, I);
       else if (Type == 'T' && Symbol == "alt_cb_patch_nops")
         NopCallback = I;
+      else if (Type == 'T' && Symbol == "kvm_patch_physvirt_offset")
+        PhysvirtCallback = PhysvirtCallback ? Count : I;
+      else if (Type == 'T' && Symbol == "kvm_update_va_mask")
+        HypVAUpdateCallback = HypVAUpdateCallback ? Count : I;
+      else if (Symbol == "report_cfi_failure")
+        Symbols.HasCFIFailureHandler = true;
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
       if (auto ABI = routineABI(Symbol))
         Routines.push_back({Symbol.str(), I, *ABI});
-      else if (libc::isLinuxKernelNoReturnName(Symbol, Type == 'T') ||
+      else if (Symbol.starts_with("poly1305_") &&
+               Type ==
+                   ((Symbol == "poly1305_mult" || Symbol == "poly1305_splat")
+                        ? 't'
+                        : 'T'))
+        Routines.push_back({Symbol.str(), I, std::nullopt});
+      else if ((Type == 'T' &&
+                (Symbol == "primary_entry" || smcccBankABI(Symbol) ||
+                 isEL2VectorTable(Symbol) || isFirmwareEntryCandidate(Symbol) ||
+                 Symbol == "secondary_holding_pen" || isKPTIEntry(Symbol) ||
+                 Symbol == "__kvm_nvhe___host_exit" ||
+                 Symbol == "__kvm_nvhe___hyp_do_panic" ||
+                 Symbol == "dummy_tramp" ||
+                 Symbol == "__hyp_idmap_text_start" ||
+                 Symbol == "__kvm_nvhe___pkvm_init_switch_pgd" ||
+                 Symbol == "__guest_exit_restore_elr_and_panic" ||
+                 Symbol == "__kvm_nvhe___guest_exit_restore_elr_and_panic")) ||
+               ((Type == 'T' || Type == 't') &&
+                (isEL1VectorTable(Symbol) || Symbol == "tramp_exit" ||
+                 Symbol == "ret_to_kernel" || el1HandlerSlot(Symbol))) ||
+               (Type == 't' &&
+                (Symbol == "__secondary_too_slow" ||
+                 Symbol == "__no_granule_support" ||
+                 isStubContinuation(Symbol) || isEL2InvalidVector(Symbol))) ||
+               libc::isLinuxKernelNoReturnName(Symbol, Type == 'T') ||
                ((Symbol.starts_with("_R") || Symbol.starts_with("_ZN") ||
                  Symbol == "rust_begin_unwind" || Symbol == "rust_panic") &&
                 libc::isNoReturnFunction(Symbol)))
+        // Boot, hyp and SMCCC register contexts need byte and range evidence.
         // A flat Image has no ELF symbol table. Publish the exact spelling
         // so indexed and single-call lookups use the same contract.
         Routines.push_back({Symbol.str(), I, std::nullopt});
     } else if (Type == 'R' || Type == 'r' || Type == 'D' || Type == 'd') {
-      if (Symbol == "__alt_instructions")
+      if (Symbol == "__start___ex_table")
+        ExStart = ExStart ? Count : I;
+      else if (Symbol == "__stop___ex_table")
+        ExEnd = ExEnd ? Count : I;
+      else if (Symbol == "__eh_frame_start" ||
+               Symbol == "__pi___eh_frame_start") {
+        FrameStart = FrameStart ? Count : I;
+        FramePI = Symbol.starts_with("__pi_");
+      } else if (Symbol == "__eh_frame_end" ||
+                 Symbol == "__pi___eh_frame_end") {
+        FrameEnd = FrameEnd ? Count : I;
+        FrameEndPI = Symbol.starts_with("__pi_");
+      } else if (Symbol == "__alt_instructions")
         AltStart = I;
       else if (Symbol == "__alt_instructions_end")
         AltEnd = I;
@@ -978,6 +1846,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         Image.set(Image.RodataEnd, I);
       else if (Type == 'D' && Symbol == "__kvm_nvhe_hyp_physvirt_offset")
         HypPhysvirtOffset = I;
+      else if (Type == 'D' && Symbol == "kimage_voffset")
+        KimageVoffset = KimageVoffset ? Count : I;
+      else if (Type == 'D' && Symbol == "memstart_addr")
+        MemstartAddr = MemstartAddr ? Count : I;
+      else if (Type == 'D' && Symbol == "__kvm_nvhe_kvm_arm_hyp_percpu_base")
+        HypPerCPUBase = HypPerCPUBase ? Count : I;
       else if (Type == 'D' && Symbol == "__hyp_rodata_start")
         HypStart = I;
       else if (Type == 'D' && Symbol == "__hyp_rodata_end")
@@ -988,12 +1862,21 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         EData = I;
       else if (Symbol == "linux_banner")
         Banner = I;
+      else if (Type == 'D' && Symbol == "secondary_holding_pen_release")
+        HoldingPenRelease = HoldingPenRelease ? Count : I;
       else if (Symbol == "__kvm_nvhe_host_hcall")
         KVMHostTable = I;
       else if (Symbol == "__pi_rela_start" || Symbol == "__rela_start")
         recordRela(RelaStart, I);
       else if (Symbol == "__pi_rela_end" || Symbol == "__rela_end")
         recordRela(RelaEnd, I);
+      else if (Symbol == "__pi_relr_start" || Symbol == "__relr_start") {
+        RelrStart = RelrStart ? Count : I;
+        RelrPI = Symbol.starts_with("__pi_");
+      } else if (Symbol == "__pi_relr_end" || Symbol == "__relr_end") {
+        RelrEnd = RelrEnd ? Count : I;
+        RelrEndPI = Symbol.starts_with("__pi_");
+      }
     }
   }
   if ((!Text && (!StartText || !Image.EndText)) ||
@@ -1128,10 +2011,42 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.BugTable = address(*BugStart);
   if (BugEnd)
     Symbols.BugTableEnd = address(*BugEnd);
-  if (KVMExStart && KVMExEnd) {
+  if (KVMExStart && KVMExEnd && *KVMExStart < *KVMExEnd && *KVMExEnd < Count) {
     Symbols.KVMExStart = address(*KVMExStart);
     Symbols.KVMExEnd = address(*KVMExEnd);
   }
+  const auto interval =
+      [&](std::optional<size_t> First,
+          std::optional<size_t> Last) -> std::pair<va_t, va_t> {
+    if (!First || !Last || *First >= *Last || *Last >= Count)
+      return {};
+    auto Begin = address(*First), End = address(*Last);
+    if (!Begin || !End || *Begin >= *End)
+      return {};
+    return {*Begin, *End};
+  };
+  const auto [Packed, End] = interval(RelrStart, RelrEnd);
+  if (RelrPI == RelrEndPI && Packed && !((Packed | End) % 8)) {
+    Symbols.LinkerAddresses.emplace_back(Packed, RelrPI ? "__pi_relr_start"
+                                                        : "__relr_start");
+    Symbols.LinkerAddresses.emplace_back(End, RelrPI ? "__pi_relr_end"
+                                                     : "__relr_end");
+  }
+  Symbols.CFIJumpTable = interval(CFIStart, CFIEnd);
+  Symbols.SplitText = interval(SplitStart, SplitEnd);
+  // Unlike an inferred RW mapping, two coincident pairs of linker
+  // assignments identify exact, externally addressable boundaries.
+  if (!Image.Ambiguous) {
+    const auto Data = interval(Image.InitData, Image.EndInitData);
+    if (Data.first > ImageBase &&
+        (Data.first | Data.second) % branch::A64PageBytes == 0 &&
+        Data == interval(Image.EndInitCode, Image.Data))
+      Symbols.InitData = Data;
+  }
+  Symbols.ExceptionTable = interval(ExStart, ExEnd);
+  Symbols.FixupText = interval(TrampEnd, Image.EndText);
+  if (FramePI == FrameEndPI)
+    Symbols.EHFrame = interval(FrameStart, FrameEnd);
   if (JumpStart)
     Symbols.JumpTable = address(*JumpStart);
   if (JumpEnd)
@@ -1167,6 +2082,11 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     const auto End = Next < Count ? address(Next) : std::nullopt;
     return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
   };
+  if (HoldingPenRelease && *HoldingPenRelease < Count) {
+    const auto [At, Size] = bounds(*HoldingPenRelease);
+    if (Size >= 8)
+      Symbols.HoldingPenRelease = At;
+  }
   if (!AmbiguousRela && RelaStart && RelaEnd) {
     Symbols.RelaStart = address(*RelaStart);
     Symbols.RelaEnd = address(*RelaEnd);
@@ -1195,6 +2115,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   }
   if (NopCallback)
     Symbols.NopCallback = bounds(*NopCallback);
+  if (PhysvirtCallback && *PhysvirtCallback < Count)
+    Symbols.PhysvirtCallback = bounds(*PhysvirtCallback);
+  if (HypVAUpdateCallback && *HypVAUpdateCallback < Count)
+    Symbols.HypVAUpdateCallback = bounds(*HypVAUpdateCallback);
   if (EnableMMU) {
     va_t Create = InvalidVA;
     if (CreateTables)
@@ -1212,6 +2136,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
                         Image.Mapper ? bounds(*Image.Mapper).second : 0);
     }
   }
+  if (HypPerCPUBase && *HypPerCPUBase < Count && KimageVoffset &&
+      *KimageVoffset < Count && MemstartAddr && *MemstartAddr < Count)
+    Symbols.HypAlias = {bounds(*KimageVoffset), bounds(*MemstartAddr),
+                        bounds(*HypPerCPUBase)};
   if (HypPhysvirtOffset) {
     if (const auto [Addr, Size] = bounds(*HypPhysvirtOffset); Size == 8)
       Symbols.HypPhysvirtOffset = Addr;
@@ -1230,9 +2158,24 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (const auto [Entry, Size] = bounds(Index); Entry != InvalidVA)
         Symbols.KVMHostHandlers.push_back({std::move(Name), Entry, Size, true});
   }
-  for (auto &[Index, Name] : ColdParts)
+  for (auto &[Index, Name] : ColdParts) {
+    // The first .text.split label may share its address with both
+    // adjoining linker limits. Any other alias could be a callable entry.
+    size_t First = Index, After = Index + 1;
+    if (Symbols.SplitText.first < Symbols.SplitText.second &&
+        address(Index) == Symbols.SplitText.first) {
+      while (First && (First - 1 == SplitStart || First - 1 == EntryTextEnd))
+        --First;
+      while (After == SplitStart || After == EntryTextEnd)
+        ++After;
+    }
+    const auto PC = Symbols.linkedAddress(Index);
+    if ((First && Symbols.linkedAddress(First - 1) == PC) ||
+        (After < Count && Symbols.linkedAddress(After) == PC))
+      continue;
     if (const auto [Entry, Size] = bounds(Index); Size && Entry != InvalidVA)
       Symbols.ColdParts.push_back({std::move(Name), Entry, Size});
+  }
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
     if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA)
@@ -1356,21 +2299,36 @@ KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
   }
 }
 
-void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
-  Encoded.insert(Encoded.end(), Group.begin(), Group.end());
-  Ends.push_back({Limit, Encoded.size()});
+auto KernelTextNames::tokenReader() const {
+  return [this](uint8_t Id) {
+    const auto &T = Dictionary[Id];
+    const auto Size = Lengths[Id];
+    const char *Data =
+        Size <= sizeof(T.Bytes) ? T.Bytes : LongTokens.data() + T.Offset;
+    return llvm::StringRef(Data, Size);
+  };
 }
 
-bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
-                               llvm::StringRef Name) const {
-  const auto Limit = Ends[Index].Limit;
-  // The following label rules out a crossing, not padding before it.
-  // A final label without an upper bound cannot establish an interval.
-  if (Length &&
-      (Limit <= Address || Limit == InvalidVA || Length > Limit - Address))
-    return false;
-  return anyTextName(Index,
-                     [&](llvm::StringRef S) { return S.drop_front() == Name; });
+void KernelTextNames::append(va_t Limit, va_t Bound,
+                             llvm::ArrayRef<uint8_t> Group) {
+  Encoded.insert(Encoded.end(), Group.begin(), Group.end());
+  Ends.push_back({Limit, Bound, Encoded.size()});
+}
+
+// Section labels can share a group with a callable entry. They cannot name
+// the routine themselves or certify that spelling in a literal signature.
+static bool isTextBoundary(llvm::StringRef Name) {
+  return isLinkerAddress(Name) || Name == "__irqentry_text_start" ||
+         Name == "__exittext_begin" || Name == "__cfi_jt_start" ||
+         Name == "__cfi_jt_end" || Name == "__split_text_start" ||
+         Name == "__split_text_end" || Name == "__entry_text_end" ||
+         Name == "efi_header_end";
+}
+
+void visitTextLabels(const AArch64LinuxKernelMetadata &Kernel,
+                     llvm::function_ref<void(va_t, llvm::StringRef)> Visit) {
+  if (Kernel.EmbeddedTextNames)
+    Kernel.EmbeddedTextNames->visit(Kernel.EmbeddedTextStarts, Visit);
 }
 
 bool KernelTextNames::anyTextName(
@@ -1379,21 +2337,130 @@ bool KernelTextNames::anyTextName(
   size_t Pos = Index ? Ends[Index - 1].End : 0;
   const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
   NameBuffer Buffer;
-  const auto Get = [&](uint8_t Id) {
-    const auto &T = Dictionary[Id];
-    const auto Size = Lengths[Id];
-    const char *Data =
-        Size <= sizeof(T.Bytes) ? T.Bytes : LongTokens.data() + T.Offset;
-    return llvm::StringRef(Data, Size);
-  };
   while (Pos < End) {
-    const auto Spelling =
-        expandPaddedName(nextEncodedName(Bytes, Pos, Extended), Buffer, Get);
+    const auto Spelling = expandPaddedName(
+        nextEncodedName(Bytes, Pos, Extended), Buffer, tokenReader());
     if (!Spelling.empty() &&
         llvm::StringRef("TtWw").contains(Spelling.front()) && Accept(Spelling))
       return true;
   }
   return false;
+}
+
+void KernelTextNames::visit(
+    llvm::ArrayRef<va_t> Starts,
+    llvm::function_ref<void(va_t, llvm::StringRef)> Visit) const {
+  for (auto [Index, Address] : llvm::enumerate(Starts))
+    anyTextName(Index, [&](llvm::StringRef Spelling) {
+      Visit(Address, Spelling.drop_front());
+      return false;
+    });
+}
+
+llvm::ArrayRef<uint8_t> KernelTextNames::boundedGroup(size_t Index,
+                                                      va_t Address,
+                                                      uint64_t Length,
+                                                      bool Discovered) const {
+  const auto [Limit, Bound, End] = Ends[Index];
+  if (Bound != InvalidVA && (Bound <= Address || Length > Bound - Address))
+    return {};
+  // The following label rules out a crossing, not padding before it.
+  // A final label without an upper bound cannot establish an interval.
+  if (!Discovered && Length &&
+      (Limit <= Address || Limit == InvalidVA || Length > Limit - Address))
+    return {};
+  const size_t Begin = Index ? Ends[Index - 1].End : 0;
+  return llvm::ArrayRef(Encoded).slice(Begin, End - Begin);
+}
+
+std::string boundedTextLabel(const AArch64LinuxKernelMetadata &Kernel,
+                             va_t Address, uint64_t Length, bool AllowLocal) {
+  if (!Kernel.EmbeddedTextNames || !Length)
+    return {};
+  const auto &Starts = Kernel.EmbeddedTextStarts;
+  const auto It = llvm::lower_bound(Starts, Address);
+  if (It == Starts.end() || *It != Address)
+    return {};
+  return Kernel.EmbeddedTextNames->textLabel(It - Starts.begin(), Address,
+                                             Length, AllowLocal);
+}
+
+std::string KernelTextNames::textLabel(size_t Index, va_t Address,
+                                       uint64_t Length, bool AllowLocal) const {
+  const auto Bytes = boundedGroup(Index, Address, Length, false);
+  size_t Pos = 0;
+  const auto Tokens = nextEncodedName(Bytes, Pos, Extended);
+  NameBuffer Buffer;
+  const auto Spelling = expandPaddedName(Tokens, Buffer, tokenReader());
+  if (Pos != Bytes.size() || Spelling.empty() ||
+      (Spelling.front() != 'T' && !(AllowLocal && Spelling.front() == 't')))
+    return {};
+  const auto Name = Spelling.drop_front();
+  return isTextBoundary(Name) ? std::string() : Name.str();
+}
+
+bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
+                               llvm::StringRef Name, bool Discovered) const {
+  if (boundedGroup(Index, Address, Length, Discovered).empty() ||
+      isTextBoundary(Name))
+    return false;
+  return anyTextName(Index,
+                     [&](llvm::StringRef S) { return S.drop_front() == Name; });
+}
+
+// Mapping symbols from the separately linked PI image can survive objcopy's
+// prefixing, including both "$x" and "$x.N". A code marker is not a second
+// routine. Do not relax the unique-local rule for aliases elsewhere.
+bool KernelSymbols::piMappingPair(llvm::ArrayRef<uint8_t> Group) const {
+  size_t Pos = 0;
+  KernelName Mapping, Entry;
+  if (!expandName(nextEncodedName(Group, Pos, ExtendedNameLengths), Tokens,
+                  Mapping) ||
+      Pos == Group.size() ||
+      !expandName(nextEncodedName(Group, Pos, ExtendedNameLengths), Tokens,
+                  Entry) ||
+      Pos != Group.size() || !llvm::StringRef(Entry).starts_with("t__pi_"))
+    return false;
+  auto Label = llvm::StringRef(Mapping);
+  return Label.consume_front("t__pi_$x") &&
+         (Label.empty() || (Label.consume_front(".") && !Label.empty() &&
+                            llvm::all_of(Label, llvm::isDigit)));
+}
+
+bool KernelSymbols::hasDataPrefix(llvm::ArrayRef<uint8_t> Group,
+                                  llvm::StringRef Prefix,
+                                  bool LocalOnly) const {
+  size_t Pos = 0;
+  while (Pos < Group.size()) {
+    KernelName Name;
+    if (!expandName(nextEncodedName(Group, Pos, ExtendedNameLengths), Tokens,
+                    Name) ||
+        (Name.front() != 'd' && (LocalOnly || Name.front() != 'D')))
+      continue;
+    auto Label = llvm::StringRef(Name).drop_front();
+    // Objcopy also prefixes mapping symbols such as "$d" and "$d.1".
+    if (Label.consume_front(Prefix) && !Label.empty() && Label.front() != '$')
+      return true;
+  }
+  return false;
+}
+
+std::string KernelSymbols::entryName(llvm::ArrayRef<uint8_t> Group,
+                                     bool PublicOnly) const {
+  size_t Pos = 0;
+  while (Pos < Group.size()) {
+    KernelName Name;
+    if (!expandName(nextEncodedName(Group, Pos, ExtendedNameLengths), Tokens,
+                    Name) ||
+        !llvm::StringRef(PublicOnly ? "TW" : "TtWw").contains(Name.front()))
+      continue;
+    const auto Label = llvm::StringRef(Name).drop_front();
+    if (!isTextBoundary(Label) && !Label.starts_with("__typeid__") &&
+        !Label.ends_with(".cold") && Label != "__pi_$x" &&
+        !Label.contains("$x."))
+      return Label.str();
+  }
+  return {};
 }
 
 void KernelSymbols::forEachAddress(

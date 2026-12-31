@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ir/AArch64/AArch64PrivateRegisters.h"
+#include "AArch64LinuxCallProbes.h"
 #include "MIPS/MIPS16ReturnAdapter.h"
 #include "PipelineCallAbiDetail.h"
 #include "PipelineDebugReceivers.h"
@@ -20,6 +22,7 @@
 #include "PipelineSEHRuntimeMemory.h"
 #include "PipelineSourceStackAccesses.h"
 #include "PipelineTrimStorage.h"
+#include "X86/I386OutputCalls.h"
 #include "X86/X64CallRCX.h"
 #include "X86/X64FillReturn.h"
 
@@ -35,10 +38,14 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/low/ThumbCxxFrame.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxCallbacks.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxFormat.h"
 #include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -59,6 +66,7 @@
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
@@ -66,6 +74,8 @@
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
+#include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
 
@@ -79,6 +89,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -319,17 +331,80 @@ prepareSourceStackBody(const MedFunc &Source, const BinaryImage &Image,
 
 namespace {
 
+// The ABI role identifies a possible declaration. A unique definition
+// in this image must settle it, even when only its caller was selected.
+bool needsKernelBTF(AArch64LinuxRoutineABI ABI) {
+  return aarch64LinuxInetLookup(ABI) || aarch64LinuxMMIOTrace(ABI) ||
+         ABI == AArch64LinuxRoutineABI::KVMGuestSMCCC ||
+         ABI == AArch64LinuxRoutineABI::KVMIOMMUInitHyp ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Map ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Unmap ||
+         ABI == AArch64LinuxRoutineABI::KVMStage2Split ||
+         ABI == AArch64LinuxRoutineABI::KVMHostDonateGuestSGList;
+}
+
 std::optional<SourceFunctionTypeHint>
-linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
+linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
+                            bool VariadicForwarder = false) {
+  if (aarch64LinuxESRDispatch(ABI) || needsKernelBTF(ABI))
+    return std::nullopt;
   SourceCallTypeHint Call;
   auto &Hint = Call.Signature;
   const auto Word = NdType::makeInt(8, false);
   const auto U32 = NdType::makeInt(4, false);
-  if (ABI == AArch64LinuxRoutineABI::CRC32) {
+  if (aarch64LinuxIRQDispatch(ABI)) {
+    Hint = aarch64LinuxIRQSignature(ABI, /*Callback=*/false);
+  } else if (ABI == AArch64LinuxRoutineABI::Poly1305Init ||
+             ABI == AArch64LinuxRoutineABI::Poly1305Blocks ||
+             ABI == AArch64LinuxRoutineABI::Poly1305BlocksNeon ||
+             ABI == AArch64LinuxRoutineABI::Poly1305Emit) {
+    // arch/arm64/crypto/poly1305-glue.c, later lib/crypto/arm64/poly1305.h.
+    const auto Bytes = NdType::makePtr(NdType::makeInt(1, false));
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeVoid())}};
+    if (ABI == AArch64LinuxRoutineABI::Poly1305Init)
+      Hint.Parameters.push_back({"key", Bytes});
+    else if (ABI == AArch64LinuxRoutineABI::Poly1305Emit) {
+      Hint.Parameters.push_back({"digest", Bytes});
+      Hint.Parameters.push_back({"nonce", NdType::makePtr(U32)});
+    } else {
+      // The public wrappers take u32. The assembly siblings test X2
+      // before dispatch and consume X2 and X3 without first writing W2
+      // or W3. Preserve both full incoming carriers across the tail.
+      Hint.Parameters.push_back({"src", Bytes});
+      Hint.Parameters.push_back({"len", Word});
+      Hint.Parameters.push_back({"hibit", Word});
+    }
+  } else if (ABI == AArch64LinuxRoutineABI::CRC32) {
     Hint.ReturnType = U32;
     Hint.Parameters = {{"crc", U32},
                        {"buf", NdType::makePtr(NdType::makeInt(1, false))},
                        {"len", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::CheckClassChanging) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"runqueue", NdType::makePtr(NdType::makeNamedRecord("rq"))},
+        {"p", NdType::makePtr(NdType::makeNamedRecord("task_struct"))},
+        {"prev_class",
+         NdType::makePtr(NdType::makeNamedRecord("sched_class"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KillFAsync ||
+             ABI == AArch64LinuxRoutineABI::KillFAsyncRCU) {
+    const auto FA = NdType::makePtr(NdType::makeNamedRecord("fasync_struct"));
+    const auto Int = NdType::makeInt(4, true);
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"fp", ABI == AArch64LinuxRoutineABI::KillFAsync
+                                  ? NdType::makePtr(FA)
+                                  : FA},
+                       {"sig", Int},
+                       {"band", Int}};
+  } else if (ABI == AArch64LinuxRoutineABI::FileIoctl) {
+    // The command occupies W1, even when an unchanged compat command
+    // merges with a path that rewrote W1 and thereby cleared X1[63:32].
+    Hint.ReturnType = NdType::makeInt(8, true);
+    Hint.Parameters = {
+        {"file", NdType::makePtr(NdType::makeNamedRecord("file"))},
+        {"cmd", U32},
+        {"arg", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::PageTableEntry) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"pte", Word}};
@@ -361,17 +436,206 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {
         {"task", NdType::makePtr(NdType::makeNamedRecord("task_struct"))},
         {"cpu", NdType::makeInt(4, true)}};
-  } else if (ABI == AArch64LinuxRoutineABI::WALTClock) {
+  } else if (ABI == AArch64LinuxRoutineABI::WordFunction ||
+             ABI == AArch64LinuxRoutineABI::EFISaveFlags ||
+             ABI == AArch64LinuxRoutineABI::WALTClock ||
+             ABI == AArch64LinuxRoutineABI::EFIPrimaryOffset) {
     Hint.ReturnType = Word;
   } else if (ABI == AArch64LinuxRoutineABI::KernelTime) {
     Hint.ReturnType = NdType::makeInt(8, true);
+  } else if (ABI == AArch64LinuxRoutineABI::BootTimeTimespec ||
+             ABI == AArch64LinuxRoutineABI::TimekeepingRead ||
+             ABI == AArch64LinuxRoutineABI::TimekeepingClockRead) {
+    Hint.ReturnType = NdType::makeVoid();
+    if (ABI == AArch64LinuxRoutineABI::TimekeepingClockRead)
+      Hint.Parameters.push_back({"clock", NdType::makeInt(4, true)});
+    Hint.Parameters.push_back(
+        {"tp", NdType::makePtr(NdType::makeNamedRecord("timespec64"))});
+  } else if (ABI == AArch64LinuxRoutineABI::FreeUnrefPage ||
+             ABI == AArch64LinuxRoutineABI::FreePageOrder ||
+             ABI == AArch64LinuxRoutineABI::FreePagesOK ||
+             ABI == AArch64LinuxRoutineABI::FreePagesCore) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"page", NdType::makePtr(NdType::makeNamedRecord("page"))}};
+    if (ABI != AArch64LinuxRoutineABI::FreeUnrefPage)
+      Hint.Parameters.push_back({"order", U32});
+    if (ABI == AArch64LinuxRoutineABI::FreePagesOK)
+      Hint.Parameters.push_back({"fpi_flags", NdType::makeInt(4, true)});
+    else if (ABI == AArch64LinuxRoutineABI::FreePagesCore)
+      Hint.Parameters.push_back({"context", U32});
+  } else if (ABI == AArch64LinuxRoutineABI::StaticKeyUpdate) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"key", NdType::makePtr(NdType::makeNamedRecord("static_key"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::PerfClockEvent ||
+             ABI == AArch64LinuxRoutineABI::PerfClockEventAdd) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::PerfClockEventAdd
+                          ? NdType::makeInt(4, true)
+                          : NdType::makeVoid();
+    Hint.Parameters = {
+        {"event", NdType::makePtr(NdType::makeNamedRecord("perf_event"))},
+        {"flags", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::TCPTasklet) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"t", NdType::makePtr(NdType::makeNamedRecord("tasklet_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::TCPTaskletData) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"data", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::SocketFree) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"sk", NdType::makePtr(NdType::makeNamedRecord("sock"))}};
+  } else if (aarch64LinuxTProxy(ABI)) {
+    // net/netfilter/nf_tproxy.h: thoff and an IPv4 address are forwarded
+    // as words even on paths where no instruction writes W2 or W3. The
+    // enum occupies just the low word of the last stack slot.
+    using Kind = AArch64LinuxRoutineABI;
+    const auto Net = NdType::makePtr(NdType::makeNamedRecord("net"));
+    const auto SKB = NdType::makePtr(NdType::makeNamedRecord("sk_buff"));
+    const auto Sock = NdType::makePtr(NdType::makeNamedRecord("sock"));
+    const auto Inet6 = NdType::makePtr(NdType::makeNamedRecord("in6_addr"));
+    const auto Int = NdType::makeInt(4, true);
+    // The logical port is __be16. Keep the incoming W carrier intact:
+    // MOV, STP and REV16 can forward the high half before a consumer
+    // selects the low half. Do not assume the caller zero-extended it.
+    const auto Port = U32;
+    Hint.ReturnType = Sock;
+    if (ABI == Kind::TProxyTimeWait4)
+      Hint.Parameters = {{"net", Net},
+                         {"skb", SKB},
+                         {"laddr", U32},
+                         {"lport", Port},
+                         {"sk", Sock}};
+    else if (ABI == Kind::TProxyTimeWait6)
+      Hint.Parameters = {{"skb", SKB}, {"tproto", Int},  {"thoff", Int},
+                         {"net", Net}, {"laddr", Inet6}, {"lport", Port},
+                         {"sk", Sock}};
+    else {
+      const bool IPv6 = ABI == Kind::TProxyGetSock6;
+      const auto Address = IPv6 ? Inet6 : U32;
+      Hint.Parameters = {{"net", Net}, {"skb", SKB}};
+      if (IPv6)
+        Hint.Parameters.push_back({"thoff", Int});
+      Hint.Parameters.insert(
+          Hint.Parameters.end(),
+          {{"protocol", NdType::makeInt(1, false)},
+           {"saddr", Address},
+           {"daddr", Address},
+           {"sport", Port},
+           {"dport", Port},
+           {"in", NdType::makePtr(NdType::makeNamedRecord("net_device"))},
+           {"lookup_type", U32}});
+    }
+  } else if (ABI == AArch64LinuxRoutineABI::WorkCallback ||
+             ABI == AArch64LinuxRoutineABI::EFIRuntimeWork) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"work", NdType::makePtr(NdType::makeNamedRecord("work_struct"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::DRMPrivateObjectInit) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"dev", NdType::makePtr()},
+                       {"obj", NdType::makePtr()},
+                       {"state", NdType::makePtr()},
+                       {"funcs", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex) {
+    // drm_modes.h: GTF_K and GTF_2J each occupy the low word of an
+    // AAPCS64 stack slot. The padding between them is not an input.
+    const auto Int = NdType::makeInt(4, true);
+    Hint.ReturnType =
+        NdType::makePtr(NdType::makeNamedRecord("drm_display_mode"));
+    Hint.Parameters = {
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("drm_device"))},
+        {"hdisplay", Int},
+        {"vdisplay", Int},
+        {"vrefresh", Int},
+        {"interlaced", NdType::makeInt(1, false)},
+        {"margins", Int},
+        {"GTF_M", Int},
+        {"GTF_2C", Int},
+        {"GTF_K", Int},
+        {"GTF_2J", Int}};
+  } else if (ABI == AArch64LinuxRoutineABI::DRMModeSetInit ||
+             ABI == AArch64LinuxRoutineABI::DRMModeSetContext) {
+    // Even an empty acquire_fini in this configuration accepts the
+    // caller's acquisition context. The caller does not return its address.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"ctx", NdType::makePtr(NdType::makeNamedRecord(
+                                   "drm_modeset_acquire_ctx"))}};
+    if (ABI == AArch64LinuxRoutineABI::DRMModeSetInit)
+      Hint.Parameters.push_back({"flags", U32});
+  } else if (ABI == AArch64LinuxRoutineABI::FilemapRemoveFolio) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"folio", NdType::makePtr(NdType::makeNamedRecord("folio"))},
+        {"shadow", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::F2FSDecompressStep) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"ctx", NdType::makePtr(NdType::makeNamedRecord("bio_post_read_ctx"))},
+        {"in_task", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::FindVirtZone) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"occupied", Word}, {"zone_pfn", NdType::makePtr(Word)}};
+  } else if (ABI == AArch64LinuxRoutineABI::GF128TableMultiply) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"a", NdType::makePtr(NdType::makeNamedRecord("be128"))},
+        {"t", NdType::makePtr(NdType::makeNamedRecord("gf128mul_4k"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::PolyvalMultiply) {
+    Hint.ReturnType = NdType::makeVoid();
+    const auto Bytes = NdType::makePtr(NdType::makeInt(1, false));
+    Hint.Parameters = {{"op1", Bytes}, {"op2", Bytes}};
+  } else if (ABI == AArch64LinuxRoutineABI::GHashUpdate) {
+    Hint.ReturnType = NdType::makeVoid();
+    auto Character = NdType::makeInt(1, false);
+    Character->SourceName = "char";
+    Hint.Parameters = {
+        {"blocks", NdType::makeInt(4, true)},
+        {"dg", NdType::makePtr(Word)},
+        {"src", NdType::makePtr(Character)},
+        {"key", NdType::makePtr(NdType::makeNamedRecord("ghash_key"))},
+        {"head", NdType::makePtr(Character)}};
+  } else if (ABI == AArch64LinuxRoutineABI::DummyKeyIdentifier ||
+             ABI == AArch64LinuxRoutineABI::DummyKeyIdentifierStatus) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::DummyKeyIdentifierStatus
+                          ? NdType::makeInt(4, true)
+                          : NdType::makeVoid();
+    Hint.Parameters = {
+        {"key_identifier", NdType::makePtr(NdType::makeInt(1, false))}};
+  } else if (ABI == AArch64LinuxRoutineABI::PIParseCommandLine) {
+    Hint.ReturnType = NdType::makeVoid();
+    auto Character = NdType::makeInt(1, false);
+    Character->SourceName = "char";
+    Hint.Parameters = {{"cmdline", NdType::makePtr(Character)},
+                       {"parse_aliases", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::AtomicFetch ||
              ABI == AArch64LinuxRoutineABI::AtomicFetch64) {
     Hint.ReturnType = NdType::makeInt(
         ABI == AArch64LinuxRoutineABI::AtomicFetch64 ? 8 : 4, true);
     Hint.Parameters = {{"value", Hint.ReturnType}, {"ptr", NdType::makePtr()}};
-  } else if (ABI == AArch64LinuxRoutineABI::MemoryCopy) {
-    Hint.ReturnType = NdType::makePtr();
+  } else if (ABI == AArch64LinuxRoutineABI::ClearUser) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"dest", NdType::makePtr()}, {"count", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::CopyUserString ||
+             ABI == AArch64LinuxRoutineABI::UserStringLength) {
+    // The public uaccess routines, including the nofault wrappers, take
+    // a signed long count and can return a negative error.
+    Hint.ReturnType = NdType::makeInt(8, true);
+    if (ABI == AArch64LinuxRoutineABI::CopyUserString)
+      Hint.Parameters.push_back({"dest", NdType::makePtr()});
+    Hint.Parameters.push_back({"src", NdType::makePtr()});
+    Hint.Parameters.push_back({"count", Hint.ReturnType});
+  } else if (ABI == AArch64LinuxRoutineABI::IOMAPFinishIOEnds) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"ioend", NdType::makePtr(NdType::makeNamedRecord("iomap_ioend"))},
+        {"error", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::MemoryCopy ||
+             ABI == AArch64LinuxRoutineABI::CopyUser) {
+    Hint.ReturnType =
+        ABI == AArch64LinuxRoutineABI::CopyUser ? Word : NdType::makePtr();
     Hint.Parameters = {{"dest", NdType::makePtr()},
                        {"src", NdType::makePtr()},
                        {"count", Word}};
@@ -380,22 +644,38 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.Parameters = {{"dest", NdType::makePtr()},
                        {"value", NdType::makeInt(4, true)},
                        {"count", Word}};
-  } else if (ABI == AArch64LinuxRoutineABI::ClearPage) {
+  } else if (ABI == AArch64LinuxRoutineABI::MTEPageStorage) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"page_addr", NdType::makePtr()},
+                       {"tag_storage", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::ClearPage ||
+             ABI == AArch64LinuxRoutineABI::MTEPageClear) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"to", NdType::makePtr()}};
   } else if (ABI == AArch64LinuxRoutineABI::CopyPage ||
+             ABI == AArch64LinuxRoutineABI::MTEPageCopy ||
              ABI == AArch64LinuxRoutineABI::CopyHighPage ||
              ABI == AArch64LinuxRoutineABI::CopyUserHighPage) {
     Hint.ReturnType = NdType::makeVoid();
-    const auto Page = ABI == AArch64LinuxRoutineABI::CopyPage
-                          ? NdType::makePtr()
-                          : NdType::makePtr(NdType::makeNamedRecord("page"));
+    const bool HighPage = ABI == AArch64LinuxRoutineABI::CopyHighPage ||
+                          ABI == AArch64LinuxRoutineABI::CopyUserHighPage;
+    const auto Page = HighPage
+                          ? NdType::makePtr(NdType::makeNamedRecord("page"))
+                          : NdType::makePtr();
     Hint.Parameters = {{"to", Page}, {"from", Page}};
     if (ABI == AArch64LinuxRoutineABI::CopyUserHighPage) {
       Hint.Parameters.push_back({"vaddr", Word});
       Hint.Parameters.push_back(
           {"vma", NdType::makePtr(NdType::makeNamedRecord("vm_area_struct"))});
     }
+  } else if (ABI == AArch64LinuxRoutineABI::KPTIRemap ||
+             ABI == AArch64LinuxRoutineABI::KPTIRemapWithPTE) {
+    const auto Int = NdType::makeInt(4, true);
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"cpu", Int}, {"num_secondaries", Int}, {"temp_pgd", Word}};
+    if (ABI == AArch64LinuxRoutineABI::KPTIRemapWithPTE)
+      Hint.Parameters.push_back({"temp_pte_va", Word});
   } else if (ABI == AArch64LinuxRoutineABI::SwitchMemoryContext ||
              ABI == AArch64LinuxRoutineABI::SwitchMemoryContextCPU) {
     Hint.ReturnType = NdType::makeVoid();
@@ -416,8 +696,27 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {{"state", NdType::makePtr(NdType::makeNamedRecord(
                                      "sleep_stack_data"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::BootModeInit) {
-    Hint.ReturnType = U32;
+  } else if (aarch64LinuxBootModeRoutine(ABI)) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::BootModeInit ? U32 : Word;
+    if (ABI == AArch64LinuxRoutineABI::BootModeInitMMU)
+      Hint.Parameters = {{"mmu_on", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMHostEnter ||
+             ABI == AArch64LinuxRoutineABI::KVMHostPanic ||
+             ABI == AArch64LinuxRoutineABI::KVMForwardSMC ||
+             ABI == AArch64LinuxRoutineABI::KVMHostAbort ||
+             ABI == AArch64LinuxRoutineABI::KVMIOMMUHostDABT) {
+    const bool DABT = ABI == AArch64LinuxRoutineABI::KVMIOMMUHostDABT;
+    Hint.ReturnType = DABT ? NdType::makeInt(1, false) : NdType::makeVoid();
+    Hint.Parameters = {{"host_ctxt", NdType::makePtr(NdType::makeNamedRecord(
+                                         "kvm_cpu_context"))}};
+    if (DABT) {
+      Hint.Parameters.push_back({"esr", U32});
+      Hint.Parameters.push_back({"pa", Word});
+    } else if (ABI == AArch64LinuxRoutineABI::KVMHostPanic) {
+      Hint.Parameters.push_back({"spsr", Word});
+      Hint.Parameters.push_back({"elr", Word});
+      Hint.Parameters.push_back({"par", Word});
+    }
   } else if (ABI == AArch64LinuxRoutineABI::FinishTaskSwitch ||
              ABI == AArch64LinuxRoutineABI::FinishTaskSwitchWithRQ) {
     const auto RQ = NdType::makePtr(NdType::makeNamedRecord("rq"));
@@ -442,26 +741,242 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {
         {"timer", NdType::makePtr(NdType::makeNamedRecord("hrtimer"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::AuditSyscallEntry) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"major", NdType::makeInt(4, true)},
+                       {"a0", Word},
+                       {"a1", Word},
+                       {"a2", Word},
+                       {"a3", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::AuditSyscallExit) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"success", NdType::makeInt(4, true)},
+                       {"return_code", NdType::makeInt(8, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::CollectSignal) {
+    // The output changed from bool * to struct sigqueue **. Both versions
+    // pass an address; don't infer the pointed-to representation by name.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"sig", NdType::makeInt(4, true)},
+        {"list", NdType::makePtr(NdType::makeNamedRecord("sigpending"))},
+        {"info", NdType::makePtr(NdType::makeNamedRecord("kernel_siginfo"))},
+        {"timer_out", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::AddSITEntry) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"segno", U32},
+        {"head", NdType::makePtr(NdType::makeNamedRecord("list_head"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::TimerCheckWorkaround) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"type", U32}, {"arg", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::CheckUsemapSection) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"nid", NdType::makeInt(4, true)},
+                       {"usage", NdType::makePtr(NdType::makeNamedRecord(
+                                     "mem_section_usage"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::DebugRegisterRead ||
+             ABI == AArch64LinuxRoutineABI::DebugRegisterWrite) {
+    // arch/arm64/kernel/hw_breakpoint.c: both switches take two ints.
+    // The writer's ISB does not turn the selector or a log into a result.
+    const bool Write = ABI == AArch64LinuxRoutineABI::DebugRegisterWrite;
+    const auto Int = NdType::makeInt(4, true);
+    Hint.ReturnType = Write ? NdType::makeVoid() : Word;
+    Hint.Parameters = {{"reg", Int}, {"n", Int}};
+    if (Write)
+      Hint.Parameters.push_back({"val", Word});
+  } else if (ABI == AArch64LinuxRoutineABI::EFICheckFlags) {
+    // The diagnostic context changed from a name to a caller address.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"flags", Word}, {"caller", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::EFIReboot) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"mode", NdType::makeInt(4, true)},
+                       {"unused", NdType::makePtr(NdType::makeInt(1, true))}};
+  } else if (ABI == AArch64LinuxRoutineABI::EFIResetSystem) {
+    Hint = aarch64LinuxEFIResetSignature();
+  } else if (ABI == AArch64LinuxRoutineABI::CPUIdleReflect) {
+    Hint = aarch64LinuxIdleReflectSignature();
+  } else if (ABI == AArch64LinuxRoutineABI::RateLimit) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"rs", NdType::makePtr(NdType::makeNamedRecord("ratelimit_state"))},
+        {"func", NdType::makePtr(NdType::makeInt(1, true))}};
+  } else if (ABI == AArch64LinuxRoutineABI::TickUserMode ||
+             ABI == AArch64LinuxRoutineABI::AccountProcessTick) {
+    Hint.ReturnType = NdType::makeVoid();
+    if (ABI == AArch64LinuxRoutineABI::AccountProcessTick)
+      Hint.Parameters.push_back(
+          {"p", NdType::makePtr(NdType::makeNamedRecord("task_struct"))});
+    Hint.Parameters.push_back({"user_tick", NdType::makeInt(4, true)});
+  } else if (ABI == AArch64LinuxRoutineABI::RaiseSoftIRQ) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"nr", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::TimerMigrationCheck) {
+    Hint.ReturnType = NdType::makeInt(1, false);
+  } else if (ABI == AArch64LinuxRoutineABI::PCIFixupDevice) {
+    // drivers/pci/quirks.c: a skipped pass can leave the selector in W0.
+    // The dispatch loop does not return it or the last hook's X0.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"pass", U32},
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("pci_dev"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::PCIFixupDebugStart ||
+             ABI == AArch64LinuxRoutineABI::PCIFixupDebugReport) {
+    const auto Device = NdType::makePtr(NdType::makeNamedRecord("pci_dev"));
+    const auto Hook =
+        NdType::makePtr(NdType::makeFunc(NdType::makeVoid(), {Device}));
+    const auto Time = NdType::makeInt(8, true);
+    if (ABI == AArch64LinuxRoutineABI::PCIFixupDebugStart) {
+      Hint.ReturnType = Time;
+      Hint.Parameters = {{"dev", Device}, {"fn", Hook}};
+    } else {
+      Hint.ReturnType = NdType::makeVoid();
+      Hint.Parameters = {{"dev", Device}, {"calltime", Time}, {"fn", Hook}};
+    }
+  } else if (ABI == AArch64LinuxRoutineABI::GetResourceUsage) {
+    // kernel/sys.c, not the two-argument userspace API.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"task", NdType::makePtr(NdType::makeNamedRecord("task_struct"))},
+        {"who", NdType::makeInt(4, true)},
+        {"usage", NdType::makePtr(NdType::makeNamedRecord("rusage"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::AllocateExactPages) {
+    Hint.ReturnType = NdType::makePtr();
+    Hint.Parameters = {{"size", Word}, {"gfp_mask", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::FreeExactPages) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"virt", NdType::makePtr()}, {"size", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::FreeAllocation) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"addr", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::SparseInitNode) {
+    // mm/sparse.c: the loop and allocation failure paths share a
+    // buffer cleanup. Neither the residual nid nor its size is a result.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"nid", NdType::makeInt(4, true)},
+                       {"pnum_begin", Word},
+                       {"pnum_end", Word},
+                       {"map_count", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::SparseBufferInit) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"size", Word}, {"nid", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::SparseBufferFree ||
+             ABI == AArch64LinuxRoutineABI::SparseBufferAlloc) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::SparseBufferFree
+                          ? NdType::makeVoid()
+                          : NdType::makePtr();
+    Hint.Parameters = {{"size", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::LockClassInit) {
+    // A non-lockdep build can ignore the last two arguments in the
+    // callee. The caller still passes the name and the lock class key.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"lock", NdType::makePtr()},
+        {"name", NdType::makePtr(NdType::makeInt(1, true))},
+        {"key", NdType::makePtr(NdType::makeNamedRecord("lock_class_key"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::FrequencyConstraintsInit) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"qos", NdType::makePtr(NdType::makeNamedRecord("freq_constraints"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::DeviceQoSAllocate) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"dev", NdType::makePtr(NdType::makeNamedRecord("device"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::WakeIRQInsert) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"irq", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::UFSHPBDestroyLU) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"hba", NdType::makePtr(NdType::makeNamedRecord("ufs_hba"))},
+        {"sdev", NdType::makePtr(NdType::makeNamedRecord("scsi_device"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KeyLink) {
+    const auto Key = NdType::makePtr(NdType::makeNamedRecord("key"));
+    const auto Edit =
+        NdType::makePtr(NdType::makeNamedRecord("assoc_array_edit"));
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"keyring", Key}, {"key", Key}, {"_edit", NdType::makePtr(Edit)}};
+  } else if (ABI == AArch64LinuxRoutineABI::IRQModifyStatus) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"irq", U32}, {"clr", Word}, {"set", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::MgmtDeviceFound ||
+             ABI == AArch64LinuxRoutineABI::MgmtDeviceFoundWithInstant) {
+    // hci_core.h: the stack suffix is u16, pointer, u8 and (on newer
+    // kernels) a timestamp. No padding in the two narrow slots is live.
+    const auto Byte = NdType::makeInt(1, false);
+    const auto Bytes = NdType::makePtr(Byte);
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"hdev", NdType::makePtr(NdType::makeNamedRecord("hci_dev"))},
+        {"bdaddr", NdType::makePtr(NdType::makeNamedRecord("bdaddr_t"))},
+        {"link_type", Byte},
+        {"addr_type", Byte},
+        {"dev_class", Bytes},
+        {"rssi", NdType::makeInt(1, true)},
+        {"flags", U32},
+        {"eir", Bytes},
+        {"eir_len", NdType::makeInt(2, false)},
+        {"scan_rsp", Bytes},
+        {"scan_rsp_len", Byte}};
+    if (ABI == AArch64LinuxRoutineABI::MgmtDeviceFoundWithInstant)
+      Hint.Parameters.push_back({"instant", Word});
+  } else if (ABI == AArch64LinuxRoutineABI::SetSMPIpiRange) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"ipi_base", NdType::makeInt(4, true)},
+                       {"n", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::OptionalTracePointer) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"payload", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::KernelNEON) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeNamedRecord(
+                                     "user_fpsimd_state"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::ArmPMUFreeIRQ ||
+             ABI == AArch64LinuxRoutineABI::ArmPMUFreeIRQWithBank) {
+    Hint.ReturnType = NdType::makeVoid();
+    if (ABI == AArch64LinuxRoutineABI::ArmPMUFreeIRQWithBank)
+      Hint.Parameters.push_back(
+          {"armpmu", NdType::makePtr(
+                         NdType::makePtr(NdType::makeNamedRecord("arm_pmu")))});
+    Hint.Parameters.push_back({"irq", NdType::makeInt(4, true)});
+    Hint.Parameters.push_back({"cpu", NdType::makeInt(4, true)});
+  } else if (ABI == AArch64LinuxRoutineABI::NAPIDisable) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"n", NdType::makePtr(NdType::makeNamedRecord("napi_struct"))}};
   } else if (ABI == AArch64LinuxRoutineABI::RCUNoteContextSwitch ||
              ABI == AArch64LinuxRoutineABI::SchedulePreempt) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"preempt", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FtraceDump) {
+    // ftrace_dump_mode carries only nonnegative enumerators on arm64.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"oops_dump_mode", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::Schedule ||
              ABI == AArch64LinuxRoutineABI::ScheduleSignedMode) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"sched_mode", ABI == AArch64LinuxRoutineABI::Schedule
                                           ? U32
                                           : NdType::makeInt(4, true)}};
-  } else if (ABI == AArch64LinuxRoutineABI::RCUContextSwitchCPU) {
+  } else if (ABI == AArch64LinuxRoutineABI::ContextTrackingState) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"offset", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::RCUContextSwitchCPU ||
+             ABI == AArch64LinuxRoutineABI::OptionalCPU ||
+             ABI == AArch64LinuxRoutineABI::TickCancelSchedTimer) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"cpu", NdType::makeInt(4, true)}};
   } else if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueuePrivate) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"warn_cpu_offline", NdType::makeInt(1, false)}};
-  } else if (ABI == AArch64LinuxRoutineABI::Printk ||
-             ABI == AArch64LinuxRoutineABI::Panic ||
-             ABI == AArch64LinuxRoutineABI::WarnSlowpathFormat ||
-             ABI == AArch64LinuxRoutineABI::WarnSlowpathFormatTaint) {
+  } else if (VariadicForwarder && (ABI == AArch64LinuxRoutineABI::Printk ||
+                                   ABI == AArch64LinuxRoutineABI::Panic)) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::Printk
+                          ? NdType::makeInt(4, true)
+                          : NdType::makeVoid();
+    Hint.Parameters = {{"fmt", NdType::makePtr(NdType::makeInt(1, true))}};
+  } else if (aarch64LinuxFormatPrefix(ABI)) {
     // The format determines each call's variable tail, not the entry.
     return std::nullopt;
   } else if (ABI == AArch64LinuxRoutineABI::TLBRemoveTable) {
@@ -510,13 +1025,60 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   } else if (ABI == AArch64LinuxRoutineABI::AllocatePages) {
     Hint.ReturnType = Word;
     Hint.Parameters = {{"gfp_mask", U32}, {"order", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::AllocateZeroedPage) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"gfp_mask", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::GFPZone) {
+    Hint.ReturnType = U32;
+    Hint.Parameters = {{"flags", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::PSCICpuSuspendEnter) {
     Hint.ReturnType = NdType::makeInt(4, true);
     Hint.Parameters = {{"state", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMHypInitProtection) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"hyp_va_bits", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMIOMMUIdmap ||
+             ABI == AArch64LinuxRoutineABI::KVMIOMMUIdmapStatus) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::KVMIOMMUIdmapStatus
+                          ? NdType::makeInt(4, true)
+                          : NdType::makeVoid();
+    // kvm_pgtable_prot includes software bits above bit 31.
+    Hint.Parameters = {{"start", Word}, {"end", Word}, {"prot", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMIOMMUIdmapComplete) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"map", NdType::makeInt(1, false)}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMDestroyHypVM) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"host_kvm", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMHostStage2Memattr) {
+    // The source flag is bool, but the wrapper forwards a register to
+    // HVC. Keep its carrier: a MOV Wd,W1 zero-extends at the move, not at
+    // entry, and a full-width move must preserve X1. X2..X7 belong to
+    // the nested transfer, not to the host C entry.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"addr", Word}, {"force_nc", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::KVMHypMappings) {
     Hint.ReturnType = NdType::makeInt(4, true);
     const auto Pointer = NdType::makePtr();
     Hint.Parameters = {{"from", Pointer}, {"to", Pointer}, {"prot", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMHypExecMappings ||
+             ABI == AArch64LinuxRoutineABI::KVMHypIOMappings ||
+             ABI == AArch64LinuxRoutineABI::KVMHypPrivateMapping) {
+    // These take a physical base and size, not a virtual interval. The
+    // I/O wrapper returns two VAs. The inner helper can save all of X3
+    // or forward it unchanged to HVC. As with the stage-2 wrapper, retain
+    // the carrier, even though the source protection enum fits in W3.
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"phys_addr", Word}, {"size", Word}};
+    if (ABI == AArch64LinuxRoutineABI::KVMHypPrivateMapping) {
+      Hint.Parameters.push_back({"haddr", NdType::makePtr(Word)});
+      Hint.Parameters.push_back({"prot", Word});
+    } else {
+      const auto Out = NdType::makePtr(NdType::makePtr());
+      if (ABI == AArch64LinuxRoutineABI::KVMHypIOMappings)
+        Hint.Parameters.push_back({"kaddr", Out});
+      Hint.Parameters.push_back({"haddr", Out});
+    }
   } else if (ABI == AArch64LinuxRoutineABI::KVMTimerReadSysreg ||
              ABI == AArch64LinuxRoutineABI::KVMTimerWriteSysreg) {
     const auto VCPU = NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"));
@@ -527,6 +1089,11 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     } else {
       Hint.ReturnType = Word;
     }
+  } else if (ABI == AArch64LinuxRoutineABI::SmcccRegisterPair) {
+    Hint.ReturnType = NdType::makeVoid();
+    const auto Registers =
+        NdType::makePtr(NdType::makeNamedRecord("arm_smccc_1_2_regs"));
+    Hint.Parameters = {{"args", Registers}, {"res", Registers}};
   } else if (ABI == AArch64LinuxRoutineABI::SmcccQuirk) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
@@ -550,14 +1117,15 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
         {"thread_flags", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::LogicalCPUMap) {
     Hint.ReturnType = Word;
-    Hint.Parameters = {{"cpu", NdType::makeInt(4, true)}};
+    Hint.Parameters = {{"cpu", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::FeatureRegister) {
     Hint.ReturnType = Word;
     Hint.Parameters = {{"id", U32}};
   } else if (ABI == AArch64LinuxRoutineABI::SpectreBHBLoops) {
     Hint.ReturnType = NdType::makeInt(1, false);
     Hint.Parameters = {{"scope", NdType::makeInt(4, true)}};
-  } else if (ABI == AArch64LinuxRoutineABI::SpectreBHBHasFirmwareMitigation) {
+  } else if (ABI == AArch64LinuxRoutineABI::BoolFunction ||
+             ABI == AArch64LinuxRoutineABI::SpectreBHBHasFirmwareMitigation) {
     Hint.ReturnType = NdType::makeInt(1, false);
   } else if (ABI == AArch64LinuxRoutineABI::SmcccSVECheck) {
     Hint.ReturnType = Word;
@@ -566,50 +1134,293 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
     Hint.ReturnType = U32;
     Hint.Parameters = {
         {"shmem", NdType::makePtr(NdType::makeNamedRecord("scmi_shared_mem"))}};
-  } else if (ABI == AArch64LinuxRoutineABI::CFISlowPath ||
+  } else if (ABI == AArch64LinuxRoutineABI::CFIFailureReport) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"ptr", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::CFICheckFail ||
+             ABI == AArch64LinuxRoutineABI::CFIFailureHandler) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"data", NdType::makePtr()}, {"ptr", NdType::makePtr()}};
+    if (ABI == AArch64LinuxRoutineABI::CFIFailureHandler)
+      Hint.Parameters.push_back({"vtable", NdType::makePtr()});
+  } else if (ABI == AArch64LinuxRoutineABI::CFICheck ||
+             ABI == AArch64LinuxRoutineABI::CFISlowPath ||
              ABI == AArch64LinuxRoutineABI::CFISlowPathDiagnostic) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"type_id", Word}, {"target", NdType::makePtr()}};
-    if (ABI == AArch64LinuxRoutineABI::CFISlowPathDiagnostic)
+    if (ABI != AArch64LinuxRoutineABI::CFISlowPath)
       Hint.Parameters.push_back({"diag", NdType::makePtr()});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMGuestFault ||
+             ABI == AArch64LinuxRoutineABI::KVMAddressTranslation) {
+    const bool Translate = ABI == AArch64LinuxRoutineABI::KVMAddressTranslation;
+    Hint.ReturnType =
+        Translate ? NdType::makeVoid() : NdType::makeInt(1, false);
+    Hint.Parameters = {
+        {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))}};
+    if (Translate) {
+      Hint.Parameters.push_back({"op", U32});
+      Hint.Parameters.push_back({"vaddr", Word});
+    } else
+      Hint.Parameters.push_back({"exit_code", NdType::makePtr(Word)});
+  } else if (ABI == AArch64LinuxRoutineABI::DelayCycles) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"cycles", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::PerCPUAllocationDump) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"lvl", NdType::makePtr(NdType::makeInt(1, true))},
+        {"ai", NdType::makePtr(NdType::makeNamedRecord("pcpu_alloc_info"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMVGICv3SetLR) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"val", Word}, {"lr", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::FinishRCUWait) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"w", NdType::makePtr(NdType::makeNamedRecord("rcuwait"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMTimerState ||
+             ABI == AArch64LinuxRoutineABI::KVMTimerShouldFire ||
+             ABI == AArch64LinuxRoutineABI::KVMTimerUpdateIRQ ||
+             ABI == AArch64LinuxRoutineABI::KVMVGICMapActive) {
+    // arch_timer.c consumes the IRQ setter's status locally in WARN_ON.
+    // Only the two predicates carry a result out of this call chain.
+    const auto Flag = NdType::makeInt(1, false);
+    const bool Update = ABI == AArch64LinuxRoutineABI::KVMTimerUpdateIRQ;
+    const bool Active = ABI == AArch64LinuxRoutineABI::KVMVGICMapActive;
+    Hint.ReturnType =
+        Active || ABI == AArch64LinuxRoutineABI::KVMTimerShouldFire
+            ? Flag
+            : NdType::makeVoid();
+    if (Update || Active)
+      Hint.Parameters.push_back(
+          {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))});
+    if (Update)
+      Hint.Parameters.push_back({"new_level", Flag});
+    if (Active)
+      Hint.Parameters.push_back({"vintid", U32});
+    else
+      Hint.Parameters.push_back({"ctx", NdType::makePtr(NdType::makeNamedRecord(
+                                            "arch_timer_context"))});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMPSCIRelay ||
+             ABI == AArch64LinuxRoutineABI::KVMPSCIRelayID) {
+    Hint.ReturnType = NdType::makeInt(1, false);
+    Hint.Parameters = {{"host_ctxt", NdType::makePtr()}};
+    if (ABI == AArch64LinuxRoutineABI::KVMPSCIRelayID)
+      Hint.Parameters.push_back({"func_id", U32});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMPSCIHandler ||
+             ABI == AArch64LinuxRoutineABI::KVMPSCICPUOn) {
+    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::KVMPSCICPUOn
+                          ? NdType::makeInt(4, true)
+                          : Word;
+    Hint.Parameters = {{"func_id", Word}, {"host_ctxt", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMPSCICall) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {
+        {"fn", Word}, {"arg0", Word}, {"arg1", Word}, {"arg2", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMModuleLoad ||
+             ABI == AArch64LinuxRoutineABI::KVMModuleLoadToken) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"mod", NdType::makePtr()}};
+    if (ABI == AArch64LinuxRoutineABI::KVMModuleLoadToken)
+      Hint.Parameters.push_back({"token", NdType::makePtr(Word)});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMModuleUnmap ||
+             ABI == AArch64LinuxRoutineABI::KVMModuleUnmapFixed) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"secs_map", NdType::makePtr()},
+                       {"hyp_va_base", NdType::makePtr()}};
+    if (ABI == AArch64LinuxRoutineABI::KVMModuleUnmap)
+      Hint.Parameters.push_back({"nr_secs", NdType::makeInt(4, true)});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMModuleAllocDirect) {
+    Hint.ReturnType = NdType::makePtr();
+    Hint.Parameters = {{"start", Word}, {"end", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::VmallocToPFN) {
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"vmalloc_addr", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::GunyahMsgSend ||
+             ABI == AArch64LinuxRoutineABI::GunyahMsgRecv) {
+    const bool Send = ABI == AArch64LinuxRoutineABI::GunyahMsgSend;
+    const auto Ptr = NdType::makePtr();
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"capid", Word},
+        {Send ? "size" : "buff", Send ? Word : Ptr},
+        {Send ? "buff" : "size", Send ? Ptr : Word},
+        {Send ? "tx_flags" : "recv_size", Send ? Word : NdType::makePtr(Word)},
+        {"ready", NdType::makePtr(NdType::makeInt(1, false))}};
+  } else if (ABI == AArch64LinuxRoutineABI::GunyahRMCall) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    const auto Ptr = NdType::makePtr();
+    Hint.Parameters = {{"rm", Ptr},
+                       {"message_id", U32},
+                       {"req_buf", Ptr},
+                       {"req_buf_size", Word},
+                       {"resp_buf", NdType::makePtr(Ptr)},
+                       {"resp_buf_size", NdType::makePtr(Word)}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMTraceReserveEntry) {
+    Hint.ReturnType = NdType::makePtr(NdType::makeVoid());
+    Hint.Parameters = {{"length", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMTraceHostHCall ||
+             ABI == AArch64LinuxRoutineABI::KVMTraceHostHCallID) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"id", U32}};
+    if (ABI == AArch64LinuxRoutineABI::KVMTraceHostHCall)
+      Hint.Parameters.push_back({"invalid", NdType::makeInt(1, false)});
+  } else if (ABI == AArch64LinuxRoutineABI::KVMVPEResident ||
+             ABI == AArch64LinuxRoutineABI::KVMVPENonResident) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {
+        {"vpe", NdType::makePtr(NdType::makeNamedRecord("its_vpe"))}};
+    const auto Flag = NdType::makeInt(1, false);
+    if (ABI == AArch64LinuxRoutineABI::KVMVPEResident) {
+      Hint.Parameters.push_back({"g0en", Flag});
+      Hint.Parameters.push_back({"g1en", Flag});
+    } else
+      Hint.Parameters.push_back({"db", Flag});
+  } else if (ABI == AArch64LinuxRoutineABI::VGICSetPhysState ||
+             ABI == AArch64LinuxRoutineABI::VGICGetPhysLineLevel) {
+    // The setters consume irq_set_irqchip_state's W0 in WARN_ON. A
+    // returning warning does not forward that status to the caller.
+    const auto Flag = NdType::makeInt(1, false);
+    Hint.Parameters = {
+        {"irq", NdType::makePtr(NdType::makeNamedRecord("vgic_irq"))}};
+    if (ABI == AArch64LinuxRoutineABI::VGICSetPhysState) {
+      Hint.ReturnType = NdType::makeVoid();
+      Hint.Parameters.push_back({"state", Flag});
+    } else
+      Hint.ReturnType = Flag;
+  } else if (ABI == AArch64LinuxRoutineABI::KVMVGICv3State) {
+    // The v3 helpers receive the embedded CPU interface, not the vCPU
+    // itself or the stale X1 of a preceding hyp call.
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"cpu_if", NdType::makePtr(NdType::makeNamedRecord("vgic_v3_cpu_if"))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMVCPUHandler) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"host_ctxt", NdType::makePtr(NdType::makeNamedRecord(
+                                         "kvm_cpu_context"))}};
   } else if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+             ABI == AArch64LinuxRoutineABI::KVMVCPURun ||
+             ABI == AArch64LinuxRoutineABI::KVMVCPUCheckBlock ||
+             ABI == AArch64LinuxRoutineABI::KVMDebugSwitch ||
              ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD ||
              ABI == AArch64LinuxRoutineABI::KVMSkipInstruction32 ||
              ABI == AArch64LinuxRoutineABI::KVMVCPUOperation ||
+             ABI == AArch64LinuxRoutineABI::KVMArchVCPULoad ||
+             ABI == AArch64LinuxRoutineABI::KVMVGICv4Load ||
              ABI == AArch64LinuxRoutineABI::KVMTimerMap) {
-    Hint.ReturnType = ABI == AArch64LinuxRoutineABI::KVMGuestEntry ? Word
-                      : ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD
-                          ? NdType::makeInt(1, false)
-                          : NdType::makeVoid();
+    // __guest_enter saves a u64 exit code; the C wrappers in hyp/*/switch.c
+    // return an int even when the code has passed through a full X register.
+    if (ABI == AArch64LinuxRoutineABI::KVMGuestEntry)
+      Hint.ReturnType = Word;
+    else if (ABI == AArch64LinuxRoutineABI::KVMVCPURun ||
+             ABI == AArch64LinuxRoutineABI::KVMVCPUCheckBlock ||
+             ABI == AArch64LinuxRoutineABI::KVMVGICv4Load)
+      Hint.ReturnType = NdType::makeInt(4, true);
+    else if (ABI == AArch64LinuxRoutineABI::KVMLoadFPSIMD)
+      Hint.ReturnType = NdType::makeInt(1, false);
+    else
+      Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
         {"vcpu", NdType::makePtr(NdType::makeNamedRecord("kvm_vcpu"))}};
     if (ABI == AArch64LinuxRoutineABI::KVMTimerMap)
       Hint.Parameters.push_back(
           {"map", NdType::makePtr(NdType::makeNamedRecord("timer_map"))});
+    if (ABI == AArch64LinuxRoutineABI::KVMArchVCPULoad)
+      Hint.Parameters.push_back({"cpu", NdType::makeInt(4, true)});
+  } else if (ABI == AArch64LinuxRoutineABI::RandomInitEarly) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"command_line", NdType::makePtr(NdType::makeInt(1, true))}};
+  } else if (ABI == AArch64LinuxRoutineABI::EFIEnterKernel ||
+             ABI == AArch64LinuxRoutineABI::EFIEnterKernelMMU) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {
+        {"entrypoint", Word}, {"fdt_addr", Word}, {"fdt_size", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
-    // Its physical entry takes the EFI argument registers, including the
-    // variadic suffix. Keep ordinary variadic call analysis for that suffix.
-    return std::nullopt;
+    // Only publish a variadic entry with a verified physical transfer.
+    if (!VariadicForwarder)
+      return std::nullopt;
+    Hint.ReturnType = Word;
+    Hint.Parameters = {{"fn", NdType::makePtr()},
+                       {"name", NdType::makePtr(NdType::makeInt(1, true))}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMArchInit ||
+             ABI == AArch64LinuxRoutineABI::KVMInitStatus) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    if (ABI == AArch64LinuxRoutineABI::KVMArchInit)
+      Hint.Parameters = {{"opaque", NdType::makePtr()}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMInit) {
+    Hint.ReturnType = NdType::makeInt(4, true);
+    Hint.Parameters = {{"phys", Word},
+                       {"size", Word},
+                       {"nr_cpus", Word},
+                       {"per_cpu_base", NdType::makePtr(Word)},
+                       {"hyp_va_bits", U32}};
+  } else if (ABI == AArch64LinuxRoutineABI::KVMSwitchParams ||
+             ABI == AArch64LinuxRoutineABI::KVMSwitchPGD) {
+    // The first argument is a physical address, not a C pointer in
+    // the still-current address space.
+    Hint.ReturnType = NdType::makeVoid();
+    if (ABI == AArch64LinuxRoutineABI::KVMSwitchParams)
+      Hint.Parameters = {{"params_phys", Word}, {"continuation", Word}};
+    else
+      Hint.Parameters = {{"pgd", Word}, {"sp", Word}, {"continuation", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::TailBranchContinuation ||
              ABI == AArch64LinuxRoutineABI::MachineContinuation ||
+             ABI == AArch64LinuxRoutineABI::SDEICompleteResume ||
+             ABI == AArch64LinuxRoutineABI::KVMHostExit ||
              ABI == AArch64LinuxRoutineABI::UserReturnWork ||
              ABI == AArch64LinuxRoutineABI::ExceptionTrampoline ||
+             ABI == AArch64LinuxRoutineABI::ExceptionFrame ||
+             ABI == AArch64LinuxRoutineABI::ExceptionVectors ||
              ABI == AArch64LinuxRoutineABI::KVMCPUReinit ||
              ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
              ABI == AArch64LinuxRoutineABI::FlushSMPCallQueue ||
+             ABI == AArch64LinuxRoutineABI::NullaryVoidHook ||
+             ABI == AArch64LinuxRoutineABI::KVMGuestInitHook ||
              ABI == AArch64LinuxRoutineABI::VoidFunction) {
     Hint.ReturnType = NdType::makeVoid();
+  } else if (ABI == AArch64LinuxRoutineABI::SVEStatePair ||
+             ABI == AArch64LinuxRoutineABI::SVESaveFFR ||
+             ABI == AArch64LinuxRoutineABI::SVELoadFFR ||
+             ABI == AArch64LinuxRoutineABI::SVELoadQuads) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeVoid())},
+                       {"pfpsr", NdType::makePtr(U32)}};
+    if (ABI == AArch64LinuxRoutineABI::SVELoadQuads)
+      Hint.Parameters.push_back({"vq_minus_1", Word});
+    else if (ABI != AArch64LinuxRoutineABI::SVEStatePair)
+      Hint.Parameters.push_back({ABI == AArch64LinuxRoutineABI::SVESaveFFR
+                                     ? "save_ffr"
+                                     : "restore_ffr",
+                                 NdType::makeInt(4, true)});
+  } else if (ABI == AArch64LinuxRoutineABI::SVEFlushFFR) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"flush_ffr", NdType::makeInt(1, false)},
+                       {"vq_minus_1", Word}};
+  } else if (ABI == AArch64LinuxRoutineABI::SMEStateZT) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"state", NdType::makePtr(NdType::makeVoid())},
+                       {"zt", NdType::makeInt(4, true)}};
+  } else if (ABI == AArch64LinuxRoutineABI::SetVectorQuads) {
+    Hint.ReturnType = NdType::makeVoid();
+    Hint.Parameters = {{"vq_minus_1", Word}};
   } else if (ABI == AArch64LinuxRoutineABI::FPSIMDContext ||
-             ABI == AArch64LinuxRoutineABI::SuspendRegisters ||
+             ABI == AArch64LinuxRoutineABI::SVELoadFromFPSIMD) {
+    // FPSIMD restore uses X0 to compare FPCR, not to return the old value.
+    Hint.ReturnType = NdType::makeVoid();
+    const auto State = NdType::makeNamedRecord("user_fpsimd_state");
+    Hint.Parameters = {{"state", NdType::makePtr(State)}};
+    if (ABI == AArch64LinuxRoutineABI::SVELoadFromFPSIMD)
+      Hint.Parameters.push_back({"vq_minus_1", Word});
+  } else if (ABI == AArch64LinuxRoutineABI::SuspendRegisters ||
              ABI == AArch64LinuxRoutineABI::UserAccessOverride ||
+             ABI == AArch64LinuxRoutineABI::EnableMTE ||
              ABI == AArch64LinuxRoutineABI::EnableSpectreV4) {
     Hint.ReturnType = NdType::makeVoid();
-    const char *Record =
-        ABI == AArch64LinuxRoutineABI::FPSIMDContext      ? "user_fpsimd_state"
-        : ABI == AArch64LinuxRoutineABI::SuspendRegisters ? "cpu_suspend_ctx"
-        : ABI == AArch64LinuxRoutineABI::UserAccessOverride
-            ? "task_struct"
-            : "arm64_cpu_capabilities";
+    const char *Record = ABI == AArch64LinuxRoutineABI::SuspendRegisters
+                             ? "cpu_suspend_ctx"
+                         : ABI == AArch64LinuxRoutineABI::UserAccessOverride
+                             ? "task_struct"
+                             : "arm64_cpu_capabilities";
     Hint.Parameters = {
         {"state", NdType::makePtr(NdType::makeNamedRecord(Record))}};
   } else if (ABI == AArch64LinuxRoutineABI::CopyToUserPage) {
@@ -640,6 +1451,37 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI) {
   if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))
     return std::nullopt;
   return std::move(Hint);
+}
+
+// Both int(void) and int(u32) exist, including a return to the latter in
+// newer trees. The first joined straight-line step must replace X0 before
+// any call or branch. Its reads are exactly the incoming bytes used before
+// that write. No conclusion follows from a later call clobbering X0.
+std::optional<SourceFunctionTypeHint>
+hypInitProtectionSignature(const BinaryImage &Image, const LowFunc &Body) {
+  if (Body.AnalysisOnly || !Body.hasCompleteLiftCoverage() ||
+      !Body.UnsafeIndirectBranchAddresses.empty() || Body.Blocks.empty() ||
+      Body.Blocks.front().StartAddr != Body.Entry ||
+      !Body.Blocks.front().Preds.empty())
+    return std::nullopt;
+  const auto Effect = localRegisterEffect(Image, Body);
+  if (Effect.Incomplete || Effect.UnknownEntryReads ||
+      Effect.UnknownObservers || Effect.Blocks.empty() ||
+      Effect.Blocks.front().Steps.empty())
+    return std::nullopt;
+  const auto &Prefix = Effect.Blocks.front().Steps.front();
+  if (Prefix.Callee != InvalidVA || Prefix.UnknownCall ||
+      Prefix.UnknownTailCall || Prefix.FixedArguments || Prefix.TailCallee ||
+      Prefix.FixedTailCall || Prefix.Exits || !(Prefix.Kills & 1) ||
+      llvm::any_of(llvm::ArrayRef(Prefix.Reads).slice(1, 7),
+                   [](uint8_t Width) { return Width != 0; }))
+    return std::nullopt;
+  if (Prefix.Reads[0] == 4)
+    return linuxKernelRoutineSignature(
+        AArch64LinuxRoutineABI::KVMHypInitProtection);
+  if (Prefix.Reads[0] == 0)
+    return linuxKernelRoutineSignature(AArch64LinuxRoutineABI::IntFunction);
+  return std::nullopt;
 }
 
 // Linux cpu_idle_poll has an int result, but when no caller uses it the
@@ -1246,6 +2088,155 @@ void settleObjectRegions(
   });
 }
 
+/// A specialized kernel routine can still take its out-pointer in e.g. X4
+/// although neither X2 nor X3 is read on this build. Demand a proof only
+/// for a physical BL with an explicit hole before a determined argument.
+/// The callee need not be among the functions selected for decompilation.
+void settleSparseKernelCalls(
+    const BinaryImage &Image, PipelineResult &Result,
+    llvm::ArrayRef<LowFunc> Originals,
+    const std::map<va_t, llvm::ArrayRef<LowBlock>> &OriginalBlocks) {
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  const auto Eligible = [&](va_t Entry) {
+    return !Result.CallUserPrototypes.get().contains(Entry) &&
+           !Result.callArgumentSources().contains(Entry) &&
+           !Image.functionHasBytePatch(Entry);
+  };
+  using Slot = std::pair<MedVar *, GPRFamilyMask>;
+  std::map<va_t, llvm::SmallVector<Slot, 2>> Pending;
+  for (MedFunc &F : Result.MedFuncs) {
+    if (F.SkippedSSA || F.CallInfos.empty())
+      continue;
+    std::optional<UndeterminedCallValues> Values;
+    std::set<SourceCallOccurrenceKey> Transfers;
+    llvm::SmallDenseMap<int, const MedBlock *, 8> Blocks;
+    size_t Work = limits::ir::kSourceEntrySpillWork;
+    for (auto &Call : F.CallInfos) {
+      const auto N = Call.Args.size();
+      if (N < 4 || N > 8 || Call.IsIndirect || Call.SourceCallHint ||
+          Call.ArgumentsFromPrototype || Call.ArgumentsInCalleeRegisterOrder ||
+          Call.IntegerRegisterArgCount < static_cast<int>(N) ||
+          Call.FloatingRegisterArgCount > 0 || Call.VarArgFixedCount >= 0 ||
+          !Call.StackArgumentOffsets.empty() || Call.BlockId < 0 ||
+          Call.OpIdx < 0)
+        continue;
+      // X0-X1 can also carry implicit results. A missing suffix is not
+      // evidence of a slot: leave arity to the ordinary call recovery.
+      auto Middle = llvm::ArrayRef(Call.Args).drop_front(2).drop_back();
+      if (!llvm::any_of(
+              Middle,
+              [](const MedVar &V) { return V.Kind == MedVar::Unspecified; }) ||
+          Result.CallPrototypeArguments.get().contains(Call.TargetAddr) ||
+          !Eligible(Call.TargetAddr))
+        continue;
+      if (!Values) {
+        auto Low = OriginalBlocks.find(F.Entry);
+        if (Low == OriginalBlocks.end())
+          break;
+        for (const auto &B : Low->second)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::CALL)
+              if (auto Site = sourceCallOccurrenceKey(Op, Image.Arch))
+                Transfers.insert(*Site);
+        for (const auto &B : F.Blocks)
+          Blocks.try_emplace(B.Id, &B);
+        Values.emplace(F);
+      }
+      const MedBlock *B = Blocks.lookup(Call.BlockId);
+      if (!B || static_cast<size_t>(Call.OpIdx) >= B->Ops.size())
+        continue;
+      const MedOp &Op = B->Ops[Call.OpIdx];
+      if (Op.Opcode != NdOp::CALL || Op.IsTailCall || Op.SourceCallHint ||
+          !Op.NumInputs || !Op.Inputs[0].isConst() ||
+          Op.Inputs[0].ConstVal != Call.TargetAddr ||
+          !Transfers.contains(
+              {Op.Addr, Op.OriginSeq, NdOp::CALL, Call.TargetAddr}) ||
+          Values->contains(Call.Args.back(), Work) || !Work)
+        continue;
+      for (size_t I = 2; I + 1 < N; ++I)
+        if (Values->contains(Call.Args[I], Work))
+          Pending[Call.TargetAddr].emplace_back(&Call.Args[I],
+                                                GPRFamilyMask{1} << I);
+    }
+  }
+  if (Pending.empty())
+    return;
+
+  // Visit each distinct target once per wave. Keep only masks between
+  // waves: a bounded lift of an omitted body expires after its visit.
+  std::map<va_t, const LowFunc *> Selected;
+  for (const LowFunc &F : Originals)
+    Selected.try_emplace(F.Entry, &F);
+  const auto Visit = [&](const auto &Entries, auto Inspect) {
+    llvm::SmallVector<va_t, 4> Missing;
+    for (va_t Entry : Entries)
+      if (const auto It = Selected.find(Entry); It != Selected.end()) {
+        if (!It->second->AnalysisOnly)
+          Inspect(*It->second);
+      } else
+        Missing.push_back(Entry);
+    if (!Missing.empty())
+      visitOmittedCallSignatureBodies(Image, Result, Missing, Inspect);
+  };
+
+  // An early call can precede the first local writes to the missing
+  // registers. Follow one level only. A contract restricts observations,
+  // never kills: even after a no-argument call the body can read X2/X3.
+  std::map<va_t, GPRFamilyMask> Fixed;
+  const auto Inputs = [&](const LowFunc &F) {
+    std::optional<va_t> First;
+    for (const LowBlock &B : F.Blocks)
+      for (const LowOp &Op : B.Ops) {
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        va_t Target = Op.Inputs[0].Offset;
+        if (!Eligible(Target))
+          continue;
+        if (const auto It = Kernel.RoutineABIs.find(Target);
+            It != Kernel.RoutineABIs.end() &&
+            (It->second == AArch64LinuxRoutineABI::VoidFunction ||
+             It->second == AArch64LinuxRoutineABI::NoReturnVoidFunction))
+          Fixed.try_emplace(Target, 0);
+        else if (!First && &B == &F.Blocks.front())
+          First = Target;
+      }
+    return First;
+  };
+  const auto Apply = [&](const LowFunc &F) {
+    auto Mask = unreadAArch64Arguments(Image, F, Fixed);
+    bool Missing = false;
+    for (const auto &[Arg, Bit] : Pending.at(F.Entry)) {
+      if (Mask & Bit)
+        *Arg =
+            MedVar::makeConst(0, Arg->Size, ConstantAddressProvenance::Scalar);
+      else
+        Missing = true;
+    }
+    return Missing;
+  };
+  std::set<va_t> Helpers;
+  llvm::SmallVector<va_t, 4> Retry;
+  Visit(llvm::make_first_range(Pending), [&](const LowFunc &F) {
+    auto First = Inputs(F);
+    if (Apply(F) && First &&
+        Helpers.size() <
+            limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads) {
+      Helpers.insert(*First);
+      Retry.push_back(F.Entry);
+    }
+  });
+  std::map<va_t, GPRFamilyMask> Proven;
+  Visit(Helpers, [&](const LowFunc &F) {
+    Inputs(F);
+    if (auto Unread = unreadAArch64Arguments(Image, F, Fixed))
+      Proven.emplace(F.Entry, ~Unread);
+  });
+  if (!Proven.empty()) {
+    Fixed.merge(Proven);
+    Visit(Retry, [&](const LowFunc &F) { Apply(F); });
+  }
+}
+
 } // namespace
 
 void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
@@ -1305,35 +2296,45 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     if (Image.Arch == Arch::X86 && Image.abiFormat() == BinaryFormat::COFF)
       markRegistrationFilterSaves(Func);
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
-    // Some lockdep builds never consume the historical nested argument
-    // in x1, but still consume the return address in x2. Keep its position.
+    // A specialized-away register must not shift later arguments. Keep the
+    // position of lockdep's nested flag before the return address, or the
+    // preferred NUMA node before the nodemask. Never replace a supplied word.
     if (Image.AArch64LinuxKernel && !Result.CallUnreadGPRs.get().empty()) {
       std::optional<UndeterminedCallValues> Values;
       size_t Work = limits::ir::kSourceEntrySpillWork;
       for (auto &Call : Func.CallInfos) {
         // Args may have been trimmed after the register-bank estimate.
-        if (Call.IsIndirect || Call.SourceCallHint || Call.Args.size() != 3 ||
-            Call.IntegerRegisterArgCount < 3 ||
+        if (Call.IsIndirect || Call.SourceCallHint ||
+            (Call.Args.size() != 3 && Call.Args.size() != 4) ||
+            Call.IntegerRegisterArgCount < static_cast<int>(Call.Args.size()) ||
             Call.FloatingRegisterArgCount > 0 ||
             !Call.StackArgumentOffsets.empty() || Call.ArgumentsFromPrototype ||
             Call.ArgumentsInCalleeRegisterOrder)
           continue;
+        const unsigned Position = Call.Args.size() - 2;
         const auto Proof = Result.CallUnreadGPRs.find(Call.TargetAddr);
-        if (Proof == Result.CallUnreadGPRs.end() || !(Proof->second & 2))
+        if (Proof == Result.CallUnreadGPRs.end() ||
+            !(Proof->second & (GPRFamilyMask{1} << Position)))
           continue;
         const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+        const auto Expected = Position == 1
+                                  ? AArch64LinuxRoutineABI::LockRelease
+                                  : AArch64LinuxRoutineABI::NodePageAllocation;
         if (const auto It = ABIs.find(Call.TargetAddr);
-            It == ABIs.end() ||
-            It->second != AArch64LinuxRoutineABI::LockRelease)
+            It == ABIs.end() || It->second != Expected)
           continue;
         if (!Values)
           Values.emplace(Func);
-        if (Values->contains(Call.Args[1], Work))
-          Call.Args[1] = MedVar::makeConst(0, Call.Args[1].Size,
-                                           ConstantAddressProvenance::Scalar);
+        MedVar &Argument = Call.Args[Position];
+        if (Values->contains(Argument, Work))
+          Argument = MedVar::makeConst(0, Argument.Size,
+                                       ConstantAddressProvenance::Scalar);
       }
     }
   }
+  if (Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel &&
+      !Image.IsRelocatable)
+    settleSparseKernelCalls(Image, Result, Originals, OriginalBlocks);
   // A pair-aligned wide argument leaves the lane before it unset.  Where a
   // callee's body never reads such a position, its callers pass zero there
   // instead of the value no one determined.  Every proof reads the bodies as
@@ -1877,6 +2878,219 @@ struct ARM64SourceFrames {
   }
 };
 
+enum class I386Visitor { None, Predicate, Visit, Next };
+
+I386Visitor
+forwardedI386Visitor(llvm::ArrayRef<LowOp> Before,
+                     const DWARFDebugContext::I386RegisterForward &Call) {
+  const auto Base = Call.RecordRegister ? Call.RecordRegister : x86reg::RBP;
+  const auto Reload = [&](uint64_t Reg, int8_t Offset) {
+    const int Disp = Offset + (Call.RecordRegister ? 0 : 8);
+    const size_t Count = Disp ? 5 : 4;
+    if (Before.size() < Count)
+      return false;
+    const auto Ops = Before.take_back(Count);
+    const auto &Copy = Ops.back();
+    if (Ops.front().Addr != Copy.Addr || Copy.Opcode != NdOp::COPY ||
+        Copy.Output != NdVar::reg(Reg, 4) ||
+        Copy.Inputs[0] != Ops[Count - 2].Output ||
+        !i386WordLoad(Ops.drop_back(), Base, Disp))
+      return false;
+    Before = Before.drop_back(Count);
+    return true;
+  };
+  // For a one-input dispatch the target occupies EDX. Match its load
+  // after the EAX copy, not a prior arithmetic result or an entry value.
+  const bool Visit =
+      Call.NextMethodOffset && Reload(Call.TargetRegister, Call.TargetOffset);
+  if (Call.NextMethodOffset && !Visit &&
+      !Reload(Call.TargetRegister, *Call.NextMethodOffset))
+    return I386Visitor::None;
+  if (Before.empty())
+    return I386Visitor::None;
+  const auto &Move = Before.back();
+  if (Move.Opcode != NdOp::COPY || Move.Output != NdVar::reg(x86reg::RAX, 4) ||
+      Move.Inputs[0] != NdVar::reg(Call.CursorRegister, 4))
+    return I386Visitor::None;
+  if (Call.NextMethodOffset)
+    return Visit ? I386Visitor::Visit : I386Visitor::Next;
+  Before = Before.drop_back();
+
+  // The loop may preserve its previous node between the member loads
+  // and the cursor copy. Accept only a frame spill and a move into that
+  // same unrelated saved register, never a clobber of either input.
+  if (Call.RecordRegister && Before.size() >= 5 &&
+      Before.back().Opcode == NdOp::COPY &&
+      Before.back().Inputs[0] == NdVar::reg(x86reg::RAX, 4)) {
+    const auto Save = Before.take_back(5);
+    const auto Dest = Save.back().Output;
+    const auto &Store = Save[3];
+    const auto Offset = int64_t(Save[1].Inputs[1].Offset);
+    if ((Dest != NdVar::reg(x86reg::RBX, 4) &&
+         Dest != NdVar::reg(x86reg::RSI, 4) &&
+         Dest != NdVar::reg(x86reg::RDI, 4)) ||
+        Dest == NdVar::reg(Call.RecordRegister, 4) ||
+        Dest == NdVar::reg(Call.CursorRegister, 4) ||
+        Store.Opcode != NdOp::STORE ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0] != Save[2].Output || Store.Inputs[1] != Dest ||
+        Store.Addr != Save.front().Addr || Offset >= 0 || Offset % 4 ||
+        !i386WordAddress(Save.take_front(3), x86reg::RBP, Offset))
+      return I386Visitor::None;
+    Before = Before.drop_back(Save.size());
+  }
+
+  return Reload(Call.TargetRegister, Call.TargetOffset) &&
+                 Reload(x86reg::RDX, Call.ContextOffset)
+             ? I386Visitor::Predicate
+             : I386Visitor::None;
+}
+
+// The compiler can omit stack call-site DIEs. Do not infer the suffix
+// from the caller's prototype alone: require one matching PUSH [ebp+k]
+// for each incoming word, in reverse stack order and without a gap.
+bool forwardedI386Stack(llvm::ArrayRef<LowOp> Before, unsigned Words) {
+  const auto SP = NdVar::reg(x86reg::RSP, 4);
+  const auto BP = NdVar::reg(x86reg::RBP, 4);
+  if (Before.size() > limits::kMaxCallSetupStackProofWork)
+    return false;
+  unsigned Pushed = 0;
+  while (!Before.empty()) {
+    const auto &Store = Before.back();
+    Before = Before.drop_back();
+    if (Store.Opcode != NdOp::STORE) {
+      if (Store.Output == SP || Store.Output == BP ||
+          Store.Opcode == NdOp::CALL || Store.Opcode == NdOp::INDIR_CALL ||
+          Store.Opcode == NdOp::INTRINSIC)
+        break;
+      continue;
+    }
+    if (Store.NumInputs != 2 || Store.Inputs[0] != SP ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Before.size() < 5)
+      break;
+    const auto Push = Before.take_back(5);
+    const auto &Load = Push[3], &Sub = Push[4];
+    if (Push.front().Addr != Store.Addr)
+      break;
+    if (Pushed == Words ||
+        !i386WordLoad(Push.take_front(4), x86reg::RBP, 8 + Pushed * 4) ||
+        Store.Inputs[1] != Load.Output || Sub.Opcode != NdOp::INT_SUB ||
+        Sub.Output != SP || Sub.Inputs[0] != SP || !Sub.Inputs[1].isConst() ||
+        Sub.Inputs[1].Offset != 4)
+      return false;
+    ++Pushed;
+    Before = Before.drop_back(Push.size());
+  }
+  return Pushed == Words;
+}
+
+struct I386ForwardResults {
+  std::set<va_t> Pairs;
+  LowToMedConverter::LinuxCallbackSites Methods;
+};
+
+void bindI386RegisterForwards(
+    const BinaryImage &Image, const LowFunc &F,
+    const FixedIntegerCallArguments &Args,
+    const std::map<va_t, DWARFDebugContext::I386RegisterForward> &Forwards,
+    DebugVirtualCallArguments &Sites, I386ForwardResults *Results) {
+  if (Args.Parameters.size() < 2 || Image.functionHasBytePatch(F.Entry))
+    return;
+  if (Args.Parameters.size() <= 3 && !Results) {
+    const auto It = Forwards.lower_bound(F.Entry);
+    if (It == Forwards.end() || It->second.Caller != F.Entry)
+      return;
+  }
+  for (const auto &B : F.Blocks)
+    for (const auto &Inst : B.InstructionBoundaries) {
+      if (Inst.OpCount != 1)
+        continue;
+      const auto &Op = B.Ops[Inst.FirstOp];
+      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+          Op.NumInputs != 1)
+        continue;
+      const auto It = Forwards.find(Inst.Address + Inst.Size);
+      if (It == Forwards.end() || It->second.Caller != F.Entry)
+        continue;
+      const auto Reg = It->second.TargetRegister;
+      if (Op.Opcode == NdOp::CALL
+              ? (!Op.Inputs[0].isConst() ||
+                 x86LinuxRetpolineRegister(Image, Op.Inputs[0].Offset) != Reg)
+              : Op.Inputs[0] != NdVar::reg(Reg, 4))
+        continue;
+      const SourceCallOccurrenceKey Site{Op.Addr, Op.Seq, NdOp::INDIR_CALL,
+                                         std::nullopt};
+      if (Sites.Floating.contains(Site))
+        continue;
+      if (const unsigned Outputs = It->second.Outputs) {
+        if (!Results || Args.Parameters.size() <= 3 ||
+            Sites.Integers.contains(Site))
+          continue;
+        X86LinuxCall Method;
+        if (It->second.ReturnsStatus)
+          Method.Result = x86reg::RAX;
+        else
+          Method.ResultBytes = 0;
+        auto &Inputs = Method.Arguments.Parameters;
+        Inputs.assign(Args.Parameters.begin(), Args.Parameters.begin() + 3);
+        for (unsigned I = 1; I < Outputs; ++I)
+          Inputs.push_back({SourceABICarrierKind::Stack, 0, int64_t(I) * 4, 4});
+        Results->Methods.try_emplace(Site, std::move(Method));
+        continue;
+      }
+      if (It->second.CursorRegister) {
+        if (Args.Parameters.size() > 3 || !F.hasCompleteLiftCoverage() ||
+            Sites.Integers.contains(Site))
+          continue;
+        const auto Method = forwardedI386Visitor(
+            llvm::ArrayRef(B.Ops).take_front(Inst.FirstOp), It->second);
+        if (Method == I386Visitor::None)
+          continue;
+        // Consume the actual EAX/EDX values, not the entry arguments.
+        FixedIntegerCallArguments Visitor;
+        const unsigned Words = It->second.NextMethodOffset ? 1 : 2;
+        Visitor.Parameters.assign(Args.Parameters.begin(),
+                                  Args.Parameters.begin() + Words);
+        // Only the actual void member proves there is no result. Also
+        // require the cursor to overwrite all of EAX before any read;
+        // if the code disagrees, retain the ordinary return carrier.
+        const auto After = llvm::ArrayRef(B.Ops).drop_front(Inst.FirstOp + 1);
+        const auto AX = NdVar::reg(x86reg::RAX, 4);
+        if (Results && Op.Output == AX &&
+            (Method == I386Visitor::Next ||
+             (Method == I386Visitor::Visit && !After.empty() &&
+              After.front().Opcode == NdOp::COPY &&
+              After.front().Output == AX &&
+              After.front().Inputs[0] ==
+                  NdVar::reg(It->second.CursorRegister, 4)))) {
+          X86LinuxCall ABI;
+          ABI.Arguments = std::move(Visitor);
+          if (Method == I386Visitor::Next)
+            ABI.Result = x86reg::RAX;
+          else
+            ABI.ResultBytes = 0;
+          Results->Methods.try_emplace(Site, std::move(ABI));
+        } else
+          Sites.Integers.try_emplace(Site, std::move(Visitor));
+        continue;
+      }
+      if (It->second.ReturnsPair) {
+        if (!Results || Args.Parameters.size() != 3)
+          continue;
+      } else if (Args.Parameters.size() <= 3 ||
+                 !forwardedI386Stack(
+                     llvm::ArrayRef(B.Ops).take_front(Inst.FirstOp),
+                     Args.Parameters.size() - 3))
+        continue;
+      // LowToMed translates a checked retpoline into the same register
+      // dispatch as a native indirect call. Keep the mutable target.
+      if (Sites.Integers.try_emplace(Site, Args).second &&
+          It->second.ReturnsPair)
+        Results->Pairs.insert(Op.Addr);
+    }
+}
+
 } // namespace
 
 bool refuseObservedCallReturnReads(const BinaryImage &Image,
@@ -1919,6 +3133,121 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
   omitRefusedFunctions(Result, Refused);
   return true;
 }
+
+namespace {
+
+// The synthetic flag and register copies in LowIR have already been removed.
+// Only an immediate extraction from the original word, with an optional low
+// register view, is evidence for the inline bit index.
+std::optional<unsigned> singleBitUse(llvm::ArrayRef<MedOp> Ops) {
+  auto Value = Ops.front().Output;
+  unsigned Shift = 0;
+  bool Narrowed = false;
+  for (const auto &Op : Ops.drop_front()) {
+    if (Op.Dead)
+      continue;
+    if (Op.NumInputs != 2 || Op.Inputs[0] != Value ||
+        Op.Inputs[0].Size != Value.Size || !Op.Inputs[1].isConst())
+      return std::nullopt;
+    const uint64_t Imm = Op.Inputs[1].ConstVal;
+    if (Op.Opcode == NdOp::INT_RIGHT && !Shift && !Narrowed && Imm &&
+        Imm < 32 && Op.Output.Size == Value.Size)
+      Shift = static_cast<unsigned>(Imm);
+    else if (Op.Opcode == NdOp::SUBBYTES && !Narrowed && !Imm &&
+             Value.Size == 8 && Op.Output.Size == 4)
+      Narrowed = true;
+    else if (Op.Opcode == NdOp::INT_AND && std::has_single_bit(Imm) &&
+             Op.Output.Size == Value.Size && Shift + std::countr_zero(Imm) < 32)
+      return Shift + std::countr_zero(Imm);
+    else
+      return std::nullopt;
+    Value = Op.Output;
+  }
+  return std::nullopt;
+}
+
+// The address in SSA can be propagated through an earlier pointer load.
+// Use the original instruction for the physical register and displacement.
+bool wordLoadBase(llvm::ArrayRef<LowOp> Ops, int Seq, unsigned Word,
+                  uint64_t &Base, int64_t &Disp) {
+  if (Ops.size() < 3 || Ops.size() > 5)
+    return false;
+  const auto &Copy = Ops.front(), &Load = Ops[Ops.size() - 2],
+             &Out = Ops.back();
+  if (Copy.Opcode != NdOp::COPY || !Copy.Inputs[0].isReg() ||
+      Copy.Inputs[0].Size != Word || Copy.Inputs[0].Offset == x86reg::RSP ||
+      !Copy.Output.isTemp() || Load.Opcode != NdOp::LOAD || Load.Seq != Seq ||
+      Load.Output.Size != Word || !Load.Output.isTemp() ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Out.Opcode != NdOp::COPY || Out.Inputs[0] != Load.Output ||
+      !Out.Output.isReg())
+    return false;
+  Base = Copy.Inputs[0].Offset;
+  Disp = 0;
+  Ops = Ops.drop_front().drop_back(2);
+  if (!Ops.empty() && Ops.front().Opcode == NdOp::INT_ADD) {
+    const auto &Add = Ops.front();
+    if (Add.Inputs[0] != Copy.Output || Add.Output != Copy.Output ||
+        !Add.Inputs[1].isConst() || Add.Inputs[1].Offset > INT32_MAX)
+      return false;
+    Disp = Add.Inputs[1].Offset;
+    Ops = Ops.drop_front();
+  }
+  if (Word == 8)
+    return Ops.empty() && Load.Inputs[0] == Copy.Output;
+  return Ops.size() == 1 && Ops.front().Opcode == NdOp::INT_ZEXT &&
+         Ops.front().Inputs[0] == Copy.Output &&
+         Load.Inputs[0] == Ops.front().Output;
+}
+
+void retainInlineWordBitReads(const BinaryImage &Image,
+                              PipelineResult &Result) {
+  std::vector<DWARFDebugContext::WordBitRead> Reads;
+  std::vector<MedOp *> Loads;
+  const unsigned Word = Image.getPointerSize();
+  for (auto [I, F] : llvm::enumerate(Result.MedFuncs)) {
+    const auto &Low = Result.LowFuncs[I];
+    if (F.SkippedSSA || !F.CompleteLiftCoverage || Low.AnalysisOnly ||
+        F.Entry != Low.Entry)
+      continue;
+    llvm::SmallDenseMap<va_t, std::pair<MedOp *, unsigned>, 4> Tests;
+    for (auto &B : F.Blocks)
+      for (auto [J, Op] : llvm::enumerate(B.Ops)) {
+        if (Op.Opcode != NdOp::LOAD || Op.Dead || Op.SourceObserved ||
+            Op.NumInputs != 1 || Op.Output.Size != Word || Op.OriginSeq < 0 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          continue;
+        if (const auto Bit =
+                singleBitUse(llvm::ArrayRef(B.Ops).drop_front(J))) {
+          auto [At, Fresh] = Tests.try_emplace(Op.Addr, &Op, *Bit);
+          if (!Fresh)
+            At->second.first = nullptr;
+        }
+      }
+    if (Tests.empty())
+      continue;
+    for (const auto &B : Low.Blocks)
+      for (const auto &Inst : B.InstructionBoundaries) {
+        auto It = Tests.find(Inst.Address);
+        if (It == Tests.end() || !It->second.first)
+          continue;
+        auto [Load, Bit] = It->second;
+        uint64_t Base;
+        int64_t Disp;
+        auto Ops = checkedInstructionOperations(B, Inst);
+        if (!Ops || !wordLoadBase(*Ops, Load->OriginSeq, Word, Base, Disp))
+          continue;
+        Reads.push_back({F.Entry, Inst.Address, Inst.Size, Base, Disp, Bit});
+        Loads.push_back(Load);
+      }
+  }
+  if (!Reads.empty())
+    for (auto I : DWARFDebugContext::embeddedVolatileBitReads(Image, Reads))
+      Loads[I]->SourceObserved = true;
+}
+
+} // namespace
 
 //===----------------------------------------------------------------------===//
 // buildMedIR — Phase 2
@@ -1978,9 +3307,24 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   std::map<va_t, SourceFunctionTypeHint> SourceEntryHints;
   std::map<va_t, FixedIntegerCallArguments> KernelEntryArguments;
+  llvm::SmallVector<va_t, 1> IdlePolls;
   for (const auto &[Entry, Hint] : SourceHints)
     SourceEntryHints.emplace(Entry, *Hint);
+  const auto VariableInputs = [](AArch64LinuxRoutineABI ABI) {
+    using Kind = AArch64LinuxRoutineABI;
+    return ABI == Kind::RCUEnterCommon || ABI == Kind::KernelNEON ||
+           ABI == Kind::OptionalTracePointer || ABI == Kind::OptionalCPU ||
+           ABI == Kind::ArmPMUFreeIRQ || ABI == Kind::KVMTraceHostHCall ||
+           ABI == Kind::KVMPSCIRelay || ABI == Kind::KVMModuleLoad;
+  };
   std::map<va_t, AArch64LinuxRoutineABI> KernelArgumentProbes;
+  llvm::SmallDenseMap<va_t, unsigned, 8> WordCandidates;
+  std::set<va_t> WordResults;
+  AArch64BTFEvidence BTF;
+  std::map<va_t, GPRFamilyMask> AllocationCallInputs;
+  std::map<va_t, GPRFamilyMask> TrackingCallInputs;
+  std::map<va_t, GPRFamilyMask> PageTableCallInputs;
+  llvm::SmallVector<va_t, 32> VoidKernelTargets;
   if (Opts.usesSourceDeclarations() && Img.AArch64LinuxKernel) {
     std::shared_ptr<std::map<va_t, FixedIntegerCallArguments>> OmittedArguments;
     for (const auto &[Entry, ABI] : Img.AArch64LinuxKernel->RoutineABIs) {
@@ -1990,31 +3334,138 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (const auto Decl = Dbg->resolveFunction(Entry);
             Decl && Decl->ReturnType)
           continue;
-      if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon ||
-          ABI == AArch64LinuxRoutineABI::LockRelease) {
+      // mte_sync_tags has one or two parameters depending on the build.
+      // Its upper bound constrains forwarding, not its declaration.
+      if (ABI == AArch64LinuxRoutineABI::PageTagSync ||
+          ABI == AArch64LinuxRoutineABI::KVMHostStage2Memattr)
+        PageTableCallInputs.emplace(Entry, 3);
+      else if (ABI == AArch64LinuxRoutineABI::PageTableEntry)
+        PageTableCallInputs.emplace(Entry, 1);
+      if (ABI == AArch64LinuxRoutineABI::PageTagSync)
+        continue;
+      if (VariableInputs(ABI) ||
+          ABI == AArch64LinuxRoutineABI::PageTableInstall ||
+          ABI == AArch64LinuxRoutineABI::ContextTrackingTransition ||
+          ABI == AArch64LinuxRoutineABI::LockRelease ||
+          ABI == AArch64LinuxRoutineABI::KeyLink ||
+          ABI == AArch64LinuxRoutineABI::UFSHPBDestroyLU ||
+          ABI == AArch64LinuxRoutineABI::WakeIRQInsert || needsKernelBTF(ABI) ||
+          pipeline_detail::variableVCPUCall(ABI) ||
+          ABI == AArch64LinuxRoutineABI::KVMHypInitProtection ||
+          ABI == AArch64LinuxRoutineABI::KVMModuleUnmap ||
+          ABI == AArch64LinuxRoutineABI::KVMVGICv3SetLR ||
+          ABI == AArch64LinuxRoutineABI::NodePageAllocation) {
         KernelArgumentProbes.emplace(Entry, ABI);
         continue;
       }
       if (ABI == AArch64LinuxRoutineABI::CPUIdlePoll) {
         // The source has a void parameter list. A build may keep the return
         // value or optimize it away, so leave result recovery to the body.
+        IdlePolls.push_back(Entry);
         KernelEntryArguments.try_emplace(Entry);
         Result.CallEntryIntegerArguments.mutate().try_emplace(Entry);
         Result.CallPrototypeArguments.insert(Entry);
         continue;
       }
       if (auto Hint = linuxKernelRoutineSignature(ABI)) {
+        if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex)
+          KernelArgumentProbes.emplace(Entry, ABI);
+        const unsigned Bytes = Hint->ReturnLocation.ValueBytes;
+        if (Hint->ReturnLocation.Kind ==
+                SourceABICarrierKind::IntegerRegister &&
+            (Bytes == 1 || Bytes == 2 || Bytes == 4)) {
+          KernelArgumentProbes.emplace(Entry, ABI);
+          WordCandidates.try_emplace(Entry, Bytes);
+        }
+        if (ABI == AArch64LinuxRoutineABI::VoidFunction ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestInitHook ||
+            ABI == AArch64LinuxRoutineABI::NullaryVoidHook)
+          VoidKernelTargets.push_back(Entry);
+        if (ABI == AArch64LinuxRoutineABI::ContextTrackingState)
+          TrackingCallInputs.emplace(Entry, 1); // offset in W0
+        // These contracts are fixed, scalar C calls. A patched body or an
+        // overriding declaration above must not acquire this proof.
+        if (ABI == AArch64LinuxRoutineABI::GFPZone ||
+            ABI == AArch64LinuxRoutineABI::VmallocToPFN ||
+            ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction)
+          AllocationCallInputs.emplace(
+              Entry,
+              ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ? 0 : 1);
+        // A validated EL1 frame saves interrupted X8 and the other GPRs
+        // in pt_regs. Bind the empty plan before stack/sret inference.
+        if (ABI == AArch64LinuxRoutineABI::ExceptionFrame ||
+            ABI == AArch64LinuxRoutineABI::ExceptionVectors)
+          KernelEntryArguments.try_emplace(Entry);
+
         // Instrumented callees often begin with a sanitizer callback.
         // Omitted bodies do not use source hints. Give them the same
         // physical inputs so they cannot forward x1-x7 into the callback
         // and thereby acquire seven fictitious parameters themselves.
-        if (ABI == AArch64LinuxRoutineABI::KASANAccess ||
+        // A verified exception body replays the complete assembly, including
+        // scratch reads. LDG preserves the non-tag bits of its destination;
+        // the ensuing UBFX extracts only the new tag. Neither X4 nor
+        // the preceding X3 slot is a source argument.
+        const bool PhysicalCopy =
+            ABI == AArch64LinuxRoutineABI::CopyUser &&
+            Img.AArch64LinuxKernel->ExceptionBodies.contains(Entry);
+        // __get_free_pages takes gfp_mask and order; get_zeroed_page
+        // supplies order itself. Neither forwards a caller's preferred_nid.
+        // __guest_enter saves the host registers and restores the guest
+        // before ERET. Those physical live-ins are not arguments from C.
+        const bool FixedEntry =
+            PhysicalCopy || ABI == AArch64LinuxRoutineABI::AllocatePages ||
+            ABI == AArch64LinuxRoutineABI::AllocateExactPages ||
+            ABI == AArch64LinuxRoutineABI::FreeExactPages ||
+            ABI == AArch64LinuxRoutineABI::DRMPrivateObjectInit ||
+            ABI == AArch64LinuxRoutineABI::KVMDestroyHypVM ||
+            ABI == AArch64LinuxRoutineABI::KVMModuleAllocDirect ||
+            ABI == AArch64LinuxRoutineABI::VmallocToPFN ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCIHandler ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCICPUOn ||
+            ABI == AArch64LinuxRoutineABI::KVMPSCICall ||
+            ABI == AArch64LinuxRoutineABI::GunyahMsgSend ||
+            ABI == AArch64LinuxRoutineABI::GunyahMsgRecv ||
+            ABI == AArch64LinuxRoutineABI::GunyahRMCall ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestInitHook ||
+            ABI == AArch64LinuxRoutineABI::FreeUnrefPage ||
+            ABI == AArch64LinuxRoutineABI::FreePageOrder ||
+            ABI == AArch64LinuxRoutineABI::FreePagesOK ||
+            ABI == AArch64LinuxRoutineABI::FreePagesCore ||
+            ABI == AArch64LinuxRoutineABI::AllocateZeroedPage ||
+            ABI == AArch64LinuxRoutineABI::KVMGuestEntry ||
+            ABI == AArch64LinuxRoutineABI::KVMInit || aarch64LinuxTProxy(ABI) ||
+            ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex ||
+            ABI == AArch64LinuxRoutineABI::KVMArchInit ||
+            ABI == AArch64LinuxRoutineABI::KVMInitStatus ||
+            ABI == AArch64LinuxRoutineABI::KVMHypExecMappings ||
+            ABI == AArch64LinuxRoutineABI::KVMHypIOMappings ||
+            ABI == AArch64LinuxRoutineABI::KVMHypPrivateMapping ||
+            ABI == AArch64LinuxRoutineABI::LockClassInit ||
+            ABI == AArch64LinuxRoutineABI::FrequencyConstraintsInit ||
+            ABI == AArch64LinuxRoutineABI::DeviceQoSAllocate ||
+            ABI == AArch64LinuxRoutineABI::IRQModifyStatus ||
+            ABI == AArch64LinuxRoutineABI::MgmtDeviceFound ||
+            ABI == AArch64LinuxRoutineABI::MgmtDeviceFoundWithInstant ||
+            ABI == AArch64LinuxRoutineABI::KVMSwitchParams ||
+            ABI == AArch64LinuxRoutineABI::KVMSwitchPGD ||
+            ABI == AArch64LinuxRoutineABI::KVMVCPURun ||
+            ABI == AArch64LinuxRoutineABI::KVMVCPUHandler ||
+            ABI == AArch64LinuxRoutineABI::KVMVGICv3State ||
+            ABI == AArch64LinuxRoutineABI::VGICSetPhysState ||
+            ABI == AArch64LinuxRoutineABI::VGICGetPhysLineLevel ||
+            ABI == AArch64LinuxRoutineABI::KVMDebugSwitch ||
+            ABI == AArch64LinuxRoutineABI::DelayCycles ||
+            ABI == AArch64LinuxRoutineABI::PerCPUAllocationDump ||
+            ABI == AArch64LinuxRoutineABI::EFIPrimaryOffset;
+        if (FixedEntry || ABI == AArch64LinuxRoutineABI::KASANAccess ||
             ABI == AArch64LinuxRoutineABI::KASANRange) {
-          llvm::SmallVector<TypeRef, 2> Types;
+          llvm::SmallVector<TypeRef, 3> Types;
           for (const auto &Param : Hint->Parameters)
             Types.push_back(Param.Type);
           if (auto Args = fixedIntegerCallArguments(Img.Arch, Img.abiFormat(),
                                                     Hint->ReturnType, Types)) {
+            if (FixedEntry)
+              KernelEntryArguments.try_emplace(Entry, *Args);
             if (!OmittedArguments)
               OmittedArguments =
                   std::make_shared<std::map<va_t, FixedIntegerCallArguments>>(
@@ -2078,6 +3529,39 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                          : decltype(Opts.SourceCallSiteHints){};
   const auto SEHRuntimeMemory = collectLowSEHRuntimeMemory(
       Img, Result.LowFuncs, Result.SEHWritableImageRanges.get());
+  // Some local leaves take scratch GPRs *and* high SIMD inputs.
+  // Neither end of this edge has an ordinary C spelling. Recover both the
+  // call and the leaf, even when the user selected just the caller.
+  std::map<va_t, AArch64PrivateRegisters> PrivateRegisters;
+  const bool CheckPrivate = Opts.usesSourceDeclarations() &&
+                            Img.Arch == Arch::AArch64 &&
+                            Img.AArch64LinuxKernel && !Img.IsRelocatable;
+  llvm::SmallVector<pipeline_detail::KernelReceiver, 4> BTFReceivers;
+  const auto kernelDeclaration = [&](va_t Entry) {
+    if (SourceCalleeHints.contains(Entry) ||
+        Opts.SourceCalleeTypeHints.contains(Entry) ||
+        SourceSites.contains(Entry) || Opts.SourceStackFrames.contains(Entry) ||
+        Result.CallUserPrototypes.count(Entry) ||
+        Result.CallPrototypeArguments.count(Entry) ||
+        Img.AArch64LinuxKernel->RoutineABIs.contains(Entry))
+      return true;
+    if (Dbg)
+      if (auto Decl = Dbg->resolveFunction(Entry); Decl && Decl->ReturnType)
+        return true;
+    return false;
+  };
+  const auto inspectKernelEntry = [&](const LowFunc &F, bool AsCallee) {
+    auto Proof = inspectAArch64PrivateRegisters(F, Img, AsCallee);
+    std::optional<pipeline_detail::KernelReceiver> Receiver;
+    if (!Proof.Body && !AsCallee)
+      Receiver = pipeline_detail::kernelReceiver(Img, F);
+    if ((!Proof.Body && !Receiver) || kernelDeclaration(F.Entry))
+      return;
+    if (Proof.Body)
+      PrivateRegisters.emplace(F.Entry, std::move(Proof));
+    else
+      BTFReceivers.push_back(*Receiver);
+  };
   std::map<va_t, const LowFunc *> SourceCalleeFunctions;
   const bool ScalarLeaves =
       Img.Format == BinaryFormat::ELF && !Img.IsRelocatable &&
@@ -2086,6 +3570,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         Img.MIPS->hasScalarFP64ABI(Img.Arch)));
   for (const auto &F : Result.LowFuncs) {
     SourceCalleeFunctions.emplace(F.Entry, &F);
+    if (CheckPrivate)
+      inspectKernelEntry(F, false);
     if (ScalarLeaves)
       if (auto Signature = scalarFloatingLeaf(F, Img.Arch))
         if (!Result.CallEntryIntegerArguments.get().contains(F.Entry) &&
@@ -2172,6 +3658,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setSourceEntryTypeHints(&SourceEntryHints);
     Local.setSourceCalleeTypeHints(&SourceCalleeHints);
     Local.setSourceCalleeFunctions(&SourceCalleeFunctions);
+    if (!WordResults.empty())
+      Local.setZeroExtendedWordResults(&WordResults);
+    if (!BTF.CallTargets.empty() || !BTF.ObservedLoads.empty() ||
+        !BTF.WideRecordResults.empty())
+      Local.setAArch64BTFEvidence(&BTF);
     Local.setSettlesCalleeRecords(SettlesRecords);
     Local.setSEHFrameCallees(&SourceCalleeFunctions);
     const bool AnalysisFrame =
@@ -2219,45 +3710,155 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // none in another. A caller-only selection must read the omitted body
   // before its register SSA treats the call as a definition of x0.
   llvm::SmallDenseSet<va_t, 4> PollsToRead;
-  for (const auto &Poll : KernelEntryArguments) {
-    const auto Body = SourceCalleeFunctions.find(Poll.first);
+  for (const auto Entry : IdlePolls) {
+    const auto Body = SourceCalleeFunctions.find(Entry);
     if (Body == SourceCalleeFunctions.end())
-      PollsToRead.insert(Poll.first);
+      PollsToRead.insert(Entry);
     else if (auto Hint = idlePollLiteralResult(*Body->second)) {
-      const auto It = SourceEntryHints.emplace(Poll.first, *Hint).first;
-      SourceHints.emplace(Poll.first, &It->second);
-      SourceCalleeHints.emplace(Poll.first, std::move(*Hint));
+      const auto It = SourceEntryHints.emplace(Entry, *Hint).first;
+      SourceHints.emplace(Entry, &It->second);
+      SourceCalleeHints.emplace(Entry, std::move(*Hint));
     }
   }
   // A compiler can specialize away the user flag in RCU and the nested
   // argument of lock_release. A name alone does not prove either change.
   // Inspect only direct callees actually required by this selection.
+  llvm::SmallDenseSet<va_t, 4> Needed;
+  AArch64VoidArgumentProof VoidArguments;
+  llvm::SmallVector<va_t, 2> PendingRCU;
+  std::optional<pipeline_detail::KernelCallEvidence> KernelCalls;
+  const auto PublishEntry = [&](va_t Entry, SourceFunctionTypeHint Hint) {
+    if (SourceCalleeFunctions.contains(Entry)) {
+      const auto It = SourceEntryHints.emplace(Entry, Hint).first;
+      SourceHints.emplace(Entry, &It->second);
+    }
+    SourceCalleeHints.emplace(Entry, std::move(Hint));
+  };
   const auto inspect = [&](const LowFunc &Body) {
     const auto ABI = KernelArgumentProbes.at(Body.Entry);
-    const auto Unread = unreadAArch64VoidArguments(Img, Body);
-    if (ABI == AArch64LinuxRoutineABI::RCUEnterCommon && (Unread & 1)) {
-      auto Hint =
-          *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
-      if (SourceCalleeFunctions.contains(Body.Entry)) {
-        const auto It = SourceEntryHints.emplace(Body.Entry, Hint).first;
-        SourceHints.emplace(Body.Entry, &It->second);
+    if (auto It = WordCandidates.find(Body.Entry); It != WordCandidates.end()) {
+      if (pipeline_detail::returnsViaW0(Img, Body, It->second))
+        WordResults.insert(Body.Entry);
+      return;
+    }
+    const auto Publish = [&](SourceFunctionTypeHint Hint) {
+      PublishEntry(Body.Entry, std::move(Hint));
+    };
+    if (pipeline_detail::variableVCPUCall(ABI)) {
+      if (auto Hint = KernelCalls->signature(Img, Body, ABI))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMVGICv3SetLR) {
+      if (pipeline_detail::writesVGICListRegister(Img, Body))
+        if (auto Hint = linuxKernelRoutineSignature(ABI))
+          Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMHypInitProtection) {
+      if (auto Hint = hypInitProtectionSignature(Img, Body))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::PageTableInstall) {
+      if (auto Hint = pipeline_detail::pageTableInstallSignature(
+              Img, Body, PageTableCallInputs))
+        Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::ContextTrackingTransition) {
+      if (pipeline_detail::specializedContextTransition(Img, Body,
+                                                        TrackingCallInputs))
+        Publish(
+            *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex) {
+      // drm_mode_create may allocate without observing dev. The signature
+      // alone proves nothing about this build: X0 must be overwritten on
+      // every returning path, including the early invalid-dimension exit.
+      if (unreadAArch64Arguments(Img, Body, {}) & 1)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, 1);
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KVMModuleUnmap) {
+      // The compiler can unroll every section and drop nr_secs while
+      // retaining it in BTF. An unrelated call (e.g. vmalloc_to_pfn)
+      // before the first X2 write must not itself observe that input.
+      const bool Fixed =
+          unreadAArch64VoidArguments(Img, Body, &AllocationCallInputs) &
+          (1u << 2);
+      Publish(*linuxKernelRoutineSignature(
+          Fixed ? AArch64LinuxRoutineABI::KVMModuleUnmapFixed : ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::NodePageAllocation) {
+      // On non-NUMA builds gfp_zone can precede the first assignment
+      // to x2. Neither its call nor an error exit kills that input.
+      constexpr GPRFamilyMask Node = 1u << 2;
+      if (unreadAArch64Arguments(Img, Body, AllocationCallInputs) & Node)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Node);
+      return;
+    }
+    if (VariableInputs(ABI)) {
+      const auto *Effect = VoidArguments.add(Img, Body);
+      if (!Effect)
+        return;
+      if (ABI != AArch64LinuxRoutineABI::RCUEnterCommon) {
+        if (auto Variant = pipeline_detail::kernelInputVariant(
+                *Effect, ABI, VoidKernelTargets))
+          if (auto Hint = linuxKernelRoutineSignature(*Variant))
+            Publish(std::move(*Hint));
+        return;
       }
-      SourceCalleeHints.emplace(Body.Entry, std::move(Hint));
-    } else if (ABI == AArch64LinuxRoutineABI::LockRelease && (Unread & 2)) {
-      Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Unread);
+      // An outlined EQS transition can pass through a no-argument call
+      // before reaching another specialized helper. Follow only admitted
+      // RCU bodies, including when neither callee was selected for output.
+      for (va_t Target : Effect->Callees)
+        if (Needed.contains(Target) && KernelArgumentProbes.at(Target) == ABI) {
+          Needed.erase(Target);
+          PendingRCU.push_back(Target);
+        }
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::WakeIRQInsert) {
+      if (pipeline_detail::specializedWakeIRQ(Img, Body))
+        Publish(*linuxKernelRoutineSignature(ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::KeyLink ||
+        ABI == AArch64LinuxRoutineABI::UFSHPBDestroyLU) {
+      // The notification consumer or the access to the host adapter
+      // can be compiled out. Prove x0 unused before filling that slot;
+      // the key or SCSI device still arrives in x1.
+      if (unreadAArch64VoidArguments(Img, Body) & 1)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, 1);
+      Publish(*linuxKernelRoutineSignature(ABI));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::LockRelease) {
+      const auto Unread = unreadAArch64VoidArguments(Img, Body);
+      if (Unread & 2)
+        Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Unread);
     }
   };
-  llvm::SmallDenseSet<va_t, 4> Needed;
+  llvm::SmallVector<const LowFunc *, 4> SelectedProbes;
   for (const auto &[Entry, ABI] : KernelArgumentProbes)
     if (const auto It = SourceCalleeFunctions.find(Entry);
-        It != SourceCalleeFunctions.end())
-      inspect(*It->second);
-    else if (!SourceCalleeHints.contains(Entry))
+        It != SourceCalleeFunctions.end()) {
+      if (needsKernelBTF(ABI))
+        BTFReceivers.push_back({Entry});
+      else
+        SelectedProbes.push_back(It->second);
+    } else if (ABI == AArch64LinuxRoutineABI::DRMGTFModeComplex ||
+               !SourceCalleeHints.contains(Entry) ||
+               WordCandidates.contains(Entry))
       Needed.insert(Entry);
   llvm::SmallVector<va_t, 2> Omitted;
   llvm::SmallVector<va_t, 1> OmittedPolls;
+  llvm::SmallDenseSet<va_t, 4> Forwarders;
   for (const LowFunc &Caller : Result.LowFuncs) {
-    if (PollsToRead.empty() && Needed.empty())
+    if (!CheckPrivate && PollsToRead.empty() && Needed.empty())
       break;
     for (const LowBlock &Block : Caller.Blocks)
       for (const LowOp &Op : Block.Ops)
@@ -2265,12 +3866,88 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           const va_t Target = Op.Inputs[0].Offset;
           if (PollsToRead.erase(Target))
             OmittedPolls.push_back(Target);
-          else if (Needed.erase(Target))
-            Omitted.push_back(Target);
+          else if (Needed.erase(Target)) {
+            // Table-backed receivers do not require lifting an omitted body.
+            if (needsKernelBTF(KernelArgumentProbes.at(Target)))
+              BTFReceivers.push_back({Target});
+            else
+              Omitted.push_back(Target);
+          } else if (CheckPrivate) {
+            if (auto Candidate =
+                    pipeline_detail::kernelX0Forwarder(Img, Target);
+                Candidate && Forwarders.insert(Target).second &&
+                !SourceCalleeFunctions.contains(Target) &&
+                !kernelDeclaration(Target))
+              BTFReceivers.push_back(*Candidate);
+          }
         }
   }
+  const auto Variable = [&](va_t Entry) {
+    return pipeline_detail::variableVCPUCall(KernelArgumentProbes.at(Entry));
+  };
+  const bool NeedVCPU =
+      llvm::any_of(SelectedProbes,
+                   [&](const LowFunc *F) { return Variable(F->Entry); }) ||
+      llvm::any_of(Omitted, Variable);
+  if (NeedVCPU || !BTFReceivers.empty()) {
+    KernelCalls.emplace(Img, Result, KernelArgumentProbes,
+                        SourceCalleeFunctions, NeedVCPU);
+    // Recover the same prototype when only the constructor is selected.
+    // Only the extent survives this visit, never the borrowed callee.
+    llvm::SmallVector<va_t, 4> Writers;
+    for (const auto &Candidate : BTFReceivers) {
+      const auto Target = KernelCalls->recordWriterTarget(Candidate);
+      if (Target != InvalidVA && !SourceCalleeFunctions.contains(Target) &&
+          !kernelDeclaration(Target))
+        Writers.push_back(Target);
+    }
+    if (!Writers.empty()) {
+      llvm::sort(Writers);
+      Writers.erase(std::unique(Writers.begin(), Writers.end()), Writers.end());
+      visitOmittedCallSignatureBodies(
+          Img, Result, Writers, [&](const LowFunc &F) {
+            if (auto R = pipeline_detail::kernelReceiver(Img, F);
+                R &&
+                R->Mode == pipeline_detail::KernelReceiver::Kind::RecordWriter)
+              BTFReceivers.push_back(*R);
+          });
+    }
+    // Bind uses before SSA as well as the definition. Otherwise a recursive
+    // call can inherit X1 from a later printk in the previous iteration.
+    KernelCalls->visitReceiverSignatures(
+        Img, BTFReceivers, VoidKernelTargets, BTF,
+        [&](va_t Target) {
+          return PrivateRegisters.contains(Target) || kernelDeclaration(Target);
+        },
+        PublishEntry);
+  }
+  for (const auto *F : SelectedProbes)
+    inspect(*F);
   if (!Omitted.empty())
     visitOmittedCallSignatureBodies(Img, Result, Omitted, inspect);
+  while (!PendingRCU.empty()) {
+    llvm::SmallVector<va_t, 2> Batch;
+    Batch.swap(PendingRCU);
+    visitOmittedCallSignatureBodies(Img, Result, Batch, inspect);
+  }
+  if (!VoidArguments.empty()) {
+    // Empty contracts constrain observations, not clobbers. Solve the
+    // admitted bodies together so selection and address order do not
+    // decide whether an incoming X0 can reach a read.
+    std::map<va_t, GPRFamilyMask> Inputs;
+    for (va_t Target : VoidKernelTargets)
+      Inputs.emplace_hint(Inputs.end(), Target, 0);
+    const auto Void =
+        linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+    for (const auto &[Entry, Unread] : VoidArguments.unread(Inputs)) {
+      const auto ABI = KernelArgumentProbes.at(Entry);
+      if ((Unread & 1) && ABI != AArch64LinuxRoutineABI::ArmPMUFreeIRQ &&
+          ABI != AArch64LinuxRoutineABI::KVMTraceHostHCall &&
+          ABI != AArch64LinuxRoutineABI::KVMPSCIRelay &&
+          ABI != AArch64LinuxRoutineABI::KVMModuleLoad)
+        PublishEntry(Entry, *Void);
+    }
+  }
   if (!OmittedPolls.empty()) {
     LowToMedConverter Callee;
     Configure(Callee);
@@ -2305,6 +3982,52 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         SourceCalleeHints.emplace(Entry, *Hint);
     }
   }
+  if (!PrivateRegisters.empty()) {
+    llvm::SmallVector<va_t, 4> Targets;
+    for (const auto &[Entry, Proof] : PrivateRegisters)
+      for (const auto &Step : Proof.Steps)
+        if (Step.Target != InvalidVA && !PrivateRegisters.contains(Step.Target))
+          Targets.push_back(Step.Target);
+    if (!Targets.empty()) {
+      llvm::sort(Targets);
+      Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+      const auto Omitted =
+          std::remove_if(Targets.begin(), Targets.end(), [&](va_t T) {
+            const auto F = SourceCalleeFunctions.find(T);
+            if (F == SourceCalleeFunctions.end())
+              return false;
+            inspectKernelEntry(*F->second, true);
+            return true;
+          });
+      Targets.erase(Omitted, Targets.end());
+      if (!Targets.empty())
+        visitOmittedCallSignatureBodies(
+            Img, Result, Targets,
+            [&](const LowFunc &F) { inspectKernelEntry(F, true); },
+            OmittedCalleeOrigin::PrivateBL);
+    }
+    for (auto &[Entry, Proof] : PrivateRegisters) {
+      const auto F = SourceCalleeFunctions.find(Entry);
+      if (F == SourceCalleeFunctions.end())
+        continue;
+      if (Proof.HasCall) {
+        auto &Sites = VirtualArguments[F->second - Result.LowFuncs.data()];
+        if (!bindAArch64PrivateCalls(*F->second, Proof, PrivateRegisters,
+                                     Sites.Integers))
+          Proof.Body.reset();
+      } else if (Proof.isPrivateLeaf()) {
+        // A naked leaf consumes the physical registers itself, not a
+        // ninth integer parameter masquerading as result storage.
+        KernelEntryArguments.try_emplace(Entry);
+      } else {
+        // The surrounding BL may rely on its preserved registers. This
+        // fact alone must not change how the leaf itself is emitted.
+        Proof.Body.reset();
+      }
+    }
+  }
+
+  std::map<va_t, I386ForwardResults> I386Results;
   // Recover the complete physical plan before SSA: a register that this
   // build of the callee ignores still occupies its slot before the first
   // pushed argument. Query only the selection and its direct callees.
@@ -2329,35 +4052,82 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     });
     const auto Order = callArgumentConvention(Img.Arch, Img.abiFormat())
                            ->AlternateRegisterOrder;
+    std::map<va_t, DWARFDebugContext::I386RegisterForward> Forwards;
+    I386OutputCalls Outputs;
+    const auto OutputPath = [&](va_t Caller, va_t PC, uint64_t Target)
+        -> std::optional<DWARFDebugContext::I386OutputCall> {
+      const auto F = SourceCalleeFunctions.find(Caller);
+      if (F == SourceCalleeFunctions.end())
+        return std::nullopt;
+      return Outputs.lookup(Img, *F->second, PC, Target);
+    };
+    const auto MethodPath = [&](va_t Caller, va_t Begin, va_t PC,
+                                uint64_t Target,
+                                const std::array<uint64_t, 3> &Inputs)
+        -> std::optional<std::array<uint32_t, 2>> {
+      const auto F = SourceCalleeFunctions.find(Caller);
+      if (F == SourceCalleeFunctions.end())
+        return std::nullopt;
+      return LinuxCalls->i386ForwardedMethod(Img, *F->second, Begin, PC, Target,
+                                             Inputs);
+    };
     for (const auto &[Entry, Widths] :
-         DWARFDebugContext::embeddedI386RegparmParameters(Img, Targets)) {
-      if (Widths.size() > limits::kMaxBoundSourceCallArgs)
+         DWARFDebugContext::embeddedI386RegparmParameters(
+             Img, Targets, &Forwards, MethodPath, OutputPath)) {
+      // Preserve every word of the verified layout, including unused
+      // high halves. A stacked record never fills unused register slots.
+      size_t Words = 0;
+      size_t Registers = 0;
+      for (uint16_t Width : Widths) {
+        Words += llvm::divideCeil(Width, 4u);
+        if (Width <= 8 && Words <= Order.size())
+          Registers = Words;
+      }
+      if (Words > limits::kMaxBoundSourceCallArgs)
         continue;
-      // The stack stores, not speculative loads from the caller's frame,
-      // supply the actual operands. Keep the counts for omitted callees too.
-      Result.CallEntryArgumentCounts.emplace(Entry, Widths.size());
-      const bool InRegisters = Widths.size() <= Order.size();
+      Result.CallEntryArgumentCounts.emplace(Entry, Words);
+      const bool BindCall = Words == Registers || Registers < Order.size();
       const bool Selected = SourceCalleeFunctions.contains(Entry);
-      if (!Selected && !InRegisters)
+      if (!Selected && !BindCall)
         continue;
       FixedIntegerCallArguments Args;
-      Args.Parameters.reserve(Widths.size());
-      for (auto [I, Width] : llvm::enumerate(Widths)) {
-        if (I < Order.size())
-          Args.Parameters.push_back(
-              {SourceABICarrierKind::IntegerRegister, Order[I], 0, Width});
-        else
-          Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
-                                     int64_t(I - Order.size() + 1) * 4, 4});
+      Args.Parameters.reserve(Words);
+      for (uint16_t Width : Widths) {
+        for (unsigned J = 0; J < Width; J += 4) {
+          const auto I = Args.Parameters.size();
+          if (I < Registers) {
+            const uint16_t Bytes = Width == 8 ? 4 : Width;
+            Args.Parameters.push_back(
+                {SourceABICarrierKind::IntegerRegister, Order[I], 0, Bytes});
+          } else {
+            Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
+                                       int64_t(I - Registers + 1) * 4, 4});
+          }
+        }
       }
-      // A register-only call may simply forward the caller's live-in.
-      // Bind its uses before SSA, even when nothing writes a setup value.
-      // A stack suffix still needs the reaching stores from the setup scan.
-      if (InRegisters)
+      // Register-only forwarding may have no setup. A shortened prefix
+      // must also bind before SSA so even an omitted callee has the
+      // correct calling convention. Keep the ordinary full-bank stack
+      // suffix on the existing reaching-store scan.
+      if (BindCall)
         Result.CallEntryIntegerArguments.mutate().try_emplace(Entry, Args);
       if (Selected)
         KernelEntryArguments.emplace(Entry, std::move(Args));
     }
+    for (const auto &[_, Forward] : Forwards)
+      if (Forward.ReturnsPair || Forward.NextMethodOffset || Forward.Outputs)
+        I386Results.try_emplace(Forward.Caller);
+    if (!Forwards.empty())
+      for (auto [I, Low] : llvm::enumerate(Result.LowFuncs)) {
+        const auto It = KernelEntryArguments.find(Low.Entry);
+        const auto Results = I386Results.find(Low.Entry);
+        if (It != KernelEntryArguments.end() &&
+            !Result.CallUserPrototypes.count(Low.Entry) &&
+            !SourceSites.count(Low.Entry))
+          bindI386RegisterForwards(
+              Img, Low, It->second, Forwards, VirtualArguments[I],
+              Results == I386Results.end() ? nullptr : &Results->second);
+      }
   }
   // A projected LowIR body must remain alive until the source stack checks.
   // Each conversion owns its slot; no worker reads another worker's MedIR.
@@ -2422,6 +4192,15 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                                 ? Dbg->boundFunctionEntries()
                                 : llvm::ArrayRef<va_t>{};
   const auto &BoundArguments = imageIntegerCallArguments(Result);
+  std::optional<va_t> PostWrite;
+  if (Img.AArch64LinuxKernel && Opts.usesSourceDeclarations()) {
+    const auto &ABIs = Img.AArch64LinuxKernel->RoutineABIs;
+    for (va_t Entry : BTF.CallTargets)
+      if (auto It = ABIs.find(Entry);
+          It != ABIs.end() &&
+          It->second == AArch64LinuxRoutineABI::LogPostWriteMMIO)
+        PostWrite = Entry;
+  }
   auto ConvertOne = [&](LowToMedConverter &Local, size_t I) {
     Converted[I] = 0;
     PendingStackProof[I] = 0;
@@ -2431,6 +4210,16 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       return;
     }
     try {
+      // Recover both result words at the same time as the register-only
+      // arguments, before the dispatch spill can become a stack argument.
+      const LowToMedConverter::LinuxCallbackSites *Methods = nullptr;
+      if (!I386Results.empty()) {
+        const auto P = I386Results.find(Result.LowFuncs[I].Entry);
+        Local.setI64IndirectSites(P == I386Results.end() ? nullptr
+                                                         : &P->second.Pairs);
+        if (P != I386Results.end() && !P->second.Methods.empty())
+          Methods = &P->second.Methods;
+      }
       Local.setCallSiteIntegerArguments(&VirtualArguments[I].Integers);
       Local.setCallSiteFloatingArguments(&VirtualArguments[I].Floating);
       const auto ResultWords = RecordResults.find(Result.LowFuncs[I].Entry);
@@ -2501,13 +4290,26 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             It != BoundArguments.end())
           BoundEntry = &It->second;
       Result.MedFuncs[I] =
-          Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+          Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry, Methods);
       if (Thumb != ThumbFrames.end() && !BoundEntry)
         Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =
           !Opts.usesMachineMedIR() && Frame != Opts.SourceStackFrames.end();
       auto &MF = Result.MedFuncs[I];
       auto &LF = Result.LowFuncs[I];
+      if (PostWrite && !LF.AnalysisOnly && !Img.functionHasBytePatch(MF.Entry))
+        pipeline_detail::observeMMIOWrites(MF, *PostWrite);
+      if (!PrivateRegisters.empty() && !Projected &&
+          !MF.AArch64SVEContextRestore)
+        if (const auto It = PrivateRegisters.find(Low.Entry);
+            It != PrivateRegisters.end() && It->second.Body) {
+          MF.AArch64SVEContextRestore = It->second.Body;
+          // A physical vector pair is not a C integer or a single Q0
+          // result. The naked body itself publishes every register.
+          if (It->second.VectorPair)
+            MF.SourceTypeHint = linuxKernelRoutineSignature(
+                AArch64LinuxRoutineABI::VoidFunction);
+        }
       trimFuncStorage(MF);
       MF.OriginalSize = LF.OriginalSize;
       MF.DebugName = LF.DebugName;
@@ -2517,12 +4319,25 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (Hint != SourceHints.end())
         MF.SourceTypeHint = *Hint->second;
       else if (MF.AArch64SVEContextRestore && Opts.usesSourceDeclarations() &&
-               Img.AArch64LinuxKernel &&
-               Img.AArch64LinuxKernel->ColdContinuations.contains(MF.Entry))
-        // A separately requested fragment has no C caller or result. Only
-        // bind the entry after its physical replay has been verified.
-        MF.SourceTypeHint =
-            linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+               Img.AArch64LinuxKernel) {
+        const auto &Kernel = *Img.AArch64LinuxKernel;
+        // Only bind the entry after its physical replay has been verified.
+        if (Kernel.ColdContinuations.contains(MF.Entry))
+          MF.SourceTypeHint =
+              linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
+        else if (const auto ABI = Kernel.RoutineABIs.find(MF.Entry);
+                 ABI != Kernel.RoutineABIs.end() &&
+                 (ABI->second == AArch64LinuxRoutineABI::Panic ||
+                  ABI->second == AArch64LinuxRoutineABI::EFIRuntimeWrapper ||
+                  ABI->second == AArch64LinuxRoutineABI::Printk)) {
+          if (auto Hint = linuxKernelRoutineSignature(
+                  ABI->second, /*VariadicForwarder=*/true)) {
+            MF.IsVariadic = true;
+            MF.VariadicFirstRegister = Hint->Parameters.size();
+            MF.SourceTypeHint = std::move(*Hint);
+          }
+        }
+      }
       Converted[I] = 1;
     } catch (const std::exception &Error) {
       RefuseConversion(I, Error.what());
@@ -2710,9 +4525,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   }
   CompleteStackProofs();
 
-  // Discover bounded incoming-stack leaves from this conversion, then only
-  // reconvert their definitions and exact callers. Call operands must
-  // be present before SSA; adding a C parameter after lowering loses the
+  // Discover bounded incoming-stack leaves and x64 kernel word returns,
+  // then reconvert only their definitions and exact callers. Call operands
+  // must precede SSA; adding a C parameter after lowering loses the
   // caller's store and cannot restore the physical CALL return-address bias.
   if (Opts.usesSourceDeclarations() && supportsIncomingStackSources(Img) &&
       std::none_of(ConversionErrors.begin(), ConversionErrors.end(),
@@ -2732,7 +4547,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Result.MedFuncs[I].AnalystStackFrame)
         continue;
       auto Hint = inferIncomingStackLeaf(Img, Low, Result.MedFuncs[I]);
-      if (!Hint)
+      const bool CheckWord = !Hint && LinuxCalls && Img.Arch == Arch::X64;
+      if (CheckWord)
+        Hint = LinuxCalls->wordResult(Img, Low, Result.MedFuncs[I]);
+      if (!Hint || (CheckWord && Dbg && Dbg->resolveFunction(Low.Entry)))
         continue;
       // A candidate must also pass the shared source-carrier binder before
       // any caller starts depending on its physical locations.
@@ -2741,6 +4559,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       inferMedTypes(Bound, Img.Arch);
       if (!Bound.SourceParametersBound || !Bound.SourceTypeHint)
         continue;
+      if (CheckWord)
+        WordResults.insert(Low.Entry);
       SourceEntryHints.emplace(Low.Entry, *Hint);
       SourceCalleeHints.emplace(Low.Entry, std::move(*Hint));
       SourceHints.emplace(Low.Entry, &SourceEntryHints.at(Low.Entry));
@@ -2829,6 +4649,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       }
     for (va_t Entry : Unavailable) {
       Inferred.erase(Entry);
+      if (Img.Arch == Arch::X64)
+        WordResults.erase(Entry);
       SourceCalleeHints.erase(Entry);
       SourceHints.erase(Entry);
       SourceEntryHints.erase(Entry);
@@ -2843,7 +4665,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         SourceCallTypeHint Hint;
         Hint.CallKind = SourceCallTypeHint::Kind::Native;
         Hint.TargetAddress = Target;
-        Hint.TargetName = Img.getFunctionNameAt(Target);
+        Hint.TargetName = Img.Arch == Arch::X64 && WordResults.contains(Target)
+                              ? SourceCalleeFunctions.at(Target)->Name
+                              : Img.getFunctionNameAt(Target);
         Hint.Signature = SourceCalleeHints.at(Target);
         if (SourceSites[Result.LowFuncs[I].Entry]
                 .try_emplace(Site, std::move(Hint))
@@ -2877,6 +4701,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   if (medStackProjection(Opts) == MedStackProjection::Source)
     med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
+  if (LinuxCalls && Img.X86LinuxSites && Opts.usesSourceDeclarations() &&
+      Img.isELF() && !Img.IsRelocatable && Img.BytePatchRanges.empty() &&
+      Img.getSectionByName(".debug_info") &&
+      Img.getSectionByName(".debug_aranges"))
+    retainInlineWordBitReads(Img, Result);
   if (Img.Arch == Arch::SPU &&
       medStackProjection(Opts) == MedStackProjection::Source)
     spu::recoverPackedArguments(Result.MedFuncs);

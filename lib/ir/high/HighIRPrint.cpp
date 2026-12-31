@@ -13,6 +13,8 @@
 
 #include "neverd/ir/high/HighIRPrint.h"
 
+#include "HighKernelSite.h"
+
 #include "neverd/Limits.h"
 #include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/SourceABI.h"
@@ -250,8 +252,7 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
   case ExprKind::Call:
     // Matching operands do not make two independently patched sites or
     // two WARN_ONCE state bits interchangeable in an if/else suffix.
-    if (this != &Other && (IntrinsicId == Intrinsic::X86LinuxWarn ||
-                           IntrinsicId == Intrinsic::X86LinuxJumpLabel))
+    if (this != &Other && isLinkedKernelSite(IntrinsicId))
       return false;
     if (CallTarget != Other.CallTarget || CallAddr != Other.CallAddr ||
         SourceCallHint != Other.SourceCallHint ||
@@ -260,6 +261,7 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
         DenseIntegerStackArguments != Other.DenseIntegerStackArguments ||
         Win64WordPairCall != Other.Win64WordPairCall ||
         I386ECXArgument != Other.I386ECXArgument ||
+        X86LinuxRegisterHelper != Other.X86LinuxRegisterHelper ||
         I386Regparm != Other.I386Regparm ||
         VariadicVectorCount != Other.VariadicVectorCount ||
         ((FloatingCallSignature || Other.FloatingCallSignature) &&

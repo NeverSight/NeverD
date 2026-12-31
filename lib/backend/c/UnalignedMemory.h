@@ -280,8 +280,12 @@ inline std::string castOperand(llvm::StringRef Text) {
 
 /// The access to \p Alias at \p Address, a unary expression:
 /// `*(_QWORD *)p`.  An operand of a postfix operator parenthesizes it.
-inline std::string access(llvm::StringRef Alias, llvm::StringRef Address) {
-  const std::string Pointer = "(" + Alias.str() + " *)";
+inline std::string access(llvm::StringRef Alias, llvm::StringRef Address,
+                          bool AbsoluteZero = false) {
+  // A real machine access at address zero can read memory or fault. A plain
+  // null dereference instead lets the C compiler delete the entire path.
+  const std::string Pointer =
+      "(" + Alias.str() + (AbsoluteZero ? " volatile *)" : " *)");
   // A machine address is a pointer-width integer or an object pointer, and
   // C converts either to the access pointer directly.  An address-of may
   // designate a function, whose pointer converts only through an integer.

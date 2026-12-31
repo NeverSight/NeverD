@@ -10,11 +10,15 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64SystemRegister.h"
+#include "AArch64TimedWait.h"
+
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
+#include "neverd/backend/c/render/AArch64/AArch64MemoryTagC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthLoadC.h"
 #include "neverd/backend/c/render/AArch64/AArch64SVECPAC.h"
@@ -23,6 +27,7 @@
 #include "neverd/backend/c/render/ARM/ArmCoprocessorAcle.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64CounterOrdering.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
@@ -126,6 +131,13 @@ std::string renderA64SystemInstruction(Intrinsic Id,
       Ops.empty() ? std::nullopt : constantOperand(Ops[0]);
   if (!Field || Ops.size() > 2)
     return {};
+  if (Id == Intrinsic::Mrs && Ops.size() == 2) {
+    const auto Cap = constantOperand(Ops[1]);
+    if (ResultBytes != 8 || *Field != kAArch64LinuxPerCPUField || !Cap ||
+        !isAArch64LinuxAlternativeCapability(*Cap))
+      throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+    return aarch64LinuxPerCPUC(Ops[1]);
+  }
   const bool HasOutput = ResultBytes != 0;
   const bool HasRegister = Ops.size() == 2;
   const std::string Asm =
@@ -139,9 +151,10 @@ std::string renderA64SystemInstruction(Intrinsic Id,
   }
   if (Id == Intrinsic::Msr && HasRegister) {
     HasCIntrinsics = true;
-    return "__arm_wsr64(\"" +
-           aarch64SystemRegisterName(*Field, /*Write=*/true) + "\", " + Ops[1] +
-           ")";
+    // The validated register form above is "msr <name>, $0".
+    const auto Name = llvm::StringRef(Asm).drop_front(4).split(',').first;
+    return "__arm_wsr64(\"" + aarch64ACLEWriteRegister(Name).str() + "\", " +
+           Ops[1] + ")";
   }
   // The `$0` of the assembly is GNU C's `%0`.
   std::string Template = Asm;
@@ -154,7 +167,11 @@ std::string renderA64SystemInstruction(Intrinsic Id,
                                   ? aarch64SveRegisterTransferClobber(*Field)
                                   : std::string();
   const std::string Inputs =
-      HasRegister ? " : : \"r\"(" + Ops[1] + ") :" : " :::";
+      HasRegister ? " : : " +
+                        aarch64SystemInput(
+                            llvm::StringRef(Asm).split(' ').first, Ops[1]) +
+                        " :"
+                  : " :::";
   return "__asm__ volatile(\"" + Template + "\"" + Inputs + " \"memory\"" +
          (Clobber.empty() ? "" : ", \"" + Clobber + "\"") + ")";
 }
@@ -885,6 +902,14 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                                    uint16_t ResultBytes, bool &HasCIntrinsics,
                                    llvm::ArrayRef<uint16_t> OperandBytes) {
   using I = Intrinsic;
+  if (Id == I::A64_LinuxCFIBreak) {
+    const auto Code = Ops.size() == 3 ? constantOperand(Ops[0]) : std::nullopt;
+    const auto Guard = Code ? aarch64_linux::cfiBreak(*Code) : std::nullopt;
+    if (!Guard || ResultBytes || OperandBytes.size() != 3 ||
+        OperandBytes[1] != 8 || OperandBytes[2] != 8)
+      throw std::invalid_argument(aarch64_linux::BadCFIBreak);
+    return aarch64CFIBreakC(*Guard, Ops[1], Ops[2]);
+  }
   if (const auto Access = armExclusiveAccess(Id)) {
     if (Ops.size() != (Access->Store ? 3u : 2u) ||
         constantOperand(Ops.back()) != Access->Bytes ||
@@ -1274,23 +1299,18 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     return "((uint64_t)(uintptr_t)__builtin_arm_addg((void *)(uintptr_t)(" +
            Ops[0] + " + " + Ops[1] + "), " + Ops[2] + "))";
   }
-  case I::Stg: {
-    if (Ops.size() < 2)
-      return {};
+  case I::Irg:
+  case I::Stg:
+  case I::Ldg:
     HasCIntrinsics = true;
-    return "__arm_mte_set_tag((void *)(uintptr_t)(((uint64_t)(" + Ops[1] +
-           ") & 0xf0ffffffffffffffULL) | ((uint64_t)(" + Ops[0] +
-           ") & 0x0f00000000000000ULL)))";
-  }
-  case I::Ldg: {
-    if (Ops.size() < 2)
-      return {};
-    HasCIntrinsics = true;
-    return "(((uint64_t)(" + Ops[0] +
-           ") & 0xf0ffffffffffffffULL) | ((uint64_t)(uintptr_t)"
-           "__arm_mte_get_tag((void *)(uintptr_t)(" +
-           Ops[1] + ")) & 0x0f00000000000000ULL))";
-  }
+    return aarch64MemoryTagC(Id, Ops);
+  case I::Stzg:
+  case I::St2g:
+  case I::Stz2g:
+  case I::Stgm:
+  case I::Stzgm:
+  case I::Ldgm:
+    return aarch64MemoryTagC(Id, Ops);
   case I::A64_Bfmmla: {
     if (Ops.size() < 3)
       return {};
@@ -1458,19 +1478,75 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
     return std::string("__builtin_bit_cast(") + RawTy + ", " + Fn + "(" +
            BitCastArg(Ops[0]) + ", " + BitCastArg(Ops[1]) + "))";
   }
+  case I::A64_CounterOrdering:
+    if (ResultBytes || Ops.size() != 1 || OperandBytes.size() != 1 ||
+        OperandBytes[0] != 8)
+      throw std::invalid_argument("malformed AArch64 counter dependency");
+    return "({ uint64_t __neverd_order_tmp; __asm__ volatile(\"" +
+           aarch64CounterOrderingAssembly("%0", "%1") +
+           "\" : \"=r\"(__neverd_order_tmp) : \"r\"((uint64_t)(uintptr_t)(" +
+           Ops[0] + ")) : \"memory\"); })";
+  case I::A64_LinuxFaultLoad:
+  case I::A64_LinuxFaultStore: {
+    const bool Pair = Id == I::A64_LinuxFaultLoad;
+    if (Ops.size() < 3 || ResultBytes != (Pair ? 16u : 4u))
+      throw std::invalid_argument(aarch64_linux::BadAccess);
+    const auto Code = constantOperand(Ops[0]);
+    const auto Type = constantOperand(Ops[1]);
+    const auto Access =
+        Code && Type ? aarch64_linux::Access::get(*Code, *Type) : std::nullopt;
+    if (!Access || Pair != Access->Op.writesRegister() ||
+        Ops.size() != (Access->Op.takesValue() ? 4u : 3u))
+      throw std::invalid_argument(aarch64_linux::BadAccess);
+    return aarch64FaultAccessC(*Access, Ops[2], Ops.size() == 3 ? "" : Ops[3]);
+  }
+  case I::A64_LinuxKVMAT: {
+    const auto Field = Ops.size() == 2 ? constantOperand(Ops[0]) : std::nullopt;
+    const auto *Op = Field ? aarch64_linux::translation(*Field) : nullptr;
+    if (!Op || ResultBytes != 4)
+      throw std::invalid_argument(aarch64_linux::BadTranslation);
+    return aarch64KVMTranslationC(*Op, Ops[1]);
+  }
+  case I::A64_LinuxAlternativeLoad: {
+    unsigned Width, Capability, RCpc;
+    if (Ops.size() == 4 && OperandBytes.size() == 4 && OperandBytes[0] == 8 &&
+        readConstant(Ops[1], Width) && Width == ResultBytes &&
+        readConstant(Ops[2], Capability) &&
+        isAArch64LinuxAlternativeCapability(Capability) &&
+        readConstant(Ops[3], RCpc))
+      if (const auto *Form = aarch64LinuxLoadForm(Width, RCpc))
+        return aarch64LinuxLoadC(*Form, Ops[0], Ops[2]);
+    throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+  }
   case I::A64_WindowsLseProbe:
     if (!aarch64WindowsLseShapeIsValid(Ops.size(), ResultBytes, 0))
       throw std::invalid_argument(kMalformedAArch64WindowsLse);
     return std::string(intrinsicCName(Id)) + "()";
   case I::A64_LinuxAlternativeApplied: {
+    if (Ops.size() == 2 && ResultBytes == 8 && OperandBytes.size() == 2 &&
+        OperandBytes[0] == 8)
+      if (const auto Tag = constantOperand(Ops[1]);
+          Tag && isAArch64LinuxHypVACapability(*Tag))
+        return aarch64LinuxHypVAC(Ops[0], Ops[1]);
     if (Ops.size() == 2 && ResultBytes == 4 && OperandBytes.size() == 2 &&
         OperandBytes[0] == 8)
       if (const auto Taken = constantOperand(Ops[1]); Taken && *Taken <= 1)
         return aarch64LinuxJumpLabelC(Ops[0], *Taken != 0);
     const auto Cap = Ops.size() == 1 ? constantOperand(Ops[0]) : std::nullopt;
+    if (Cap == kAArch64LinuxAlwaysCallback && ResultBytes == 8)
+      return aarch64LinuxPhysvirtC(Ops[0]);
     if (!Cap || !isAArch64LinuxAlternativeCapability(*Cap) || ResultBytes != 4)
       throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
     return aarch64LinuxAlternativeC(Ops[0]);
+  }
+  case I::A64_Wfet:
+  case I::A64_Wfit: {
+    const auto Field = Ops.size() == 2 ? constantOperand(Ops[0]) : std::nullopt;
+    if (!Field || ResultBytes || OperandBytes.size() != 2 ||
+        OperandBytes[1] != 8)
+      throw std::invalid_argument("malformed AArch64 timed wait");
+    return aarch64TimedWaitC(
+        aarch64SystemInstructionAsm(Id, *Field, false, true), Ops[1]);
   }
   case I::Mrs:
   case I::Msr:
@@ -1478,6 +1554,11 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
   case I::Ic:
   case I::Tlbi:
   case I::At:
+  case I::A64_Psb:
+  case I::A64_Tsb:
+  case I::A64_Sb:
+  case I::A64_Brb:
+  case I::A64_Trcit:
   case I::A64_SveRegisterTransfer:
     return renderA64SystemInstruction(Id, Ops, ResultBytes, HasCIntrinsics);
   case I::ArmMrs:

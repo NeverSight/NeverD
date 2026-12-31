@@ -15,6 +15,7 @@
 
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 
+#include "../../ELFLinkNames.h"
 #include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
@@ -48,6 +49,7 @@
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86FourSource.h"
 #include "../render/X86/X86Hle.h"
+#include "../render/X86/X86LinuxRegisterHelper.h"
 #include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86ScalarSystem.h"
 #include "../render/X86/X86SystemRegister.h"
@@ -381,6 +383,19 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   CallableImportSymbols.clear();
   const std::set<std::string> ImportCNames =
       Img ? peImportCNames(*Img) : std::set<std::string>{};
+  std::optional<llvm::DenseMap<llvm::StringRef, va_t>> ELFLinkOwners;
+  // Resolve image names before allocating identifiers: an omitted callee can
+  // precede a different file's static definition of the same name in the IR.
+  struct ImageSymbol {
+    std::optional<va_t> Entry;
+    bool Defined;
+  };
+  struct ResolvedName {
+    llvm::StringRef Symbol;
+    std::optional<va_t> Entry;
+  };
+  llvm::DenseMap<llvm::StringRef, ImageSymbol> ImageSymbols;
+  llvm::SmallVector<ResolvedName> Names;
   for (llvm::Function &Fn : Mod) {
     llvm::StringRef Name = Fn.getName();
     std::string IntrinsicHelper;
@@ -433,7 +448,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     if (!IntrinsicHelper.empty())
       HelperIntrinsics.insert(&Fn);
     std::string DebugName;
-    std::optional<va_t> ImageCalleeAddress;
+    std::optional<va_t> ImageAddress;
     if (isSynthesizedFuncName(Name)) {
       llvm::StringRef Hex = Name;
       if (!Hex.consume_front(kAutoFuncPrefix))
@@ -481,44 +496,56 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                       symbolOfImportName(Imp->Name, Opts.Format, Opts.TheArch),
                       Opts.Format, Opts.TheArch))
             DebugName.clear();
-        if (Fn.isDeclaration() && !DebugName.empty() && Img &&
-            !Img->findImportAt(Addr) && !Img->findImportStubAt(Addr))
-          ImageCalleeAddress = Addr;
+        if (!DebugName.empty() && Img &&
+            (!Fn.isDeclaration() || !Img->findImportAt(Addr)))
+          ImageAddress = Addr;
       }
     }
     // A callee the pipeline named by its debug name, as `~Cleanup` or Rust's
     // `_print`, links by no such symbol: the image's symbol at its address is
     // the one it links by, as it is for a synthesized name.
-    if (DebugName.empty() && Fn.isDeclaration() && Img) {
+    if (Img && (!Fn.isDeclaration() || DebugName.empty())) {
       auto VA = rewrite_source::getOriginalVA(Fn);
       if (!VA) {
         llvm::consumeError(VA.takeError());
-      } else if (*VA && !Img->findImportAt(**VA) &&
-                 !Img->findImportStubAt(**VA)) {
+      } else if (*VA && !Fn.isDeclaration()) {
+        ImageAddress = **VA;
+      } else if (*VA && !Img->findImportAt(**VA)) {
+        ImageAddress = **VA;
         std::string FromImage = Img->getFunctionNameAt(**VA);
         if (!FromImage.empty() && !isSynthesizedFuncName(FromImage) &&
-            cNameOfSymbol(FromImage, Opts.Format, Opts.TheArch) != Name) {
+            cNameOfSymbol(FromImage, Opts.Format, Opts.TheArch) != Name)
           DebugName = std::move(FromImage);
-          ImageCalleeAddress = **VA;
-        }
       }
     }
     // An image symbol carries the format's decoration; an LLVM name may have
     // lost it already.  A definition steps aside from the C runtime's names.
-    llvm::StringRef CName =
-        DebugName.empty() ? cNameOfGlobal(Name, Fn.isDeclaration())
-                          : cNameOfSymbol(DebugName, Opts.Format, Opts.TheArch);
-    FunctionSymbolNames.emplace(&Fn, CName.str());
-    FunctionSources.emplace(&Fn, DebugName.empty() ? Name.str() : DebugName);
-    if (Fn.isDeclaration() && !ImageCalleeAddress && Img &&
-        copiesHeaderRoutine(CName, Opts.Format, Img)) {
-      auto VA = rewrite_source::getOriginalVA(Fn);
-      if (!VA)
-        llvm::consumeError(VA.takeError());
-      else if (*VA && !Img->findImportAt(**VA) && !Img->findImportStubAt(**VA))
-        ImageCalleeAddress = **VA;
+    // Keep both the symbol views and the index keys in the source map's
+    // stable storage, not in this iteration's temporary debug name.
+    const auto &Source =
+        FunctionSources.emplace(&Fn, DebugName.empty() ? Name.str() : DebugName)
+            .first->second;
+    const llvm::StringRef CName =
+        DebugName.empty() ? cNameOfGlobal(Source, Fn.isDeclaration())
+                          : cNameOfSymbol(Source, Opts.Format, Opts.TheArch);
+    Names.push_back({CName, ImageAddress});
+    if (ImageAddress) {
+      // The first definition owns the unqualified name. Without a body,
+      // distinct entries make that name ambiguous for every declaration.
+      const ImageSymbol Candidate{ImageAddress, !Fn.isDeclaration()};
+      auto [It, First] = ImageSymbols.try_emplace(CName, Candidate);
+      if (!First && !It->second.Defined) {
+        if (Candidate.Defined)
+          It->second = Candidate;
+        else if (It->second.Entry != ImageAddress)
+          It->second.Entry.reset();
+      }
     }
-    std::string Stem;
+  }
+  for (auto [Fn, Resolved] : llvm::zip_equal(Mod, Names)) {
+    llvm::StringRef CName = Resolved.Symbol;
+    std::string Stem, Link;
+    bool DistinctEntry = false;
     if (!Fn.isDeclaration()) {
       CName = cDefinitionName(CName, Opts.Format);
       Stem = mips::entryStubDefinitionStem(Img ? Img : Opts.Image, CName);
@@ -561,13 +588,36 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
-    } else if (ImageCalleeAddress &&
-               copiesHeaderRoutine(CName, Opts.Format, Img)) {
-      // A selected caller may omit this image-defined callee's body. Its
-      // machine signature still belongs to that image, even when a host
-      // header declares a library function under the same ordinary name.
-      Stem = (CName + "_" + llvm::utohexstr(*ImageCalleeAddress)).str();
-      HeaderRoutineCopies.insert(&Fn);
+    } else if (Resolved.Entry) {
+      const va_t Address = *Resolved.Entry;
+      const auto &Owner = ImageSymbols.find(CName)->second;
+      DistinctEntry = Owner.Entry != Address;
+      // Only omitted bodies need an image-wide link name. An alias for a
+      // selected definition must bind to it even if another file has a
+      // static function of the same name. The owner is now known regardless
+      // of declaration order. Keep the original spelling in the source map.
+      if (Img && hasELFLinkNames(*Img) && (!Owner.Defined || DistinctEntry)) {
+        const auto &Source = FunctionSources.at(&Fn);
+        Link = Source;
+        qualifyELFLinkName(ELFLinkOwners, *Img, Address, Link);
+        if (Link != Source) {
+          Resolved.Symbol = cNameOfSymbol(Link, Opts.Format, Opts.TheArch);
+          CName = Resolved.Symbol;
+          const auto It = ImageSymbols.find(CName);
+          DistinctEntry =
+              It != ImageSymbols.end() && It->second.Entry != Address;
+        }
+      }
+      if (DistinctEntry) {
+        Stem = canonicalizeCProjectionIdentifier(CName, "nd_function") + "_" +
+               llvm::utohexstr(Address);
+      } else if (copiesHeaderRoutine(CName, Opts.Format, Img)) {
+        // A selected caller may omit this image-defined callee's body. Its
+        // machine signature still belongs to that image, even when a host
+        // header declares a library function under the same ordinary name.
+        Stem = (CName + "_" + llvm::utohexstr(Address)).str();
+        HeaderRoutineCopies.insert(&Fn);
+      }
     }
     if (!Stem.empty())
       CName = Stem;
@@ -577,14 +627,17 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                      GlobalIdentifierAllocator.allocate(CName, "nd_function"))
             .first;
     FunctionIdentifierNames.insert(Entry->second);
-  }
-  for (const auto &Function : Mod)
-    for (const auto &Block : Function)
+    // An assembler label for the original symbol would undo the distinction
+    // at link time. Keep the original spelling only in the source map.
+    FunctionSymbolNames.emplace(&Fn, DistinctEntry ? Entry->second
+                                                   : Resolved.Symbol.str());
+    for (const auto &Block : Fn)
       for (const auto &Instruction : Block)
         if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Instruction))
           if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
                   Call->getCalledOperand()->stripPointerCasts()))
             CallableGlobalDeclarations.insert(Global);
+  }
   for (const auto &Global : Mod.globals())
     if (isImageBaseDeclaration(Global))
       allocateImageBaseIdentifier(Global);
@@ -1741,6 +1794,10 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
           const auto IID = Callee->getIntrinsicID();
           if (IID == llvm::Intrinsic::aarch64_sme_cntsd)
             Headers.insert("arm_sme.h");
+          if (IID == llvm::Intrinsic::aarch64_irg ||
+              IID == llvm::Intrinsic::aarch64_ldg ||
+              IID == llvm::Intrinsic::aarch64_stg)
+            Headers.insert("arm_acle.h");
           if (IID == llvm::Intrinsic::memcpy ||
               IID == llvm::Intrinsic::memmove || IID == llvm::Intrinsic::memset)
             Headers.insert("string.h");
@@ -1968,6 +2025,21 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     const std::string Type = CarrierBits == 128
                                  ? "__uint128_t"
                                  : "uint" + std::to_string(CarrierBits) + "_t";
+    if (Shape.Kind == llvm::Intrinsic::bswap) {
+      // Reverse the carrier, then drop the low bytes contributed by its
+      // padding. A helper evaluates the source expression exactly once.
+      OS << "static inline " << Type << " " << Name << "(" << Type
+         << " value) {\n    return ";
+      if (CarrierBits == 64)
+        OS << "__builtin_bswap64(value)";
+      else
+        OS << "(((__uint128_t)__builtin_bswap64((uint64_t)value) << 64) |\n"
+           << "            __builtin_bswap64((uint64_t)(value >> 64)))";
+      if (Shape.Bits != CarrierBits)
+        OS << " >> " << CarrierBits - Shape.Bits;
+      OS << ";\n}\n\n";
+      continue;
+    }
     if (Shape.Kind == llvm::Intrinsic::bitreverse) {
       OS << "static inline " << Type << " " << Name << "(" << Type
          << " value) {\n"
@@ -3797,6 +3869,22 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // its name (writeIncludes).
     const bool UserDeclared =
         Fn.isDeclaration() && userDeclaresRoutine(cNameOfGlobal(RawName, true));
+    if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+        Opts.Format == BinaryFormat::ELF && Fn.isDeclaration() &&
+        Fn.hasFnAttribute(LLVMSourceX86LinuxRegisterHelper) && !UserDeclared &&
+        !Fn.hasAddressTaken() &&
+        Fn.getFnAttribute(LLVMSourceX86LinuxRegisterHelper)
+                .getValueAsString() == Name &&
+        !SourceImportPrototypes.count(Name)) {
+      const auto *Pair = llvm::dyn_cast<llvm::StructType>(Fn.getReturnType());
+      if (Pair && (Pair->getNumElements() != 2 ||
+                   !Pair->getElementType(0)->isIntegerTy(64) ||
+                   !Pair->getElementType(1)->isIntegerTy(64)))
+        throw std::invalid_argument("Invalid x86 Linux register pair");
+      writeX86LinuxRegisterHelper(OS.stream(), Name, Opts.TheArch,
+                                  Pair ? typeToCLLVM(Fn.getReturnType()) : "");
+      continue;
+    }
     if (libc::headerFor(Name, Opts.Format) && !UserDeclared) {
       // The header declares the routine, but not that a weak reference's
       // address may be null: a compiler would take `if (pthread_key_create)`
@@ -4525,6 +4613,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
         }
         if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Instruction)) {
           (void)validateAArch64AddressMemoryCall(Opts.TheArch, *Call);
+          (void)validateAArch64LinuxLoadCall(Opts.TheArch, *Call);
           (void)validateAArch64WritebackMemoryCall(Opts.TheArch, *Call);
           (void)x86CompactCallPlan(Opts.TheArch, *Call);
           (void)x86FourSourceCallPlan(Opts.TheArch, *Call);

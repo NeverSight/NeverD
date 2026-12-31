@@ -138,7 +138,9 @@ GPRFamilyMask entryKills(const LocalRegisterEffect &Effect, size_t &Budget) {
 // with the families reaching this call site.
 bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
                          const llvm::DenseMap<va_t, size_t> &Indices,
-                         std::vector<Observation> &Nodes, size_t &Budget) {
+                         std::vector<Observation> &Nodes, size_t &Budget,
+                         const std::map<va_t, GPRFamilyMask> *FixedInputs,
+                         GPRFamilyMask ImplicitResults) {
   auto &Local = Nodes[Caller];
   if (opaqueEntry(Effect)) {
     Local.Reads = AllInputs;
@@ -192,8 +194,15 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
       } else if (Step.Callee != InvalidVA) {
         const auto Target = Indices.find(Step.Callee);
         if (Target == Indices.end()) {
-          Local.Reads |= Live;
-          Live = 0;
+          // A declared callee can leave even a caller-saved word intact.
+          // Limit what the call observes, not what can reach later steps.
+          GPRFamilyMask Reads = AllGPRs;
+          if (FixedInputs && Step.ArgumentsFrom == InvalidVA)
+            if (const auto It = FixedInputs->find(Step.Callee);
+                It != FixedInputs->end())
+              Reads = It->second;
+          Local.Reads |= Live & Reads;
+          Live &= ~Reads;
         } else {
           Calls[Target->second] |= Live;
           Live &= ~Nodes[Target->second].EntryKills;
@@ -201,9 +210,16 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
       } else {
         Live &= ~writtenInputs(Step);
       }
-      if (Step.Exits || Step.TailCallee)
+      if (Step.Exits || Step.TailCallee) {
+        Local.Reads |= Live & ImplicitResults;
         Live = 0;
+      }
     }
+    // On AAPCS64 an incoming argument can also be the implicit return
+    // value. A write on just one branch does not kill the entry value on
+    // a sibling exit. Observe the surviving bits before ending each path.
+    if (Block.Succs.empty())
+      Local.Reads |= Live & ImplicitResults;
     if (!Live)
       continue;
     if (!charge(Budget, Block.Succs.size()))
@@ -226,10 +242,14 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
 }
 
 /// \p ReturnRegisters gives the inputs whose registers' values at the return
-/// of the function at an entry its callers may observe.
+/// of the function at an entry its callers may observe. This requires an
+/// unconditional entry kill. For an isolated body whose exits are modeled
+/// instead, \p ImplicitResults are observations in the forward walk.
 std::map<va_t, GPRFamilyMask> proveUnreadInputs(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask Candidates,
-    llvm::function_ref<GPRFamilyMask(va_t)> ReturnRegisters, size_t Budget) {
+    llvm::function_ref<GPRFamilyMask(va_t)> ReturnRegisters, size_t Budget,
+    const std::map<va_t, GPRFamilyMask> *FixedInputs = nullptr,
+    GPRFamilyMask ImplicitResults = 0) {
   if (!charge(Budget, Funcs.size()))
     return {};
   llvm::DenseMap<va_t, size_t> Indices;
@@ -244,7 +264,8 @@ std::map<va_t, GPRFamilyMask> proveUnreadInputs(
   }
   I = 0;
   for (const auto &[Entry, Effect] : Funcs)
-    if (!collectObservations(*Effect, I++, Indices, Nodes, Budget))
+    if (!collectObservations(*Effect, I++, Indices, Nodes, Budget, FixedInputs,
+                             ImplicitResults))
       return {};
 
   // Grow the least fixed point, including recursive call components. Only
@@ -673,25 +694,70 @@ std::set<va_t> callsHandedHighWord(Arch A, const LowFunc &F) {
   return Calls;
 }
 
-GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
-                                         const LowFunc &Body) {
+static std::optional<LocalRegisterEffect>
+aarch64ArgumentEffect(const BinaryImage &Image, const LowFunc &Body) {
   if (!Body.hasCompleteLiftCoverage() ||
       !Body.UnsafeIndirectBranchAddresses.empty() || Body.Blocks.empty() ||
       Body.Blocks.front().StartAddr != Body.Entry ||
       !Body.Blocks.front().Preds.empty())
-    return 0;
+    return std::nullopt;
   auto Effect = localRegisterEffect(Image, Body);
   // An unknown callee makes the function's *write* summary unknown.
   // For this isolated entry-read proof the corresponding UnknownCall
   // step observes every surviving input at its own position, not before
   // earlier writes. Incomplete bodies and opaque observers still refuse.
   Effect.Unknown = false;
-  // The caller has established there is no implicit result. All calls
-  // outside this body conservatively observe every surviving argument.
+  return Effect;
+}
+
+const LocalRegisterEffect *
+AArch64VoidArgumentProof::add(const BinaryImage &Image, const LowFunc &Body) {
+  if (Body.AnalysisOnly)
+    return nullptr;
+  auto Effect = aarch64ArgumentEffect(Image, Body);
+  if (!Effect)
+    return nullptr;
+  return &Effects.try_emplace(Body.Entry, std::move(*Effect)).first->second;
+}
+
+std::map<va_t, GPRFamilyMask> AArch64VoidArgumentProof::unread(
+    const std::map<va_t, GPRFamilyMask> &FixedInputs) const {
+  LocalRegisterEffectRefs Bodies;
+  for (const auto &[Entry, Effect] : Effects)
+    Bodies.emplace_hint(Bodies.end(), Entry, &Effect);
+  return proveUnreadInputs(
+      Bodies, 0xff, [](va_t) { return GPRFamilyMask{0}; },
+      limits::ir::kCallRegisterUnreadWork, &FixedInputs);
+}
+
+static GPRFamilyMask
+proveAArch64Arguments(const BinaryImage &Image, const LowFunc &Body,
+                      GPRFamilyMask ImplicitResults,
+                      const std::map<va_t, GPRFamilyMask> *FixedInputs,
+                      LocalRegisterEffectRefs Callees = {}) {
+  auto Effect = aarch64ArgumentEffect(Image, Body);
+  if (!Effect || !Callees.try_emplace(Body.Entry, &*Effect).second)
+    return 0;
   const auto Proof = proveUnreadInputs(
-      {{Body.Entry, &Effect}}, 0xff, [](va_t) { return GPRFamilyMask{0}; },
-      limits::ir::kCallRegisterUnreadWork);
-  return Proof.empty() ? 0 : Proof.begin()->second;
+      Callees, 0xff, [](va_t) { return GPRFamilyMask{0}; },
+      limits::ir::kCallRegisterUnreadWork, FixedInputs, ImplicitResults);
+  const auto It = Proof.find(Body.Entry);
+  return It == Proof.end() ? 0 : It->second;
+}
+
+GPRFamilyMask
+unreadAArch64VoidArguments(const BinaryImage &Image, const LowFunc &Body,
+                           const std::map<va_t, GPRFamilyMask> *FixedInputs,
+                           LocalRegisterEffectRefs Callees) {
+  // The caller has established there is no implicit result.
+  return proveAArch64Arguments(Image, Body, 0, FixedInputs, std::move(Callees));
+}
+
+GPRFamilyMask
+unreadAArch64Arguments(const BinaryImage &Image, const LowFunc &Body,
+                       const std::map<va_t, GPRFamilyMask> &FixedInputs) {
+  // RET carries no explicit X0/X1 operands. Both are observable at exits.
+  return proveAArch64Arguments(Image, Body, 0x3, &FixedInputs);
 }
 
 std::map<va_t, GPRFamilyMask>

@@ -33,6 +33,7 @@
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -46,6 +47,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -172,6 +174,173 @@ struct LinkedImage {
 };
 
 class ELFIntegerTarget : public ::testing::TestWithParam<Arch> {};
+
+TEST(RegisterPairCallback, DeclaredJoinNeedsBothWordsOfTheSameCall) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.CompleteLiftCoverage = true;
+  F.Blocks.resize(4);
+  for (int I = 0; I < 4; ++I)
+    F.Blocks[I].Id = I;
+  F.Blocks[0].Succs = {1, 2};
+  for (int I : {1, 2}) {
+    F.Blocks[I].Preds = {0};
+    F.Blocks[I].Succs = {3};
+  }
+  MedBlock &Join = F.Blocks.back();
+  Join.Preds = {1, 2};
+  auto Register = [&](int Id, uint64_t Reg) {
+    MedVar V;
+    V.TheArch = Arch::X86;
+    V.Kind = MedVar::Reg;
+    V.RegOff = Reg;
+    V.Id = Id;
+    V.Size = 4;
+    V.SSAVer = 1;
+    return V;
+  };
+  F.Blocks[1].Ops.resize(2);
+  auto &Dispatch = F.Blocks[1].Ops.front(), &Call = F.Blocks[1].Ops.back();
+  Call.Addr = F.Entry + 8;
+  Call.Opcode = NdOp::INDIR_CALL;
+  Call.CallSiteId = 7;
+  MedVar Pointer;
+  Pointer.Size = 4;
+  Pointer.Id = 3;
+  Dispatch.Opcode = NdOp::COPY;
+  Dispatch.addInput(Pointer);
+  Dispatch.Output = Register(1, TRI.IntReturnReg);
+  Dispatch.Output.SSAVer = 0;
+  Call.addInput(Pointer);
+  Call.Output = Register(1, TRI.IntReturnReg);
+  MedVar High = Register(2, TRI.IntReturnReg2);
+  F.CallClobbers.push_back({High, Call.CallSiteId});
+  Join.Phis.resize(2);
+  auto &Lo = Join.Phis.front(), &Hi = Join.Phis.back();
+  Lo.Output = Call.Output;
+  Hi.Output = High;
+  Lo.Output.SSAVer = Hi.Output.SSAVer = 2;
+  Lo.Args = {{1, Call.Output}, {2, MedVar::makeConst(71, 4)}};
+  Hi.Args = {{2, MedVar::makeConst(13, 4)}, {1, High}};
+  auto &Ret = Join.Ops.emplace_back();
+  Ret.Opcode = NdOp::RETURN;
+  Ret.addInput(Lo.Output);
+  auto Accepts = [&](bool Declared = true) {
+    return returnsRegisterPairI64(
+        F, TRI, [](const MedOp &) { return false; }, false,
+        [&](const MedOp &Op) { return &Op == &Call; }, Declared);
+  };
+  EXPECT_TRUE(Accepts());
+  EXPECT_FALSE(Accepts(false));
+  Dispatch.Output.RegOff = TRI.IntReturnReg2;
+  EXPECT_FALSE(Accepts());
+  Dispatch.Output.RegOff = TRI.IntReturnReg;
+  ++Dispatch.Inputs[0].Id;
+  EXPECT_FALSE(Accepts());
+  Dispatch.Inputs[0] = Pointer;
+  ++F.CallClobbers.front().CallSiteId;
+  EXPECT_FALSE(Accepts());
+  --F.CallClobbers.front().CallSiteId;
+  F.CallClobbers.front().PreservedPrefixSize = 2;
+  EXPECT_FALSE(Accepts());
+  F.CallClobbers.front().PreservedPrefixSize = 0;
+  std::swap(Lo.Args[0].first, Lo.Args[1].first);
+  EXPECT_FALSE(Accepts());
+  std::swap(Lo.Args[0].first, Lo.Args[1].first);
+  Lo.Args[0].second.Size = 1;
+  EXPECT_FALSE(Accepts());
+  Lo.Args[0].second = Call.Output;
+  Hi.Args[0].second.Provenance = ConstantAddressProvenance::DataAddress;
+  EXPECT_FALSE(Accepts());
+  Hi.Args[0].second.Provenance = ConstantAddressProvenance::Scalar;
+  EXPECT_TRUE(Accepts());
+  Join.ExceptionalPreds.emplace_back();
+  EXPECT_FALSE(Accepts());
+  Join.ExceptionalPreds.clear();
+  Call.Inputs[0] = MedVar::makeConst(0x2010, 4);
+  EXPECT_FALSE(Accepts());
+}
+
+TEST(RegisterPairCallback, OnlyAVerifiedVoidGuardKeepsTheProviderIntact) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.CompleteLiftCoverage = true;
+  F.Blocks.resize(2);
+  F.Blocks.front().Id = 0;
+  F.Blocks.front().Succs = {1};
+  F.Blocks.back().Id = 1;
+  F.Blocks.back().Preds = {0};
+  auto &Provider = F.Blocks.front().Ops.emplace_back();
+  Provider.Opcode = NdOp::CALL;
+  Provider.Addr = F.Entry;
+  Provider.addInput(MedVar::makeConst(F.Entry + 32, 4));
+  Provider.Output.Kind = MedVar::Reg;
+  Provider.Output.TheArch = Arch::X86;
+  Provider.Output.RegOff = TRI.IntReturnReg;
+  Provider.Output.SSAVer = 1;
+  Provider.Output.Size = 4;
+  const uint32_t First = 1u << (TRI.IntReturnReg / 8);
+  const uint32_t Second = 1u << (TRI.IntReturnReg2 / 8);
+  F.Blocks.back().Ops.resize(2);
+  auto &Guard = F.Blocks.back().Ops.front();
+  Guard.Opcode = NdOp::CALL;
+  Guard.Addr = F.Entry + 8;
+  Guard.addInput(MedVar::makeConst(F.Entry + 64, 4));
+  Guard.CallPreservedGPRs = First | Second;
+  auto &Ret = F.Blocks.back().Ops.back();
+  Ret.Opcode = NdOp::RETURN;
+  Ret.Addr = F.Entry + 16;
+  Ret.addInput(Provider.Output);
+  auto Accepts = [&](bool Declared = true) {
+    return returnsRegisterPairI64(
+        F, TRI, [](const MedOp &) { return false; }, false,
+        [&](const MedOp &Op) { return &Op == &Provider; }, Declared);
+  };
+  EXPECT_TRUE(Accepts());
+  EXPECT_FALSE(Accepts(false));
+  Ret.Inputs[0] = MedVar::makeConst(7, 4);
+  EXPECT_FALSE(Accepts());
+  Ret.Inputs[0] = Provider.Output;
+  Guard.CallPreservedGPRs = First;
+  EXPECT_FALSE(Accepts());
+  Guard.CallPreservedGPRs = Second;
+  EXPECT_FALSE(Accepts());
+  Guard.CallPreservedGPRs = First | Second;
+  Guard.Opcode = NdOp::INDIR_CALL;
+  EXPECT_FALSE(Accepts());
+  Guard.Opcode = NdOp::CALL;
+  Guard.Output = Provider.Output;
+  Guard.Output.SSAVer = 2;
+  EXPECT_FALSE(Accepts());
+}
+
+TEST(RegisterPairCallback, StaticSlotMustBeIndexedAndUnmodified) {
+  constexpr va_t Slot = 0x5000;
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Bits = Bitness::Bits32;
+  Img.Format = BinaryFormat::ELF;
+  auto &Text = Img.addSegment(
+      ".text", Slot, 9, SegmentFlags::Readable | SegmentFlags::Executable);
+  Text.Data = {0xe9, 3, 0, 0, 0, 0x0f, 0xb9, 0xcc, 0xc3};
+  Text.FileSz = Text.Size;
+  auto &S = Img.addSymbol("__SCT__ticks", Slot, 8, true);
+  S.Origin = NameOrigin::Stated;
+  EXPECT_EQ(x86LinuxStaticCallTarget(Img, S), Slot + 8);
+  EXPECT_FALSE(x86LinuxStaticCallTarget(Img, Slot));
+  auto Sites = std::make_shared<X86LinuxPatchSites>();
+  Sites->StaticCallEntries.push_back(Slot);
+  Img.X86LinuxSites = Sites;
+  EXPECT_EQ(x86LinuxStaticCallTarget(Img, Slot), Slot + 8);
+  EXPECT_FALSE(x86LinuxStaticCallTarget(Img, Slot + 1));
+  Img.BytePatchRanges = {{Slot + 3, 1}};
+  EXPECT_FALSE(x86LinuxStaticCallTarget(Img, Slot));
+  Img.BytePatchRanges.clear();
+  Text.Data[7] = 0;
+  EXPECT_FALSE(x86LinuxStaticCallTarget(Img, Slot));
+}
 
 TEST(M68KProfile, RequiresAnUnambiguousFileBackedExecutableEntry) {
   using namespace llvm::ELF;

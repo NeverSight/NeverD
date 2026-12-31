@@ -16,6 +16,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/DataSymbolBinding.h"
@@ -24,6 +25,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -148,7 +150,7 @@ bool InternalNoReturnIndex::mayNeverReturn(va_t Target) const {
           returnsFollowNoReturnCalls(Target, limits::kMaxNoReturnProofDepth));
 }
 
-va_t InternalNoReturnIndex::screenedEnd(va_t Target) const {
+va_t InternalNoReturnIndex::screenedEnd(va_t Target, bool AllowLabel) const {
   va_t End = Img.getFunctionMetadataEnd(Target, CodeOwners);
   if (const ExceptionFunction *Unwind =
           Img.ExceptionMetadata.findFunctionEntry(Target);
@@ -159,6 +161,18 @@ va_t InternalNoReturnIndex::screenedEnd(va_t Target) const {
     if (const auto Next = llvm::upper_bound(MachOFunctionStarts, Target);
         Next != MachOFunctionStarts.end())
       End = *Next;
+  // A kernel Image may retain a private callee's label but no symbol
+  // size. Limit this cheap screen to its first labelled span. This is
+  // NOT an ownership boundary: neverReturns still proves the full CFG,
+  // including branches and fallthrough beyond an internal label.
+  if (AllowLabel && End == InvalidVA && Img.AArch64LinuxKernel &&
+      Img.Format == BinaryFormat::Raw) {
+    const auto &Starts = Img.AArch64LinuxKernel->EmbeddedTextStarts;
+    const auto Next = llvm::upper_bound(Starts, Target);
+    if (Next != Starts.begin() && Next != Starts.end() &&
+        *std::prev(Next) == Target)
+      End = *Next;
+  }
   const Segment *Seg = Img.getSegmentFor(Target);
   if (End == InvalidVA || End <= Target ||
       End - Target > limits::kMaxNoReturnScreenBytes || !Seg ||
@@ -229,10 +243,22 @@ bool InternalNoReturnIndex::nothingReturns(va_t Target) const {
   // its paths can still all end where nothing resumes them. An x86 image has
   // no such table, and no entry there marks a leaf. A binary file has no
   // metadata at all, so its every routine is screened by its paths.
-  if (screenedEnd(Target) == InvalidVA &&
+  if (screenedEnd(Target, /*AllowLabel=*/false) == InvalidVA &&
       (Img.Format == BinaryFormat::Raw ||
        (Img.Format == BinaryFormat::COFF && Img.Arch != Arch::X86))) {
-    const bool Ends = entryFlowNeverResumes(Target);
+    // An unsized wrapper may end with BL immediately before another
+    // routine. Reading through that label would see the *next* RET.
+    // A return-free labelled span only requests the full proof. If the
+    // span includes an unreachable return, screen the actual paths too.
+    bool Ends = false;
+    if (Img.AArch64LinuxKernel && Img.Format == BinaryFormat::Raw) {
+      const auto &Span = screenedInstructions(Target);
+      Ends = !Span.empty() &&
+             llvm::all_of(Span, [](const ScreenedInstruction &Insn) {
+               return Insn.Returns == false;
+             });
+    }
+    Ends = Ends || entryFlowNeverResumes(Target);
     std::lock_guard<std::mutex> Lock(Mutex);
     return Screens.emplace(Target, Ends).first->second;
   }
@@ -318,6 +344,15 @@ bool InternalNoReturnIndex::entryFlowNeverResumes(va_t Target) const {
     if (Callee != InvalidVA && callNeverReturns(Img, Callee, NoReturnTargets))
       continue;
     if (Dec.isFatalARMTrap(Img, Insn))
+      continue;
+    // A KCFI warning can resume at the guarded indirect transfer.
+    if (Img.AArch64LinuxKernel && liftLinuxCFIBreak(Img, At, Ops))
+      return false;
+    // The loader checked the exact BUG encoding as well as the table
+    // flags. As in the CFG, a WARN or a modified breakpoint may resume.
+    if (Img.AArch64LinuxKernel && Dec.isResumableTrap(Insn) &&
+        Img.AArch64LinuxKernel->isFatalBugAt(At, Img) &&
+        !Img.hasBytePatchIn(At, Size))
       continue;
     bool Ends = false, Branches = false;
     for (const LowOp &Op : Ops) {
@@ -479,16 +514,20 @@ bool InternalNoReturnIndex::cannotComeBack(va_t Callee, va_t Caller,
     return true;
   if (Levels == 0 || !nothingReturns(Callee))
     return false;
-  // A function with no return leaves by its calls and jumps only, one of
-  // which goes where the user's statement leads.
+  // Look for positive terminal evidence, not just the absence of RET.
+  // In a kernel a callee can end directly in an indexed BUG. The full
+  // proof still has to show that no path bypasses that instruction.
   const auto leads = [&](va_t To) {
     return cannotComeBack(To, Callee, Levels - 1);
   };
-  return llvm::any_of(screenedInstructions(Callee),
-                      [&](const ScreenedInstruction &Insn) {
-                        return Insn.CallTarget != InvalidVA &&
-                               leads(Insn.CallTarget);
-                      }) ||
+  return llvm::any_of(
+             screenedInstructions(Callee),
+             [&](const ScreenedInstruction &Insn) {
+               return (Insn.CallTarget != InvalidVA &&
+                       leads(Insn.CallTarget)) ||
+                      (Insn.Ends && Img.AArch64LinuxKernel &&
+                       Img.AArch64LinuxKernel->isFatalBugAt(Insn.Addr, Img));
+             }) ||
          llvm::any_of(screenedTransfers(Callee).Leaving, leads);
 }
 

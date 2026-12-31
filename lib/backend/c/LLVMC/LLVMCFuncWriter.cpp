@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../CExceptionSupport.h"
 #include "../CFrameMemory.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
@@ -36,6 +37,7 @@
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86NativeFeatures.h"
+#include "../render/X86/X86SystemState.h"
 #include "../render/X86/X86UD0.h"
 #include "LLVMCStackAllocation.h"
 #include "LLVMCStorage.h"
@@ -3150,34 +3152,43 @@ void LLVMCWriter::collectDeferredUnknowns(llvm::Function &Fn) {
       OmittedInlined.erase(&Inst);
       OmittedUnknowns.erase(&Inst);
     }
-  // Copy-only cycles have no observation and need no payload declaration.
-  // Decide after materializing the closure so an inlined live copy cannot
-  // hide its users during the liveness query.
-  // Decide against one unchanged liveness state. Publishing an omission
-  // during a pointer-keyed map traversal shortens later bounded walks, so
-  // allocation addresses would decide which transports survive.
-  // The query names what it reads, and names take numbers as they are
-  // first read, so it visits the flags in the function's order too.
-  std::vector<const llvm::Instruction *> UnobservedTransports;
+  // Keep the closed set of transports that reach a real reader. A broad
+  // dispatch may feed a register back to the same PHI hundreds of times.
+  // Exhausting the bounded copy walk on those edges would emit transfers
+  // from loads that have no printed use. Visit the deferred edges once
+  // backwards instead; only uses outside the set need a copy walk.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Live;
+  llvm::SmallVector<const llvm::Instruction *, 16> Pending;
+  // Name queries in phiPrintedAsJoinCallArg must follow function order.
+  // Decide against one unchanged omission state, not pointer-map order.
   for (const auto &Block : Fn)
-    for (const auto &Instruction : Block) {
-      if (!DeferredUnknownFlags.count(&Instruction))
+    for (const auto &Inst : Block) {
+      if (!DeferredUnknownFlags.count(&Inst) ||
+          Analysis.DeadFrameStores.count(&Inst))
         continue;
-      const auto *Inst = &Instruction;
-      const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Inst);
-      const bool Unobserved =
-          Analysis.DeadFrameStores.count(Inst) ||
-          (usersAreDeadCopies(Inst) && (!Phi || !phiPrintedAsJoinCallArg(Phi)));
-      // Removing the availability flag also removes the unobserved transport.
-      // Otherwise a partial concatenation is printed as ordinary arithmetic
-      // and evaluates its missing suffix even though its copy cycle is gone.
-      if (Unobserved)
-        UnobservedTransports.push_back(Inst);
+      const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
+      const bool Internal = llvm::all_of(Inst.users(), [&](const auto *U) {
+        return DeferredUnknownFlags.count(U) || OmittedUnknowns.count(U) ||
+               OmittedInlined.count(U);
+      });
+      if ((Internal || usersAreDeadCopies(&Inst)) &&
+          (!Phi || !phiPrintedAsJoinCallArg(Phi)))
+        continue;
+      Live.insert(&Inst);
+      Pending.push_back(&Inst);
     }
-  for (const auto *Inst : UnobservedTransports) {
-    OmittedUnknowns.insert(Inst);
-    DeferredUnknownFlags.erase(Inst);
-  }
+  while (!Pending.empty())
+    for (const llvm::Value *Operand : Pending.pop_back_val()->operands())
+      if (DeferredUnknownFlags.count(Operand) && Live.insert(Operand).second)
+        Pending.push_back(llvm::cast<llvm::Instruction>(Operand));
+  // Remove both the flag and payload. Otherwise an unobserved partial
+  // concatenation evaluates its missing suffix as ordinary arithmetic.
+  std::erase_if(DeferredUnknownFlags, [&](const auto &Binding) {
+    if (Live.contains(Binding.first))
+      return false;
+    OmittedUnknowns.insert(Binding.first);
+    return true;
+  });
   // Earlier display analysis can have cached expressions before availability
   // was known. Their observations must be rendered with the new guards.
   if (!DeferredUnknownFlags.empty())
@@ -3271,17 +3282,56 @@ static llvm::APInt keptOperandBits(const llvm::Instruction &Reader,
   }
 }
 
+namespace {
+
+/// A chain of joins can outlive the bit walk without ever reaching a
+/// reader. Mark from actual readers back to PHI operands, once on demand
+/// for all roots in this function. A cycle alone is not a read.
+struct JoinReaders {
+  const llvm::PHINode *ReadInFull = nullptr;
+  std::optional<llvm::SmallPtrSet<const llvm::PHINode *, 32>> Live;
+
+  bool reachesReader(const llvm::PHINode &Join) {
+    if (!Live) {
+      Live.emplace();
+      llvm::SmallVector<const llvm::PHINode *, 32> Work;
+      auto Mark = [&](const llvm::PHINode *P) {
+        if (Live->insert(P).second)
+          Work.push_back(P);
+      };
+      for (const auto &Block : *Join.getFunction())
+        for (const auto &P : Block.phis()) {
+          if (!P.getType()->isIntegerTy())
+            continue;
+          if (&P == ReadInFull || llvm::any_of(P.users(), [](const auto *U) {
+                return !llvm::isa<llvm::PHINode>(U);
+              }))
+            Mark(&P);
+        }
+      while (!Work.empty())
+        for (const auto &V : Work.pop_back_val()->incoming_values())
+          if (const auto *P = llvm::dyn_cast<llvm::PHINode>(V.get()))
+            Mark(P);
+    }
+    return Live->contains(&Join);
+  }
+};
+
+} // namespace
+
 /// The bits of \p Root its readers in \p Fn observe, by what each keeps of
 /// it (keptOperandBits). Every bit of a value one of whose readers is not
-/// followed (a call, a store, a compare), of \p ReadInFull, which a reader
-/// no instruction names reads, and of one \p Depth readers away. The answer
+/// followed (a call, a store, a compare), of the implicit join read, and of
+/// one at the depth limit unless only unread joins remain. The answer
 /// is the least fixed point over the values within reach: values that only
 /// feed each other around a join observe nothing more, so a dead copy of
 /// missing state through a partial-register merge is not a read. Observed
 /// bits only grow, so the walk ends once every bit of \p Root is observed.
 static llvm::APInt observedBitsOf(const llvm::Instruction &Root,
-                                  const llvm::Function &Fn, unsigned Depth,
-                                  const llvm::PHINode *ReadInFull = nullptr) {
+                                  JoinReaders &Readers) {
+  const auto &Fn = *Root.getFunction();
+  constexpr unsigned Depth =
+      limits::backend::kLLVMCObservedMissingStateReaderDepth;
   // Each value within reach of Root, in order of first reach, with its
   // distance from Root and the bits its readers are known to observe so far.
   // Each is an integer instruction of Fn: a reader that is not one observes
@@ -3299,7 +3349,12 @@ static llvm::APInt observedBitsOf(const llvm::Instruction &Root,
     const llvm::Instruction *V = (Observed.begin() + I)->first;
     const unsigned Distance = (Observed.begin() + I)->second.Distance;
     const unsigned Width = V->getType()->getIntegerBitWidth();
-    if (Distance >= Depth || V == ReadInFull ||
+    if (Distance >= Depth) {
+      const auto *Phi = llvm::dyn_cast<llvm::PHINode>(V);
+      if (Phi && !Readers.reachesReader(*Phi))
+        continue;
+    }
+    if (Distance >= Depth || V == Readers.ReadInFull ||
         llvm::any_of(V->uses(), [&](const llvm::Use &Use) {
           return !ignoresIntegerOperand(Use, Fn) &&
                  observesEveryBit(Use, Fn, Width);
@@ -3349,6 +3404,7 @@ static llvm::APInt observedBitsOf(const llvm::Instruction &Root,
 
 void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
   ObservedKnownBits.clear();
+  JoinReaders Readers;
   const llvm::DataLayout &Layout = Fn.getParent()->getDataLayout();
   for (const llvm::BasicBlock &Block : Fn)
     for (const llvm::Instruction &Inst : Block) {
@@ -3357,8 +3413,7 @@ void LLVMCWriter::collectObservedKnownBits(llvm::Function &Fn) {
            !(llvm_source_unknown::isValue(&Inst) &&
              llvm::cast<llvm::CallInst>(Inst).arg_empty())))
         continue;
-      const llvm::APInt Observed = observedBitsOf(
-          Inst, Fn, limits::backend::kLLVMCObservedMissingStateReaderDepth);
+      const llvm::APInt Observed = observedBitsOf(Inst, Readers);
       const llvm::KnownBits Known = llvm::computeKnownBits(&Inst, Layout);
       if ((Observed & ~(Known.Zero | Known.One)).isZero())
         ObservedKnownBits.emplace(&Inst, Known.One & Observed);
@@ -3372,6 +3427,8 @@ void LLVMCWriter::checkJoinCallRead(const llvm::PHINode &Phi) {
   if (ObservedKnownBits.empty() || !CheckedJoinCallReads.insert(&Phi).second)
     return;
   const bool Guarded = DeferredUnknownFlags.count(&Phi);
+  JoinReaders Readers;
+  Readers.ReadInFull = &Phi;
   const llvm::Function &Fn = *Phi.getFunction();
   const llvm::DataLayout &Layout = Fn.getParent()->getDataLayout();
   for (const auto &[Value, Printed] : ObservedKnownBits) {
@@ -3380,8 +3437,7 @@ void LLVMCWriter::checkJoinCallRead(const llvm::PHINode &Phi) {
     if (Value == &Phi || (Guarded && !DeferredUnknownFlags.count(Value)))
       continue;
     const auto &Root = llvm::cast<llvm::Instruction>(*Value);
-    const llvm::APInt Observed = observedBitsOf(
-        Root, Fn, limits::backend::kLLVMCObservedMissingStateReaderDepth, &Phi);
+    const llvm::APInt Observed = observedBitsOf(Root, Readers);
     const llvm::KnownBits Known = llvm::computeKnownBits(&Root, Layout);
     if ((Observed & ~(Known.Zero | Known.One)).isZero() &&
         (Known.One & Observed) == Printed)
@@ -3603,6 +3659,21 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     // them (bindMsvcIndirectResultParams).
     const int Sret = !Indirect || DebugArgsBound ? -1 : (Member ? 1 : 0);
     CProjectionIdentifierAllocator ParameterIdentifiers;
+    if (!Opts.PreserveLLVMFunctionTypes && !Fn.arg_empty()) {
+      // Use the pointer types the definition actually names. A debug
+      // pointer left as the machine's void* introduces no typedef.
+      const auto &Types = definitionSourceTypes(Fn);
+      reserveParameterTypeNames(ParameterIdentifiers, Types.Result.Type);
+      for (const auto &Param : Types.Parameters)
+        reserveParameterTypeNames(ParameterIdentifiers, Param.Type);
+      if (DebugFn)
+        for (const auto &Param : DebugFn->Params) {
+          const auto &Type = Param.second;
+          if (Type && (Type->IsEnum || (Opts.RecordDefinitions &&
+                                        Type->Kind == NdTypeKind::Int)))
+            reserveParameterTypeNames(ParameterIdentifiers, Type);
+        }
+    }
     unsigned ParamIdx = 0;
     for (llvm::Argument &Arg : Fn.args()) {
       std::string Raw;
@@ -12107,6 +12178,7 @@ void LLVMCWriter::finishHolds(const llvm::Function &Fn, std::string &Text) {
 }
 
 void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
+  HasInterruptedEntry = false;
   const llvm::InlineAsm *ContextRestore = nullptr;
   if (Fn.hasFnAttribute(AArch64SVEContextRestoreAttribute)) {
     const auto *Call = Fn.size() == 1 && Fn.front().size() == 2
@@ -12476,6 +12548,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     llvm::raw_string_ostream SignatureOS(Signature);
     if (isLocalSourceDefinition(Fn))
       SignatureOS << "static ";
+    // Every physical context body ends in LLVM unreachable, even when its
+    // assembly returns. Only the proved entry contract makes it _Noreturn.
+    if (ContextRestore && Fn.doesNotReturn())
+      SignatureOS << "_Noreturn ";
     // Its native entry names it in assembly alone (AArch64ResultStorageC.h).
     if (Fn.getName().starts_with(kAArch64IndirectResultBodyPrefix))
       SignatureOS << "__attribute__((used)) ";
@@ -12646,6 +12722,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                                  ? getName(&Arg)
                                  : Narrowed->second);
       }
+      if (Number >= kAArch64CallWithResultIntegerArguments)
+        noteAArch64ABISupport(Opts);
       ResultEntry = aarch64ResultEntryC(Signature, FName, Number,
                                         functionIdentifier(*Body), Parameters,
                                         ReturnPointer || RetStr != "void");
@@ -12680,13 +12758,46 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       OS << Buffered;
       return;
     }
-    if (NativeBody)
+    if (ContextRestore && Fn.getAlign())
+      OS << "__attribute__((aligned(" << Fn.getAlign()->value() << "))) ";
+    const bool VariadicBridge = ContextRestore && Fn.isVarArg();
+    if (NativeBody && !VariadicBridge)
       OS << "__attribute__((naked)) ";
-    if (Opts.Format == BinaryFormat::COFF &&
-        Fn.hasFnAttribute(WindowsStartupAttribute))
+    if (Opts.TheArch == Arch::X64 &&
+        Fn.hasFnAttribute(X64InterruptedEntryAttribute) && !NativeBody &&
+        !ReturnPointer && !IndirectResultParam && !RecordEntry && !Precall &&
+        !Fn.isVarArg() && !Fn.hasPersonalityFn() && Convention.empty() &&
+        !Fn.hasFnAttribute(WindowsStartupAttribute) &&
+        Fn.getCallingConv() == llvm::CallingConv::C &&
+        ParamIdx == Fn.arg_size()) {
+      auto Word = [](const llvm::Type *T) {
+        return T->isPointerTy() ||
+               (T->isIntegerTy() && T->getIntegerBitWidth() <= 64);
+      };
+      if ((Fn.getReturnType()->isVoidTy() || Word(Fn.getReturnType())) &&
+          llvm::all_of(FuncTy->params(), Word)) {
+        llvm::SmallVector<uint64_t, 8> Registers;
+        for (const auto &I : Fn.getEntryBlock())
+          if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+            if (const auto Reg = x86LinuxEntryRegister(Opts.TheArch, *Call);
+                Reg && !llvm::is_contained(Registers, *Reg))
+              Registers.push_back(*Reg);
+        HasInterruptedEntry =
+            writeX64InterruptedEntry(OS.stream(), Signature, FName, RetStr,
+                                     Declarator, ParamIdx, Registers);
+      }
+    }
+    if (VariadicBridge) {
+      OS << Signature << ";\n";
+      writeAArch64VariadicBridge(OS.stream(),
+                                 GlobalIdentifierAllocator.allocate(
+                                     "__neverd_tail_" + FName, "nd_tail"),
+                                 FName);
+    } else if (Opts.Format == BinaryFormat::COFF &&
+               Fn.hasFnAttribute(WindowsStartupAttribute))
       c_stub::writeStartupEntry(OS.stream(), Opts.TheArch, Signature, FName,
                                 RetStr);
-    else
+    else if (!HasInterruptedEntry)
       OS << Signature << " {\n";
     const auto FrameAttribute = nativeFrameAttribute(Fn);
     if (Fn.hasFnAttribute(FrameAttribute)) {

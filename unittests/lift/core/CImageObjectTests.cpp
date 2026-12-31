@@ -12,12 +12,14 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1580,6 +1582,459 @@ int main(void) {
   }
 }
 
+TEST(CImageObjects, KernelTypeComparisonRelocatesWithoutAListing) {
+  // A batch need not have a listing or an access width. Nothing reads
+  // the type object here: its identity alone determines the result.
+  BinaryImage Img = dataImage({}, std::vector<uint8_t>(48));
+  Img.Arch = Arch::AArch64;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedData = {{DataVA, 16}};
+  Img.AArch64LinuxKernel = Kernel;
+  const auto U64 = NdType::makeInt(8, false);
+  for (bool Copy : {false, true}) {
+    const auto Match = [&](const char *Name, va_t Entry,
+                           ConstantAddressProvenance P) {
+      auto Token = HighExpr::makeConst(DataVA, 8, P);
+      auto Value = HighExpr::makeBinop(NdOp::INT_EQUAL, dataParam(0),
+                                       Copy ? cursorTemp(1) : Token);
+      Value->Type = NdType::makeInt(1, false);
+      HighFunc F = function(Name, Value->Type, Entry);
+      F.Params = {{"arg0", U64}};
+      if (Copy) {
+        F.Body = {cursorAssignment(0, Token),
+                  cursorAssignment(1, cursorTemp(0))};
+      }
+      F.Body.push_back(returnStatement(Value));
+      return F;
+    };
+    using P = ConstantAddressProvenance;
+    const auto Source =
+        emitWithImage({Match("has_type", TextVA, P::Address),
+                       Match("has_number", TextVA + 4, P::Scalar)},
+                      Img);
+    ASSERT_NE(Source.find("0x4000 .. 0x4010"), NotFound) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  uintptr_t address = (uintptr_t)g_4000_bytes;
+  return !has_type(address) || has_type(address + 8) || has_type(0x4000) ||
+         has_number(address) || !has_number(0x4000);
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(CImageObjects, KernelRODataArgumentsKeepTheirImageOwner) {
+  // The linker merged constant data and ro_after_init into one RW
+  // mapping. No listing or exact object symbol names the two suffixes.
+  std::vector<uint8_t> Data(48);
+  putText(Data, 5, "table");
+  Data[12] = 37; // This escaped object extends past its first NUL.
+  BinaryImage Img = dataImage({}, std::move(Data));
+  Img.Arch = Arch::AArch64;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->ReadOnlyData = {DataVA, DataVA + 16};
+  // Embedded kallsyms alone bounds the writable slot that is passed on
+  // by address. No listing names the slot, and no load reads it here.
+  Kernel->EmbeddedData = {{DataVA + 24, 8}};
+  Img.AArch64LinuxKernel = Kernel;
+  Img.Symbols = {dataSymbol("after_init", DataVA + 16, 0)};
+  const auto U64 = NdType::makeInt(8, false);
+  HighFunc Pass = function("keep_word", U64, TextVA);
+  Pass.Params = {{"arg0", U64}};
+  Pass.Body = {returnStatement(dataParam(0))};
+  // The same pointer can be kept in a temporary across calls.
+  for (bool Hoist : {false, true}) {
+    const auto Relay = [&](const char *Name, va_t Entry, va_t Addr,
+                           ConstantAddressProvenance Kind) {
+      auto Value = HighExpr::makeConst(Addr, 8, Kind);
+      auto Call = HighExpr::makeCall("keep_word", TextVA,
+                                     {Hoist ? cursorTemp(1) : Value});
+      Call->Type = U64;
+      HighFunc F = function(Name, U64, Entry);
+      if (Hoist)
+        F.Body = {cursorAssignment(0, Value),
+                  cursorAssignment(1, cursorTemp(0))};
+      F.Body.push_back(returnStatement(Call));
+      return F;
+    };
+    using P = ConstantAddressProvenance;
+    const auto Source = emitWithImage(
+        {Pass, Relay("first", TextVA + 4, DataVA + 5, P::Address),
+         Relay("suffix", TextVA + 8, DataVA + 7, P::DataAddress),
+         Relay("number", TextVA + 12, DataVA + 5, P::Scalar),
+         Relay("slot", TextVA + 16, DataVA + 24, P::Address),
+         Relay("slot_number", TextVA + 20, DataVA + 24, P::Scalar)},
+        Img);
+    ASSERT_NE(Source.find("0x4000 .. 0x4010"), NotFound) << Source;
+    ASSERT_NE(Source.find("0x4018 .. 0x4020"), NotFound) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  const char *s = (const char *)(uintptr_t)first();
+  if (slot_number() != 0x4018 || slot() == slot_number()) return 1;
+  unsigned char *p = (unsigned char *)(uintptr_t)slot();
+  p[7] = 99;
+  if (((unsigned char *)(uintptr_t)slot())[7] != 99) return 2;
+  return number() != 0x4005 || (const char *)(uintptr_t)suffix() != s + 2 ||
+         s[0] != 't' || s[2] != 'b' || s[4] != 'e' || s[5] != 0 || s[7] != 37;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(CImageObjects, KernelCallEscapesAnAnonymousLinkedDataRecord) {
+  // The linker kept two sized symbols, not the writable record between
+  // them. Its identity escapes only as an argument. The adjacent objects
+  // have independent lifetimes and must not be part of its storage.
+  BinaryImage Img = dataImage({}, std::vector<uint8_t>(80));
+  Img.Arch = Arch::AArch64;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  auto &Contents = Img.Segments.back();
+  Section Data;
+  Data.Name = Contents.Name;
+  Data.VA = Contents.VA;
+  Data.Size = Data.FileSz = Contents.Size;
+  Data.Flags = Contents.Flags;
+  Img.Sections = {Data};
+  Img.Symbols = {dataSymbol("before", DataVA, 32),
+                 dataSymbol("after", DataVA + 64, 16)};
+  const auto U64 = NdType::makeInt(8, false);
+  HighFunc Pass = function("keep_record", U64, TextVA);
+  Pass.Params = {{"arg0", U64}};
+  Pass.Body = {returnStatement(dataParam(0))};
+  using P = ConstantAddressProvenance;
+  // The same pointer can be kept in a temporary across calls.
+  for (bool Hoist : {false, true}) {
+    const auto Relay = [&](const char *Name, va_t Entry, va_t Addr, P Kind) {
+      auto Value = HighExpr::makeConst(Addr, 8, Kind);
+      auto Call = HighExpr::makeCall("keep_record", TextVA,
+                                     {Hoist ? cursorTemp(0) : Value});
+      Call->Type = U64;
+      HighFunc F = function(Name, U64, Entry);
+      if (Hoist)
+        F.Body.push_back(cursorAssignment(0, Value));
+      F.Body.push_back(returnStatement(Call));
+      return F;
+    };
+    const auto Source = emitWithImage(
+        {Pass, Relay("record", TextVA + 4, DataVA + 32, P::Address),
+         Relay("field", TextVA + 8, DataVA + 40, P::DataAddress),
+         Relay("number", TextVA + 12, DataVA + 32, P::Scalar),
+         Relay("fragment", TextVA + 16, DataVA + 40, P::AddressFragment)},
+        Img);
+    ASSERT_NE(Source.find("0x4020 .. 0x4040"), NotFound) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (number() != 0x4020 || fragment() != 0x4028 || record() == number()) return 1;
+  unsigned char *p = (unsigned char *)(uintptr_t)record();
+  if ((unsigned char *)(uintptr_t)field() != p + 8) return 2;
+  p[31] = 47;
+  return ((unsigned char *)(uintptr_t)field())[23] != 47;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(CImageObjects, KernelTextStorageRequiresOnlyTextConsumers) {
+  std::vector<uint8_t> Data(128);
+  putText(Data, 8, "\001c%s");
+  putText(Data, 24, "abc");
+  Data[29] = 19;
+  Data[31] = 23;
+  putText(Data, 40, "%p");
+  BinaryImage Img = dataImage({}, std::move(Data));
+  Img.Arch = Arch::AArch64;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->ReadOnlyData = {DataVA, DataVA + 96};
+  Kernel->RoutineABIs[TextVA + 16] = AArch64LinuxRoutineABI::Printk;
+  Img.AArch64LinuxKernel = Kernel;
+  Img.Symbols = {dataSymbol("after_init", DataVA + 96, 0)};
+  const auto Address = [](va_t Offset) {
+    return HighExpr::makeConst(DataVA + Offset, 8,
+                               ConstantAddressProvenance::Address);
+  };
+  const auto Print = [&](va_t Offset, ExprPtr Arg) {
+    return callStatement(HighExpr::makeCall("_printk", TextVA + 16,
+                                            {Address(Offset), std::move(Arg)}));
+  };
+  HighFunc F = function("log_text", NdType::makeVoid(), TextVA);
+  auto Select = std::make_shared<HighExpr>();
+  Select->Kind = ExprKind::BinOp;
+  Select->Op = NdOp::SELECT;
+  Select->Type = NdType::makeInt(8, false);
+  Select->Operands = {dataParam(0), Address(24), Address(26)};
+  F.Params = {{"arg0", Select->Type}};
+  F.Body = {cursorAssignment(0, Select), Print(8, cursorTemp(0))};
+  const auto Source = emitWithImage({F}, Img);
+  EXPECT_NE(Source.find("0x4008 .. 0x400D"), NotFound) << Source;
+  EXPECT_NE(Source.find("0x4018 .. 0x401C"), NotFound) << Source;
+  // A later byte read through the same selected cursor reaches a second
+  // item after the terminator. Text and non-text readers must still agree.
+  const auto U8 = NdType::makeInt(1, false);
+  auto Mixed = function("read_item", U8, TextVA + 4);
+  Mixed.Params = F.Params;
+  Mixed.Body = F.Body;
+  Mixed.Body.push_back(returnStatement(HighExpr::makeLoad(
+      cursorArithmetic(NdOp::INT_ADD, cursorTemp(0), HighExpr::makeConst(5, 8)),
+      U8)));
+  const auto Indexed = emitWithImage({Mixed}, Img);
+  EXPECT_NE(Indexed.find("0x4000 .. 0x4060"), NotFound) << Indexed;
+  const std::string Capture = R"(
+static const char *seen;
+static int calls;
+int _printk(uintptr_t format, uint64_t text) {
+  if (__builtin_memcmp((const char *)format, "\001c%s", 5)) return -1;
+  seen = (const char *)(uintptr_t)text;
+  return ++calls;
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    source_call_execution_test::compileAndRun(Source + Capture + R"(
+int main(void) {
+  log_text(1);
+  const char *start = seen;
+  if (calls != 1 || __builtin_memcmp(start, "abc", 4)) return 1;
+  log_text(0);
+  return calls != 2 || seen != start + 2 || seen[0] != 'c' || seen[1];
+}
+)",
+                                              {Level});
+    source_call_execution_test::compileAndRun(Indexed + Capture + R"(
+int main(void) {
+  if (read_item(1) != 19 || calls != 1 || seen[5] != 19) return 1;
+  return read_item(0) != 23 || calls != 2 || seen[5] != 23;
+}
+)",
+                                              {Level});
+  }
+  const auto CheckWhole = [&] {
+    const auto Whole = emitWithImage({F}, Img);
+    EXPECT_NE(Whole.find("0x4000 .. 0x4060"), NotFound) << Whole;
+  };
+  // Same variable, unrelated node; different expression, same image address.
+  F.Body.push_back(Print(40, cursorTemp(0)));
+  CheckWhole();
+  F.Body.back() = Print(40, Address(24));
+  CheckWhole();
+  // A shared expression escaping to another function is also not text-only.
+  F.Body.pop_back();
+  HighFunc Escape = function("escape", Select->Type, TextVA + 4);
+  Escape.Body = {returnStatement(Select->Operands[1])};
+  const auto Both = emitWithImage({F, Escape}, Img);
+  EXPECT_NE(Both.find("0x4000 .. 0x4060"), NotFound) << Both;
+  // A patched target no longer has a proved format contract.
+  Img.BytePatchRanges = {{TextVA + 18, 1}};
+  CheckWhole();
+  // A modified format cannot establish the original argument roles.
+  Img.BytePatchRanges = {{DataVA + 11, 1}};
+  CheckWhole();
+  Img.BytePatchRanges.clear();
+  // The enclosing symbol still owns all its bytes when a coarser
+  // kallsyms gap happens to have identical bounds.
+  Kernel->EmbeddedData = {{DataVA, 96}};
+  Img.Symbols.push_back(dataSymbol("messages", DataVA, 96));
+  CheckWhole();
+  Img.Symbols.pop_back();
+  Kernel->EmbeddedData.clear();
+  // A direct name without a loader-proven contract is insufficient.
+  Kernel->RoutineABIs.clear();
+  CheckWhole();
+}
+
+TEST(CImageObjects, RegisterIndexedObjectsKeepTheWholeBacking) {
+  // The retained instruction carries its scale. The anonymous tables'
+  // extents come from the loader, not a listing or a guessed CPU count.
+  std::vector<uint8_t> Data(112);
+  putPointer(Data, 32, 77);
+  putPointer(Data, 96, 88);
+  BinaryImage Img = dataImage({}, std::move(Data));
+  Img.Arch = Arch::AArch64;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedData = {{DataVA, 40}, {DataVA + 64, 40}};
+  Img.AArch64LinuxKernel = Kernel;
+  const auto U64 = NdType::makeInt(8, false);
+  const auto Address = [](va_t VA) {
+    return HighExpr::makeConst(VA, 8, ConstantAddressProvenance::DataAddress);
+  };
+  const auto Var = [&](bool Temp, int Id) {
+    MedVar V;
+    V.Kind = Temp ? MedVar::Temp : MedVar::Param;
+    V.Id = Id;
+    V.Size = 8;
+    V.TheArch = Img.Arch;
+    return HighExpr::makeVar(V, U64);
+  };
+  const auto Set = [&](va_t VA) {
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Dst = Var(true, 0);
+    S.Val = Address(VA);
+    return S;
+  };
+  HighStmt Select;
+  Select.Kind = StmtKind::IfElse;
+  Select.Cond = Var(false, 1);
+  Select.Body = {Set(DataVA + 64)};
+  Select.ElseBody = {Set(DataVA)};
+  auto Store = HighExpr::makeCall("indexed_store", 0,
+                                  {Var(true, 0), Var(false, 0),
+                                   HighExpr::makeConst(0xF8207901, 4),
+                                   HighExpr::makeConst(42, 8)});
+  Store->IntrinsicId = Intrinsic::A64_StoreRegisterOffset;
+  Store->Type = NdType::makeVoid();
+  HighFunc Write = function("set_index", U64, TextVA);
+  Write.Params = {{"arg0", U64}, {"arg1", U64}};
+  Write.Body = {Select, callStatement(Store),
+                returnStatement(load(DataVA + 32, U64))};
+  // Direct base, with no scalar access or intermediate definition.
+  auto Load = HighExpr::makeCall("indexed_load", 0,
+                                 {Address(DataVA + 64), Var(false, 0),
+                                  HighExpr::makeConst(0xF8607900, 4)});
+  Load->IntrinsicId = Intrinsic::A64_Load64RegisterOffset;
+  Load->Type = U64;
+  HighFunc Read = function("get_index", U64, TextVA + 4);
+  Read.Params = {{"arg0", U64}};
+  Read.Body = {returnStatement(Load)};
+  EXPECT_NE(emitWithImage({Read}, Img).find("[40] = {"), NotFound);
+  // The CPU offset can instead be in the base register. Only an
+  // unscaled, full-width index is another address input.
+  for (bool Scaled : {false, true}) {
+    auto Flipped = HighExpr::makeCall(
+        "flipped", 0,
+        {Var(false, 0), Address(DataVA + 64),
+         HighExpr::makeConst(Scaled ? 0xF8687800 : 0xF8686800, 4)});
+    Flipped->IntrinsicId = Intrinsic::A64_Load64RegisterOffset;
+    Flipped->Type = U64;
+    HighFunc Other = function("flipped_index", U64, TextVA + 8);
+    Other.Params = Read.Params;
+    Other.Body = {returnStatement(Flipped)};
+    const auto Variant = emitWithImage({Other}, Img);
+    EXPECT_EQ(Variant.find("[40] = {") != NotFound, !Scaled) << Variant;
+  }
+  const auto Source = emitWithImage({Write, Read}, Img);
+  EXPECT_NE(Source.find("0x4000 .. 0x4028"), NotFound) << Source;
+  EXPECT_NE(Source.find("0x4040 .. 0x4068"), NotFound) << Source;
+#if defined(__aarch64__)
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  return get_index(4) != 88 || set_index(4, 1) != 77 ||
+         get_index(4) != 42 || set_index(4, 0) != 42;
+}
+)");
+#endif
+}
+
+TEST(CImageObjects, SelectedListHeadsRelocateWithoutAListing) {
+  const auto U64 = NdType::makeInt(8, false);
+  std::vector<uint8_t> Data(48);
+  putPointer(Data, 0, 0x1234);
+  putPointer(Data, 16, 0x5678);
+  BinaryImage Img = dataImage({}, std::move(Data));
+  Img.Arch = Arch::AArch64;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->EmbeddedData = {{DataVA, 16}, {DataVA + 16, 16}, {DataVA + 32, 16}};
+  Img.AArch64LinuxKernel = Kernel;
+  const auto Address = [](va_t VA) {
+    return HighExpr::makeConst(VA, 8, ConstantAddressProvenance::DataAddress);
+  };
+  for (bool Acquire : {false, true}) {
+    SCOPED_TRACE(Acquire);
+    auto Choice = std::make_shared<HighExpr>();
+    Choice->Kind = ExprKind::BinOp;
+    Choice->Op = NdOp::SELECT;
+    Choice->Type = U64;
+    Choice->Operands = {dataParam(0), Address(DataVA), Address(DataVA + 16)};
+    HighFunc Read = function("read_head", U64, TextVA);
+    Read.Params = {{"arg0", U64}};
+    if (Acquire) {
+      auto Call = HighExpr::makeCall("acquire", 0,
+                                     {cursorTemp(0), HighExpr::makeConst(8, 4),
+                                      HighExpr::makeConst(59, 4),
+                                      HighExpr::makeConst(1, 4)});
+      Call->IntrinsicId = Intrinsic::A64_LinuxAlternativeLoad;
+      Call->Type = U64;
+      Read.Body = {cursorAssignment(0, Choice), returnStatement(Call)};
+    } else {
+      Read.Body = {returnStatement(HighExpr::makeLoad(Choice, U64))};
+    }
+    const auto Source = emitWithImage({Read}, Img);
+    ASSERT_NE(Source.find("&g_4000_bytes[0]"), NotFound) << Source;
+    ASSERT_NE(Source.find("&g_4010_bytes[0]"), NotFound) << Source;
+    EXPECT_EQ(Source.find("g_4020_bytes"), NotFound) << Source;
+    if (Acquire) {
+      EXPECT_NE(Source.find("ldar "), NotFound) << Source;
+      EXPECT_NE(Source.find("ldapr "), NotFound) << Source;
+    } else {
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  return read_head(1) != 0x1234 || read_head(0) != 0x5678;
+}
+)");
+    }
+  }
+}
+
+TEST(CImageObjects, SelectedAddressesShareTheDirectMemoryOwner) {
+  const TypeRef U64 = NdType::makeInt(8, false);
+  std::vector<uint8_t> Data(40, 0);
+  putPointer(Data, 0, 0x1122334400000011ULL);
+  putPointer(Data, 16, 0x9988776600000022ULL);
+  BinaryImage Img = dataImage({}, std::move(Data));
+  const auto Select = [] {
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = dataParam(0);
+    const auto Set = [](va_t Address) {
+      return cursorAssignment(
+          0, HighExpr::makeConst(Address, 8,
+                                 ConstantAddressProvenance::DataAddress));
+    };
+    Branch.Body = {Set(DataVA + 16)};
+    Branch.ElseBody = {Set(DataVA)};
+    return Branch;
+  };
+  // The second slot has no direct access or symbol. The first has both
+  // a direct read and an indirect partial write. No cursor advances.
+  HighFunc Read = function("read_pick", U64, TextVA);
+  Read.Params = {{"arg0", U64}};
+  Read.Body = {Select(), cursorAssignment(1, cursorTemp(0)),
+               returnStatement(HighExpr::makeLoad(cursorTemp(1), U64))};
+  HighFunc Set = function("set_pick", U64, TextVA + 8);
+  Set.Params = Read.Params;
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.StoreAddr = cursorTemp(0);
+  Store.StoreVal = HighExpr::makeConst(0x7e, 4);
+  Set.Body = {Select(), std::move(Store), returnStatement(load(DataVA, U64))};
+  HighFunc Number = function("number", U64, TextVA + 16);
+  Number.Body = {returnStatement(
+      HighExpr::makeConst(DataVA + 16, 8, ConstantAddressProvenance::Scalar))};
+  HighFunc Small = function("small", NdType::makeInt(1, false), TextVA + 24);
+  Small.Body = {returnStatement(load(DataVA, Small.ReturnType))};
+  const auto Source = emitWithImage({Small, Read, Set, Number}, Img);
+  EXPECT_EQ(Source.find("[40] = {"), NotFound) << Source;
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (small() != 0x11 || number() != 0x4010 ||
+      read_pick(0) != 0x1122334400000011ULL ||
+      read_pick(1) != 0x9988776600000022ULL)
+    return 1;
+  if (set_pick(1) != 0x1122334400000011ULL ||
+      read_pick(1) != 0x998877660000007eULL)
+    return 2;
+  return set_pick(0) != 0x112233440000007eULL || small() != 0x7e ||
+         read_pick(0) != 0x112233440000007eULL;
+}
+)",
+                                              {Level});
+}
+
 TEST(CImageObjects, DisplacedCursorsShareStorageWithTheArrayTheyWalk) {
   const TypeRef U64 = NdType::makeInt(8, false);
   std::vector<uint8_t> Data(48);
@@ -1756,6 +2211,51 @@ TEST(CImageObjects, CursorStorageNeedsAnAddressPreservingMemoryPath) {
                                   : HighExpr::makeLoad(cursorTemp(0), U64))};
     const std::string Source = emitWithImage({F}, Img);
     EXPECT_EQ(Source.find("[56]"), NotFound) << Source;
+  }
+}
+
+TEST(CImageObjects, RelativeStringExtentIncludesOnlyThroughTheTerminator) {
+  // Two relative entries followed by their strings, then unrelated data.
+  // A single function queries the image directly; a unit shares an index.
+  const TypeRef U64 = NdType::makeInt(8, false);
+  const auto Base = [] {
+    return HighExpr::makeConst(RodataVA, 8, ConstantAddressProvenance::Address);
+  };
+  auto Index =
+      cursorArithmetic(NdOp::INT_AND, dataParam(0), HighExpr::makeConst(1, 8));
+  auto Scaled =
+      cursorArithmetic(NdOp::INT_MULT, Index, HighExpr::makeConst(8, 8));
+  auto Entry =
+      HighExpr::makeLoad(cursorArithmetic(NdOp::INT_ADD, Base(), Scaled), U64);
+  auto Target = cursorArithmetic(NdOp::INT_ADD, Base(), Entry);
+  auto First = HighExpr::makeLoad(Target, NdType::makeInt(1, false));
+  HighFunc F = function("lookup", U64, TextVA);
+  F.Params = {{"arg0", U64}};
+  F.Body = {returnStatement(First)};
+  HighFunc Other = function("unrelated", U64, TextVA + 8);
+  Other.Body = {returnStatement(HighExpr::makeConst(0, 8))};
+  for (unsigned Offset : {17, 23, 24}) {
+    SCOPED_TRACE(Offset);
+    std::vector<uint8_t> Bytes(32);
+    putPointer(Bytes, 0, 16);
+    putPointer(Bytes, 8, 20);
+    putText(Bytes, 16, "cat");
+    putText(Bytes, 20, "dog");
+    auto Img = dataImage(std::move(Bytes), {});
+    Img.Symbols.push_back(dataSymbol("offsets", RodataVA, 16));
+    Img.Relocations.emplace_back().Address = RodataVA + Offset;
+    for (bool Indexed : {false, true}) {
+      SCOPED_TRACE(Indexed);
+      std::vector<HighFunc> Funcs{F};
+      if (Indexed)
+        Funcs.push_back(Other);
+      const auto C = emitWithImage(Funcs, Img);
+      EXPECT_EQ(C.find("[24] = {") != NotFound, Offset == 24) << C;
+      if (Offset == 24)
+        source_call_execution_test::compileAndRun(C + R"(
+int main(void) { return lookup(0) != 'c' || lookup(1) != 'd'; }
+)");
+    }
   }
 }
 

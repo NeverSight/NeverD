@@ -2344,54 +2344,7 @@ struct BinaryImage {
   /// True when every byte in one decoded instruction/range has the same
   /// structural code owner. This prevents a decoder from joining an opcode at
   /// the end of a code section with displacement bytes from adjacent data.
-  bool hasExecutableCodeOwnerRange(va_t Addr, uint64_t Size) const {
-    if (Size == 0)
-      return false;
-    const va_t Start = normalizeCodeAddress(Addr, Arch, Mode);
-    if (Size - 1 > InvalidVA - Start)
-      return false;
-    if (!machODataInCodeRanges(MachODataInCode, Start, Size).empty())
-      return false;
-    const va_t Last = Start + Size - 1;
-    const Segment *Seg = getSegmentFor(Start);
-    if (!Seg || getSegmentFor(Last) != Seg)
-      return false;
-    if ((Seg->isExecutable() || Format == BinaryFormat::COFF ||
-         (isELF() && hasExecutableCodeOwnerAt(Start))) &&
-        isCodeRange(Start, Size))
-      return true;
-    if (!Seg->isExecutable())
-      return false;
-    for (const auto &[RangeStart, RangeEnd] : ImportStubRanges)
-      if (Start >= RangeStart && Last < RangeEnd)
-        return true;
-    // KnownCodeRanges is sorted by start after exception parse.  A linear
-    // walk of a 100k-entry .pdata table on every padding/prologue probe is
-    // what made `--func` on a large PE take seconds.
-    if (!KnownCodeRanges.empty()) {
-      const auto It = std::upper_bound(
-          KnownCodeRanges.begin(), KnownCodeRanges.end(), Start,
-          [](va_t Addr, const std::pair<va_t, va_t> &Range) {
-            return Addr < Range.first;
-          });
-      if (It != KnownCodeRanges.begin()) {
-        const auto Prev = std::prev(It);
-        if (Start >= Prev->first && Last < Prev->second)
-          return true;
-      }
-    }
-    for (const Symbol &Sym : Symbols) {
-      if (!Sym.IsFunc)
-        continue;
-      const va_t SymStart = normalizeCodeAddress(Sym.Addr, Arch, Mode);
-      if (Sym.Size == 0)
-        continue;
-      if (Sym.Size <= InvalidVA - SymStart && Start >= SymStart &&
-          Last < SymStart + Sym.Size)
-        return true;
-    }
-    return false;
-  }
+  bool hasExecutableCodeOwnerRange(va_t Addr, uint64_t Size) const;
 
   /// Record a structurally identified loader/runtime function when it maps to
   /// executable code.  Address zero is valid for relocatable images.

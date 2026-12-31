@@ -57,6 +57,9 @@ private:
   std::vector<std::pair<va_t, va_t>> ImportRanges;
   std::vector<va_t> FunctionStarts;
   std::vector<va_t> NonGuessedFunctionStarts;
+  // Two sorted runs sharing one allocation: KnownCodeRanges.size() unwind
+  // ranges, then the normalized sized symbols. Ends are prefix maxima in
+  // each run, just as in ImportRanges.
   std::vector<std::pair<va_t, va_t>> CodeRanges;
   // Where a known range begins that no range beginning earlier contains.
   std::vector<va_t> KnownRangeStarts;
@@ -69,8 +72,9 @@ private:
   std::optional<std::vector<std::pair<va_t, size_t>>> SymbolOrder;
 };
 
-/// BinaryImage::hasExecutableCodeOwnerRange(). An index of this image finds
-/// the owner of a single byte that no code section holds by search.
+/// BinaryImage::hasExecutableCodeOwnerRange() with indexed single-owner
+/// containment. For a one-byte lookup an index of this image also finds
+/// enclosing unwind records hidden by a nested record.
 bool hasExecutableCodeOwnerRange(const BinaryImage &Image, va_t Address,
                                  uint64_t Size,
                                  const ExecutableCodeOwnerIndex *Index);

@@ -16,15 +16,19 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/LanguageRuntime.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
+#include <bit>
 #include <map>
 #include <optional>
 #include <set>
@@ -294,7 +298,277 @@ void resizeRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
   }
 }
 
+using JoinedPredicates = llvm::SmallDenseSet<MedValueKey, 4, MedValueKeyInfo>;
+
+// A Rust result can change its payload exactly when the tag changes. Follow
+// the fields of a proven call, or one arm that computes both at a join.
+bool refinesTaggedValues(const MedBlock &Arm, const MedBlock &Exit,
+                         const MedVar &Data, const MedOp *Call,
+                         const TargetRegInfo &TRI,
+                         const JoinedPredicates &Predicates = {}) {
+  // Four truth-table rows: (incoming tag, payload test) = 00, 01, 10,
+  // 11. A low bit can feed a bitwise operation but only a complete Boolean
+  // can be compared with zero or used as a select condition.
+  constexpr unsigned Tag = 0b1100, Test = 0b1010, All = 0b1111;
+  struct Fact {
+    enum { Unknown, Data, Masked, Bit, Replaced } Kind = Unknown;
+    unsigned Rows = 0;
+    bool Boolean = false;
+  };
+  MedValueMap<Fact> Values;
+  if (Call)
+    Values[medValueKey(Call->Output)] = {Fact::Bit, Tag};
+  Values[medValueKey(Data)] = {Fact::Data};
+  const auto Get = [&](const MedVar &V) -> Fact {
+    if (!V.isConst())
+      return Values.lookup(medValueKey(V));
+    if (isAddressProvenance(V.Provenance))
+      return {};
+    return {Fact::Bit, V.ConstVal & 1 ? All : 0, V.ConstVal <= 1};
+  };
+  std::optional<MedVar> Tested;
+  const auto Evaluate = [&](const MedOp &Op) -> Fact {
+    const auto &In = Op.Inputs;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (In[I].isConst() && isAddressProvenance(In[I].Provenance))
+        return {};
+    const Fact A = Get(In[0]);
+    if (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+        (Op.Opcode == NdOp::SUBBYTES && In[1].isConst() && !In[1].ConstVal)) {
+      // A low slice can test the payload but cannot preserve it.
+      if (A.Kind == Fact::Data && Op.Output.Size < Data.Size)
+        return {Fact::Masked};
+      return A;
+    }
+    if (Op.Opcode == NdOp::INT_NOT && A.Kind == Fact::Bit)
+      return {Fact::Bit, A.Rows ^ All};
+    if (Op.Opcode == NdOp::BOOL_NOT && A.Boolean)
+      return {Fact::Bit, A.Rows ^ All, true};
+    if (Op.NumInputs < 2)
+      return {};
+    const Fact B = Get(In[1]);
+    if (Op.Opcode == NdOp::INT_AND && A.Kind == Fact::Data && In[1].isConst() &&
+        In[1].ConstVal)
+      return {Fact::Masked};
+    if ((Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL) &&
+        In[1].isConst() && !In[1].ConstVal) {
+      const bool Equal = Op.Opcode == NdOp::INT_EQUAL;
+      if (A.Kind == Fact::Data || A.Kind == Fact::Masked) {
+        if (Tested && *Tested != In[0])
+          return {};
+        Tested = In[0];
+        return {Fact::Bit, Equal ? Test : (Test ^ All), true};
+      }
+      if (A.Boolean)
+        return {Fact::Bit, Equal ? (A.Rows ^ All) : A.Rows, true};
+    }
+    if (Op.Opcode == NdOp::SELECT && A.Boolean) {
+      const Fact C = Get(In[2]);
+      if (Op.Output.Size >= Data.Size) {
+        if (B.Kind == Fact::Data && In[2].isConst())
+          return {Fact::Replaced, A.Rows ^ All};
+        if (C.Kind == Fact::Data && In[1].isConst())
+          return {Fact::Replaced, A.Rows};
+      }
+      if (B.Boolean && C.Boolean)
+        return {Fact::Bit, (A.Rows & B.Rows) | (~A.Rows & C.Rows), true};
+    }
+    if (A.Kind == Fact::Bit && B.Kind == Fact::Bit) {
+      if (Op.Opcode == NdOp::INT_AND)
+        return {Fact::Bit, A.Rows & B.Rows, A.Boolean || B.Boolean};
+      if (Op.Opcode == NdOp::INT_OR)
+        return {Fact::Bit, A.Rows | B.Rows, A.Boolean && B.Boolean};
+    }
+    return {};
+  };
+  Fact Status, Payload;
+  const auto Trace = [&](llvm::ArrayRef<MedOp> Ops) {
+    for (const auto &Op : Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return false;
+      // A store or other consumer can explain an otherwise dead select.
+      // Permit a transfer to the result register and W-to-X normalization.
+      const bool Transfer =
+          (Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::COPY) &&
+          Op.Output.Kind == MedVar::Reg && Op.Output.Size >= Data.Size &&
+          (Op.Output.RegOff == TRI.IntReturnRegs[1] ||
+           (Op.Inputs[0].Kind == MedVar::Reg &&
+            Op.Output.RegOff == Op.Inputs[0].RegOff));
+      if (!Transfer)
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          if (Get(Op.Inputs[I]).Kind == Fact::Replaced)
+            return false;
+      if (!Op.Output.Size)
+        continue;
+      const Fact Value = Op.NumInputs ? Evaluate(Op) : Fact{};
+      if (Value.Kind != Fact::Unknown)
+        Values[medValueKey(Op.Output)] = Value;
+      if (Op.Output.Kind != MedVar::Reg)
+        continue;
+      if (Op.Output.RegOff == TRI.IntReturnRegs[0])
+        Status = Op.Output.Size == TRI.PointerSize ? Value : Fact{};
+      if (Op.Output.RegOff == TRI.IntReturnRegs[1])
+        Payload = Op.Output.Size == TRI.PointerSize ? Value : Fact{};
+    }
+    return true;
+  };
+  if (Call) {
+    const auto Suffix =
+        llvm::ArrayRef(Arm.Ops).drop_front(Call - Arm.Ops.data() + 1);
+    return Trace(Suffix) && Status.Boolean && Payload.Kind == Fact::Replaced &&
+           std::has_single_bit(Payload.Rows) &&
+           (Status.Rows ^ Tag) == Payload.Rows;
+  }
+
+  if (!Trace(Arm.Ops))
+    return false;
+  Status = Payload = {};
+  const auto *Whole = aggregateReturnPhi(Exit, TRI.IntReturnRegs[1]);
+  for (const auto &Phi : Exit.Phis) {
+    Fact Value;
+    bool OtherTag = false, OtherBoolean = true;
+    for (const auto &[Pred, Input] : Phi.Args)
+      if (Pred == Arm.Id)
+        Value = Get(Input);
+      else if (Input.isConst()) {
+        const bool Boolean = Get(Input).Boolean;
+        OtherTag |= Boolean && Input.ConstVal == 1;
+        OtherBoolean &= Boolean;
+      } else
+        OtherBoolean &= Predicates.contains(medValueKey(Input));
+    // The arm supplies the untagged rows. An alternative can set the
+    // tag in that same PHI, or in a separate PHI ORed into the result.
+    if (Value.Boolean && OtherTag)
+      Value.Rows |= Tag;
+    Value.Boolean &= OtherBoolean;
+    Values[medValueKey(Phi.Output)] = Value;
+    if (&Phi == Whole)
+      Payload = Value;
+  }
+  return Trace(Exit.Ops) && Status.Boolean && Payload.Kind == Fact::Replaced &&
+         (Payload.Rows == Test || Payload.Rows == (Test ^ All)) &&
+         Status.Rows == (Tag | Payload.Rows);
+}
+
+bool refinesTaggedPair(const MedFunc &F, const MedOp &Call,
+                       const MedStructReturnCandidate &Candidate,
+                       const TargetRegInfo &TRI) {
+  if (F.Blocks.size() != 1 || F.SkippedSSA || F.SourceParametersBound ||
+      F.SourceTypeHint || F.DoesNotReturn || Call.SourceCallHint ||
+      Call.ScalarCallSignature || Call.IntegerCallSignature ||
+      Call.Output.Kind != MedVar::Reg ||
+      Call.Output.RegOff != TRI.IntReturnReg || Candidate.Fields.size() != 2 ||
+      Candidate.Fields[0].RegOff != TRI.IntReturnRegs[0] ||
+      Candidate.Fields[1].RegOff != TRI.IntReturnRegs[1] ||
+      !isRustMangledName(F.Name))
+    return false;
+  const auto &Block = F.Blocks.front();
+  return Block.Ops.back().Opcode == NdOp::RETURN &&
+         refinesTaggedValues(Block, Block, Candidate.Fields[1], &Call, TRI);
+}
+
+// A zero input can itself be the payload on the empty-input edge. Do not
+// count a merely preserved X1 as another result on an arbitrary edge.
+const MedVar *zeroOnEntryEdge(const MedFunc &F, const MedBlock &Exit,
+                              const TargetRegInfo &TRI) {
+  const auto &Entry = F.Blocks.front();
+  const uint64_t Second = TRI.IntReturnRegs[1];
+  const PhiNode *Result = aggregateReturnPhi(Exit, Second);
+  if (!Result || Entry.Ops.size() < 2)
+    return nullptr;
+  const auto &Branch = Entry.Ops.back();
+  const auto &Compare = Entry.Ops[Entry.Ops.size() - 2];
+  if (Branch.Opcode != NdOp::COND_BR || !Branch.Inputs[0].isConst() ||
+      Compare.Opcode != NdOp::INT_EQUAL || Compare.Output != Branch.Inputs[1] ||
+      !Compare.Inputs[1].isConst() || Compare.Inputs[1].ConstVal != 0 ||
+      isAddressProvenance(Compare.Inputs[1].Provenance))
+    return nullptr;
+  const auto &Input = Compare.Inputs[0];
+  if (Input.Kind != MedVar::Reg || Input.RegOff != Second ||
+      Input.Size != TRI.PointerSize)
+    return nullptr;
+  for (const auto &B : F.Blocks) {
+    if (B.StartAddr != Branch.Inputs[0].ConstVal)
+      continue;
+    const auto *Join = aggregateReturnPhi(B, Second);
+    for (const auto &[Pred, Value] : Result->Args)
+      if (Pred == B.Id) {
+        if (!Join)
+          return Value == Input && B.ExceptionalPreds.empty() &&
+                         B.Preds.size() == 1 && B.Preds[0] == Entry.Id
+                     ? &Value
+                     : nullptr;
+        if (Value != Join->Output)
+          return nullptr;
+        for (const auto &[From, Arg] : Join->Args)
+          if (From == Entry.Id && Arg == Input)
+            return &Arg;
+      }
+  }
+  return nullptr;
+}
+
 } // namespace
+
+bool recoverJoinedTaggedPair(MedFunc &F, const TargetRegInfo &TRI,
+                             BinaryFormat Format) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage ||
+      !F.UnsafeIndirectBranchAddresses.empty() || F.SourceParametersBound ||
+      F.SourceTypeHint || F.DoesNotReturn)
+    return false;
+  const MedBlock *Exit = nullptr;
+  for (const auto &B : F.Blocks)
+    if (!B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN) {
+      if (Exit || B.Preds.size() < 2 || !B.ExceptionalPreds.empty())
+        return false;
+      Exit = &B;
+    }
+  if (!Exit)
+    return false;
+  // Look for a single arm selecting the payload and its tag under one
+  // condition. Validate the two reaching definitions at the shared return.
+  const MedBlock *Arm = nullptr;
+  const MedVar *Data = nullptr;
+  JoinedPredicates Predicates;
+  for (const auto &B : F.Blocks) {
+    if (B.Succs.size() != 1 || B.Succs.front() != Exit->Id)
+      continue;
+    bool HasTag = false, Ambiguous = false;
+    const MedOp *Payload = nullptr;
+    for (const auto &Op : B.Ops)
+      if (Op.Opcode == NdOp::SELECT) {
+        const bool L = Op.Inputs[1].isConst(), R = Op.Inputs[2].isConst();
+        if (L && R && Op.Inputs[1].ConstVal <= 1 &&
+            Op.Inputs[2].ConstVal <= 1 &&
+            !isAddressProvenance(Op.Inputs[1].Provenance) &&
+            !isAddressProvenance(Op.Inputs[2].Provenance)) {
+          Predicates.insert(medValueKey(Op.Output));
+          Ambiguous |= HasTag;
+          HasTag = true;
+        } else if (L != R) {
+          Ambiguous |= Payload != nullptr;
+          Payload = &Op;
+        }
+      }
+    if (!HasTag || !Payload || Ambiguous)
+      continue;
+    if (Arm)
+      return false;
+    Arm = &B;
+    Data = &Payload->Inputs[Payload->Inputs[1].isConst() ? 2 : 1];
+  }
+  if (!Arm ||
+      !refinesTaggedValues(*Arm, *Exit, *Data, nullptr, TRI, Predicates))
+    return false;
+  const MedReturnReg Pair[] = {{TRI.IntReturnRegs[0], TRI.PointerSize, false},
+                               {TRI.IntReturnRegs[1], TRI.PointerSize, false}};
+  if (!returnsStructFields(F, Pair, TRI.TheArch, Format,
+                           /*PreservedArguments=*/false, nullptr,
+                           zeroOnEntryEdge(F, *Exit, TRI)))
+    return false;
+  F.MultiReturn.assign(std::begin(Pair), std::end(Pair));
+  return true;
+}
 
 /// Every direct call of a function of this module whose register record is
 /// proven (MedFunc::MultiReturn) returns that record, wherever its caller
@@ -464,8 +738,9 @@ inPlaceRecordCalls(const MedFunc &Caller,
 // remodeling them here breaks forwarded FP-arg live-in recovery and is
 // redundant — Phase B (after recoverCallAbi) remodels struct-return
 // forwarders to temp+SUBBYTES instead.
-void materializeKnownStructReturnCallSites(const BinaryImage &Img,
-                                           PipelineResult &Result) {
+void materializeKnownStructReturnCallSites(
+    const BinaryImage &Img, PipelineResult &Result,
+    std::vector<DeferredPairTail> *Tails) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (Img.Arch == Arch::X64) {
     materializeX64RecordCallSites(Img, Result,
@@ -593,30 +868,45 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
       }
     // A call whose X0:X1 a later call takes where they lie gives an omitted
     // callee a record its body still proves (inPlaceRecordCalls).
-    for (const MedFunc &Caller : Result.MedFuncs)
+    const auto NominatePair = [&](const MedOp &Giver, bool FirstWordRead) {
+      const va_t Target = Giver.Inputs[0].ConstVal;
+      if (Giver.SourceCallHint || ByEntry.count(Target) ||
+          Img.findImportAt(Target) ||
+          Result.CallPrototypeArguments.count(Target) ||
+          Result.CallUserPrototypes.count(Target))
+        return;
+      const std::vector<MedReturnReg> Shape{
+          {TRI.IntReturnRegs[0], TRI.PointerSize, false},
+          {TRI.IntReturnRegs[1], TRI.PointerSize, false}};
+      auto [It, Inserted] = OmittedShapes.emplace(Target, Shape);
+      if (!Inserted &&
+          !std::equal(It->second.begin(), It->second.end(), Shape.begin(),
+                      Shape.end(), [](const auto &A, const auto &B) {
+                        return A.RegOff == B.RegOff && A.Size == B.Size &&
+                               A.IsFP == B.IsFP;
+                      }))
+        ConflictingShapes.insert(Target);
+      if (FirstWordRead)
+        OmittedFirstWordObserved.insert(Target);
+    };
+    for (const MedFunc &Caller : Result.MedFuncs) {
       for (const InPlaceRecordCall &Taken : inPlaceRecordCalls(
-               Caller, Result.CallEntryReadGPRs.get(), TRI, Img.abiFormat())) {
-        const MedOp &Giver = *Taken.Call;
-        const va_t Target = Giver.Inputs[0].ConstVal;
-        if (Giver.SourceCallHint || ByEntry.count(Target) ||
-            Img.findImportAt(Target) ||
-            Result.CallPrototypeArguments.count(Target) ||
-            Result.CallUserPrototypes.count(Target))
+               Caller, Result.CallEntryReadGPRs.get(), TRI, Img.abiFormat()))
+        NominatePair(*Taken.Call, Taken.FirstWordRead);
+      // A wrapper's callers may prove both words even when only the
+      // wrapper is selected. Its tail destination must still prove them.
+      if (!isWholeIntegerReturnPair(Caller.MultiReturn, TRI))
+        continue;
+      for (const auto &Blk : Caller.Blocks) {
+        if (Blk.Ops.size() < 2 || !Blk.Ops.back().IsTailCall)
           continue;
-        const std::vector<MedReturnReg> Shape{
-            {TRI.IntReturnRegs[0], TRI.PointerSize, false},
-            {TRI.IntReturnRegs[1], TRI.PointerSize, false}};
-        auto [It, Inserted] = OmittedShapes.emplace(Target, Shape);
-        if (!Inserted &&
-            !std::equal(It->second.begin(), It->second.end(), Shape.begin(),
-                        Shape.end(), [](const auto &A, const auto &B) {
-                          return A.RegOff == B.RegOff && A.Size == B.Size &&
-                                 A.IsFP == B.IsFP;
-                        }))
-          ConflictingShapes.insert(Target);
-        if (Taken.FirstWordRead)
-          OmittedFirstWordObserved.insert(Target);
+        const auto &Call = Blk.Ops[Blk.Ops.size() - 2];
+        if (Call.Opcode == NdOp::CALL && Call.IsTailCall && Call.NumInputs &&
+            Call.Inputs[0].isConst() &&
+            forwardsRegisterResults(Call, Blk.Ops.back()))
+          NominatePair(Call, true);
       }
+    }
     for (va_t Target : ConflictingShapes)
       OmittedShapes.erase(Target);
     confirmOmittedStructReturns(Img, Result, OmittedShapes,
@@ -629,9 +919,23 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
         if (!Call || Call->Opcode != NdOp::CALL || Call->NumInputs < 1 ||
             !Call->Inputs[0].isConst())
           continue;
-        const Import *Imp = Img.findImportAt(Call->Inputs[0].ConstVal);
-        if (!Imp || Candidate.HasUnobservedFields)
+        if (Candidate.HasUnobservedFields)
           continue;
+        const Import *Imp = Img.findImportAt(Call->Inputs[0].ConstVal);
+        if (!Imp) {
+          if (!Caller.MultiReturn.empty())
+            continue;
+          const auto It = MRByEntry.find(Call->Inputs[0].ConstVal);
+          if (It != MRByEntry.end() &&
+              isWholeIntegerReturnPair(It->second, TRI) &&
+              !Result.CallPrototypeArguments.count(Caller.Entry) &&
+              !Result.CallUserPrototypes.count(Caller.Entry) &&
+              refinesTaggedPair(Caller, *Call, Candidate, TRI)) {
+            Caller.MultiReturn = It->second;
+            MRByEntry.emplace(Caller.Entry, It->second);
+          }
+          continue;
+        }
         std::vector<MedReturnReg> Shape = candidateShape(Candidate);
         if (!isCompleteShape(Shape))
           continue;
@@ -689,16 +993,21 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
               continue;
             // Tail-call forwarder: leave CALL on the integer return register
             // until recoverCallAbi + Phase B (see block comment above).
-            if (OI + 1 < Blk.Ops.size() &&
-                Blk.Ops[OI + 1].Opcode == NdOp::RETURN)
+            auto It = MRByEntry.find(Op.Inputs[0].ConstVal);
+            if (It == MRByEntry.end())
               continue;
+            if (OI + 1 < Blk.Ops.size() &&
+                Blk.Ops[OI + 1].Opcode == NdOp::RETURN) {
+              if (Tails && isWholeIntegerReturnPair(It->second, TRI) &&
+                  (ByEntry.count(It->first) || OmittedShapes.count(It->first)))
+                Tails->push_back({&MF, size_t(&Blk - MF.Blocks.data()),
+                                  Op.CallSiteId, It->first});
+              continue;
+            }
             // A non-register result already remodeled as a wide value
             // must not be replaced. The callee can also have no default
             // integer output; in that case require this call's own complete
             // floating aggregate candidate, not just agreement at another site.
-            auto It = MRByEntry.find(Op.Inputs[0].ConstVal);
-            if (It == MRByEntry.end())
-              continue;
             const MedStructReturnCandidate *Candidate = nullptr;
             for (const MedStructReturnCandidate &C : MF.StructReturnCandidates)
               if (C.CallSiteId == Op.CallSiteId) {
@@ -952,7 +1261,8 @@ void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result) {
 }
 
 void remodelStructReturnForwarderCalls(const BinaryImage &Img,
-                                       PipelineResult &Result) {
+                                       PipelineResult &Result,
+                                       llvm::ArrayRef<DeferredPairTail> Tails) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (TRI.PointerSize == 8) {
     std::map<va_t, MedFunc *> ByEntryMut;
@@ -1032,6 +1342,42 @@ void remodelStructReturnForwarderCalls(const BinaryImage &Img,
         Changed |= Rewrote;
       }
     } while (Changed);
+  }
+  if (Tails.empty())
+    return;
+  // Capture a proven X0:X1 pair even if the wrapper only returns X0 or
+  // the callee was omitted. This does not widen the wrapper's signature.
+  const std::vector<MedReturnReg> Pair{
+      {TRI.IntReturnReg, TRI.PointerSize, false},
+      {secondIntegerResultRegister(TRI), TRI.PointerSize, false}};
+  MedFunc *Last = nullptr;
+  std::pair<int, int> Fresh;
+  for (const auto &Tail : Tails) {
+    auto &MF = *Tail.Caller;
+    auto &Ops = MF.Blocks[Tail.Block].Ops;
+    if (Ops.size() < 2 || Ops.back().Opcode != NdOp::RETURN ||
+        (!MF.MultiReturn.empty() &&
+         !isWholeIntegerReturnPair(MF.MultiReturn, TRI)))
+      continue;
+    auto &Call = Ops[Ops.size() - 2];
+    if (Call.Opcode != NdOp::CALL || Call.CallSiteId != Tail.Site ||
+        !Call.NumInputs || !Call.Inputs[0].isConst() ||
+        Call.Inputs[0].ConstVal != Tail.Target ||
+        Call.Output.Kind != MedVar::Reg ||
+        Call.Output.RegOff != TRI.IntReturnReg ||
+        Call.Output.Size != TRI.PointerSize || Call.SourceCallHint ||
+        Call.ScalarCallSignature || Call.IntegerCallSignature ||
+        !forwardsRegisterResults(Call, Ops.back()))
+      continue;
+    if (Last != &MF) {
+      Fresh = freshMedIdentities(MF);
+      Last = &MF;
+    }
+    MedVar First;
+    const auto Extracts = registerRecordExtracts(
+        MF, Call, Pair, TRI, Fresh.first, Fresh.second, First);
+    Ops.back().Inputs[0] = First;
+    Ops.insert(Ops.end() - 1, Extracts.begin(), Extracts.end());
   }
 }
 

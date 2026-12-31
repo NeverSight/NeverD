@@ -42,6 +42,7 @@
 #include "neverd/backend/llvm/X86/X86ReturnTransferAsm.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -51,6 +52,7 @@
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
@@ -262,6 +264,10 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     LLVMFunc->addFnAttr(llvm::Attribute::Naked);
     LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
     LLVMFunc->addFnAttr(AArch64SVEContextRestoreAttribute);
+    if (Img && Img->AArch64LinuxKernel &&
+        Img->AArch64LinuxKernel->isExceptionVectorTable(Func.Entry))
+      LLVMFunc->setAlignment(
+          llvm::Align(AArch64LinuxKernelMetadata::VectorAlignment));
     llvm::IRBuilder<> Builder(&LLVMFunc->getEntryBlock());
     auto *Type = llvm::FunctionType::get(Builder.getVoidTy(), false);
     Builder.CreateCall(llvm::InlineAsm::get(
@@ -932,12 +938,18 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   }
   // A function that no call entered keeps the registers of the code it
   // interrupted; they hold what they held there.
-  if (PreserveUnknownSourceValues && !Captured && !MutablePlan)
-    for (const MedVar &V :
-         interruptedRegisters(Func, TargetArch, TargetFormat)) {
+  if (PreserveUnknownSourceValues && !Captured && !MutablePlan) {
+    const auto Registers = interruptedRegisters(Func, TargetArch, TargetFormat);
+    if (!Registers.empty()) {
       CurFunc->addFnAttr(llvm::Attribute::NoInline);
-      CaptureEntryRegister(V, V.Size);
+      // Go also saves interrupted state, but a SysV/Win64 snapshot thunk
+      // cannot forward its arguments. Keep the direct register reads.
+      if (!Img || !isGoCode(*Img, Func.Entry))
+        CurFunc->addFnAttr(X64InterruptedEntryAttribute);
     }
+    for (const MedVar &V : Registers)
+      CaptureEntryRegister(V, V.Size);
+  }
 
   // Pre-pass: create allocas for ALL phi outputs *and* all op outputs across
   // ALL blocks *before* emitting any ops.  A block that appears earlier in

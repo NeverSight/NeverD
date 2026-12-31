@@ -46,6 +46,21 @@ inline constexpr bool isX64EntryVector(Arch A, uint64_t Reg, unsigned Size) {
 void bindX86EntryHighBytes(std::vector<MedOp> &Seeds,
                            llvm::function_ref<MedVar(uint64_t)> Word);
 
+/// After copy propagation, e.g. following a POP, numeric SP can be a
+/// temporary. The caller must still prove its exact entry-SP offset.
+inline bool x86StackFlagCandidate(const MedOp &Op, const MedVar &V) {
+  if (V.Kind == MedVar::Reg)
+    return V.RegOff == x86reg::RSP;
+  return V.Kind == MedVar::Temp &&
+         (Op.Output.Kind == MedVar::Flag || Op.Opcode == NdOp::SUBBYTES ||
+          Op.Opcode == NdOp::INT_XOR);
+}
+
+/// Does this use calculate flags for an immediate, full-width stack
+/// adjustment? Only a proven incoming-SP coordinate can supply its bits.
+bool x86LinuxStackAdjustmentFlags(const BinaryImage &Image, const MedFunc &Func,
+                                  const MedOp &Op, unsigned Bytes);
+
 /// For a bound check on an incoming ABI parameter, return the operand
 /// that is the exact call-entry SP, not a later adjustment.
 std::optional<unsigned> x86LinuxEntryStackBound(const BinaryImage &Image,

@@ -14,10 +14,12 @@
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 
+#include "../../../loader/AArch64LinuxKallsyms.h"
 #include "../../../loader/Swift/SwiftBooleanSourceBinding.h"
 #include "../../../loader/Swift/SwiftErrorRuntime.h"
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../../AArch64LinuxAddress.h"
+#include "../../ELFLinkNames.h"
 #include "../../RelocatedCodePointer.h"
 #include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
@@ -38,6 +40,7 @@
 #include "../render/X86/X86DivideError.h"
 #include "../render/X86/X86FPStateHelpers.h"
 #include "../render/X86/X86Flags.h"
+#include "../render/X86/X86LinuxRegisterHelper.h"
 #include "../render/X86/X86ScalarSystem.h"
 #include "../render/X86/X86SegmentMemory.h"
 #include "../render/X86/X86SystemRegister.h"
@@ -80,10 +83,13 @@
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxFormat.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDynamicStack.h"
 #include "neverd/loader/AArch64MemoryImage.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
+#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 
 #define DEBUG_TYPE "neverd-highc-emitter"
 #include "neverd/ArchSupport.h"
@@ -97,6 +103,7 @@
 #include "neverd/ir/NdMemoryNames.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
@@ -110,8 +117,10 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Demangle/Demangle.h"
@@ -123,6 +132,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -329,6 +340,10 @@ namespace {
 /// or the instruction as inline assembly, as LLVM C spells llvm.trap: no
 /// header declares either.
 bool intrinsicCNameNeedsHeader(Intrinsic Id) {
+  // The alignment check renders as a scalar mask and a builtin trap.
+  // Its internal C name is not a declaration from a target header.
+  if (Id == Intrinsic::RequireAligned)
+    return false;
   const char *Name = intrinsicCName(Id);
   return Name && llvm::StringRef(Name) != "__builtin_trap";
 }
@@ -508,8 +523,13 @@ void HighCWriter::prepareFunctionIdentifiers(
   UnitExpressions Expressions;
   const auto Visit = [&](const HighExpr *Expr) {
     MayHaveCursorBase |= isImageCursorBase(*Expr);
-    if (Expr->Kind == ExprKind::Call && !Expr->SourceCallHint &&
-        Expr->IntrinsicId == Intrinsic::None && !Expr->IsIndirectCall)
+    // A native kernel signature still needs an image identifier when
+    // its symbol collides with a C header and only the caller is emitted.
+    if (Expr->Kind == ExprKind::Call && Expr->IntrinsicId == Intrinsic::None &&
+        !Expr->IsIndirectCall &&
+        (!Expr->SourceCallHint ||
+         (Opts.Image && Opts.Image->AArch64LinuxKernel &&
+          Expr->SourceCallHint->CallKind == SourceCallTypeHint::Kind::Native)))
       ExternalCalls.push_back(Expr);
     if (Expr->SourceCallHint) {
       const auto &Hint = *Expr->SourceCallHint;
@@ -627,9 +647,42 @@ void HighCWriter::prepareFunctionIdentifiers(
   readUnnamedCodeSlots();
 }
 
+std::string HighCWriter::sourceCallName(const HighExpr &E,
+                                        const SourceCallTypeHint &Hint) const {
+  // A kernel prototype supplies the type, not a unique ELF linkage name.
+  // Keep its original spelling for a definition in this unit. For an
+  // omitted routine use the same address owner as an untyped call.
+  std::string Name = E.CallTarget.empty() ? Hint.TargetName : E.CallTarget;
+  if (Opts.Image && Opts.Image->AArch64LinuxKernel &&
+      Hint.CallKind == SourceCallTypeHint::Kind::Native && !E.IsIndirectCall &&
+      E.CallAddr && E.CallAddr == Hint.TargetAddress &&
+      !DefinedFunctionsByAddress.count(E.CallAddr))
+    qualifyELFLinkName(ELFLinkOwners, *Opts.Image, E.CallAddr, Name);
+  return Name;
+}
+
 void HighCWriter::prepareExternalFunctionIdentifiers(
     const std::vector<HighFunc> &Funcs,
     llvm::ArrayRef<const HighExpr *> ExternalCalls) {
+  // An omitted ELF callback can share its linker spelling with another
+  // file's function or object, even if neither definition is emitted.
+  // Distinct C identifiers with the same asm label would still bind to
+  // the same target.
+  if (!AddressTakenFunctions.empty() && Opts.Image &&
+      hasELFLinkNames(*Opts.Image)) {
+    AddressTakenFunctions.clear();
+    for (auto &[Addr, Target] : FunctionAddressNames) {
+      if (Target.Definition)
+        continue;
+      auto &Name = Target.Symbol;
+      const auto It = FunctionIdentifiersBySourceName.find(Name);
+      const llvm::StringRef Local = It != FunctionIdentifiersBySourceName.end()
+                                        ? llvm::StringRef(It->second)
+                                        : llvm::StringRef();
+      qualifyELFLinkName(ELFLinkOwners, *Opts.Image, Addr, Name, Local);
+      AddressTakenFunctions.insert(Name);
+    }
+  }
   // Distinct external callees stay distinct.  Symbols whose identifiers are
   // spelled from them can share a stem: Itanium C++ overloads and constructor
   // variants (`_ZN12QDomNodeListC1Ev` and `...C2EP19...` are both
@@ -643,7 +696,9 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   ImageHeaderSymbols.clear();
   NumberedStems.clear();
   for (const HighExpr *Expr : ExternalCalls) {
-    const std::string SourceName = resolvedCallTarget(*Expr);
+    const auto &Hint = Expr->SourceCallHint;
+    const std::string SourceName =
+        Hint ? sourceCallName(*Expr, *Hint) : resolvedCallTarget(*Expr);
     if (SourceName.empty() ||
         FunctionIdentifiersBySourceName.count(SourceName) ||
         ExternalFunctionIdentifiers.count(SourceName))
@@ -672,7 +727,8 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
                    Arg->Type->Size > pointerBytes(Opts.TheArch);
           }))
         It->second.reset();
-    }
+    } else if (Hint)
+      continue;
     auto &Symbols = SymbolsByStem[Stem];
     if (!llvm::is_contained(Symbols, Symbol))
       Symbols.push_back(Symbol);
@@ -897,7 +953,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
           X86DivideErrorCHelper, "nd_divide_error");
     if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::LZCOUNT &&
         !E.Operands.empty() && E.Operands[0]) {
-      const unsigned Bits = countedBits(*E.Operands[0]);
+      const unsigned Bits =
+          countedBits(countedBytes(*E.Operands[0], Opts.TheArch));
       auto [It, Inserted] = LeadingZeroHelpers.try_emplace(Bits);
       if (Inserted && Bits)
         It->second = GlobalIdentifierAllocator.allocate(
@@ -1201,16 +1258,29 @@ void HighCWriter::writeMemoryHelpers() {
     if (AddressSpace == NdMemoryAddressSpace::Default &&
         !accessesThroughHelpers(Type))
       return;
+    const auto Partial = PartialIntegerBytes.find(Type);
+    const bool ExactBytes = Partial != PartialIntegerBytes.end();
+    // Even an increment and decrement with no net change are observable
+    // per-CPU accesses. A volatile cell preserves both operations without
+    // imposing alignment or aliasing requirements on the segment offset.
+    const bool SegmentCell =
+        AddressSpace != NdMemoryAddressSpace::Default && !ExactBytes;
+    // Put the address-space qualifier on a typedef use. In a cast
+    // through an anonymous record Clang can drop it from the field access.
+    const llvm::StringRef Cell =
+        SegmentCell ? "volatile neverd_segment_cell" : llvm::StringRef(Type);
+    auto WriteCellType = [&] {
+      OS << "    typedef " << Type
+         << " neverd_segment_cell __attribute__((aligned(1), may_alias));\n";
+    };
     const auto ReadPtr =
         AddressSpace == NdMemoryAddressSpace::Default
             ? "(const void *)address"
-            : memoryPointerCast(Type, "address", AddressSpace, true);
+            : memoryPointerCast(Cell, "address", AddressSpace, true);
     const auto WritePtr =
         AddressSpace == NdMemoryAddressSpace::Default
             ? "(void *)address"
-            : memoryPointerCast(Type, "address", AddressSpace, false);
-    const auto Partial = PartialIntegerBytes.find(Type);
-    const bool ExactBytes = Partial != PartialIntegerBytes.end();
+            : memoryPointerCast(Cell, "address", AddressSpace, false);
     const auto Copy = AddressSpace == NdMemoryAddressSpace::Default
                           ? "memcpy"
                           : "__builtin_memcpy";
@@ -1242,6 +1312,9 @@ void HighCWriter::writeMemoryHelpers() {
       OS << "        bits |= (" << Unsigned << ")bytes[i] << shift;\n"
          << "    }\n"
          << "    return __builtin_bit_cast(" << Type << ", bits);\n";
+    } else if (SegmentCell) {
+      WriteCellType();
+      OS << "    return *(" << ReadPtr << ");\n";
     } else {
       OS << "    " << Type << " value;\n"
          << "    " << Copy << "(&value, " << ReadPtr << ", sizeof(value));\n"
@@ -1259,6 +1332,9 @@ void HighCWriter::writeMemoryHelpers() {
       OS << "        bytes[i] = (unsigned char)(bits >> shift);\n"
          << "    }\n"
          << "    " << Copy << "(" << WritePtr << ", bytes, " << Bytes << ");\n";
+    } else if (SegmentCell) {
+      WriteCellType();
+      OS << "    *(" << WritePtr << ") = value;\n";
     } else {
       OS << "    " << Copy << "(" << WritePtr << ", &value, sizeof(value));\n";
     }
@@ -1305,14 +1381,15 @@ void HighCWriter::writeMemoryHelpers() {
 
 std::string HighCWriter::memoryLoadExpr(
     const TypeRef &Ty, llvm::StringRef Addr, NdMemoryOrdering Ordering,
-    NdMemoryAddressSpace AddressSpace, bool ExactImageBytes,
+    NdMemoryAddressSpace AddressSpace, MemoryTarget Target,
     MemoryLoadDestination *Destination,
     std::optional<uint64_t> ConstantOffset) {
   validateMemoryAddressSpaceForC(AddressSpace, Opts.TheArch);
   // An image object's bytes are in this program's memory, which no segment
   // register reaches; an atomic access to them keeps the image's alignment
   // (collectImageObjects).
-  if (ExactImageBytes && AddressSpace != NdMemoryAddressSpace::Default)
+  if (Target == MemoryTarget::Image &&
+      AddressSpace != NdMemoryAddressSpace::Default)
     throw std::invalid_argument("HighC cannot project a segmented image alias");
   std::string Type = memoryTypeName(Ty);
   // MSVC's FS/GS read intrinsics are a useful source-level spelling for
@@ -1330,7 +1407,10 @@ std::string HighCWriter::memoryLoadExpr(
   if (UnalignedTypesWritten && Ordering == NdMemoryOrdering::None &&
       AddressSpace == NdMemoryAddressSpace::Default)
     if (auto Alias = c_memory::alias(Type, Opts.ScalarPointers); !Alias.empty())
-      return "(" + c_memory::access(Alias, Addr) + ")";
+      return "(" +
+             c_memory::access(Alias, Addr,
+                              Target == MemoryTarget::AbsoluteZero) +
+             ")";
   // A bit-precise integer narrower than its storage (an x87 value's ten
   // bytes) fills the low bytes of a little-endian object, so a copy of its
   // bytes is its value; a big-endian target keeps the helper.
@@ -1361,17 +1441,32 @@ std::string HighCWriter::memoryLoadExpr(
          uintptrOf(Addr) + ")";
 }
 
+HighCWriter::MemoryTarget
+HighCWriter::storeTarget(const HighExpr &Address,
+                         NdMemoryAddressSpace Space) const {
+  if (Space == NdMemoryAddressSpace::Default) {
+    if (const auto VA = constAddress(Address)) {
+      if (imageBackingAddress(*VA))
+        return MemoryTarget::Image;
+      if (*VA == 0)
+        return MemoryTarget::AbsoluteZero;
+    }
+  }
+  return MemoryTarget::Raw;
+}
+
 std::string HighCWriter::memoryStoreExpr(const TypeRef &Ty,
                                          llvm::StringRef Addr,
                                          llvm::StringRef Val,
                                          NdMemoryOrdering Ordering,
                                          NdMemoryAddressSpace AddressSpace,
-                                         bool ExactImageBytes) {
+                                         MemoryTarget Target) {
   validateMemoryAddressSpaceForC(AddressSpace, Opts.TheArch);
   // An image object's bytes are in this program's memory, which no segment
   // register reaches; an atomic access to them keeps the image's alignment
   // (collectImageObjects).
-  if (ExactImageBytes && AddressSpace != NdMemoryAddressSpace::Default)
+  if (Target == MemoryTarget::Image &&
+      AddressSpace != NdMemoryAddressSpace::Default)
     throw std::invalid_argument("HighC cannot project a segmented image alias");
   std::string Type = memoryTypeName(Ty);
   const std::string Value = Ty && Ty->Kind == NdTypeKind::Ptr
@@ -1381,7 +1476,10 @@ std::string HighCWriter::memoryStoreExpr(const TypeRef &Ty,
   if (UnalignedTypesWritten && Ordering == NdMemoryOrdering::None &&
       AddressSpace == NdMemoryAddressSpace::Default)
     if (auto Alias = c_memory::alias(Type, Opts.ScalarPointers); !Alias.empty())
-      return "(" + c_memory::access(Alias, Addr) + " = " + Value + ")";
+      return "(" +
+             c_memory::access(Alias, Addr,
+                              Target == MemoryTarget::AbsoluteZero) +
+             " = " + Value + ")";
   const std::optional<unsigned> Bytes = inlineMemoryBytes(Type);
   if (Ordering == NdMemoryOrdering::None &&
       AddressSpace == NdMemoryAddressSpace::Default && Bytes) {
@@ -1433,7 +1531,7 @@ void HighCWriter::writeMemoryStore(const TypeRef &Ty, llvm::StringRef Addr,
                                    llvm::StringRef Val,
                                    NdMemoryOrdering Ordering,
                                    NdMemoryAddressSpace AddressSpace,
-                                   bool ExactImageBytes, int Indent) {
+                                   MemoryTarget Target, int Indent) {
   const std::string Type = memoryTypeName(Ty);
   if (Ordering != NdMemoryOrdering::None ||
       AddressSpace != NdMemoryAddressSpace::Default ||
@@ -1441,8 +1539,8 @@ void HighCWriter::writeMemoryStore(const TypeRef &Ty, llvm::StringRef Addr,
       (UnalignedTypesWritten &&
        !c_memory::alias(Type, Opts.ScalarPointers).empty())) {
     emitIndent(Indent);
-    OS << statementText(memoryStoreExpr(Ty, Addr, Val, Ordering, AddressSpace,
-                                        ExactImageBytes))
+    OS << statementText(
+              memoryStoreExpr(Ty, Addr, Val, Ordering, AddressSpace, Target))
        << ";\n";
     return;
   }
@@ -1620,6 +1718,8 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
                    SourceCallTypeHint::Kind::CFunctionParameterCall) {
           // This invokes the original C function-pointer parameter. It has
           // neither an external symbol nor Objective-C dispatch machinery.
+        } else if (isAnonymousNativeCall(Ex, Hint)) {
+          // The prototype belongs to the local function-pointer cast.
         } else if (Hint.CallKind ==
                        SourceCallTypeHint::Kind::RuntimeCFunctionAddress ||
                    Hint.CallKind == SourceCallTypeHint::Kind::Native ||
@@ -1653,9 +1753,8 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
           // names, avoiding conflicting SDK typedefs or libc header prototypes.
           const std::string DeclaredName =
               DeclaredC ? "neverd_darwin_" + Hint.TargetName : "";
-          std::string ResolvedName = Runtime || Ex.CallTarget.empty()
-                                         ? Hint.TargetName
-                                         : Ex.CallTarget;
+          std::string ResolvedName =
+              Runtime ? Hint.TargetName : sourceCallName(Ex, Hint);
           if (DeclaredC)
             ResolvedName = DeclaredName;
           if (isSwiftWillThrowSourceCall(Hint, Opts.TheArch))
@@ -1670,6 +1769,11 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
           llvm::StringRef Name(ResolvedName);
           if (!IsDefinedIdentifier)
             Name = cNameOfSymbol(Name, Opts.Format, Opts.TheArch);
+          if (!Runtime && !IsDefinedIdentifier && !Ex.IsIndirectCall &&
+              ImageHeaderSymbols.contains(Name))
+            if (const auto It = ExternalSourceIdentifiers.find(ResolvedName);
+                It != ExternalSourceIdentifiers.end())
+              Name = It->second;
           if (!Name.empty()) {
             if (Runtime) {
               // A Darwin SDK alias need not spell the symbol seen by
@@ -2495,6 +2599,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
     bool Win64WordPairCallsOnly = true;
     std::optional<uint8_t> I386Regparm;
     bool I386ECXArgument = false;
+    bool X86LinuxRegisterHelper = false;
     bool Win32MathCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
@@ -2610,9 +2715,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
           CallUse &Use = UseIt->second;
           if (First) {
             Use.I386ECXArgument = E.I386ECXArgument;
+            Use.X86LinuxRegisterHelper = E.X86LinuxRegisterHelper;
             Use.I386Regparm = E.I386Regparm;
           } else if (Use.I386ECXArgument != E.I386ECXArgument)
             Disagree("HighC calls disagree on the ECX argument: " + Name);
+          else if (Use.X86LinuxRegisterHelper != E.X86LinuxRegisterHelper)
+            Disagree("HighC calls disagree on the kernel register ABI: " +
+                     Name);
           else if (Use.I386Regparm != E.I386Regparm)
             Use.I386Regparm.reset();
           Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
@@ -3140,6 +3249,15 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
         }
       }
     }
+    if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+        Opts.Format == BinaryFormat::ELF && !ImportSlot && !NoReturn &&
+        Identifier == Name && LinkLabel.empty() && !userDeclaresCallee(Name) &&
+        !SourceNativeSignatures.count(Name) &&
+        !AddressTakenFunctions.count(Name) && CallUses.count(Name) &&
+        CallUses.at(Name).X86LinuxRegisterHelper) {
+      writeX86LinuxRegisterHelper(OS, Name, Opts.TheArch);
+      continue;
+    }
     if (Win32 && c_stub::isWin32SSE2MathName(Name) && Identifier == Name &&
         !ImportSlot && !NoReturn && !userDeclaresCallee(Name) &&
         !SourceNativeSignatures.count(Name) &&
@@ -3583,6 +3701,20 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
   }
   if (DeclaredDataSlot)
     OS << "\n";
+}
+
+// A mutable callback table needs relocatable initial bytes for a local
+// definition. Its initial targets are not a proof of the runtime callee.
+static bool isCodeInitializer(const BinaryImage &Image, va_t At) {
+  return Image.CodePtrRelocSlots.count(At) ||
+         (Image.X86LinuxSites &&
+          Image.X86LinuxSites->CallbackInitializers.count(At));
+}
+
+static bool isDataInitializer(const BinaryImage &Image, va_t At) {
+  return Image.DataPtrRelocSlots.count(At) ||
+         (Image.X86LinuxSites &&
+          Image.X86LinuxSites->StringInitializers.count(At));
 }
 
 std::optional<std::string>
@@ -4077,7 +4209,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // bounds it, the bytes from \p Addr that the access at \p Address
   // provably reaches may be all it declares (BoundedAccesses).
   auto NoteWhole = [&](va_t Addr, const TypeRef &Access, bool Written,
-                       const HighExpr *Address = nullptr) {
+                       const HighExpr *Address = nullptr,
+                       uint16_t Alignment = 0) {
     const auto Object = indexedObjectAt(Addr);
     if (!Object)
       return false;
@@ -4093,6 +4226,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     noteImageObject(Object->first, Access, Written, Access != nullptr);
     ImageObject &Obj = ImageObjects[Object->first];
     Obj.IndexedBytes = std::max(Obj.IndexedBytes, Object->second);
+    Obj.AlignedBytes = std::max(Obj.AlignedBytes, Alignment);
     return true;
   };
   // A cursor can keep its image base outside the expression that reads it:
@@ -4103,6 +4237,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   struct CursorStorageRoot {
     va_t Address;
     bool Written;
+    // A stationary pointer reaches the observed bytes only. Zero denotes
+    // a moving cursor. A retained register-offset operation or patchable
+    // load needs the containing object's alignment at its access width.
+    uint16_t Bytes;
+    bool Retained;
+    bool Atomic;
   };
   struct CursorAccess {
     va_t Start;
@@ -4120,24 +4260,91 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     llvm::SmallVector<const HighExpr *, 2> Starts;
     llvm::SmallVector<const HighExpr *, 1> Shared;
   };
+  // A kernel linker may combine anonymous narrow literals with writable
+  // data. Read only a complete, unpatched string in its RO_DATA prefix.
+  // The caller proves a text consumer; a printable prefix is not evidence.
+  const auto *KernelImage = Opts.Image->AArch64LinuxKernel.get();
+  const auto KernelTextAt = [&](va_t Addr) -> llvm::ArrayRef<uint8_t> {
+    const auto Limit =
+        std::min<uint64_t>(linux_arm64::constantDataBytes(*KernelImage, Addr),
+                           limits::kMaxStringScanLen);
+    if (!Limit)
+      return {};
+    const uint8_t *Text = Opts.Image->readVA(Addr, Limit);
+    if (!Text)
+      return {};
+    const auto *Zero = std::find(Text, Text + Limit, 0);
+    if (Zero == Text + Limit)
+      return {};
+    const uint64_t N = Zero - Text + 1;
+    if (Opts.Image->hasBytePatchIn(Addr, N) ||
+        overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, N,
+                                           SharedRelocations) ||
+        hasRelocationProvenanceIn(*Opts.Image, Addr >= 7 ? Addr - 7 : 0,
+                                  Addr + N, SharedRelocations))
+      return {};
+    return {Text, N};
+  };
+  const auto KernelText = [&](const HighExpr &E) -> llvm::ArrayRef<uint8_t> {
+    if (!KernelImage || !isImageCursorBase(E) || !E.Type ||
+        E.Type->Size != Opts.Image->getPointerSize())
+      return {};
+    return KernelTextAt(E.ConstVal);
+  };
   // What one function's cursors say: the image storage they start in, and
   // the comparisons that may bound their walks (WalkAddresses).
   struct CursorStorageFacts {
     llvm::SmallVector<CursorStorageRoot, 4> Roots;
     llvm::SmallVector<CursorAccess, 2> Displaced;
     llvm::SmallVector<CursorBound, 2> Bounds;
+    llvm::SmallVector<const HighExpr *, 2> Text;
+    llvm::SmallVector<const HighExpr *, 1> Compared;
+    llvm::SmallVector<const HighExpr *, 1> CallArguments;
   };
   auto ReadCursorStorage = [&](const HighFunc &Func) {
     CursorStorageFacts Facts;
     auto &Roots = Facts.Roots;
     if (Func.AArch64SVEContextRestore)
       return Facts;
+    enum class Purpose : uint8_t {
+      Cursor,
+      RetainedAccess,
+      Atomic,
+      Identity,
+      CallArgument,
+      DisplacementOnly
+    };
     struct Use {
       const HighExpr *Expr;
       bool Moved = false;
       bool Written = false;
-      bool ThroughVariable = false;
-      uint64_t Bytes = 0;
+      bool Indirect = false;
+      uint16_t Bytes = 0;
+      Purpose Reason = Purpose::Cursor;
+    };
+    // An address can be selected on two paths and dereferenced at the
+    // join without ever becoming an indexed address. Carry the actual
+    // integer access width through the same address-preserving edges.
+    const auto ScalarBytes = [](const HighExpr *Value) -> uint16_t {
+      if (!Value || !Value->Type)
+        return 0;
+      const auto &Ty = *Value->Type;
+      if ((Ty.Kind != NdTypeKind::Int && Ty.Kind != NdTypeKind::Ptr) ||
+          Ty.Size > 8 || !llvm::isPowerOf2_32(Ty.Size))
+        return 0;
+      return Ty.Size;
+    };
+    // A floating or vector access can join adjacent objects, but its
+    // width does not license an integer view of a stationary address.
+    const auto MemoryUse = [&](const HighExpr *Addr, const HighExpr *Value,
+                               bool Written) {
+      Use U{Addr, false, Written};
+      if (Value && Value->Type) {
+        U.Bytes = Value->Type->Size;
+        if (U.Bytes && !ScalarBytes(Value))
+          U.Reason = Purpose::DisplacementOnly;
+      }
+      return U;
     };
     VarKeyMap<llvm::SmallVector<const HighExpr *, 2>> Definitions;
     // Variables something other than a whole assignment may write: a
@@ -4172,16 +4379,60 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         NoteVariables(*S.Dst);
       if (S.Kind == StmtKind::Store && S.StoreAddr &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        Pending.push_back(
-            {S.StoreAddr.get(), false, true, false,
-             S.StoreVal && S.StoreVal->Type ? S.StoreVal->Type->Size : 0U});
+        Pending.push_back(MemoryUse(S.StoreAddr.get(), S.StoreVal.get(), true));
       forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E)
           Expressions.push_back(E.get());
       });
     });
-    if (Definitions.empty())
+    // An AArch64 register-offset operation can use an image constant as
+    // its base directly, even in a function with no intermediate copies.
+    if (Definitions.empty() && Opts.TheArch != Arch::AArch64)
       return Facts;
+    llvm::SmallVector<const HighExpr *, 4> TextUses;
+    llvm::SmallVector<std::pair<VarKey, uint64_t>, 2> StackText;
+    const auto NoteTextArguments = [&](const HighExpr &E) {
+      if (!KernelImage || E.IntrinsicId != Intrinsic::None ||
+          E.IsIndirectCall || E.SourceCallHint)
+        return;
+      const auto &ABIs = KernelImage->RoutineABIs;
+      const auto It = ABIs.find(E.CallAddr);
+      if (It == ABIs.end())
+        return;
+      // arch_efi_call_virt and ___ratelimit pass a member or caller name,
+      // not a printf format. Do not project surrounding anonymous rodata
+      // (potentially the rest of a linked kernel) as one C array.
+      const bool PlainName =
+          It->second == AArch64LinuxRoutineABI::EFIRuntimeWrapper ||
+          It->second == AArch64LinuxRoutineABI::RateLimit;
+      const unsigned Fixed =
+          PlainName ? 2 : aarch64LinuxFormatPrefix(It->second);
+      if (!Fixed || E.Operands.size() < Fixed || !E.Operands[Fixed - 1] ||
+          Opts.Image->functionHasBytePatch(E.CallAddr))
+        return;
+      const auto *Format = E.Operands[Fixed - 1].get();
+      TextUses.push_back(Format);
+      if (PlainName || E.Operands.size() == Fixed)
+        return;
+      const auto Bytes = KernelText(*Format);
+      if (!llvm::is_contained(Bytes, 's'))
+        return;
+      llvm::SmallVector<uint16_t, 32> Units(Bytes.begin(), Bytes.end() - 1);
+      const auto Args = linuxPrintfArgumentTypes(Units);
+      if (!Args || Args->size() != E.Operands.size() - Fixed)
+        return;
+      for (size_t I = 0; I < Args->size(); ++I) {
+        const auto &Type = (*Args)[I];
+        if (Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
+            Type->Pointee->Kind == NdTypeKind::Int &&
+            Type->Pointee->Size == 1 && E.Operands[Fixed + I]) {
+          const auto &Arg = E.Operands[Fixed + I];
+          TextUses.push_back(Arg.get());
+          if (Fixed + I >= 8 && Arg->Kind == ExprKind::Var)
+            StackText.emplace_back(varKey(Arg->Var), (Fixed + I - 8) * 8);
+        }
+      }
+    };
     HighExprSet Inspected;
     while (!Expressions.empty()) {
       const HighExpr *E = Expressions.pop_back_val();
@@ -4190,19 +4441,74 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (E->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
         if (E->Kind == ExprKind::Load || E->Kind == ExprKind::Store ||
             (Opts.TheArch == Arch::AArch64 && isAtomicReadModifyWrite(*E))) {
-          if (!E->Operands.empty() && E->Operands[0])
-            Pending.push_back(
-                {E->Operands[0].get(), false, E->Kind != ExprKind::Load, false,
-                 E->Kind == ExprKind::Load && E->Type ? E->Type->Size : 0U});
+          // The direct RMW case already owns its named scalar below.
+          const bool Atomic = E->Kind == ExprKind::BinOp;
+          if (!E->Operands.empty() && E->Operands[0] &&
+              !(Atomic && isImageCursorBase(*E->Operands[0]))) {
+            const HighExpr *Value = nullptr;
+            if (E->Kind == ExprKind::Load || Atomic)
+              Value = E;
+            else if (E->Kind == ExprKind::Store && E->Operands.size() > 1)
+              Value = E->Operands[1].get();
+            auto U = MemoryUse(E->Operands[0].get(), Value,
+                               E->Kind != ExprKind::Load);
+            if (Atomic && U.Bytes && U.Reason == Purpose::Cursor)
+              U.Reason = Purpose::Atomic;
+            Pending.push_back(U);
+          }
         } else if (E->Kind == ExprKind::Call && Opts.TheArch == Arch::AArch64) {
-          // Per-CPU addresses can be materialized before an exclusive retry
-          // loop. HighIR omits the intrinsic ID, so STXR's address follows
-          // its value, whereas LDXR takes the address first.
+          NoteTextArguments(*E);
+          // A pointer may be hoisted out of a loop and passed through
+          // several whole-word copies. Follow only the value reaching an
+          // actual call, never an intrinsic's index or an arithmetic input.
+          if (KernelImage && E->IntrinsicId == Intrinsic::None)
+            for (const auto &Arg : E->Operands)
+              if (Arg && Arg->Type && Arg->Type->Size == PointerBytes &&
+                  (Arg->Kind != ExprKind::Const || isImageCursorBase(*Arg)))
+                Pending.push_back(
+                    {Arg.get(), false, false, false, 0, Purpose::CallArgument});
+          // The alternative executes LDAR or LDAPR through the address,
+          // even if the ordinary load of the same slot is unaligned-safe.
+          if (E->IntrinsicId == Intrinsic::A64_LinuxAlternativeLoad &&
+              E->Operands.size() == 4 && E->Operands[0])
+            if (const auto Width = ScalarBytes(E))
+              Pending.push_back({E->Operands[0].get(), false, false, false,
+                                 Width, Purpose::RetainedAccess});
+          // Either unscaled full-width word can carry a table address
+          // (visitOriginalMemoryPointerInputs). This tracks storage only:
+          // the retained instruction still owns address evaluation.
+          if (isAArch64AddressMemoryIntrinsic(E->IntrinsicId) &&
+              aarch64AddressMemoryHighShapeIsValid(*E)) {
+            const auto Instruction = *aarch64AddressMemoryInstruction(
+                E->Operands[kAddressMemoryWordOperand]->ConstVal);
+            if (Instruction.hasRegisterIndex() && !Instruction.stackBase() &&
+                !OriginalMemoryBases.count({&Func, E})) {
+              const auto Track = [&](unsigned Operand) {
+                Pending.push_back(
+                    {E->Operands[Operand].get(), false, !Instruction.isLoad(),
+                     false, static_cast<uint16_t>(Instruction.accessBytes()),
+                     Purpose::RetainedAccess});
+              };
+              Track(kAddressMemoryBaseOperand);
+              if (Instruction.usesFullWidthIndex() && !Instruction.indexShift())
+                Track(kAddressMemoryIndexOperand);
+            }
+          }
+          // A retry loop may reuse a stationary image address or displace
+          // a per-CPU base. STXR returns a status, not the stored width.
+          // HighIR omits the intrinsic ID from the operand list.
           if (const auto Roles = intrinsicMemoryAccessRoles(E->IntrinsicId);
-              Roles && E->Operands.size() + 1 == Roles->NumInputs)
-            if (const auto &Address = E->Operands[Roles->Address - 1])
-              Pending.push_back(
-                  {Address.get(), false, Roles->StoredValue != 0});
+              Roles && E->IntrinsicId != Intrinsic::A64_LinuxAlternativeLoad &&
+              E->Operands.size() + 1 == Roles->NumInputs)
+            if (const auto &Address = E->Operands[Roles->Address - 1]) {
+              const auto &Size = E->Operands[Roles->AccessSize - 1];
+              if (Size && Size->Kind == ExprKind::Const &&
+                  Size->ConstVal <= kMaxAtomicAccessBytes &&
+                  llvm::isPowerOf2_64(Size->ConstVal))
+                Pending.push_back(
+                    {Address.get(), false, Roles->StoredValue != 0, false,
+                     static_cast<uint16_t>(Size->ConstVal), Purpose::Atomic});
+            }
         }
       }
       for (const MedVar &Output : E->IntrinsicOutputs)
@@ -4212,35 +4518,39 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
           E->Operands[0] && E->Operands[1] &&
           (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL ||
-           E->Op == NdOp::INT_LESS || E->Op == NdOp::INT_LESSEQUAL) &&
-          (isImageCursorBase(*E->Operands[0]) ||
-           isImageCursorBase(*E->Operands[1])))
-        Comparisons.push_back(E);
+           E->Op == NdOp::INT_LESS || E->Op == NdOp::INT_LESSEQUAL)) {
+        if (isImageCursorBase(*E->Operands[0]) ||
+            isImageCursorBase(*E->Operands[1]))
+          Comparisons.push_back(E);
+        // Comparing a pointer against a type token needs its identity
+        // even when the constant was assigned to a temporary. This does
+        // not imply a load, a walk or a particular access width.
+        if (KernelImage &&
+            (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL))
+          for (const auto &Side : E->Operands)
+            if (Side->Type && Side->Type->Size == PointerBytes &&
+                (Side->Kind != ExprKind::Const || isImageCursorBase(*Side)))
+              Pending.push_back(
+                  {Side.get(), false, false, false, 0, Purpose::Identity});
+      }
       E->forEachChildExpr([&](const ExprPtr &Child) {
         if (Child)
           Expressions.push_back(Child.get());
       });
     }
-    // How many operands and statements take each expression, where a
-    // comparison may bound a walk: most functions have none.
+    // Count each statement slot and each child slot of a distinct node.
+    // The walk above already collected the latter nodes, even in a DAG.
     llvm::DenseMap<const HighExpr *, unsigned> Takers;
-    if (!Comparisons.empty()) {
-      llvm::SmallVector<const HighExpr *, 16> Taken;
-      walkStmts(Func.Body, [&](const HighStmt &S) {
-        forEachExprAndFilter(S, [&](const ExprPtr &E) {
-          if (E)
-            Taken.push_back(E.get());
-        });
-      });
-      while (!Taken.empty()) {
-        const HighExpr *E = Taken.pop_back_val();
-        if (++Takers[E] > 1)
-          continue;
-        E->forEachChildExpr([&](const ExprPtr &Child) {
-          if (Child)
-            Taken.push_back(Child.get());
-        });
-      }
+    if (!Comparisons.empty() || !TextUses.empty()) {
+      Takers.reserve(Inspected.size());
+      const auto Take = [&](const ExprPtr &E) {
+        if (E)
+          ++Takers[E.get()];
+      };
+      walkStmts(Func.Body,
+                [&](const HighStmt &S) { forEachExprAndFilter(S, Take); });
+      for (const HighExpr *E : Inspected)
+        E->forEachChildExpr(Take);
     }
     // The address constants every value \p Cursor may hold starts at,
     // where constants alone move it from them: each of its assignments,
@@ -4323,6 +4633,107 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           break;
         }
       }
+    // The original store of an outgoing stack argument can survive even
+    // when its value also appears in the call. Match the exact ABI slot,
+    // only in a write-only private frame. Any reader or escape vetoes it.
+    if (!StackText.empty()) {
+      const auto SP = [](const HighExpr &E) {
+        return (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
+               E.Var.Kind == MedVar::Reg && E.Var.RegOff == a64reg::SP;
+      };
+      unsigned Stores = 0;
+      llvm::SmallDenseMap<const HighExpr *, unsigned, 2> Shared;
+      llvm::SmallVector<const HighExpr *, 2> Copies;
+      walkStmts(Func.Body, [&](const HighStmt &S) {
+        if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal ||
+            S.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            S.MemoryOrdering != NdMemoryOrdering::None)
+          return;
+        const auto *Base = S.StoreAddr.get();
+        uint64_t Offset = 0;
+        if (Base->Kind == ExprKind::BinOp &&
+            (Base->Op == NdOp::INT_ADD || Base->Op == NdOp::INT_SUB) &&
+            Base->Operands.size() == 2 && Base->Operands[0] &&
+            Base->Operands[1] && Base->Operands[1]->Kind == ExprKind::Const) {
+          // The allocation may be folded directly into another store.
+          Offset = Base->Op == NdOp::INT_SUB ? InvalidVA
+                                             : Base->Operands[1]->ConstVal;
+          Base = Base->Operands[0].get();
+        }
+        if (!SP(*Base))
+          return;
+        // A shared address expression takes SP once, even when two
+        // branches store there. Each of its uses must itself be a store.
+        const auto *Addr = S.StoreAddr.get();
+        if (Base == Addr || Takers.lookup(Addr) == 1 || ++Shared[Addr] == 1)
+          ++Stores;
+        const auto &V = *S.StoreVal;
+        if (V.Kind != ExprKind::Var || ScalarBytes(&V) != 8 ||
+            !llvm::is_contained(StackText,
+                                std::make_pair(varKey(V.Var), Offset)))
+          return;
+        const auto D = Definitions.find(varKey(Base->Var));
+        if (D == Definitions.end() || D->second.size() != 1)
+          return;
+        const auto &Alloc = *D->second.front();
+        if (Takers.lookup(&Alloc) == 1 && Alloc.Kind == ExprKind::BinOp &&
+            Alloc.Op == NdOp::INT_SUB && Alloc.Operands.size() == 2 &&
+            Alloc.Operands[0] && SP(*Alloc.Operands[0]) && Alloc.Operands[1] &&
+            Alloc.Operands[1]->Kind == ExprKind::Const &&
+            Offset + 8 <= Alloc.Operands[1]->ConstVal)
+          Copies.push_back(&V);
+      });
+      if (!Copies.empty()) {
+        unsigned Uses = 0;
+        for (const auto &[Node, Count] : Takers)
+          if (SP(*Node))
+            Uses += Count;
+        // One definition and the SP it subtracts from, plus stores only.
+        if (Uses == Stores + 2 && llvm::all_of(Shared, [&](const auto &Pair) {
+              return Takers.lookup(Pair.first) == Pair.second;
+            }))
+          TextUses.append(Copies);
+      }
+    }
+    // The comparisons have finished with Takers. Consume one slot per
+    // proven text use; a return, a non-text argument or an indexed read
+    // keeps the ordinary owner. Only variable paths need a second count.
+    VarKeyMap<unsigned> Remaining;
+    while (!TextUses.empty()) {
+      const HighExpr *E = TextUses.pop_back_val();
+      if (!E || ScalarBytes(E) != PointerBytes)
+        continue;
+      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+        const auto Key = varKey(E->Var);
+        const auto D = Definitions.find(Key);
+        if ((E->Var.Kind != MedVar::Temp && E->Var.Kind != MedVar::Reg) ||
+            WrittenOtherwise.count(Key) || D == Definitions.end())
+          continue;
+        if (Remaining.empty())
+          for (const auto &[Node, Uses] : Takers)
+            if (Node->Kind == ExprKind::Var || Node->Kind == ExprKind::Phi)
+              Remaining[varKey(Node->Var)] += Uses;
+        // Each whole definition contributes one destination, not a read.
+        if (--Remaining[Key] == D->second.size())
+          TextUses.append(D->second.begin(), D->second.end());
+      } else if (--Takers[E]) {
+        continue;
+      } else if (isImageCursorBase(*E)) {
+        Facts.Text.push_back(E);
+      } else if (isAArch64AddressMemoryIntrinsic(E->IntrinsicId) &&
+                 aarch64AddressMemoryHighShapeIsValid(*E) &&
+                 Takers.lookup(E->Operands[kAddressMemoryBaseOperand].get()) ==
+                     1) {
+        Facts.Text.push_back(E);
+      } else if ((E->Kind == ExprKind::Cast || E->Kind == ExprKind::BitCast) &&
+                 E->Operands.size() == 1) {
+        TextUses.push_back(E->Operands[0].get());
+      } else if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
+                 E->Operands.size() == 3) {
+        TextUses.push_back(E->Operands[1].get());
+        TextUses.push_back(E->Operands[2].get());
+      }
+    }
     // A displacement at a load or store can step from one named object
     // into another. Also see the increment when the address is a copy of
     // the updated cursor. Only a single constant start and constant moves
@@ -4330,9 +4741,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     VarKeyMap<const HighExpr *> Origins;
     auto ObserveStep = [&](const Use &At, const HighExpr &Base,
                            const HighExpr &Offset, NdOp Op) {
-      if (At.Moved || !At.Bytes || !Opts.Image->isELF() ||
-          Opts.Image->IsRelocatable || Base.Kind != ExprKind::Var ||
-          Offset.Kind != ExprKind::Const || !Offset.ConstVal || !Offset.Type ||
+      if (At.Moved || !At.Bytes || At.Reason == Purpose::RetainedAccess ||
+          !Opts.Image->isELF() || Opts.Image->IsRelocatable ||
+          Base.Kind != ExprKind::Var || Offset.Kind != ExprKind::Const ||
+          !Offset.ConstVal || !Offset.Type ||
           Offset.Type->Size != PointerBytes ||
           isAddressProvenance(Offset.ConstProvenance))
         return;
@@ -4352,41 +4764,82 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           {Start, Address & llvm::maskTrailingOnes<va_t>(8 * PointerBytes),
            At.Bytes, At.Written});
     };
-    llvm::DenseMap<const HighExpr *, unsigned> Seen;
-    VarKeyMap<unsigned> SeenVariables;
+    llvm::DenseMap<const HighExpr *, uint64_t> Seen;
+    VarKeyMap<uint64_t> SeenVariables;
     while (!Pending.empty()) {
       const Use At = Pending.pop_back_val();
       const HighExpr &E = *At.Expr;
       if (!E.Type || E.Type->Size != PointerBytes ||
           (E.Type->Kind != NdTypeKind::Int && E.Type->Kind != NdTypeKind::Ptr))
         continue;
-      const unsigned Bit = 1u
-                           << (unsigned(At.Moved) + 2 * unsigned(At.Written) +
-                               4 * unsigned(At.ThroughVariable));
-      unsigned &Visited = Seen[&E];
+      // Keep unlike widths distinct even when they share a variable.
+      // Unknown, moving, four scalar widths, five retained widths
+      // (1 through 16 bytes), identity and non-integer displacement
+      // x four paths. Stationary atomics have the same storage requirements
+      // with or without a temporary, so need just two bits per width.
+      const bool Atomic = At.Reason == Purpose::Atomic && !At.Moved;
+      const bool Retained = At.Reason == Purpose::RetainedAccess;
+      const bool Scalar = At.Reason == Purpose::Cursor && At.Bytes;
+      const bool Argument = At.Reason == Purpose::CallArgument;
+      const bool Identity = At.Reason == Purpose::Identity || Argument;
+      constexpr unsigned DisplacementExtent = 12;
+      const unsigned Extent = Identity   ? 11
+                              : Retained ? 6 + llvm::countr_zero(At.Bytes)
+                              : At.Moved ? 1
+                              : At.Reason == Purpose::DisplacementOnly
+                                  ? DisplacementExtent
+                              : At.Bytes ? 2 + llvm::countr_zero(At.Bytes)
+                                         : 0;
+      constexpr unsigned AtomicStart = 4 * (DisplacementExtent + 1);
+      static_assert(AtomicStart + 2 * std::bit_width(kMaxAtomicAccessBytes) <=
+                    64);
+      // Identity has no store width: distinguish its two consumers in
+      // the bit used for writes by the other extents.
+      const unsigned State =
+          Atomic ? AtomicStart + 2 * llvm::countr_zero(At.Bytes) +
+                       unsigned(At.Written)
+                 : 4 * Extent + 2 * unsigned(At.Written || Argument) +
+                       unsigned(At.Indirect);
+      const uint64_t Bit = uint64_t{1} << State;
+      uint64_t &Visited = Seen[&E];
       if (Visited & Bit)
         continue;
       Visited |= Bit;
       if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
         const VarKey Key = varKey(E.Var);
-        unsigned &Read = SeenVariables[Key];
+        uint64_t &Read = SeenVariables[Key];
         if (Read & Bit)
           continue;
         Read |= Bit;
         if (const auto Found = Definitions.find(Key);
             Found != Definitions.end())
           for (const HighExpr *Value : Found->second)
-            Pending.push_back({Value, At.Moved, At.Written, true, At.Bytes});
-      } else if (At.Moved && At.ThroughVariable && isImageCursorBase(E)) {
-        Roots.push_back({E.ConstVal, At.Written});
+            Pending.push_back(
+                {Value, At.Moved, At.Written, true, At.Bytes, At.Reason});
+      } else if (Identity && isImageCursorBase(E)) {
+        (Argument ? Facts.CallArguments : Facts.Compared).push_back(&E);
+      } else if ((Atomic || Retained ||
+                  (At.Indirect && (At.Moved || Scalar))) &&
+                 isImageCursorBase(E)) {
+        const uint16_t Bytes = At.Moved && !Retained ? 0 : At.Bytes;
+        Roots.push_back({E.ConstVal, At.Written, Bytes, Retained, Atomic});
       } else if (E.Operands.size() == 1 && E.Operands[0] &&
                  (E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast ||
                   (E.Kind == ExprKind::UnaryOp &&
                    (E.Op == NdOp::INT_ZEXT || E.Op == NdOp::INT_SEXT)))) {
         Pending.push_back({E.Operands[0].get(), At.Moved, At.Written,
-                           At.ThroughVariable, At.Bytes});
-      } else if (E.Kind == ExprKind::BinOp && E.Operands.size() == 2 &&
-                 E.Operands[0] && E.Operands[1] &&
+                           At.Indirect, At.Bytes, At.Reason});
+      } else if (E.Kind == ExprKind::BinOp && E.Op == NdOp::SELECT &&
+                 E.Operands.size() == 3) {
+        // A CSEL can choose the storage of a load or its list sentinel
+        // without a temporary. Only its value arms carry that address;
+        // the predicate does not inherit the access width or alignment.
+        for (unsigned I : {1u, 2u})
+          if (const auto &Arm = E.Operands[I])
+            Pending.push_back(
+                {Arm.get(), At.Moved, At.Written, true, At.Bytes, At.Reason});
+      } else if (!Identity && E.Kind == ExprKind::BinOp &&
+                 E.Operands.size() == 2 && E.Operands[0] && E.Operands[1] &&
                  (E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB)) {
         for (unsigned I = 0; I < (E.Op == NdOp::INT_ADD ? 2u : 1u); ++I) {
           const HighExpr &Offset = *E.Operands[1 - I];
@@ -4394,7 +4847,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           const bool Moved = At.Moved || Offset.Kind != ExprKind::Const ||
                              Offset.ConstVal != 0;
           Pending.push_back({E.Operands[I].get(), Moved, At.Written,
-                             At.ThroughVariable, At.Bytes});
+                             At.Indirect, At.Bytes, At.Reason});
         }
       }
       // A loaded pointer, narrowing conversion or non-address arithmetic
@@ -4402,26 +4855,6 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     }
     return Facts;
   };
-  // Independent function walks use the existing worker scheduler. Only the
-  // ordered merge below consults the shared image/debug object owner and
-  // changes its canonical storage declarations.
-  std::vector<CursorStorageFacts> CursorStorage(Funcs.size());
-  std::vector<uint64_t> CursorWeight;
-  // Without a possible root no cursor can name image storage. In
-  // particular, avoid dispatching a large-stack worker just to prove the
-  // empty result for a small scalar caller and its wrappers.
-  if (MayHaveCursorBase) {
-    CursorWeight.reserve(Funcs.size());
-    for (const HighFunc &Func : Funcs)
-      CursorWeight.push_back(Func.Body.size());
-  }
-  parallelForEachWeighted(
-      CursorWeight,
-      [&](auto Claim, size_t Total) {
-        for (size_t I = Claim(); I < Total; I = Claim())
-          CursorStorage[I] = ReadCursorStorage(Funcs[I]);
-      },
-      limits::kMinParallelCFunctionDefinitions);
   // A relative table holds the offsets of its targets from its own start
   // (clang's `.rel` lookup tables), so the code reaches each target through
   // the table's address: the table's object spans the targets.  Code that
@@ -4433,12 +4866,20 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // text after the table in its section; a relocated slot of such a table is
   // a pointer.
   auto StringExtent = [&](va_t Target) -> std::optional<uint64_t> {
-    for (uint64_t Byte = 0; Byte < limits::kMaxStringScanLen; ++Byte) {
+    const auto Limit =
+        std::min<uint64_t>(limits::kMaxStringScanLen, InvalidVA - Target);
+    for (uint64_t Byte = 0; Byte < Limit; ++Byte) {
       const uint8_t *Unit = Opts.Image->readVA(Target + Byte, 1);
-      if (!Unit || Opts.Image->hasRelocationProvenanceAt(Target + Byte))
-        return std::nullopt;
-      if (*Unit == 0)
+      if (!Unit)
+        break;
+      if (*Unit == 0) {
+        // Include the terminator, not the next byte. Consult the unit's
+        // relocation index once for the string, not once per byte.
+        if (hasRelocationProvenanceIn(*Opts.Image, Target, Target + Byte + 1,
+                                      SharedRelocations))
+          break;
         return Byte + 1;
+      }
     }
     return std::nullopt;
   };
@@ -4458,11 +4899,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           It != ImageObjects.end() && It->second.IndexedBytes)
         Object = std::make_pair(Table, It->second.IndexedBytes);
     if (!Object || Object->first != Table ||
+        Object->second > InvalidVA - Table ||
         (EntryBytes != 4 && EntryBytes != 8))
       return;
+    const va_t TableEnd = Table + Object->second;
     bool Relocated = Object->second >= EntryBytes;
-    for (va_t Slot = Table;
-         Relocated && Slot + EntryBytes <= Table + Object->second;
+    for (va_t Slot = Table; Relocated && TableEnd - Slot >= EntryBytes;
          Slot += EntryBytes)
       Relocated = Opts.Image->RelDataPtrRelocSlots.count(Slot) != 0;
     const bool Proven = AddedBack || Relocated;
@@ -4472,11 +4914,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     // A proven table may also reach targets before it (clang puts strings
     // ahead of the table in its section): one object then spans from the
     // first of them, so that the table and its targets keep their distance.
-    const va_t TableEnd = Table + Object->second;
     va_t Start = Table, End = TableEnd;
-    for (va_t Slot = Table; Slot + EntryBytes <= TableEnd; Slot += EntryBytes) {
+    for (va_t Slot = Table; TableEnd - Slot >= EntryBytes; Slot += EntryBytes) {
       const uint8_t *Bytes = Opts.Image->readVA(Slot, EntryBytes);
-      if (!Bytes || (!Proven && Opts.Image->hasRelocationProvenanceAt(Slot)))
+      if (!Bytes)
         return;
       const int64_t Offset =
           EntryBytes == 4 ? static_cast<int64_t>(
@@ -4490,6 +4931,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                     Distance > limits::kMaxRelativeTableSpanBytes
               : Distance < Object->second ||
                     (Proven && Distance >= limits::kMaxRelativeTableSpanBytes))
+        return;
+      // A relocated entry of an unproven table is a pointer. Check that
+      // slot start only, after rejecting non-offsets on their bits.
+      if (!Proven && hasRelocationProvenanceIn(*Opts.Image, Slot, Slot + 1,
+                                               SharedRelocations))
         return;
       const va_t Target = Before ? Table - Distance : Table + Distance;
       va_t TargetEnd = 0;
@@ -4786,12 +5232,35 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
   }
+  // The original-memory owner has now chosen its reads. Its lookup is
+  // read-only while the cursor workers run.
+  // Independent function walks use the existing worker scheduler. Only the
+  // ordered merge below consults the shared image/debug object owner and
+  // changes its canonical storage declarations.
+  std::vector<CursorStorageFacts> CursorStorage(Funcs.size());
+  std::vector<uint64_t> CursorWeight;
+  // Without a possible root no cursor can name image storage. In
+  // particular, avoid dispatching a large-stack worker just to prove the
+  // empty result for a small scalar caller and its wrappers.
+  if (MayHaveCursorBase) {
+    CursorWeight.reserve(Funcs.size());
+    for (const HighFunc &Func : Funcs)
+      CursorWeight.push_back(Func.Body.size());
+  }
+  parallelForEachWeighted(
+      CursorWeight,
+      [&](auto Claim, size_t Total) {
+        for (size_t I = Claim(); I < Total; I = Claim())
+          CursorStorage[I] = ReadCursorStorage(Funcs[I]);
+      },
+      limits::kMinParallelCFunctionDefinitions);
   // Record the operand slot, not its shared expression: the same constant
   // can address a load and also escape as a returned or stored value.
   std::set<const ExprPtr *> AccessOperands;
   std::set<const ExprPtr *> TextOperands;
   std::vector<const HighExpr *> ImageConstants;
   HighExprSet SeenImageConstants;
+  HighExprSet KernelCallAddresses;
   // The function each image constant is read in: the one an escape of it
   // that has no extent fails.
   llvm::DenseMap<const HighExpr *, const HighFunc *> ImageConstantFunctions;
@@ -4862,6 +5331,39 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       GuardedBaseAlignments[Base->ConstVal] = std::max<uint16_t>(
           GuardedBaseAlignments[Base->ConstVal], static_cast<uint16_t>(Bytes));
   };
+  // A bounded repeated copy/fill reaches every element, including bytes
+  // beyond a guessed scalar or an embedded string's first terminator.
+  // Record its memory operands before visiting their address constants so
+  // the ordinary overlapping-object owner supplies one complete backing.
+  auto NoteRepeatedAccess = [&](const ExprPtr &Operand, uint64_t Count,
+                                const X86RepControl &Control, bool Backward,
+                                bool Written) {
+    if (!Operand)
+      return;
+    const auto Address = constAddress(*Operand);
+    if (!Address || !isImageDataAddress(*Address))
+      return;
+    const auto *Segment = Opts.Image->getSegmentFor(*Address);
+    const auto Span = x86RepAccessSpan(*Address, Count, Control, Backward,
+                                       Segment->VA, Segment->Size);
+    // No object can back it: its function refuses when it renders,
+    // where a unit that names what it leaves out omits it.
+    if (!Span) {
+      if (!Reading)
+        throw std::invalid_argument(
+            "repeated image access crosses its mapped storage");
+      UnmappedRepeatedAccesses.try_emplace(Reading, *Address);
+      return;
+    }
+    const auto ElementType = NdType::makeInt(Control.ElementBytes, false);
+    NoteAccessAddress(Operand);
+    noteImageObject(Span->Begin, ElementType, Written, true);
+    if (Span->Begin != *Address)
+      noteImageObject(*Address, ElementType, Written, true);
+    ImageObject &Object = ImageObjects[Span->Begin];
+    Object.IndexedBytes = std::max(Object.IndexedBytes, Span->Bytes);
+    Object.AddressTaken = true;
+  };
   std::optional<AArch64ImmediateHighBases> ImageMemoryBases;
   std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
     if (MsvcThrowOperands.count(&E))
@@ -4928,6 +5430,26 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                                  E.Operands[kWritebackWordOperand]->ConstVal),
                              E.Operands[kWritebackBaseOperand]);
     }
+    // A relocated object combined with low flags must keep the original
+    // word alignment. A byte-array definition alone need not provide it.
+    // Leave the expression and any shared backing's extent unchanged.
+    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::INT_OR &&
+        Opts.Image->X86LinuxSites && E.Operands.size() == 2 && E.Operands[0] &&
+        E.Operands[1] && E.Type &&
+        E.Type->Size == Opts.Image->getPointerSize()) {
+      const auto &Base = *E.Operands[0];
+      const auto &Tag = *E.Operands[1];
+      const auto Word = E.Type->Size;
+      if (Base.Kind == ExprKind::Const &&
+          Base.ConstProvenance == ConstantAddressProvenance::DataAddress &&
+          Base.AddressOwnerVA != InvalidVA && Base.ConstVal % Word == 0 &&
+          Tag.Kind == ExprKind::Const &&
+          !isAddressProvenance(Tag.ConstProvenance) && Tag.ConstVal &&
+          Tag.ConstVal < Word) {
+        auto &Alignment = GuardedAlignments[Base.ConstVal];
+        Alignment = std::max<uint16_t>(Alignment, Word);
+      }
+    }
     if ((E.IntrinsicId == Intrinsic::A64_LinuxAlternativeApplied &&
          E.Operands.size() == 2) ||
         (E.IntrinsicId == Intrinsic::X86LinuxJumpLabel &&
@@ -4950,10 +5472,16 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       return;
     }
     if (E.Kind == ExprKind::Const && isAddressProvenance(E.ConstProvenance))
-      if (const auto Key = functionAddressKey(E))
-        noteFunctionAddress(*Key, Funcs,
-                            E.ConstProvenance ==
-                                ConstantAddressProvenance::CodeAddress);
+      if (const auto Key = functionAddressKey(E)) {
+        const bool Code = isCodeAddressProvenance(E.ConstProvenance);
+        noteFunctionAddress(*Key, Funcs, Code);
+        if (Code && !FunctionAddressNames.count(*Key))
+          if (const auto *S =
+                  linkedAssemblyLabel(Opts.Image, *Key, E.AddressOwnerVA)) {
+            FunctionAddressNames.emplace(*Key, FunctionAddressTarget{S->Name});
+            AddressTakenFunctions.insert(S->Name);
+          }
+      }
     if (isImageBaseConstant(E))
       ReachesImageBase = true;
     if (E.Kind == ExprKind::Const &&
@@ -5061,10 +5589,20 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         else if (const HighExpr *Base = indexedImageBase(*E.Operands[0]))
           NoteWhole(Base->ConstVal, NdType::makeInt(Bytes, false), false);
       }
-    // A bounded repeated copy/fill reaches every element, including bytes
-    // beyond a guessed scalar or an embedded string's first terminator.
-    // Record its memory operands before visiting their address constants so
-    // the ordinary overlapping-object owner supplies one complete backing.
+    // A direct kernel fill or copy spans its constant byte count, even
+    // across linker labels. A copy also reads that span at its source.
+    if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
+        !E.IsIndirectCall && E.CallAddr && E.Operands.size() == 3 &&
+        E.Operands[2] && Opts.Image->X86LinuxSites) {
+      const bool Copy = libc::isMemCopyName(E.CallTarget);
+      if (Copy || libc::isMemSetName(E.CallTarget))
+        if (const auto Bytes = constAddress(*E.Operands[2]); Bytes && *Bytes) {
+          const X86RepControl Byte{1, pointerBytes(Opts.TheArch), 0, false};
+          NoteRepeatedAccess(E.Operands[0], *Bytes, Byte, false, true);
+          if (Copy)
+            NoteRepeatedAccess(E.Operands[1], *Bytes, Byte, false, false);
+        }
+    }
     if (E.Kind == ExprKind::Call &&
         (E.IntrinsicId == Intrinsic::X86RepMovsState ||
          E.IntrinsicId == Intrinsic::X86RepStosState) &&
@@ -5082,35 +5620,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           Count->Kind == ExprKind::Const && Count->ConstVal) {
         const bool Backward =
             (E.Operands[3]->ConstVal >> X86RepDirectionShift) & 1;
-        for (unsigned I = 0; I < (Copy ? 2u : 1u); ++I) {
-          if (!E.Operands[I])
-            continue;
-          const auto Address = constAddress(*E.Operands[I]);
-          if (!Address || !isImageDataAddress(*Address))
-            continue;
-          const auto *Segment = Opts.Image->getSegmentFor(*Address);
-          const auto Span =
-              x86RepAccessSpan(*Address, Count->ConstVal, *Control, Backward,
-                               Segment->VA, Segment->Size);
-          // No object can back it: its function refuses when it renders,
-          // where a unit that names what it leaves out omits it.
-          if (!Span) {
-            if (!Reading)
-              throw std::invalid_argument(
-                  "repeated image access crosses its mapped storage");
-            UnmappedRepeatedAccesses.try_emplace(Reading, *Address);
-            continue;
-          }
-          const bool Written = !Copy || I == 1;
-          const auto ElementType =
-              NdType::makeInt(Control->ElementBytes, false);
-          NoteAccessAddress(E.Operands[I]);
-          noteImageObject(Span->Begin, ElementType, Written, true);
-          noteImageObject(*Address, ElementType, Written, true);
-          ImageObject &Object = ImageObjects[Span->Begin];
-          Object.IndexedBytes = std::max(Object.IndexedBytes, Span->Bytes);
-          Object.AddressTaken = true;
-        }
+        for (unsigned I = 0; I < (Copy ? 2u : 1u); ++I)
+          NoteRepeatedAccess(E.Operands[I], Count->ConstVal, *Control, Backward,
+                             !Copy || I == 1);
       }
     }
     // A read-modify-write reads and writes the object it addresses.
@@ -5254,6 +5766,15 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     noteImageAddress(Value->ConstVal);
     ImageObjects[Value->ConstVal].AddressTaken = true;
   };
+  // Unsigned physical carriers for 1/2/4/8/16-byte accesses, allocated
+  // only for widths observed in this unit.
+  std::array<TypeRef, 5> CursorTypes;
+  const auto CursorType = [&](uint16_t Bytes) -> const TypeRef & {
+    auto &Type = CursorTypes[llvm::countr_zero(Bytes)];
+    if (!Type)
+      Type = NdType::makeInt(Bytes, false);
+    return Type;
+  };
   // Keep the offset into the adjacent object valid after C layout. Both
   // symbols still denote the same bytes as their direct reads and writes.
   const ELFIndexedData CursorData(*Opts.Image);
@@ -5293,16 +5814,38 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                                  : analyzeVoidReturn(Func);
     Reading = &Func;
     ReadImageLoads(Func);
-    for (const auto &[Address, Written] : CursorStorage[I].Roots)
-      if (isImageDataAddress(Address))
-        if (const auto Object = indexedObjectAt(Address)) {
-          NoteWhole(Address, nullptr, Written);
-          // Indirect scalar/vector accesses retain the image's alignment
-          // residue even when no direct access names the base.
-          ImageObject &Obj = ImageObjects[Object->first];
-          Obj.AlignedBytes = std::max<uint16_t>(
-              Obj.AlignedBytes, limits::kMaxEmbeddedDataAlignment);
-        }
+    for (const auto &[Address, Written, Bytes, Retained, Atomic] :
+         CursorStorage[I].Roots) {
+      if (!isImageDataAddress(Address))
+        continue;
+      if (Bytes && !Retained) {
+        // Use the direct access owner. Another path may load the same
+        // slot directly or alias just a few bytes of it.
+        noteImageObject(Address, CursorType(Bytes), Written, true);
+        auto &Object = ImageObjects[Address];
+        Object.AddressTaken = true;
+        if (Atomic)
+          Object.AtomicBytes = std::max(Object.AtomicBytes, Bytes);
+        // A packed slot can be only partially aligned. Preserve its
+        // low address bits in the shared byte backing.
+        if (Address & (Bytes - 1))
+          Object.AlignedBytes = std::max(Object.AlignedBytes, Bytes);
+        continue;
+      }
+      // Do not infer a retained instruction's object size from a single access.
+      const auto Object =
+          Retained ? sizedObjectAt(Address) : indexedObjectAt(Address);
+      if (!Object || (Retained && Bytes > Object->second) ||
+          !NoteWhole(Address, Retained ? CursorType(Bytes) : nullptr, Written))
+        continue;
+      ImageObject &Obj = ImageObjects[Object->first];
+      Obj.AddressTaken |= Retained;
+      // Indirect accesses retain the image's alignment residue even when
+      // no direct access names the base.
+      Obj.AlignedBytes = std::max<uint16_t>(
+          Obj.AlignedBytes,
+          Retained ? Bytes : limits::kMaxEmbeddedDataAlignment);
+    }
     for (const auto &Access : CursorStorage[I].Displaced)
       NoteDisplaced(Access);
     if (Opts.TheArch == Arch::AArch64)
@@ -5413,7 +5956,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // either's until then: a constant there that another operation takes too
   // keeps the reading of what begins there, and proves nothing.
   WalkAddresses.clear();
-  std::vector<va_t> WalkedObjects;
+  llvm::SmallSetVector<va_t, 4> WalkedObjects;
   for (const CursorStorageFacts &Facts : CursorStorage)
     for (const CursorBound &Bound : Facts.Bounds) {
       using Object = std::pair<va_t, uint64_t>;
@@ -5453,7 +5996,28 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         continue;
       for (const HighExpr *Address : Addresses)
         WalkAddresses.emplace(Address, Start);
-      WalkedObjects.push_back(Start);
+      WalkedObjects.insert(Start);
+    }
+  // A different reader of the same address, even in another function,
+  // still needs the ordinary storage owner.
+  llvm::DenseSet<std::pair<const HighFunc *, const HighExpr *>> AsText;
+  llvm::DenseSet<va_t> TextAddresses;
+  llvm::SmallVector<const HighExpr *, 2> TextReads;
+  HighExprSet Compared;
+  if (KernelImage)
+    for (size_t I = 0; I < CursorStorage.size(); ++I) {
+      Compared.insert(CursorStorage[I].Compared.begin(),
+                      CursorStorage[I].Compared.end());
+      KernelCallAddresses.insert(CursorStorage[I].CallArguments.begin(),
+                                 CursorStorage[I].CallArguments.end());
+      for (const auto *E : CursorStorage[I].Text) {
+        if (E->Kind != ExprKind::Const) {
+          TextReads.push_back(E);
+          continue;
+        }
+        AsText.insert({&Funcs[I], E});
+        TextAddresses.insert(E->ConstVal);
+      }
     }
   std::function<void(const HighExpr &, bool)> NoteValues =
       [&](const HighExpr &E, bool Addressing) {
@@ -5469,6 +6033,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           return;
         }
         if (E.Kind == ExprKind::Const) {
+          if (!TextAddresses.empty() && isImageCursorBase(E) &&
+              !AsText.count({ValueFunction, &E}))
+            TextAddresses.erase(E.ConstVal);
           // An address of a walk is the walked object's, which is declared
           // whole below.
           if (!Addressing && !WalkAddresses.count(&E)) {
@@ -5532,6 +6099,25 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
   }
+  // The callee can walk an array whose endpoints are both supplied by
+  // its caller. The source-ABI proof binds just that argument to the
+  // preceding sized object, not to the relocation's containing section.
+  if (Opts.Image->X86LinuxSites)
+    for (const auto *Limit : ImageConstants) {
+      const auto Owner = Limit->AddressOwnerVA;
+      if (Limit->ConstProvenance != ConstantAddressProvenance::DataAddress ||
+          Owner >= Limit->ConstVal)
+        continue;
+      const auto *Section = Opts.Image->getSectionFor(Owner);
+      if (!Section || Section->VA == Owner)
+        continue;
+      if (auto Object = sizedObjectAt(Owner);
+          Object && Object->first == Owner &&
+          Object->second == Limit->ConstVal - Owner) {
+        WalkAddresses.emplace(Limit, Owner);
+        WalkedObjects.insert(Owner);
+      }
+    }
   for (const va_t Walked : WalkedObjects)
     NoteWhole(Walked, nullptr, false);
   for (const HighExpr *Constant : ImageConstants) {
@@ -5556,9 +6142,27 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         continue;
       }
     }
+    if (E.ConstProvenance == ConstantAddressProvenance::DataAddress &&
+        E.AddressOwnerVA != InvalidVA && Opts.Image &&
+        Opts.Image->X86LinuxSites)
+      if (const auto *Name = Opts.Image->X86LinuxSites->sectionLabel(
+              E.AddressOwnerVA, E.ConstVal)) {
+        externalDataIdentifier(*Name);
+        continue;
+      }
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
+      // A guard can compare both ends, then rematerialize the table
+      // start in another register for the loop. Its cursor must advance
+      // in the same backing as the guard, not from an external symbol.
+      // A one-past use in a different walk already has its own binding.
+      if (!Page->Addend &&
+          E.ConstProvenance == ConstantAddressProvenance::Address &&
+          WalkedObjects.contains(E.ConstVal)) {
+        WalkAddresses.emplace(Constant, E.ConstVal);
+        continue;
+      }
       externalDataIdentifier(Page->Name);
       continue;
     }
@@ -5611,10 +6215,29 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     // value is a pointer it walks over the object (`p = &sig[2]; p++`).
     if (ValueExpressions.count(&E) &&
         (E.ConstProvenance == ConstantAddressProvenance::Address ||
-         E.ConstProvenance == ConstantAddressProvenance::DataAddress))
-      if (const auto Object = sizedObjectAt(E.ConstVal);
-          Object && Object->first != E.ConstVal)
+         E.ConstProvenance == ConstantAddressProvenance::DataAddress)) {
+      const auto Object = sizedObjectAt(E.ConstVal);
+      // Kallsyms bounds a run of anonymous constants, not each literal.
+      // Keep both exact offsets and aliasing between overlapping suffixes.
+      const uint64_t Bytes =
+          TextAddresses.count(E.ConstVal) && isImageDataAddress(E.ConstVal) &&
+                  !imageSymbolAt(E.ConstVal) && !Opts.userName(E.ConstVal) &&
+                  (!Object || (Object->first != E.ConstVal &&
+                               !std::binary_search(
+                                   dataObjects().SizedObjects.begin(),
+                                   dataObjects().SizedObjects.end(), *Object)))
+              ? KernelText(E).size()
+              : 0;
+      if (Bytes) {
+        noteImageObject(E.ConstVal, CursorType(1), false);
+        auto &Text = ImageObjects[E.ConstVal];
+        Text.AddressTaken = true;
+        Text.IndexedBytes = std::max(Text.IndexedBytes, Bytes);
+        continue;
+      }
+      if (Object && Object->first != E.ConstVal)
         NoteWhole(E.ConstVal, nullptr, false);
+    }
     // An unsized table can start like a complete string. Keep its
     // enclosing bytes and the offset into them when the address escapes.
     if (ValueExpressions.count(&E) && !SharedRustStorage &&
@@ -5629,6 +6252,18 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       NoteEscapingStorage(E.ConstVal, Exposer);
     }
     if (isImageDataAddress(E.ConstVal) && !stringLiteral(E.ConstVal)) {
+      // An exact pointer escapes even without a load in the caller.
+      // Kallsyms bounds the raw storage; linked ELF may instead leave an
+      // anonymous record between sized objects. Use the usual section and
+      // symbol bounds, including the offset of an interior argument.
+      if (KernelImage && KernelCallAddresses.count(Constant)) {
+        const auto *Data = Opts.Image->isELF() && !Opts.Image->IsRelocatable
+                               ? Opts.Image->getSectionFor(E.ConstVal)
+                               : nullptr;
+        if (KernelImage->embeddedDataAt(E.ConstVal) ||
+            (Data && Data->isWritable() && !Data->isExecutable()))
+          NoteWhole(E.ConstVal, nullptr, false);
+      }
       bool Named = Opts.userName(E.ConstVal) != nullptr;
       if (!Named && Dbg) {
         if (auto Data = Dbg->resolveDataObject(E.ConstVal);
@@ -5687,6 +6322,21 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           if (!Object)
             NoteEscapingStorage(E.ConstVal, Exposer);
         }
+      } else if (ValueExpressions.count(&E) && E.Type &&
+                 E.Type->Size == Opts.Image->getPointerSize() &&
+                 Opts.Image->AArch64LinuxKernel &&
+                 (E.ConstProvenance == ConstantAddressProvenance::Address ||
+                  E.ConstProvenance ==
+                      ConstantAddressProvenance::DataAddress)) {
+        // A batch without a listing may keep only the identity of a
+        // writable object (e.g. a type comparison). Kallsyms bounds that
+        // storage. The linker also bounds anonymous RO_DATA constants
+        // even when they share a writable segment with ro_after_init.
+        const auto &Kernel = *Opts.Image->AArch64LinuxKernel;
+        const auto [Begin, End] = Kernel.ReadOnlyData;
+        if ((E.ConstVal >= Begin && E.ConstVal < End) ||
+            (Compared.count(&E) && Kernel.embeddedDataAt(E.ConstVal)))
+          NoteWhole(E.ConstVal, nullptr, false);
       }
     }
   }
@@ -5750,8 +6400,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // image's sets and the bindings are read where they are: an image
   // relocates tens of thousands of the one and binds thousands of the
   // other, a C++ program's type_infos among them.
-  const std::set<va_t> *const SlotSets[] = {&Opts.Image->CodePtrRelocSlots,
-                                            &Opts.Image->DataPtrRelocSlots};
+  llvm::SmallVector<const std::set<va_t> *, 4> SlotSets{
+      &Opts.Image->CodePtrRelocSlots, &Opts.Image->DataPtrRelocSlots};
+  if (const auto *Sites = Opts.Image->X86LinuxSites.get()) {
+    SlotSets.push_back(&Sites->CallbackInitializers);
+    if (!Sites->StringInitializers.empty())
+      SlotSets.push_back(&Sites->StringInitializers);
+  }
   // The first of them at or after Addr.
   auto NextSlot = [&](va_t Addr) -> std::optional<va_t> {
     std::optional<va_t> Next;
@@ -5782,6 +6437,89 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     return Bytes;
   };
   std::set<va_t> NotedSlots;
+  // A retained indexed load can feed %s through a variable. Preserve the
+  // load and each string's image identity, including overlapping suffixes.
+  // Never rewrite the immutable bytes of the loaded image.
+  llvm::SmallVector<va_t, 32> TableUses;
+  if (!TextReads.empty()) {
+    for (const HighExpr *E : ImageConstants)
+      if (isImageCursorBase(*E))
+        TableUses.push_back(E->ConstVal);
+    llvm::sort(TableUses);
+  }
+  const auto TextTable = [&](const HighExpr &Read) {
+    const auto Instruction = *aarch64AddressMemoryInstruction(
+        Read.Operands[kAddressMemoryWordOperand]->ConstVal);
+    const auto &Base = *Read.Operands[kAddressMemoryBaseOperand];
+    if (!Instruction.isLoad() || !Instruction.hasRegisterIndex() ||
+        Instruction.stackBase() || Instruction.accessBytes() != 8 ||
+        Instruction.indexShift() != 3 || !isImageCursorBase(Base))
+      return;
+    const auto Bound =
+        Maximum(*Read.Operands[kAddressMemoryIndexOperand], nullptr, 0);
+    if (!Bound)
+      return;
+    const auto Span = Instruction.controlIndependentSpan(Base.ConstVal, *Bound);
+    const auto Table = ImageObjects.find(Base.ConstVal);
+    if (!Span || Table == ImageObjects.end() || Table->second.Written ||
+        Table->second.UsesOriginalAddress ||
+        Span->Bytes > Table->second.IndexedBytes ||
+        Span->Bytes > limits::kMaxSingleGlobalEmbedLen)
+      return;
+    // No other address of the table, including an interior pointer, may
+    // expose a wider (non-text) consumer through one of its slots.
+    const auto Use = llvm::lower_bound(TableUses, Span->Begin);
+    if (Use == TableUses.end() || *Use != Base.ConstVal ||
+        (Use + 1 != TableUses.end() && Use[1] - Span->Begin < Span->Bytes))
+      return;
+    const auto Link = linux_arm64::pointerTableLinkBase(
+        *Opts.Image, Span->Begin, Span->Bytes);
+    const auto *Data = Opts.Image->readVA(Span->Begin, Span->Bytes);
+    if (!Link || !Data ||
+        (!Opts.Image->isELF() && SharedDataSymbolBindings &&
+         !SharedDataSymbolBindings->empty()))
+      return;
+    llvm::SmallVector<std::pair<va_t, size_t>, 4> Strings;
+    for (size_t I = 0; I < Span->Bytes; I += 8) {
+      const va_t Pointer = readLE<uint64_t>(Data + I);
+      if (Pointer < *Link || Pointer - *Link > InvalidVA - Opts.Image->Base ||
+          DataSymbolBindings->count(Span->Begin + I))
+        return;
+      const va_t Target = Opts.Image->Base + (Pointer - *Link);
+      const size_t N = KernelTextAt(Target).size();
+      if (!N || !isImageDataAddress(Target) || imageSymbolAt(Target) ||
+          Opts.userName(Target) ||
+          (Target < Span->Begin + Span->Bytes && Span->Begin < Target + N))
+        return;
+      Strings.emplace_back(Target, N);
+    }
+    va_t Slot = Span->Begin;
+    for (const auto &[Target, N] : Strings) {
+      noteImageObject(Target, CursorType(1), false);
+      auto &Text = ImageObjects[Target];
+      Text.AddressTaken = true;
+      Text.IndexedBytes = std::max<uint64_t>(Text.IndexedBytes, N);
+      if (!Opts.Image->isELF()) {
+        OwnedDataSymbolBindings[Slot].Definition = Target;
+        DataSymbolBindings = &OwnedDataSymbolBindings;
+        NotedSlots.insert(Slot);
+      }
+      Slot += 8;
+    }
+    Table->second.HoldsPointers = true;
+  };
+  for (const HighExpr *Read : TextReads)
+    TextTable(*Read);
+  // A kernel record reached through a relocated field can be consumed
+  // outside this unit. Even without slots of its own, its byte backing
+  // must keep the original pointer-width alignment (or weaker alignment
+  // of a packed target). FinishGroup preserves an interior offset.
+  const auto NotePointee = [&](va_t Target) {
+    const uint16_t Alignment = KernelImage || Opts.Image->X86LinuxSites
+                                   ? llvm::MinAlign(Target, PointerBytes)
+                                   : 0;
+    NoteWhole(Target, nullptr, false, nullptr, Alignment);
+  };
   // The provider binds the shared Rust objects' slots. Walking their entire
   // enclosing section here would make this unit declare unrelated methods.
   for (bool Changed = !SharedRustStorage && NextSlot(0).has_value(); Changed;) {
@@ -5799,7 +6537,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           UsedDataBindings.insert(*Slot);
           Obj.HoldsPointers = true;
           if (Binding->second.Definition) {
-            NoteWhole(*Binding->second.Definition, nullptr, false);
+            NotePointee(*Binding->second.Definition);
             noteImageAddress(*Binding->second.Definition);
           }
           continue;
@@ -5809,11 +6547,18 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           continue;
         const va_t Target =
             readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
-        if (Opts.Image->CodePtrRelocSlots.count(*Slot)) {
+        if (isCodeInitializer(*Opts.Image, *Slot)) {
           const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
           if (!Entry)
             throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
           noteFunctionAddress(*Entry, Funcs);
+          if (!FunctionAddressNames.count(*Entry))
+            if (const auto *S =
+                    linkedAssemblyLabel(Opts.Image, *Entry, *Entry)) {
+              FunctionAddressNames.emplace(*Entry,
+                                           FunctionAddressTarget{S->Name});
+              AddressTakenFunctions.insert(S->Name);
+            }
           Obj.HoldsPointers |= FunctionAddressNames.count(*Entry);
           continue;
         }
@@ -5827,7 +6572,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           // points to: the slot names the program's own.
           noteObjectExternAddress(Target);
         } else if (sizedObjectAt(Target)) {
-          NoteWhole(Target, nullptr, false);
+          NotePointee(Target);
         } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
           // The address in a linked kernel table can escape through a load
           // or a whole-record copy. Give equal strings at distinct addresses
@@ -5844,6 +6589,19 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     }
   }
 
+  // One function can still reach hundreds of literals through a table.
+  // Compare repeated linear scans of N fields with sorting N once. Count
+  // both slots and reached objects so many aliases alone do not pay for it.
+  std::optional<RelocationProvenanceIndex> LocalRelocations;
+  const auto *StringRelocations = SharedRelocations;
+  if (!StringRelocations && !NotedSlots.empty()) {
+    const size_t SortDepth = std::bit_width(Opts.Image->BaseRelocations.size() +
+                                            Opts.Image->Relocations.size());
+    if (SortDepth &&
+        std::min(NotedSlots.size(), ImageObjects.size()) > SortDepth)
+      StringRelocations = &LocalRelocations.emplace(*Opts.Image);
+  }
+
   // A string the code reaches by its address is declared as its array, and a
   // pointer slot the code only loads, holding the address of a read-only
   // string, as that string's pointer.
@@ -5858,7 +6616,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (Obj.MemoryWidths.empty()) {
       if (Obj.NeedsEnclosingStorage)
         continue;
-      auto String = imageCString(Opts.Image, Addr, SharedRelocations);
+      auto String = imageCString(Opts.Image, Addr, StringRelocations);
       if (!Declarable(String))
         continue;
       // The object's own extent holds the string; bytes after it are zero,
@@ -5890,14 +6648,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           readPtr(Slot, PointerBytes == 8, archLittleEndian(Opts.TheArch));
       // A relocated kernel slot must use that same object even if this
       // unit only loads one pointer rather than indexing the whole table.
-      if (Opts.Image->X86LinuxSites &&
-          Opts.Image->DataPtrRelocSlots.count(Addr) &&
+      if (Opts.Image->X86LinuxSites && isDataInitializer(*Opts.Image, Addr) &&
           ImageObjects.count(Target))
         continue;
       const Segment *Seg = Opts.Image->getSegmentFor(Target);
       if (!Seg || Seg->isWritable())
         continue;
-      if (auto String = imageCString(Opts.Image, Target, SharedRelocations);
+      if (auto String = imageCString(Opts.Image, Target, StringRelocations);
           Declarable(String))
         Obj.PointsTo = std::move(String);
     }
@@ -6255,8 +7012,9 @@ void HighCWriter::writeImageObjects() {
     }
     const bool Authenticated = Opts.Image->hasMachOAuthenticatedPointerIn(
         Backing.Base, Backing.End - Backing.Base);
-    // A runtime callback can start as zero in a read-only mapping. Keep
-    // storage for the loader's write even when the file has no relocation.
+    // A loader-filled slot can have no file relocation and live in an
+    // otherwise read-only array. Its backing must accept the runtime
+    // value, including when a view starts inside the slot.
     const auto Size = Backing.End - Backing.Base;
     const bool ReadOnly =
         !Authenticated &&
@@ -6295,8 +7053,8 @@ void HighCWriter::writeImageObjects() {
     // loads a callee from their width.
     const auto *Widths = Opts.dataAccessWidths();
     const bool PointerSlot =
-        Opts.Image->CodePtrRelocSlots.count(Addr) ||
-        Opts.Image->DataPtrRelocSlots.count(Addr) ||
+        isCodeInitializer(*Opts.Image, Addr) ||
+        isDataInitializer(*Opts.Image, Addr) ||
         (Obj.CallSlot && !(Widths && Widths->at(Addr).has_value()));
     // A slot that exists to hold a symbol's address is named for it; a
     // data word an absolute relocation binds is a variable or an entry of
@@ -6665,7 +7423,7 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
     return std::nullopt;
   va_t Target =
       readPtr(Bytes, PointerBytes == 8, archLittleEndian(Opts.TheArch));
-  if (Opts.Image->CodePtrRelocSlots.count(Slot)) {
+  if (isCodeInitializer(*Opts.Image, Slot)) {
     const auto Entry = relocatedCodePointerEntry(*Opts.Image, Target);
     if (!Entry)
       throw std::invalid_argument(codePointerTagConflict(*Opts.Image));
@@ -6676,7 +7434,7 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
   }
   // The only implicit slots are the two links of a proven circular
   // head. A failed external binding is not evidence for a local link.
-  if (!Opts.Image->DataPtrRelocSlots.count(Slot) &&
+  if (!isDataInitializer(*Opts.Image, Slot) &&
       (DataSymbolBindings->count(Slot) ||
        (Slot != Target && Slot - Target != PointerBytes) ||
        !isX86LinuxCircularListHead(*Opts.Image, Target)))
@@ -6716,8 +7474,8 @@ HighCWriter::relocatedSlotInitializer(va_t Addr, const ImageObject &Obj) const {
   const TypeRef &Type = Obj.Type;
   if (!Type || Type->Size != pointerBytes(Opts.TheArch) ||
       (Type->Kind != NdTypeKind::Int && Type->Kind != NdTypeKind::Ptr) ||
-      (!Opts.Image->CodePtrRelocSlots.count(Addr) &&
-       !Opts.Image->DataPtrRelocSlots.count(Addr) &&
+      (!isCodeInitializer(*Opts.Image, Addr) &&
+       !isDataInitializer(*Opts.Image, Addr) &&
        !DataSymbolBindings->count(Addr)))
     return std::nullopt;
   auto Target = relocatedSlotTarget(Addr);
@@ -7297,6 +8055,12 @@ HighCImageDataObjects collectImageDataObjects(const BinaryImage &Image) {
     if (Sym.Size && Sym.Size <= std::numeric_limits<va_t>::max() - Sym.Addr)
       SizedObjects.emplace_back(Sym.Addr, Sym.Size);
   }
+  // Linker arrays may have one stated symbol per pointer and no symbol
+  // for the array itself. Keep the complete backing when a cursor escapes.
+  if (const auto &Sites = Image.X86LinuxSites)
+    for (const auto &[Begin, Bytes] : Sites->PointerArrays)
+      if (!Image.hasBytePatchIn(Begin, Bytes))
+        SizedObjects.emplace_back(Begin, Bytes);
   llvm::sort(SizedObjects, [](const auto &A, const auto &B) {
     return A.first != B.first ? A.first < B.first : A.second > B.second;
   });
@@ -7330,8 +8094,60 @@ collectImageFunctionSymbols(const BinaryImage &Image) {
   return Symbols;
 }
 
+namespace {
+// An empty ELF object may have the same address as the next object in
+// BSS. Only a unique named definition with a loader-verified extent can
+// displace that first label, and only when naming data accesses.
+bool emptyELFLabel(const BinaryImage &Image, const Symbol &S) {
+  return !S.Size && !S.IsFunc && S.Origin == NameOrigin::Stated &&
+         Image.isELF() && !Image.IsRelocatable &&
+         !Image.ExactDataObjects.empty();
+}
+
+struct StorageAlias {
+  const Symbol *Owner = nullptr;
+  bool Ambiguous = false;
+
+  void add(const Symbol &S) {
+    if (!S.Size || S.IsFunc || S.IsSection || S.IsBoundaryGuess ||
+        S.Origin != NameOrigin::Stated || S.Name.empty())
+      return;
+    if (Owner && (Owner->Name != S.Name || Owner->Size != S.Size))
+      Ambiguous = true;
+    Owner = &S;
+  }
+
+  bool matches(const ExactDataObjectExtent &E) const {
+    return !Ambiguous && Owner && Owner->Addr == E.Base &&
+           Owner->Size == E.Size &&
+           E.Evidence == ExactDataObjectEvidence::ELFObjectSymbol;
+  }
+};
+} // namespace
+
+const Symbol *HighCWriter::imageStorageSymbolAt(va_t Addr) const {
+  const auto *First = imageSymbolAt(Addr);
+  if (!First || !emptyELFLabel(*Opts.Image, *First))
+    return First;
+  if (SharedNameIndex) {
+    const auto &Aliases = SharedNameIndex->SizedELFAliases;
+    const auto It = Aliases.find(Addr);
+    return It == Aliases.end() ? First : It->second;
+  }
+  StorageAlias Alias;
+  for (const auto &S : Opts.Image->Symbols)
+    if (S.Addr == Addr)
+      Alias.add(S);
+  if (Alias.Owner &&
+      llvm::any_of(Opts.Image->ExactDataObjects,
+                   [&](const auto &E) { return Alias.matches(E); }))
+    return Alias.Owner;
+  return First;
+}
+
 HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
   HighCImageNameIndex Index;
+  llvm::DenseMap<va_t, StorageAlias> Candidates;
   for (const Export &Exp : Image.Exports)
     Index.FirstExports.try_emplace(Exp.Addr, &Exp);
   std::unordered_set<va_t> Slots;
@@ -7345,8 +8161,11 @@ HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
   for (const Symbol &Sym : Image.Symbols) {
     Index.VirtualTables.add(Image, Sym);
     // As findSymbolAt finds: the first that is not a section's own.
-    if (!Sym.IsSection)
-      Index.FirstSymbols.try_emplace(Sym.Addr, &Sym);
+    if (!Sym.IsSection) {
+      const auto [It, Added] = Index.FirstSymbols.try_emplace(Sym.Addr, &Sym);
+      if (!Added && Sym.Size && emptyELFLabel(Image, *It->second))
+        Candidates[Sym.Addr].add(Sym);
+    }
     // As functionNameSymbolAt chooses: the first of the highest rank.
     if (!Sym.Name.empty() && !Sym.IsSection) {
       auto [Best, Fresh] =
@@ -7362,6 +8181,11 @@ HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
         }))
       Index.ImportSlotNamed.try_emplace(Sym.Name, &Sym);
   }
+  if (!Candidates.empty())
+    for (const auto &E : Image.ExactDataObjects)
+      if (auto It = Candidates.find(E.Base);
+          It != Candidates.end() && It->second.matches(E))
+        Index.SizedELFAliases.try_emplace(E.Base, It->second.Owner);
   return Index;
 }
 

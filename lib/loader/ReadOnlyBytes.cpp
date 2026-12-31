@@ -252,7 +252,12 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
       return false;
     // The raw loader has no separate write permissions for embedded kernel
     // data, including BSS already covered by a padded file.
-    if (Format == BinaryFormat::Raw && AArch64LinuxKernel->embeddedDataAt(Addr))
+    // ELF and EFI can also contain boot-time synchronization words
+    // inside executable sections. Only the doubly proved data islands
+    // are mutable there, not every data-in-code marker.
+    if (const auto Span = AArch64LinuxKernel->embeddedDataAt(Addr);
+        Span &&
+        (Format == BinaryFormat::Raw || DataInCode.contains(Span->first)))
       return false;
   }
   // The linked x86 kernel can pack boot-writable state (__ro_after_init)

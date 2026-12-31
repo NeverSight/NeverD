@@ -6,7 +6,9 @@
 
 #include "neverd/types/BTFTypeImport.h"
 
+#include "neverd/support/BTFTable.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ByteScan.h"
 #include "neverd/types/BTFKernelInfo.h"
 #include "neverd/types/Limits.h"
 #include "neverd/types/LocalTypes.h"
@@ -30,6 +32,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,35 +42,8 @@ namespace {
 using namespace llvm::BTF;
 using Bytes = llvm::ArrayRef<uint8_t>;
 
-struct Table {
-  Bytes Types;
-  llvm::StringRef Strings;
-};
-
-// The LLVM object reader requires an ObjectFile. A linked Image has lost
-// the ELF framing. Use the same checked byte reader for both containers;
-// never cast a potentially unaligned type stream to native structs.
-std::optional<Table> tableAt(Bytes Data, bool Split = false) {
-  if (Data.size() < HeaderSize || readLE<uint16_t>(Data.data()) != MAGIC ||
-      Data[2] != VERSION || Data[3])
-    return std::nullopt;
-  const auto Word = [&](size_t I) { return readLE<uint32_t>(Data.data() + I); };
-  const uint32_t H = Word(4), T = Word(8), N = Word(12), S = Word(16),
-                 L = Word(20);
-  if (H < HeaderSize || H % 4 || T % 4 || N % 4 || !N || (!L && !Split) ||
-      uint64_t(T) + N > S || uint64_t(H) + S + L > Data.size())
-    return std::nullopt;
-  Data = Data.drop_front(H);
-  // The empty string at offset zero belongs to the base. A split table
-  // may refer exclusively to base strings (e.g. GKI 6.18 kheaders).
-  // In that case S points just past the data and there is no sentinel.
-  if ((Split && uint64_t(S) + L != Data.size()) ||
-      (L && (bool(Data[S]) != Split || Data[size_t(S) + L - 1])))
-    return std::nullopt;
-  return Table{
-      Data.slice(T, N),
-      llvm::StringRef(reinterpret_cast<const char *>(Data.data() + S), L)};
-}
+using btf::Table;
+using btf::tableAt;
 
 struct Entry {
   llvm::StringRef Name;
@@ -363,7 +339,12 @@ protected:
     return &Types[F->Value];
   }
 
-  const Entry *unqualified(uint32_t ID) const {
+  struct Qualifiers {
+    bool Const = false;
+    bool Volatile = false;
+  };
+
+  const Entry *unqualified(uint32_t ID, Qualifiers *Q = nullptr) const {
     for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
       const auto &T = Types[ID];
       switch (T.Kind) {
@@ -372,6 +353,10 @@ protected:
       case BTF_KIND_RESTRICT:
       case BTF_KIND_TYPEDEF:
       case BTF_KIND_TYPE_TAG:
+        if (Q) {
+          Q->Const |= T.Kind == BTF_KIND_CONST;
+          Q->Volatile |= T.Kind == BTF_KIND_VOLATILE;
+        }
         ID = T.Value;
         break;
       default:
@@ -650,8 +635,44 @@ class BTFIntegerCallIndex final : private TableIndex {
     return !Variadic || Fixed;
   }
 
-  std::optional<BTFScalar> scalar(uint32_t ID) const {
+  std::optional<BTFScalarParameter> exactParameter(uint32_t ID) const {
+    using Kind = BTFScalarParameter::Kind;
     const auto *T = unqualified(ID);
+    const auto Type = scalar(T);
+    if (!Type)
+      return std::nullopt;
+    if (Type->Pointer) {
+      BTFScalarParameter P{Kind::Pointer, Type->Bytes};
+      // Start below this pointer; do not cross another indirection or
+      // confuse an incomplete declaration's type ID with an object size.
+      Qualifiers Q;
+      const auto *Object = unqualified(T->Value, &Q);
+      if (Object && Object->Kind == BTF_KIND_STRUCT && Object->Count &&
+          !Q.Const && !Q.Volatile)
+        P.WritableStructBytes = Object->Value;
+      if (Q.Volatile && Object) {
+        if (Object->Kind == BTF_KIND_PTR)
+          P.VolatilePointeeBytes = PointerBytes;
+        else if (Object->record() || Object->enumeration() ||
+                 Object->Kind == BTF_KIND_INT || Object->Kind == BTF_KIND_FLOAT)
+          P.VolatilePointeeBytes = Object->Value;
+      }
+      return P;
+    }
+    // This path can supply a C declaration without an independent
+    // member prototype. Do not erase char, bool, enum or bit-field
+    // distinctions solely because their register width happens to fit.
+    if (T->Kind != BTF_KIND_INT || (T->word(0) & (6u << 24)))
+      return std::nullopt;
+    return BTFScalarParameter{Type->Signed ? Kind::Signed : Kind::Unsigned,
+                              Type->Bytes};
+  }
+
+  std::optional<BTFScalar> scalar(uint32_t ID) const {
+    return scalar(unqualified(ID));
+  }
+
+  std::optional<BTFScalar> scalar(const Entry *T) const {
     if (!T)
       return std::nullopt;
     switch (T->Kind) {
@@ -764,19 +785,131 @@ public:
     }
   }
 
-  bool hasRecordReceiver(llvm::StringRef Function,
-                         unsigned RegisterCount) const {
+  std::optional<llvm::SmallVector<BTFScalarParameter, 8>>
+  voidParameters(llvm::StringRef Name, unsigned Limit) const {
+    const auto *Proto = prototype(uniqueFunction(Name));
+    if (!Proto || Proto->Flag || Proto->Value || Proto->Count > Limit)
+      return std::nullopt;
+    llvm::SmallVector<BTFScalarParameter, 8> Parameters;
+    for (unsigned I = 0; I < Proto->Count; ++I) {
+      const auto Parameter = exactParameter(Proto->word(I * BTFParamSize + 4));
+      if (!Parameter)
+        return std::nullopt;
+      Parameters.push_back(*Parameter);
+    }
+    return Parameters;
+  }
+
+  std::optional<BTFMatchedSignature> methodDefinition(llvm::StringRef Function,
+                                                      llvm::StringRef Name,
+                                                      llvm::StringRef Member,
+                                                      unsigned Limit) const {
+    const Entry *Record = Records.lookup(Name);
+    if (!Record || Record->Kind != BTF_KIND_STRUCT || Member.empty())
+      return std::nullopt;
+    std::optional<uint32_t> Offset;
+    for (unsigned I = 0; I < Record->Count; ++I) {
+      const unsigned At = I * BTFMemberSize;
+      if (!hasName(Record->word(At), Member))
+        continue;
+      const uint32_t Bits = Record->word(At + 8);
+      if (Offset || Bits % 8 || (Record->Flag && Bits >> 24))
+        return std::nullopt;
+      Offset = Bits / 8;
+    }
+    if (!Offset)
+      return std::nullopt;
+    const auto *Field = pointerMember(Record, *Offset, Member);
+    if (!Field)
+      return std::nullopt;
+    return matchingDefinition(Function, unqualified(Field->Value), Limit);
+  }
+
+  std::optional<BTFMatchedSignature>
+  pairedDefinition(llvm::StringRef Function, llvm::StringRef Peer,
+                   unsigned Limit, llvm::StringRef OpaqueReceiver) const {
+    if (Peer == Function)
+      return std::nullopt;
+    return matchingDefinition(Function, prototype(uniqueFunction(Peer)), Limit,
+                              OpaqueReceiver);
+  }
+
+  bool wideRecordResult(llvm::StringRef Name) const {
+    const auto *Proto = prototype(uniqueFunction(Name));
+    if (!Proto || Proto->Flag)
+      return false;
+    const auto *T = unqualified(Proto->Value);
+    if (!T || !T->record() || T->Value <= 2 * PointerBytes)
+      return false;
+    // A homogeneous FP/vector result can be wider than two GPRs but
+    // still travel in registers. Require a real in-bounds integer or
+    // pointer field, not just a size, tag, or alignment padding.
+    for (unsigned I = 0; I < T->Count; ++I) {
+      const unsigned At = I * BTFMemberSize;
+      const uint32_t Bits = T->word(At + 8);
+      if ((T->Flag && (Bits >> 24)) || Bits % 8)
+        continue;
+      if (const auto P = exactParameter(T->word(At + 4));
+          P && P->Bytes && uint64_t(Bits / 8) + P->Bytes <= T->Value)
+        return true;
+    }
+    return false;
+  }
+
+  std::optional<BTFUnaryScalar> unaryScalar(llvm::StringRef Name) const {
+    const auto *Proto = prototype(uniqueFunction(Name));
+    if (!Proto || Proto->Flag || Proto->Count != 1)
+      return std::nullopt;
+    const auto Argument = exactParameter(Proto->word(4));
+    const auto Result = exactParameter(Proto->Value);
+    if (!Argument || !Result)
+      return std::nullopt;
+    return BTFUnaryScalar{*Argument, *Result};
+  }
+
+  std::optional<BTFIntegerCallback>
+  receiverDefinition(llvm::StringRef Function, llvm::StringRef Name,
+                     unsigned RegisterCount) const {
     const auto *Proto = prototype(uniqueFunction(Function));
     if (!Proto || !Proto->Count || Proto->Count > RegisterCount)
-      return false;
+      return std::nullopt;
     const auto *First = unqualified(Proto->word(4));
     if (!First || First->Kind != BTF_KIND_PTR)
-      return false;
+      return std::nullopt;
     const auto *Record = unqualified(First->Value);
-    llvm::SmallVector<uint16_t, 6> Widths;
-    bool Variadic;
-    return Record && Record->Kind == BTF_KIND_STRUCT &&
-           signature(*Proto, Widths, Variadic) && !Variadic;
+    if (!Record || Record->Kind != BTF_KIND_STRUCT ||
+        (!Name.empty() && Record->Name != Name))
+      return std::nullopt;
+    return callbackSignature(Proto, RegisterCount, /*Member=*/false);
+  }
+
+  bool matchesRecordPointers(llvm::StringRef Function, llvm::StringRef Result,
+                             llvm::ArrayRef<llvm::StringRef> Parameters) const {
+    const auto *Proto = prototype(uniqueFunction(Function));
+    if (!Proto || Proto->Count != Parameters.size())
+      return false;
+    const auto Matches = [&](uint32_t ID, llvm::StringRef Name) {
+      const auto *T = unqualified(ID);
+      if (!T)
+        return false;
+      if (Name.empty())
+        return T->Kind == BTF_KIND_INT || T->enumeration();
+      if (T->Kind != BTF_KIND_PTR)
+        return false;
+      const auto *Record = unqualified(T->Value);
+      return Record && Record->Kind == BTF_KIND_STRUCT && Record->Name == Name;
+    };
+    if (!Matches(Proto->Value, Result))
+      return false;
+    for (auto [I, Name] : llvm::enumerate(Parameters))
+      if (!Matches(Proto->word(I * BTFParamSize + 4), Name))
+        return false;
+    return true;
+  }
+
+  bool hasRecordReceiver(llvm::StringRef Function,
+                         unsigned RegisterCount) const {
+    return receiverDefinition(Function, {}, RegisterCount).has_value();
   }
 
   bool parameterMemberAt(uint32_t ID, unsigned I, uint32_t Offset,
@@ -1192,6 +1325,66 @@ public:
   }
 
 private:
+  // A duplicated record in another translation unit cannot establish
+  // member types here. Only accept a plain, unqualified pointer to a
+  // complete named struct at this API's known receiver position.
+  bool sameOpaqueReceiver(uint32_t A, uint32_t B, llvm::StringRef Tag) const {
+    if (Tag.empty())
+      return false;
+    const auto Receiver = [&](uint32_t ID) -> const Entry * {
+      const auto &P = Types[ID];
+      if (P.Kind != BTF_KIND_PTR || P.Flag || P.Count)
+        return nullptr;
+      const auto &R = Types[P.Value];
+      if (R.Kind != BTF_KIND_STRUCT || !R.Count || !R.Value || R.Name != Tag)
+        return nullptr;
+      return &R;
+    };
+    const auto *L = Receiver(A);
+    const auto *R = Receiver(B);
+    return L && R && (L == R || RepeatedLayouts.lookup(Tag));
+  }
+
+  std::optional<BTFMatchedSignature>
+  matchingDefinition(llvm::StringRef Function, const Entry *Other,
+                     unsigned Limit,
+                     llvm::StringRef OpaqueReceiver = {}) const {
+    const auto *P = prototype(uniqueFunction(Function));
+    if (!P || !Other || Other->Kind != BTF_KIND_FUNC_PROTO || Other->Flag ||
+        P->Value != Other->Value || P->Count != Other->Count ||
+        !callbackSignature(P, Limit, /*Member=*/false))
+      return std::nullopt;
+    // Parameter names need not match. Compare the actual types before
+    // lowering to scalar carriers, including the enum's signedness.
+    const auto Carrier = [&](uint32_t ID) -> std::optional<BTFScalarParameter> {
+      if (const auto *T = unqualified(ID); T && T->enumeration()) {
+        using Kind = BTFScalarParameter::Kind;
+        return BTFScalarParameter{T->Flag ? Kind::Signed : Kind::Unsigned,
+                                  uint16_t(T->Value)};
+      }
+      return exactParameter(ID);
+    };
+    BTFMatchedSignature Out;
+    if (P->Value) {
+      Out.Result = Carrier(P->Value);
+      if (!Out.Result)
+        return std::nullopt;
+    }
+    for (unsigned I = 0; I < P->Count; ++I) {
+      const unsigned At = I * BTFParamSize + 4;
+      const auto A = P->word(At), B = Other->word(At);
+      if (A != B && (I || !sameOpaqueReceiver(A, B, OpaqueReceiver)))
+        return std::nullopt;
+      auto Arg = Carrier(A);
+      if (!Arg)
+        return std::nullopt;
+      if (A != B)
+        Arg->WritableStructBytes = 0;
+      Out.Parameters.push_back(*Arg);
+    }
+    return Out;
+  }
+
   std::optional<BTFIntegerCallback>
   memberCallback(const Entry *Record, llvm::ArrayRef<uint32_t> Offsets,
                  unsigned RegisterCount, llvm::StringRef Member = {}) const {
@@ -1530,6 +1723,37 @@ indexBTFIntegerCalls(Bytes Data, unsigned PointerBytes) {
   return buildCallIndex(*Input, PointerBytes);
 }
 
+std::optional<llvm::SmallVector<BTFScalarParameter, 8>>
+btfVoidParameters(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                  unsigned Limit) {
+  return Index.voidParameters(Function, Limit);
+}
+
+std::optional<BTFMatchedSignature>
+btfMethodDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                    llvm::StringRef Record, llvm::StringRef Member,
+                    unsigned Limit) {
+  return Index.methodDefinition(Function, Record, Member, Limit);
+}
+
+std::optional<BTFMatchedSignature>
+btfPairedDefinition(const BTFIntegerCallIndex &Index, llvm::StringRef Function,
+                    llvm::StringRef Peer, unsigned Limit,
+                    llvm::StringRef OpaqueReceiver) {
+  return Index.pairedDefinition(Function, Peer, Limit, OpaqueReceiver);
+}
+
+bool btfWideRecordResult(const BTFIntegerCallIndex &Index,
+                         llvm::StringRef Function) {
+  return Index.wideRecordResult(Function);
+}
+
+std::optional<BTFUnaryScalar>
+btfUnaryScalarDefinition(const BTFIntegerCallIndex &Index,
+                         llvm::StringRef Function) {
+  return Index.unaryScalar(Function);
+}
+
 size_t btfTypeCount(const BTFIntegerCallIndex &Index) {
   return Index.typeCount();
 }
@@ -1647,6 +1871,19 @@ BTFRecordArguments btfSharedRecordArguments(const BTFIntegerCallIndex &Index,
 }
 
 std::optional<BTFIntegerCallback>
+btfReceiverDefinition(const BTFIntegerCallIndex &Index,
+                      llvm::StringRef Function, llvm::StringRef Record,
+                      unsigned RegisterCount) {
+  return Index.receiverDefinition(Function, Record, RegisterCount);
+}
+
+bool btfMatchesRecordPointers(const BTFIntegerCallIndex &Index,
+                              llvm::StringRef Function, llvm::StringRef Result,
+                              llvm::ArrayRef<llvm::StringRef> Parameters) {
+  return Index.matchesRecordPointers(Function, Result, Parameters);
+}
+
+std::optional<BTFIntegerCallback>
 btfForwardedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                      llvm::StringRef Peer, llvm::ArrayRef<uint32_t> Offsets,
                      unsigned RegisterCount) {
@@ -1665,26 +1902,42 @@ btfGuardedSelfCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Guard,
                         BTFIntegerCallIndex::Source::Guard);
 }
 
-static llvm::Expected<std::optional<Table>> baseTable(Bytes Data,
-                                                      bool FlatImage) {
-  std::optional<Table> Input;
-  if (!FlatImage) {
-    Input = tableAt(Data);
-    if (!Input)
-      return llvm::createStringError("invalid .BTF header");
-  } else {
-    const llvm::StringRef Raw(reinterpret_cast<const char *>(Data.data()),
-                              Data.size());
-    const llvm::StringRef Magic("\x9f\xeb\x01\x00", 4);
-    for (size_t Pos = Raw.find(Magic); Pos != llvm::StringRef::npos;
-         Pos = Raw.find(Magic, Pos + 4)) {
-      if (auto Candidate = tableAt(Data.drop_front(Pos))) {
-        if (Input)
-          return llvm::createStringError("ambiguous embedded BTF tables");
-        Input = Candidate;
-      }
+llvm::Expected<Bytes> embeddedBTF(Bytes Image) {
+  const std::string_view Raw(reinterpret_cast<const char *>(Image.data()),
+                             Image.size());
+  constexpr std::string_view Magic("\x9f\xeb\x01\x00", 4);
+  Bytes Found;
+  for (size_t Start = 0; Start < Raw.size();) {
+    const size_t Pos =
+        strings::detail::findByteSequence(Raw.substr(Start), Magic);
+    if (Pos == std::string_view::npos)
+      break;
+    const Bytes Tail = Image.drop_front(Start + Pos);
+    Start += Pos + Magic.size();
+    if (auto Candidate = tableAt(Tail)) {
+      if (!Found.empty())
+        return llvm::createStringError("ambiguous embedded BTF tables");
+      const auto *End =
+          reinterpret_cast<const uint8_t *>(Candidate->Strings.end());
+      Found = Tail.take_front(End - Tail.data());
     }
   }
+  return Found;
+}
+
+static llvm::Expected<std::optional<Table>> baseTable(Bytes Data,
+                                                      bool FlatImage) {
+  if (FlatImage) {
+    auto Payload = embeddedBTF(Data);
+    if (!Payload)
+      return Payload.takeError();
+    if (Payload->empty())
+      return std::nullopt;
+    Data = *Payload;
+  }
+  auto Input = tableAt(Data);
+  if (!Input)
+    return llvm::createStringError("invalid .BTF header");
   return Input;
 }
 

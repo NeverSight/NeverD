@@ -193,6 +193,8 @@ struct HighExpr {
   bool I386ECXArgument = false;
   /// Register prefix of a direct i386 Linux call expressed in words.
   std::optional<uint8_t> I386Regparm;
+  /// A direct assembly helper whose external ABI is not an ordinary C call.
+  bool X86LinuxRegisterHelper = false;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;
   /// Complete scalar C projection of an omitted callee, owned by module call
   /// recovery. Its explicit result-buffer parameter is not a native ABI claim.
@@ -646,6 +648,39 @@ inline bool hasLooseBreak(const std::vector<HighStmt> &Stmts) {
   return false;
 }
 
+/// True when \p Stmts contains a break or continue that would bind to a loop
+/// wrapped around it.  A nested loop owns both; a switch owns only break.
+inline bool hasLooseBreakOrContinue(llvm::ArrayRef<HighStmt> Stmts,
+                                    bool InSwitch = false) {
+  for (const HighStmt &S : Stmts) {
+    if (S.Kind == StmtKind::Continue ||
+        (S.Kind == StmtKind::Break && !InSwitch))
+      return true;
+    switch (S.Kind) {
+    case StmtKind::While:
+    case StmtKind::DoWhile:
+    case StmtKind::For:
+      break;
+    case StmtKind::Switch:
+      for (const auto &C : S.Cases)
+        if (hasLooseBreakOrContinue(C.Body, /*InSwitch=*/true))
+          return true;
+      if (hasLooseBreakOrContinue(S.DefaultBody, /*InSwitch=*/true))
+        return true;
+      break;
+    default:
+      if (hasLooseBreakOrContinue(S.Body, InSwitch) ||
+          hasLooseBreakOrContinue(S.ElseBody, InSwitch))
+        return true;
+      for (const auto &ClauseBody : S.EHClauseBodies)
+        if (hasLooseBreakOrContinue(ClauseBody, InSwitch))
+          return true;
+      break;
+    }
+  }
+  return false;
+}
+
 /// A loop without a condition or a break of its own: it is left only by a
 /// jump or a return, so it never falls through to the next statement.
 inline bool isEndlessLoop(const HighStmt &S) {
@@ -665,12 +700,15 @@ inline bool switchAlwaysReturns(const HighStmt &Stmt) {
   auto Returns = [](const std::vector<HighStmt> &Body) {
     if (Body.empty() || Body.back().Kind != StmtKind::Return)
       return false;
-    bool HasTransfer = false;
+    // A loop in a case may break or continue internally. Only check
+    // binding for arms containing these transfers; a goto at any depth
+    // can target the original shared epilogue.
+    bool HasGoto = false, HasTransfer = false;
     walkStmts(Body, [&](const HighStmt &S) {
-      HasTransfer |= S.Kind == StmtKind::Goto || S.Kind == StmtKind::Break ||
-                     S.Kind == StmtKind::Continue;
+      HasGoto |= S.Kind == StmtKind::Goto;
+      HasTransfer |= S.Kind == StmtKind::Break || S.Kind == StmtKind::Continue;
     });
-    return !HasTransfer;
+    return !HasGoto && (!HasTransfer || !hasLooseBreakOrContinue(Body));
   };
   if (!Returns(Stmt.DefaultBody))
     return false;

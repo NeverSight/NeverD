@@ -7,13 +7,33 @@
 #ifndef NEVERD_LOADER_LINUXKERNELTYPES_H
 #define NEVERD_LOADER_LINUXKERNELTYPES_H
 
+#include "neverd/Common.h"
+
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <string>
 
 namespace neverd {
 struct BinaryImage;
+struct AArch64LinuxKernelMetadata;
+
+namespace linux_arm64 {
+/// The sole spelling covering an independently established body (global)
+/// or a proven call target or result-storage candidate (global or local).
+/// Only a lookup key: never a function root, display name or declaration.
+std::string boundedTextLabel(const AArch64LinuxKernelMetadata &Kernel,
+                             va_t Address, uint64_t Length, bool AllowLocal);
+
+/// A label can contradict a BTF binding, not establish a function. Look
+/// through the original compressed groups, not just their displayed names.
+/// Each spelling is valid only during its callback.
+void visitTextLabels(const AArch64LinuxKernelMetadata &Kernel,
+                     llvm::function_ref<void(va_t, llvm::StringRef)> Visit);
+} // namespace linux_arm64
 
 /// A linked Linux kernel or boot image, not user-space ELF or a module
 /// whose split BTF requires the exact base kernel.

@@ -124,14 +124,17 @@ protected:
       Texts += view(Name, Route);
       Host.push_back(tmpFile(Name + ".c").string());
     }
-    if (HasFailure() || Triple.rfind("x86_64", 0) != 0 ||
-        !neverd::test::hostRunsProgramsBuiltWith(NEVERD_TEST_CLANG, {}))
-      return;
+    // The views retain x86 register types and intrinsics. Probe and run
+    // the same architecture, including under Rosetta on Apple Silicon.
+    std::vector<std::string> Architecture;
 #if defined(__APPLE__) && defined(__aarch64__)
-    // Run views retaining x86 intrinsics and their driver together on Rosetta.
-    if (neverd::test::namesX86Instructions(Texts))
-      Host.insert(Host.end(), {"-arch", "x86_64"});
+    Architecture = {"-arch", "x86_64"};
 #endif
+    if (HasFailure() || Triple.rfind("x86_64", 0) != 0 ||
+        !neverd::test::hostRunsProgramsBuiltWith(NEVERD_TEST_CLANG,
+                                                 Architecture))
+      return;
+    Host.insert(Host.end(), Architecture.begin(), Architecture.end());
     const fs::path Program = tmpExecutable("views");
     Host.insert(Host.end(), {"-o", Program.string()});
     const auto Built = exec(NEVERD_TEST_CLANG, Host);

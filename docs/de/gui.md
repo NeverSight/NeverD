@@ -88,6 +88,8 @@ Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selbe
 
 Doppelklicken Sie im Pseudocode auf den Namen einer integrierten NeverD-Hilfsfunktion wie `neverd_x86_write_mxcsr`. Die Ansicht klappt die Deklarationen auf und springt im selben Bereich zur Definition. Mit **Esc** kehren Sie genau zur Aufrufstelle zurück. Die Scrollposition wird wiederhergestellt, und zuvor eingeklappte Deklarationen werden wieder eingeklappt. Wählen Sie in der Symbolleiste **Zur nächsten Position springen** oder drücken Sie **Ctrl+Enter**, um die Definition erneut aufzurufen.
 
+Gestrichelte Pfeile im Graphen kennzeichnen Ausnahmeübergänge zu Korrekturroutinen des Kernels, keine normalen Sprünge oder Übergänge zur nächsten Anweisung.
+
 ## Layout
 
 Ein Start ohne Datei zeigt nur den Schnellstart, und **Beim Start anzeigen** entscheidet, ob der nächste Start ihn wieder zeigt; **Datei → Schnellstart** zeigt ihn jederzeit. Jede zuletzt verwendete Datei zeigt ihr Format (ELF, PE, Mach-O, NeverD-Datenbank oder reine Binärdatei), ihren Namen, ihren Ordner und den Zeitpunkt der letzten Öffnung. Position, Größe und Maximierungszustand des Fensters werden beim Start einmal wiederhergestellt, der F11-Vollbildmodus gilt für den aktuellen Lauf, und **Fenster → Desktop laden** stellt zusätzlich die gespeicherte Fenstergeometrie wieder her. Der Standard-Desktop enthält:

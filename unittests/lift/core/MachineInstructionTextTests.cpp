@@ -519,6 +519,41 @@ LowOp liftA64(uint32_t Word) {
   return {};
 }
 
+TEST(MachineInstructionText, AArch64TimedWaitReadsItsDeadlineOnly) {
+  for (Intrinsic Id : {Intrinsic::A64_Wfet, Intrinsic::A64_Wfit}) {
+    const bool Interrupt = Id == Intrinsic::A64_Wfit;
+    const unsigned Field = Interrupt ? 0x1881 : 0x1880;
+    EXPECT_TRUE(isSideeffectIntrinsic(Id));
+    for (unsigned Rt = 0; Rt < 32; ++Rt) {
+      SCOPED_TRACE(Rt);
+      const LowOp Op = liftA64((Interrupt ? 0xd5031020 : 0xd5031000) | Rt);
+      ASSERT_EQ(Op.Opcode, NdOp::INTRINSIC);
+      ASSERT_EQ(Op.NumInputs, 3);
+      EXPECT_EQ(static_cast<Intrinsic>(Op.Inputs[0].Offset), Id);
+      EXPECT_EQ(Op.Output.Size, 0);
+      ASSERT_TRUE(Op.Inputs[1].isConst());
+      EXPECT_EQ(Op.Inputs[1].Offset, Field);
+      EXPECT_EQ(Op.Inputs[2].Size, 8);
+      EXPECT_EQ(Op.Inputs[2].isReg(), Rt != 31);
+      EXPECT_EQ(Op.Inputs[2].isConst(), Rt == 31);
+      EXPECT_EQ(Op.Inputs[2].Offset, Rt == 31 ? 0u : Rt * 8);
+    }
+    EXPECT_EQ(aarch64SystemInstructionAsm(Id, Field, false, true),
+              Interrupt ? "wfit $0" : "wfet $0");
+    EXPECT_TRUE(
+        aarch64SystemInstructionAsm(Id, Field ^ 1, false, true).empty());
+    EXPECT_TRUE(aarch64SystemInstructionAsm(Id, Field, true, true).empty());
+    EXPECT_TRUE(aarch64SystemInstructionAsm(Id, Field, false, false).empty());
+    bool HasIntrinsics = false;
+    EXPECT_THROW(renderIntrinsicCall(Id, Arch::AArch64, {}, 0, HasIntrinsics),
+                 std::invalid_argument);
+    EXPECT_THROW(renderIntrinsicCall(Id, Arch::AArch64,
+                                     {std::to_string(Field), "timeout"}, 0,
+                                     HasIntrinsics, false, {2, 4}),
+                 std::invalid_argument);
+  }
+}
+
 TEST(MachineInstructionText, AArch64KeepsSystemRegistersAndOperations) {
   struct Case {
     uint32_t Word;

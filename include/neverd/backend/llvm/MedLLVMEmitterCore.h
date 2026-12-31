@@ -263,6 +263,8 @@ public:
     size_t Minimum;
     size_t Maximum;
     bool IntegerPair = false;
+    /// Borrowed from this unit's CallInfos, never from a shard's LLVM context.
+    const SourceFunctionTypeHint *LinuxDeclaration = nullptr;
   };
   using DirectCalls = std::map<va_t, DirectCallShape>;
 
@@ -958,6 +960,9 @@ private:
   /// legacy numeric constants retain the value-only fallback.
   llvm::Constant *tryResolveDirectGlobalDataAddress(const MedVar &Address,
                                                     uint16_t DataSizeHint = 0);
+  /// A retained text label, possibly with a constant byte displacement.
+  /// Uses the same symbol for address arithmetic and memory accesses.
+  llvm::Constant *resolveLinkedAssemblyStorage(const MedVar &Address);
   /// Resolve a relocation-authenticated data address through the section/run
   /// that owns the relocation symbol. Target and owner differ for one-past
   /// pointers, and Target==0 may still name a mapped .bss in ET_REL input.
@@ -2829,6 +2834,9 @@ private:
   /// whose symbol spells one is another function, which a call reaches by its
   /// own name.
   std::set<std::string> PEImportCNames;
+  /// Borrowed from this emission's image. Repeated names at different
+  /// addresses must not coalesce when a declaration precedes a direct call.
+  std::optional<llvm::DenseMap<llvm::StringRef, va_t>> ELFLinkOwners;
   std::shared_ptr<const DirectCalls> UnitDirectCalls;
   std::map<va_t, std::string> FuncNames;
   /// Native spellings in the barrier-helper namespace, reserved before any

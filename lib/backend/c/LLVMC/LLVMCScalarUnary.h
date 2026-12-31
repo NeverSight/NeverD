@@ -18,6 +18,15 @@ namespace neverd {
 
 inline const char *scalarUnarySpelling(const llvm::Function &Function) {
   switch (Function.getIntrinsicID()) {
+  case llvm::Intrinsic::bswap: {
+    // The three ordinary scalar widths already use C builtins directly.
+    const auto *Ty =
+        llvm::dyn_cast<llvm::IntegerType>(Function.getReturnType());
+    if (!Ty || Ty->getBitWidth() == 16 || Ty->getBitWidth() == 32 ||
+        Ty->getBitWidth() == 64)
+      return nullptr;
+    return "bswap";
+  }
   case llvm::Intrinsic::bitreverse:
     return "bitreverse";
   case llvm::Intrinsic::fptosi_sat:
@@ -70,6 +79,11 @@ inline std::optional<ScalarUnary> scalarUnary(const llvm::CallBase &Call) {
   }
   if (Kind == llvm::Intrinsic::fptosi_sat && Input->isX86_FP80Ty())
     return std::nullopt;
+  if (Kind == llvm::Intrinsic::bswap) {
+    if (!Bits || Bits > 128 || Bits % 16 || Input != Integer)
+      throw std::runtime_error("unsupported LLVM scalar byte swap shape");
+    return ScalarUnary{Kind, Bits, 0};
+  }
   if (Kind == llvm::Intrinsic::bitreverse) {
     if (Bits == 0 || Bits > 128 || Input != Integer)
       throw std::runtime_error("unsupported LLVM scalar bit reversal shape");

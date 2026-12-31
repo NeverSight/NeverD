@@ -14,11 +14,17 @@
 
 namespace neverd {
 struct BinaryImage;
+struct LowFunc;
 struct MedFunc;
 struct MedOp;
 
 /// Numeric selector arithmetic must be defined for every input value.
 bool hasTotalBranchScalarShape(const MedOp &Operation);
+
+/// When the slot-to-label mapping is not stable, compare the actual load
+/// against the admitted label offsets. Keep the unsafe branch on failure.
+void bindAArch64KernelOffsets(MedFunc &Function, const LowFunc &Low,
+                              const BinaryImage &Image);
 
 /// A physical-target selector compares original machine address bits. Its
 /// closed arithmetic producers cannot use relocated function/block identities.

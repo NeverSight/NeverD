@@ -582,8 +582,32 @@ std::set<va_t> callsHandedHighWord(Arch A, const LowFunc &F);
 
 /// Incoming x0-x7 never observed by a complete AAPCS64 void function.
 /// The caller must establish the void result independently of this proof.
-GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
-                                         const LowFunc &Body);
+/// Optional direct-call input masks restrict observations, never writes.
+/// Only an independently established callee body in Callees can also prove
+/// an unconditional overwrite. Its observations take precedence over a mask.
+GPRFamilyMask unreadAArch64VoidArguments(
+    const BinaryImage &Image, const LowFunc &Body,
+    const std::map<va_t, GPRFamilyMask> *FixedInputs = nullptr,
+    LocalRegisterEffectRefs Callees = {});
+
+/// Solve the same observation proof for a group of known void functions.
+/// Keep only their register effects: omitted LowFuncs can be short-lived.
+class AArch64VoidArgumentProof {
+  std::map<va_t, LocalRegisterEffect> Effects;
+
+public:
+  const LocalRegisterEffect *add(const BinaryImage &Image, const LowFunc &Body);
+  bool empty() const { return Effects.empty(); }
+  std::map<va_t, GPRFamilyMask>
+  unread(const std::map<va_t, GPRFamilyMask> &FixedInputs) const;
+};
+
+/// Prove argument registers unread across direct calls with independently
+/// established input masks. Include implicit X0/X1 result reads at exits.
+/// Unknown calls observe all live registers. A fixed mask does not clobber.
+GPRFamilyMask
+unreadAArch64Arguments(const BinaryImage &Image, const LowFunc &Body,
+                       const std::map<va_t, GPRFamilyMask> &FixedInputs);
 
 /// As above, over effects \p Funcs points at.  \p Stated holds what is stated
 /// of functions with a body, each of which takes its parameters whatever that

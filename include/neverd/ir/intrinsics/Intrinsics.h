@@ -663,6 +663,13 @@ enum class Intrinsic : uint16_t {
   M68KLoadFieldByte = 18164,
   M68KStoreFieldByte = 18165,
 
+  // Source projection of a dependent AArch64 read at SP. The input is
+  // the value feeding the address dependency, not the address or a fence.
+  A64_CounterOrdering = 18166,
+
+  // A single alternative load: address, access bytes, capability, RCpc.
+  A64_LinuxAlternativeLoad = 18167,
+
   _Count = 21000
 };
 

@@ -155,6 +155,7 @@ C(Intrinsic::A64_Rcwscaspal, "__builtin_arm_rcwscaspal");
 C(Intrinsic::A64_Rcwscaspl, "__builtin_arm_rcwscaspl");
 
 // Memory tagging
+C(Intrinsic::Irg, "__arm_mte_create_random_tag");
 C(Intrinsic::Stg, "__arm_mte_set_tag");
 C(Intrinsic::Ldg, "__arm_mte_get_tag");
 
@@ -192,6 +193,12 @@ C(Intrinsic::A64_WspWrite, "__builtin_arm_wsp_write");
 C(Intrinsic::A64_WspZeroExtend, "__builtin_arm_wsp_zero_extend");
 C(Intrinsic::A64_SveIndex, "svindex_u8");
 C(Intrinsic::A64_LinuxAlternativeApplied, "neverd_arm64_alternative_applied");
+C(Intrinsic::A64_LinuxKVMAT, "neverd_arm64_kvm_at");
+C(Intrinsic::A64_LinuxFaultLoad, "neverd_arm64_fault_load");
+C(Intrinsic::A64_LinuxFaultStore, "neverd_arm64_fault_store");
+C(Intrinsic::A64_LinuxCFIBreak, "neverd_arm64_cfi_break");
+C(Intrinsic::A64_CounterOrdering, "neverd_arm64_counter_ordering");
+C(Intrinsic::A64_LinuxAlternativeLoad, "neverd_arm64_alternative_load");
 C(Intrinsic::A64_ShadowCallStackPush, "neverd_arm64_shadow_call_stack_push");
 C(Intrinsic::A64_ShadowCallStackPop, "neverd_arm64_shadow_call_stack_pop");
 C(Intrinsic::A64_SmeStateTransfer, "neverd_arm64_sme_state_transfer");

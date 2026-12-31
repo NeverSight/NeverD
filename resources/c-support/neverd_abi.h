@@ -16,7 +16,7 @@
  * becomes
  *
  *     ((uint64_t (*)(void *, void *, uint64_t, uint64_t))
- *          neverd_aarch64_call_with_result)(fn, &r, a, b);
+ *          neverd_aarch64_call_with_result_regs)(fn, &r, a, b);
  *
  * which calls fn with &r in X8 and a and b in X0 and X1, and a function the
  * C defines that takes such storage keeps its symbol for a native entry,
@@ -41,10 +41,20 @@ extern "C" {
 /* Calls fn with result in X8 and the integer arguments that follow in X0 to
    X7, leaving the floating-point arguments where they are (V0 to V7);
    returns from fn to its caller, with what fn returns. At most eight integer
-   arguments, each a 64-bit word: the seventh and eighth reach it on the
-   stack and fn in X6 and X7. C calls it through a pointer to the call's own
+   words: the seventh and eighth reach it on the stack and fn in X6 and X7.
+   Select the entry for exactly the number of supplied slots. A vector or
+   floating-point argument uses none. C calls it through a pointer to its own
    type, fn and the storage first: R (*)(void *, void *, A...). */
+void neverd_aarch64_call_with_result_regs(void);     /* 0..6 integer words */
+void neverd_aarch64_call_with_result_one_slot(void); /* 7 integer words */
 void neverd_aarch64_call_with_result(void);
+
+/* Fixed, all-scalar calls with N additional 64-bit stack words use
+   (fn, result, N, a3, ..., a7, stack..., a0, a1, a2). The routine reads
+   the final three words into X0..X2 and leaves the stack untouched.
+   Entries with eight or more scalar arguments use a private frame to
+   append the result pointer; they need the same assembly support file. */
+void neverd_aarch64_call_with_stacked_result(void);
 
 #if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
 /* The Windows ARM64 interlocked helper's feature value. The caller owns the

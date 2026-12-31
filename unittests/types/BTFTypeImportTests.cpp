@@ -378,6 +378,25 @@ TEST(BTFTypeImport, RecordAndEnumSharingATagKeepTheirOwnIdentities) {
   EXPECT_EQ(E->Enum->Values.front().Value, 7u);
 }
 
+TEST(BTFTypeImport, EmbeddedCallTableBorrowsOnlyItsOwnExtent) {
+  const auto Payload = section({5, 0x04000000, 8});
+  // Partial magic at EOF, wrong version/flags, and overlapping first
+  // bytes must not hide the unaligned table or authorize another one.
+  std::vector<uint8_t> Image{0x9f, 0xeb, 2, 0, 0x9f, 0xeb, 1, 1};
+  Image.resize(31, 0x9f);
+  auto None = embeddedBTF(Image);
+  ASSERT_TRUE(static_cast<bool>(None));
+  EXPECT_TRUE(None->empty());
+  Image.insert(Image.end(), Payload.begin(), Payload.end());
+  Image.insert(Image.end(), {0x9f, 0xeb, 1});
+  auto Only = embeddedBTF(Image);
+  ASSERT_TRUE(static_cast<bool>(Only));
+  EXPECT_EQ(Only->data(), Image.data() + 31);
+  EXPECT_EQ(Only->size(), Payload.size());
+  auto Index = indexBTFIntegerCalls(*Only, 8);
+  ASSERT_TRUE(static_cast<bool>(Index));
+}
+
 TEST(BTFTypeImport, InvalidOrAmbiguousInputPublishesNothing) {
   auto Good = section({5, 0x04000000, 8});
   auto Reject = [](const auto &Data, bool Flat = false) {
@@ -426,6 +445,228 @@ TEST(BTFTypeImport, SingleIntegerWrapperRequiresTheEntireCarrier) {
         ASSERT_FALSE(Error) << llvm::toString(std::move(Error));
         EXPECT_EQ(Seen, PointerBytes == 8 && Size == 4 && Info == 0x04000001);
       }
+}
+
+TEST(BTFTypeImport, VoidParametersRequireTheWholeDeclaredCarrier) {
+  for (uint32_t Info : {0x01000020u, 0x0100001fu, 0x0001001fu}) {
+    const auto Data = section({
+        1,  0x01000000, 4, Info, // 1 signed int or a partial carrier
+        0,  0x02000000, 1,       // 2 pointer
+        0,  0x0a000000, 2,       // 3 qualified pointer
+        1,  0x01000000, 8, 64,   // 4 unsigned word
+        0,  0x0d000003, 0, 0,    3, 0, 1, 0, 4, // 5 void(pointer, int, word)
+        27, 0x0c000001, 5,                      // 6 code
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    EXPECT_FALSE(btfVoidParameters(**Index, "code", 2));
+    const auto Args = btfVoidParameters(**Index, "code", 3);
+    ASSERT_EQ(bool(Args), Info == 0x01000020u);
+    if (!Args)
+      continue;
+    ASSERT_EQ(Args->size(), 3u);
+    using Kind = BTFScalarParameter::Kind;
+    EXPECT_EQ((*Args)[0].Type, Kind::Pointer);
+    EXPECT_EQ((*Args)[0].Bytes, 8u);
+    EXPECT_EQ((*Args)[1].Type, Kind::Signed);
+    EXPECT_EQ((*Args)[1].Bytes, 4u);
+    EXPECT_EQ((*Args)[2].Type, Kind::Unsigned);
+    EXPECT_EQ((*Args)[2].Bytes, 8u);
+  }
+}
+
+TEST(BTFTypeImport, WritableExtentStopsAtTheFirstStruct) {
+  const auto Data = section({
+      1, 0x01000000, 4,  32,       // 1 int
+      5, 0x04000001, 24, 0,  1, 0, // 2 struct node
+      5, 0x08000000, 2,            // 3 typedef node
+      0, 0x02000000, 3,            // 4 node *
+      0, 0x0a000000, 3,            // 5 const node
+      0, 0x02000000, 5,            // 6 const node *
+      0, 0x09000000, 2,            // 7 volatile struct node
+      0, 0x02000000, 7,            // 8 volatile struct node *
+      0, 0x02000000, 4,            // 9 node **
+      0, 0x0a000000, 4,            // 10 node *const
+      0, 0x0d000005, 0,  0,  4, 0, 6, 0, 8, 0, 9, 0, 10, 27, 0x0c000001, 11,
+  });
+  auto Index = indexBTFIntegerCalls(Data, 8);
+  ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+  const auto Args = btfVoidParameters(**Index, "code", 5);
+  ASSERT_TRUE(Args);
+  ASSERT_EQ(Args->size(), 5u);
+  EXPECT_EQ((*Args)[0].WritableStructBytes, 24u);
+  EXPECT_EQ((*Args)[1].WritableStructBytes, 0u);
+  EXPECT_EQ((*Args)[2].WritableStructBytes, 0u);
+  EXPECT_EQ((*Args)[2].VolatilePointeeBytes, 24u);
+  EXPECT_EQ((*Args)[3].WritableStructBytes, 0u);
+  EXPECT_EQ((*Args)[4].WritableStructBytes, 24u);
+}
+
+TEST(BTFTypeImport, OnlyTheImmediatePointeeCanQualifyAnAccess) {
+  const auto Data = section({
+      1, 0x01000000, 4,  32,       // 1 int
+      5, 0x05000001, 8,  0,  1, 0, // 2 union node
+      0, 0x09000000, 2,            // 3 volatile node
+      5, 0x08000000, 3,            // 4 typedef
+      0, 0x0a000000, 4,            // 5 const qualified typedef
+      0, 0x02000000, 5,            // 6 const volatile node *
+      0, 0x02000000, 2,            // 7 node *
+      0, 0x09000000, 7,            // 8 node *volatile
+      0, 0x02000000, 6,            // 9 const volatile node **
+      0, 0x02000000, 8,            // 10 node *volatile *
+      0, 0x09000000, 0,            // 11 volatile void
+      0, 0x02000000, 11,           // 12 volatile void *
+      0, 0x0d000005, 0,  0,  6, 0, 8, 0, 9, 0, 10, 0, 12, 27, 0x0c000001, 13,
+  });
+  for (unsigned Width : {4u, 8u}) {
+    auto Index = indexBTFIntegerCalls(Data, Width);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    const auto Args = btfVoidParameters(**Index, "code", 5);
+    ASSERT_TRUE(Args);
+    ASSERT_EQ(Args->size(), 5u);
+    EXPECT_EQ((*Args)[0].VolatilePointeeBytes, 8u);
+    EXPECT_EQ((*Args)[1].VolatilePointeeBytes, 0u);
+    EXPECT_EQ((*Args)[2].VolatilePointeeBytes, 0u);
+    EXPECT_EQ((*Args)[3].VolatilePointeeBytes, Width);
+    EXPECT_EQ((*Args)[4].VolatilePointeeBytes, 0u);
+  }
+}
+
+TEST(BTFTypeImport, WideRecordResultsNeedARealScalarAndUniqueDefinition) {
+  for (uint32_t Size : {16u, 24u}) {
+    const auto Data = section({
+        1,  0x01000000, 8,    64,                // 1 word
+        0,  0x10000000, 8,                       // 2 double
+        5,  0x04000001, Size, 10, 1,          0, // 3 struct with integer field
+        15, 0x08000000, 3,                       // 4 typedef
+        0,  0x0a000000, 4,                       // 5 const
+        0,  0x02000000, 5, // 6 pointer, not a record result
+        0,  0x04000003, 24,   0,  2,          0,
+        0,  2,          64,   0,  2,          128, // 7 FP fields
+        0,  0x0d000000, 5,    27, 0x0c000000, 8,   // code
+        0,  0x0d000000, 6,    32, 0x0c000001, 10,  // big
+        0,  0x0d000000, 7,    36, 0x0c000001, 12,  // callback
+        10, 0x0c000000, 8,    10, 0x0c000000, 8,   // next (duplicate)
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    EXPECT_EQ(btfWideRecordResult(**Index, "code"), Size > 16);
+    EXPECT_FALSE(btfWideRecordResult(**Index, "big"));
+    EXPECT_FALSE(btfWideRecordResult(**Index, "callback"));
+    EXPECT_FALSE(btfWideRecordResult(**Index, "next"));
+    EXPECT_FALSE(btfWideRecordResult(**Index, "absent"));
+  }
+}
+
+TEST(BTFTypeImport, UnaryScalarRequiresOneWholeArgumentAndResult) {
+  for (uint32_t Info : {0x01000040u, 0x0100003fu, 0x0001003fu}) {
+    const auto Data = section({
+        1,  0x01000000, 8,  Info,          // 1 signed word or partial carrier
+        0,  0x02000000, 0,                 // 2 pointer
+        0,  0x0a000000, 2,                 // 3 qualified pointer
+        0,  0x0d000001, 1,  0,    3,       // 4 long(pointer)
+        27, 0x0c000000, 4,                 // 5 code
+        0,  0x0d000001, 3,  0,    1,       // 6 pointer(long)
+        32, 0x0c000001, 6,                 // 7 big
+        0,  0x0d000001, 0,  0,    3,       // 8 void(pointer)
+        36, 0x0c000001, 8,                 // 9 callback
+        0,  0x0d000002, 3,  0,    3, 0, 0, // 10 pointer(pointer, ...)
+        10, 0x0c000001, 10,                // 11 next
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    EXPECT_FALSE(btfUnaryScalarDefinition(**Index, "callback"));
+    EXPECT_FALSE(btfUnaryScalarDefinition(**Index, "next"));
+    const auto Code = btfUnaryScalarDefinition(**Index, "code");
+    const auto Big = btfUnaryScalarDefinition(**Index, "big");
+    ASSERT_EQ(bool(Code), Info == 0x01000040u);
+    ASSERT_EQ(bool(Big), Info == 0x01000040u);
+    if (!Code)
+      continue;
+    using Kind = BTFScalarParameter::Kind;
+    EXPECT_EQ(Code->Argument.Type, Kind::Pointer);
+    EXPECT_EQ(Code->Result.Type, Kind::Signed);
+    EXPECT_EQ(Code->Result.Bytes, 8u);
+    EXPECT_EQ(Big->Argument.Type, Kind::Signed);
+    EXPECT_EQ(Big->Result.Type, Kind::Pointer);
+    EXPECT_EQ(Big->Result.Bytes, 8u);
+  }
+}
+
+TEST(BTFTypeImport, MethodAndPairedBodiesRequireIdenticalParameterTypes) {
+  using Kind = BTFScalarParameter::Kind;
+  // The implementation's parameter name differs from the member's.
+  // Another function takes an integer of the same width as the pointer.
+  auto Data = section({
+      1,  1 << 24,      8,  64,           // 1 unsigned
+      0,  2 << 24,      1,                // 2 unsigned *
+      14, 19 << 24 | 1, 8,  27, 1, 0,     // 3 enum64
+      0,  13 << 24 | 2, 1,  10, 2, 14, 3, // 4 implementation
+      21, 12 << 24,     4,                // 5 count
+      0,  13 << 24 | 2, 1,  0,  2, 0,  3, // 6 member
+      32, 12 << 24,     6,                // 7 big
+      0,  2 << 24,      6,                // 8 callback *
+      5,  4 << 24 | 1,  8,  36, 8, 0,     // 9 node.callback
+      0,  13 << 24 | 2, 1,  0,  1, 0,  3, // 10 wrong
+      27, 12 << 24,     10,               // 11 code
+  });
+  auto Index = indexBTFIntegerCalls(Data, 8);
+  ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+  for (auto API : {btfMethodDefinition(**Index, "count", "node", "callback", 2),
+                   btfPairedDefinition(**Index, "count", "big", 2)}) {
+    ASSERT_TRUE(API);
+    ASSERT_TRUE(API->Result);
+    EXPECT_EQ(API->Result->Type, Kind::Unsigned);
+    ASSERT_EQ(API->Parameters.size(), 2u);
+    EXPECT_EQ(API->Parameters[0].Type, Kind::Pointer);
+    EXPECT_EQ(API->Parameters[1].Bytes, 8u);
+    EXPECT_EQ(API->Parameters[1].Type, Kind::Unsigned);
+  }
+  EXPECT_FALSE(btfPairedDefinition(**Index, "count", "count", 2));
+  EXPECT_FALSE(btfPairedDefinition(**Index, "count", "code", 2));
+  EXPECT_FALSE(btfMethodDefinition(**Index, "code", "node", "callback", 2));
+  EXPECT_FALSE(btfMethodDefinition(**Index, "count", "node", "call", 2));
+  EXPECT_FALSE(btfMethodDefinition(**Index, "count", "node", "callback", 1));
+}
+
+TEST(BTFTypeImport, ARepeatedReceiverOnlySuppliesAnOpaqueFirstPointer) {
+  struct Case {
+    unsigned Tag, Offset, Pointee, Second;
+    bool Matches;
+  };
+  constexpr Case Cases[] = {
+      {5, 0, 4, 3, true},   // duplicate definition of node
+      {15, 0, 4, 3, false}, // different tag
+      {5, 32, 4, 3, false}, // same size, different member offset
+      {5, 0, 5, 3, false},  // changes receiver qualification
+      {5, 0, 4, 6, false},  // second parameter must remain identical
+  };
+  for (auto [Tag, Offset, Pointee, Second, Matches] : Cases) {
+    auto Data = section({
+        1,   1 << 24,      4,       32,                    // 1 unsigned
+        5,   4 << 24 | 1,  8,       10, 1, 0,              // 2 node
+        0,   2 << 24,      2,                              // 3 node *
+        Tag, 4 << 24 | 1,  8,       10, 1, Offset,         // 4 node copy
+        0,   10 << 24,     4,                              // 5 const node
+        0,   2 << 24,      Pointee,                        // 6 second pointer
+        0,   13 << 24 | 2, 1,       0,  3, 0,      3,      // 7 first
+        21,  12 << 24,     7,                              // 8 count
+        0,   13 << 24 | 2, 1,       0,  6, 0,      Second, // 9 second
+        32,  12 << 24,     9,                              // 10 big
+    });
+    auto Index = indexBTFIntegerCalls(Data, 8);
+    ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
+    EXPECT_FALSE(btfPairedDefinition(**Index, "count", "big", 2));
+    EXPECT_FALSE(btfPairedDefinition(**Index, "count", "big", 2, "flags"));
+    auto Pair = btfPairedDefinition(**Index, "count", "big", 2, "node");
+    ASSERT_EQ(bool(Pair), Matches);
+    if (Pair) {
+      ASSERT_EQ(Pair->Parameters.size(), 2u);
+      EXPECT_EQ(Pair->Parameters[0].Type, BTFScalarParameter::Kind::Pointer);
+      EXPECT_EQ(Pair->Parameters[0].WritableStructBytes, 0u);
+      EXPECT_EQ(Pair->Parameters[1].WritableStructBytes, 8u);
+    }
+  }
 }
 
 TEST(BTFTypeImport, EmptyDefinitionAndVariadicMarkerAreDistinct) {
@@ -1152,6 +1393,9 @@ TEST(BTFTypeImport, EmbeddedCallbackRequiresAnUnambiguousExtent) {
     ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
     EXPECT_EQ(bool(btfIntegerCallback(**Index, "code", 0, {8}, 6)),
               Offset == 0 || Offset == 128);
+    EXPECT_TRUE(btfReceiverDefinition(**Index, "code", "node", 1));
+    EXPECT_FALSE(btfReceiverDefinition(**Index, "code", "other", 1));
+    EXPECT_FALSE(btfReceiverDefinition(**Index, "code", "node", 0));
   }
 }
 

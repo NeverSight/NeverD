@@ -31,6 +31,16 @@
 
 namespace neverd {
 
+class CProjectionIdentifierAllocator;
+
+/// Hold the ordinary identifiers used as type names by this signature before
+/// naming its parameters. A parameter can hide a typedef even in the next
+/// parameter's declaration.
+bool reserveParameterTypeNames(CProjectionIdentifierAllocator &Names,
+                               const TypeRef &Type);
+bool reserveParameterTypeNames(CProjectionIdentifierAllocator &Names,
+                               const FunctionSym &Signature);
+
 /// Where a recovered parameter arrives.
 struct RecoveredParamSite {
   /// Its register, or kNoParamReg for a stack argument.

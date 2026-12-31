@@ -1132,7 +1132,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
           for (unsigned K = 0; K < Op.NumInputs; ++K)
             if (!(FPRead && K == 1))
               LetOut(K);
-        Flow.obscure(Op, S);
+        Flow.obscure(Block, I, S);
         continue;
       }
       }
@@ -2227,8 +2227,7 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
     if (ABI != Kernel->RoutineABIs.end() &&
         (ABI->second == AArch64LinuxRoutineABI::TaskContextSwitch ||
          ABI->second == AArch64LinuxRoutineABI::SuspendEnter ||
-         ABI->second == AArch64LinuxRoutineABI::BootModeInit ||
-         ABI->second == AArch64LinuxRoutineABI::KVMGuestEntry)) {
+         aarch64LinuxResumesCaller(ABI->second))) {
       // These calls can resume through a saved continuation or ERET. The
       // ordinary return paths cannot prove the caller's register values.
       Effect.Unknown = true;

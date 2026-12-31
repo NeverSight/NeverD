@@ -146,6 +146,20 @@ TEST(CalleeSignatureMemo, ACalleeKeepsTheConversionOfEachSummaryItReads) {
   EXPECT_EQ(Callee.Conversions.size(), 2u);
 }
 
+TEST(CalleeSignatureMemo, KernelServiceInputsStayInTheSourceProjection) {
+  using Memo = neverd::OmittedCalleeMemo;
+  neverd::PipelineResult Result;
+  Memo::Callee Callee;
+  Callee.Conversions.emplace_back().KernelServiceInputs = true;
+  EXPECT_EQ(Callee.conversionFor(Result), nullptr);
+  Callee.Conversions.emplace_back();
+  for (bool Source : {false, true, false, true}) {
+    const auto *Found = Callee.conversionFor(Result, Source);
+    ASSERT_NE(Found, nullptr);
+    EXPECT_EQ(Found->KernelServiceInputs, Source);
+  }
+}
+
 TEST(CalleeSignatureMemo, ASourceProjectionKeepsTheCompleteReadSet) {
   using namespace neverd;
   PipelineResult Source;

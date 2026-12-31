@@ -449,6 +449,8 @@ TEST_F(PDBCallTest, FlagsNoDeclarationListsArePassedOn) {
   // A constructor of a class with virtual bases takes whether it constructs
   // those too, and a destructor may take whether it frees its object.
   // Clang's types say neither, the records of the parameters do.
+  // With no CRT, request the sized delete defined by this fixture even
+  // when the compiler defaults to the unsized overload.
   build(R"(
 #define API extern "C" __declspec(dllexport)
 struct Ground {
@@ -493,7 +495,8 @@ API int keeps(int S) {
   Widget W(S);
   return Freed;
 }
-)");
+)",
+        {"-fsized-deallocation"});
   // Each object begins with the address of the places of its virtual bases.
   const std::string Main = R"(
 #include <stdarg.h>

@@ -372,7 +372,7 @@ if(TARGET neverd AND Python3_EXECUTABLE)
       --neverd $<TARGET_FILE:neverd>)
   set_tests_properties(NeverDArm64LinuxAddresses PROPERTIES
     LABELS "NeverDArm64LinuxAddresses")
-  foreach(group IN ITEMS Alternatives Calls Kallsyms)
+  foreach(group IN ITEMS Alternatives PatchTargets Calls CallState Idle Kallsyms KernelABIs)
     add_test(NAME NeverDArm64Linux${group}
       COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_alternatives.py"
@@ -380,6 +380,19 @@ if(TARGET neverd AND Python3_EXECUTABLE)
     set_tests_properties(NeverDArm64Linux${group} PROPERTIES
       TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
   endforeach()
+  function(neverd_arm64_linux_test group fixture)
+    add_test(NAME NeverDArm64Linux${group}
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_linux_${fixture}.py"
+        ${ARGN} $<TARGET_FILE:neverd>)
+    set_tests_properties(NeverDArm64Linux${group} PROPERTIES
+      TIMEOUT 120 LABELS "NeverDArm64LinuxAlternatives")
+  endfunction()
+  neverd_arm64_linux_test(Ranges ranges --neverd)
+  neverd_arm64_linux_test(KVM kvm --neverd)
+  neverd_arm64_linux_test(EL1Vectors el1_vectors)
+  neverd_arm64_linux_test(HypInit hyp_init)
+  neverd_arm64_linux_test(EFIHandoff efi)
   add_test(NAME NeverDAArch64ShadowCallStack
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_shadow_call_stack.py"

@@ -193,6 +193,23 @@ uint64_t CFGBuilder::findCommonSwitchVar(va_t BranchBlockStart,
 // tryEmulatedResolution — NdOp emulation fallback
 //===----------------------------------------------------------------------===//
 
+// The guessed switch register can be overwritten before the table load.
+// Repeating the same target is legal, but repeatedly loading slot zero is
+// not evidence for the other coordinates of a dispatch.
+static bool readsTableSlot(const NdOpEmulator &Emu, va_t Base, uint16_t Width,
+                           uint64_t Stride, uint32_t Index) {
+  if (!Stride)
+    Stride = Width;
+  if (!Width || Stride < Width ||
+      Index > (std::numeric_limits<va_t>::max() - Base) / Stride)
+    return false;
+  const va_t Slot = Base + Index * Stride;
+  const auto &Loads = Emu.getLoadRecords();
+  return std::any_of(Loads.begin(), Loads.end(), [&](const LoadRecord &Load) {
+    return Load.Addr == Slot && Load.Size == Width;
+  });
+}
+
 std::vector<va_t> CFGBuilder::tryEmulatedResolution(const BinaryImage &Img,
                                                     const InsnRecord &Rec,
                                                     const JumpTableInfo &Info,
@@ -256,20 +273,7 @@ std::vector<va_t> CFGBuilder::tryEmulatedResolution(const BinaryImage &Img,
 
   NdOpEmulator Emu(Img);
   Emu.setCallPreservedRegisters(callPreservedRegs(Img));
-  Emu.setLoadCollect(true);
-
-  // A run says what the processor does for an index only if it reads the entry
-  // that index names.  Code that takes its index from the stack once more, or
-  // from another register, computes one and the same target for every index.
-  const uint64_t Stride =
-      Info.EntryStride != 0 ? Info.EntryStride : Info.EntrySize;
-  auto readsEntry = [&](uint32_t Index) {
-    const auto &Loads = Emu.getLoadRecords();
-    return !Info.HasBaseAddr ||
-           std::any_of(Loads.begin(), Loads.end(), [&](const auto &Load) {
-             return Load.Addr == Info.BaseAddr + uint64_t(Index) * Stride;
-           });
-  };
+  Emu.setLoadCollect(Info.HasBaseAddr);
 
   // Emulate one target per candidate index into \p Out.  A self-bounding
   // (unbounded) scan must stop on a long run of identical targets: an
@@ -284,7 +288,10 @@ std::vector<va_t> CFGBuilder::tryEmulatedResolution(const BinaryImage &Img,
     int DupRun = 0;
     for (uint32_t Idx = 0; Idx < Limit; ++Idx) {
       auto Tgt = Emu.computeTarget(Ops, SwitchReg, Idx);
-      if (!Tgt || !readsEntry(Idx) ||
+      if (!Tgt ||
+          (Info.HasBaseAddr &&
+           !readsTableSlot(Emu, Info.BaseAddr, Info.EntrySize, Info.EntryStride,
+                           Idx)) ||
           !isValidTarget(Img, *Tgt, CurrentFuncEntry))
         break;
       if (SelfBounding) {
@@ -477,20 +484,8 @@ std::vector<va_t> CFGBuilder::emulateGroundedTargets(const BinaryImage &Img,
     // injection point or an unmaterialised base reads a different address, so
     // this ties the emulated target to the recovered table and makes adoption
     // safe regardless of how the injection site was chosen.
-    const uint64_t EntryStride =
-        Info.EntryStride != 0 ? Info.EntryStride : Info.EntrySize;
-    if (I != 0 &&
-        EntryStride > (std::numeric_limits<uint64_t>::max() - Info.BaseAddr) /
-                          uint64_t(I))
-      return {};
-    uint64_t Slot = Info.BaseAddr + uint64_t(I) * EntryStride;
-    bool Hit = false;
-    for (auto &L : Emu.getLoadRecords())
-      if (L.Addr == Slot) {
-        Hit = true;
-        break;
-      }
-    if (!Hit)
+    if (!readsTableSlot(Emu, Info.BaseAddr, Info.EntrySize, Info.EntryStride,
+                        I))
       return {};
     auto T = Emu.getRegister(TargetVar.Offset);
     if (!T || !isValidTarget(Img, *T, CurrentFuncEntry))

@@ -29,6 +29,10 @@ namespace neverd {
 bool visitOriginalMemoryPointerInputs(
     const MedOp &Op, llvm::function_ref<void(const MedVar &)> Record);
 
+/// Inferred source result of an AArch64 wrapper whose exits all forward
+/// a declared W0 result. Its physical X0 still contains the zero extension.
+TypeRef forwardedAArch64WordResult(const MedFunc &Func);
+
 /// \p CalleeFloatReturns maps a call target to the bytes of the scalar float
 /// it returns through the FP return register, for a call whose output that
 /// register is (promoteFloatCallResult).

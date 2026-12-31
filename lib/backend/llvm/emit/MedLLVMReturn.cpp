@@ -670,7 +670,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               HiVar = &Phi->Output;
           if (I386Pair && !HiVar && Writes->Preds.size() > 1)
             if (const auto *Blocks = uniqueBlocksById())
-              HiVar = commonI386HighLiteral(*CurMedFunc, *Writes, *Blocks);
+              HiVar = commonI386HighWord(*CurMedFunc, *Writes, *Blocks, Op);
           if ((SawReturnView && HiVar) || Writes->Preds.size() != 1 ||
               !Writes->ExceptionalPreds.empty() ||
               Writes->isFunctionEntry(CurMedFunc->Entry) ||
@@ -723,12 +723,19 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           }
         } else if (!WantFloat && RIt->Output.RegOff == IntRetOff &&
                    !SawReturnView) {
-          // A partial integer view is authoritative only when its ABI write
-          // semantics define the requested return width.  If it does not,
-          // stop at that newest view and fail closed instead of using stale
-          // bits from an older full-width definition.
           SawReturnView = true;
-          if (isAuthoritativeIntegerReturnView(RIt->Output))
+          // Reading AL or testing AX after a call does not write RAX.
+          // Even a read of EAX must not zero the upper half. Use the
+          // enclosing value only when RETURN names that same SSA value.
+          if (!WantPair && !CurMedFunc->SkippedSSA &&
+              RIt->Output.Size < IntegerReturnSize && isRegisterLowView(*RIt) &&
+              hasExplicitIntegerReturnValue(Op, TargetArch,
+                                            IntegerReturnSize) &&
+              Op.Inputs[0] == RIt->Inputs[0] && Op.Inputs[0].Id >= 0 &&
+              Op.Inputs[0].RegOff == IntRetOff &&
+              Op.Inputs[0].Size == RIt->Inputs[0].Size)
+            RetVar = &Op.Inputs[0];
+          else if (isAuthoritativeIntegerReturnView(RIt->Output))
             RetVar = &RIt->Output;
         }
         if (WantPair && RIt->Output.RegOff == HiRetOff &&

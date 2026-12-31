@@ -22,6 +22,7 @@
 #include "HighDCEDetail.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
@@ -1772,14 +1773,21 @@ static ExprPtr demandLowBytes(const ExprPtr &X, unsigned Bytes) {
 /// instruction lifts to.
 static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
   if (!Val || !Ty || Ty->Kind != NdTypeKind::Int || !Ty->Size ||
-      Val->Kind != ExprKind::BinOp || Val->Operands.size() != 2 || !Val->Type ||
+      Val->Kind != ExprKind::BinOp || !Val->Type ||
       Val->Type->Kind != NdTypeKind::Int || Val->Type->Size <= Ty->Size ||
       Val->Type->Size > 8 || Val->IntrinsicId != Intrinsic::None ||
       !Val->IntrinsicOutputs.empty() ||
       Val->MemoryOrdering != NdMemoryOrdering::None ||
       Val->MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return nullptr;
+  const bool Choice = Val->Op == NdOp::SELECT;
+  if (Val->Operands.size() != (Choice ? 3u : 2u))
+    return nullptr;
   switch (Val->Op) {
+  case NdOp::SELECT:
+    if (!Val->Operands[0] || Ty->IsEnum || isSourceBooleanType(Ty))
+      return nullptr;
+    break;
   case NdOp::INT_ADD:
   case NdOp::INT_SUB:
   case NdOp::INT_MULT:
@@ -1794,6 +1802,21 @@ static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
   auto Narrow = [&](const ExprPtr &Operand) -> ExprPtr {
     if (!Operand)
       return nullptr;
+    if (Choice) {
+      // A selected register may only exist on the edge that consumes it.
+      // Keep the low view on that arm: evaluating a wide payload before
+      // the choice would observe an unavailable value even on a dead edge.
+      if (!Operand->Type || Operand->Type->Kind != NdTypeKind::Int ||
+          Operand->Type->Size != Val->Type->Size)
+        return nullptr;
+      if (Operand->Kind == ExprKind::Var || Operand->Kind == ExprKind::Phi) {
+        auto Slice = HighExpr::makeBinop(
+            NdOp::SUBBYTES, Operand,
+            HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar));
+        Slice->Type = Ty;
+        return Slice;
+      }
+    }
     if (Operand->Kind == ExprKind::Const && Operand->Operands.empty() &&
         (Operand->ConstProvenance == ConstantAddressProvenance::Unknown ||
          Operand->ConstProvenance == ConstantAddressProvenance::Scalar))
@@ -1808,12 +1831,14 @@ static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
       return Operand->Operands[0];
     return nullptr;
   };
-  ExprPtr NL = Narrow(Val->Operands[0]);
-  ExprPtr NR = Narrow(Val->Operands[1]);
+  const unsigned Start = Choice ? 1 : 0;
+  ExprPtr NL = Narrow(Val->Operands[Start]);
+  ExprPtr NR = Narrow(Val->Operands[Start + 1]);
   if (!NL || !NR)
     return nullptr;
   auto Result = std::make_shared<HighExpr>(*Val);
-  Result->Operands = {std::move(NL), std::move(NR)};
+  Result->Operands[Start] = std::move(NL);
+  Result->Operands[Start + 1] = std::move(NR);
   Result->Type = Ty;
   return Result;
 }

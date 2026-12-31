@@ -336,11 +336,12 @@ struct MedOp {
   /// vector register instead: bit K for register argument K, Inputs[1 + K].
   uint8_t CalleeVectorSlots = 0;
   /// The inputs after the target are every argument the call passes, in the
-  /// source's order (a FormattedCall).  Bit K of ExactFloatInputs marks
-  /// Inputs[1 + K] as the bits of a floating one, of ExactPointerInputs as an
-  /// address.
+  /// source's order (a FormattedCall). Bit K of ExactFloatInputs marks
+  /// Inputs[1 + K] as the bits of a floating one.
   bool ExactArguments = false;
   uint64_t ExactFloatInputs = 0;
+  /// For exact or source-bound arguments, bit K marks Inputs[1 + K] as
+  /// a pointer. The index is a physical input, not a logical parameter.
   uint64_t ExactPointerInputs = 0;
   /// The bytes of each of those whole vector registers the callee reads:
   /// four bits per argument, or per slot, in four-byte units (1 float, 2
@@ -563,9 +564,9 @@ struct MedCallInfo {
   /// Elsewhere they are what the caller stored where a callee would look for
   /// arguments, and such a word may be a local's.
   bool StackArgumentsCounted = false;
-  /// The bytes the callee reads of each argument, by position, where it reads
-  /// only the scalar in the low lane of a floating-point argument register
-  /// (MedFunc::FPParamScalarBytes); 0, or no entry, for a whole argument.
+  /// Low bytes read per argument, e.g. a floating scalar in a vector
+  /// register (MedFunc::FPParamScalarBytes) or a promoted int in an
+  /// AAPCS64 variadic slot. Zero or no entry means the whole argument.
   std::vector<uint16_t> ArgReadBytes;
   /// Counts of the independent integer and floating register runs in Args;
   /// remaining arguments are stack-passed. -1 means no bank proof, including
@@ -952,6 +953,15 @@ struct MedFunc {
   /// read to the incoming parameter value instead (the read-only case) would
   /// drop the update. Each entry is (param_index, byte offset above frame_end).
   std::vector<std::pair<int, int64_t>> MutableStackParamHomes;
+
+  /// The parent of a linked x86 Linux cold continuation saved its stack
+  /// protector at this displacement from the inherited SP or FP. Neither
+  /// the argument ordinal nor the guard comparison proves the save.
+  struct GuardHome {
+    int32_t Offset;
+    bool FramePointer;
+  };
+  std::optional<GuardHome> InheritedGuard;
 
   /// Windows x64: the bytes from the stack pointer the function is entered
   /// with that hold a machine frame, and what a stub pushed below it, where a

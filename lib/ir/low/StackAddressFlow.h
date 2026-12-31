@@ -184,9 +184,14 @@ public:
 
   /// Any other operation on a whole address may still yield one, at an offset
   /// this does not follow (masking its alignment bits, for example).
-  void obscure(const LowOp &Op, StackState &S) const;
+  /// Multi-result instructions also replace the auxiliary temporaries,
+  /// including any addresses \p Sure previously proved they held.
+  void obscure(const LowBlock &Block, size_t I, StackState &S,
+               StackState *Sure = nullptr);
 
 private:
+  std::optional<std::pair<int64_t, int64_t>> bounds(const LowOp &Op,
+                                                    unsigned K);
   std::set<va_t> stackProbes() const;
 
   const BinaryImage &Img;

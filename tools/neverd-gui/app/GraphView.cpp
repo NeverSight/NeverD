@@ -674,6 +674,8 @@ void GraphView::paintEvent(QPaintEvent *) {
     QPen pen(color);
     pen.setCosmetic(true);
     pen.setWidthF(width);
+    if (edge.type == QLatin1String("exception"))
+      pen.setStyle(Qt::DashLine);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
     painter.drawPolyline(edge.points.constData(), int(edge.points.size()));

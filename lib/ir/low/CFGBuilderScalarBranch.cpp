@@ -7,6 +7,7 @@
 /// Recovers constant and finite scalar targets before tail-call conversion.
 /// Unknown live-ins, mutable loads and partial writes never invent facts.
 
+#include "AArch64/CarryDispatch.h"
 #include "ARM/ARMIndexedTransfer.h"
 #include "LowScalarExpression.h"
 #include "LowScalarTargets.h"
@@ -336,6 +337,42 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
         }
         if (!Complete)
           return {};
+        // A carry-bounded AArch64 dispatch depends on two actual edges:
+        // B.HS to the fragment and CBZ falling through to the computed BR.
+        // Require both exact instruction ranges in this predecessor path;
+        // neither the layout nor the presence of BTI slots proves reachability.
+        if (AllowFinite && Img.Arch == Arch::AArch64 &&
+            Img.AArch64LinuxKernel && Path.Blocks.size() >= 3) {
+          if (const auto D = aarch64::carryDispatch(Img, Terminator.Addr)) {
+            if (!Spend((D->Anchor + 4 - D->Detached + (D->Join - D->Begin)) /
+                       4)) {
+              Complete = false;
+              return {};
+            }
+            auto It = Instructions.rbegin();
+            const auto consume = [&](va_t Begin, va_t End) {
+              for (va_t PC = End; PC > Begin; PC -= 4) {
+                if (It == Instructions.rend() || (*It)->Addr != PC - 4 ||
+                    (*It)->Size != 4 || (*It)->IsInstructionGuard ||
+                    (*It)->IsOpaqueTerminator)
+                  return false;
+                ++It;
+              }
+              return true;
+            };
+            if (consume(D->Detached, Terminator.Addr + 4) &&
+                consume(D->Begin, D->Join)) {
+              // Carry excludes Count itself; CBZ excludes zero. The first
+              // BTI and final join are not possible indirect targets.
+              const va_t First = Terminator.Addr + 4 + D->Stride;
+              std::vector<uint64_t> Values;
+              Values.reserve((D->Anchor - First) / D->Stride);
+              for (va_t PC = First; PC < D->Anchor; PC += D->Stride)
+                Values.push_back(PC);
+              return Values;
+            }
+          }
+        }
         std::optional<uint64_t> Target;
         ScalarTargets FiniteTargets;
         // Byte facts preserve architectural subregister overlap exactly. Temps

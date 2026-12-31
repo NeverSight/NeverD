@@ -21,6 +21,7 @@
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
 #include "../pass/MedHandlerResumes.h"
+#include "AArch64RandomTag.h"
 #include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
@@ -91,6 +92,7 @@
 #include "neverd/ir/med/MedConstantDivision.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
@@ -131,6 +133,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -143,6 +146,41 @@
 #define DEBUG_TYPE "neverd-low-to-med"
 
 namespace neverd {
+
+// Linux arch_counter_enforce_ordering deliberately uses the read value in
+// EOR Xd, Xn, Xn; ADD Xd, SP, Xd; LDR XZR, [Xd]. The numerical result of
+// EOR is zero, but the dependency is observable. Require all three physical
+// instructions and their exact data flow in one block, including the absence
+// of a writeback or an additional memory access.
+static bool isAArch64CounterDependency(const LowBlock &B, size_t Boundary,
+                                       size_t First) {
+  const auto &Insns = B.InstructionBoundaries;
+  if (Boundary + 3 > Insns.size() || First + 4 > B.Ops.size() ||
+      Insns[Boundary].FirstOp != First || Insns[Boundary].OpCount != 1 ||
+      Insns[Boundary + 1].OpCount != 1 || Insns[Boundary + 2].OpCount != 2)
+    return false;
+  const auto Ops = llvm::ArrayRef(B.Ops).slice(First, 4);
+  const auto &Xor = Ops[0];
+  const auto &Dst = Xor.Output;
+  if (!Dst.isReg() || Dst.Size != 8 || Dst.Offset > a64reg::X30 ||
+      !Xor.Inputs[0].isReg() || Xor.Inputs[0].Offset > a64reg::X30 ||
+      Insns[Boundary + 1].Address != Xor.Addr + 4 ||
+      Insns[Boundary + 2].Address != Xor.Addr + 8)
+    return false;
+  const auto SP = NdVar::reg(a64reg::SP, 8);
+  const auto &Add = Ops[1];
+  const auto &Base = Ops[2];
+  const auto &Load = Ops[3];
+  return Add.Opcode == NdOp::INT_ADD && Add.Output == Dst &&
+         Add.NumInputs == 2 && Add.Inputs[0] == SP && Add.Inputs[1] == Dst &&
+         Base.Opcode == NdOp::COPY && Base.Output.isTemp() &&
+         Base.Output.Size == 8 && Base.NumInputs == 1 &&
+         Base.Inputs[0] == Dst && Load.Opcode == NdOp::LOAD &&
+         Load.NumInputs == 1 && Load.Inputs[0] == Base.Output &&
+         Load.Output == NdVar::tmp(DiscardXzr32, 8) &&
+         Load.MemoryOrdering == NdMemoryOrdering::None &&
+         Load.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+}
 
 // SETcc on i386 is a masked full-register merge. It can be followed
 // by a wide shift even though only the new low byte is consumed.
@@ -166,19 +204,44 @@ static bool hasShiftedPartialWrite(const MedFunc &Func) {
   });
 }
 
-// A partial register write merges the new low bytes with the old high
-// bytes. If the latter reach no observer, the synthetic slice is not an
+// MOVK preserves every halfword except the one it inserts. It can take
+// several such writes (in either order) to define the entire W or X view.
+static bool preservedMoveWideBits(const MedOp &Op) {
+  if (Op.Opcode != NdOp::INT_AND || Op.NumInputs != 2 ||
+      Op.Output.Kind != MedVar::Temp ||
+      (Op.Output.Size != 4 && Op.Output.Size != 8) ||
+      Op.Inputs[0].Kind != MedVar::Reg || Op.Inputs[0].Size != Op.Output.Size ||
+      Op.Inputs[1].Size != Op.Output.Size ||
+      !return_contract::isScalarLiteral(Op.Inputs[1]) ||
+      medReadsInputsWhole(Op))
+    return false;
+  const auto Inserted = llvm::maskTrailingOnes<uint64_t>(8 * Op.Output.Size) ^
+                        Op.Inputs[1].ConstVal;
+  const unsigned Shift = std::countr_zero(Inserted);
+  return Inserted && !(Shift % 16) && (Inserted >> Shift) == 0xffff;
+}
+
+// A partial register write merges new bytes with the old ones.
+// If the latter reach no observer, the synthetic slice is not an
 // entry-register use. Establish this before calling-convention discovery.
 static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
                                         BinaryFormat Format) {
   const auto Registers = TRI.integerArgumentLayout(Format).Registers;
   llvm::SmallVector<MedOp *, 8> Slices;
+  uint64_t CommonMask = UINT64_MAX;
   size_t Count = 0;
   for (auto &Block : Func.Blocks) {
     if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
       return false;
     Count += Block.Ops.size() + Block.Phis.size();
     for (auto &Op : Block.Ops) {
+      if (TRI.TheArch == Arch::AArch64) {
+        if (preservedMoveWideBits(Op)) {
+          Slices.push_back(&Op);
+          CommonMask &= Op.Inputs[1].ConstVal;
+        }
+        continue;
+      }
       if (TRI.TheArch == Arch::X86) {
         if (preservedUpperWord(Op))
           Slices.push_back(&Op);
@@ -194,7 +257,10 @@ static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
       Slices.push_back(&Op);
     }
   }
-  if (Slices.empty())
+  // Even pooling all the masks cannot cover one register: avoid the
+  // demand walk on ordinary MOVZ/MOVK constants. Only the SSA proof below
+  // can remove a dependency, never this function-wide prefilter.
+  if (Slices.empty() || (TRI.TheArch == Arch::AArch64 && CommonMask))
     return false;
   MedByteDemand Demand(TRI, false);
   Demand.reserve(Count);
@@ -640,6 +706,55 @@ bool linkedEAXResult(Arch A, const X86LinuxCall &ABI) {
          ABI.ResultBytes == 4 && !ABI.Preserved;
 }
 
+// A guarded byte callback may return immediately or take a zero exit.
+// Repairing subregisters first would splice the old argument into the
+// high bytes of the synthetic EAX return. Check all exits before changing
+// any, and only pass through a local epilogue which never observes AX.
+MedOp *forwardedByteCall(MedFunc &Func, uint32_t Site) {
+  auto InAX = [](const MedVar &V) {
+    return V.Kind == MedVar::Reg && unsigned(V.RegOff - x86reg::RAX) < 4;
+  };
+  MedOp *Call = nullptr;
+  bool Zero = false;
+  for (auto &B : Func.Blocks) {
+    if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN) {
+      if (B.Succs.empty())
+        return nullptr;
+      continue;
+    }
+    const auto &Ret = B.Ops.back();
+    if (!B.ExceptionalPreds.empty() || Ret.NumInputs != 1 ||
+        !InAX(Ret.Inputs[0]) || Ret.Inputs[0].RegOff != x86reg::RAX ||
+        Ret.Inputs[0].Size != 4)
+      return nullptr;
+    bool Found = false;
+    for (auto &Op : llvm::reverse(llvm::MutableArrayRef(B.Ops).drop_back())) {
+      if (InAX(Op.Output)) {
+        if (Op.Output.RegOff != x86reg::RAX || Op.Output.Size != 4)
+          return nullptr;
+        if (Op.Opcode == NdOp::INDIR_CALL && Op.CallSiteId == Site)
+          Call = &Op;
+        else if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                 Op.Inputs[0].isConst() && !Op.Inputs[0].ConstVal)
+          Zero = true;
+        else
+          return nullptr;
+        Found = true;
+        break;
+      }
+      if (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::LOAD &&
+          Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB)
+        return nullptr;
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (InAX(Op.Inputs[I]))
+          return nullptr;
+    }
+    if (!Found)
+      return nullptr;
+  }
+  return Zero ? Call : nullptr;
+}
+
 // A cold continuation can start with JNE on the same comparison that
 // entered it via JBE. The unsigned bound does not imply equality. Recover
 // ZF only from an adjacent CMP of the live accumulator, with no other
@@ -1029,55 +1144,280 @@ bool selectsBroadcastDevice(const BinaryImage &Image, const MedFunc &F,
   return false;
 }
 
-// On i386 a nonzero per-CPU template is a linked address. In
-// &per_cpu(object, cpu), only the template moves, not the word read from
-// __per_cpu_offset[cpu]. Match the local SSA chain, not an immediate range.
-void bindIndexedPerCpuBase(MedBlock &B, const BinaryImage &Image) {
-  for (size_t I = 4; I < B.Ops.size(); ++I) {
-    auto &Add = B.Ops[I];
-    if (Add.Dead || Add.Opcode != NdOp::INT_ADD || Add.Output.Size != 4 ||
-        Add.NumInputs != 2)
-      continue;
-    const unsigned Index = Add.Inputs[0].isConst() ? 0 : 1;
-    auto &Base = Add.Inputs[Index];
-    if (!Base.isConst() || Base.Size != 4 ||
-        Base.Provenance != ConstantAddressProvenance::Scalar)
-      continue;
-    const auto &Load = B.Ops[I - 1], &Ext = B.Ops[I - 2], &Slot = B.Ops[I - 3];
-    if (Load.Dead || Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
-        Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Load.Output.Size != 4 || Load.Output != Add.Inputs[1 - Index] ||
-        Ext.Dead || Ext.Opcode != NdOp::INT_ZEXT || Ext.NumInputs != 1 ||
-        Ext.Output != Load.Inputs[0] || Slot.Dead ||
-        Slot.Opcode != NdOp::INT_ADD || Slot.NumInputs != 2 ||
-        Slot.Output.Size != 4 || Slot.Output != Ext.Inputs[0])
-      continue;
-    const auto &Scale = B.Ops[I - 4];
-    if (Scale.Dead || Scale.Opcode != NdOp::INT_MULT || Scale.NumInputs != 2 ||
-        Scale.Output != Slot.Inputs[0] || Scale.Output.Size != 4 ||
-        !Scale.Inputs[1].isConst() || Scale.Inputs[1].ConstVal != 4)
-      continue;
-    const auto &Table = Slot.Inputs[1];
-    if (!Table.isConst() || Table.Size != 4 ||
-        Table.Provenance != ConstantAddressProvenance::DataAddress ||
-        Slot.Inputs[0].isConst())
-      continue;
-    const auto *Area = Image.getSectionFor(Base.ConstVal);
-    if (!Area || !Area->VA || Area->Name != ".data..percpu" ||
-        !Area->isWritable() || Area->isExecutable())
-      continue;
-    const auto *Offsets = Image.findSymbolAt(Table.ConstVal);
-    const auto *Object = Image.findSymbolAt(Base.ConstVal);
-    auto Stated = [](const Symbol *S) {
-      return S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
-             S->Size && S->Origin == NameOrigin::Stated;
-    };
-    if (Stated(Offsets) && Offsets->Name == "__per_cpu_offset" &&
-        Offsets->Size >= 4 && Offsets->Size % 4 == 0 && Stated(Object) &&
-        Object->Size <= Area->Size - (Base.ConstVal - Area->VA) &&
-        Image.isDataAddress(Base.ConstVal))
-      Base.Provenance = ConstantAddressProvenance::DataAddress;
+bool perCpuField(const MedOp &Field, const MedVar &Base, uint64_t Remaining) {
+  return !Field.Dead && Field.Opcode == NdOp::INT_ADD &&
+         Field.Inputs[0] == Base && Field.Inputs[1].isConst() &&
+         Field.Output.Size == 4 && Field.Inputs[1].ConstVal < Remaining;
+}
+
+// A flat load/store can use the template's address, the address of one
+// member, or a separate field displacement. Check the whole access against
+// the same unambiguous object; a segment-relative offset is not a flat VA.
+bool accessesPerCpuObject(const MedBlock &B, size_t I, const MedVar &Base,
+                          uint64_t Remaining) {
+  if (I + 1 >= B.Ops.size())
+    return false;
+  const auto *Address = &Base;
+  const auto &Field = B.Ops[I];
+  if (perCpuField(Field, Base, Remaining)) {
+    Remaining -= Field.Inputs[1].ConstVal;
+    Address = &Field.Output;
+    ++I;
   }
+  if (I + 1 >= B.Ops.size())
+    return false;
+  const auto &Ext = B.Ops[I];
+  size_t Next = I + 1;
+  // A narrow store can extract its data register after forming the address.
+  const auto &Lane = B.Ops[Next];
+  if (!Lane.Dead && Lane.Opcode == NdOp::SUBBYTES) {
+    if (++Next == B.Ops.size() || B.Ops[Next].Opcode != NdOp::STORE ||
+        B.Ops[Next].Addr != Lane.Addr || B.Ops[Next].Inputs[1] != Lane.Output)
+      return false;
+  }
+  const auto &Access = B.Ops[Next];
+  if (Ext.Dead || Ext.Opcode != NdOp::INT_ZEXT || Ext.Inputs[0] != *Address ||
+      Access.Dead ||
+      (Access.Opcode != NdOp::LOAD && Access.Opcode != NdOp::STORE) ||
+      Access.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Access.Inputs[0] != Ext.Output)
+    return false;
+  const auto Size =
+      Access.Opcode == NdOp::LOAD ? Access.Output.Size : Access.Inputs[1].Size;
+  return Size && Size <= Remaining;
+}
+
+bool lowWordOfLea(const MedBlock &B, size_t I) {
+  if (I + 2 >= B.Ops.size())
+    return false;
+  const auto &Ext = B.Ops[I + 1], &Low = B.Ops[I + 2];
+  return Ext.Addr == B.Ops[I].Addr && Low.Addr == Ext.Addr && !Ext.Dead &&
+         Ext.Opcode == NdOp::INT_ZEXT && Ext.Inputs[0] == B.Ops[I].Output &&
+         !Low.Dead && Low.Opcode == NdOp::SUBBYTES &&
+         Low.Inputs[0] == Ext.Output && Low.Inputs[1].isConst() &&
+         !Low.Inputs[1].ConstVal && Low.Output.Size == 4;
+}
+
+// A pointer to the whole object, or the exact one-past cursor used
+// by a loop over it. Do not infer an arbitrary interior pointer.
+bool materializesPerCpuObject(const MedBlock &B, size_t I, uint64_t Size) {
+  const auto &Base = B.Ops[I];
+  if (Base.Output.Kind == MedVar::Reg || lowWordOfLea(B, I))
+    return true;
+  if (I + 1 == B.Ops.size())
+    return false;
+  const auto &End = B.Ops[I + 1];
+  return !End.Dead && End.Addr == Base.Addr && End.Opcode == NdOp::INT_ADD &&
+         End.Output.Size == 4 && End.Inputs[0] == Base.Output &&
+         End.Inputs[1].isConst() && End.Inputs[1].ConstVal == Size &&
+         lowWordOfLea(B, I + 1);
+}
+
+// On i386 only the linked template moves, not __per_cpu_offset[cpu].
+// The first word can also be addressed directly for CPU 0.
+bool loadsPerCpuOffset(const MedBlock &B, size_t I, va_t Table) {
+  const auto &Load = B.Ops[I];
+  if (Load.Dead || Load.Opcode != NdOp::LOAD || Load.Output.Size != 4 ||
+      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto &Addr = Load.Inputs[0];
+  if (Addr.isConst())
+    return Addr.ConstVal == Table &&
+           (Addr.Provenance == ConstantAddressProvenance::Address ||
+            Addr.Provenance == ConstantAddressProvenance::DataAddress);
+  if (I < 3)
+    return false;
+  const auto &Ext = B.Ops[I - 1], &Slot = B.Ops[I - 2], &Scale = B.Ops[I - 3];
+  if (Ext.Dead || Ext.Opcode != NdOp::INT_ZEXT || Ext.Output != Addr ||
+      Slot.Dead || Slot.Opcode != NdOp::INT_ADD || Slot.Output.Size != 4 ||
+      Slot.Output != Ext.Inputs[0] || Scale.Dead ||
+      Scale.Opcode != NdOp::INT_MULT || Scale.Output != Slot.Inputs[0] ||
+      Scale.Output.Size != 4 || !Scale.Inputs[1].isConst() ||
+      Scale.Inputs[1].ConstVal != 4)
+    return false;
+  const auto &Base = Slot.Inputs[1];
+  return Base.isConst() && Base.Size == 4 &&
+         Base.Provenance == ConstantAddressProvenance::DataAddress &&
+         Base.ConstVal == Table;
+}
+
+// A MOV, another lookup or a branch can separate the load from its use.
+// Follow the actual word-sized SSA values. A PHI is safe only after every
+// arm is proven, never from the first incoming offset alone.
+void bindIndexedPerCpuBase(MedFunc &Func, const X86LinuxCalls &Calls) {
+  using Key = std::tuple<int, int, int>;
+  auto Id = [](const MedVar &V) { return Key{V.Kind, V.Id, V.SSAVer}; };
+  llvm::SmallVector<Key, 4> Work;
+  for (const auto &B : Func.Blocks)
+    for (size_t I = 0; I < B.Ops.size(); ++I)
+      if (loadsPerCpuOffset(B, I, Calls.PerCpuOffsetTable))
+        Work.push_back(Id(B.Ops[I].Output));
+  if (Work.empty())
+    return;
+
+  struct Node {
+    llvm::SmallVector<Key, 1> Users;
+    bool UnknownInput = false;
+    bool Proven = false;
+  };
+  llvm::SmallDenseMap<Key, Node, 8> Graph;
+  llvm::SmallDenseMap<Key, std::pair<MedVar *, uint64_t>, 4> Arrays;
+  auto Link = [&](const MedVar &Input, const MedVar &Output) {
+    if (!Input.isConst() && Input.Id >= 0 && Input.Size == 4)
+      Graph[Id(Input)].Users.push_back(Id(Output));
+    else
+      Graph[Id(Output)].UnknownInput = true;
+  };
+  for (auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis) {
+      if (Phi.ExceptionalEntry || Phi.Output.Size != 4)
+        continue;
+      Graph.try_emplace(Id(Phi.Output));
+      for (const auto &[Pred, Arg] : Phi.Args)
+        Link(Arg, Phi.Output);
+    }
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      auto &Op = B.Ops[I];
+      if (Op.Dead || Op.Output.Size != 4)
+        continue;
+      if (Op.Opcode == NdOp::COPY) {
+        Graph.try_emplace(Id(Op.Output));
+        Link(Op.Inputs[0], Op.Output);
+      }
+      // LEA can index an array before ADD applies the per-CPU offset.
+      // Remember the expression, not just its numeric displacement.
+      if (!I || Op.Opcode != NdOp::INT_ADD || !Op.Inputs[0].isConst() ||
+          !lowWordOfLea(B, I))
+        continue;
+      const auto &Scale = B.Ops[I - 1];
+      if (!Scale.Dead && Scale.Addr == Op.Addr &&
+          Scale.Opcode == NdOp::INT_MULT && Scale.Output == Op.Inputs[1] &&
+          Scale.Output.Size == 4 && Scale.Inputs[1].isConst()) {
+        const auto Stride = Scale.Inputs[1].ConstVal;
+        if (Stride == 2 || Stride == 4 || Stride == 8)
+          Arrays.try_emplace(Id(B.Ops[I + 2].Output), &Op.Inputs[0], Stride);
+      }
+    }
+  }
+  // A loop may carry a proven offset through a cycle of PHIs. First
+  // reach all users of real loads, then disqualify any user also reachable
+  // from an unknown input. Each edge is visited at most twice.
+  auto Propagate = [&](bool Value) {
+    while (!Work.empty())
+      for (Key User : Graph.find(Work.pop_back_val())->second.Users) {
+        auto &N = Graph.find(User)->second;
+        if (N.Proven != Value) {
+          N.Proven = Value;
+          Work.push_back(User);
+        }
+      }
+  };
+  for (Key Root : Work)
+    Graph[Root].Proven = true;
+  Propagate(true);
+  for (auto &[K, N] : Graph)
+    if (!N.Proven || N.UnknownInput) {
+      N.Proven = false;
+      Work.push_back(K);
+    }
+  Propagate(false);
+
+  auto IsOffset = [&](const MedVar &V) {
+    if (V.isConst() || V.Size != 4)
+      return false;
+    auto It = Graph.find(Id(V));
+    return It != Graph.end() && It->second.Proven;
+  };
+  struct Member {
+    MedVar *Base;
+    uint64_t Remaining;
+    bool Accessed = false;
+  };
+  llvm::SmallDenseMap<Key, Member, 4> Members;
+  const auto &Ranges = Calls.PerCpuObjects;
+  for (auto &B : Func.Blocks)
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      auto &Op = B.Ops[I];
+      if (Op.Dead || Op.Opcode != NdOp::INT_ADD || Op.Output.Size != 4)
+        continue;
+      const unsigned Index = IsOffset(Op.Inputs[0])   ? 1
+                             : IsOffset(Op.Inputs[1]) ? 0
+                                                      : 2;
+      if (Index == 2)
+        continue;
+      auto *Base = &Op.Inputs[Index];
+      uint64_t Stride = 0;
+      if (!Base->isConst()) {
+        auto It = Arrays.find(Id(*Base));
+        if (It == Arrays.end() || Base->Size != 4)
+          continue;
+        std::tie(Base, Stride) = It->second;
+      }
+      if (Base->Size != 4 ||
+          Base->Provenance != ConstantAddressProvenance::Scalar)
+        continue;
+      auto It =
+          llvm::upper_bound(Ranges, Base->ConstVal,
+                            [](va_t A, const auto &R) { return A < R.first; });
+      if (It == Ranges.begin())
+        continue;
+      const auto [Begin, End] = *--It;
+      if (Base->ConstVal >= End)
+        continue;
+      if (Stride) {
+        // Prove an element access. The runtime index is left untouched.
+        if (Base->ConstVal != Begin || (End - Begin) % Stride ||
+            !accessesPerCpuObject(B, I + 1, Op.Output, Stride))
+          continue;
+      } else if (!(Base->ConstVal == Begin &&
+                   materializesPerCpuObject(B, I, End - Begin)) &&
+                 !accessesPerCpuObject(B, I + 1, Op.Output,
+                                       End - Base->ConstVal)) {
+        // LEA may form a member address once for several flat accesses
+        // (e.g. the halves of a 64-bit load). The address alone is not
+        // evidence. Require every use below to fit in the same object.
+        if (Base->ConstVal == Begin && lowWordOfLea(B, I + 1)) {
+          const auto &Field = B.Ops[I + 1];
+          if (Field.Addr == Op.Addr &&
+              perCpuField(Field, Op.Output, End - Begin)) {
+            const auto &Low = B.Ops[I + 3].Output;
+            Members.try_emplace(
+                Id(Low), Member{Base, End - Begin - Field.Inputs[1].ConstVal});
+          }
+        }
+        continue;
+      }
+      Base->Provenance = ConstantAddressProvenance::DataAddress;
+    }
+
+  if (Members.empty())
+    return;
+  // One walk for all candidates. A merge, escape or segmented use
+  // disqualifies the entire address, including earlier flat accesses.
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      for (const auto &[Pred, Arg] : Phi.Args)
+        Members.erase(Id(Arg));
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      const auto &Op = B.Ops[I];
+      if (Op.Dead)
+        continue;
+      for (unsigned J = 0; J < Op.NumInputs; ++J) {
+        const auto &V = Op.Inputs[J];
+        auto It = Members.find(Id(V));
+        if (It == Members.end())
+          continue;
+        if (J || V.Size != 4 ||
+            !accessesPerCpuObject(B, I, V, It->second.Remaining))
+          Members.erase(It);
+        else
+          It->second.Accessed = true;
+      }
+    }
+  }
+  for (const auto &[K, M] : Members)
+    if (M.Accessed)
+      M.Base->Provenance = ConstantAddressProvenance::DataAddress;
 }
 
 // In a loop over adjacent arrays, the index may advance before the
@@ -1113,20 +1453,29 @@ void bindAdvancedTableIndex(MedBlock &B, const MedOp &Test,
     return;
 
   for (size_t I = 1; I < B.Ops.size(); ++I) {
-    const auto &Read = B.Ops[I];
-    if (Read.Dead || Read.Opcode != NdOp::LOAD || Read.Output.Size > Step ||
-        Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    const auto &Access = B.Ops[I];
+    if (Access.Dead ||
+        (Access.Opcode != NdOp::LOAD && Access.Opcode != NdOp::STORE) ||
+        Access.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      continue;
+    const auto Width = Access.Opcode == NdOp::LOAD ? Access.Output.Size
+                                                   : Access.Inputs[1].Size;
+    if (Width > Step)
       continue;
     size_t J = I - 1;
-    const MedVar *Address = &Read.Inputs[0];
+    const MedVar *Address = &Access.Inputs[0];
+    // A byte store can extract its source register after computing the
+    // address. Only follow the address definition in this instruction.
+    while (J && B.Ops[J].Addr == Access.Addr && B.Ops[J].Output != *Address)
+      --J;
     const auto &Ext = B.Ops[J];
     if (Word == 4 && J && Ext.Opcode == NdOp::INT_ZEXT &&
-        Ext.Output == *Address && Ext.Addr == Read.Addr) {
+        Ext.Output == *Address && Ext.Addr == Access.Addr) {
       Address = &Ext.Inputs[0];
       --J;
     }
     auto &Sum = B.Ops[J];
-    if (Sum.Dead || Sum.Addr != Read.Addr || Sum.Opcode != NdOp::INT_ADD ||
+    if (Sum.Dead || Sum.Addr != Access.Addr || Sum.Opcode != NdOp::INT_ADD ||
         Sum.Output.Size != Word || Sum.Output != *Address ||
         Sum.Inputs[0] != Next)
       continue;
@@ -1148,8 +1497,49 @@ void bindAdvancedTableIndex(MedBlock &B, const MedOp &Test,
   }
 }
 
-void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
-                      unsigned Word, llvm::function_ref<int()> NewId) {
+// A per-CPU word may hold a pointer to ordinary data. Do not relocate
+// the segment displacement or every occurrence of an equal integer. A
+// folded branch names the Jcc, so authenticate the preceding CMP field
+// against the original instruction, not the branch displacement.
+bool bindSegmentComparison(const LowFunc &Low, MedBlock &B,
+                           const BinaryImage &Image, MedOp &Test) {
+  auto &Limit = Test.Inputs[1];
+  const auto *Sites = Image.X86LinuxSites.get();
+  if (!Sites || Sites->CodeRelocations.empty() || Image.IsRelocatable ||
+      !Image.LoadsAtLinkAddress || size_t(B.Id) >= Low.Blocks.size())
+    return false;
+  const auto &Source = Low.Blocks[B.Id];
+  const auto &Insts = Source.InstructionBoundaries;
+  if (Source.StartAddr != B.StartAddr || Insts.size() < 2 ||
+      Insts.back().Address != Test.Addr)
+    return false;
+  const auto &Cmp = Insts[Insts.size() - 2];
+  if (!Cmp.OpCount || Cmp.Address + Cmp.Size != Test.Addr)
+    return false;
+  const auto &Sub = Source.Ops[Cmp.FirstOp];
+  if (Sub.Opcode != NdOp::INT_SUB || !Sub.Output.isTemp() ||
+      !Sub.Inputs[0].isReg() || Sub.Inputs[0].Size != Limit.Size ||
+      !Sub.Inputs[1].isConst() || Sub.Inputs[1].Size != Limit.Size ||
+      Sub.Inputs[1].Offset != Limit.ConstVal ||
+      !Image.isDataAddress(Limit.ConstVal))
+    return false;
+  const auto *Load = localDefinition(B, Test.Inputs[0]);
+  const auto Space = Image.Arch == Arch::X64 ? NdMemoryAddressSpace::X86GS
+                                             : NdMemoryAddressSpace::X86FS;
+  if (!Load || Load->Opcode != NdOp::LOAD || Load->MemoryAddressSpace != Space)
+    return false;
+  const auto Owner =
+      Sites->immediateOwner(Image, Cmp.Address, Cmp.Size, 4, Limit.ConstVal);
+  if (!Owner)
+    return false;
+  Limit.AddressOwnerVA = *Owner;
+  Limit.Provenance = ConstantAddressProvenance::DataAddress;
+  return true;
+}
+
+void bindComparedHead(MedFunc &F, MedBlock &B, const LowFunc &Low,
+                      const BinaryImage &Image, unsigned Word,
+                      llvm::function_ref<int()> NewId) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
@@ -1163,6 +1553,8 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
   auto &Limit = Test->Inputs[1];
   if (Limit.isConst()) {
     if (Limit.Provenance != ConstantAddressProvenance::Scalar)
+      return;
+    if (bindSegmentComparison(Low, B, Image, *Test))
       return;
     if (selectsBroadcastDevice(Image, F, B, *Test)) {
       Limit.Provenance = ConstantAddressProvenance::DataAddress;
@@ -1244,21 +1636,300 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
     Address.Provenance = ConstantAddressProvenance::DataAddress;
 }
 
+bool changesCursorRegister(const LowOp &Op, const NdVar &Reg,
+                           const BinaryImage &Image) {
+  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+    return !getTargetRegInfo(Image.Arch)
+                .isCallPreserved(Reg.Offset, Reg.Size, Image.abiFormat());
+  const auto &Out = Op.Output;
+  return Op.Opcode == NdOp::INTRINSIC ||
+         (Out.isReg() && Out.Offset < Reg.Offset + Reg.Size &&
+          Reg.Offset < Out.Offset + Out.Size);
+}
+
+// Do not walk past a different write to any part of the cursor. The MOV
+// need not be immediately before the header: another register may be set
+// up after it, or a branch may enter the loop.
+const LowInstructionBoundary *cursorInitializer(const LowBlock &Init,
+                                                const NdVar &Reg, va_t Value,
+                                                const BinaryImage &Image,
+                                                va_t Before = InvalidVA) {
+  for (const auto &Inst : llvm::reverse(Init.InstructionBoundaries)) {
+    if (Inst.Address >= Before)
+      continue;
+    const auto Ops = llvm::ArrayRef(Init.Ops).slice(Inst.FirstOp, Inst.OpCount);
+    for (const auto &Op : llvm::reverse(Ops)) {
+      if (!changesCursorRegister(Op, Reg, Image))
+        continue;
+      if (Inst.OpCount == 1 && Op.Opcode == NdOp::COPY && Op.Output == Reg &&
+          Op.Inputs[0].isConst() && Op.Inputs[0].Offset == Value)
+        return &Inst;
+      return nullptr;
+    }
+  }
+  return nullptr;
+}
+
+// Propagation may fold equal bits from different definitions. For a bound
+// carried in a register, prove that only the preheader's MOV reaches the
+// comparison. Walk backwards so that restores on loop exits do not count.
+bool preservesCursorLimit(const LowFunc &Low, const LowBlock &Header,
+                          const LowBlock &Latch, const LowBlock &Init,
+                          const NdVar &Reg, const BinaryImage &Image,
+                          size_t &Remaining) {
+  if (Header.Preds.size() != 2)
+    return false;
+  llvm::SmallDenseSet<int, 8> Seen;
+  llvm::SmallVector<int, 8> Work{Latch.Id};
+  while (!Work.empty()) {
+    const int Id = Work.pop_back_val();
+    if (!Seen.insert(Id).second)
+      continue;
+    // LowIR predecessor IDs need not be vector indices after a reorder.
+    if (size_t(Id) >= Low.Blocks.size() || Low.Blocks[Id].Id != Id)
+      return false;
+    const auto &B = Low.Blocks[Id];
+    if (Id == Init.Id || B.Preds.empty() || !B.ExceptionalPreds.empty() ||
+        Low.ModuleAnalysisRoots.contains(B.StartAddr) ||
+        B.Ops.size() + B.Preds.size() > Remaining)
+      return false;
+    Remaining -= B.Ops.size() + B.Preds.size();
+    if (llvm::any_of(B.Ops, [&](const LowOp &Op) {
+          return changesCursorRegister(Op, Reg, Image);
+        }))
+      return false;
+    if (Id != Header.Id)
+      Work.append(B.Preds.begin(), B.Preds.end());
+  }
+  return Seen.contains(Header.Id);
+}
+
+bool loadsCursorElement(const MedBlock &Header, const MedVar &Cursor,
+                        uint64_t Step, bool Segmented = false) {
+  // A field load may form the displacement in the same instruction.
+  for (auto [Index, Read] : llvm::enumerate(Header.Ops)) {
+    if (Read.Dead || Read.Opcode != NdOp::LOAD || Read.Output.Size > Step)
+      continue;
+    const auto Space = Read.MemoryAddressSpace;
+    if (Segmented ? (Space != NdMemoryAddressSpace::X86FS &&
+                     Space != NdMemoryAddressSpace::X86GS)
+                  : Space != NdMemoryAddressSpace::Default)
+      continue;
+    auto Before = Index;
+    const auto *Address = &Read.Inputs[0];
+    // Flat i386 addressing widens the effective address only after
+    // the native-width field calculation.
+    if (Cursor.Size == 4 && Before) {
+      const auto &Extend = Header.Ops[Before - 1];
+      if (!Extend.Dead && Extend.Addr == Read.Addr &&
+          Extend.Opcode == NdOp::INT_ZEXT && Extend.Output == *Address &&
+          Extend.Inputs[0].Size == Cursor.Size) {
+        --Before;
+        Address = &Extend.Inputs[0];
+      }
+    }
+    if (*Address != Cursor) {
+      if (!Before)
+        continue;
+      const auto &Field = Header.Ops[Before - 1];
+      if (Field.Dead || Field.Addr != Read.Addr ||
+          Field.Opcode != NdOp::INT_ADD || Field.Output != *Address ||
+          Field.Inputs[0] != Cursor || !Field.Inputs[1].isConst() ||
+          Field.Inputs[1].ConstVal > Step - Read.Output.Size)
+        continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+// An i386 FS/GS index may start at the same linked number as a flat
+// template pointer. Keep the two SSA occurrences distinct. The comparison
+// result is copied since another header can insert operations in the latch.
+struct PerCpuCursors {
+  llvm::ArrayRef<std::pair<va_t, va_t>> Objects;
+  struct Loop {
+    const MedVar *Cursor;
+    MedVar *Seed;
+    const MedVar *Next;
+    MedVar Test;
+    int Latch;
+  };
+  llvm::SmallVector<Loop, 0> Loops;
+};
+
+// A closed array walk compares the next cursor with either one-past
+// (not equal) or the last element (unsigned <=). Require a linked MOV seed, a
+// load through its PHI and a linked bound, either in the CMP or in its
+// invariant register. Do not assign the adjacent object (or the section)
+// as either operand's owner.
+void bindRetainedCursorBounds(MedFunc &F, MedBlock &Header, const LowFunc &Low,
+                              const BinaryImage &Image, unsigned Word,
+                              llvm::DenseMap<va_t, const LowBlock *> &ByAddress,
+                              size_t &Remaining,
+                              PerCpuCursors *Segments = nullptr) {
+  if (Header.Preds.size() != 2 || !Header.ExceptionalPreds.empty())
+    return;
+  const bool Retained =
+      Image.X86LinuxSites && !Image.X86LinuxSites->CodeRelocations.empty();
+  if (!Retained && !Segments)
+    return;
+  for (auto &Phi : Header.Phis) {
+    const auto &Cursor = Phi.Output;
+    if (Cursor.Kind != MedVar::Reg || Cursor.Size != Word ||
+        Phi.ExceptionalEntry || Phi.Args.size() != 2)
+      continue;
+    const unsigned I = Phi.Args[0].second.isConst() ? 0 : 1;
+    auto &[InitId, Seed] = Phi.Args[I];
+    const auto &[TailId, Back] = Phi.Args[1 - I];
+    if (!Seed.isConst() || Seed.Size != Word ||
+        (Seed.Provenance != ConstantAddressProvenance::Unknown &&
+         !isDataAddressProvenance(Seed.Provenance)) ||
+        Back.Kind != MedVar::Reg || Back.RegOff != Cursor.RegOff ||
+        Back.Size != Word || InitId == TailId ||
+        size_t(InitId) >= F.Blocks.size() ||
+        size_t(TailId) >= F.Blocks.size() || F.Blocks[InitId].Id != InitId ||
+        F.Blocks[TailId].Id != TailId)
+      continue;
+    auto &Latch = F.Blocks[TailId];
+    auto It = Latch.Ops.rbegin();
+    const auto Previous = [&]() -> MedOp * {
+      while (It != Latch.Ops.rend())
+        if (auto &Op = *It++; !Op.Dead)
+          return &Op;
+      return nullptr;
+    };
+    const auto *Jump = Previous();
+    auto *Test = Previous();
+    if (!Test || Jump->Opcode != NdOp::COND_BR || !Jump->Inputs[0].isConst() ||
+        Jump->Inputs[0].ConstVal != Header.StartAddr ||
+        Test->Output != Jump->Inputs[1])
+      continue;
+    const bool Inclusive = Test->Opcode == NdOp::INT_LESSEQUAL;
+    // CMP limit,cursor may still be represented by !(limit-cursor == 0).
+    if (Test->Opcode == NdOp::BOOL_NOT) {
+      const auto *Zero = Previous();
+      const auto *Not = Test;
+      Test = Previous();
+      if (!Test || Zero->Opcode != NdOp::INT_EQUAL ||
+          Zero->Output != Not->Inputs[0] || !Zero->Inputs[1].isConst() ||
+          Zero->Inputs[1].ConstVal || Test->Opcode != NdOp::INT_SUB ||
+          Test->Output.Kind != MedVar::Temp ||
+          Test->Output != Zero->Inputs[0] || Test->Addr != Zero->Addr)
+        continue;
+    } else if (Test->Opcode != NdOp::INT_NOTEQUAL && !Inclusive)
+      continue;
+    const unsigned Side = Test->Inputs[0] == Back ? 0 : 1;
+    if (Test->Inputs[Side] != Back || (Inclusive && Side != 0))
+      continue;
+    // Independent work may be scheduled between the increment and test.
+    const auto *Add = Previous();
+    while (Add && Add->Output != Back)
+      Add = Previous();
+    if (!Add || Add->Opcode != NdOp::INT_ADD || Add->Inputs[0] != Cursor ||
+        !Add->Inputs[1].isConst() || !Add->Inputs[1].ConstVal)
+      continue;
+    auto &Limit = Test->Inputs[1 - Side];
+    const auto Step = Add->Inputs[1].ConstVal;
+    if (!Limit.isConst() || Limit.Size != Word ||
+        Limit.Provenance != ConstantAddressProvenance::Scalar ||
+        Limit.ConstVal <= Seed.ConstVal)
+      continue;
+    const bool PerCpu =
+        !Inclusive && Segments &&
+        Seed.Provenance == ConstantAddressProvenance::Unknown &&
+        Seed.AddressOwnerVA == InvalidVA &&
+        llvm::binary_search(Segments->Objects,
+                            std::pair{Seed.ConstVal, Limit.ConstVal});
+    if (!PerCpu && !Retained)
+      continue;
+    const auto *S = Image.findSymbolAt(Seed.ConstVal);
+    if (!S || S->IsFunc || S->IsBoundaryGuess || S->IsSection ||
+        S->Origin != NameOrigin::Stated || Step > S->Size / 2 ||
+        S->Size % Step ||
+        Limit.ConstVal - Seed.ConstVal != S->Size - (Inclusive ? Step : 0) ||
+        Image.hasBytePatchIn(S->Addr, S->Size))
+      continue;
+    // MedIR can remove an intervening branch and renumber the blocks.
+    // Recover the machine instructions by their surviving starts, once.
+    if (ByAddress.empty()) {
+      ByAddress.reserve(Low.Blocks.size());
+      for (const auto &Block : Low.Blocks)
+        ByAddress.try_emplace(Block.StartAddr, &Block);
+    }
+    const auto *Head = ByAddress.lookup(Header.StartAddr);
+    const auto *Init = ByAddress.lookup(F.Blocks[InitId].StartAddr);
+    const auto *Tail = ByAddress.lookup(Latch.StartAddr);
+    if (!Head || !Init || !Tail || !Init->hasSucc(Head->Id) ||
+        !Tail->hasSucc(Head->Id) || Init->InstructionBoundaries.empty() ||
+        Tail->InstructionBoundaries.size() < 2)
+      continue;
+    const auto Reg = NdVar::reg(Cursor.RegOff, Cursor.Size);
+    const auto *Mov = cursorInitializer(*Init, Reg, Seed.ConstVal, Image);
+    const auto &Cmp =
+        Tail->InstructionBoundaries[Tail->InstructionBoundaries.size() - 2];
+    if (!Mov || !Cmp.OpCount)
+      continue;
+    const auto &Sub = Tail->Ops[Cmp.FirstOp];
+    if (Sub.Opcode != NdOp::INT_SUB || !Sub.Output.isTemp() ||
+        (Sub.Inputs[0] != Reg && Sub.Inputs[1] != Reg))
+      continue;
+    const auto &Other = Sub.Inputs[Sub.Inputs[0] == Reg ? 1 : 0];
+    const auto *Bound = &Cmp;
+    if (Other.isReg() && Other.Size == Word) {
+      Bound = cursorInitializer(*Init, Other, Limit.ConstVal, Image);
+      if (!Bound)
+        continue;
+    } else if (!Other.isConst() || Other.Offset != Limit.ConstVal)
+      continue;
+    // The index from a linked per-CPU array's first to one-past offset
+    // needs no flat relocation. Require an actual FS/GS load and check
+    // the remaining uses before treating the seed as a number.
+    if (PerCpu) {
+      if (loadsCursorElement(Header, Cursor, Step, /*Segmented=*/true) &&
+          (!Other.isReg() || preservesCursorLimit(Low, *Head, *Tail, *Init,
+                                                  Other, Image, Remaining)))
+        Segments->Loops.push_back(
+            {&Cursor, &Seed, &Back, Test->Output, Latch.Id});
+      continue;
+    }
+    const auto &Sites = *Image.X86LinuxSites;
+    const auto Owner =
+        Sites.immediateOwner(Image, Mov->Address, Mov->Size, 4, Seed.ConstVal);
+    if (!Owner ||
+        (Seed.AddressOwnerVA != InvalidVA && Seed.AddressOwnerVA != *Owner) ||
+        Owner != Sites.immediateOwner(Image, Bound->Address, Bound->Size, 4,
+                                      Limit.ConstVal, Seed.ConstVal))
+      continue;
+    if (loadsCursorElement(Header, Cursor, Step) &&
+        (!Other.isReg() || preservesCursorLimit(Low, *Head, *Tail, *Init, Other,
+                                                Image, Remaining))) {
+      // Both operands now belong to the particular walked array, not
+      // just the section that authenticated the seed.
+      Seed.AddressOwnerVA = InvalidVA;
+      Seed.Provenance = ConstantAddressProvenance::DataAddress;
+      Limit.Provenance = ConstantAddressProvenance::DataAddress;
+    }
+  }
+}
+
 // The x86 CMP immediate starts out as a number. For a two-way list
 // walker, require both the same PHI seed and a flat word load through
 // that very PHI before treating its equality test as a head address.
 // No other occurrence of the number acquires this provenance.
-void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
+void bindLinkedCursors(MedFunc &Func, const LowFunc &Low,
+                       const BinaryImage &Image, PerCpuCursors &Segments,
                        llvm::function_ref<int()> NewId) {
   if (Image.functionHasBytePatch(Func.Entry))
     return;
   const auto Word = Image.getPointerSize();
+  llvm::DenseMap<va_t, const LowBlock *> ByAddress;
+  size_t Remaining = limits::kMaxSSAFunctionOps;
   if (Word == 4) {
     for (auto &B : Func.Blocks) {
-      if (Image.Arch == Arch::X86 && Image.LoadsAtLinkAddress &&
-          !Image.IsRelocatable)
-        bindIndexedPerCpuBase(B, Image);
-      bindComparedHead(Func, B, Image, Word, NewId);
+      bindComparedHead(Func, B, Low, Image, Word, NewId);
+      bindRetainedCursorBounds(Func, B, Low, Image, Word, ByAddress, Remaining,
+                               Segments.Objects.empty() ? nullptr : &Segments);
     }
     return;
   }
@@ -1272,7 +1943,8 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
-    bindComparedHead(Func, B, Image, Word, NewId);
+    bindComparedHead(Func, B, Low, Image, Word, NewId);
+    bindRetainedCursorBounds(Func, B, Low, Image, Word, ByAddress, Remaining);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -1410,12 +2082,207 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
   }
 }
 
+// A non-returning BL can make a cursor read's value dead. The read itself
+// can still fault before the trap. Keep just the last such input read,
+// across argument setup but not across another call or unrelated access.
+void preserveAArch64TerminalReads(
+    MedFunc &Func, const BinaryImage &Image,
+    const llvm::SmallDenseMap<va_t, va_t, 4> &TerminalCalls) {
+  const auto &TRI = getTargetRegInfo(Arch::AArch64);
+  llvm::SmallVector<llvm::MutableArrayRef<MedOp>, 2> Candidates;
+  for (MedBlock &Block : Func.Blocks) {
+    if (!Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+        Block.Ops.empty() || Block.Role != MedBlockRole::Machine)
+      continue;
+    const MedOp &Call = Block.Ops.back();
+    if (!Call.DoesNotReturn || Call.IsTailCall || Call.Opcode != NdOp::CALL ||
+        Call.NumInputs != 1 || !Call.Inputs[0].isConst())
+      continue;
+    const auto Site = TerminalCalls.find(Call.Addr);
+    if (Site == TerminalCalls.end() || Site->second != Call.Inputs[0].ConstVal)
+      continue;
+    for (size_t I = Block.Ops.size() - 1; I-- > 0;) {
+      MedOp &Op = Block.Ops[I];
+      if (Op.SourceObserved || Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        break;
+      // Check the stack destinations with the same SSA walk as the cursor.
+      if (!medReadsInputsWhole(Op) ||
+          (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && Op.OriginSeq >= 0))
+        continue;
+      if (Op.Opcode != NdOp::LOAD || Op.NumInputs != 1 || Op.OriginSeq < 0 ||
+          Op.Dead || !Op.Output.Size || Op.Output.Size > TRI.PointerSize ||
+          Op.Inputs[0].isConst() || Image.userNoReturnAt(Site->second) ||
+          Image.functionHasBytePatch(Site->second) ||
+          !Image.hasExecutableCodeOwnerAt(Site->second))
+        break;
+
+      // ABI recovery can still make an argument register an implicit use.
+      auto Setup = llvm::MutableArrayRef(Block.Ops).drop_front(I);
+      MedByteDemand Demand(TRI, false);
+      for (const MedOp &Step : Setup) {
+        Demand.define(Step);
+        const MedVar &V = Step.Output;
+        if (V.Kind == MedVar::Reg &&
+            (TRI.isParamReg(V.RegOff) || V.RegOff == TRI.indirectResultReg()))
+          Demand.need(V, medBytesOf(V));
+      }
+      Demand.settle();
+      if (!Demand.bytesRead(Op.Output))
+        Candidates.push_back(Setup);
+      break;
+    }
+  }
+  if (Candidates.empty())
+    return;
+
+  // A guarded advance may change the offset but not the entry register.
+  // Accept only full pointer values and literal displacements on every arm.
+  MedValueMap<const MedVar *> Bases;
+  MedValueMap<const PhiNode *> Phis;
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      Phis.try_emplace(medValueKey(Phi.Output), &Phi);
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Output.Size == TRI.PointerSize &&
+          ((Op.Opcode == NdOp::COPY && Op.NumInputs == 1) ||
+           ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+            Op.NumInputs == 2 &&
+            return_contract::isScalarLiteral(Op.Inputs[1]))))
+        Bases.try_emplace(medValueKey(Op.Output), &Op.Inputs[0]);
+  }
+  auto FromEntry = [&](const MedVar &Address, bool Stack) {
+    unsigned Left = limits::ir::kMedPointerAccessesMaxChain;
+    std::optional<uint64_t> Root;
+    const auto Follow = [&](const auto &Self, const MedVar &V) -> bool {
+      if (V.Size != TRI.PointerSize || V.Id < 0 || !Left)
+        return false;
+      --Left;
+      if (V.Kind == MedVar::Reg &&
+          (Stack ? TRI.isStackPointer(V.RegOff) : TRI.isParamReg(V.RegOff)) &&
+          isEntryLiveInValue(Func, V, V.RegOff)) {
+        if (!Root)
+          Root = V.RegOff;
+        return *Root == V.RegOff;
+      }
+      if (const auto *Base = Bases.lookup(medValueKey(V)))
+        return Self(Self, *Base);
+      const auto *Phi = Phis.lookup(medValueKey(V));
+      return Phi && !Phi->ExceptionalEntry && !Phi->Args.empty() &&
+             llvm::all_of(Phi->Args, [&](const auto &Arg) {
+               return Self(Self, Arg.second);
+             });
+    };
+    return Follow(Follow, Address);
+  };
+  for (auto Setup : Candidates)
+    if (FromEntry(Setup.front().Inputs[0], /*Stack=*/false) &&
+        llvm::all_of(Setup, [&](const MedOp &Op) {
+          return Op.Opcode != NdOp::STORE ||
+                 FromEntry(Op.Inputs[0], /*Stack=*/true);
+        }))
+      Setup.front().SourceObserved = true;
+}
+
+// Overlapping scalar and paired stores can clear a field and then restore
+// its old value. Keeping only the final bytes erases both physical writes.
+// Match exact lanes on the same SSA base, not the register name or the
+// whole object. A pair's second lane can add to the first address.
+void preserveAArch64KernelStores(MedFunc &Func) {
+  const auto &TRI = getTargetRegInfo(Arch::AArch64);
+  using Field = std::tuple<int, int, int, uint64_t, uint16_t>;
+  llvm::SmallDenseMap<Field, MedOp *, 4> Stores;
+  for (MedBlock &Block : Func.Blocks) {
+    if (!Stores.empty())
+      Stores.clear();
+    const auto FieldAt = [&](size_t I, uint16_t Width) -> std::optional<Field> {
+      const MedOp &Op = Block.Ops[I];
+      if (Op.Addr == InvalidVA ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (Width != 1 && Width != 2 && Width != 4 && Width != 8))
+        return std::nullopt;
+      const MedVar *Base = &Op.Inputs[0];
+      uint64_t Offset = 0;
+      for (size_t J = I; J && Base->Kind == MedVar::Temp;) {
+        const MedOp &Def = Block.Ops[--J];
+        if (Def.Addr != Op.Addr)
+          break;
+        if (Def.Dead || Def.Output != *Base)
+          continue;
+        if (Def.Opcode != NdOp::INT_ADD || Def.NumInputs != 2 ||
+            !Def.Inputs[1].isConst() || Def.Output.Size != 8)
+          break;
+        Offset += Def.Inputs[1].ConstVal;
+        Base = &Def.Inputs[0];
+      }
+      if (Base->Size != 8 || Base->Id < 0 ||
+          (Base->Kind != MedVar::Reg && Base->Kind != MedVar::Param) ||
+          TRI.isFrameOrLinkReg(Base->RegOff))
+        return std::nullopt;
+      return Field{Base->Kind, Base->Id, Base->SSAVer, Offset, Width};
+    };
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      MedOp &Op = Block.Ops[I];
+      if (Op.Opcode != NdOp::STORE || Op.Dead || Op.PrologueSave ||
+          Op.NumInputs != 2)
+        continue;
+      const MedVar &Value = Op.Inputs[1];
+      const auto Key = FieldAt(I, Value.Size);
+      if (!Key)
+        continue;
+      auto [It, Inserted] = Stores.try_emplace(*Key, &Op);
+      if (!Inserted)
+        It->second->SourceObserved = Op.SourceObserved = true;
+
+      // A counter update joined with a zero amount still reads and writes
+      // the field on that edge. Tail duplication makes the two accesses
+      // disappear on just that path. Require the actual load/add/store
+      // chain with no intervening memory operation, even on the same base.
+      if (Value.isConst() || Block.Phis.empty())
+        continue;
+      const MedOp *Sum = nullptr;
+      for (size_t J = I; J;) {
+        MedOp &Def = Block.Ops[--J];
+        if (Def.Dead || Def.Opcode == NdOp::COPY)
+          continue;
+        if (!Sum && Def.Opcode == NdOp::INT_ADD && Def.NumInputs == 2) {
+          if (Def.Output == Value && Def.Output.Size == Value.Size)
+            Sum = &Def;
+          else if (Def.Addr != Op.Addr)
+            break;
+          continue;
+        }
+        if (!Sum || Def.Opcode != NdOp::LOAD || Def.NumInputs != 1 ||
+            Def.Output.Size != Value.Size || FieldAt(J, Value.Size) != Key)
+          break;
+        const bool First = Sum->Inputs[0] == Def.Output;
+        const MedVar &Amount = Sum->Inputs[First ? 1 : 0];
+        if (Sum->Inputs[First ? 0 : 1] != Def.Output ||
+            Sum->Inputs[0].Size != Value.Size ||
+            Sum->Inputs[1].Size != Value.Size)
+          break;
+        const auto ZeroArm = [&](const PhiNode &Phi) {
+          return Phi.Output == Amount && Phi.Output.Size == Value.Size &&
+                 !Phi.ExceptionalEntry && Phi.Args.size() > 1 &&
+                 llvm::any_of(Phi.Args, [&](const auto &Arg) {
+                   const MedVar &V = Arg.second;
+                   return V.Size == Value.Size && V.isConst() && !V.ConstVal;
+                 });
+        };
+        if (llvm::any_of(Block.Phis, ZeroArm))
+          Def.SourceObserved = Op.SourceObserved = true;
+        break;
+      }
+    }
+  }
+}
+
 /// A LEA can initialize a loop cursor used through FS/GS. Unlike a direct
 /// segmented operand, its displacement may already name a real ELF object.
 /// Keep the original integer only for a per-CPU offset with no flat use.
-void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
-  if (Func.SkippedSSA || Image.functionHasBytePatch(Func.Entry))
-    return;
+void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image,
+                       const PerCpuCursors &Segments) {
   const auto *Area = Image.getSectionByName(".data..percpu");
   if (!Area || !Area->isWritable() || Area->isExecutable())
     return;
@@ -1424,6 +2291,8 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
     MedVar *Value;
   };
   llvm::SmallVector<Seed, 4> Seeds;
+  for (const auto &Loop : Segments.Loops)
+    Seeds.push_back({Loop.Cursor, Loop.Seed});
   const auto Check = [&](const MedVar &Cursor, MedVar &C) {
     if (C.isConst() && C.Provenance == ConstantAddressProvenance::DataAddress &&
         C.ConstVal >= Area->VA && C.ConstVal - Area->VA < Area->Size)
@@ -1436,23 +2305,29 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
         Check(Phi.Output, Arg);
     for (auto &Op : B.Ops)
       if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 && !Op.Dead)
-        Check(Op.Output, Op.Inputs[1]);
+        Check(Op.Output, Op.Inputs[Op.Inputs[0].isConst() ? 0 : 1]);
   }
   if (Seeds.empty())
     return;
 
   // Carry each of the two terminal use roles backwards at most once per
   // SSA value. A dead PHI at a loop exit alone is not a flat use.
-  using Key = std::pair<int, int>;
+  using Key = std::tuple<int, int, int>;
   enum : unsigned { Offset = 1, Other = 2 };
   struct Node {
     const MedVar *Input = nullptr;
     const PhiNode *Phi = nullptr;
     unsigned Roles = 0;
+    int Latch = -1;
+    bool Bound = false;
   };
   llvm::DenseMap<Key, Node> Graph;
   llvm::SmallVector<Key, 32> Work;
-  auto Id = [](const MedVar &V) { return Key{V.Id, V.SSAVer}; };
+  auto Id = [](const MedVar &V) { return Key{V.Kind, V.Id, V.SSAVer}; };
+  for (const auto &Loop : Segments.Loops) {
+    Graph[Id(Loop.Test)].Bound = true;
+    Graph[Id(*Loop.Next)].Latch = Loop.Latch;
+  }
   auto Mark = [&](const MedVar &V, unsigned Role) {
     if (V.isConst() || V.Id < 0)
       return;
@@ -1470,6 +2345,20 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
     for (const auto &Op : B.Ops) {
       if (Op.Dead || !Op.NumInputs)
         continue;
+      if (!Segments.Loops.empty()) {
+        if ((Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_NOTEQUAL) &&
+            Graph.lookup(Id(Op.Output)).Bound)
+          continue;
+        // The physical return register may still hold the numeric end
+        // offset on the latch's exit. Keep its value and return contract;
+        // this use alone does not require relocating the loop variable.
+        if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
+            Op.Inputs[0].Kind == MedVar::Reg && B.Preds.size() == 1 &&
+            B.ExceptionalPreds.empty() && !Func.SourceTypeHint &&
+            Func.ReturnValueEvidence == MedReturnValueEvidence::Unknown &&
+            Graph.lookup(Id(Op.Inputs[0])).Latch == B.Preds.front())
+          continue;
+      }
       if (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
           (Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
            (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB ||
@@ -1478,7 +2367,9 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
         continue;
       }
       const bool Segmented =
-          Op.MemoryAddressSpace == Space &&
+          (Op.MemoryAddressSpace == Space ||
+           (Image.Arch == Arch::X86 &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::X86GS)) &&
           (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE);
       for (unsigned I = 0; I < Op.NumInputs; ++I)
         Mark(Op.Inputs[I], Segmented && !I ? Offset : Other);
@@ -1576,6 +2467,248 @@ void splitEntryLoopHeader(MedFunc &Func) {
 }
 
 } // namespace
+
+// The loop and its two addresses can be in different functions. The
+// callee must use the same endpoint solely as a bound, both before the
+// first load and on the advancing backedge. Do not move an independent
+// pointer to a neighbouring object, even if it is also compared.
+static bool walksArgumentRange(const MedFunc &F, const MedVar &First,
+                               const MedVar &End, uint64_t Bytes) {
+  const MedBlock *Guard = nullptr, *Latch = nullptr;
+  const MedVar *Back = nullptr;
+  for (const auto &B : F.Blocks) {
+    if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty())
+      return false;
+    for (const auto &P : B.Phis)
+      if (P.ExceptionalEntry ||
+          llvm::any_of(P.Args, [&](const auto &A) { return A.second == End; }))
+        return false;
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || (Op.Opcode == NdOp::COPY && Op.Output == End) ||
+          !llvm::is_contained(
+              llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs), End))
+        continue;
+      // A flag and the branch predicate may both retain the comparison.
+      if (Op.Opcode == NdOp::INT_LESSEQUAL && Op.Inputs[0] == End &&
+          Op.Inputs[1] == First && (!Guard || Guard == &B))
+        Guard = &B;
+      else if (Op.Opcode == NdOp::INT_LESS && Op.Inputs[1] == End &&
+               (!Latch || (Latch == &B && *Back == Op.Inputs[0]))) {
+        Latch = &B;
+        Back = &Op.Inputs[0];
+      } else
+        return false;
+    }
+  }
+  if (!Guard || !Latch || Guard == Latch || Back->Kind != MedVar::Reg ||
+      Back->Size != First.Size || llvm::any_of(F.CallInfos, [&](const auto &C) {
+        return llvm::is_contained(C.Args, End);
+      }))
+    return false;
+
+  const auto Defines = [](const MedBlock &B, const MedVar &V) -> const MedOp * {
+    for (const auto &Op : llvm::reverse(B.Ops))
+      if (!Op.Dead && Op.Output == V)
+        return &Op;
+    return nullptr;
+  };
+  const auto Successor = [&](const MedBlock &B,
+                             bool Taken) -> const MedBlock * {
+    if (B.Ops.empty() || B.Succs.size() != 2)
+      return nullptr;
+    const auto &Br = B.Ops.back();
+    if (Br.Dead || Br.Opcode != NdOp::COND_BR || !Br.Inputs[0].isConst())
+      return nullptr;
+    const auto *Test = Defines(B, Br.Inputs[1]);
+    if (!Test ||
+        Test->Opcode != (Taken ? NdOp::INT_LESS : NdOp::INT_LESSEQUAL) ||
+        Test->Inputs[Taken ? 1 : 0] != End)
+      return nullptr;
+    const MedBlock *Next = nullptr;
+    for (int Id : B.Succs) {
+      if (size_t(Id) >= F.Blocks.size() || F.Blocks[Id].Id != Id)
+        return nullptr;
+      const auto &Dest = F.Blocks[Id];
+      if ((Br.Inputs[0].ConstVal == Dest.StartAddr) == Taken) {
+        if (Next)
+          return nullptr;
+        Next = &Dest;
+      }
+    }
+    return Next;
+  };
+  const auto *Header = Successor(*Latch, true);
+  const auto *Before = Successor(*Guard, false);
+  if (!Header || !Before || Header->Preds.size() != 2 ||
+      !llvm::is_contained(Header->Preds, Latch->Id))
+    return false;
+  // A preheader may compute an invariant after the guard.
+  if (Before != Header &&
+      (Before->Preds.size() != 1 || Before->Preds.front() != Guard->Id ||
+       Before->Succs.size() != 1 || Before->Succs.front() != Header->Id))
+    return false;
+  const auto Init = (Before == Header ? Guard : Before)->Id;
+  const auto *Add = Defines(*Latch, *Back);
+  if (!Add || Add->Opcode != NdOp::INT_ADD || !Add->Inputs[1].isConst() ||
+      Init == Latch->Id || !llvm::is_contained(Header->Preds, Init))
+    return false;
+  const uint64_t Step = Add->Inputs[1].ConstVal;
+  if (!Step || Step > Bytes / 2 || Bytes % Step)
+    return false;
+  for (const auto &P : Header->Phis) {
+    if (P.ExceptionalEntry || P.Args.size() != 2 ||
+        P.Output != Add->Inputs[0] || P.Output.Kind != MedVar::Reg ||
+        P.Output.RegOff != Back->RegOff || P.Output.Size != First.Size)
+      continue;
+    const unsigned I = P.Args[0].first == Init ? 0 : 1;
+    const auto &[SeedId, Seed] = P.Args[I];
+    if (SeedId != Init || P.Args[1 - I].first != Latch->Id ||
+        P.Args[1 - I].second != *Back || Seed.Size != First.Size)
+      return false;
+    if (Seed != First) {
+      const auto *Copy = Defines(F.Blocks.front(), Seed);
+      if (!Copy || Copy->Opcode != NdOp::COPY || Copy->Inputs[0] != First)
+        return false;
+    }
+    return loadsCursorElement(*Header, P.Output, Step);
+  }
+  return false;
+}
+
+void bindX86LinuxCursorArguments(
+    const BinaryImage &Image, const LowBlock &Low, MedOp &Op, MedCallInfo *Call,
+    llvm::MutableArrayRef<MedVar> Args,
+    llvm::function_ref<const MedFunc *(va_t)> Body) {
+  const auto *Sites = Image.X86LinuxSites.get();
+  const auto *Convention =
+      callArgumentConvention(Image.Arch, Image.abiFormat());
+  if (!Sites || !Convention || Args.size() < 2 ||
+      Low.InstructionBoundaries.empty() || !Low.Preds.empty() ||
+      !Low.ExceptionalPreds.empty() || !Low.ExceptionalSuccs.empty() ||
+      Op.ExactArguments || Op.CalleeVariadicFrom >= 0 ||
+      Op.CalleeVariadicRegisterFrom >= 0 || Op.CalleeVectorArgs > 0)
+    return;
+  // Both source routes keep physical parameter order on this path.
+  const auto Regs =
+      Image.Arch == Arch::X86
+          ? Convention->AlternateRegisterOrder
+          : getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat());
+  const auto Count = std::min(Regs.size(), Args.size());
+  if (Args.size() > Count + 1 ||
+      (Call && Call->IntegerRegisterArgCount != int(Count)))
+    return;
+  const unsigned Word = Image.getPointerSize();
+  llvm::SmallVector<unsigned, 2> Pair;
+  for (auto [I, V] : llvm::enumerate(Args)) {
+    if (!V.isConst() || V.Size != Word ||
+        (V.Provenance != ConstantAddressProvenance::Unknown &&
+         !isDataAddressProvenance(V.Provenance)) ||
+        !Image.isDataAddress(V.ConstVal))
+      continue;
+    if (Pair.size() == 2)
+      return;
+    Pair.push_back(I);
+  }
+  if (Pair.size() != 2)
+    return;
+  if (Args[Pair[0]].ConstVal > Args[Pair[1]].ConstVal)
+    std::swap(Pair[0], Pair[1]);
+  auto &Begin = Args[Pair[0]];
+  auto &End = Args[Pair[1]];
+  const auto Lo = Begin.ConstVal, Hi = End.ConstVal,
+             Target = Op.Inputs[0].ConstVal;
+  if (Hi == Lo || Image.functionHasBytePatch(Low.StartAddr) ||
+      Image.functionHasBytePatch(Target) || Image.hasBytePatchIn(Lo, Hi - Lo))
+    return;
+
+  const auto &Instructions = Low.InstructionBoundaries;
+  const auto At = llvm::find_if(
+      Instructions, [&](const auto &I) { return I.Address == Op.Addr; });
+  if (At == Instructions.end() || At == Instructions.begin())
+    return;
+  const auto Source = [&](unsigned I) -> const LowInstructionBoundary * {
+    if (I < Count)
+      return cursorInitializer(Low, NdVar::reg(Regs[I], Word), Args[I].ConstVal,
+                               Image, Op.Addr);
+    // Only a directly pushed first stack word. The saved frame pointer
+    // below that slot must not count as another outgoing argument.
+    if (Image.Arch != Arch::X86 || !Call || Op.IsTailCall ||
+        Call->StackArgumentOffsets.size() != 1 ||
+        Call->StackArgumentOffsets.front() != 0)
+      return nullptr;
+    const auto &Push = *std::prev(At);
+    if (Push.OpCount != 2)
+      return nullptr;
+    const auto &Sub = Low.Ops[Push.FirstOp];
+    const auto &Store = Low.Ops[Push.FirstOp + 1];
+    const auto SP = NdVar::reg(x86reg::RSP, Word);
+    if (Sub.Opcode != NdOp::INT_SUB || Sub.Output != SP ||
+        Sub.Inputs[0] != SP || !Sub.Inputs[1].isConst() ||
+        Sub.Inputs[1].Offset != Word || Store.Opcode != NdOp::STORE ||
+        Store.Inputs[0] != SP || !Store.Inputs[1].isConst() ||
+        Store.Inputs[1].Offset != Args[I].ConstVal ||
+        Store.Inputs[1].Size != Word)
+      return nullptr;
+    return &Push;
+  };
+  const auto *Seed = Source(Pair[0]);
+  const auto *Limit = Source(Pair[1]);
+  if (!Seed || !Limit || Seed == Limit)
+    return;
+  const auto Owner =
+      Sites->immediateOwner(Image, Seed->Address, Seed->Size, 4, Lo);
+  if (!Owner || *Owner == Lo ||
+      (Begin.AddressOwnerVA != InvalidVA && Begin.AddressOwnerVA != *Owner &&
+       Begin.AddressOwnerVA != Lo) ||
+      (End.AddressOwnerVA != InvalidVA && End.AddressOwnerVA != *Owner) ||
+      Owner !=
+          Sites->immediateOwner(Image, Limit->Address, Limit->Size, 4, Hi, Lo))
+    return;
+  // An overlapping record, an alias or even an independent label at
+  // the endpoint makes this interpretation ambiguous.
+  bool Seen = false;
+  for (const auto &S : Image.Symbols) {
+    if (S.IsSection || S.Addr > Hi || (S.Addr < Lo && S.Size <= Lo - S.Addr))
+      continue;
+    if (Seen || S.Addr != Lo || S.Size != Hi - Lo || S.IsFunc ||
+        S.IsBoundaryGuess || S.Origin != NameOrigin::Stated || S.Name.empty())
+      return;
+    Seen = true;
+  }
+  if (!Seen)
+    return;
+  // Do not ask for a signature body until both original fields and
+  // the caller's unchanged machine setup have matched.
+  const auto *F = Body(Target);
+  if (!F || F->SkippedSSA || F->Blocks.empty() ||
+      !F->Blocks.front().Preds.empty() || F->Params.size() != Args.size() ||
+      F->IsVariadic)
+    return;
+  const auto Parameter = [&](unsigned I) -> std::optional<MedVar> {
+    auto P = F->Params[I];
+    if (P.Kind != MedVar::Param || P.Id < 0 || P.SSAVer || P.Size != Word ||
+        P.RegOff != (I < Count ? Regs[I] : kNoParamReg))
+      return std::nullopt;
+    // The register input retains its SSA id; a stack parameter is
+    // already materialized as an argument in the loop comparison.
+    if (I < Count)
+      P.Kind = MedVar::Reg;
+    return P;
+  };
+  const auto First = Parameter(Pair[0]), Last = Parameter(Pair[1]);
+  if (!First || !Last || !walksArgumentRange(*F, *First, *Last, Hi - Lo))
+    return;
+  for (unsigned I : Pair)
+    if (I + 1 < Op.NumInputs && Op.Inputs[I + 1] != Args[I])
+      return;
+  for (unsigned I : Pair) {
+    auto &Arg = Args[I];
+    Arg.Provenance = ConstantAddressProvenance::DataAddress;
+    Arg.AddressOwnerVA = Lo;
+    if (I + 1 < Op.NumInputs)
+      Op.Inputs[I + 1] = Arg;
+  }
+}
 
 bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
                                           const LowOp &LOp) {
@@ -1817,17 +2950,17 @@ static std::optional<uint64_t> i386LinuxJumpRegister(const BinaryImage &Image,
 
 void LowToMedConverter::bindIntegerCall(
     MedBlock &Block, MedOp &MOp, const LowOp &LOp,
-    const FixedIntegerCallArguments &Signature, bool TailCall) {
+    const FixedIntegerCallArguments &Signature, bool TailCall,
+    bool RetainWordSetup) {
   if (Signature.PointerResultRegister)
     MOp.Output = ndVarToMedVar(
         m68k::pointerResult(TargetArch, TargetFormat,
                             *Signature.PointerResultRegister, LOp.Output));
-  MOp.IntegerCallSignature =
-      std::make_shared<FixedIntegerCallArguments>(Signature);
+  auto Bound = std::make_shared<FixedIntegerCallArguments>(Signature);
   MOp.CalleeRegisterArgs = 0;
   MOp.CalleeVectorArgs = 0;
   MOp.CalleeStackArgs = 0;
-  for (const auto &Parameter : Signature.Parameters) {
+  for (auto &Parameter : Bound->Parameters) {
     if (Parameter.Kind == SourceABICarrierKind::Stack) {
       MOp.CalleeStackArgs = Signature.Parameters.size();
       MOp.addInput(loadCallStackArgument(Block, LOp, Parameter.StackOffset,
@@ -1849,18 +2982,32 @@ void LowToMedConverter::bindIntegerCall(
       Block.Ops.push_back(std::move(Join));
       MOp.CalleeRegisterArgs += 2;
     } else {
-      MOp.addInput(ndVarToMedVar(NdVar::reg(
-          Parameter.Register, TargetArch == Arch::AArch64
-                                  ? std::max<uint16_t>(4, Parameter.Bytes)
-                                  : Parameter.Bytes)));
+      uint16_t Bytes = Parameter.Bytes;
+      if (TargetArch == Arch::AArch64)
+        Bytes = std::max<uint16_t>(4, Bytes);
+      else if (Bytes < 4 && RetainWordSetup) {
+        // Linked BTF and regparm declarations describe the object, not
+        // the extension that this caller computed. As for inferred calls,
+        // retain a defined word in this call's binding. Do not widen
+        // the shared callee declaration or another caller's operand.
+        const auto Regs =
+            getTargetRegInfo(TargetArch).integerParamRegs(TargetFormat);
+        const size_t I = MOp.CalleeRegisterArgs;
+        if (I < Regs.size() && I < kTrackedArgSlots &&
+            Regs[I] == Parameter.Register && DispatchCallSetup[I] >= 4)
+          Parameter.Bytes = Bytes = 4;
+      }
+      MOp.addInput(ndVarToMedVar(NdVar::reg(Parameter.Register, Bytes)));
       ++MOp.CalleeRegisterArgs;
     }
   }
+  MOp.IntegerCallSignature = std::move(Bound);
 }
 
 void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
-                                                const LowOp &LOp,
-                                                bool TailCall) {
+                                                const LowOp &LOp, bool TailCall,
+                                                va_t Caller,
+                                                uint8_t LeftByCall) {
   if ((LOp.Opcode != NdOp::CALL && LOp.Opcode != NdOp::INDIR_CALL) ||
       LOp.NumInputs == 0)
     return;
@@ -2000,7 +3147,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       CallEntryIntegerArguments && MOp.NumInputs == 1)
     if (const auto I = CallEntryIntegerArguments->find(ArgumentsKey);
         I != CallEntryIntegerArguments->end()) {
-      bindIntegerCall(Block, MOp, LOp, I->second, TailCall);
+      // Keep explicit kernel ABI adapters and analyst declarations exact.
+      const bool KernelSetup =
+          LinuxCalls && SourceReturnProjectionEnabled && ConstantTarget &&
+          !CallArgumentsFrom &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Key));
+      bindIntegerCall(Block, MOp, LOp, I->second, TailCall, KernelSetup);
     }
   if (Convention && Convention->ImportArgumentsFromPrototype &&
       CallEntryVariadicArguments && MOp.NumInputs == 1)
@@ -2189,6 +3341,40 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
         if (I == Count || ((ForCall >> I) & 1))
           Count = I + 1;
       }
+      // A SysV callee can ignore its last register and still read the stack
+      // argument after it. Require a fixed scalar definition agreeing with
+      // the independently measured stack extent. An engaged zero is the
+      // usual unread positional hole, not a read of a previous call's result.
+      const auto LastRegisterBytes = [&]() -> std::optional<uint8_t> {
+        if (Count + 1 != Slots || !LinuxCalls ||
+            !SourceReturnProjectionEnabled || !ConstantTarget ||
+            CallArgumentsFrom || MayCallAnotherRoutine || GoCallee ||
+            TargetArch != Arch::X64 || !Image || !CallEntryStackArgs ||
+            (UserPrototypeCallees && UserPrototypeCallees->count(Key)) ||
+            (CallVariadicFrom && CallVariadicFrom->count(Key)))
+          return {};
+        auto S = CallEntryStackArgs->find(Key);
+        if (S == CallEntryStackArgs->end() || S->second <= Slots)
+          return {};
+        const auto Bytes =
+            LinuxCalls->fixedParameterBytes(*Image, Key, Count, S->second);
+        if (!Bytes)
+          return {};
+        uint8_t Available = DispatchCallSetup[Count];
+        // A branch can replace an incoming argument on only one edge.
+        // Never use the caller's read width after an intervening clobber.
+        if (!Available && Caller != InvalidVA &&
+            !(LeftByCall & (1u << Count))) {
+          if (CallSummaryKeysRead)
+            CallSummaryKeysRead->insert(Caller);
+          if (auto Own = CallEntryReadGPRs->find(Caller);
+              Own != CallEntryReadGPRs->end())
+            Available = Own->second[ArgRegs[Count] / 8];
+        }
+        return Available >= 4 && Bytes <= Available ? Bytes : 0;
+      }();
+      if (LastRegisterBytes)
+        ++Count;
       // Stack arguments in a positional ABI retain every preceding register
       // position, even when the callee ignores its trailing registers. Bind
       // those holes as unread below, before SSA can attach stale values.
@@ -2216,6 +3402,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
           continue;
         }
         uint8_t Width = R->second[ArgRegs[I] / 8];
+        if (LastRegisterBytes && I == Slots - 1)
+          Width = *LastRegisterBytes;
         if (Width == 0) {
           const bool Tracked = static_cast<size_t>(I) < kTrackedArgSlots;
           const bool CallerSet =
@@ -2233,6 +3421,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
           Width = std::max<uint8_t>(
               Width, std::min<uint16_t>(SetupBytes(I),
                                         VariableCallSetup.HeldBytes[I]));
+        // A byte/halfword read by the callee cannot tell MOVSX from
+        // MOVZX. Retain the x86 kernel ABI word only if the call setup
+        // supplies it; never pull undefined upper bytes into the call.
+        if (Width < 4 && LinuxCalls && SourceReturnProjectionEnabled &&
+            ConstantTarget && I < Slots && DispatchCallSetup[I] >= 4)
+          Width = 4;
         const uint16_t Size = Width <= 1   ? 1
                               : Width <= 2 ? 2
                               : Width <= 4 ? 4
@@ -2349,36 +3543,44 @@ MedFunc
 LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                            BinaryFormat Fmt,
                            const FixedIntegerCallArguments *BoundEntry) {
-  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
-                                   /*ForCallSignature=*/false);
+  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, {BoundEntry});
+}
+
+MedFunc LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
+                                   BinaryFormat Fmt,
+                                   const FixedIntegerCallArguments *BoundEntry,
+                                   const LinuxCallbackSites *Callbacks) {
+  return convertWithUnwindFallback(SourceLow, TheArch, Fmt,
+                                   {BoundEntry, Callbacks});
 }
 
 MedFunc LowToMedConverter::convertCallSignature(const LowFunc &Low,
                                                 Arch TheArch,
                                                 BinaryFormat Fmt) {
-  return convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
-                                   /*ForCallSignature=*/true);
+  return convertWithUnwindFallback(Low, TheArch, Fmt,
+                                   {.ForCallSignature = true});
 }
 
-MedFunc LowToMedConverter::convertWithUnwindFallback(
-    const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
-    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
+MedFunc
+LowToMedConverter::convertWithUnwindFallback(const LowFunc &SourceLow,
+                                             Arch TheArch, BinaryFormat Fmt,
+                                             const ConversionInputs &Bindings) {
   SEHLocalUnwindExitsEnabled = true;
   ModeledSEHLocalUnwindExits = false;
   try {
-    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry,
-                           ForCallSignature);
+    return convertFunction(SourceLow, TheArch, Fmt, Bindings);
   } catch (const LowToMedConversionError &) {
     if (!ModeledSEHLocalUnwindExits)
       throw;
   }
   SEHLocalUnwindExitsEnabled = false;
-  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
+  return convertFunction(SourceLow, TheArch, Fmt, Bindings);
 }
 
-MedFunc LowToMedConverter::convertFunction(
-    const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
-    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
+MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
+                                           Arch TheArch, BinaryFormat Fmt,
+                                           const ConversionInputs &Bindings) {
+  auto BoundEntry = Bindings.Entry;
   TargetArch = TheArch;
   TargetFormat = Fmt;
   auto Physical = Image && TheArch == Arch::X86 && Fmt == BinaryFormat::COFF
@@ -2925,6 +4127,9 @@ MedFunc LowToMedConverter::convertFunction(
   Func.Entry = Low.Entry;
   Func.Name = Low.Name;
   Func.JumpTables = Low.JumpTables;
+  if (TheArch == Arch::AArch64 && Image && Image->AArch64LinuxKernel &&
+      !Func.JumpTables.empty() && !Low.UnsafeIndirectBranchAddresses.empty())
+    bindAArch64KernelOffsets(Func, Low, *Image);
   Func.JumpTables.insert(Func.JumpTables.end(), Low.ValueDispatches.begin(),
                          Low.ValueDispatches.end());
   Func.ModuleAnalysisRoots = Low.ModuleAnalysisRoots;
@@ -3217,6 +4422,14 @@ MedFunc LowToMedConverter::convertFunction(
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
   X86LinuxCalls::UnchangedGPRs CallbackTransit;
   bool HasMixedEfiCall = false;
+  const auto *AddressSites = LinuxCalls && SourceReturnProjectionEnabled &&
+                                     Image->LoadsAtLinkAddress &&
+                                     !Image->IsRelocatable
+                                 ? Image->X86LinuxSites.get()
+                                 : nullptr;
+  const bool CheckAddressSeeds =
+      AddressSites && !AddressSites->CodeRelocations.empty();
+  bool HasAddressSeed = false;
 
   std::map<ImportedCallSlotFacts::Operation, MedVar> ImportSnapshots;
   for (const auto &[Load, Definition] : CachedImports.Reloads) {
@@ -3287,6 +4500,13 @@ MedFunc LowToMedConverter::convertFunction(
       Image && TheArch == Arch::AArch64 && SourceReturnProjectionEnabled
           ? detail::shadowCallStackAccesses(*Image, Low)
           : detail::ShadowCallStackAccesses();
+  llvm::SmallDenseMap<va_t, va_t, 4> TerminalCalls;
+  const auto *LoadPatches =
+      Image && TheArch == Arch::AArch64 && SourceReturnProjectionEnabled &&
+              Image->AArch64LinuxKernel &&
+              !Image->AArch64LinuxKernel->LoadAlternatives.empty()
+          ? Image->AArch64LinuxKernel.get()
+          : nullptr;
   detail::I386LinuxStackCall IRQ;
   llvm::ArrayRef<LowOp> IRQ64;
   if (LinuxCalls && Image && SourceReturnProjectionEnabled &&
@@ -3326,6 +4546,7 @@ MedFunc LowToMedConverter::convertFunction(
     }
   }
   llvm::SmallVector<va_t, 2> LinuxWideSites;
+  uint32_t LinuxByteSite = 0;
   std::optional<std::map<const LowOp *, uint64_t>> XenSelectors;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
@@ -3343,6 +4564,7 @@ MedFunc LowToMedConverter::convertFunction(
 
     // MB only grows while its operations are converted.
     PreSSAMedCallTargets CallTargets(TheArch, Image);
+    std::optional<MedVar> CounterInput;
     std::optional<m68k::LoopTargets> LoopTargets;
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
@@ -3618,8 +4840,71 @@ MedFunc LowToMedConverter::convertFunction(
         MB.Ops.push_back(std::move(Result));
       }
       MOp.Opcode = LOp.Opcode;
+      using LoadForm = AArch64LinuxKernelMetadata::LoadAlternative::Form;
+      // Keep the per-CPU offset read on its original PC. An optional
+      // capability on MRS selects TPIDR_EL2 instead of TPIDR_EL1, with
+      // no extra branch or speculative read of either register.
+      if (LoadPatches && LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs == 2 &&
+          LOp.Inputs[0] == NdVar::cst(unsigned(Intrinsic::Mrs), 2) &&
+          LOp.Inputs[1] == NdVar::scalar(kAArch64LinuxPerCPUField, 2) &&
+          LOp.Output.Size == 8) {
+        if (const auto *Patch = LoadPatches->loadAlternative(*Image, LOp.Addr);
+            Patch && Patch->Kind == LoadForm::PerCPU) {
+          MOp.Addr = LOp.Addr;
+          MOp.OriginSeq = LOp.Seq;
+          MOp.Output = ndVarToMedVar(LOp.Output);
+          MOp.addInput(ndVarToMedVar(LOp.Inputs[0]));
+          MOp.addInput(ndVarToMedVar(LOp.Inputs[1]));
+          MOp.addInput(MedVar::makeConst(Patch->Capability, 4));
+          MB.Ops.push_back(std::move(MOp));
+          continue;
+        }
+      }
+      // The physical load still owns the address, width and destination;
+      // only its ordering changes at boot. Keep exactly one value and one
+      // memory access without introducing a diamond at every READ_ONCE.
+      if (LoadPatches && LOp.Opcode == NdOp::LOAD && LOp.NumInputs == 1 &&
+          LOp.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        if (const auto *Patch = LoadPatches->loadAlternative(*Image, LOp.Addr);
+            Patch && Patch->Kind != LoadForm::PerCPU &&
+            LOp.Output.Size == Patch->Bytes &&
+            LOp.MemoryOrdering == (Patch->Kind == LoadForm::RCpc
+                                       ? NdMemoryOrdering::Acquire
+                                       : NdMemoryOrdering::None)) {
+          MOp.Opcode = NdOp::INTRINSIC;
+          MOp.Addr = LOp.Addr;
+          MOp.OriginSeq = LOp.Seq;
+          MOp.Output = ndVarToMedVar(LOp.Output);
+          MOp.addInput(MedVar::makeConst(
+              static_cast<unsigned>(Intrinsic::A64_LinuxAlternativeLoad), 2));
+          MOp.addInput(ndVarToMedVar(LOp.Inputs[0]));
+          MOp.addInput(MedVar::makeConst(Patch->Bytes, 2));
+          MOp.addInput(MedVar::makeConst(Patch->Capability, 4));
+          MOp.addInput(MedVar::makeConst(Patch->Kind == LoadForm::RCpc, 4));
+          MB.Ops.push_back(std::move(MOp));
+          continue;
+        }
+      }
       MOp.MemoryOrdering = LOp.MemoryOrdering;
       MOp.MemoryAddressSpace = LOp.MemoryAddressSpace;
+      // The AArch64 lifter uses its reserved zero-register sink for a
+      // discarded read. Preserve the access without inventing atomics or
+      // strengthening the ordering of an ordinary load.
+      if (LOp.Opcode == NdOp::LOAD && TheArch == Arch::AArch64 &&
+          LOp.Output.isTemp() && LOp.Output.Offset == DiscardXzr32) {
+        if (CounterInput) {
+          MOp.Opcode = NdOp::INTRINSIC;
+          MOp.Addr = LOp.Addr;
+          MOp.OriginSeq = LOp.Seq;
+          MOp.addInput(MedVar::makeConst(
+              static_cast<unsigned>(Intrinsic::A64_CounterOrdering), 2));
+          MOp.addInput(*CounterInput);
+          MB.Ops.push_back(std::move(MOp));
+          CounterInput.reset();
+          continue;
+        }
+        MOp.SourceObserved = true;
+      }
       MOp.Addr = LOp.Addr;
       MOp.OriginSeq = LOp.Seq;
       MOp.IsTailCall = TailCall && (MOp.Opcode == NdOp::CALL ||
@@ -3677,6 +4962,11 @@ MedFunc LowToMedConverter::convertFunction(
               LowOpIndex - Boundary.FirstOp < Boundary.OpCount)
             MOp.DoesNotReturn = hasLowInstructionControlFlag(
                 Boundary.ControlFlags, LowInstructionControlFlag::NoReturn);
+          if (MOp.DoesNotReturn && TheArch == Arch::AArch64 && Image &&
+              Image->AArch64LinuxKernel && SourceReturnProjectionEnabled &&
+              Boundary.Control == LowInstructionControl::Call &&
+              Boundary.Immediate && isUnconditionalNoReturn(Boundary))
+            TerminalCalls.try_emplace(Boundary.Address, *Boundary.Immediate);
           if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
             MOp.DoesNotReturn |= x86_registration::hasNoReturnCallEffect(
                 Low, LB, LowOpIndex, Boundary);
@@ -3702,6 +4992,20 @@ MedFunc LowToMedConverter::convertFunction(
           LOp.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         Scalar = readMIPS16LiteralWord(*Image, LOp.Inputs[0].Offset);
       if (SelfXor) {
+        if (TheArch == Arch::AArch64 && SourceReturnProjectionEnabled &&
+            isAArch64CounterDependency(LB, BoundaryIndex, LowOpIndex)) {
+          // Capture before the XOR: Xd can be Xn. Leave both arithmetic
+          // definitions in place in case the computed SP is used again.
+          MedOp Save;
+          Save.Opcode = NdOp::COPY;
+          Save.Addr = LOp.Addr;
+          Save.Output.Kind = MedVar::Temp;
+          Save.Output.Id = allocVarId();
+          Save.Output.Size = 8;
+          Save.addInput(ndVarToMedVar(LOp.Inputs[0]));
+          CounterInput = Save.Output;
+          MB.Ops.push_back(std::move(Save));
+        }
         MOp.Opcode = NdOp::COPY;
         MOp.addInput(MedVar::makeConst(0, LOp.Output.Size,
                                        ConstantAddressProvenance::Scalar));
@@ -3879,17 +5183,22 @@ MedFunc LowToMedConverter::convertFunction(
                          ABI->second == AArch64LinuxRoutineABI::SmcccSVECheck &&
                          !Image->functionHasBytePatch(Target);
                 });
-          if (const auto Selector = SmcccSelectors->find(&LOp);
-              Selector != SmcccSelectors->end()) {
-            Inputs = aarch64Smccc32BitInputCount(
-                static_cast<uint32_t>(Selector->second));
-            if (Inputs)
-              Size = 4;
-            else if (Id == Intrinsic::Hvc && SourceCallHintsEnabled && Image &&
-                     Image->AArch64LinuxKernel &&
-                     !Image->functionHasBytePatch(Low.Entry))
-              Inputs = Image->AArch64LinuxKernel->kvmHostCallInputCount(
-                  *Image, Selector->second);
+          std::optional<uint64_t> Selector;
+          if (const auto It = SmcccSelectors->find(&LOp);
+              It != SmcccSelectors->end()) {
+            Selector = It->second;
+            Inputs =
+                aarch64Smccc32BitInputCount(static_cast<uint32_t>(*Selector));
+          }
+          if (Inputs)
+            Size = 4;
+          else if (SourceCallHintsEnabled && Image &&
+                   Image->AArch64LinuxKernel &&
+                   !Image->functionHasBytePatch(Low.Entry)) {
+            Inputs = Image->AArch64LinuxKernel->smcccCallInputCount(
+                *Image, Low.Entry, Selector, Id == Intrinsic::Hvc);
+            if (Inputs && Selector && !(*Selector & (uint64_t{1} << 30)))
+              Size = 4; // SMCCC32
           }
         }
         if (Inputs) {
@@ -4004,7 +5313,9 @@ MedFunc LowToMedConverter::convertFunction(
         bindScalarCall(MB, MOp, LOp, *Site->Signature.MIPSScalars, TailCall);
         MOp.SourceCallHint = std::make_shared<const SourceCallTypeHint>(*Site);
       } else if (!bindFormattedCall(MB, MOp, LOp))
-        applyCallRegisterEffect(MB, MOp, LOp, TailCall);
+        applyCallRegisterEffect(MB, MOp, LOp, TailCall,
+                                TrackDispatchArgs ? Low.Entry : InvalidVA,
+                                CallSetup.Leftover);
       // A write barrier defines only the buffer space it returns, in its own
       // register, and returns nothing where it performs the store itself
       // (GoWriteBarrierKind): no result register changes.
@@ -4093,37 +5404,72 @@ MedFunc LowToMedConverter::convertFunction(
         if (auto Args = x86LinuxRestoreTransfer(*Image, Low, LB, LowOpIndex,
                                                 CallTargetWork))
           bindIntegerCall(MB, MOp, LOp, *Args, true);
+      const bool TypedCallbacks =
+          TheArch == Arch::X64 && LinuxCalls && LinuxCalls->Callbacks;
       const bool LookupCallback =
           LinuxCalls &&
-          (LinuxCalls->Callbacks ||
+          (TypedCallbacks ||
+           // A local SMP callback can be forwarded to the following
+           // dispatch even in a kernel without callback type records.
+           (MOp.Opcode == NdOp::INDIR_CALL && !TailCall &&
+            LOp.Inputs[0].isReg() && LB.Succs.size() == 1 &&
+            LowOpIndex + 2 >= LB.Ops.size() &&
+            (LowOpIndex + 1 == LB.Ops.size() ||
+             LB.Ops.back().Opcode == NdOp::BRANCH)) ||
            (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL &&
             LinuxCalls->Direct.contains(Func.Entry)) ||
            (TheArch == Arch::X86 && !TailCall &&
             ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
              (Physical.Opcode == NdOp::INDIR_CALL &&
-              (!LinuxCalls->ApicMethods.empty() ||
+              (LinuxCalls->Callbacks || !LinuxCalls->ApicMethods.empty() ||
                LinuxCalls->Fib6FlushSlot != InvalidVA ||
                X86LinuxCalls::i386MemberCaller(Func.Name))))));
-      if (LinuxCalls && Image && (LookupCallback || LinuxCalls->HyperVPage) &&
+      const bool EventPredicate =
+          TheArch == Arch::X86 && LookupCallback && !TailCall && CachedTarget &&
+          CachedTarget->ThroughSlot && MOp.Opcode == NdOp::INDIR_CALL &&
+          MOp.NumInputs == 1 && LOp.Inputs[0] == NdVar::reg(x86reg::RDX, 4) &&
+          LinuxCalls->isI386EventPredicateSlot(CachedTarget->Address);
+      // A compiler-proved member dispatch still has a mutable target.
+      // Use the same argument, result and clobber path as a known callback.
+      const X86LinuxCall *Member = nullptr;
+      if (Bindings.Callbacks && TheArch == Arch::X86 && !TailCall &&
+          !CachedTarget && LOp.Opcode == NdOp::INDIR_CALL &&
+          LOp.NumInputs == 1 && LOp.Inputs[0].isReg()) {
+        const SourceCallOccurrenceKey Site{LOp.Addr, LOp.Seq, LOp.Opcode,
+                                           std::nullopt};
+        if (const auto I = Bindings.Callbacks->find(Site);
+            I != Bindings.Callbacks->end() &&
+            (!SourceCallSiteHints || !SourceCallSiteHints->contains(Site)))
+          Member = &I->second;
+      }
+      if (LinuxCalls && Image &&
+          (Member || LookupCallback || LinuxCalls->HyperVPage) &&
           SourceReturnProjectionEnabled &&
-          (!CachedTarget ||
+          (!CachedTarget || EventPredicate ||
            (CachedTarget->ThroughSlot &&
-            (((LinuxCalls->Callbacks ||
+            (((TypedCallbacks ||
                LinuxCalls->Fib6FlushSlot == CachedTarget->Address) &&
               Physical.Opcode == NdOp::INDIR_CALL) ||
              LinuxCalls->HyperVPage == CachedTarget->Address))) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
           !MOp.SourceCallHint && !X87Arguments &&
+          // A proven EAX result causes a second conversion of this body.
+          // Its inferred entry type is not an override of the independently
+          // typed callbacks inside it. Keep all explicit contracts in force.
           (!SourceEntryTypeHints ||
-           !SourceEntryTypeHints->contains(Func.Entry)) &&
+           !SourceEntryTypeHints->contains(Func.Entry) ||
+           (TypedCallbacks && ZeroExtendedWordResults &&
+            ZeroExtendedWordResults->contains(Func.Entry))) &&
           (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
         std::optional<X86LinuxCall> ABI;
-        if (LinuxCalls->HyperVPage && !TailCall &&
-            (!UserPrototypeCallees ||
-             !UserPrototypeCallees->count(*LinuxCalls->HyperVPage)) &&
-            (!SourceEntryTypeHints ||
-             !SourceEntryTypeHints->contains(*LinuxCalls->HyperVPage))) {
+        if (Member)
+          ABI = *Member;
+        else if (LinuxCalls->HyperVPage && !TailCall &&
+                 (!UserPrototypeCallees ||
+                  !UserPrototypeCallees->count(*LinuxCalls->HyperVPage)) &&
+                 (!SourceEntryTypeHints ||
+                  !SourceEntryTypeHints->contains(*LinuxCalls->HyperVPage))) {
           ABI = LinuxCalls->hyperVPageCall(
               *Image, Low, LB, LowOpIndex, LOp.Inputs[0],
               CachedTarget ? std::optional<va_t>(CachedTarget->Address)
@@ -4139,7 +5485,8 @@ MedFunc LowToMedConverter::convertFunction(
                   !SourceEntryTypeHints->contains(Slot)) &&
                  !LinuxCalls->ParavirtSites.contains(MOp.Addr);
         };
-        if (!ABI && (CachedTarget || LOp.Inputs[0].isConst())) {
+        if (!ABI && !EventPredicate &&
+            (CachedTarget || LOp.Inputs[0].isConst())) {
           const va_t Slot =
               CachedTarget ? CachedTarget->Address : LOp.Inputs[0].Offset;
           if (MayBindSlot(Slot))
@@ -4149,9 +5496,10 @@ MedFunc LowToMedConverter::convertFunction(
               LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
                                    CallbackWork, CallbackTransit, MayBindSlot);
         if (ABI && (!TailCall || ABI->Result || TheArch == Arch::X64)) {
-          // A sibling transfer still feeds the physical return. As for
-          // direct integer signatures, keep the full AX carrier for a
-          // result. A typed void callback clobbers AX even on a jump;
+          // Keep the full AX carrier for a sibling transfer or an
+          // unproved width. Only a checked i386 register call can
+          // declare AL without defining the rest of EAX. A typed
+          // void callback clobbers AX even on a jump;
           // bindX86LinuxCallContracts rechecks the actual indirect site.
           bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
           if (TheArch == Arch::X86 && ABI->Result && ABI->ResultBytes == 8)
@@ -4159,6 +5507,24 @@ MedFunc LowToMedConverter::convertFunction(
           if (!ABI->Result) {
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
+          } else if (TheArch == Arch::X86 && !TailCall &&
+                     (!CachedTarget || EventPredicate) &&
+                     LOp.Inputs[0].isReg() && ABI->Result == x86reg::RAX &&
+                     ABI->ResultBytes == 1 && !ABI->Preserved) {
+            // TEST AL and an explicit AL extension name the observed
+            // lane. Otherwise keep EAX until every exit has been seen.
+            const auto AL = NdVar::reg(*ABI->Result, 1);
+            const auto *Next = LowOpIndex + 1 < LB.Ops.size()
+                                   ? &LB.Ops[LowOpIndex + 1]
+                                   : nullptr;
+            if (Next && Next->NumInputs && Next->Inputs[0] == AL &&
+                ((Next->Opcode == NdOp::INT_AND && Next->NumInputs == 2 &&
+                  Next->Inputs[1] == AL) ||
+                 Next->Opcode == NdOp::INT_SEXT ||
+                 Next->Opcode == NdOp::INT_ZEXT))
+              MOp.Output = ndVarToMedVar(AL);
+            else
+              LinuxByteSite = MOp.CallSiteId;
           } else if (linkedEAXResult(TheArch, *ABI))
             MOp.Output =
                 ndVarToMedVar(NdVar::reg(*ABI->Result, ABI->ResultBytes));
@@ -4339,9 +5705,11 @@ MedFunc LowToMedConverter::convertFunction(
             // recovering variadic arguments from the caller's stack.
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
-          } else if (Image && TheArch == Arch::X64 &&
-                     (!TailCall || Target == LinuxCalls->ExceptionReturn ||
-                      LinuxCalls->ExceptionFrames.contains(Func.Entry))) {
+          } else if (Image &&
+                     ((TheArch == Arch::X64 &&
+                       (!TailCall || Target == LinuxCalls->ExceptionReturn ||
+                        LinuxCalls->ExceptionFrames.contains(Func.Entry))) ||
+                      (!TailCall && Target == LinuxCalls->XenTrampoline))) {
             // The selector can be copied or scheduled before unrelated
             // stores. Prove the complete AX value at the original occurrence
             // once per function, not from the bytes adjacent to each call.
@@ -4350,7 +5718,8 @@ MedFunc LowToMedConverter::convertFunction(
                 Image->BytePatchRanges.empty()) {
               if (!XenSelectors)
                 XenSelectors = lowIntrinsicRegisterConstants(
-                    Low, NdVar::reg(x86reg::RAX, 8), [Target](const LowOp &Op) {
+                    Low, NdVar::reg(x86reg::RAX, Image->getPointerSize()),
+                    [Target](const LowOp &Op) {
                       return Op.Opcode == NdOp::CALL && Op.NumInputs &&
                              Op.Inputs[0].isConst() &&
                              Op.Inputs[0].Offset == Target;
@@ -4374,8 +5743,8 @@ MedFunc LowToMedConverter::convertFunction(
                   HasMixedEfiCall = true;
                 }
               }
-            } else if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector,
-                                                       SourceSite))
+            } else if (auto ABI = LinuxCalls->siteCall(TheArch, Func, MB, MOp,
+                                                       Selector, SourceSite))
               BindKernel(*ABI);
           }
         } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {
@@ -4452,6 +5821,9 @@ MedFunc LowToMedConverter::convertFunction(
         const auto Id = static_cast<Intrinsic>(LOp.Inputs[0].Offset);
         if (isX86SgxIntrinsic(Id))
           specializeSgxInputs(MB, MOp, Id);
+        if (Id == Intrinsic::Irg && TheArch == Arch::AArch64 &&
+            detail::onlyRandomTagObserved(Low, LB, LowOpIndex, Image))
+          MOp.NumInputs = 1; // No address dependency in the output-only form.
         const uint8_t Count = intrinsicOutputCount(Id);
         for (const auto &Source : collectLowIntrinsicOutputBindings(
                  LOp, llvm::ArrayRef(LB.Ops).drop_front(LowOpIndex + 1), Count))
@@ -4507,6 +5879,17 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.addInput(ImportSnapshots.at(
             {Reload->second.BlockId, Reload->second.OperationIndex}));
       }
+      // Keep the SSA walk off the path of functions with no possible
+      // register seed, including direct-only non-kernel calls.
+      if (CheckAddressSeeds && !HasAddressSeed && MOp.Opcode == NdOp::COPY &&
+          MOp.OriginSeq >= 0 && MOp.Output.Kind == MedVar::Reg &&
+          MOp.Output.Size == ConventionRegs.PointerSize &&
+          MOp.Inputs[0].isConst() && MOp.Inputs[0].Size == MOp.Output.Size &&
+          MOp.Inputs[0].ConstVal &&
+          MOp.Inputs[0].Provenance == ConstantAddressProvenance::Unknown &&
+          (AddressSites->CallbackEntries.contains(MOp.Inputs[0].ConstVal) ||
+           Image->isDataAddress(MOp.Inputs[0].ConstVal)))
+        HasAddressSeed = true;
       MB.Ops.push_back(MOp);
       if (CookieCall)
         for (const auto &[Flag, Bit] : kX86EqualComparisonFlags) {
@@ -4742,22 +6125,75 @@ MedFunc LowToMedConverter::convertFunction(
       const bool SystemContext =
           HasAArch64SystemRegister && TransfersAArch64PlatformRegister;
       std::optional<AArch64LinuxRoutineABI> PhysicalEntryABI;
+      bool KnownKernelABI = false;
+      bool FormatBridge = false;
       if (const auto *Kernel = Image->AArch64LinuxKernel.get()) {
         const auto ABI = Kernel->RoutineABIs.find(Low.Entry);
-        if (ABI != Kernel->RoutineABIs.end() &&
+        KnownKernelABI = ABI != Kernel->RoutineABIs.end();
+        if (KnownKernelABI &&
             (aarch64LinuxHasPhysicalEntry(ABI->second) ||
+             ABI->second == AArch64LinuxRoutineABI::KVMDebugSwitch ||
              aarch64LinuxMemoryRoutine(ABI->second) ||
+             Kernel->ExceptionBodies.contains(Low.Entry) ||
              (HasMatrixTransfer &&
               ABI->second == AArch64LinuxRoutineABI::VoidFunction)))
           PhysicalEntryABI = ABI->second;
-        else if (ABI == Kernel->RoutineABIs.end() &&
-                 Kernel->ColdContinuations.contains(Low.Entry))
+        else if (KnownKernelABI && SourceReturnProjectionEnabled &&
+                 !BoundEntry &&
+                 (ABI->second == AArch64LinuxRoutineABI::Panic ||
+                  ABI->second == AArch64LinuxRoutineABI::Printk) &&
+                 llvm::StringRef(Low.Name).ends_with(".cfi_jt") &&
+                 !Image->functionHasBytePatch(Low.Entry) &&
+                 (!SourceEntryTypeHints ||
+                  !SourceEntryTypeHints->contains(Low.Entry)) &&
+                 (!UserPrototypeCallees ||
+                  !UserPrototypeCallees->contains(Low.Entry))) {
+          // A verified format jump has no va_list. Only the original
+          // transfer preserves every incoming register and stack slot.
+          PhysicalEntryABI = AArch64LinuxRoutineABI::TailBranchContinuation;
+          FormatBridge = true;
+        } else if (!KnownKernelABI &&
+                   Kernel->ColdContinuations.contains(Low.Entry))
           PhysicalEntryABI = AArch64LinuxRoutineABI::TailBranchContinuation;
       }
       if (GeneralBank || SystemContext || PhysicalEntryABI ||
-          (HasAArch64ExceptionReturn && Image->AArch64LinuxKernel))
+          (HasAArch64ExceptionReturn && Image->AArch64LinuxKernel)) {
         Func.AArch64SVEContextRestore =
             recoverAArch64GeneralRegisterContext(Low, *Image, PhysicalEntryABI);
+        if (FormatBridge && Func.AArch64SVEContextRestore) {
+          // The target may inspect X1 and later slots. They belong to the
+          // unnamed suffix, not to the named parameters of the bridge.
+          static const FixedIntegerCallArguments FormatPrefix{
+              {{SourceABICarrierKind::IntegerRegister, a64reg::X0, 0, 8}}};
+          BoundEntry = &FormatPrefix;
+        } else if (PhysicalEntryABI ==
+                       AArch64LinuxRoutineABI::EFIRuntimeWrapper &&
+                   Func.AArch64SVEContextRestore && !BoundEntry) {
+          // Firmware services accept different numbers of arguments. The
+          // physical wrapper forwards X2..X6, not five named parameters.
+          static const FixedIntegerCallArguments EFIPrefix{
+              {{SourceABICarrierKind::IntegerRegister, a64reg::X0, 0, 8},
+               {SourceABICarrierKind::IntegerRegister, a64reg::X1, 0, 8}}};
+          BoundEntry = &EFIPrefix;
+        }
+      } else if (SourceReturnProjectionEnabled && Image->AArch64LinuxKernel &&
+                 !BoundEntry && !Func.SourceTypeHint && !KnownKernelABI &&
+                 (!SourceEntryTypeHints ||
+                  !SourceEntryTypeHints->contains(Low.Entry)) &&
+                 (!UserPrototypeCallees ||
+                  !UserPrototypeCallees->contains(Low.Entry))) {
+        auto Body = recoverAArch64StacklessLinkContext(Low, *Image);
+        if (!Body && Low.Blocks.size() == 1 &&
+            RegVarMap.contains({a64reg::X8, 8}))
+          Body = recoverAArch64RegisterLeaf(Low, *Image);
+        if (Body) {
+          // The physical body reads its own inputs. Do not insert a C
+          // prologue or a synthetic ninth argument for result storage.
+          static const FixedIntegerCallArguments NoCParameters;
+          BoundEntry = &NoCParameters;
+          Func.AArch64SVEContextRestore = std::move(Body);
+        }
+      }
     }
   }
 
@@ -4884,6 +6320,19 @@ MedFunc LowToMedConverter::convertFunction(
             return ndVarToMedVar(NdVar::reg(mipsreg::w(Even), 8));
           });
 
+    // BoundEntry describes input carriers only. It neither proves nor
+    // vetoes an independently checked result. LinuxByteSite already
+    // excludes analyst prototypes and explicit source entry hints.
+    if (LinuxByteSite && !Func.SourceTypeHint &&
+        !LinuxCalls->Direct.contains(Func.Entry) &&
+        Low.hasCompleteLiftCoverage() &&
+        Low.UnsafeIndirectBranchAddresses.empty())
+      if (auto *Call = forwardedByteCall(Func, LinuxByteSite)) {
+        Call->Output = ndVarToMedVar(NdVar::reg(x86reg::RAX, 1));
+        for (auto &Block : Func.Blocks)
+          if (!Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::RETURN)
+            Block.Ops.back().Inputs[0] = Call->Output;
+      }
     const X86LinuxCall *LinuxEntry = nullptr;
     bool XenBridge = false;
     std::optional<X86LinuxCall> Wrapper;
@@ -4909,10 +6358,14 @@ MedFunc LowToMedConverter::convertFunction(
           LinuxCalls->XenTrampoline == Func.Entry &&
           Func.Name == "__SCT__xen_hypercall" && !Func.AnalystStackFrame) {
         Wrapper.emplace();
-        Wrapper->Arguments.Parameters.push_back(
-            {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
+        if (TheArch == Arch::X64)
+          Wrapper->Arguments.Parameters.push_back(
+              {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
+        else
+          Wrapper->Arguments.Parameters.push_back(
+              {SourceABICarrierKind::Stack, 0, 4, 4});
         Wrapper->Result = x86reg::RAX;
-        Wrapper->ResultBytes = 8;
+        Wrapper->ResultBytes = Image->getPointerSize();
         XenBridge = true;
       }
       if (Wrapper ||
@@ -5083,6 +6536,10 @@ MedFunc LowToMedConverter::convertFunction(
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
     buildSsa(Func, UnwindEvidence);
+    if (!TerminalCalls.empty() && Func.CompleteLiftCoverage &&
+        !Func.SkippedSSA && Func.UnsafeIndirectBranchAddresses.empty() &&
+        !Image->functionHasBytePatch(Func.Entry))
+      preserveAArch64TerminalReads(Func, *Image, TerminalCalls);
     const auto MIPSByteTransfer = [&](va_t Slot) {
       if (!Image || !Image->isELF() || Image->IsRelocatable ||
           Image->functionHasBytePatch(Func.Entry) ||
@@ -5210,8 +6667,9 @@ MedFunc LowToMedConverter::convertFunction(
     // Model a call's 64-bit integer return on 32-bit targets (i386 EDX:EAX,
     // ARM32 R1:R0): the lifter did not model the call as defining the high-half
     // register, so reconnect post-call reads of it to the call's high result.
-    modelCallWideIntReturn(Func, TargetArch, nullptr, &SourceLow,
-                           LinuxCalls != nullptr);
+    lowtomed_detail::modelCallWideIntReturn(Func, TargetArch, nullptr,
+                                            &SourceLow, LinuxCalls.get(),
+                                            LinuxCalls != nullptr);
     debugVerifyMedFunc(Func, "modelCallWideIntReturn");
 
     // Post-SSA pass: fix sub-register reads that should reference a loop PHI.
@@ -5347,6 +6805,9 @@ MedFunc LowToMedConverter::convertFunction(
       if (dropIgnoredCpuidSubleaves(Func))
         debugVerifyMedFunc(Func, "dropIgnoredCpuidSubleaves");
 
+    if (HasAddressSeed && !Func.SkippedSSA)
+      bindX86LinuxCalledAddresses(*Image, Low, Func);
+
     // SGX's implicit register dependencies are conditional on EAX. Resolve
     // constant leaf selectors before ABI discovery, so an unused hardware
     // operand cannot become a source parameter or an unknown-register trap.
@@ -5430,7 +6891,8 @@ MedFunc LowToMedConverter::convertFunction(
       // Only drop them if DCE has proved that no flag consumer remains.
       if (Shifted)
         runDce(Func);
-      if (((SourceReturnProjectionEnabled && TheArch == Arch::X64) ||
+      if (((SourceReturnProjectionEnabled &&
+            (TheArch == Arch::X64 || TheArch == Arch::AArch64)) ||
            Shifted) &&
           discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
         runDce(Func);
@@ -5454,7 +6916,8 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
-    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry, ForCallSignature);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry,
+             Bindings.ForCallSignature);
     if (XenBridge)
       Func.IsVariadic = true;
     // An interrupt handler takes no arguments: what it reads of the
@@ -5465,6 +6928,8 @@ MedFunc LowToMedConverter::convertFunction(
     }
     completeX86RegistrationEntryParameters(Func);
     debugVerifyMedFunc(Func, "detectCc");
+    if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA)
+      preserveX86LinuxDiscardedReads(Func, TheArch);
 
     propagate(Func);
     debugVerifyMedFunc(Func, "propagate");
@@ -5654,18 +7119,31 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled) {
       // Wait for copy propagation and dead flag elimination. Otherwise
       // unused carry/borrow calculations look like escaping cursor uses.
-      if (HasSegmentAccess)
-        bindPerCpuOffsets(Func, *Image);
+      const bool HasTable = LinuxCalls->PerCpuOffsetTable != InvalidVA;
+      const bool PerCpu = !Func.SkippedSSA && (HasSegmentAccess || HasTable) &&
+                          !Image->functionHasBytePatch(Func.Entry);
+      if (PerCpu && HasTable)
+        bindIndexedPerCpuBase(Func, *LinuxCalls);
       if (RepeatedCopies >= 2)
         bindLinkedFieldCopies(Func, *Image);
-      if (!Func.SkippedSSA)
-        bindLinkedCursors(Func, *Image, [this] { return allocVarId(); });
+      if (!Func.SkippedSSA) {
+        PerCpuCursors Segments;
+        if (PerCpu && HasTable && HasSegmentAccess)
+          Segments.Objects = LinuxCalls->PerCpuObjects;
+        bindLinkedCursors(Func, Low, *Image, Segments,
+                          [this] { return allocVarId(); });
+        if (PerCpu && HasSegmentAccess)
+          bindPerCpuOffsets(Func, *Image, Segments);
+      }
       if (HasMixedEfiCall && LinuxCalls->foldEfiSelectorSpill(Func)) {
         runDce(Func);
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
       preserveX86LinuxObservations(Func, *Image);
     }
+    if (TheArch == Arch::AArch64 && Image && Image->AArch64LinuxKernel &&
+        SourceReturnProjectionEnabled && !Func.SkippedSSA)
+      preserveAArch64KernelStores(Func);
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
         SourceReturnProjectionEnabled &&
         spu::projectFrame(Func, SourceCalleeFunctions)) {

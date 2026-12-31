@@ -34,6 +34,7 @@
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86NativeFeatures.h"
+#include "../render/X86/X86SystemState.h"
 #include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
 #include "X86/HighCWindowsStartup.h"
@@ -65,6 +66,7 @@
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariadicArguments.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -310,16 +312,21 @@ std::string x86CIntrinsicTargetFeatures(const HighFunc &Func) {
 
 uint16_t pointerBytes(Arch A) { return getTargetRegInfo(A).PointerSize; }
 
-uint16_t countedBytes(const HighExpr &Operand) {
-  if (Operand.Type)
+uint16_t countedBytes(const HighExpr &Operand, Arch A) {
+  if (Operand.Type) {
+    // A tagged address can retain its pointer type through a shift or
+    // mask. A pointer type's default size need not match the target.
+    if (Operand.Type->Kind == NdTypeKind::Ptr)
+      return pointerBytes(A);
     return Operand.Type->Kind == NdTypeKind::Int ? Operand.Type->Size : 0;
+  }
   return Operand.Kind == ExprKind::Var || Operand.Kind == ExprKind::Phi
              ? Operand.Var.Size
              : 0;
 }
 
-unsigned countedBits(const HighExpr &Operand) {
-  switch (countedBytes(Operand)) {
+unsigned countedBits(uint16_t Bytes) {
+  switch (Bytes) {
   case 1:
   case 2:
   case 4:
@@ -6336,16 +6343,27 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   }
   // A piece's name, `result` or a source name such as `arg1` can meet another
   // parameter's name; every parameter keeps its machine name then.
-  std::set<std::string> Spelled;
-  for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
+  const auto NameAt = [&](size_t PI) {
     const std::string &Machine = Func.Params[PI].Name;
-    const std::string Name = !ParamDebugNames[PI].empty() ? ParamDebugNames[PI]
-                             : !Machine.empty() ? Machine
-                                                : "arg" + std::to_string(PI);
-    if (!Spelled.insert(Name).second) {
+    return !ParamDebugNames[PI].empty() ? ParamDebugNames[PI]
+           : !Machine.empty()           ? Machine
+                                        : "arg" + std::to_string(PI);
+  };
+  std::set<std::string> Spelled;
+  for (size_t PI = 0; PI < Func.Params.size(); ++PI)
+    if (!Spelled.insert(NameAt(PI)).second) {
       ParamDebugNames.assign(Func.Params.size(), {});
       break;
     }
+  // A machine name chosen by the fallback can also shadow a type.
+  CProjectionIdentifierAllocator Identifiers;
+  if (!reserveParameterTypeNames(Identifiers, *DebugFn))
+    return;
+  for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
+    const auto Name = NameAt(PI);
+    if (auto Identifier = Identifiers.allocateVerbatim(Name);
+        Identifier != Name)
+      ParamDebugNames[PI] = std::move(Identifier);
   }
 }
 
@@ -7261,6 +7279,7 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   CallResultTypes.clear();
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
+  HasInterruptedEntry = false;
   DeferredUnknownFlags.clear();
   DeferredPartialWidths.clear();
   DeferredFlagConstants.clear();
@@ -7284,11 +7303,18 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   // names before any body analysis so the declaration, uses and local-variable
   // exclusion all observe the same identifier. Debug declarations retain
   // their separate parameter mapping (including hidden result parameters).
-  if (Func.SourceTypeHint && !debugFunction(Func)) {
+  if (Func.SourceTypeHint) {
     CProjectionIdentifierAllocator Identifiers;
+    reserveParameterTypeNames(Identifiers, Func.SourceTypeHint->ReturnType);
     for (const auto &Param : Func.Params)
-      if (!Param.Name.empty())
-        Identifiers.allocate(Param.Name, "nd_arg");
+      reserveParameterTypeNames(Identifiers, Param.Type);
+    for (size_t I = 0; I < Func.Params.size(); ++I) {
+      const auto &Name = Func.Params[I].Name;
+      if (!Name.empty())
+        if (auto Identifier = Identifiers.allocate(Name, "nd_arg");
+            Identifier != Name)
+          ParamDisplayNames[static_cast<int>(I)] = std::move(Identifier);
+    }
     for (size_t I = 0; I < Func.Params.size(); ++I)
       if (Func.Params[I].Name.empty())
         ParamDisplayNames[static_cast<int>(I)] =
@@ -7822,6 +7848,9 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
         "where no entry can move it");
   const std::string ResultEntryName = FName;
   std::string ResultEntry;
+  if (ResultRegister &&
+      *ResultRegister >= kAArch64CallWithResultIntegerArguments)
+    noteAArch64ABISupport(Opts);
   if (ResultRegister)
     FName = kAArch64IndirectResultBodyPrefix + FName;
 
@@ -7933,7 +7962,14 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       OS << "/* Physical Linux entry: incoming registers and stack, not a C "
             "call. */\n"
             "__attribute__((naked)) ";
-    if (UD0Entry || Func.AArch64SVEContextRestore)
+    if (Func.AArch64SVEContextRestore && Opts.Image &&
+        Opts.Image->AArch64LinuxKernel &&
+        Opts.Image->AArch64LinuxKernel->isExceptionVectorTable(Func.Entry))
+      OS << "__attribute__((aligned("
+         << AArch64LinuxKernelMetadata::VectorAlignment << "))) ";
+    const bool VariadicBridge =
+        Func.AArch64SVEContextRestore && Func.IsVariadic;
+    if (UD0Entry || (Func.AArch64SVEContextRestore && !VariadicBridge))
       OS << "__attribute__((naked)) ";
     if (RecordEntry) {
       OS << RecordEntry->Declaration << ";\n";
@@ -8103,6 +8139,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         ResultRegister ? ResultEntryName + Declarator.substr(FName.size())
                        : std::string();
     llvm::raw_string_ostream EntryOS(ResultEntry);
+    std::string BridgeSymbol;
     if (linksSelectedDefinition(Func.Entry) && Opts.Image && Func.Entry &&
         !PrecallEntry && !RecordEntry && !HeaderRoutineCopies.count(&Func))
       if (const std::string &Symbol = imageFunctionNameAt(Func.Entry);
@@ -8119,6 +8156,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
           OS << declaredAs(ReturnType, Declarator + ")") << " __asm__(\"";
           OS.write_escaped(symbolOfCName(CName, Opts.Format, Opts.TheArch));
           OS << "\");\n";
+          if (VariadicBridge)
+            BridgeSymbol = symbolOfCName(CName, Opts.Format, Opts.TheArch);
         }
       }
     if (ResultRegister)
@@ -8130,13 +8169,46 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     if (ResultRegister)
       OS << "static __attribute__((used)) ";
     const auto Signature = declaredAs(ReturnType, Declarator + ")");
+    // The snapshot thunk forwards platform arguments. Go assembly can
+    // preserve the same registers but uses its own entry contract.
+    if (Opts.TheArch == Arch::X64 && !CapturedEntryRegisters.empty() &&
+        (!Opts.Image || !isGoCode(*Opts.Image, Func.Entry)) && !EntryStack &&
+        !Indirect && !RecordEntry && !PrecallEntry && !Func.DoesNotReturn &&
+        !Func.UsesNativeVariadicStack && TargetFeatures.empty() &&
+        conventionPrefix(Func, DebugFn).empty() &&
+        Emitted == ParamIndices.size() && ReturnType) {
+      auto Word = [](const TypeRef &T) {
+        return T &&
+               (T->Kind == NdTypeKind::Int || T->Kind == NdTypeKind::Ptr) &&
+               T->Size <= 8;
+      };
+      if ((ReturnType->Kind == NdTypeKind::Void || Word(ReturnType)) &&
+          llvm::all_of(ParamIndices, [&](size_t I) {
+            return Word(emittedParamType(Func, I));
+          })) {
+        llvm::SmallVector<uint64_t, 8> Registers(CapturedEntryRegisters.begin(),
+                                                 CapturedEntryRegisters.end());
+        HasInterruptedEntry =
+            writeX64InterruptedEntry(OS, Signature, FName, typeToC(ReturnType),
+                                     Declarator + ")", Emitted, Registers);
+      }
+    }
     const auto *First =
         Func.Body.empty() ? nullptr : Func.Body.front().Val.get();
-    if (First && Opts.Format == BinaryFormat::COFF &&
-        c_stub::isStartupCapture(Opts.TheArch, Func, *First))
+    if (VariadicBridge) {
+      if (BridgeSymbol.empty()) {
+        OS << Signature << ";\n";
+        BridgeSymbol = FName;
+      }
+      writeAArch64VariadicBridge(OS,
+                                 GlobalIdentifierAllocator.allocate(
+                                     "__neverd_tail_" + FName, "nd_tail"),
+                                 BridgeSymbol);
+    } else if (First && Opts.Format == BinaryFormat::COFF &&
+               c_stub::isStartupCapture(Opts.TheArch, Func, *First))
       c_stub::writeStartupEntry(OS, Opts.TheArch, Signature, FName,
                                 typeToC(ReturnType));
-    else
+    else if (!HasInterruptedEntry)
       OS << Signature << " {\n";
     if (auto It = Win32CxxBodies.find(&Func);
         It != Win32CxxBodies.end() &&

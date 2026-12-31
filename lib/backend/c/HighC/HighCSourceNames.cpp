@@ -115,6 +115,7 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
   std::function<void(const HighExpr &)> VisitExpr = [&](const HighExpr &E) {
     Visit(E.Type);
     Visit(E.SourcePointerType);
+    Visit(E.SourceCalleeType);
     Visit(globalPointerType(E));
     if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
         !E.IsIndirectCall && !E.SourceCallHint) {
@@ -306,9 +307,12 @@ void HighCWriter::writeSourceRecordDeclarations(
             CallTargets.count(Name) || AddressTakenFunctions.count(Name) ||
             Defined.count(Name) || GlobalIdentifierAllocator.holds(Name) ||
             libc::headerOfDataObject(Name) || libc::isKnownFunction(Name);
-        if (Ordinary)
-          TagRecords.emplace(Name, Union);
-        else if (Declared.insert(Name).second) {
+        if (Ordinary) {
+          // Without a file-scope declaration, a tag first named inside a
+          // parameter list cannot be shared with the function definition.
+          if (TagRecords.emplace(Name, Union).second)
+            OS << Keyword << " " << Name << ";\n";
+        } else if (Declared.insert(Name).second) {
           // A header the unit includes names some records by a typedef
           // alone, which the unit spells them by.
           if (!llvm::is_contained(RecordDefinitions.HeaderTypedefs, Name))
@@ -341,6 +345,9 @@ void HighCWriter::writeSourceRecordDeclarations(
   std::function<void(const ExprPtr &)> VisitCalls = [&](const ExprPtr &E) {
     if (!firstVisitThroughOwner(E, SeenExpressions))
       return;
+    // A checked external prototype can name a record even when the
+    // argument expression that feeds it is still a machine word.
+    Visit(E->SourceCalleeType);
     if (E->SourceCallHint) {
       Visit(E->SourceCallHint->Signature.ReturnType);
       for (const auto &Parameter : E->SourceCallHint->Signature.Parameters)

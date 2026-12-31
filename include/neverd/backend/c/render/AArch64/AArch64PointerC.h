@@ -25,7 +25,9 @@ namespace neverd {
 
 inline bool aarch64PointerCRequiresDiscard(Intrinsic Id) {
   return isAArch64PAuthIntrinsic(Id) || aarch64CPAOperation(Id).has_value() ||
-         isAArch64PAuthLoadIntrinsic(Id) ||
+         Id == Intrinsic::Ldgm || Id == Intrinsic::A64_LinuxFaultLoad ||
+         Id == Intrinsic::A64_LinuxFaultStore ||
+         Id == Intrinsic::A64_LinuxKVMAT || isAArch64PAuthLoadIntrinsic(Id) ||
          isAArch64AddressMemoryIntrinsic(Id) ||
          isAArch64WritebackMemoryIntrinsic(Id);
 }

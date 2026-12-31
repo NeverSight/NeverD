@@ -102,6 +102,8 @@ class SourceFlow {
     const HighStmt *ExpressionStatement = nullptr;
     ExprPtr Test;
     bool PhiCopy = false;
+    /// A removable copy reached in a single source context.
+    bool ConditionalRead = false;
     /// Assigns a call's result to a local.
     bool CallResult = false;
     std::optional<size_t> Definition;
@@ -1348,6 +1350,15 @@ class SourceFlow {
           Nodes[I].Definition && !AddressTaken.count(*Nodes[I].Definition) &&
           !ExceptionUses.count(*Nodes[I].Definition))
         Candidates[Nodes[I].Statement].push_back(I);
+    // A cycle of PHI copies is not itself a read. Propagate demand
+    // through a pure copy only when its destination is live. For a
+    // statement shared by several contexts, keep all the reads until
+    // the existing all-context check can remove the entire statement.
+    for (const auto &Entry : Candidates)
+      if (Entry.second.size() == 1) {
+        auto &Copy = Nodes[Entry.second.front()];
+        Copy.ConditionalRead = Copy.PhiCopy;
+      }
     while (!Candidates.empty()) {
       spend(Nodes.size() * Words);
       std::vector<uint64_t> Live(Nodes.size() * Words, 0);
@@ -1371,12 +1382,18 @@ class SourceFlow {
         Pending.pop_back();
         Queued[Index] = false;
         Outputs(Index);
-        if (auto Definition = Nodes[Index].Definition)
-          Incoming[*Definition / 64] &= ~(uint64_t{1} << (*Definition % 64));
-        for (size_t Use : Nodes[Index].Uses) {
-          spend();
-          Incoming[Use / 64] |= uint64_t{1} << (Use % 64);
+        bool Read = true;
+        if (auto Definition = Nodes[Index].Definition) {
+          auto &Word = Incoming[*Definition / 64];
+          const uint64_t Bit = uint64_t{1} << (*Definition % 64);
+          Read = !Nodes[Index].ConditionalRead || (Word & Bit);
+          Word &= ~Bit;
         }
+        if (Read)
+          for (size_t Use : Nodes[Index].Uses) {
+            spend();
+            Incoming[Use / 64] |= uint64_t{1} << (Use % 64);
+          }
         bool Changed = false;
         spend(Words);
         for (size_t W = 0; W < Words; ++W) {
@@ -1871,12 +1888,14 @@ public:
         DeadResults(DeadResults) {}
 
   /// Whether \p S does nothing but keep a call's result in a local.
+  /// A multi-output assignment also binds the intrinsic's other results.
+  /// Liveness of the scalar destination says nothing about those bindings.
   static bool callResult(const HighStmt &S) {
     return S.Kind == StmtKind::Assign && !S.IsPhiCopy && S.Dst && S.Val &&
            S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Call &&
-           S.Body.empty() && S.ElseBody.empty() && S.Cases.empty() &&
-           S.DefaultBody.empty() && S.EHClauses.empty() &&
-           S.EHClauseBodies.empty() &&
+           S.Val->IntrinsicOutputs.empty() && S.Body.empty() &&
+           S.ElseBody.empty() && S.Cases.empty() && S.DefaultBody.empty() &&
+           S.EHClauses.empty() && S.EHClauseBodies.empty() &&
            S.MemoryOrdering == NdMemoryOrdering::None &&
            S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
   }

@@ -9,10 +9,12 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/Support/raw_ostream.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -117,6 +119,27 @@ TEST(CStringComments, CallArgumentsShowTheStringsTheyPointTo) {
   llvm::raw_string_ostream PlainOS(Plain);
   ASSERT_TRUE(HighCEmitter().emit({F}, PlainOS, Options));
   EXPECT_EQ(Plain.find("GBK"), NotFound) << Plain;
+}
+
+TEST(CStringComments, KernelLogLevelIsPartOfTheStoredMessage) {
+  auto Img = stringImage();
+  auto &Data = Img.Segments.front().Data;
+  constexpr char Message[] = "\0014kernel */ message\n";
+  put(Data, Long, std::string(Message, sizeof(Message)));
+  const va_t Addr = RodataVA + Long;
+  EXPECT_FALSE(imageStringComment(&Img, Addr));
+  Img.Arch = Arch::AArch64;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  EXPECT_EQ(imageStringComment(&Img, Addr),
+            std::optional<std::string>("\"\\0014kernel * / message\\n\""));
+  Data[Long + 1] = 'c';
+  EXPECT_EQ(imageStringComment(&Img, Addr),
+            std::optional<std::string>("\"\\001ckernel * / message\\n\""));
+  Data[Long + 1] = '8';
+  EXPECT_FALSE(imageStringComment(&Img, Addr));
+  Data[Long + 1] = '4';
+  Data[Long + 2] = 0xff;
+  EXPECT_FALSE(imageStringComment(&Img, Addr));
 }
 
 TEST(CStringComments, CommentsStayInsideTheirDelimiters) {

@@ -15,4 +15,6 @@ NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMSourceI386Regparm,
                              "neverd.source.i386_regparm")
 NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMSourceI386ECXArgument,
                              "neverd.source.i386_ecx_argument")
+NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMSourceX86LinuxRegisterHelper,
+                             "neverd.source.x86_linux_register_helper")
 #undef NEVERD_LLVM_SOURCE_TYPE_TEXT

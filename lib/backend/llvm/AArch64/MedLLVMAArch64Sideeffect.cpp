@@ -17,6 +17,9 @@
 
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64CounterOrdering.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxCFI.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64MemoryTag.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
@@ -125,6 +128,23 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
                                           llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
   switch (IC) {
+  case I::A64_LinuxCFIBreak: {
+    const auto Guard = aarch64LinuxCFIBreak(Op);
+    if (!Guard)
+      throw std::invalid_argument(aarch64_linux::BadCFIBreak);
+    auto *Word = Builder.getInt64Ty();
+    const auto reg = [&](const MedVar &Input) -> llvm::Value * {
+      auto *V = getVar(Input, Builder);
+      return V->getType()->isPointerTy() ? Builder.CreatePtrToInt(V, Word) : V;
+    };
+    auto *Ty =
+        llvm::FunctionType::get(Builder.getVoidTy(), {Word, Word}, false);
+    auto *Asm =
+        llvm::InlineAsm::get(Ty, intrinsicInstructionText(I::Brk, Guard->Code),
+                             Guard->constraints(), true);
+    Builder.CreateCall(Asm, {reg(Op.Inputs[2]), reg(Op.Inputs[3])});
+    return true;
+  }
   case I::Brk:
     if (Op.NumInputs != 1) {
       const auto Code = instructionOperand(Op);
@@ -203,6 +223,18 @@ bool MedLLVMEmitter::emitAArch64Exception(const MedOp &Op, Intrinsic IC,
 
 bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
                                            llvm::IRBuilder<> &Builder) {
+  if (IC == Intrinsic::A64_CounterOrdering) {
+    if (Op.Output.Size || !Op.IntrinsicOutputs.empty() || Op.NumInputs != 2 ||
+        Op.Inputs[1].Size != 8)
+      throw std::invalid_argument("malformed AArch64 counter dependency");
+    auto *Word = Builder.getInt64Ty();
+    auto *Type = llvm::FunctionType::get(Word, {Word}, false);
+    auto *Asm = llvm::InlineAsm::get(
+        Type, aarch64CounterOrderingAssembly("$0", "${1:x}"), "=r,r,~{memory}",
+        /*hasSideEffects=*/true);
+    Builder.CreateCall(Asm, {getVar(Op.Inputs[1], Builder)});
+    return true;
+  }
   if (isAArch64AddressStoreIntrinsic(IC) ||
       IC == Intrinsic::A64_ShadowCallStackPush ||
       IC == Intrinsic::A64_WindowsLseProbe || IC == Intrinsic::A64_LsuiAtomic ||
@@ -216,8 +248,13 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
     (void)emitAArch64IntrinsicValue(Op, IC, Builder);
     return true;
   }
-  // An MSR, or a SYS operation (DC, IC, AT, TLBI), the lift kept the field
-  // of runs as itself, with its register operand; it writes no register.
+  if ((IC == Intrinsic::A64_Wfet || IC == Intrinsic::A64_Wfit) &&
+      (Op.Output.Size || !Op.IntrinsicOutputs.empty() || Op.NumInputs != 3 ||
+       !Op.Inputs[1].isConst() || Op.Inputs[2].Size != 8))
+    throw std::invalid_argument("malformed AArch64 timed wait");
+  // The system field retains the instruction and optional input register.
+  // Use the same spelling as HighC, with the features required by the
+  // integrated assembler when generating native code.
   if (Op.Output.Size == 0 && (Op.NumInputs == 2 || Op.NumInputs == 3) &&
       Op.Inputs[1].isConst()) {
     const bool HasRegister = Op.NumInputs == 3;
@@ -234,7 +271,27 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
                       : llvm::ArrayRef<llvm::Type *>(),
           false);
       std::string Constraints = HasRegister ? "r,~{memory}" : "~{memory}";
-      if (IC == Intrinsic::A64_SveRegisterTransfer) {
+      switch (IC) {
+      case Intrinsic::A64_Psb:
+        aarch64_sve::requireFeature(Builder, "+spe");
+        break;
+      case Intrinsic::A64_Tsb:
+        aarch64_sve::requireFeature(Builder, "+tracev8.4");
+        break;
+      case Intrinsic::A64_Sb:
+        aarch64_sve::requireFeature(Builder, "+sb");
+        break;
+      case Intrinsic::A64_Brb:
+        aarch64_sve::requireFeature(Builder, "+brbe");
+        break;
+      case Intrinsic::A64_Wfet:
+      case Intrinsic::A64_Wfit:
+        aarch64_sve::requireFeature(Builder, "+wfxt");
+        break;
+      case Intrinsic::A64_Trcit:
+        aarch64_sve::requireFeature(Builder, "+ite");
+        break;
+      case Intrinsic::A64_SveRegisterTransfer: {
         aarch64_sve::requireFeature(
             Builder, aarch64_sve::isPtrueCounter(Op.Inputs[1].ConstVal)
                          ? "+sme2"
@@ -243,6 +300,10 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
             aarch64SveRegisterTransferClobber(Op.Inputs[1].ConstVal);
         if (!Clobber.empty())
           Constraints += ",~{" + Clobber + "}";
+        break;
+      }
+      default:
+        break;
       }
       Builder.CreateCall(llvm::InlineAsm::get(Type, Asm, Constraints,
                                               /*hasSideEffects=*/true),
@@ -294,9 +355,24 @@ bool MedLLVMEmitter::emitAArch64Sideeffect(const MedOp &Op, Intrinsic IC,
     Builder.CreateCall(Fn, {Value, Pred, Address});
     return true;
   }
+  if (const auto *Tag = aarch64_mte::operation(IC); Tag && !Tag->loadsTags()) {
+    if (Op.NumInputs != 3 || Op.Inputs[1].Size != 8 || Op.Inputs[2].Size != 8)
+      throw std::invalid_argument(aarch64_mte::BadAccess);
+    auto *I64 = Builder.getInt64Ty();
+    auto asRegister = [&](const MedVar &Input) -> llvm::Value * {
+      auto *V = getVar(Input, Builder);
+      return V->getType()->isPointerTy() ? Builder.CreatePtrToInt(V, I64) : V;
+    };
+    auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), {I64, I64}, false);
+    auto *Asm =
+        llvm::InlineAsm::get(Ty, Tag->MachineAsm, Tag->constraints(), true);
+    Builder.CreateCall(Asm,
+                       {asRegister(Op.Inputs[1]), asRegister(Op.Inputs[2])});
+    return true;
+  }
   if (IC == Intrinsic::Stg) {
-    if (Op.NumInputs < 3)
-      return true;
+    if (Op.NumInputs != 3 || Op.Inputs[1].Size != 8 || Op.Inputs[2].Size != 8)
+      throw std::invalid_argument(aarch64_mte::BadAccess);
     auto *PtrTy = llvm::PointerType::getUnqual(*Ctx);
     auto asPointer = [&](const MedVar &Input) -> llvm::Value * {
       llvm::Value *Value = getVar(Input, Builder);

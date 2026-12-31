@@ -316,6 +316,86 @@ int main(void) {
 )");
 }
 
+TEST(HighCIntegerConversion, SharedWordRoundsSurviveWidenedRegisterViews) {
+  MedFunc F;
+  F.Name = "mix_word";
+  F.Entry = 0x1000;
+  F.ReturnType = integer(4, false);
+  MedBlock B;
+  B.Id = 0;
+  B.StartAddr = F.Entry;
+  const auto Word = [](int Id, uint16_t Size = 4) {
+    MedVar V;
+    V.Kind = Id == 0 ? MedVar::Param : MedVar::Temp;
+    V.TheArch = Arch::AArch64;
+    V.Id = Id;
+    V.Size = Size;
+    return V;
+  };
+  const auto Op = [&](NdOp Code, MedVar Dst,
+                      std::initializer_list<MedVar> Sources) {
+    auto &I = B.Ops.emplace_back();
+    I.Opcode = Code;
+    I.Addr = B.StartAddr + 4 * (B.Ops.size() - 1);
+    I.OriginSeq = static_cast<int>(B.Ops.size() - 1);
+    I.Output = Dst;
+    for (auto Input : Sources)
+      I.addInput(Input);
+    return Dst;
+  };
+  auto X = Word(0);
+  F.Params = {X};
+  int Id = 1;
+  // The arithmetic has a single user, but the widened register is read
+  // three times. Inlining through every slice triples the previous round.
+  for (unsigned Round = 0; Round != 10; ++Round) {
+    auto W = Op(NdOp::INT_ADD, Word(Id++), {X, MedVar::makeConst(19, 4)});
+    auto Z = Op(NdOp::INT_ZEXT, Word(Id++, 8), {W});
+    auto A = Op(NdOp::COPY, Word(Id++), {Z});
+    auto Middle = Op(NdOp::COPY, Word(Id++), {Z});
+    auto C = Op(NdOp::COPY, Word(Id++), {Z});
+    auto L = Op(NdOp::INT_LEFT, Word(Id++), {A, MedVar::makeConst(7, 4)});
+    auto R =
+        Op(NdOp::INT_RIGHT, Word(Id++), {Middle, MedVar::makeConst(25, 4)});
+    auto Rot = Op(NdOp::INT_OR, Word(Id++), {L, R});
+    X = Op(NdOp::INT_XOR, Word(Id++), {C, Rot});
+  }
+  auto Result = Word(Id);
+  Result.Kind = MedVar::Reg;
+  Result.RegOff = getTargetRegInfo(Arch::AArch64).IntReturnReg;
+  Result.SSAVer = 1;
+  Op(NdOp::COPY, Result, {X});
+  Op(NdOp::RETURN, {}, {Result});
+  B.EndAddr = B.StartAddr + 4 * B.Ops.size();
+  F.Blocks.push_back(std::move(B));
+  MedToHighConverter Converter;
+  bool KeptCalculation = false;
+  Converter.setStatementObserver([&](const MedOp &I, const HighStmt &S) {
+    // Naming after DCE is too late: the earlier passes already saw
+    // every path to the same value. Keep a round at its definition.
+    if (S.Kind == StmtKind::Assign &&
+        (I.Opcode == NdOp::INT_ADD || I.Opcode == NdOp::INT_XOR))
+      KeptCalculation = true;
+  });
+  const auto High = Converter.convert(F, Arch::AArch64);
+  EXPECT_TRUE(KeptCalculation);
+  const std::string Source = emit(High);
+  compileAndRun(Source + R"(
+int main(void) {
+  const uint32_t xs[] = {0, 1, 0x80000000u, 0x7fffffffu, 0xfffffff1u, 0xffffffffu};
+  for (unsigned i = 0; i < sizeof(xs) / sizeof(xs[0]); ++i) {
+    uint32_t x = xs[i];
+    for (unsigned n = 0; n < 10; ++n) {
+      x += 19u;
+      x ^= (x << 7) | (x >> 25);
+    }
+    if (mix_word(xs[i]) != x) return 1;
+  }
+  return 0;
+}
+)");
+}
+
 TEST(HighCIntegerConversion, SharedFloatingComputationSurvivesRegisterViews) {
   MedFunc F;
   F.Name = "shared_fma";
@@ -969,6 +1049,86 @@ int64_t wide(void) { return INT64_C(0x7FFF800012345678); }
 int narrow(void) { return 5; }
 int main(void) { return probe(0) == 0x7FFF80001234567Dull ? 0 : 1; }
 )");
+}
+
+TEST(HighCIntegerConversion, CallComparisonsRespectThePrintedReturnType) {
+  // The fallback declarations are signed; the in-unit definitions
+  // return unsigned. Neither the IR use nor the literal decides the C type.
+  const TypeRef U32 = integer(4, false);
+  std::vector<HighFunc> Functions;
+  for (bool Defined : {false, true}) {
+    for (unsigned Width : {4u, 8u}) {
+      const bool Wide = Width == 8;
+      const auto U = integer(Width, false);
+      const std::string Prefix = Defined ? "defined_" : "";
+      const std::string Target = Prefix + (Wide ? "wide" : "narrow");
+      const auto Entry = (Wide ? 0x2000u : 0x2010u) + (Defined ? 0x40u : 0);
+      if (Defined) {
+        auto Def = function(Target, U, {result(cast(input(), U))});
+        Def.Entry = Entry;
+        Functions.push_back(std::move(Def));
+      }
+      for (bool Signed : {false, true}) {
+        for (bool Forward : {false, true}) {
+          const auto T = integer(Width, Signed);
+          auto Call = typed(HighExpr::makeCall(Target, Entry, {input()}), T);
+          const auto Value = Forward ? local(1, T) : Call;
+          auto Cmp =
+              Wide ? op(Signed ? NdOp::INT_SLESS : NdOp::INT_LESS,
+                        typed(constant(UINT64_MAX - 16), T), Value,
+                        integer(1, false))
+                   : op(Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL,
+                        Value, typed(constant(17, 4), T), integer(1, false));
+          const std::string Name = Prefix + (Signed ? "signed_" : "bits_") +
+                                   (Wide ? "wide_" : "narrow_") +
+                                   (Forward ? "forward" : "direct");
+          auto F = function(Name, U32, {});
+          F.Entry += 16 * Functions.size();
+          if (Forward)
+            F.Body.push_back(assign(local(1, T), Call));
+          HighStmt If;
+          If.Kind = StmtKind::If;
+          If.Cond = Cmp;
+          If.Body = {result(constant(1, 4))};
+          F.Body.push_back(std::move(If));
+          F.Body.push_back(result(constant(0, 4)));
+          Functions.push_back(std::move(F));
+        }
+      }
+    }
+  }
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit(Functions, Out, Options));
+  compileAndRun(Source + R"C(
+static unsigned calls;
+int64_t wide(uint64_t x) { ++calls; return (int64_t)x; }
+int narrow(uint64_t x) { ++calls; return (int32_t)x; }
+int main(void) {
+  uint64_t xs[] = {0, 1, 17, 18, INT32_MAX, UINT32_MAX, INT64_MAX,
+                   UINT64_C(1) << 63, UINT64_MAX-17, UINT64_MAX-16,
+                   UINT64_MAX-15, UINT64_MAX};
+  for (unsigned i = 0; i != sizeof(xs) / sizeof(xs[0]); ++i) {
+    const uint64_t x = xs[i];
+    const int u64 = (uint64_t)-17 < x, i64 = -17 < (int64_t)x;
+    const int u32 = (uint32_t)x <= 17, i32 = (int32_t)x <= 17;
+    calls = 0;
+    if (bits_wide_direct(x) != u64 || bits_wide_forward(x) != u64 ||
+        signed_wide_direct(x) != i64 || signed_wide_forward(x) != i64 ||
+        bits_narrow_direct(x) != u32 || bits_narrow_forward(x) != u32 ||
+        signed_narrow_direct(x) != i32 || signed_narrow_forward(x) != i32 ||
+        defined_bits_wide_direct(x) != u64 || defined_bits_wide_forward(x) != u64 ||
+        defined_signed_wide_direct(x) != i64 || defined_signed_wide_forward(x) != i64 ||
+        defined_bits_narrow_direct(x) != u32 || defined_bits_narrow_forward(x) != u32 ||
+        defined_signed_narrow_direct(x) != i32 || defined_signed_narrow_forward(x) != i32 ||
+        calls != 8)
+      return 1;
+  }
+  return 0;
+}
+)C");
 }
 
 TEST(HighCIntegerConversion, UndeclaredPairCallsKeepTheirCompleteReturnType) {

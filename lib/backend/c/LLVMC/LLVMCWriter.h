@@ -1707,6 +1707,9 @@ public:
   /// full access, not the pointer, transfer length or a narrow update. A word
   /// beside the objects whose addresses leave the frame is one too.
   std::map<uint64_t, uint16_t> FrameScalarWidths;
+  /// An access at offset zero need not span the entire scalar alloca.
+  /// All views of such a slot share storage, not a scalar SSA home.
+  llvm::SmallPtrSet<const llvm::AllocaInst *, 4> PartialAllocas;
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
@@ -1731,6 +1734,7 @@ public:
   /// remains true when the client preserves its non-void LLVM signature.
   bool ReturnsNoValue = false;
   bool InferredVoid = false;
+  bool HasInterruptedEntry = false;
   int EHTryDepth = 0;
   bool InCxxCleanup = false;
   /// Blocks whose terminator is `llvm.seh.try.begin` or `llvm.seh.try.end`.

@@ -50,7 +50,51 @@ through the GOT, check the relation between the entry function address in
 `$t9`, the established `$gp`, and the loaded slot before naming a callee.
 The GP recovery lives in [PICGlobalPointer.cpp](../../../lib/ir/med/lower/MIPS/PICGlobalPointer.cpp).
 
+For Linux x86 stack protectors, distinguish a userspace TLS load from
+a linked kernel per-CPU load. Verify the guard binding, a full-word save
+and reload of the same private slot, and a mismatch edge to the exact
+terminal failure call. If the stack was realigned, compare the alignment
+origin and displacement, not just two overlapping ranges. Test both a
+direct comparison and an XOR against zero. Only the guard computation
+is incidental: preserve a later EAX write and an independent result in
+EAX when the check uses EDX. Check callers of IPA clones against the
+binary; the source declaration can describe the unspecialized function.
+
+For a separately selected x86 Linux `.cold` continuation, walk the linked
+parent and all reachable side entries in the partition. Require a matching
+guard load and save before the first split, then prove the inherited
+displacement in the same frame at the continuation. A dominating alignment
+may provide a common origin, never an absolute incoming depth. Check that all
+paths still carry the original FP when the save or unwind uses it. Preserve
+the physical SP slot through argument binding. Test both branch polarities:
+the mismatch, not necessarily the taken successor, must reach the exact
+failure call. Leave the check and failure path visible.
+
+Include the i386 ESI identities in both widths of linked jump labels. A
+decoded MOV or LEA without the patch record is not a branch. Balance native
+flags pushes and memory pops; do not mistake POP SP for an ordinary pop.
+Require a proved PVOP site for a mutable slot and the real entry for a
+recursive call. Verify the terminal call on an exception stack against the
+linked definition, including its panic destination and explicit user
+overrides. Test `X86LinuxKernelSource.ColdReturnChecksTheInheritedGuardSlot`,
+`I386ColdFrameFollowsBothJumpLabelIdentities`,
+`TerminalPushedWordsDoNotReachTheColdTransfer` and
+`ColdFrameChecksTheStackOverflowHandlerExit`. Compare HighC and both LLVMC
+modes for the original guard, a changed guard, a neighboring slot, a
+redefined frame pointer and an independent integer result.
+
 ## Verify a change
+
+For arm64 Linux early exits that merge an incoming X0 with a W0 write,
+exercise `check_conditional_word_write` in the Idle group. Poison X0's
+upper half; the bypass must preserve it and the W0 arm must clear it.
+Compare actual reads as well as returns. Move PACIASP/AUTIASP onto one
+arm. Require the low-level edges to prove that X0 survives; never infer
+that a missing definition after a call is an input. Check a real W0
+definition at the join as the narrow-input control. Add a second return
+that defines W0 independently of the join. Vary the out-of-range guard,
+the in-range bypass and the arithmetic arm; neither of the first two
+paths may read a divisor used only on the third.
 
 For an i386 EDX:EAX result, keep the demand for two words separate from
 the proof of each word. Test both asymmetric joins: several guards that

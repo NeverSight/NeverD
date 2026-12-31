@@ -393,10 +393,16 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   CallExpr->IsLocalUnwind =
       Image && Target && isLowSEHLocalUnwindCallee(*Image, Target);
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
-  if (!CallExpr->IsIndirectCall && TargetArch == Arch::X86) {
+  if (!CallExpr->IsIndirectCall &&
+      (TargetArch == Arch::X86 || TargetArch == Arch::X64)) {
     const auto Count = CallExpr->Operands.size();
-    CallExpr->I386Regparm = i386LinuxWordRegparm(Image, CurOp, Count, Info);
-    CallExpr->I386ECXArgument = i386LinuxECXArgument(Image, CurOp, Count);
+    if (TargetArch == Arch::X86) {
+      CallExpr->I386Regparm = i386LinuxWordRegparm(Image, CurOp, Count, Info);
+      CallExpr->I386ECXArgument = i386LinuxECXArgument(Image, CurOp, Count);
+    }
+    CallExpr->X86LinuxRegisterHelper =
+        !Callee.empty() &&
+        x86LinuxRegisterHelperName(Image, CurOp, Count, Callee) == Callee;
   }
   CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
   if (Info) {
@@ -476,6 +482,17 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
     // that representation at the assignment boundary, including when a
     // later pass inlines the call into an arithmetic operand or return.
     S.Val = CallExpr;
+    // A bound word result names W0, even if its C declaration is signed.
+    // The machine assignment writes X0; leave a later SXTW to the caller
+    // instead of sign-extending implicitly at the C assignment or return.
+    if (TargetArch == Arch::AArch64 && CurOp.Output.Kind == MedVar::Reg &&
+        CurOp.Output.RegOff == getTargetRegInfo(TargetArch).IntReturnReg &&
+        CurOp.Output.Size == sizeof(uint64_t) && CallExpr->SourceCalleeType &&
+        CallExpr->Type && CallExpr->Type->Kind == NdTypeKind::Int &&
+        CallExpr->Type->Size == sizeof(uint32_t)) {
+      S.Val = HighExpr::makeUnary(NdOp::INT_ZEXT, S.Val);
+      S.Val->Type = NdType::makeInt(CurOp.Output.Size, false);
+    }
     if (X87Result && !SourceFloat) {
       if (CallExpr->Type && CallExpr->Type->Size != CurOp.Output.Size) {
         S.Val = HighExpr::makeUnary(NdOp::FLOAT_FLOAT2FLOAT, S.Val);

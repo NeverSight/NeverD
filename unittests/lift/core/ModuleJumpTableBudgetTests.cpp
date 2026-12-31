@@ -708,6 +708,127 @@ TEST_F(ModuleJumpTableBudget, UnrelatedDataPointersDoNotRetainEvidence) {
   }
 }
 
+TEST_F(ModuleJumpTableBudget, CountedZeroStoresRetainOnlyTheCoveredBytes) {
+  constexpr va_t Code = 0x10000, First = 0x21000, End = 0x22000;
+  // The pointer, end and counter need not be ABI argument registers. Use
+  // two pairs per iteration, and place distinct owners in the same segment.
+  const std::vector<uint32_t> Words{
+      0xb000008a, // adrp x10, 0x21000
+      0xd000008b, // adrp x11, 0x22000
+      0xcb0a016e, // sub x14, x11, x10
+      0xa8817d5f, // stp xzr, xzr, [x10], #16
+      0xa8817d5f, // stp xzr, xzr, [x10], #16
+      0xf10081ce, // subs x14, x14, #32
+      0x54ffffa1, // b.ne .-12
+      0xd65f03c0  // ret
+  };
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  Img.Base = Code;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Img.AArch64LinuxKernel = Kernel;
+  Img.addSegment("data", First - 0x1000, 0x12000,
+                 SegmentFlags::Readable | SegmentFlags::Writable)
+      .Data.resize(0x12000);
+  auto &Text =
+      Img.addSegment("text", Code, Words.size() * 4,
+                     SegmentFlags::Readable | SegmentFlags::Executable);
+  Text.FileSz = Text.Size;
+  Text.Data.resize(Text.Size);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img.Arch));
+  auto Lift = [&](const std::vector<uint32_t> &Source) {
+    for (size_t I = 0; I < Source.size(); ++I)
+      writeLE<uint32_t>(&Text.Data[4 * I], Source[I]);
+    CFGBuilder Builder;
+    return Builder.build(Img, Dec, Code, "clear");
+  };
+  auto Unsafe = [&](const LowFunc &F, va_t Slot) {
+    auto Owner = ordinaryPadding(1);
+    auto &T = Owner.JumpTables.emplace_back();
+    T.InsnAddr = Owner.Entry;
+    T.StorageRanges.push_back({Slot, 4, 4, 1});
+    auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {Owner, F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(Owner.Entry);
+  };
+  LowFunc F = Lift(Words);
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  ASSERT_EQ(F.Blocks.size(), 3u);
+  EXPECT_FALSE(Unsafe(F, First - 8));
+  EXPECT_TRUE(Unsafe(F, First));
+  EXPECT_TRUE(Unsafe(F, End - 4)); // last lane of the last iteration
+  EXPECT_FALSE(Unsafe(F, End));
+
+  // The final recording pass charges image queries as well as operations.
+  // Exhaustion is not a failed pattern match: otherwise a late parallel
+  // worker could skip a charge already paid by an earlier one.
+  auto Owner = ordinaryPadding(1);
+  auto &Table = Owner.JumpTables.emplace_back();
+  Table.InsnAddr = Owner.Entry;
+  Table.StorageRanges.push_back({End, 4, 4, 1});
+  Img.Sections.resize(4096);
+  const auto Small = pipeline_detail::arbitrateModuleJumpTablesForTesting(
+      Img, {Owner, F}, 1024);
+  EXPECT_FALSE(Small.AnalysisComplete);
+  EXPECT_TRUE(Small.UnsafeBranches.contains(Owner.Entry));
+  EXPECT_FALSE(Unsafe(F, End));
+  Img.Sections.clear();
+
+  Img.BytePatchRanges.emplace_back(Code + 4, 1);
+  EXPECT_TRUE(Unsafe(F, End));
+  Img.BytePatchRanges.clear();
+  Kernel->AlternativeSites.emplace_back(Code + 16, Code + 20);
+  EXPECT_TRUE(Unsafe(F, End));
+  Kernel->AlternativeSites.clear();
+  // Transfers from another function can bypass part of the preheader
+  // without being a predecessor in this entry's CFG.
+  Kernel->JumpLabels.push_back({Code - 8, Code + 4, 0, 0, true});
+  EXPECT_TRUE(Unsafe(F, End));
+  Kernel->JumpLabels.clear();
+  Kernel->ReplacementTransfers.push_back({Code - 8, Code - 4, Code + 8, false});
+  EXPECT_TRUE(Unsafe(F, End));
+  Kernel->ReplacementTransfers.clear();
+  Kernel->Alternatives.push_back({Code - 8, Code - 4, Code + 8, 0, 1, 4});
+  EXPECT_TRUE(Unsafe(F, End));
+  Kernel->Alternatives.clear();
+  Kernel->ExceptionSites.push_back(
+      {Code - 4, Code + 12, Code - 16, AArch64LinuxExceptionSite::Legacy});
+  EXPECT_TRUE(Unsafe(F, End));
+  Kernel->ExceptionSites.front().Fixup = Code;
+  EXPECT_FALSE(Unsafe(F, End));
+  Kernel->ExceptionSites.clear();
+  Img.DataInCode.insert(Code + 5);
+  EXPECT_TRUE(Unsafe(F, End));
+  Img.DataInCode.clear();
+  F.ModuleAnalysisRoots.insert(Code);
+  F.ModuleAnalysisRoots.insert(Code + 12);
+  EXPECT_TRUE(Unsafe(F, End));
+  F.ModuleAnalysisRoots.erase(Code + 12);
+  Img.addSymbol("second", Code + 4, 4, true);
+  EXPECT_TRUE(Unsafe(F, End));
+  Img.Symbols.pop_back();
+  EXPECT_FALSE(Unsafe(F, End));
+
+  auto Reject = [&](unsigned I, uint32_t Word) {
+    auto Bad = Words;
+    Bad[I] = Word;
+    SCOPED_TRACE(Word);
+    EXPECT_TRUE(Unsafe(Lift(Bad), First - 8));
+  };
+  Reject(1, 0xb000008b); // zero length: B.NE would underflow
+  Reject(1, 0xb000010b); // 65536 bytes cannot fit in ModuleAddressUse
+  Reject(1, 0x1009002b); // ADR to a non-multiple of the stride
+  Reject(2, 0xcb0a016d); // count defined in another register
+  Reject(4, 0xa881795f); // one source is not XZR
+  Reject(4, 0xa8827d5f); // skips sixteen bytes
+  Reject(5, 0xf10101ce); // decrements by 64, advances by 32
+  Reject(6, 0x54ffffa0); // B.EQ instead of B.NE
+}
+
 TEST_F(ModuleJumpTableBudget, TraceSystemPointerMustNameTheAdjacentObject) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
@@ -715,8 +836,8 @@ TEST_F(ModuleJumpTableBudget, TraceSystemPointerMustNameTheAdjacentObject) {
   Img.Format = BinaryFormat::ELF;
   Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
   constexpr va_t Table = 0x1000, String = Table + 16, Class = 0x1040;
-  constexpr va_t Probe = 0x2000;
-  Img.addSegment("text", Probe, 4,
+  constexpr va_t Probe = 0x2000, Thunk = Probe + 8;
+  Img.addSegment("text", Probe, 16,
                  SegmentFlags::Readable | SegmentFlags::Executable);
   auto &Data = Img.addSegment("data", Table, 128,
                               SegmentFlags::Readable | SegmentFlags::Writable)
@@ -759,9 +880,460 @@ TEST_F(ModuleJumpTableBudget, TraceSystemPointerMustNameTheAdjacentObject) {
   JT.StorageRanges.front().PhysicalSlotCount = 5;
   EXPECT_TRUE(Unsafe());
   JT.StorageRanges.front().PhysicalSlotCount = 4;
+  // CFI takes the address of BTI c; B probe. Require both the real
+  // callee and its exact LTO alias, not just the .cfi_jt spelling.
+  auto &Text = Img.Segments.front();
+  Text.FileSz = 16;
+  Text.Data.resize(16);
+  writeLE<uint32_t>(&Text.Data[8], 0xd503245f);  // bti c
+  writeLE<uint32_t>(&Text.Data[12], 0x17fffffd); // b probe
+  writeLE<uint64_t>(&Data[Class + 8 - Table], Thunk);
+  const std::string Local =
+      "trace_event_raw_event_sample.0123456789abcdef0123456789abcdef";
+  Img.addSymbol("__cfi_jt_start", Thunk);
+  Img.addSymbol("__cfi_jt_end", Thunk + 8);
+  Img.addSymbol(Local + ".cfi_jt", Thunk, 8, true);
+  EXPECT_TRUE(Unsafe());
+  Img.addSymbol(Local, Probe, 4, true);
+  EXPECT_FALSE(Unsafe());
+  writeLE<uint32_t>(&Text.Data[12], 0x17fffffe); // wrong target
+  EXPECT_TRUE(Unsafe());
+  writeLE<uint32_t>(&Text.Data[12], 0x97fffffd); // bl probe
+  EXPECT_TRUE(Unsafe());
+  writeLE<uint32_t>(&Text.Data[12], 0x17fffffd);
+  Img.Symbols.back().Name.back() = '0'; // conflicting LTO identity
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Name = Local;
+  // Some older Clang builds retain only the two $hash symbols. Dotted
+  // aliases still need the plain name; mixed or conflicting hashes fail.
+  Img.Symbols[2].Name = "unrelated";
+  EXPECT_TRUE(Unsafe());
+  const std::string Legacy =
+      "trace_event_raw_event_sample$0123456789abcdef0123456789abcdef";
+  Img.Symbols.back().Name = Legacy;
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[Img.Symbols.size() - 2].Name = Legacy + ".cfi_jt";
+  EXPECT_FALSE(Unsafe());
+  Img.Symbols.back().Name.back() = '0';
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[2].Name = "trace_event_raw_event_sample";
+  Img.Symbols[Img.Symbols.size() - 2].Name = Local + ".cfi_jt";
+  Img.Symbols.back().Name = Local;
+  Img.addSymbol("trace_event_raw_event_other", Probe, 4, true);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  EXPECT_FALSE(Unsafe());
+  auto Metadata = std::make_shared<AArch64LinuxKernelMetadata>();
+  Metadata->JumpLabels.push_back({Thunk + 4, Probe + 4, 0, 0, true});
+  Img.AArch64LinuxKernel = Metadata;
+  EXPECT_TRUE(Unsafe());
+  Metadata->JumpLabels.clear();
+  // Non-control replacements and opaque callbacks remain physical
+  // patch sites even if neither contributes a decoded alternative.
+  Metadata->AlternativeSites.emplace_back(Thunk + 4, Thunk + 8);
+  EXPECT_TRUE(Unsafe());
+  Metadata->AlternativeSites.front() = {Thunk - 4, Thunk};
+  EXPECT_FALSE(Unsafe());
+  Metadata->AlternativeSites.clear();
+  auto &Alt = Metadata->Alternatives.emplace_back();
+  Alt.Site = Thunk - 4;
+  Alt.Size = 8;
+  EXPECT_TRUE(Unsafe());
+  Alt.Size = 4;
+  EXPECT_FALSE(Unsafe());
   // An independent pointer with the very same bits is still unclassified.
   writeLE<uint64_t>(&Data[Class + 16 - Table], String);
   Img.DataPtrRelocSlots.insert(Class + 16);
+  EXPECT_TRUE(Unsafe());
+}
+
+TEST_F(ModuleJumpTableBudget, TraceEvalMapRequiresTheLinkedEnumAndClass) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  constexpr va_t Table = 0x1000, System = Table + 16, Enum = Table + 24;
+  constexpr va_t Class = Table + 32, Map = Table + 104, Slot = Table + 128;
+  constexpr va_t Probe = 0x2000;
+  Img.addSegment("text", Probe, 4,
+                 SegmentFlags::Readable | SegmentFlags::Executable);
+  auto &Data = Img.addSegment("data", Table, 160,
+                              SegmentFlags::Readable | SegmentFlags::Writable)
+                   .Data;
+  Data.resize(160);
+  Data[System - Table] = 'x';
+  Data[Enum - Table] = 'A';
+  auto Pointer = [&](va_t Field, va_t Target) {
+    writeLE<uint64_t>(&Data[Field - Table], Target);
+    Img.DataPtrRelocSlots.insert(Field);
+  };
+  Img.addSymbol("str__x__trace_system_name", System, 2);
+  Img.addSymbol("event_class_sample", Class, 72);
+  Img.addSymbol("trace_event_raw_event_sample", Probe, 4, true);
+  Pointer(Class, System);
+  writeLE<uint64_t>(&Data[Class + 8 - Table], Probe);
+  Img.CodePtrRelocSlots.insert(Class + 8);
+  Img.addSymbol("__TRACE_SYSTEM_A", Map, 24);
+  Pointer(Map, System);
+  Pointer(Map + 8, Enum);
+  Img.addSymbol("TRACE_SYSTEM_A", Slot, 8);
+  Pointer(Slot, Map);
+  auto F = ordinaryPadding(1);
+  auto &JT = F.JumpTables.emplace_back();
+  JT.InsnAddr = F.Entry;
+  JT.StorageRanges.push_back({Table, 4, 4, 4});
+  auto Unsafe = [&] {
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(F.Entry);
+  };
+  EXPECT_TRUE(Unsafe());
+  Img.addSymbol("__start_ftrace_eval_maps", Slot);
+  Img.addSymbol("__stop_ftrace_eval_maps", Slot + 8);
+  EXPECT_FALSE(Unsafe());
+  Img.Symbols.back().Addr = Slot;
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Addr = Slot + 8;
+  Img.DataPtrRelocSlots.erase(Slot);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.insert(Slot);
+  Img.DataPtrRelocSlots.erase(Map + 8);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.insert(Map + 8);
+  Data[Enum - Table] = 'B';
+  EXPECT_TRUE(Unsafe());
+  Data[Enum - Table] = 'A';
+  Img.Symbols[3].Name = "__TRACE_SYSTEM_B";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[3].Name = "__TRACE_SYSTEM_A";
+  // The linker array uses the token, not the expanded sizeof expression.
+  // An adjacent numeric slot or a malformed spelling must still veto.
+  constexpr va_t Expr = Table + 136;
+  Img.Symbols[3].Name = "__TRACE_SYSTEM___u32";
+  Img.Symbols[4].Name = "TRACE_SYSTEM___u32";
+  Pointer(Map + 8, Expr);
+  constexpr char SizeOf[] = "sizeof(__u32)";
+  std::copy_n(SizeOf, sizeof(SizeOf), &Data[Expr - Table]);
+  writeLE<uint64_t>(&Data[Map + 16 - Table], 4);
+  EXPECT_FALSE(Unsafe());
+  writeLE<uint64_t>(&Data[Map + 16 - Table], 8);
+  EXPECT_TRUE(Unsafe());
+  writeLE<uint64_t>(&Data[Map + 16 - Table], 4);
+  for (size_t I :
+       {size_t{0}, size_t{9}, sizeof(SizeOf) - 2, sizeof(SizeOf) - 1}) {
+    Data[Expr + I - Table] ^= 1;
+    EXPECT_TRUE(Unsafe()) << I;
+    Data[Expr + I - Table] ^= 1;
+  }
+  Img.DataPtrRelocSlots.erase(Map + 8);
+  EXPECT_TRUE(Unsafe());
+  Pointer(Map + 8, Enum);
+  Img.Symbols[3].Name = "__TRACE_SYSTEM_A";
+  Img.Symbols[4].Name = "TRACE_SYSTEM_A";
+  EXPECT_FALSE(Unsafe());
+  // A missing class is not a second proof. Suppress its own pointer
+  // so this negative case can only fail because of the map.
+  Img.DataPtrRelocSlots.erase(Class);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.insert(Class);
+  EXPECT_FALSE(Unsafe());
+  Img.addSymbol("TRACE_SYSTEM_B", Slot, 8);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  // A hyphenated system can be spelled with '_' in its C identifier,
+  // but only when the event group and exact separator agree.
+  Img.Symbols[0].Name = "str__x_y__trace_system_name";
+  Img.Symbols[0].Size = 4;
+  Data[System + 1 - Table] = '-';
+  Data[System + 2 - Table] = 'y';
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[1].Name = "event_class_x_sample";
+  Img.Symbols[2].Name = "trace_event_raw_event_x_sample";
+  EXPECT_FALSE(Unsafe());
+  Data[System + 1 - Table] = 'y';
+  Data[System + 2 - Table] = '-';
+  EXPECT_TRUE(Unsafe());
+  Data[System + 1 - Table] = '-';
+  Data[System + 2 - Table] = 'y';
+  Img.addSymbol("str__x_z__trace_system_name", System, 4);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  Img.addSymbol("str__x_y__trace_system_name", Table + 144, 4);
+  EXPECT_TRUE(Unsafe());
+  // Even an address already disqualified by another label participates
+  // in the uniqueness check, regardless of ELF symbol order.
+  Img.addSymbol("str__x_z__trace_system_name", Table + 144, 4);
+  std::iter_swap(Img.Symbols.end() - 1, Img.Symbols.end() - 2);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  Img.Symbols.pop_back();
+  EXPECT_FALSE(Unsafe());
+  Pointer(Slot + 8, System);
+  EXPECT_TRUE(Unsafe());
+}
+
+TEST_F(ModuleJumpTableBudget, MergedTraceFieldRequiresMatchingEventClass) {
+  for (unsigned ClassSize : {64u, 72u}) {
+    SCOPED_TRACE(ClassSize);
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::ELF;
+    Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    constexpr va_t Table = 0x1000, System = Table + 16, Type = Table + 32;
+    constexpr va_t Class = Table + 64, Array = Table + 144, Probe = 0x2000;
+    Img.addSegment("text", Probe, 4,
+                   SegmentFlags::Readable | SegmentFlags::Executable);
+    auto &Data = Img.addSegment("data", Table, 256,
+                                SegmentFlags::Readable | SegmentFlags::Writable)
+                     .Data;
+    Data.resize(256);
+    Data[System - Table] = 'x';
+    Data[Type - Table] = 'u';
+    auto Pointer = [&](va_t Slot, va_t Address) {
+      writeLE<uint64_t>(&Data[Slot - Table], Address);
+      Img.DataPtrRelocSlots.insert(Slot);
+    };
+    // No system-string symbol remains after literal merging.
+    Img.addSymbol("event_class_x_read", Class, ClassSize);
+    Img.addSymbol("trace_event_raw_event_x_read", Probe, 4, true);
+    Img.addSymbol("trace_event_fields_x_read", Array, 80);
+    Pointer(Class, System);
+    writeLE<uint64_t>(&Data[Class + 8 - Table], Probe);
+    Img.CodePtrRelocSlots.insert(Class + 8);
+    Pointer(Class + ClassSize - 40, Array);
+    const auto Head = Class + ClassSize - 24;
+    Pointer(Head, Head);
+    Pointer(Head + 8, Head);
+    Pointer(Array, Type);
+    Pointer(Array + 8, System);
+    writeLE<uint32_t>(&Data[Array + 16 - Table], 4);
+    writeLE<uint32_t>(&Data[Array + 20 - Table], 4);
+    auto F = ordinaryPadding(1);
+    auto &JT = F.JumpTables.emplace_back();
+    JT.InsnAddr = F.Entry;
+    JT.StorageRanges.push_back({Table, 4, 4, 4});
+    auto Unsafe = [&] {
+      const auto R =
+          pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+      EXPECT_TRUE(R.AnalysisComplete);
+      return R.UnsafeBranches.contains(F.Entry);
+    };
+    EXPECT_FALSE(Unsafe());
+    for (va_t Link : {Head, Head + 8}) {
+      Img.DataPtrRelocSlots.erase(Link);
+      EXPECT_TRUE(Unsafe());
+      Img.DataPtrRelocSlots.insert(Link);
+    }
+    Img.addSymbol("str__y__trace_system_name", System, 2);
+    EXPECT_TRUE(Unsafe());
+    Img.Symbols.pop_back();
+    Img.Symbols.back().Name = "trace_event_fields_x_other";
+    EXPECT_TRUE(Unsafe());
+    Img.Symbols.back().Name = "trace_event_fields_x_read";
+    Img.addSymbol("trace_event_fields_x_other", Array, Img.Symbols.back().Size);
+    EXPECT_TRUE(Unsafe());
+    Img.Symbols.pop_back();
+    Img.addSymbol("event_class_other", Class, ClassSize);
+    EXPECT_TRUE(Unsafe());
+    Img.Symbols.pop_back();
+    Data[Array + 40 - Table] = 1;
+    EXPECT_TRUE(Unsafe());
+    Data[Array + 40 - Table] = 0;
+    Data[System - Table] = 'y';
+    EXPECT_TRUE(Unsafe());
+    Data[System - Table] = 'x';
+    Img.DataPtrRelocSlots.erase(Array + 8);
+    EXPECT_TRUE(Unsafe());
+    Img.DataPtrRelocSlots.insert(Array + 8);
+    EXPECT_FALSE(Unsafe());
+    Pointer(Array + 80, System);
+    EXPECT_TRUE(Unsafe());
+  }
+}
+
+TEST_F(ModuleJumpTableBudget, KernelParamNameRequiresTheWholeRecord) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  constexpr va_t Table = 0x1000, Name = Table + 16, Param = Table + 64;
+  constexpr va_t Ops = Table + 112, Arg = Table + 160;
+  auto &Data = Img.addSegment("data", Table, 192,
+                              SegmentFlags::Readable | SegmentFlags::Writable)
+                   .Data;
+  Data.resize(192);
+  Section Params;
+  Params.Name = "__param";
+  Params.VA = Param;
+  Params.Size = 40;
+  Params.Flags = SegmentFlags::Readable;
+  Img.Sections.push_back(Params);
+  Img.addSymbol("__param_state", Param, 40);
+  Img.addSymbol("param_ops_bool", Ops, 32);
+  constexpr char Text[] = "device.state";
+  Img.addSymbol("__param_str_state", Name, sizeof(Text));
+  std::copy_n(Text, sizeof(Text), Data.begin() + (Name - Table));
+  auto Pointer = [&](va_t Slot, va_t Address) {
+    writeLE<uint64_t>(&Data[Slot - Table], Address);
+    Img.DataPtrRelocSlots.insert(Slot);
+  };
+  Pointer(Param, Name);
+  Pointer(Param + 16, Ops);
+  Pointer(Param + 32, Arg);
+  writeLE<uint16_t>(&Data[Param + 24 - Table], 0444);
+  Data[Param + 26 - Table] = 0xff;
+  Img.CodePtrRelocSlots.insert(Ops + 8);
+  Img.CodePtrRelocSlots.insert(Ops + 16);
+  auto F = ordinaryPadding(1);
+  auto &JT = F.JumpTables.emplace_back();
+  JT.InsnAddr = F.Entry;
+  JT.StorageRanges.push_back({Table, 4, 4, 4});
+  auto Unsafe = [&] {
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(F.Entry);
+  };
+  EXPECT_FALSE(Unsafe());
+  // module_param_call only emits a private table for this name. Its
+  // get/set relocations, zero flags and absent free callback all matter.
+  Img.Symbols[1].Name = "__param_ops_state";
+  EXPECT_FALSE(Unsafe());
+  Img.Symbols[1].Name = "__param_ops_other";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[1].Name = "__param_ops_state";
+  Data[Ops + 24 - Table] = 1;
+  EXPECT_TRUE(Unsafe());
+  Data[Ops + 24 - Table] = 0;
+  Img.CodePtrRelocSlots.erase(Ops + 8);
+  EXPECT_TRUE(Unsafe());
+  Img.CodePtrRelocSlots.insert(Ops + 8);
+  // The core_param spelling has no module prefix and requires typed
+  // ops, level -1 and flags zero.
+  constexpr char Core[] = "state";
+  std::copy_n(Core, sizeof(Core), Data.begin() + (Name - Table));
+  Img.Symbols.back().Size = sizeof(Core);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[1].Name = "param_ops_bool";
+  EXPECT_FALSE(Unsafe());
+  Data[Param + 26 - Table] = 0;
+  EXPECT_TRUE(Unsafe());
+  Data[Param + 26 - Table] = 0xff;
+  Data[Param + 27 - Table] = 1;
+  EXPECT_TRUE(Unsafe());
+  Data[Param + 27 - Table] = 0;
+  std::copy_n(Text, sizeof(Text), Data.begin() + (Name - Table));
+  Img.Symbols.back().Size = sizeof(Text);
+  Img.Sections.front().Name = ".data";
+  EXPECT_TRUE(Unsafe());
+  Img.Sections.front().Name = "__param";
+  Img.Symbols.back().Name = "__param_str_other";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Name = "__param_str_state";
+  Data[Name - Table + sizeof(Text) - 2] = 'x';
+  EXPECT_TRUE(Unsafe());
+  Data[Name - Table + sizeof(Text) - 2] = 'e';
+  Img.DataPtrRelocSlots.erase(Param + 16);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.insert(Param + 16);
+  Img.addSymbol("__param_str_other", Name, sizeof(Text));
+  EXPECT_TRUE(Unsafe());
+  std::iter_swap(Img.Symbols.end() - 1, Img.Symbols.end() - 2);
+  EXPECT_TRUE(Unsafe());
+  std::iter_swap(Img.Symbols.end() - 1, Img.Symbols.end() - 2);
+  Img.Symbols.pop_back();
+  Img.addSymbol("__param_other", Param, 40);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  JT.StorageRanges.front().PhysicalSlotCount = 5;
+  EXPECT_TRUE(Unsafe());
+  JT.StorageRanges.front().PhysicalSlotCount = 4;
+  EXPECT_FALSE(Unsafe());
+  // Array parameters additionally require their element operations
+  // and the matching kparam_array. The argument itself stays untyped.
+  Data.resize(256);
+  Img.Segments.back().Size = 256;
+  constexpr va_t Type = Table + 192, Elements = Table + 224;
+  Img.Symbols[1].Name = "param_array_ops";
+  Img.CodePtrRelocSlots.insert(Ops + 24);
+  Img.addSymbol("param_ops_int", Type, 32);
+  Img.CodePtrRelocSlots.insert(Type + 8);
+  Img.CodePtrRelocSlots.insert(Type + 16);
+  Img.addSymbol("__param_arr_state", Arg, 32);
+  writeLE<uint32_t>(&Data[Arg - Table], 8);
+  writeLE<uint32_t>(&Data[Arg + 4 - Table], 4);
+  Pointer(Arg + 16, Type);
+  EXPECT_TRUE(Unsafe());
+  Pointer(Arg + 24, Elements);
+  EXPECT_FALSE(Unsafe());
+  Img.Symbols.back().Name = "__param_arr_other";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Name = "__param_arr_state";
+  Img.addSymbol("__param_arr_other", Arg, 32);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  Img.CodePtrRelocSlots.erase(Type + 8);
+  EXPECT_TRUE(Unsafe());
+  Img.CodePtrRelocSlots.insert(Type + 8);
+  EXPECT_FALSE(Unsafe());
+  // A descriptor can itself follow another dispatch. Its backing array
+  // must have exactly max * elemsize bytes, not just the right address.
+  JT.StorageRanges.front().BaseAddr = Arg - 16;
+  EXPECT_TRUE(Unsafe());
+  Img.addSymbol("__start___param", Param);
+  Img.addSymbol("__stop___param", Param + 40);
+  EXPECT_TRUE(Unsafe());
+  Img.ExactDataObjects.push_back({Elements, 32});
+  EXPECT_FALSE(Unsafe());
+  Img.ExactDataObjects.push_back({Elements, 16});
+  EXPECT_TRUE(Unsafe());
+  Img.ExactDataObjects.pop_back();
+  writeLE<uint32_t>(&Data[Arg - Table], 9);
+  EXPECT_TRUE(Unsafe());
+  writeLE<uint32_t>(&Data[Arg - Table], 8);
+  Pointer(Arg + 24, Arg);
+  Img.ExactDataObjects.push_back({Arg, 32});
+  EXPECT_TRUE(Unsafe());
+  Pointer(Arg + 24, Elements);
+  EXPECT_FALSE(Unsafe());
+  JT.StorageRanges.front().BaseAddr = Table;
+  Pointer(Arg + 8, Name);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.erase(Arg + 8);
+
+  // module_param_cb: a custom pair of callbacks is not evidence for
+  // another section, a reserved spelling or an unrelated argument.
+  Img.CodePtrRelocSlots.erase(Ops + 24);
+  writeLE<uint64_t>(&Data[Ops + 8 - Table], 0x3000);
+  writeLE<uint64_t>(&Data[Ops + 16 - Table], 0x3004);
+  Img.Symbols[1].Name = "private_callbacks";
+  Data[Param + 26 - Table] = 6;
+  EXPECT_FALSE(Unsafe());
+  Img.Symbols.back().Addr += 8;
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.back().Addr -= 8;
+  Img.addSymbol("__start___param", Param);
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols.pop_back();
+  Data[Param + 27 - Table] = 1;
+  EXPECT_TRUE(Unsafe());
+  Data[Param + 27 - Table] = 0;
+  Data[Param + 26 - Table] = 8;
+  EXPECT_TRUE(Unsafe());
+  Data[Param + 26 - Table] = 0xff;
+  EXPECT_FALSE(Unsafe());
+  Img.DataPtrRelocSlots.insert(Ops + 4);
+  EXPECT_TRUE(Unsafe());
+  Img.DataPtrRelocSlots.erase(Ops + 4);
+  Img.Symbols[1].Name = "__param_ops_other";
+  EXPECT_TRUE(Unsafe());
+  Img.Symbols[1].Name = "private_callbacks";
+  EXPECT_FALSE(Unsafe());
+  Img.ExactDataObjects.pop_back();
   EXPECT_TRUE(Unsafe());
 }
 
@@ -1246,6 +1818,474 @@ TEST_F(ModuleJumpTableBudget, AWritableOwnerStillTakesTheInventory) {
   EXPECT_FALSE(Result.AnalysisComplete);
   EXPECT_EQ(Result.UnsafeBranches,
             std::set<va_t>{I->Functions.front().JumpTables.front().InsnAddr});
+}
+
+TEST_F(ModuleJumpTableBudget, DenseSlotRunsKeepTheLastWriteAndTheHole) {
+  // Identical dense storage may be published as a run or as one range per
+  // selected slot. Only the retained physical index should affect its budget.
+  auto I = assembled(
+      relativeDispatch(
+          ".section .text.module_relative_writable,\"awx\",@progbits") +
+          "        .zero 4096\n",
+      {"module_relative_dispatch"});
+  ASSERT_TRUE(I);
+  ASSERT_EQ(I->Functions.front().JumpTables.size(), 1u);
+  auto &JT = I->Functions.front().JumpTables.front();
+  ASSERT_TRUE(JT.HasBaseAddr);
+  const va_t Base = JT.BaseAddr;
+  const auto *Section = I->Image.getSectionFor(Base);
+  ASSERT_NE(Section, nullptr);
+  constexpr unsigned Slots = 512;
+  JT.ExactPhysicalStorageRange.reset();
+  JT.StorageRanges = {{Base, 4, 4, Slots}};
+  const size_t Packed = leastCompletingBudget(*I);
+  ASSERT_LT(Packed, Slots);
+  JT.StorageRanges.clear();
+  for (unsigned N = 0; N < Slots; ++N)
+    JT.StorageRanges.push_back({Base + 4 * N, 4, 4, 1});
+  const auto Dense = pipeline_detail::arbitrateModuleJumpTablesForTesting(
+      I->Image, I->Functions, Packed);
+  EXPECT_TRUE(Dense.AnalysisComplete);
+  EXPECT_TRUE(Dense.UnsafeBranches.empty());
+
+  const va_t Branch = JT.InsnAddr;
+  JT.StorageRanges.erase(JT.StorageRanges.begin() + Slots / 2);
+  I->Functions.push_back(ordinaryPadding(1));
+  LowOp &Write = I->Functions.back().Blocks.front().Ops.front();
+  Write.Opcode = NdOp::STORE;
+  Write.addInput(NdVar::dataAddress(Base + 4 * (Slots / 2), 8, Section->VA));
+  Write.addInput(NdVar::cst(0, 1));
+  auto check = [&](bool Unsafe) {
+    const auto Result = pipeline_detail::arbitrateModuleJumpTablesForTesting(
+        I->Image, I->Functions);
+    ASSERT_TRUE(Result.AnalysisComplete);
+    EXPECT_EQ(Result.UnsafeBranches.count(Branch), Unsafe ? 1u : 0u);
+  };
+  check(false);
+  Write.Inputs[0].Offset = Base + 4 * Slots - 1;
+  check(true);
+}
+
+TEST_F(ModuleJumpTableBudget, BranchRegisterNamesOnlyItsNormalLanding) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  // Raw images can map both instructions and tables in the same container.
+  constexpr va_t Entry = 0x1000, Landing = Entry + 16, Table = Entry + 64;
+  Img.addSegment("mapping", Entry, 128,
+                 SegmentFlags::Readable | SegmentFlags::Writable |
+                     SegmentFlags::Executable)
+      .Data.resize(128);
+  LowFunc F;
+  F.Entry = Entry;
+  F.Blocks.resize(3);
+  LowBlock &Head = F.Blocks[0], &Case = F.Blocks[1], &Join = F.Blocks[2];
+  Head.Id = 0;
+  Head.StartAddr = Entry;
+  Head.EndAddr = Entry + 4;
+  Head.Succs = {1, 2};
+  LowOp &Cond = Head.Ops.emplace_back();
+  Cond.Opcode = NdOp::COND_BR;
+  Cond.addInput(NdVar::cst(Landing, 8));
+  Cond.addInput(NdVar::reg(0, 1));
+  Case.Id = 1;
+  Case.StartAddr = Head.EndAddr;
+  Case.EndAddr = Landing;
+  Case.Preds = {0};
+  Case.Succs = {2};
+  const NdVar X1 = NdVar::reg(8, 8);
+  LowOp &Base = Case.Ops.emplace_back();
+  Base.Opcode = NdOp::COPY;
+  Base.Output = X1;
+  Base.addInput(NdVar::address(Entry, 8));
+  LowOp &Add = Case.Ops.emplace_back();
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = X1;
+  Add.addInput(X1);
+  Add.addInput(NdVar::reg(16, 8));
+  LowOp &Branch = Case.Ops.emplace_back();
+  Branch.Addr = Landing - 4;
+  Branch.Opcode = NdOp::INDIR_BR;
+  Branch.addInput(X1);
+  auto &JT = F.JumpTables.emplace_back();
+  JT.InsnAddr = Branch.Addr;
+  JT.IndexDomainAuthenticated = true;
+  JT.Targets = {Landing, Landing};
+  JT.StorageRanges.push_back({Table, 4, 4, 2});
+  Join.Id = 2;
+  Join.StartAddr = Landing;
+  Join.EndAddr = Landing + 8;
+  Join.Preds = {0, 1};
+  LowOp &Call = Join.Ops.emplace_back();
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(NdVar::cst(Entry + 96, 8));
+  auto check = [&](bool Unsafe) {
+    const auto Result =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {F});
+    ASSERT_TRUE(Result.AnalysisComplete);
+    EXPECT_EQ(Result.UnsafeBranches.count(Branch.Addr), Unsafe ? 1u : 0u);
+  };
+  check(false);
+  // An exceptional transfer to the same PC need not have executed BR.
+  Join.ExceptionalPreds.emplace_back(1, Landing);
+  Case.ExceptionalSuccs.emplace_back(2, Landing);
+  check(true);
+  Join.ExceptionalPreds.clear();
+  Case.ExceptionalSuccs.clear();
+  // A later explicit calculation and a different argument must each be
+  // checked, even when the landing register itself is harmless.
+  LowOp Change;
+  Change.Opcode = NdOp::INT_ADD;
+  Change.Output = X1;
+  Change.addInput(X1);
+  Change.addInput(NdVar::scalar(Table - Landing, 8));
+  Join.Ops.insert(Join.Ops.begin(), Change);
+  check(true);
+  Join.Ops.front().Opcode = NdOp::COPY;
+  Join.Ops.front().Output = NdVar::reg(16, 8);
+  Join.Ops.front().NumInputs = 1;
+  Join.Ops.front().Inputs[0] = NdVar::dataAddress(Table, 8, Entry);
+  check(true);
+}
+
+TEST_F(ModuleJumpTableBudget,
+       CallbackAddressesStaySeparateFromUnknownArguments) {
+  constexpr va_t Code = 0x1000, Table = 0x2800;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  Img.Base = Code;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Img.AArch64LinuxKernel = Kernel;
+  Kernel->EmbeddedTextStarts = {0x1800, 0x1880, 0x2400, 0x2480};
+  auto &Text = Img.addSegment("mapping", Code, 0x2000,
+                              SegmentFlags::Readable | SegmentFlags::Writable |
+                                  SegmentFlags::Executable);
+  Text.FileSz = Text.Size;
+  Text.Data.resize(Text.Size);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img.Arch));
+  auto Lift = [&](const std::vector<uint32_t> &Words) {
+    for (size_t I = 0; I < Words.size(); ++I)
+      writeLE<uint32_t>(&Text.Data[4 * I], Words[I]);
+    CFGBuilder Builder;
+    return Builder.build(Img, Dec, Code, "publish");
+  };
+  auto Unsafe = [&](const LowFunc &F, va_t Storage) {
+    auto Owner = ordinaryPadding(1);
+    auto &JT = Owner.JumpTables.emplace_back();
+    JT.InsnAddr = Owner.Entry;
+    JT.StorageRanges.push_back({Storage, 4, 4, 1});
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {Owner, F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(Owner.Entry);
+  };
+  // X2 is either an untracked live-in or a frame address. Its uncertainty
+  // doesn't extend the alias set of the independent ADR in X1.
+  const std::vector<uint32_t> Args{
+      0xb4000043, // cbz x3, pass
+      0x910003e2, // mov x2, sp
+      0x10003fc1, // pass: adr x1, 0x1800
+      0x9400017d, // bl 0x1600
+      0xd65f03c0  // ret
+  };
+  auto Call = Lift(Args);
+  ASSERT_TRUE(Call.hasCompleteLiftCoverage());
+  EXPECT_FALSE(Unsafe(Call, Table));
+  EXPECT_TRUE(Unsafe(Call, 0x1800));
+  EXPECT_TRUE(Unsafe(Call, 0x17fc));
+  auto Mixed = Args;
+  Mixed[1] = 0x10003fe2; // adr x2, 0x1800, only on one edge
+  EXPECT_TRUE(Unsafe(Lift(Mixed), Table));
+
+  // The same code pointers can be spelled as ADR or as an ADRP/ADD pair.
+  // Both predecessor arms and both sources of STP must participate.
+  const std::vector<uint32_t> Pairs{
+      0xb40000c3, // cbz x3, short
+      0xb0000008, // adrp x8, 0x2000
+      0x91100108, // add x8, x8, #0x400
+      0xb0000009, // adrp x9, 0x2000
+      0x91120129, // add x9, x9, #0x480
+      0x14000004, // b join
+      0x10003f48, // short: adr x8, 0x1800
+      0xd503201f, // nop
+      0x10004309, // adr x9, 0x1880
+      0xa9022289, // join: stp x9, x8, [x20, #32]
+      0xd65f03c0  // ret
+  };
+  auto F = Lift(Pairs);
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  EXPECT_FALSE(Unsafe(F, Table));
+  for (va_t PC : Kernel->EmbeddedTextStarts) {
+    EXPECT_TRUE(Unsafe(F, PC));
+    EXPECT_TRUE(Unsafe(F, PC - 4));
+    EXPECT_FALSE(Unsafe(F, PC - 8));
+  }
+  F.ModuleAnalysisRoots.insert(Code + 8);
+  EXPECT_TRUE(Unsafe(F, Table));
+  F.ModuleAnalysisRoots.clear();
+  Kernel->AlternativeSites.emplace_back(Code + 12, Code + 16);
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->AlternativeSites.clear();
+  Kernel->JumpLabels.push_back({Code + 0x100, Code + 16, 0, 0, false});
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->JumpLabels.clear();
+  Img.BytePatchRanges.emplace_back(Code + 4, 1);
+  EXPECT_TRUE(Unsafe(F, Table));
+  Img.BytePatchRanges.clear();
+  Kernel->EmbeddedTextStarts.pop_back();
+  EXPECT_TRUE(Unsafe(F, Table));
+  Img.Format = BinaryFormat::ELF;
+  Img.addSymbol("callback", 0x2480, 4, true);
+  EXPECT_FALSE(Unsafe(F, Table));
+  EXPECT_TRUE(Unsafe(F, 0x2480));
+  Img.ContinuationCodeStarts.insert(0x2480);
+  EXPECT_TRUE(Unsafe(F, Table));
+  Img.ContinuationCodeStarts.clear();
+  Img.Symbols.pop_back();
+  Img.Format = BinaryFormat::Raw;
+  Kernel->EmbeddedTextStarts.push_back(0x2480);
+  auto Reject = [&](unsigned I, uint32_t Word) {
+    auto Bad = Pairs;
+    Bad[I] = Word;
+    SCOPED_TRACE(Word);
+    EXPECT_TRUE(Unsafe(Lift(Bad), Table));
+  };
+  Reject(2, 0x8b010108); // add x8, x8, x1
+  Reject(2, 0x11100108); // add w8, w8, #0x400
+  Reject(2, 0x91100128); // add x8, x9, #0x400
+  Reject(4, 0xd503201f); // no low half on the X9 path
+  auto Clobber = Pairs;
+  Clobber[3] = 0x1000a3a9; // adr x9, 0x2480
+  Clobber[4] = 0xaa0203e8; // mov x8, x2 after the long X8 definition
+  EXPECT_TRUE(Unsafe(Lift(Clobber), Table));
+  // Replacing the only tracked ADR kills that occurrence. The other arm
+  // still has only a page fragment; it cannot publish the dead ADR.
+  Clobber = Pairs;
+  Clobber[7] = 0xaa0203e8;
+  EXPECT_FALSE(Unsafe(Lift(Clobber), 0x1800));
+}
+
+TEST_F(ModuleJumpTableBudget, VectorBaseJoinKeepsOnlyTheUnchangedAddress) {
+  // The ADR arm supplies the only tracked address; the other arm replaces
+  // it with a read from per-CPU storage. No function or data names are used.
+  constexpr va_t Code = 0x1000, Vectors = 0x1800, End = 0x2000, Table = 0x2800;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  Img.Base = Code;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Img.AArch64LinuxKernel = Kernel;
+  Kernel->VectorEnds.emplace(Vectors, End);
+  auto &Text = Img.addSegment("mapping", Code, 0x2000,
+                              SegmentFlags::Readable | SegmentFlags::Writable |
+                                  SegmentFlags::Executable);
+  Text.FileSz = Text.Size;
+  Text.Data.resize(Text.Size);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img.Arch));
+  const std::vector<uint32_t> Words{
+      0x1000400b, // adr x11, vectors
+      0xb4000063, // cbz x3, join
+      0xd538d08b, // mrs x11, tpidr_el1
+      0xf86c696b, // ldr x11, [x11, x12]
+      0xaa1403e0, // join: mov x0, x20
+      0xd518c00b, // msr vbar_el1, x11
+      0xd65f03c0  // ret
+  };
+  auto Lift = [&](const std::vector<uint32_t> &Source) {
+    for (size_t I = 0; I < Source.size(); ++I)
+      writeLE<uint32_t>(&Text.Data[4 * I], Source[I]);
+    CFGBuilder Builder;
+    return Builder.build(Img, Dec, Code, "publish");
+  };
+  auto Unsafe = [&](const LowFunc &F, va_t Storage) {
+    auto Owner = ordinaryPadding(1);
+    auto &JT = Owner.JumpTables.emplace_back();
+    JT.InsnAddr = Owner.Entry;
+    JT.StorageRanges.push_back({Storage, 4, 4, 1});
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {Owner, F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(Owner.Entry);
+  };
+  auto F = Lift(Words);
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  ASSERT_EQ(F.Blocks.size(), 3u);
+  EXPECT_FALSE(Unsafe(F, Table));
+  EXPECT_FALSE(Unsafe(F, Vectors - 8));
+  EXPECT_TRUE(Unsafe(F, Vectors - 4)); // one past the writable table
+  EXPECT_TRUE(Unsafe(F, Vectors + 128));
+  EXPECT_TRUE(Unsafe(F, End)); // one past the vector object
+  Kernel->VectorEnds.clear();
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->VectorEnds.emplace(Vectors, End);
+  Img.BytePatchRanges.emplace_back(Vectors, 1);
+  EXPECT_TRUE(Unsafe(F, Table));
+  Img.BytePatchRanges.clear();
+  Kernel->AlternativeSites.emplace_back(Code, Code + 4);
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->AlternativeSites.front() = {Code + 4, Code + 8};
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->AlternativeSites.clear();
+  Kernel->JumpLabels.push_back({Code + 12, Code + 16, 0, 0, false});
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->JumpLabels.clear();
+  F.ModuleAnalysisRoots.insert(Code + 16);
+  EXPECT_TRUE(Unsafe(F, Table));
+  F.ModuleAnalysisRoots.erase(Code + 16);
+  auto &Head = F.Blocks.front();
+  for (auto &B : F.Blocks)
+    if (B.StartAddr == Code + 16) {
+      Head.ExceptionalSuccs.emplace_back(B.Id, B.StartAddr);
+      B.ExceptionalPreds.emplace_back(Head.Id, B.StartAddr);
+    }
+  EXPECT_TRUE(Unsafe(F, Table));
+
+  auto Reject = [&](unsigned I, uint32_t Word) {
+    auto Bad = Words;
+    Bad[I] = Word;
+    SCOPED_TRACE(Word);
+    EXPECT_TRUE(Unsafe(Lift(Bad), Table));
+  };
+  Reject(4, 0x8b00016b); // add x11, x11, x0
+  Reject(4, 0x2a0b03eb); // mov w11, w11
+  Reject(4, 0x1000bf80); // adr x0, table: independent escape
+  Reject(5, 0xd518410b); // msr sp_el0, x11: not a vector publication
+  auto First = Words;
+  First.erase(First.begin() + 4);
+  EXPECT_FALSE(Unsafe(Lift(First), Table));
+
+  // A scheduled guard read in the join is independent of the vector
+  // register. Its input, destination, exceptional edges and patch sites
+  // still matter. Use different registers from the compiled kernel.
+  auto Canary = Words;
+  Canary[4] = 0xd538410d;                        // mrs x13, sp_el0
+  Canary.insert(Canary.begin() + 5, 0xf94011ae); // ldr x14, [x13, #32]
+  auto Guard = Lift(Canary);
+  EXPECT_FALSE(Unsafe(Guard, Table));
+  EXPECT_TRUE(Unsafe(Guard, Vectors));
+  Guard.ModuleAnalysisRoots.insert(Code + 20);
+  EXPECT_TRUE(Unsafe(Guard, Table));
+  Kernel->AlternativeSites.emplace_back(Code + 20, Code + 24);
+  EXPECT_TRUE(Unsafe(Lift(Canary), Table));
+  Kernel->AlternativeSites.clear();
+  Kernel->ExceptionSites.push_back(
+      {Code + 20, Code + 24, Table + 16, AArch64LinuxExceptionSite::Legacy});
+  EXPECT_TRUE(Unsafe(Lift(Canary), Table));
+  Kernel->ExceptionSites.clear();
+  auto Patched = Canary;
+  Patched[1] = 0xd503201f; // nop, replaced by b join
+  Kernel->AlternativeSites.emplace_back(Code + 4, Code + 8);
+  Kernel->Alternatives.push_back({.Site = Code + 4,
+                                  .Replacement = Code + 128,
+                                  .DirectTarget = Code + 16,
+                                  .Capability = 7,
+                                  .Size = 4,
+                                  .BranchWhenApplied = true});
+  auto Selector = Lift(Patched);
+  ASSERT_EQ(Selector.Blocks.size(), 3u);
+  EXPECT_FALSE(Unsafe(Selector, Table));
+  EXPECT_TRUE(Unsafe(Selector, Vectors));
+  Kernel->Alternatives.front().DirectTarget = Code + 20;
+  EXPECT_TRUE(Unsafe(Selector, Table));
+  Kernel->Alternatives.clear();
+  Kernel->AlternativeSites.clear();
+  Canary[5] = 0x2a0b03ec; // mov w12, w11: observes a narrow alias
+  EXPECT_TRUE(Unsafe(Lift(Canary), Table));
+  Canary[5] = 0xf940116e; // ldr x14, [x11, #32]
+  EXPECT_TRUE(Unsafe(Lift(Canary), Table));
+}
+
+TEST_F(ModuleJumpTableBudget, KernelLinearAndHypAliasesPublishOneArray) {
+  constexpr va_t Code = 0x1000, Array = 0x1800, Table = 0x2800;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::Raw;
+  Img.Base = Code;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Img.AArch64LinuxKernel = Kernel;
+  Kernel->LinkedTextBase = 0xffffffc080000000;
+  Kernel->HypAlias = {{0x2000, 8}, {0x2010, 8}, {Array, 64}};
+  auto &Text = Img.addSegment("mapping", Code, 0x2000,
+                              SegmentFlags::Readable | SegmentFlags::Writable |
+                                  SegmentFlags::Executable);
+  Text.FileSz = Text.Size;
+  Text.Data.resize(Text.Size);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img.Arch));
+  const std::vector<uint32_t> Words{
+      0x10004013,             // adr x19, array
+      0x54000100,             // b.eq test
+      0xb0000008, 0xb0000009, // adrp x8/9, translation words
+      0xf9400108, 0xf9400929, // ldr x8,[x8]; ldr x9,[x9,#16]
+      0x8b090108, 0xcb080268, // add x8,x8,x9; sub x8,x19,x8
+      0xb2596113,             // orr x19,x8,#PAGE_OFFSET
+      0xb40000c3,             // test: cbz x3, pass
+      0x92400273, 0x93d30673, 0x91000273, 0x91400273, 0x93d3fe73,
+      0xaa1303e4,            // pass: mov x4,x19
+      0xd4000002, 0xd65f03c0 // hvc #0; ret
+  };
+  const va_t Update = Code + 40;
+  Kernel->HypVAUpdateSites.emplace_back(Update, 0x8001);
+  Kernel->AlternativeSites.emplace_back(Update, Update + 20);
+  auto Lift = [&](const std::vector<uint32_t> &Source) {
+    for (size_t I = 0; I < Source.size(); ++I)
+      writeLE<uint32_t>(&Text.Data[4 * I], Source[I]);
+    CFGBuilder Builder;
+    return Builder.build(Img, Dec, Code, "publish");
+  };
+  auto Unsafe = [&](const LowFunc &F, va_t Storage) {
+    auto Owner = ordinaryPadding(1);
+    auto &JT = Owner.JumpTables.emplace_back();
+    JT.InsnAddr = Owner.Entry;
+    JT.StorageRanges.push_back({Storage, 4, 4, 1});
+    const auto R =
+        pipeline_detail::arbitrateModuleJumpTablesForTesting(Img, {Owner, F});
+    EXPECT_TRUE(R.AnalysisComplete);
+    return R.UnsafeBranches.contains(Owner.Entry);
+  };
+  auto F = Lift(Words);
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  ASSERT_EQ(F.Blocks.size(), 5u);
+  EXPECT_FALSE(Unsafe(F, Table));
+  EXPECT_FALSE(Unsafe(F, Array - 8));
+  EXPECT_TRUE(Unsafe(F, Array - 4));
+  EXPECT_TRUE(Unsafe(F, Array + 16));
+  EXPECT_TRUE(Unsafe(F, Array + 64));
+  EXPECT_FALSE(Unsafe(F, Array + 68));
+  F.ModuleAnalysisRoots.insert(Update + 20);
+  EXPECT_TRUE(Unsafe(F, Table));
+  F.ModuleAnalysisRoots.clear();
+  Kernel->HypAlias.MemstartAddr.first += 8;
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->HypAlias.MemstartAddr.first -= 8;
+  Kernel->AlternativeSites.insert(Kernel->AlternativeSites.begin(),
+                                  {Code + 8, Code + 12});
+  EXPECT_TRUE(Unsafe(F, Table));
+  Kernel->AlternativeSites.erase(Kernel->AlternativeSites.begin());
+  auto Reject = [&](unsigned I, uint32_t W) {
+    auto Bad = Words;
+    Bad[I] = W;
+    SCOPED_TRACE(I);
+    EXPECT_TRUE(Unsafe(Lift(Bad), Table));
+  };
+  Reject(5, 0xf9400529);  // adjacent translation slot
+  Reject(6, 0xcb090108);  // subtract instead of adding the two offsets
+  Reject(8, 0xb25a6513);  // different linear map
+  Reject(15, 0x91002264); // shifted argument, not an unchanged alias
+  Reject(16, 0xd4000022); // unrelated HVC immediate
+  for (uint32_t Extra : {0xaa1303e3u, 0x2a0303f3u}) {
+    // Also passed through x3, or clobbered via w19 before the argument move.
+    auto Bad = Words;
+    Bad.insert(Bad.begin() + 15, Extra);
+    EXPECT_TRUE(Unsafe(Lift(Bad), Table)) << Extra;
+  }
 }
 
 TEST_F(ModuleJumpTableBudget, AFrameStoreAfterAJoinLetsTheSolveSettle) {

@@ -25,9 +25,11 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryLoading.h"
@@ -13292,6 +13294,28 @@ TEST_F(JTE_AArch64, PlainBackedgeKeepsACarriedTableBase) {
       expectRelativeWordTable(*ImageOrErr, "plain_backedge_dispatch", true, 3));
 }
 
+TEST_F(JTE_AArch64, MultipleRestoresRetainTheOriginalCycleLane) {
+  auto ImageOrErr = neverd::loadBinary(savedBaseA64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "same_restores_dispatch", true, 3));
+  EXPECT_TRUE(expectRelativeWordTable(*ImageOrErr, "mixed_restores_dispatch",
+                                      false, 3));
+}
+
+TEST_F(JTE_AArch64, NestedSaveLoopMustRestoreTheOuterTableBase) {
+  auto ImageOrErr = neverd::loadBinary(savedBaseA64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "nested_saved_dispatch", true, 3));
+  EXPECT_TRUE(expectRelativeWordTable(*ImageOrErr, "nested_foreign_dispatch",
+                                      false, 3));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "nested_update_dispatch", false, 3));
+}
+
 TEST_F(JTE_AArch64, SavedBaseSurvivesAReturningCall) {
   auto ImageOrErr = neverd::loadBinary(savedBaseA64Obj());
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
@@ -13324,6 +13348,42 @@ TEST_F(JTE_AArch64, RestoringAnotherRegisterAcrossABranchIsNotTheTableBase) {
       << llvm::toString(ImageOrErr.takeError());
   EXPECT_TRUE(
       expectRelativeWordTable(*ImageOrErr, "foreign_split_dispatch", false, 3));
+}
+
+TEST_F(JTE_AArch64, MaskedGuardMayRecomputeIntoADifferentRegister) {
+  auto ImageOrErr = neverd::loadBinary(maskedLaneA64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "other_lane_dispatch", true, 3));
+  EXPECT_TRUE(expectRelativeWordTable(*ImageOrErr, "changed_source_dispatch",
+                                      false, 3));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "changed_mask_dispatch", false, 3));
+}
+
+TEST_F(JTE_AArch64, MaskedGuardMayUseACopiedSource) {
+  auto ImageOrErr = neverd::loadBinary(maskedLaneA64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "saved_source_dispatch", true, 3));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "wrong_source_dispatch", false, 3));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "changed_copy_dispatch", false, 3));
+}
+
+TEST_F(JTE_AArch64, JoinedFlagsMustProveTheEntireDenseSelector) {
+  auto ImageOrErr = neverd::loadBinary(maskedLaneA64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "dense_flags_dispatch", true, 8));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "wide_flags_dispatch", false, 8));
+  EXPECT_TRUE(
+      expectRelativeWordTable(*ImageOrErr, "sparse_flags_dispatch", false, 8));
 }
 
 TEST_F(JTE_AArch64, MaskedLaneGuardBoundsAWideMaskIndex) {
@@ -13519,6 +13579,45 @@ TEST_F(JTE_AArch64, CompactModuloDropsOlderReusedZeroExtension) {
   EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
 }
 
+TEST_F(JTE_AArch64, NarrowGuardProvesPrivateReloadAcrossOrderedBackedges) {
+  auto Image = neverd::loadBinary(indexIdentityA64Obj());
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image->Arch, Image->Mode));
+  const auto build = [&](const neverd::Symbol &Function) {
+    neverd::CFGBuilder Builder;
+    return Builder.build(*Image, Decoder, Function.Addr, Function.Name);
+  };
+  for (const char *Name :
+       {"a64_private_spill", "a64_second_spill", "a64_lse_spill"}) {
+    SCOPED_TRACE(Name);
+    const auto *Function = Image->findSymbol(Name);
+    ASSERT_NE(Function, nullptr);
+    const auto Low = build(*Function);
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    const auto &Table = Low.JumpTables.front();
+    EXPECT_EQ(Table.Targets.size(), 3u);
+    EXPECT_EQ(Table.AuthenticatedTableLoads.size(), 1u);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+    EXPECT_TRUE(Low.hasCompleteLiftCoverage());
+    EXPECT_TRUE(lowFunctionHasIntrinsic(Low, neverd::Intrinsic::A64_Ldxr));
+    EXPECT_TRUE(lowFunctionHasIntrinsic(Low, neverd::Intrinsic::A64_Stlxr));
+    if (std::string_view(Name) == "a64_lse_spill")
+      EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::ATOMIC_ADD));
+  }
+  for (const char *Name :
+       {"a64_wide_spill", "a64_escaped_spill", "a64_overwritten_spill",
+        "a64_maybe_overwritten_spill", "a64_lse_alias", "a64_lse_maybe_alias",
+        "a64_lse_wide"}) {
+    SCOPED_TRACE(Name);
+    const auto *Function = Image->findSymbol(Name);
+    ASSERT_NE(Function, nullptr);
+    const auto Low = build(*Function);
+    EXPECT_TRUE(Low.JumpTables.empty());
+    EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
+  }
+}
+
 TEST_F(JTE_AArch64, CompactIndexFollowsExactFrameSpillReload) {
   auto R = liftToLLVMIRUnopt(indexIdentityA64Obj());
   ASSERT_EQ(R.exitCode, 0) << R.err;
@@ -13553,6 +13652,100 @@ TEST_F(JTE_AArch64, StaleWRegisterAliasDoesNotEscapeWritableTable) {
   EXPECT_TRUE(llvmHasSwitchCase(Body, 0)) << Body;
   EXPECT_TRUE(llvmHasSwitchCase(Body, 1)) << Body;
   EXPECT_NE(Body.find("neverd.address.load"), std::string::npos) << Body;
+}
+
+TEST_F(JTE_AArch64, GuardedWritebackKillsTableAddressOnlyOnFallthrough) {
+  auto Image = neverd::loadBinary(indexIdentityA64Obj());
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto *Function = Image->findSymbol("a64_writable_arg_alias_clobber");
+  ASSERT_NE(Function, nullptr);
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image->Arch, Image->Mode));
+  neverd::CFGBuilder Builder;
+  const auto Owner =
+      Builder.build(*Image, Decoder, Function->Addr, Function->Name);
+  ASSERT_EQ(Owner.JumpTables.size(), 1u);
+  const auto &Table = Owner.JumpTables.front();
+
+  // X0 holds a writable table address. Reading a patch selector is not
+  // a call. Only the skip path can still pass the old value to one.
+  neverd::LowFunc User;
+  User.Entry = Function->Addr + Function->Size;
+  User.Blocks.resize(3);
+  auto &Head = User.Blocks[0];
+  auto &Next = User.Blocks[1];
+  auto &Skip = User.Blocks[2];
+  Head.Id = 0;
+  Head.StartAddr = User.Entry;
+  Head.EndAddr = User.Entry + 8;
+  Head.Succs = {1, 2};
+  Next.Id = 1;
+  Next.StartAddr = Head.EndAddr;
+  Next.EndAddr = Next.StartAddr + 4;
+  Next.Preds = {0};
+  Skip.Id = 2;
+  Skip.StartAddr = Next.EndAddr;
+  Skip.EndAddr = Skip.StartAddr + 4;
+  Skip.Preds = {0};
+
+  const auto &TRI = neverd::getTargetRegInfo(Image->Arch);
+  neverd::LowOp Base;
+  Base.Addr = User.Entry;
+  Base.Opcode = neverd::NdOp::COPY;
+  Base.Output = neverd::NdVar::reg(TRI.IntParamRegs.front(), 8);
+  Base.addInput(neverd::NdVar::dataAddress(Table.BaseAddr, 8));
+  neverd::LowOp Write;
+  Write.Addr = User.Entry + 4;
+  Write.Opcode = neverd::NdOp::SUBBYTES;
+  Write.Output = Base.Output;
+  Write.addInput(neverd::NdVar::tmp(0x20000, 16));
+  Write.addInput(neverd::NdVar::scalar(0, 4));
+  Head.Ops = {Write};
+  neverd::AArch64LinuxAlternative Alt{};
+  Alt.Site = Write.Addr;
+  Alt.Replacement = Skip.StartAddr;
+  Alt.Size = 4;
+  neverd::liftLinuxAlternative(Alt, Head.Ops);
+  Head.Ops.insert(Head.Ops.begin(), Base);
+  Head.InstructionBoundaries = {
+      {.Address = Base.Addr, .Size = 4, .OpCount = 1},
+      {.Address = Write.Addr,
+       .Size = 4,
+       .FirstOp = 1,
+       .OpCount = Head.Ops.size() - 1,
+       .ControlFlags = neverd::LowInstructionControlFlag::InstructionGuard}};
+  neverd::LowOp Call;
+  Call.Addr = Next.StartAddr;
+  Call.Opcode = neverd::NdOp::CALL;
+  Call.addInput(neverd::NdVar::codeAddress(Function->Addr, 8));
+  Next.Ops = {Call};
+  auto check = [&](bool Escapes) {
+    const auto Result =
+        neverd::pipeline_detail::arbitrateModuleJumpTablesForTesting(
+            *Image, {Owner, User});
+    ASSERT_TRUE(Result.AnalysisComplete);
+    EXPECT_EQ(Result.UnsafeBranches.contains(Table.InsnAddr), Escapes);
+  };
+  check(false);
+  Call.Addr = Skip.StartAddr;
+  Skip.Ops = {Call};
+  check(true);
+
+  // An outer guard can reach the call without executing the inner write.
+  Skip.Ops.clear();
+  auto Outer = Head.Ops[Head.Ops.size() - 2];
+  Outer.Inputs[0].Offset = Next.StartAddr;
+  Head.Ops.insert(Head.Ops.end() - 2, Outer);
+  ++Head.InstructionBoundaries.back().OpCount;
+  check(true);
+
+  // If skip and fallthrough coincide there is no edge-local kill.
+  Head.Ops.erase(Head.Ops.end() - 3);
+  --Head.InstructionBoundaries.back().OpCount;
+  Head.Ops[Head.Ops.size() - 2].Inputs[0].Offset = Next.StartAddr;
+  Head.Succs = {Next.Id};
+  Skip.Preds.clear();
+  check(true);
 }
 
 TEST_F(JTE_AArch64, CheckedIndexedLoadsKeepReadAndEscapeEffectsDistinct) {

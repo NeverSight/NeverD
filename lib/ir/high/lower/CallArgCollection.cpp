@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../med/abi/AArch64/CallOutputWords.h"
 #include "CallArgCollectionDetail.h"
 #include "HighEntryStackOffsets.h"
 #include "VariadicStackArguments.h"
@@ -671,6 +672,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // that carries an address as that address.
   if (CallIdx < Ops.size() && Ops[CallIdx].ExactArguments) {
     const MedOp &Call = Ops[CallIdx];
+    const auto PointerBytes = getTargetRegInfo(TargetArch).PointerSize;
     std::vector<ExprPtr> Exact;
     for (unsigned I = 1; I < Call.NumInputs; ++I) {
       ExprPtr Value = medvarToExpr(Call.Inputs[I]);
@@ -682,6 +684,9 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         auto Address = std::make_shared<HighExpr>();
         Address->Kind = ExprKind::Cast;
         Address->Type = Address->CastTo = NdType::makePtr(NdType::makeVoid());
+        // A variadic position has no formal conversion to narrow an
+        // address back to the target's pointer-sized ABI slot.
+        Address->Type->Size = PointerBytes;
         Address->Operands.push_back(std::move(Value));
         Value = std::move(Address);
       }
@@ -1621,7 +1626,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           Image->X86LinuxSites->Loggers.contains(
               Ops[CallIdx].Inputs[0].ConstVal)))
       break;
-    call_args_detail::collectCallArgsX86(Scan, Found, Args);
+    call_args_detail::collectCallArgsX86(Scan, CurBlock, Found, Args);
     break;
   case Arch::ARM:
     call_args_detail::collectCallArgsARM(Scan, Found, Args);
@@ -1739,11 +1744,16 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           Image ? getTargetRegInfo(Image->Arch).PointerSize : 0);
       // A linked kernel routine can share a name with a libc API
       // without sharing its signature. Keep the callee's measured inputs.
-      // i386 records the regparm prefix and stack tail in MedCallInfo,
-      // not necessarily in the operation's register summary.
-      if (!Arity ||
-          ((SummarizedCallee || InternalRegparm) && Scan.CalleeInImage &&
-           Image && isLinuxKernelTypeImage(*Image)))
+      // i386 records the regparm prefix and stack tail in MedCallInfo.
+      // AArch64 can likewise have a complete call without a register
+      // summary. In particular, kernel getrusage takes a third argument
+      // (the output buffer) even when decompiling just its caller.
+      if (!Arity)
+        return Collected;
+      if (Scan.CalleeInImage && Image && isLinuxKernelTypeImage(*Image) &&
+          (SummarizedCallee || InternalRegparm ||
+           (Image->AArch64LinuxKernel &&
+            Image->statedFunctionNameAt(Call.Inputs[0].ConstVal) == Name)))
         return Collected;
       N = static_cast<size_t>(std::max(0, Arity->IntArgs) +
                               std::max(0, Arity->FpArgs));
@@ -1834,6 +1844,24 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           --Recovered;
         if (Recovered < CI->Args.size())
           SetupLimit = std::min(SetupLimit, Recovered);
+      }
+      // For a partial AAPCS64 register bank the setup scan appends apparent
+      // stack words at the first unused GPR. Do not revive local initializers
+      // excluded by MedABI. A real register write or a stack operand in the
+      // recovered call still takes precedence.
+      if (TargetArch == Arch::AArch64 && HeuristicRegisterTail &&
+          CI->IsIndirect && !CompleteSetup && !KnownImport &&
+          CI->StackArgumentSlotBytes && CI->StackArgumentOffsets.empty() &&
+          Recovered == CI->Args.size() && Recovered + 1 < SetupLimit &&
+          Found[Recovered] && !FoundSource[Recovered] &&
+          Scan.CallStackEntryOffset) {
+        size_t End = Recovered;
+        while (End < SetupLimit && Found[End] && !FoundSource[End])
+          ++End;
+        if (aapcs64OutputWords(Image, Call, CI->Args, ParamRegs.size(),
+                               End - Recovered, *Scan.CallStackEntryOffset,
+                               CallStackOffsetOf))
+          SetupLimit = Recovered;
       }
       // A SysV callback can receive the call-SP word itself by address.
       // MedABI has already separated that local from overflow operands.

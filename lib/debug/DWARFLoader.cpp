@@ -21,6 +21,7 @@
 #include "neverd/debug/Limits.h"
 #include "neverd/debug/ParameterPacks.h"
 #include "neverd/ir/DeclaredType.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -44,6 +45,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/DebugInfo/DWARF/DWARFAbbreviationDeclaration.h"
 #include "llvm/DebugInfo/DWARF/DWARFCompileUnit.h"
@@ -64,6 +66,7 @@
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/LEB128.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -521,8 +524,12 @@ struct DWARFDebugContext::Impl {
   /// function's.
   bool changedParameters(llvm::DWARFDie Die, uint64_t Section,
                          va_t Entry) const;
-  static bool visitWordParameters(
-      llvm::DWARFDie Die, unsigned Word,
+  enum class ParameterForm { OneWord, I386Regparm };
+  static bool visitIntegerParameters(
+      llvm::DWARFDie Die, unsigned Word, ParameterForm Form,
+      llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit);
+  static bool visitI386CloneParameters(
+      va_t Entry, llvm::DWARFDie Die,
       llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit);
   llvm::DWARFDie declaredTypeDie(llvm::DWARFDie Die) const;
   static AuthenticatedReturnValueState classifyReturnValue(llvm::DWARFDie Die,
@@ -2303,11 +2310,31 @@ DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) {
   return Resolve(Die, 0);
 }
 
+// A direct, in-unit reference to the C prototype, without a second source
+// of signature information. A concrete copy can still change its inputs.
+static llvm::DWARFDie inheritedCPrototype(llvm::DWARFDie Die) {
+  using namespace llvm::dwarf;
+  const auto Origin =
+      Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  if (!Origin || Origin.getDwarfUnit() != Die.getDwarfUnit() ||
+      Origin.getTag() != DW_TAG_subprogram || Origin.find(DW_AT_declaration) ||
+      Origin.find(DW_AT_specification) || Origin.find(DW_AT_abstract_origin) ||
+      Origin.find(DW_AT_calling_convention) || Die.find(DW_AT_name) ||
+      Die.find(DW_AT_specification) || Die.find(DW_AT_calling_convention) ||
+      toUnsigned(Die.find(DW_AT_prototyped), 1) != 1 ||
+      toUnsigned(Origin.find(DW_AT_prototyped), 0) != 1)
+    return {};
+  return Origin;
+}
+
 // Use the CU address index rather than a full debug import: a selection
 // of one function should not materialize every DIE in a kernel.
 static std::vector<va_t>
 embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
-                     llvm::function_ref<bool(va_t, llvm::DWARFDie)> Matches) {
+                     llvm::function_ref<bool(va_t, llvm::DWARFDie)> Matches,
+                     llvm::function_ref<bool(va_t, llvm::DWARFDie,
+                                             llvm::StringRef, llvm::StringRef)>
+                         MatchesCopy = nullptr) {
   if (Entries.empty() || !Image.isELF() || Image.IsRelocatable ||
       Image.Raw.empty() || !Image.BytePatchRanges.empty())
     return {};
@@ -2430,7 +2457,13 @@ embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
           Die.find(llvm::dwarf::DW_AT_entry_pc))
         continue;
       const char *Name = Die.getName(llvm::DINameKind::ShortName);
-      if (Name && Name == S->Name && Matches(Low, Die))
+      if (!Name || !*Name)
+        continue;
+      if (Name != S->Name &&
+          (!MatchesCopy || llvm::StringRef(Name).contains('.') ||
+           !MatchesCopy(Low, Die, Name, S->Name)))
+        continue;
+      if (Matches(Low, Die))
         Found.push_back(Low);
     }
   }
@@ -2444,11 +2477,18 @@ embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
 std::vector<va_t>
 DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
                                            std::span<const va_t> Entries) {
-  return embeddedCDefinitions(Image, Entries, [](va_t, llvm::DWARFDie Die) {
-    return Impl::resolveDeclaredType(Die).TheStatus ==
-               Impl::DeclaredTypeResolution::Status::Absent &&
-           describesOwnSignature(Die);
-  });
+  return embeddedCDefinitions(
+      Image, Entries,
+      [](va_t, llvm::DWARFDie Die) {
+        return Impl::resolveDeclaredType(Die).TheStatus ==
+                   Impl::DeclaredTypeResolution::Status::Absent &&
+               describesOwnSignature(Die);
+      },
+      [](va_t, llvm::DWARFDie Die, llvm::StringRef Name,
+         llvm::StringRef Symbol) {
+        return constantPropagationParent(Symbol) == Name &&
+               inheritedCPrototype(Die);
+      });
 }
 
 std::vector<va_t> DWARFDebugContext::embeddedIntegerDefinitions(
@@ -2547,19 +2587,13 @@ bool DWARFDebugContext::Impl::changedParameters(llvm::DWARFDie Die,
 // abstract formal. Equal arity alone doesn't exclude a specialized clone.
 static bool hasOrderedCPrototype(llvm::DWARFDie Die) {
   using namespace llvm::dwarf;
-  if (Die.find(DW_AT_specification) || Die.find(DW_AT_calling_convention))
-    return false;
   if (!Die.find(DW_AT_abstract_origin))
-    return toUnsigned(Die.find(DW_AT_prototyped), 0) == 1;
+    return !Die.find(DW_AT_specification) &&
+           !Die.find(DW_AT_calling_convention) &&
+           toUnsigned(Die.find(DW_AT_prototyped), 0) == 1;
 
-  const auto Origin =
-      Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
-  if (!Origin || Origin.getDwarfUnit() != Die.getDwarfUnit() ||
-      Origin.getTag() != DW_TAG_subprogram || Origin.find(DW_AT_declaration) ||
-      Origin.find(DW_AT_specification) || Origin.find(DW_AT_abstract_origin) ||
-      Origin.find(DW_AT_calling_convention) || Die.find(DW_AT_name) ||
-      toUnsigned(Die.find(DW_AT_prototyped), 1) != 1 ||
-      toUnsigned(Origin.find(DW_AT_prototyped), 0) != 1)
+  const auto Origin = inheritedCPrototype(Die);
+  if (!Origin)
     return false;
   auto Parameter = [](llvm::DWARFDie D) {
     return D.getTag() == DW_TAG_formal_parameter ||
@@ -2581,8 +2615,8 @@ static bool hasOrderedCPrototype(llvm::DWARFDie Die) {
                     });
 }
 
-bool DWARFDebugContext::Impl::visitWordParameters(
-    llvm::DWARFDie Die, unsigned Word,
+bool DWARFDebugContext::Impl::visitIntegerParameters(
+    llvm::DWARFDie Die, unsigned Word, ParameterForm Form,
     llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit) {
   using namespace llvm::dwarf;
   using Status = Impl::DeclaredTypeResolution::Status;
@@ -2598,6 +2632,106 @@ bool DWARFDebugContext::Impl::visitWordParameters(
         !(R.Kind == Kind::Pointer && R.Size == Word))
       return false;
   }
+  // Only the i386 location check below can prove a multiword stack
+  // argument. Narrow integer members can leave alignment bytes inside
+  // a stack word. These contribute to the ABI extent, not to a field.
+  // Require natural offsets throughout and no unaccounted tail.
+  const unsigned MaxIntegerBytes =
+      Form == ParameterForm::I386Regparm ? 2 * Word : Word;
+  // Only a complete byte array proves the full extent of an overlaid
+  // record. Narrow integer alternatives alone do not certify its tail.
+  const auto Natural = [](llvm::DWARFDie D, unsigned Bytes) {
+    const auto A = D.find(DW_AT_alignment);
+    return !A || A->getAsUnsignedConstant() == Bytes;
+  };
+  const auto ByteArray = [&](llvm::DWARFDie Array, unsigned Size) {
+    if (Array.getTag() != DW_TAG_array_type ||
+        !completeValueAttributes(Array) || Array.find(DW_AT_GNU_vector) ||
+        hasStride(Array) || !llvm::hasSingleElement(Array.children()))
+      return false;
+    if (auto Bytes = Array.find(DW_AT_byte_size);
+        Bytes && Bytes->getAsUnsignedConstant() != Size)
+      return false;
+    const auto Dim = *Array.children().begin();
+    if (!completeValueAttributes(Dim) || dimensionElements(Dim) != Size ||
+        (Dim.find(DW_AT_count) && Dim.find(DW_AT_upper_bound)))
+      return false;
+    if (auto Lower = Dim.find(DW_AT_lower_bound);
+        Lower && boundValue(*Lower) != 0)
+      return false;
+    const auto Element = resolveDeclaredType(Array);
+    if (Element.TheStatus != Status::Found)
+      return false;
+    const auto T = unqualifiedType(Element.TypeDie);
+    if (!T || T.getTag() != DW_TAG_base_type || !Natural(T, 1) ||
+        !Natural(Element.TypeDie, 1) ||
+        constantAttribute(T, DW_AT_byte_size) != 1)
+      return false;
+    const auto Encoding = constantAttribute(T, DW_AT_encoding);
+    return Encoding == DW_ATE_signed_char || Encoding == DW_ATE_unsigned_char;
+  };
+  auto WordRecord = [&](llvm::DWARFDie Param, llvm::DWARFDie Type,
+                        unsigned Size) {
+    if (Form != ParameterForm::I386Regparm || Size <= MaxIntegerBytes ||
+        Size % Word)
+      return false;
+    const auto Record = unqualifiedType(Type);
+    if (!Record || Record.find(DW_AT_declaration))
+      return false;
+    const bool Union = Record.getTag() == DW_TAG_union_type;
+    if (Union) {
+      if (!Natural(Param, Word) || !Natural(Type, Word) ||
+          !Natural(Record, Word))
+        return false;
+    } else if (Record.getTag() != DW_TAG_structure_type)
+      return false;
+    bool HasArray = false, HasWord = false;
+    unsigned Offset = 0;
+    bool Pointers = false;
+    for (auto Field : Record.children()) {
+      if (Field.getTag() != DW_TAG_member || Field.find(DW_AT_bit_size) ||
+          Field.find(DW_AT_bit_offset) || Field.find(DW_AT_data_bit_offset))
+        return false;
+      const auto T = resolveDeclaredType(Field);
+      if (T.TheStatus != Status::Found)
+        return false;
+      const auto Value = classifyReturnValue(T.TypeDie);
+      const bool Pointer = Value.Kind == Kind::Pointer && Value.Size == Word;
+      const bool Integer = Value.Kind == Kind::Integer &&
+                           Value.Size <= MaxIntegerBytes &&
+                           llvm::isPowerOf2_64(Value.Size);
+      if (Union) {
+        if (auto Loc = Field.find(DW_AT_data_member_location);
+            Loc && memberLocation(*Loc) != 0)
+          return false;
+        const auto Member = unqualifiedType(T.TypeDie);
+        const unsigned Alignment = Integer ? Value.Size : 1;
+        if (!Member || !completeValueAttributes(Field) ||
+            Field.find(DW_AT_declaration) || Field.find(DW_AT_external) ||
+            !Natural(Field, Alignment) || !Natural(T.TypeDie, Alignment) ||
+            !Natural(Member, Alignment))
+          return false;
+        if (Integer && Value.Size <= Word &&
+            Member.getTag() == DW_TAG_base_type &&
+            constantAttribute(Member, DW_AT_encoding) != DW_ATE_address)
+          HasWord |= Value.Size == Word;
+        else if (!HasArray && ByteArray(Member, Size))
+          HasArray = true;
+        else
+          return false;
+        continue;
+      }
+      if ((!Integer && !Pointer) || (Offset && Pointers != Pointer))
+        return false;
+      Offset = llvm::alignTo(Offset, std::min<unsigned>(Value.Size, Word));
+      if (constantAttribute(Field, DW_AT_data_member_location) != Offset ||
+          Value.Size > Size - Offset)
+        return false;
+      Pointers = Pointer;
+      Offset += Value.Size;
+    }
+    return Union ? HasArray && HasWord : Offset == Size;
+  };
   for (auto Child : Die.children()) {
     if (Child.getTag() == DW_TAG_unspecified_parameters)
       return false;
@@ -2607,11 +2741,13 @@ bool DWARFDebugContext::Impl::visitWordParameters(
     if (Child.find(DW_AT_artificial) || T.TheStatus != Status::Found)
       return false;
     const auto V = Impl::classifyReturnValue(T.TypeDie);
-    // A split argument or a separate FP bank invalidates the
-    // positional correspondence, even if the total count matches.
+    // A separate FP bank invalidates the positional correspondence.
+    // Only a consumer that proves every piece may accept split integers.
     const bool Pointer = V.Kind == Kind::Pointer && V.Size == Word;
-    if (!Pointer && !(V.Kind == Kind::Integer && V.Size <= Word &&
-                      llvm::isPowerOf2_64(V.Size)))
+    if (!Pointer &&
+        !(V.Kind == Kind::Integer && V.Size <= MaxIntegerBytes &&
+          llvm::isPowerOf2_64(V.Size)) &&
+        !(V.Kind == Kind::Aggregate && WordRecord(Child, T.TypeDie, V.Size)))
       return false;
     if (!Visit(Child, V.Size, Pointer))
       return false;
@@ -2637,49 +2773,997 @@ static bool entryLocationIs(llvm::DWARFDie Die, llvm::dwarf::Attribute Attr,
   return Found;
 }
 
+namespace {
+static llvm::DWARFDie directType(llvm::DWARFDie D) {
+  return D ? D.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type)
+           : llvm::DWARFDie{};
+}
+
+static bool baseEncoding(llvm::DWARFDie T, unsigned Bytes, unsigned Encoding) {
+  using namespace llvm::dwarf;
+  return T && T.getTag() == DW_TAG_base_type &&
+         toUnsigned(T.find(DW_AT_byte_size), 0) == Bytes &&
+         toUnsigned(T.find(DW_AT_encoding), 0) == Encoding;
+}
+
+static llvm::ArrayRef<uint8_t> i386CallExpr(llvm::DWARFDie D,
+                                            llvm::dwarf::Attribute A) {
+  if (const auto Value = D.find(A))
+    if (const auto Data = Value->getAsBlock())
+      return *Data;
+  return llvm::ArrayRef<uint8_t>{};
+}
+
+static llvm::DWARFDie i386Field(llvm::DWARFDie Record, uint32_t Offset,
+                                bool AllowDisjointBits = false) {
+  using namespace llvm::dwarf;
+  if (!Record || Record.getTag() != DW_TAG_structure_type ||
+      Record.find(DW_AT_declaration) ||
+      uint64_t(Offset) + 4 > toUnsigned(Record.find(DW_AT_byte_size), 0))
+    return {};
+  llvm::DWARFDie Found;
+  for (auto M : Record.children()) {
+    if (M.getTag() != DW_TAG_member)
+      continue;
+    const auto At = M.find(DW_AT_data_member_location);
+    // DWARF 5 bit fields can omit a byte position entirely. An unrelated
+    // one is harmless only when its complete bit interval is disjoint.
+    if (AllowDisjointBits &&
+        (M.find(DW_AT_data_bit_offset) || M.find(DW_AT_bit_offset) ||
+         M.find(DW_AT_bit_size))) {
+      const auto Bit = constantAttribute(M, DW_AT_data_bit_offset);
+      const auto Width = constantAttribute(M, DW_AT_bit_size);
+      const auto Size = toUnsigned(Record.find(DW_AT_byte_size), 0);
+      const uint64_t Begin = uint64_t(Offset) * 8;
+      if (At || M.find(DW_AT_bit_offset) || !Bit || !Width || !*Width ||
+          Size > UINT32_MAX || *Bit >= Size * 8 || *Width > Size * 8 - *Bit ||
+          (*Bit < Begin + 32 && Begin < *Bit + *Width))
+        return {};
+      continue;
+    }
+    const auto Field = At ? memberLocation(*At) : std::nullopt;
+    if (!Field)
+      return {};
+    if (*Field != Offset)
+      continue;
+    if (Found || M.find(DW_AT_bit_size) || M.find(DW_AT_bit_offset) ||
+        M.find(DW_AT_data_bit_offset))
+      return {};
+    Found = M;
+  }
+  return Found;
+}
+
+// The return and the split integer must belong to this member, not just
+// to the outer function. Resolve only the two displacements proved by LowIR.
+static llvm::DWARFDie i386Member(llvm::DWARFDie Object, uint32_t Offset,
+                                 bool AllowDisjointBits = false) {
+  using namespace llvm::dwarf;
+  const auto Pointer = unqualifiedType(directType(Object));
+  if (!Pointer || Pointer.getTag() != DW_TAG_pointer_type ||
+      toUnsigned(Pointer.find(DW_AT_byte_size), 4) != 4)
+    return {};
+  return i386Field(unqualifiedType(directType(Pointer)), Offset,
+                   AllowDisjointBits);
+}
+
+// Some optimized C functions describe a stack record by just the member
+// loaded into ECX. A later home by itself could be a spill. Require the
+// same member on the dispatch edge, as a CFA-relative call target and in
+// the record's piece list. The other call operand must read a separate
+// declared member; an unlocated piece is not an operand.
+static bool i386DispatchedRecord(llvm::DWARFDie Die, llvm::DWARFDie Param,
+                                 va_t Entry, uint16_t Bytes) {
+  using namespace llvm::dwarf;
+  const auto Formal = listedParameters(Die);
+  if (Formal.size() != 2 || Formal.back() != Param)
+    return false;
+  llvm::DWARFDie Call;
+  llvm::SmallVector<llvm::DWARFDie, 4> Scopes{Die};
+  while (!Scopes.empty())
+    for (auto D : Scopes.pop_back_val().children()) {
+      if (D.getTag() == DW_TAG_lexical_block)
+        Scopes.push_back(D);
+      if (D.getTag() != DW_TAG_call_site || D.find(DW_AT_call_origin))
+        continue;
+      if (Call || D.find(DW_AT_call_tail_call) ||
+          D.find(DW_AT_call_target_clobbered))
+        return false;
+      Call = D;
+    }
+  if (!Call)
+    return false;
+  const auto PC = toAddress(Call.find(DW_AT_call_return_pc));
+  uint64_t Begin, End, Section;
+  if (!PC || !Die.getLowAndHighPC(Begin, End, Section) || Begin != Entry ||
+      *PC <= Entry || *PC >= End ||
+      !entryLocationIs(Die, DW_AT_frame_base, *PC, {DW_OP_call_frame_cfa}))
+    return false;
+  // A single nonnegative SLEB byte and a whole aligned stack word.
+  const auto FieldLoad = [Bytes](llvm::ArrayRef<uint8_t> E) {
+    return E.size() == 3 && E[0] == DW_OP_fbreg && E[1] < 0x40 &&
+           E[1] % 4 == 0 && E[1] + 4 <= Bytes && E[2] == DW_OP_deref;
+  };
+  const auto Target = i386CallExpr(Call, DW_AT_call_target);
+  if (!FieldLoad(Target))
+    return false;
+  llvm::ArrayRef<uint8_t> Context;
+  bool Forward = false;
+  for (auto Arg : Call.children()) {
+    if (Arg.getTag() != DW_TAG_call_site_parameter)
+      return false;
+    const auto Reg = i386CallExpr(Arg, DW_AT_location);
+    const auto V = i386CallExpr(Arg, DW_AT_call_value);
+    if (Reg.size() != 1)
+      return false;
+    if (Reg[0] == DW_OP_reg0 && Context.empty() && FieldLoad(V))
+      Context = V;
+    else if (Reg[0] == DW_OP_reg2 && !Forward) {
+      const uint8_t Incoming[] = {DW_OP_entry_value, 1, DW_OP_reg0};
+      if (!llvm::equal(V, Incoming) &&
+          !(V.size() == 2 && !V[1] &&
+            (V[0] == DW_OP_breg3 || V[0] == DW_OP_breg6 ||
+             V[0] == DW_OP_breg7) &&
+            entryLocationIs(Formal.front(), DW_AT_location, *PC,
+                            {uint8_t(DW_OP_reg0 + V[0] - DW_OP_breg0)})))
+        return false;
+      Forward = true;
+    } else
+      return false;
+  }
+  if (!Forward || Context.empty() || Context[1] == Target[1])
+    return false;
+  const auto Record = unqualifiedType(directType(Param));
+  const auto Pointer =
+      unqualifiedType(directType(i386Field(Record, Target[1])));
+  const auto Data = unqualifiedType(directType(i386Field(Record, Context[1])));
+  if (!Pointer || Pointer.getTag() != DW_TAG_pointer_type || !Data ||
+      Data.getTag() != DW_TAG_pointer_type)
+    return false;
+  const auto Method = unqualifiedType(directType(Pointer));
+  if (!Method || Method.getTag() != DW_TAG_subroutine_type ||
+      !hasOrderedCPrototype(Method))
+    return false;
+  const auto Args = listedParameters(Method);
+  if (Args.size() != 2 || unqualifiedType(directType(Args.front())) != Data ||
+      unqualifiedType(directType(Args.back())) !=
+          unqualifiedType(directType(Formal.front())))
+    return false;
+  // The register piece must end where the matching CFA piece starts.
+  // Do not replace a conflicting entry location or fill any holes.
+  auto Locations = Param.getLocations(DW_AT_location);
+  if (!Locations) {
+    llvm::consumeError(Locations.takeError());
+    return false;
+  }
+  const auto Piece = [&](bool Stack) {
+    llvm::SmallVector<uint8_t, 12> E;
+    if (Target[1])
+      E.append({DW_OP_piece, Target[1]});
+    if (Stack)
+      E.append({DW_OP_fbreg, Target[1]});
+    else
+      E.push_back(DW_OP_reg1);
+    E.append({DW_OP_piece, 4});
+    if (unsigned Tail = Bytes - Target[1] - 4) {
+      uint8_t Buf[10];
+      E.push_back(DW_OP_piece);
+      const auto Count = llvm::encodeULEB128(Tail, Buf);
+      E.append(Buf, Buf + Count);
+    }
+    return E;
+  };
+  const auto InReg = Piece(false), InStack = Piece(true);
+  va_t Previous = Entry;
+  bool Dispatch = false;
+  for (const auto &L : *Locations) {
+    if (!L.Range || L.Range->LowPC <= Entry || L.Range->LowPC < Previous ||
+        L.Range->LowPC >= L.Range->HighPC || L.Range->HighPC > End)
+      return false;
+    if (!llvm::equal(L.Expr, InReg)) {
+      if (Dispatch || !llvm::equal(L.Expr, InStack) ||
+          L.Range->LowPC != Previous || Previous > *PC ||
+          L.Range->HighPC <= *PC ||
+          !entryLocationIs(Formal.front(), DW_AT_location, Previous - 1,
+                           {DW_OP_reg2}))
+        return false;
+      Dispatch = true;
+    }
+    Previous = L.Range->HighPC;
+  }
+  return Dispatch;
+}
+
+// A sole explicit EAX operand sourced from a nonvolatile register.
+static unsigned i386SavedArgument(llvm::DWARFDie Call) {
+  using namespace llvm::dwarf;
+  unsigned Base = 0;
+  for (auto P : Call.children()) {
+    if (Base || P.getTag() != DW_TAG_call_site_parameter ||
+        !llvm::equal(i386CallExpr(P, DW_AT_location),
+                     std::array{uint8_t(DW_OP_reg0)}))
+      return 0;
+    const auto V = i386CallExpr(P, DW_AT_call_value);
+    if (V.size() != 2 || V[1] ||
+        (V[0] != DW_OP_breg3 && V[0] != DW_OP_breg6 && V[0] != DW_OP_breg7))
+      return 0;
+    Base = V[0] - DW_OP_breg0;
+  }
+  return Base;
+}
+
+// Some compilers omit the split argument in the call-site DIE. Accept
+// only a concrete inline copy of the same prototype. The origin identifies
+// each saved value, even when the inline formals are listed in reverse.
+static bool i386PairMethod(llvm::DWARFDie Die, llvm::DWARFDie Scope,
+                           llvm::DWARFDie Call, va_t Entry, va_t PC,
+                           uint64_t Target,
+                           DWARFDebugContext::I386MethodLookup Lookup) {
+  using namespace llvm::dwarf;
+  const auto Origin =
+      Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  uint64_t Begin, End, Section;
+  if (!Origin || Scope.getTag() != DW_TAG_inlined_subroutine ||
+      Scope.getAttributeValueAsReferencedDie(DW_AT_abstract_origin) != Origin ||
+      Scope.find(DW_AT_specification) || Scope.find(DW_AT_ranges) ||
+      !Scope.getLowAndHighPC(Begin, End, Section) || End != PC ||
+      Begin >= End || toAddress(Scope.find(DW_AT_entry_pc)) != Begin)
+    return false;
+  const auto Formal = listedParameters(Origin);
+  const auto Result = unqualifiedType(directType(Origin));
+  if (Formal.size() != 2 || (!baseEncoding(Result, 8, DW_ATE_signed) &&
+                             !baseEncoding(Result, 8, DW_ATE_unsigned)))
+    return false;
+  llvm::DWARFDie Receiver, Pair;
+  for (auto A : listedParameters(Scope)) {
+    if (A.getTag() != DW_TAG_formal_parameter || A.find(DW_AT_type) ||
+        A.find(DW_AT_specification) || A.find(DW_AT_artificial))
+      return false;
+    const auto Ref = A.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+    if (Ref == Formal[0] && !Receiver)
+      Receiver = A;
+    else if (Ref == Formal[1] && !Pair)
+      Pair = A;
+    else
+      return false;
+  }
+  if (!Receiver || !Pair)
+    return false;
+
+  const unsigned Base = i386SavedArgument(Call);
+  if (!Base || !entryLocationIs(Receiver, DW_AT_location, Begin,
+                                {uint8_t(DW_OP_reg0 + Base)}))
+    return false;
+  std::array<uint64_t, 3> Saved{x86reg::generalReg(Base)};
+  if (Saved[0] == Target)
+    return false;
+  for (unsigned Low : {3u, 6u, 7u}) {
+    if (Low == Base)
+      continue;
+    const unsigned High = 3 + 6 + 7 - Base - Low;
+    if (entryLocationIs(Pair, DW_AT_location, Begin,
+                        {uint8_t(DW_OP_reg0 + Low), DW_OP_piece, 4,
+                         uint8_t(DW_OP_reg0 + High), DW_OP_piece, 4})) {
+      Saved[1] = x86reg::generalReg(Low);
+      Saved[2] = x86reg::generalReg(High);
+      break;
+    }
+  }
+  if (!Saved[1])
+    return false;
+  const auto Path = Lookup(Entry, Begin, PC, Target, Saved);
+  if (!Path)
+    return false;
+  const auto Table = i386Member(Formal[0], Path->front());
+  const auto Field = i386Member(Table, Path->back());
+  const auto Pointer = unqualifiedType(directType(Field));
+  if (!Pointer || Pointer.getTag() != DW_TAG_pointer_type ||
+      toUnsigned(Pointer.find(DW_AT_byte_size), 4) != 4)
+    return false;
+  const auto Method = unqualifiedType(directType(Pointer));
+  if (!Method || Method.getTag() != DW_TAG_subroutine_type ||
+      !hasOrderedCPrototype(Method) ||
+      unqualifiedType(directType(Method)) != Result)
+    return false;
+  return llvm::equal(Formal, listedParameters(Method), [](auto A, auto B) {
+    return B.getTag() == DW_TAG_formal_parameter && !B.find(DW_AT_artificial) &&
+           unqualifiedType(directType(A)) == unqualifiedType(directType(B));
+  });
+}
+
+static llvm::DWARFDie i386VisitorPointer(llvm::DWARFDie P) {
+  using namespace llvm::dwarf;
+  const auto T = unqualifiedType(directType(P));
+  if (!T || T.getTag() != DW_TAG_pointer_type ||
+      toUnsigned(T.find(DW_AT_byte_size), 4) != 4 ||
+      (P.getTag() != DW_TAG_formal_parameter && P.getTag() != DW_TAG_member &&
+       P.getTag() != DW_TAG_variable) ||
+      P.find(DW_AT_artificial))
+    return {};
+  return T;
+}
+
+static llvm::DWARFDie i386VisitorCursorType(llvm::DWARFDie Fn,
+                                            llvm::DWARFDie Data) {
+  using namespace llvm::dwarf;
+  const auto Context = i386VisitorPointer(Data);
+  const auto Method = unqualifiedType(directType(i386VisitorPointer(Fn)));
+  if (!Context || !Method || Method.getTag() != DW_TAG_subroutine_type ||
+      !hasOrderedCPrototype(Method) ||
+      !baseEncoding(unqualifiedType(directType(Method)), 1, DW_ATE_boolean))
+    return {};
+  const auto Args = listedParameters(Method);
+  if (Args.size() != 2 || i386VisitorPointer(Args[1]) != Context)
+    return {};
+  return i386VisitorPointer(Args[0]);
+}
+
+// A visitor can dispatch visit(T *) and next(T *) through the same
+// saved table. Both need the same single argument. Keep both typed
+// offsets; instruction order does not identify the loaded member.
+static std::optional<std::array<int8_t, 2>>
+i386CursorMethods(llvm::DWARFDie Pointer, llvm::DWARFDie Item) {
+  using namespace llvm::dwarf;
+  const auto Record = unqualifiedType(directType(Pointer));
+  if (!Record || Record.getTag() != DW_TAG_structure_type)
+    return std::nullopt;
+  std::optional<int8_t> Visit, Next;
+  for (auto Member : Record.children()) {
+    if (Member.getTag() != DW_TAG_member)
+      continue;
+    const auto Method = unqualifiedType(directType(i386VisitorPointer(Member)));
+    if (!Method || Method.getTag() != DW_TAG_subroutine_type ||
+        !hasOrderedCPrototype(Method) || Method.find(DW_AT_abstract_origin))
+      continue;
+    const auto Args = listedParameters(Method);
+    if (Args.size() != 1 || i386VisitorPointer(Args[0]) != Item)
+      continue;
+    const bool ReturnsItem = Method.find(DW_AT_type).has_value();
+    if (ReturnsItem && unqualifiedType(directType(Method)) != Item)
+      continue;
+    auto &Slot = ReturnsItem ? Next : Visit;
+    const auto Offset = constantAttribute(Member, DW_AT_data_member_location);
+    if (Slot || !Offset || *Offset % 4 ||
+        *Offset > std::numeric_limits<int8_t>::max() ||
+        i386Field(Record, *Offset) != Member)
+      return std::nullopt;
+    Slot = int8_t(*Offset);
+  }
+  if (!Visit || !Next)
+    return std::nullopt;
+  return std::array{*Visit, *Next};
+}
+
+// GCC can describe only the cursor when both the target and the second
+// operand are loaded from a callback record. Require the concrete cursor
+// to have the first formal's type and location. The binder checks both
+// member offsets and the base register against the actual dispatch.
+static DWARFDebugContext::I386RegisterForward
+i386RecordVisitor(llvm::DWARFDie Die, llvm::DWARFDie Scope, llvm::DWARFDie Call,
+                  va_t Entry, va_t PC) {
+  using namespace llvm::dwarf;
+  const DWARFDebugContext::I386RegisterForward Reject{Entry, InvalidVA};
+  const auto Operand = [](llvm::DWARFDie Site) {
+    if (Site.find(DW_AT_call_origin) || Site.find(DW_AT_call_tail_call) ||
+        Site.find(DW_AT_call_target) || Site.find(DW_AT_call_target_clobbered))
+      return 0u;
+    return i386SavedArgument(Site);
+  };
+  const auto Cursor = Operand(Call);
+  if (!Cursor)
+    return Reject;
+  // A second inlined predicate can be split around a shared exit.
+  // Require the transfer and return to fall inside one concrete part.
+  auto Parts = Scope.getAddressRanges();
+  if (!Parts) {
+    llvm::consumeError(Parts.takeError());
+    return Reject;
+  }
+  bool Covered = false;
+  for (const auto &R : *Parts) {
+    if (!R.valid())
+      return Reject;
+    if (R.LowPC < PC && PC < R.HighPC) {
+      if (Covered || R.LowPC < Entry)
+        return Reject;
+      Covered = true;
+    }
+  }
+  if (!Covered)
+    return Reject;
+  const bool Inline = Scope != Die;
+  const auto Origin = Inline ? inheritedCPrototype(Scope) : Die;
+  if (Inline && (Scope.getTag() != DW_TAG_inlined_subroutine || !Origin ||
+                 Scope.find(DW_AT_type)))
+    return Reject;
+  const auto Typed = [&](llvm::DWARFDie P) {
+    if (!Inline)
+      return P;
+    // Inline formals may be reversed. Resolve by identity, not position.
+    const auto Ref = P.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+    if (!Ref || Ref.getTag() != P.getTag() || Ref.getParent() != Origin ||
+        P.find(DW_AT_type) || P.find(DW_AT_artificial) ||
+        P.find(DW_AT_specification))
+      return llvm::DWARFDie{};
+    return Ref;
+  };
+  const auto Holds = [&](llvm::DWARFDie P, unsigned Reg) {
+    return entryLocationIs(P, DW_AT_location, PC, {uint8_t(DW_OP_reg0 + Reg)});
+  };
+  if (Inline && !Origin.find(DW_AT_type)) {
+    // A void inline loop can use a local method table rather than a
+    // callback-data parameter. The same saved cursor must be explicit
+    // at both calls and must agree with the live formal's type.
+    llvm::DWARFDie Item;
+    unsigned Sites = 0;
+    for (auto Child : Scope.children()) {
+      if (Child.getTag() == DW_TAG_call_site) {
+        if (Operand(Child) != Cursor || ++Sites > 2)
+          return Reject;
+      } else if (Child.getTag() == DW_TAG_formal_parameter &&
+                 Holds(Child, Cursor)) {
+        if (Item)
+          return Reject;
+        Item = i386VisitorPointer(Typed(Child));
+        if (!Item)
+          return Reject;
+      }
+    }
+    if (Sites != 2 || !Item)
+      return Reject;
+    auto Forward = Reject;
+    for (auto V : Scope.children()) {
+      if (V.getTag() != DW_TAG_variable)
+        continue;
+      const auto Slots = i386CursorMethods(i386VisitorPointer(Typed(V)), Item);
+      if (!Slots)
+        continue;
+      for (unsigned Reg : {3u, 6u, 7u}) {
+        if (Reg == Cursor || !Holds(V, Reg))
+          continue;
+        if (Forward.CursorRegister)
+          return Reject;
+        Forward = {Entry,
+                   x86reg::RDX,
+                   false,
+                   uint8_t(x86reg::generalReg(Cursor)),
+                   Slots->front(),
+                   0,
+                   uint8_t(x86reg::generalReg(Reg)),
+                   Slots->back()};
+      }
+    }
+    return Forward;
+  }
+  if (Inline &&
+      !baseEncoding(unqualifiedType(directType(Origin)), 1, DW_ATE_boolean))
+    return Reject;
+  constexpr int8_t Target = 0, Context = 4;
+  unsigned Record = 0;
+  llvm::DWARFDie CursorType;
+  for (auto P : listedParameters(Scope)) {
+    const auto T = Typed(P);
+    if (!T)
+      return Reject;
+    const auto Type =
+        i386VisitorCursorType(i386Member(T, Target), i386Member(T, Context));
+    if (!Type)
+      continue;
+    for (unsigned Reg : {3u, 6u, 7u}) {
+      if (Reg == Cursor || !Holds(P, Reg))
+        continue;
+      if (Record)
+        return Reject;
+      Record = Reg;
+      CursorType = Type;
+    }
+  }
+  if (!Record || (Inline && !llvm::any_of(listedParameters(Die), [&](auto P) {
+                    return Holds(P, Record);
+                  })))
+    return Reject;
+  for (auto V : Scope.children()) {
+    if (V.getTag() != (Inline ? DW_TAG_formal_parameter : DW_TAG_variable))
+      continue;
+    if (unqualifiedType(directType(Typed(V))) == CursorType && Holds(V, Cursor))
+      return {Entry,
+              x86reg::RCX,
+              false,
+              uint8_t(x86reg::generalReg(Cursor)),
+              Target,
+              Context,
+              uint8_t(x86reg::generalReg(Record))};
+  }
+  return Reject;
+}
+
+// GCC may spill the function and context of a visitor independently.
+// Cross-check the call-site expressions against their concrete locations
+// and the two-pointer method. Entry locations and order are checked by
+// visitIntegerParameters; the LowIR binder checks the actual reloads.
+static bool i386SpilledVisitor(
+    va_t Entry, llvm::DWARFDie Die,
+    std::map<va_t, DWARFDebugContext::I386RegisterForward> &Calls) {
+  using namespace llvm::dwarf;
+  const auto Origin = inheritedCPrototype(Die);
+  if (!Origin || Die.find(DW_AT_type))
+    return false;
+  const auto Params = listedParameters(Origin);
+  const auto Actual = listedParameters(Die);
+  if (Params.size() != 3 || Actual.size() != 3 ||
+      llvm::any_of(Actual,
+                   [](auto P) { return P.find(DW_AT_type).has_value(); }) ||
+      !baseEncoding(unqualifiedType(directType(Origin)), 1, DW_ATE_boolean))
+    return false;
+  if (!i386VisitorPointer(Params[0]) ||
+      !i386VisitorCursorType(Params[1], Params[2]))
+    return false;
+
+  llvm::DWARFDie Call;
+  for (auto Child : Die.children()) {
+    if (Child.getTag() != DW_TAG_call_site || Child.find(DW_AT_call_origin))
+      continue;
+    if (Call || Child.find(DW_AT_call_tail_call) ||
+        Child.find(DW_AT_call_target_clobbered))
+      return false;
+    Call = Child;
+  }
+  if (!Call)
+    return false;
+  const auto PC = toAddress(Call.find(DW_AT_call_return_pc));
+  uint64_t Begin, End, Section;
+  if (!PC || !Die.getLowAndHighPC(Begin, End, Section) || Begin != Entry ||
+      *PC <= Entry || *PC >= End ||
+      !entryLocationIs(Die, DW_AT_frame_base, *PC, {DW_OP_call_frame_cfa}))
+    return false;
+  // Only a negative, one-byte SLEB below the saved BP and return PC.
+  const auto Spill = [&](llvm::ArrayRef<uint8_t> E, llvm::DWARFDie P) {
+    if (E.size() != 3 || E[0] != DW_OP_fbreg || E[2] != DW_OP_deref ||
+        (E[1] & 0x80))
+      return 0;
+    const int CFA = llvm::decodeSLEB128(E.data() + 1);
+    if (CFA >= -8 || CFA % 4 ||
+        !entryLocationIs(P, DW_AT_location, *PC, E.take_front(2)))
+      return 0;
+    return CFA;
+  };
+  const int Target = Spill(i386CallExpr(Call, DW_AT_call_target), Actual[1]);
+  int Data = 0;
+  unsigned Cursor = 0;
+  for (auto P : Call.children()) {
+    if (P.getTag() != DW_TAG_call_site_parameter)
+      return false;
+    const auto Loc = i386CallExpr(P, DW_AT_location);
+    const auto V = i386CallExpr(P, DW_AT_call_value);
+    if (Loc.size() != 1)
+      return false;
+    if (Loc.front() == DW_OP_reg0 && !Cursor && V.size() == 2 && !V[1] &&
+        (V[0] == DW_OP_breg3 || V[0] == DW_OP_breg6 || V[0] == DW_OP_breg7))
+      Cursor = V[0] - DW_OP_breg0;
+    else if (Loc.front() == DW_OP_reg2 && !Data) {
+      Data = Spill(V, Actual[2]);
+      if (!Data)
+        return false;
+    } else
+      return false;
+  }
+  if (!Cursor || !Target || !Data || Data == Target)
+    return false;
+  auto [It, Unique] = Calls.try_emplace(
+      *PC, DWARFDebugContext::I386RegisterForward{
+               Entry, x86reg::RCX, false, uint8_t(x86reg::generalReg(Cursor)),
+               int8_t(Target), int8_t(Data)});
+  if (!Unique)
+    It->second.TargetRegister = InvalidVA;
+  return Unique;
+}
+
+// Recover member(receiver, index, out, ...) only when the table
+// path, formal receiver, call-site values and local output objects agree.
+// A list of pushes alone describes the stack suffix, not this signature.
+struct I386OutputMethods {
+  llvm::DWARFDie Formal, Receiver, Table;
+  uint32_t TableOffset = 0;
+  int32_t Home = 0;
+  va_t SavedAt = InvalidVA;
+  llvm::SmallDenseMap<llvm::ArrayRef<uint8_t>, llvm::DWARFDie, 8> Locals;
+
+  static llvm::SmallVector<uint8_t, 8> location(int32_t Offset) {
+    llvm::SmallVector<uint8_t, 8> Expr{llvm::dwarf::DW_OP_fbreg};
+    uint8_t Bytes[10];
+    const unsigned N = llvm::encodeSLEB128(Offset, Bytes);
+    Expr.append(Bytes, Bytes + N);
+    return Expr;
+  }
+
+  bool proveHome(va_t Entry, va_t PC, int32_t CFA) {
+    using namespace llvm::dwarf;
+    auto Locations = Formal.getLocations(DW_AT_location);
+    if (!Locations) {
+      llvm::consumeError(Locations.takeError());
+      return false;
+    }
+    const auto Expr = location(CFA);
+    // Repeated ranges for the same spill are common; a second home
+    // makes a frame-relative reload ambiguous.
+    for (const auto &L : *Locations) {
+      if (L.Expr.empty() || L.Expr.front() != DW_OP_fbreg)
+        continue;
+      if (!L.Range || L.Range->LowPC <= Entry ||
+          L.Range->LowPC >= L.Range->HighPC || !llvm::equal(Expr, L.Expr))
+        return false;
+      SavedAt = std::min(SavedAt, L.Range->LowPC);
+    }
+    return SavedAt < PC &&
+           entryLocationIs(Formal, DW_AT_location, SavedAt, Expr);
+  }
+
+  bool prepare(llvm::DWARFDie Die, va_t Entry, va_t PC, int32_t CFA,
+               uint8_t ReceiverExpr) {
+    using namespace llvm::dwarf;
+    if (!Formal)
+      Formal = listedParameters(Die).front();
+    if (!CFA &&
+        !entryLocationIs(Formal, DW_AT_location, PC,
+                         {uint8_t(ReceiverExpr - DW_OP_breg0 + DW_OP_reg0)}))
+      return false;
+    if (Receiver)
+      return Home == CFA && (!CFA || SavedAt < PC);
+    const auto Source =
+        Formal.find(DW_AT_abstract_origin)
+            ? Formal.getAttributeValueAsReferencedDie(DW_AT_abstract_origin)
+            : Formal;
+    if (!i386VisitorPointer(Source) || (CFA && !proveHome(Entry, PC, CFA)))
+      return false;
+    Home = CFA;
+    Receiver = Source;
+    for (const auto D : Die.children()) {
+      if (D.getTag() != DW_TAG_variable)
+        continue;
+      const auto At = i386CallExpr(D, DW_AT_location);
+      if (At.empty() || At.front() != DW_OP_fbreg)
+        continue;
+      const auto V =
+          D.find(DW_AT_abstract_origin)
+              ? D.getAttributeValueAsReferencedDie(DW_AT_abstract_origin)
+              : D;
+      auto [It, Unique] =
+          Locals.try_emplace(At, unqualifiedType(directType(V)));
+      if (!Unique)
+        It->second = {};
+    }
+    return true;
+  }
+
+  uint8_t outputs(llvm::DWARFDie Die, va_t Entry, va_t PC, uint64_t Target,
+                  const std::array<llvm::ArrayRef<uint8_t>, 3> &Args,
+                  DWARFDebugContext::I386OutputLookup Lookup, bool &Status) {
+    using namespace llvm::dwarf;
+    // EAX holds the receiver and ECX the first output. EDX may not
+    // have a debug expression, but must always have a proved definition.
+    if (Args[0].empty() || Args[1].empty() || Args[1][0] != DW_OP_fbreg)
+      return 0;
+    const auto Site = Lookup(Entry, PC, Target);
+    if (!Site ||
+        !entryLocationIs(Die, DW_AT_frame_base, PC, {DW_OP_call_frame_cfa}))
+      return 0;
+    const auto Loaded = [](llvm::ArrayRef<uint8_t> E, int32_t CFA) {
+      auto Expr = location(CFA);
+      Expr.push_back(DW_OP_deref);
+      return llvm::equal(E, Expr);
+    };
+    const auto Saved = [](llvm::ArrayRef<uint8_t> E, uint64_t Reg,
+                          int32_t Offset) {
+      if (E.empty() ||
+          (E[0] != DW_OP_breg3 && E[0] != DW_OP_breg6 && E[0] != DW_OP_breg7) ||
+          x86reg::generalReg(E[0] - DW_OP_breg0) != Reg)
+        return false;
+      uint8_t Bytes[10];
+      const auto N = llvm::encodeSLEB128(Offset, Bytes);
+      return llvm::equal(E.drop_front(), llvm::ArrayRef(Bytes, N));
+    };
+    if (Site->SavedRegister) {
+      if (!Saved(Args[0], Site->SavedRegister, 0))
+        return 0;
+    } else if (!Loaded(Args[0], Site->HomeCFA))
+      return 0;
+    if (Site->Reload) {
+      if (!Loaded(Args[1], Site->Reload->OutputCFA) ||
+          !Loaded(Args[2], Site->Reload->IndexCFA))
+        return 0;
+    } else if (!llvm::equal(Args[1], location(Site->FirstCFA)) ||
+               (!Args[2].empty() &&
+                !Saved(Args[2], Site->IndexRegister, Site->Bias)))
+      return 0;
+    if (!prepare(Die, Entry, PC, Site->HomeCFA, Args[0][0]))
+      return 0;
+    if (!TableOffset) {
+      TableOffset = Site->Table;
+      Table = i386Member(Receiver, TableOffset, /*AllowDisjointBits=*/true);
+    }
+    if (!Table || TableOffset != Site->Table)
+      return 0;
+    const auto Field = i386Member(Table, Site->Member);
+    const auto Method = unqualifiedType(directType(i386VisitorPointer(Field)));
+    if (!Method || Method.getTag() != DW_TAG_subroutine_type ||
+        !hasOrderedCPrototype(Method))
+      return 0;
+    if (Site->Reload ? !baseEncoding(unqualifiedType(directType(Method)), 4,
+                                     DW_ATE_signed)
+                     : Method.find(DW_AT_type).has_value())
+      return 0;
+    const auto Params = listedParameters(Method);
+    if (Params.size() != 2u + Site->Count ||
+        i386VisitorPointer(Params[0]) != i386VisitorPointer(Receiver) ||
+        Params[1].getTag() != DW_TAG_formal_parameter ||
+        Params[1].find(DW_AT_artificial) ||
+        !baseEncoding(unqualifiedType(directType(Params[1])), 4, DW_ATE_signed))
+      return 0;
+    for (unsigned I = 0; I < Site->Count; ++I) {
+      const auto Byte =
+          unqualifiedType(directType(i386VisitorPointer(Params[I + 2])));
+      if (!baseEncoding(Byte, 1, DW_ATE_unsigned_char))
+        return 0;
+      if (Locals.lookup(location(Site->FirstCFA + int32_t(I))) != Byte)
+        return 0;
+    }
+    Status = Site->Reload.has_value();
+    return Site->Count;
+  }
+};
+
+// The existing full-bank proof requires all three entry values.
+static std::optional<uint64_t>
+i386ForwardTarget(llvm::DWARFDie Die, llvm::DWARFDie Scope, llvm::DWARFDie Call,
+                  va_t Entry, va_t PC,
+                  DWARFDebugContext::I386MethodLookup Lookup,
+                  DWARFDebugContext::I386OutputLookup OutputLookup,
+                  I386OutputMethods &Methods, uint8_t &Outputs, bool &Status) {
+  using namespace llvm::dwarf;
+  if (Call.find(DW_AT_call_origin) || Call.find(DW_AT_call_tail_call) ||
+      Call.find(DW_AT_call_target_clobbered))
+    return std::nullopt;
+  const auto Target = i386CallExpr(Call, DW_AT_call_target);
+  if (Target.size() != 2 || Target[1] != 0 ||
+      (Target[0] != DW_OP_breg3 && Target[0] != DW_OP_breg6 &&
+       Target[0] != DW_OP_breg7))
+    return std::nullopt;
+  const auto Reg = x86reg::generalReg(Target[0] - DW_OP_breg0);
+  if (Lookup) {
+    if (!i386PairMethod(Die, Scope, Call, Entry, PC, Reg, Lookup))
+      return std::nullopt;
+    return Reg;
+  }
+  std::array<llvm::ArrayRef<uint8_t>, 3> Args;
+  unsigned Seen = 0;
+  for (auto Param : Call.children()) {
+    if (Param.getTag() != DW_TAG_call_site_parameter)
+      return std::nullopt;
+    const auto Where = i386CallExpr(Param, DW_AT_location);
+    if (Where.size() != 1 || Where[0] < DW_OP_reg0 || Where[0] > DW_OP_reg2)
+      return std::nullopt;
+    const unsigned Index = Where[0] - DW_OP_reg0;
+    if (!Args[Index].empty())
+      return std::nullopt;
+    Args[Index] = i386CallExpr(Param, DW_AT_call_value);
+    if (Args[Index].empty())
+      return std::nullopt;
+    const uint8_t Value[] = {DW_OP_entry_value, 1, Where[0]};
+    if (llvm::equal(Args[Index], Value))
+      Seen |= 1u << Index;
+  }
+  if (Seen != 7 && OutputLookup && Scope == Die)
+    Outputs = Methods.outputs(Die, Entry, PC, Reg, Args, OutputLookup, Status);
+  if (Seen != 7 && !Outputs)
+    return std::nullopt;
+  return Reg;
+}
+} // namespace
+
+// GCC can move a discarded formal behind all live ones. A pointer
+// recoverable solely from the call site's abstract parameter is debug
+// information, not an additional argument. Every remaining argument
+// must still match both the original order and the actual entry location.
+bool DWARFDebugContext::Impl::visitI386CloneParameters(
+    va_t Entry, llvm::DWARFDie Die,
+    llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit) {
+  using namespace llvm::dwarf;
+  const auto Origin = inheritedCPrototype(Die);
+  uint64_t Begin, End, Section;
+  if (!Origin || Die.find(DW_AT_type) ||
+      Die.getDwarfUnit()->getFormat() != DWARF32 ||
+      !Die.getLowAndHighPC(Begin, End, Section) || Begin != Entry)
+    return false;
+
+  const auto Params = listedParameters(Die);
+  if (Params.empty() || Params.size() > limits::ir::kMaxSourceABIParameters)
+    return false;
+  for (auto P : Params)
+    if (P.getTag() != DW_TAG_formal_parameter || P.find(DW_AT_type) ||
+        P.find(DW_AT_const_value) || P.find(DW_AT_artificial) ||
+        P.find(DW_AT_specification))
+      return false;
+  const auto Removed =
+      Params.back().getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  if (!Removed || Removed.getDwarfUnit() != Die.getDwarfUnit())
+    return false;
+  auto Locations = Params.back().getLocations(DW_AT_location);
+  if (!Locations) {
+    llvm::consumeError(Locations.takeError());
+    return false;
+  }
+  if (Locations->empty())
+    return false;
+  // DW_OP_GNU_parameter_ref takes a CU-relative DIE offset.
+  constexpr uint8_t ParameterRef = 0xfa;
+  const auto Offset = Removed.getOffset() - Die.getDwarfUnit()->getOffset();
+  for (const auto &L : *Locations)
+    if (!L.Range || L.Range->LowPC <= Entry ||
+        L.Range->LowPC >= L.Range->HighPC || L.Range->HighPC > End ||
+        L.Expr.size() != 6 || L.Expr.front() != ParameterRef ||
+        llvm::support::endian::read32le(L.Expr.data() + 1) != Offset ||
+        L.Expr.back() != DW_OP_stack_value)
+      return false;
+
+  size_t Live = 0;
+  bool Skipped = false;
+  const auto Match = [&](llvm::DWARFDie Formal, uint16_t Bytes, bool Pointer) {
+    if (Formal.find(DW_AT_specification) ||
+        Formal.find(DW_AT_abstract_origin) || Live + 1 >= Params.size())
+      return false;
+    if (Formal == Removed) {
+      Skipped = true;
+      return Pointer;
+    }
+    const auto Actual = Params[Live++];
+    return Actual.getAttributeValueAsReferencedDie(DW_AT_abstract_origin) ==
+               Formal &&
+           Visit(Actual, Bytes, Pointer);
+  };
+  return visitIntegerParameters(Origin, 4, ParameterForm::OneWord, Match) &&
+         Skipped && Live + 1 == Params.size();
+}
+
 std::map<va_t, std::vector<uint16_t>>
 DWARFDebugContext::embeddedI386RegparmParameters(
-    const BinaryImage &Image, std::span<const va_t> Entries) {
+    const BinaryImage &Image, std::span<const va_t> Entries,
+    std::map<va_t, I386RegisterForward> *Forwards, I386MethodLookup Lookup,
+    I386OutputLookup OutputLookup) {
   using namespace llvm::dwarf;
   if (Image.Arch != Arch::X86)
     return {};
   // A C prototype alone cannot distinguish regparm, asmlinkage or a
-  // local specialization. Require the actual entry locations, not the
-  // locations of spills later in the body.
+  // local specialization. Require entry locations or a separately
+  // proved stack dispatch; a later spill is not an incoming argument.
   constexpr uint8_t Regs[] = {DW_OP_reg0, DW_OP_reg2, DW_OP_reg1};
+  std::map<va_t, I386RegisterForward> Calls;
   std::map<va_t, std::vector<uint16_t>> Candidates;
-  const auto Found =
-      embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
+  llvm::DWARFDie ConstantCopy;
+  const auto Found = embeddedCDefinitions(
+      Image, Entries,
+      [&](va_t Entry, llvm::DWARFDie Die) {
         std::vector<uint16_t> Widths;
-        const auto Visit = [&](llvm::DWARFDie Param, uint16_t Bytes, bool) {
-          const auto I = Widths.size();
-          if (I < std::size(Regs)) {
-            if (!entryLocationIs(Param, DW_AT_location, Entry, {Regs[I]}))
+        unsigned Register = 0;
+        uint64_t StackBytes = 0;
+        bool AllPointers = true;
+        const auto Visit = [&](llvm::DWARFDie Param, uint16_t Bytes,
+                               bool Pointer) {
+          AllPointers &= Pointer;
+          const unsigned Words = llvm::divideCeil(Bytes, 4u);
+          if (!StackBytes && Bytes <= 8 &&
+              Register + Words <= std::size(Regs)) {
+            // A doubleword needs both low and high pieces in ABI order.
+            // Neither a bare register nor a later spill identifies the pair.
+            if (Words == 2) {
+              if (!entryLocationIs(Param, DW_AT_location, Entry,
+                                   {Regs[Register], DW_OP_piece, 4,
+                                    Regs[Register + 1], DW_OP_piece, 4}))
+                return false;
+            } else if (!entryLocationIs(Param, DW_AT_location, Entry,
+                                        {Regs[Register]}))
               return false;
+            Register += Words;
           } else {
-            if (I == std::size(Regs) &&
-                !entryLocationIs(Die, DW_AT_frame_base, Entry,
-                                 {DW_OP_call_frame_cfa}))
+            if (!StackBytes && !entryLocationIs(Die, DW_AT_frame_base, Entry,
+                                                {DW_OP_call_frame_cfa}))
               return false;
-            // CFA is the caller's ESP before CALL. A location in a local
-            // or a later argument slot cannot fill a hole in this suffix.
+            // Once the first stack operand is reached the rest must
+            // follow it at the CFA, even if registers are still free.
             uint8_t Expr[1 + 10] = {DW_OP_fbreg};
-            const auto N =
-                llvm::encodeSLEB128((I - std::size(Regs)) * 4, Expr + 1);
-            if (!entryLocationIs(Param, DW_AT_location, Entry, {Expr, N + 1}))
+            const auto N = llvm::encodeSLEB128(StackBytes, Expr + 1);
+            if (!entryLocationIs(Param, DW_AT_location, Entry, {Expr, N + 1}) &&
+                !(Bytes > 8 && !StackBytes && Register == 1 &&
+                  Widths.size() == 1 && Widths.front() == 4 &&
+                  i386DispatchedRecord(Die, Param, Entry, Bytes)))
               return false;
+            StackBytes += Words * 4;
           }
           Widths.push_back(Bytes);
           return true;
         };
-        if (!Impl::visitWordParameters(Die, 4, Visit) || Widths.empty())
+        if (Die == ConstantCopy) {
+          if (!Impl::visitI386CloneParameters(Entry, Die, Visit) ||
+              Register != std::size(Regs) || !StackBytes)
+            return false;
+        } else if (!Impl::visitIntegerParameters(
+                       Die, 4, Impl::ParameterForm::I386Regparm, Visit) ||
+                   Widths.empty())
           return false;
+        const bool Pair = Lookup && Widths.size() == 2 && Widths[0] == 4 &&
+                          Widths[1] == 8 && Die.find(DW_AT_abstract_origin);
+        const bool Predicate =
+            Forwards && AllPointers && !StackBytes && Register >= 2 &&
+            !Die.find(DW_AT_abstract_origin) &&
+            baseEncoding(unqualifiedType(directType(Die)), 1, DW_ATE_boolean);
+        if (Predicate ||
+            (Forwards && Register == std::size(Regs) &&
+             (Pair || (StackBytes && llvm::all_of(Widths, [](uint16_t W) {
+                         return W == 4;
+                       }))))) {
+          I386OutputMethods Methods;
+          // An inlined wrapper can contain another dispatch. Keep only
+          // call sites in this concrete definition, never out-of-line DIEs.
+          llvm::SmallVector<llvm::DWARFDie, 4> Scopes{Die};
+          while (!Scopes.empty()) {
+            const auto Scope = Scopes.pop_back_val();
+            for (auto Site : Scope.children()) {
+              if (Site.getTag() == DW_TAG_inlined_subroutine ||
+                  Site.getTag() == DW_TAG_lexical_block) {
+                Scopes.push_back(Site);
+                continue;
+              }
+              if (Site.getTag() != DW_TAG_call_site)
+                continue;
+              if (const auto PC = toAddress(Site.find(DW_AT_call_return_pc))) {
+                uint8_t Outputs = 0;
+                bool Status = false;
+                auto Forward =
+                    Predicate
+                        ? i386RecordVisitor(Die, Scope, Site, Entry, *PC)
+                        : I386RegisterForward{
+                              Entry,
+                              i386ForwardTarget(
+                                  Die, Scope, Site, Entry, *PC,
+                                  Pair ? Lookup : I386MethodLookup(nullptr),
+                                  OutputLookup, Methods, Outputs, Status)
+                                  .value_or(InvalidVA),
+                              Pair};
+                Forward.Outputs = Outputs;
+                Forward.ReturnsStatus = Status;
+                auto [It, Unique] = Calls.try_emplace(*PC, Forward);
+                if (!Unique)
+                  It->second.TargetRegister = InvalidVA;
+              }
+            }
+          }
+        }
         Candidates.emplace(Entry, std::move(Widths));
         return true;
+      },
+      [&](va_t Entry, llvm::DWARFDie Die, llvm::StringRef Name,
+          llvm::StringRef Symbol) {
+        if (constantPropagationParent(Symbol) == Name) {
+          ConstantCopy = Die;
+          return true;
+        }
+        // GCC can drop an unused result while retaining all three inputs.
+        // The exact suffix only identifies a candidate; do not inherit the
+        // result.
+        return Forwards && Symbol.consume_front(Name) &&
+               Symbol.consume_front(".isra.") && !Symbol.empty() &&
+               llvm::all_of(Symbol, llvm::isDigit) &&
+               i386SpilledVisitor(Entry, Die, Calls);
       });
   std::map<va_t, std::vector<uint16_t>> Accepted;
   for (va_t Entry : Found)
     Accepted.insert(Candidates.extract(Entry));
+  if (Forwards) {
+    std::erase_if(Calls, [&](const auto &Item) {
+      return Item.second.TargetRegister == InvalidVA ||
+             !Accepted.contains(Item.second.Caller);
+    });
+    *Forwards = std::move(Calls);
+  }
   return Accepted;
 }
 
@@ -2691,8 +3775,9 @@ DWARFDebugContext::embeddedWordPointerParameters(
   const auto Found =
       embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
         std::vector<bool> Pointers;
-        if (!Impl::visitWordParameters(
-                Die, Word, [&](llvm::DWARFDie, uint16_t, bool Pointer) {
+        if (!Impl::visitIntegerParameters(
+                Die, Word, Impl::ParameterForm::OneWord,
+                [&](llvm::DWARFDie, uint16_t, bool Pointer) {
                   Pointers.push_back(Pointer);
                   return true;
                 }))
@@ -3181,7 +4266,163 @@ std::optional<uint64_t> dwarfIntegerRegister(llvm::Triple::ArchType Arch,
   return std::nullopt;
 }
 
+using BitRead = DWARFDebugContext::WordBitRead;
+
+// Concrete inline parameters may be emitted in reverse DIE order. Bind
+// them by their direct origin in the same prototype, not by name or order.
+static bool inlineWordBit(llvm::DWARFDie Scope, const BitRead &R,
+                          unsigned Word) {
+  using namespace llvm::dwarf;
+  auto Origin = Scope.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  if (!Origin || Origin.getTag() != DW_TAG_subprogram ||
+      Origin.getDwarfUnit() != Scope.getDwarfUnit() ||
+      !hasOrderedCPrototype(Origin) || Origin.find(DW_AT_declaration) ||
+      Origin.find(DW_AT_abstract_origin) || Scope.find(DW_AT_specification))
+    return false;
+  auto Result = directType(Origin);
+  if (Result && Result.getTag() == DW_TAG_typedef)
+    Result = directType(Result);
+  if (!baseEncoding(Result, 1, DW_ATE_boolean))
+    return false;
+
+  llvm::SmallVector<llvm::DWARFDie, 2> Args;
+  for (auto A : Origin.children()) {
+    if (A.getTag() == DW_TAG_unspecified_parameters)
+      return false;
+    if (A.getTag() == DW_TAG_formal_parameter) {
+      if (Args.size() == 2 || A.find(DW_AT_artificial))
+        return false;
+      Args.push_back(A);
+    }
+  }
+  if (Args.size() != 2 ||
+      (!baseEncoding(directType(Args[0]), Word, DW_ATE_signed) &&
+       !baseEncoding(directType(Args[0]), Word, DW_ATE_unsigned)))
+    return false;
+  const auto Pointer = directType(Args[1]);
+  if (!Pointer || Pointer.getTag() != DW_TAG_pointer_type ||
+      toUnsigned(Pointer.find(DW_AT_byte_size), 0) != Word)
+    return false;
+  auto T = directType(Pointer);
+  bool Volatile = false, Const = false;
+  for (unsigned I = 0; I != 2 && T; ++I, T = directType(T)) {
+    Volatile |= T.getTag() == DW_TAG_volatile_type;
+    Const |= T.getTag() == DW_TAG_const_type;
+  }
+  if (!Const || !Volatile || !baseEncoding(T, Word, DW_ATE_unsigned))
+    return false;
+
+  llvm::DWARFDie Number, Address;
+  for (auto A : Scope.children()) {
+    if (A.getTag() == DW_TAG_unspecified_parameters)
+      return false;
+    if (A.getTag() != DW_TAG_formal_parameter)
+      continue;
+    if (A.find(DW_AT_type) || A.find(DW_AT_specification) ||
+        A.find(DW_AT_artificial))
+      return false;
+    const auto Ref = A.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+    if (Ref == Args[0] && !Number)
+      Number = A;
+    else if (Ref == Args[1] && !Address)
+      Address = A;
+    else
+      return false;
+  }
+  if (!Number || !Address || R.Bit > 31 ||
+      !entryLocationIs(Number, DW_AT_location, R.PC,
+                       {uint8_t(DW_OP_lit0 + R.Bit), DW_OP_stack_value}))
+    return false;
+  const auto Arch = Word == 8 ? llvm::Triple::x86_64 : llvm::Triple::x86;
+  unsigned Reg = 0;
+  while (Reg < 16 && dwarfIntegerRegister(Arch, Reg) != R.Base)
+    ++Reg;
+  if (Reg == 16)
+    return false;
+  if (!R.Displacement)
+    return entryLocationIs(Address, DW_AT_location, R.PC,
+                           {uint8_t(DW_OP_reg0 + Reg)});
+  uint8_t Expr[12] = {uint8_t(DW_OP_breg0 + Reg)};
+  const auto N = llvm::encodeSLEB128(R.Displacement, Expr + 1);
+  Expr[N + 1] = DW_OP_stack_value;
+  return entryLocationIs(Address, DW_AT_location, R.PC, {Expr, N + 2});
+}
+
 } // namespace
+
+std::vector<size_t> DWARFDebugContext::embeddedVolatileBitReads(
+    const BinaryImage &Image, std::span<const WordBitRead> Reads) {
+  using namespace llvm::dwarf;
+  if (Reads.empty() || !((Image.Arch == Arch::X86 && Image.is32Bit()) ||
+                         (Image.Arch == Arch::X64 && Image.is64Bit())))
+    return {};
+  const unsigned Word = Image.getPointerSize();
+  struct Candidate {
+    size_t Index;
+    bool Seen = false;
+    bool Matches = false;
+  };
+  // embeddedCDefinitions needs sorted entry addresses. Most entries
+  // contain only one or two candidate instructions.
+  std::map<va_t, llvm::SmallDenseMap<va_t, Candidate, 4>> ByEntry;
+  for (const auto &[I, R] : llvm::enumerate(Reads)) {
+    auto [It, Added] = ByEntry[R.Entry].try_emplace(R.PC, Candidate{I});
+    if (!Added)
+      It->second.Seen = true;
+  }
+  std::vector<va_t> Entries;
+  Entries.reserve(ByEntry.size());
+  for (const auto &KV : ByEntry)
+    Entries.push_back(KV.first);
+  const auto Found =
+      embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
+        auto &Sites = ByEntry.at(Entry);
+        llvm::SmallVector<llvm::DWARFDie, 8> Scopes{Die};
+        while (!Scopes.empty()) {
+          for (auto S : Scopes.pop_back_val().children()) {
+            if (S.getTag() == DW_TAG_lexical_block) {
+              Scopes.push_back(S);
+              continue;
+            }
+            if (S.getTag() != DW_TAG_inlined_subroutine)
+              continue;
+            Scopes.push_back(S);
+            // A concrete scope must begin at and cover the complete load.
+            const auto PC = toAddress(S.find(DW_AT_low_pc));
+            if (!PC)
+              continue;
+            auto At = Sites.find(*PC);
+            if (At == Sites.end() ||
+                llvm::any_of(S.children(), [](llvm::DWARFDie D) {
+                  return D.getTag() == DW_TAG_inlined_subroutine;
+                }))
+              continue;
+            // Even a conflicting leaf with an unrelated prototype makes
+            // the concrete location ambiguous. Never take the first hit.
+            auto &Site = At->second;
+            if (Site.Seen) {
+              Site.Matches = false;
+              continue;
+            }
+            Site.Seen = true;
+            const auto &R = Reads[Site.Index];
+            uint64_t Low, High, Index;
+            if (!S.find(DW_AT_ranges) && S.getLowAndHighPC(Low, High, Index) &&
+                Low == R.PC && High > Low && R.Size && R.Size <= High - Low &&
+                inlineWordBit(S, R, Word))
+              Site.Matches = true;
+          }
+        }
+        return llvm::any_of(Sites,
+                            [](const auto &KV) { return KV.second.Matches; });
+      });
+  std::vector<size_t> Matches;
+  for (va_t Entry : Found)
+    for (const auto &KV : ByEntry.at(Entry))
+      if (KV.second.Matches)
+        Matches.push_back(KV.second.Index);
+  return Matches;
+}
 
 void DWARFDebugContext::Impl::parseLocalVariable(
     llvm::DWARFDie Die, bool IsParam, bool OwnParameter,

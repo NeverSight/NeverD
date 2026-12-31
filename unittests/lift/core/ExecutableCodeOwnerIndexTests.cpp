@@ -257,7 +257,7 @@ TEST(ExecutableCodeOwnerIndex, FindsTheExtentThatHoldsAByte) {
             return R.first <= Addr && Addr < R.second;
           });
       EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Index), Expected);
-      // Wider extents and foreign indexes are left to the image.
+      // Wider extents preserve the nearest preceding unwind record.
       EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 2, &Index),
                 Image.hasExecutableCodeOwnerRange(Addr, 2));
       EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Foreign),
@@ -266,6 +266,42 @@ TEST(ExecutableCodeOwnerIndex, FindsTheExtentThatHoldsAByte) {
     // Neither writable data nor an unmapped address holds code.
     EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x2000, 1, &Index));
     EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x3000, 1, &Index));
+  }
+}
+
+TEST(ExecutableCodeOwnerIndex, RequiresOneOwnerForTheEntireInstruction) {
+  for (bool Thumb : {false, true}) {
+    auto Image = makeMetadataImage(BinaryFormat::ELF, Thumb);
+    Image.ImportStubRanges = {
+        {0x500, 0x510}, {0x508, 0x50a}, {0x50e, 0x51c}, {0x51c, 0x520}};
+    for (const auto &[Start, End] : Image.ImportStubRanges)
+      Image.Symbols.push_back(
+          Symbol::makeFunc(Start + 0x100 + Thumb, End - Start));
+    const ExecutableCodeOwnerIndex Index(Image);
+    const BinaryImage Other;
+    const ExecutableCodeOwnerIndex Foreign(Other);
+    auto Check = [&](va_t Address, uint64_t Size, bool Expected) {
+      SCOPED_TRACE(Address);
+      SCOPED_TRACE(Size);
+      EXPECT_EQ(Image.hasExecutableCodeOwnerRange(Address, Size), Expected);
+      for (const auto *I : {&Index, &Foreign})
+        EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Address, Size, I),
+                  Expected);
+    };
+    for (va_t Base : {0x500, 0x600}) {
+      // An enclosing owner survives the shorter nested interval. Neither
+      // intersecting nor adjacent owners can be stitched together.
+      Check(Base + 8 + Thumb, 8, true);
+      Check(Base + 12, 8, false);
+      Check(Base + 14, 14, true);
+      Check(Base + 26, 4, false);
+      Check(Base + 28, 4, true);
+    }
+    Check(0x11e, 4, false);
+    Check(0x110, 16, true);
+    Check(0x220, 0, false);
+    Check(InvalidVA - 1, 4, false);
+    Check(0x2000, 4, false);
   }
 }
 

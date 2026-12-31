@@ -24,6 +24,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/c/render/AArch64/AArch64ResultStorageC.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -92,8 +93,8 @@ constexpr uint32_t Ret = 0xD65F03C0u;
 constexpr const char *kResultStorageRoutine =
     NEVERD_C_SUPPORT_DIR "/neverd_abi_aarch64.S";
 /// The driver of the routed call tests: take_pair, and on AArch64 the
-/// routine itself handing a native callee storage and eight words, the last
-/// two of which it reads from the stack.
+/// routine itself handing a native callee storage and seven or eight words,
+/// the last one or two of which it reads from the stack.
 constexpr const char *kRoutineOfEightArguments = R"C(
 #if defined(__aarch64__)
 struct eight_sums { uint64_t low, high, unused; };
@@ -102,6 +103,11 @@ static struct eight_sums sum_eight(uint64_t a, uint64_t b, uint64_t c,
                                    uint64_t g, uint64_t h) {
   struct eight_sums sums = {a + b + c + d, e + f + g + h, 0};
   return sums;
+}
+static struct eight_sums sum_seven(uint64_t a, uint64_t b, uint64_t c,
+                                   uint64_t d, uint64_t e, uint64_t f,
+                                   uint64_t g) {
+  return sum_eight(a, b, c, d, e, f, g, 0);
 }
 #endif
 int main(void) {
@@ -114,6 +120,11 @@ int main(void) {
       (void *)sum_eight, &sums, 1, 2, 3, 4, 5, 6, 7, 8);
   if (sums.low != 10 || sums.high != 26)
     return 2;
+  ((void (*)(void *, void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+             uint64_t, uint64_t))neverd_aarch64_call_with_result_one_slot)(
+      (void *)sum_seven, &sums, 8, 7, 6, 5, 4, 3, 2);
+  if (sums.low != 26 || sums.high != 9)
+    return 3;
 #endif
   return 0;
 }
@@ -440,6 +451,312 @@ int main(void) {
 }
 )C");
     }
+  }
+}
+
+TEST(AAPCS64CallContract, ScalarTailOfARegisterPairTakesOnlyItsFirstWord) {
+  // Both wrappers forward x0 and x1, and supply x2. Only one wrapper's
+  // callers prove a second result; that still proves the pair for make_words.
+  constexpr va_t Use = Text + 0x20, Both = Text + 0x40, Make = Text + 0x60;
+  const auto Tail = [](va_t From) {
+    return uint32_t(0x14000000 | ((Make - (From + 4)) / 4));
+  };
+  const uint32_t Call = 0x94000000 | ((Both - (Use + 8)) / 4);
+  const auto Image = makeImage(
+      {{Text, {0x52800142, Tail(Text)}}, // mov w2,10; b make_words
+       {Use, {PushFrame, SetFrame, Call, 0xCA010000, PopFrame, Ret}},
+       {Both, {0x528002E2, Tail(Both)}},       // mov w2,23; b make_words
+       {Make, {0x8B020000, 0xCA020021, Ret}}}, // add x0,x0,x2; eor x1,x1,x2
+      {{Text, "one_word"},
+       {Use, "consume_words"},
+       {Both, "two_words"},
+       {Make, "make_words"}},
+      {});
+  for (bool IncludeMaker : {false, true})
+    for (auto [LLVM, NoOpt] :
+         {std::pair{false, false}, {true, false}, {true, true}}) {
+      SCOPED_TRACE(IncludeMaker);
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(NoOpt);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Text, Use, Both};
+      if (IncludeMaker)
+        Options.OnlyFunctionEntries.insert(Make);
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      Options.NoOpt = NoOpt;
+      auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      const auto One = llvm::find_if(
+          Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Text; });
+      ASSERT_NE(One, Result.MedFuncs.end());
+      EXPECT_TRUE(One->MultiReturn.empty());
+      bool TookPair = false;
+      for (const auto &Block : One->Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL)
+            TookPair = Op.Output.Kind == MedVar::Temp && Op.Output.Size == 16;
+      EXPECT_TRUE(TookPair);
+      std::string Source;
+      llvm::raw_string_ostream Output(Source);
+      CEmitterOptions COptions;
+      COptions.TheArch = Image.Arch;
+      COptions.Format = Image.Format;
+      COptions.Image = &Image;
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions,
+                                     nullptr, &Image)
+               : HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+      if (!IncludeMaker)
+        Source += R"C(
+typedef __typeof__(make_words(0, 0, 0)) words;
+words make_words(uint64_t x, uint64_t y, uint64_t z) {
+  unsigned __int128 pair = ((unsigned __int128)(y ^ z) << 64) | (x + z);
+  return __builtin_bit_cast(words, pair);
+}
+)C";
+      source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  uint64_t xs[] = {0, 7, 0x8123456789ABCDEF, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(xs) / sizeof(xs[0]); ++i) {
+    uint64_t x = xs[i], y = x ^ 0xF2123456789ABCDE;
+    if ((uint64_t)one_word(x, y) != x + 10 ||
+        (uint64_t)consume_words(x, y) != ((x + 23) ^ (y ^ 23)))
+      return 1;
+  }
+  return 0;
+}
+)C",
+                                                {"-Werror=fortify-source"});
+    }
+}
+
+TEST(AAPCS64CallContract, RustTagRefinementRetainsItsConditionalPayload) {
+  // refine maps {tag, data} to {1, 37} only for an untagged zero byte.
+  // flag drops the payload. Its tail branch alone cannot prove a pair.
+  constexpr va_t Make = Text + 0x40, Flag = Text + 0x60;
+  const auto Image = makeImage(
+      {{Text,
+        {PushFrame, SetFrame, 0x52800222, // mov w2,17
+         0x9400000D,                      // bl make
+         0x72001C3F,                      // tst w1,#255
+         0x528004AC,                      // mov w12,37
+         0x1A9F17ED,                      // cset w13,eq
+         0x6A2001BF,                      // bics wzr,w13,w0
+         0x1A811181,                      // csel w1,w12,w1,ne
+         0x2A0D000C,                      // orr w12,w0,w13
+         0x12000180,                      // and w0,w12,#1
+         PopFrame, Ret}},
+       {Make, {0x12000000, 0x4A020021, Ret}}, // and w0,w0,1; eor w1,w1,w2
+       {Flag, {0x52800222, 0x17FFFFF7}}},     // mov w2,17; b make
+      {{Text, "_RNvC4demo6refine"},
+       {Make, "_RNvC4demo4make"},
+       {Flag, "_RNvC4demo4flag"}},
+      {});
+  // HighC must not upgrade ambiguous scratch writes from the body alone.
+  const auto ExpectScalar = [&](const BinaryImage &Input) {
+    llvm::LLVMContext Context;
+    const auto Result = run(Input, Context, {Text, Make});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto F = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &MF) { return MF.Entry == Text; });
+    ASSERT_NE(F, Result.MedFuncs.end());
+    EXPECT_TRUE(F->MultiReturn.empty());
+  };
+  auto DifferentCondition = Image;
+  // ands instead of bics: replace the payload on the *opposite* incoming
+  // tag. Each expression still has both dependencies, but they disagree.
+  place(DifferentCondition.Segments.front(), Text + 7 * 4, {0x6A0001BF});
+  ExpectScalar(DifferentCondition);
+  auto Untyped = Image;
+  Untyped.Symbols.front().Name = "ordinary_filter";
+  ExpectScalar(Untyped);
+  auto Address = Image;
+  // A code address from ADR or a page fragment from ADRP is not a numeric
+  // replacement, even if its linked bits happen to fit a scalar.
+  place(Address.Segments.front(), Text + 4 * 4, {0xF2401C3F}); // tst x1,#255
+  place(Address.Segments.front(), Text + 8 * 4,
+        {0x9A811181}); // csel x1,x12,x1,ne
+  place(Address.Segments.front(), Text + 5 * 4, {0x1000016C}); // adr x12,make
+  ExpectScalar(Address);
+  place(Address.Segments.front(), Text + 5 * 4, {0x9000000C}); // adrp x12,make
+  ExpectScalar(Address);
+  auto Narrow = Image;
+  // A test on 40 bits of X1 followed by a select on W1 does not pass
+  // through the tested payload on the unmodified path.
+  place(Narrow.Segments.front(), Text + 4 * 4, {0xF2409C3F});
+  ExpectScalar(Narrow);
+  auto Spill = Image;
+  place(Spill.Segments.front(), Text, {0xA9BE7BFD}); // reserve 32 bytes
+  place(Spill.Segments.front(), Text + 11 * 4,
+        {0xB90013E1, 0xA8C27BFD, Ret}); // str w1,[sp,16]; pop; ret
+  ExpectScalar(Spill);
+  for (bool IncludeMaker : {true, false})
+    for (auto [LLVM, NoOpt] :
+         {std::pair{false, false}, {true, false}, {true, true}}) {
+      SCOPED_TRACE(IncludeMaker);
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(NoOpt);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Text, Flag};
+      if (IncludeMaker)
+        Options.OnlyFunctionEntries.insert(Make);
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      Options.NoOpt = NoOpt;
+      auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      for (const auto &F : Result.MedFuncs)
+        EXPECT_EQ(F.MultiReturn.size(), F.Entry == Flag ? 0u : 2u) << F.Name;
+      std::string Source;
+      llvm::raw_string_ostream Output(Source);
+      CEmitterOptions COptions;
+      COptions.TheArch = Image.Arch;
+      COptions.Format = Image.Format;
+      COptions.Image = &Image;
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions,
+                                     nullptr, &Image)
+               : HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+      if (!IncludeMaker)
+        Source += R"C(
+typedef __typeof__(demo_make(0, 0, 0)) words;
+words demo_make(uint64_t x, uint64_t y, uint64_t z) {
+  unsigned __int128 pair = ((unsigned __int128)(uint32_t)(y ^ z) << 64) | (x & 1);
+  return __builtin_bit_cast(words, pair);
+}
+)C";
+      source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  uint32_t data[] = {0, 1, 37, 255, 256, UINT32_MAX};
+  for (unsigned i = 0; i < sizeof(data) / sizeof(data[0]); ++i)
+    for (unsigned tag = 0; tag < 2; ++tag) {
+      uint32_t y = data[i] ^ 17;
+      unsigned __int128 v = __builtin_bit_cast(unsigned __int128, demo_refine(tag, y));
+      int change = !tag && !(uint8_t)data[i];
+      if ((uint64_t)v != (tag || change) || (v >> 64) != (change ? 37 : data[i]) ||
+          demo_flag(tag, y) != tag)
+        return 1;
+    }
+  return 0;
+}
+)C");
+    }
+}
+
+TEST(AAPCS64CallContract, RustTagAndPayloadReachOneSharedReturn) {
+  // In assemble both results are moved to the ABI registers after the
+  // join. In select X1 itself is joined; its untouched edge is known zero.
+  constexpr va_t Select = Text + 0x40;
+  const std::vector<uint32_t> SelectBody{0xB40000E1, // cbz x1,empty
+                                         0x72001C1F, // tst w0,#255
+                                         0x528004AC, // mov w12,37
+                                         0x52800008, // mov w8,0
+                                         0x1A9F17E9, // cset w9,eq
+                                         0x1A800181, // csel w1,w12,w0,eq
+                                         0x14000004, // b pair
+                                         0x72001C3F, // empty: tst w1,#255
+                                         0x52800028, // mov w8,1
+                                         0x1A9F17E9, // cset w9,eq
+                                         0x2A080120, // pair: orr w0,w9,w8
+                                         Ret};
+  const auto Image = makeImage(
+      {{Text,
+        {0xB40000C0, // cbz x0,miss
+         0x72001C3F, // tst w1,#255
+         0x528004AC, // mov w12,37
+         0x1A9F17ED, // cset w13,eq
+         0x1A81018E, // csel w14,w12,w1,eq
+         0x14000003, // b pair
+         0x5280002D, // miss: mov w13,1
+         0x5280012E, // mov w14,9
+         0x120001A0, // pair: and w0,w13,1
+         0x2A0E03E1, // mov w1,w14
+         Ret}},
+       {Select, SelectBody}},
+      {{Text, "_RNvC4demo8assemble"}, {Select, "_RNvC4demo6select"}}, {});
+  // Changing one operand must not let the join itself become evidence.
+  const auto ExpectShape = [&](va_t Entry, unsigned Index,
+                               const std::vector<uint32_t> &Words,
+                               unsigned Fields = 0) {
+    SCOPED_TRACE(Index);
+    SCOPED_TRACE(Words.front());
+    auto Variant = Image;
+    place(Variant.Segments.front(), Entry + 4 * Index, Words);
+    llvm::LLVMContext Context;
+    const auto Result = run(Variant, Context, {Entry});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_EQ(Result.MedFuncs.front().MultiReturn.size(), Fields);
+  };
+  ExpectShape(Text, 3, {0x1A9F07ED}); // cset w13,ne: payload predicate differs
+  ExpectShape(Text, 6, {0x5280000D}); // no alternate tag
+  ExpectShape(Select, 0, {0xB40000E0});       // cbz x0: X1 not known zero
+  ExpectShape(Select, 1, {0x72001C5F});       // test w2, not the payload
+  ExpectShape(Select, 9, {0x52800049});       // mov w9,2: not a Boolean
+  ExpectShape(Select, 11, {0xB9000041, Ret}); // consume w1 via str w1,[x2]
+  const auto CheckPrefix = [&](std::vector<uint32_t> Prefix, unsigned Fields) {
+    Prefix.insert(Prefix.end(), SelectBody.begin() + 1, SelectBody.end());
+    ExpectShape(Select, 0, Prefix, Fields);
+  };
+  // An edge reaching empty with a new W1 is valid. Neither a second edge
+  // carrying the unchanged X1 nor a nested PHI forwarding it is valid.
+  CheckPrefix({0xB4000141, 0xB5000062, 0x52800021, 0x14000007}, 2);
+  CheckPrefix({0xB4000161, 0xB4000140, 0xB5000062, 0x52800021, 0x14000007}, 0);
+  CheckPrefix(
+      {0xB4000181, 0xB50000A2, 0xB4000040, 0x52800021, 0xB9000040, 0x14000007},
+      0);
+  // Constant folding can reveal several unrelated selects on the other
+  // arm. They do not compete with the single coupled predicate and payload.
+  CheckPrefix({0xB4000201, 0xB5000122, 0x71000C3F, 0x1A9F87E9, 0x52800028,
+               0x5280012C, 0x1A8C3021, 0x71001C3F, 0x1A818181, 0x1400000A},
+              2);
+  for (auto [LLVM, NoOpt] :
+       {std::pair{false, false}, {true, false}, {true, true}}) {
+    SCOPED_TRACE(LLVM);
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text, Select};
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    Options.NoOpt = NoOpt;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    for (const auto &F : Result.MedFuncs)
+      EXPECT_EQ(F.MultiReturn.size(), 2u) << F.Name;
+    std::string Source;
+    llvm::raw_string_ostream Output(Source);
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions,
+                                           nullptr, &Image)
+                     : HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+    source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  uint32_t data[] = {0, 1, 37, 255, 256, UINT32_MAX};
+  for (unsigned i = 0; i < sizeof(data) / sizeof(data[0]); ++i)
+    for (unsigned present = 0; present < 2; ++present) {
+      uint32_t v = data[i], updated = (uint8_t)v ? v : 37;
+      unsigned tag = !present || !(uint8_t)v;
+      unsigned __int128 first =
+        __builtin_bit_cast(unsigned __int128, demo_assemble(present, v));
+      unsigned __int128 second =
+        __builtin_bit_cast(unsigned __int128, demo_select(v, present));
+      if ((uint64_t)first != tag || (first >> 64) != (present ? updated : 9) ||
+          (uint64_t)second != tag || (second >> 64) != (present ? updated : 0))
+        return 1;
+    }
+  return 0;
+}
+)C");
   }
 }
 
@@ -1246,12 +1563,14 @@ TEST(AAPCS64CallContract, IndirectResultsKeepFloatingInputsBeforeTheBuffer) {
 /// The C of the functions at \p Entries of \p Img that runs: LLVM C, or
 /// HighC in its plain form, with the support files it calls in \p Support.
 std::string executableC(const BinaryImage &Img, std::set<va_t> Entries,
-                        bool LLVM, std::set<std::string> &Support) {
+                        bool LLVM, std::set<std::string> &Support,
+                        bool NoOpt = false) {
   llvm::LLVMContext Context;
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
   Options.OnlyFunctionEntries = std::move(Entries);
   Options.LiftMode = Options.SourceProjection = LLVM;
+  Options.NoOpt = NoOpt;
   const auto Result = Pipeline().run(Img, Context, Options);
   EXPECT_TRUE(Result.Success) << Result.Error;
   if (!Result.Success)
@@ -1268,6 +1587,48 @@ std::string executableC(const BinaryImage &Img, std::set<va_t> Entries,
                                          nullptr, &Img)
                    : HighCEmitter().emit(Result.HighFuncs, Out, COptions));
   return Source;
+}
+
+// Each step consumes its predecessor in the rotate and in the XOR. The
+// register file widens each word result to Xn before the next Wn read.
+TEST(AAPCS64CallContract, SharedWordRoundsUseTheirPreviousRegisterValues) {
+  std::vector<uint32_t> Code;
+  for (unsigned I = 0; I != 8; ++I)
+    Code.insert(Code.end(), {0x13803C03u,   // ror w3, w0, #15
+                             0x4A010001u,   // eor w1, w0, w1
+                             0x4B030021u,   // sub w1, w1, w3
+                             0x13812C23u,   // ror w3, w1, #11
+                             0x4A000020u,   // eor w0, w1, w0
+                             0x4B030000u}); // sub w0, w0, w3
+  Code.push_back(Ret);
+  const auto Image = makeImage({{Text, Code}}, {{Text, "mix_words"}}, {});
+  constexpr const char *Oracle = R"C(
+int main(void) {
+  const uint32_t xs[] = {0, 1, 0x80000000u, 0x7fffffffu, 0xfffffff1u, 0xffffffffu};
+  for (unsigned i = 0; i < sizeof(xs) / sizeof(xs[0]); ++i) {
+    for (unsigned j = 0; j < sizeof(xs) / sizeof(xs[0]); ++j) {
+      uint32_t a = xs[i], b = xs[j];
+      for (unsigned n = 0; n != 8; ++n) {
+        b = (a ^ b) - ((a >> 15) | (a << 17));
+        a = (a ^ b) - ((b >> 11) | (b << 21));
+      }
+      if ((uint32_t)mix_words(xs[i], xs[j]) != a) return 1;
+    }
+  }
+  return 0;
+}
+)C";
+  for (bool LLVM : {false, true})
+    for (bool NoOpt : {false, true}) {
+      if (!LLVM && NoOpt)
+        continue;
+      SCOPED_TRACE(::testing::Message() << "LLVM=" << LLVM << " O0=" << NoOpt);
+      std::set<std::string> Support;
+      const auto Source = executableC(Image, {Text}, LLVM, Support, NoOpt);
+      ASSERT_FALSE(Source.empty());
+      for (auto Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(Source + Oracle, {Level});
+    }
 }
 
 /// take_pair hands fill_pair storage of its frame in X8, as AAPCS64 hands a
@@ -1288,6 +1649,80 @@ BinaryImage pairStorageImage() {
                       0xF9000501u, // str x1, [x8, #8]
                       Ret}}},
                    {{Text, "take_pair"}, {PairFiller, "fill_pair"}}, {});
+}
+
+TEST(AAPCS64CallContract, TailForwardersKeepTheIncomingResultStorage) {
+  // Neither tail forwarder mentions X8. The leaf's stores and the caller's
+  // three independent loads establish where all the result bytes go.
+  constexpr va_t Outer = Text + 0x40, Inner = Text + 0x80, Fill = Text + 0xC0;
+  const uint32_t Call = 0x94000000u | ((Outer - (Text + 16)) / 4);
+  const uint32_t First = 0x14000000u | ((Inner - Outer) / 4);
+  const uint32_t Last = 0x14000000u | ((Fill - (Inner + 24)) / 4);
+  const BinaryImage Image =
+      makeImage({{Text,
+                  {0xA9BD7BFDu, SetFrame, // 48-byte frame
+                   0xD28000E0u,           // mov x0, #7
+                   0x910043E8u,           // add x8, sp, #16
+                   Call, 0xA94107E0u,     // ldp x0, x1, [sp, #16]
+                   0xF94013E2u,           // ldr x2, [sp, #32]
+                   0x8B010000u, 0x8B020000u, 0xA8C37BFDu, Ret}},
+                 {Outer, {First}},
+                 {Inner,
+                  {0xD503233Fu, PushFrame, SetFrame, // paciasp
+                   0x52800141u,                      // mov w1, #10
+                   PopFrame, 0xD50323BFu, Last}},    // autiasp; b fill
+                 {Fill,
+                  {0xA9000500u, // stp x0, x1, [x8]
+                   0x8B010002u, // add x2, x0, x1
+                   0xF9000902u, // str x2, [x8, #16]
+                   Ret}}},
+                {{Text, "take_words"},
+                 {Outer, "first_hop"},
+                 {Inner, "second_hop"},
+                 {Fill, "fill_words"}},
+                {});
+  for (auto [LLVM, NoOpt] :
+       {std::pair{false, false}, {true, false}, {true, true}}) {
+    SCOPED_TRACE(LLVM);
+    SCOPED_TRACE(NoOpt);
+    std::set<std::string> Support;
+    const std::string Code =
+        executableC(Image, {Text, Outer, Inner, Fill}, LLVM, Support, NoOpt);
+    ASSERT_EQ(Code.find("__builtin_trap("), std::string::npos) << Code;
+    for (const char *Name : {"first_hop", "second_hop", "fill_words"})
+      ASSERT_NE(Code.find(std::string("neverd_x8_body_") + Name + "("),
+                std::string::npos)
+          << Code;
+    EXPECT_TRUE(Support.empty());
+    for (const char *Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Code + "\nint main(void) { return take_words() != 34; }\n", {Level});
+  }
+}
+
+TEST(AAPCS64CallContract, OnlyAnUntouchedRegisterOnATailEdgeIsForwarded) {
+  constexpr va_t Callee = Text + 0x80;
+  const uint32_t Jump = 0x14000000u | ((Callee - (Text + 4)) / 4);
+  for (const std::vector<uint32_t> &Words :
+       {std::vector<uint32_t>{0xAA0003E8u, Jump}, // mov x8, x0
+        std::vector<uint32_t>{0x52800108u, Jump}, // mov w8, #8
+        std::vector<uint32_t>{PushFrame, Jump | 0x80000000u, PopFrame, Ret},
+        std::vector<uint32_t>{0x94000008u, Jump}}) {
+    const BinaryImage Image = makeImage(
+        {{Text, Words},
+         {Text + 32, {Ret}},
+         {Callee, {0xF9000100u, 0xF9000500u, 0xF9000900u, Ret}}},
+        {{Text, "wrapper"}, {Text + 32, "other"}, {Callee, "write_words"}}, {});
+    llvm::LLVMContext Context;
+    const auto Result = run(Image, Context, {Text, Text + 32, Callee});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Entry = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Text; });
+    ASSERT_NE(Entry, Result.MedFuncs.end());
+    const auto Storage = getTargetRegInfo(Arch::AArch64).indirectResultReg();
+    EXPECT_TRUE(llvm::none_of(
+        Entry->Params, [&](const MedVar &P) { return P.RegOff == Storage; }));
+  }
 }
 
 TEST(AAPCS64CallContract, AFunctionTakingResultStorageKeepsANativeEntry) {
@@ -1336,6 +1771,81 @@ int main(void) {
 }
 )C");
   }
+}
+
+TEST(AAPCS64CallContract, ResultCallsReadOnlySuppliedStackWords) {
+  for (unsigned Count = 0; Count <= 8; ++Count) {
+    SCOPED_TRACE(Count);
+    std::vector<std::string> Types(Count, "uint64_t");
+    std::vector<std::string> Values(Count, "3");
+    // V0 consumes no X register. The bridge's two leading arguments
+    // displace only the seventh and eighth integer words to the stack.
+    Types.emplace_back("double");
+    Values.emplace_back("2.5");
+    const auto Call =
+        aarch64ResultCallC("void", "store", "out", Types, Values, Count);
+    const auto *Expected = Count <= 6 ? "neverd_aarch64_call_with_result_regs)"
+                           : Count == 7
+                               ? "neverd_aarch64_call_with_result_one_slot)"
+                               : "neverd_aarch64_call_with_result)";
+    EXPECT_NE(Call.find(Expected), std::string::npos) << Call;
+  }
+}
+
+TEST(AAPCS64CallContract, StackedResultStoragePreservesAllOrdinaryWords) {
+  // Two ordinary words on the stack leave no padding for the result pointer.
+  // The entry must allocate its own frame, not append to its caller's frame.
+  std::string Source = "#include <stdint.h>\n";
+  Source += kAArch64ResultStorageCHeader;
+  std::string Params;
+  std::vector<std::string> Names, Values;
+  for (unsigned I = 0; I < 10; ++I) {
+    Names.push_back("a" + std::to_string(I));
+    Values.push_back(std::to_string(I + 1));
+    Params += "uint64_t " + Names.back() + ", ";
+  }
+  Params += "void *out";
+  Names.push_back("out");
+  Source += "static __attribute__((used)) void write_words(" + Params + R"C() {
+  uint64_t *p = out;
+  p[0] = a0 + 10 * a1 + 100 * a2;
+  p[1] = a3 + a4 + a5 + a6 + a7;
+  p[2] = a8 * 100 + a9;
+}
+)C";
+  Source += aarch64ResultEntryC("void store(" + Params + ")", "store", 10,
+                                "write_words", Names, false);
+  Source += "\nint main(void) {\n  uint64_t words[3] = {0};\n  ";
+  Source +=
+      aarch64ResultCallC("void", "store", "words",
+                         std::vector<std::string>(10, "uint64_t"), Values, 10);
+  Source += R"C(;
+  return words[0] != 321 || words[1] != 30 || words[2] != 910;
+}
+)C";
+  for (const char *Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source,
+                                              {Level, kResultStorageRoutine});
+}
+
+TEST(AAPCS64CallContract, OnlyFixedFullStackWordsCanPrecedeResultStorage) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+target triple = "arm64-apple-darwin"
+define void @full(i64,i64,i64,i64,i64,i64,i32,i64,i64,ptr) #0 { ret void }
+define void @packed(i64,i64,i64,i64,i64,i64,i32,i64,i32,ptr) #0 { ret void }
+define void @varied(i64,i64,i64,i64,i64,i64,i32,i64,i64,ptr,...) #0 { ret void }
+attributes #0 = { "neverd.aarch64.indirect-result-param"="9" }
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  const auto Refusals = stateAArch64IndirectResults(*Module);
+  ASSERT_EQ(Refusals.size(), 2u);
+  EXPECT_EQ(Refusals[0].Function, "packed");
+  EXPECT_EQ(Refusals[1].Function, "varied");
+  EXPECT_TRUE(
+      Module->getFunction("full")->hasFnAttribute(kAArch64IndirectResultEntry));
 }
 
 TEST(AAPCS64CallContract, ACallToCodeOutsideTheUnitHandsItsStorageInX8) {
@@ -1466,7 +1976,8 @@ int main(void) {
     }
 }
 
-void runCleanupFrameSource(const std::string &Source) {
+void runCleanupFrameSource(const std::string &Source,
+                           bool SavedPointer = false) {
   const std::string Providers = R"C(
 #include <stdio.h>
 static bool should_throw;
@@ -1481,16 +1992,27 @@ static int fixture_putchar(int value) { cleaned = value; return value; }
 #define getchar fixture_getchar
 #define putchar fixture_putchar
 )C";
+  // A value distinct from the local detects a cleanup that accidentally
+  // uses the current frame rather than the pointer preserved across the call.
+  const std::string Invoke = SavedPointer ? R"C(
+static int64_t saved = 29;
+static auto invoke(int branch) { return protected_value(7, branch, &saved); }
+static constexpr int expected = 29;
+)C"
+                                          : R"C(
+static auto invoke(int branch) { return protected_value(7, branch); }
+static constexpr int expected = 7;
+)C";
   source_call_execution_test::compileAndRun(
-      Providers + Source + R"C(
+      Providers + Source + Invoke + R"C(
 int main(void) {
   for (int branch = 0; branch != 2; ++branch) {
     should_throw = false;
     cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
+    if (invoke(branch) != 7 || cleaned) return 1;
     should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
+    try { invoke(branch); return 2; }
+    catch (int value) { if (value != 42 || cleaned != expected) return 3; }
   }
   return 0;
 }
@@ -1573,17 +2095,13 @@ TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
       // the very same register carried a frame address in the previous run:
       // the pad reads through what the register held at the call that threw,
       // the third parameter, as the unwinder restores it.
-      const std::regex ThroughSaved(
-          R"re((\w+) = arg2;[\s\S]*putchar\(\*\(int64_t \*\)\1\))re");
-      EXPECT_TRUE(std::regex_search(Source, ThroughSaved)) << Source;
       EXPECT_EQ(Source.find("incoming register has no definition"),
                 std::string::npos)
           << Source;
       EXPECT_EQ(Source.find("unknown register"), std::string::npos) << Source;
-      continue;
     }
     ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-    runCleanupFrameSource(Source);
+    runCleanupFrameSource(Source, /*SavedPointer=*/!FrameAddress);
   }
 }
 
@@ -4266,6 +4784,13 @@ TEST(AAPCS64CallContract, AVectorStackCopyForwardsBothScalarArguments) {
                                                COptions, &Debug, &Image)
                          : HighCEmitter().emit(Result.HighFuncs, Output,
                                                COptions, &Debug));
+        // A host with word-sized stack slots can pass the execution test
+        // even when a missing prototype silently widens both 32-bit slots.
+        const auto Declaration = llvm::StringRef(Source)
+                                     .split("fixture_wide_stack(")
+                                     .second.split(')')
+                                     .first;
+        EXPECT_EQ(Declaration.count("uint32_t"), 2u) << Source;
         const std::string Provider = R"C(
 static unsigned calls;
 int64_t fixture_wide_stack(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,

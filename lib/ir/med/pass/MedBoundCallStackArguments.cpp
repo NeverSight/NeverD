@@ -12,6 +12,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedABIPass.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -133,7 +134,9 @@ bool mayWriteMemory(const MedOp &Op) {
     return true;
   case NdOp::INTRINSIC:
     return !Op.NumInputs || !Op.Inputs[0].isConst() ||
-           !preservesCallSetup(static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
+           (!preservesCallSetup(
+                static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) &&
+            !isArmBitReverseValue(Op));
   default:
     return !plainMemoryAccess(Op);
   }

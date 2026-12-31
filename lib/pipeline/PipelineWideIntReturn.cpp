@@ -31,6 +31,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -157,9 +158,6 @@ struct ARMStubObservations {
   // A high word can be tested before either arm reads the low word.
   std::map<va_t, std::set<std::tuple<va_t, int, va_t>>> HighReads;
   std::map<va_t, va_t> Definitions;
-  // A proved wrapper needs the full result of its provider even when
-  // neither word is read between the call and the return.
-  std::map<va_t, std::set<va_t>> Forwarded;
 
   // A high-word test can precede a branch whose successors read both
   // halves. Only re-convert a still-narrow call at the observed operation
@@ -167,8 +165,6 @@ struct ARMStubObservations {
   std::set<va_t> narrowCalls(const MedFunc &Caller,
                              const std::set<va_t> &Proven) const {
     std::set<va_t> Targets;
-    if (const auto It = Forwarded.find(Caller.Entry); It != Forwarded.end())
-      Targets = It->second;
     const auto Reads = HighReads.find(Caller.Entry);
     if (Reads == HighReads.end())
       return Targets;
@@ -559,6 +555,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     const auto LinuxCalls =
         Img.Arch == Arch::X86 ? x86LinuxCalls(Img) : nullptr;
     ARMStubObservations Stubs;
+    // A proved wrapper needs the full result of its provider even when
+    // neither word is read between the call and the return.
+    std::map<va_t, std::set<va_t>> ForwardedPairs;
     // Keep only calls whose results were already split by the i386
     // register-pair analysis. Later guesses from an adjacent call or loop
     // merge do not establish demand through a PLT entry.
@@ -1011,7 +1010,16 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       // A selected i386 definition may have no caller to observe EDX.
       // A checked helper ABI or an exact C definition supplies the demand,
       // not the high word: every exit must still prove that word below.
-      std::set<va_t> DeclaredPairs;
+      // Linux register arguments are already attached here. They follow
+      // the direct target and say nothing about the width of EDX:EAX.
+      auto NarrowProvider = [&](const MedOp &Call) {
+        return Call.Opcode == NdOp::CALL && Call.NumInputs >= 1 &&
+               Call.Inputs[0].isConst() && !Call.SourceCallHint &&
+               Call.Output.Kind == MedVar::Reg &&
+               Call.Output.RegOff == TRI.IntReturnReg &&
+               Call.Output.Size == TRI.integerReturnWordBytes();
+      };
+      std::set<va_t> DeclaredPairs, ExternalPairs;
       if (LinuxCalls && StackProjection == MedStackProjection::Source) {
         const bool Embedded = Img.hasSection(".debug_aranges");
         std::vector<va_t> Candidates;
@@ -1019,8 +1027,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           if (!F->CompleteLiftCoverage || !canInferPair(*F) ||
               Result.CallUserPrototypes.count(Entry))
             continue;
-          if (LinuxCalls->Pairs.contains(Entry) &&
-              LinuxCalls->Direct.contains(Entry))
+          // A known scalar pair need not have a fixed parameter list.
+          // It supplies demand only; every exit still needs a producer.
+          if (LinuxCalls->Pairs.contains(Entry))
             DeclaredPairs.insert(Entry);
           else if (Embedded)
             Candidates.push_back(Entry);
@@ -1029,6 +1038,51 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                  Img, Candidates, 2 * TRI.integerReturnWordBytes()))
           DeclaredPairs.insert(Entry);
         WideRetCallees.insert(DeclaredPairs.begin(), DeclaredPairs.end());
+
+        // A guard between call and ret can leave EDX:EAX intact. For
+        // declared pair wrappers only, batch the missing provider lookups.
+        // Never substitute DWARF for a selected body's exit proof.
+        if (Embedded && !DeclaredPairs.empty()) {
+          Candidates.clear();
+          std::vector<std::pair<va_t, va_t>> StaticCalls;
+          auto External = [&](va_t Target) {
+            return !ByEntry.contains(Target) &&
+                   !Result.CallUserPrototypes.count(Target) &&
+                   !LinuxCalls->Direct.contains(Target);
+          };
+          for (va_t Entry : DeclaredPairs)
+            for (const auto &Block : ByEntry.at(Entry)->Blocks)
+              for (const auto &Op : Block.Ops) {
+                if (!NarrowProvider(Op))
+                  continue;
+                const va_t Target = Op.Inputs[0].ConstVal;
+                if (!External(Target))
+                  continue;
+                Candidates.push_back(Target);
+                // A static-call slot has no C definition. Its initial
+                // implementation can corroborate a declared wrapper's
+                // result width. Keep calling the patchable slot itself.
+                if (Op.NumInputs != 1)
+                  continue;
+                if (auto Initial = x86LinuxStaticCallTarget(Img, Target);
+                    Initial && External(*Initial)) {
+                  StaticCalls.emplace_back(Target, *Initial);
+                  Candidates.push_back(*Initial);
+                }
+              }
+          llvm::sort(Candidates);
+          Candidates.erase(std::unique(Candidates.begin(), Candidates.end()),
+                           Candidates.end());
+          for (va_t Target : DWARFDebugContext::embeddedIntegerDefinitions(
+                   Img, Candidates, 2 * TRI.integerReturnWordBytes()))
+            ExternalPairs.insert(Target);
+          // Never let one newly accepted slot vouch for another slot.
+          std::erase_if(StaticCalls, [&](const auto &Call) {
+            return !ExternalPairs.contains(Call.second);
+          });
+          for (const auto &Call : StaticCalls)
+            ExternalPairs.insert(Call.first);
+        }
       }
       // Linux bpf_func_proto.func is a u64-returning callback. An isolated
       // definition can have no ordinary caller to observe EDX. Require the
@@ -1169,16 +1223,29 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           // A wrapper may check an out-parameter or its stack guard
           // without changing the returned pair. Require a physical reader
           // of both words and an independently proved provider.
-          std::set<va_t> Forwarded;
+          std::set<va_t> Forwarded, Indirect;
           auto ForwardsPair = [&](const MedOp &Call) {
-            if ((!StoredPair && !ObservedPairTargets.count(Entry)) ||
-                Img.Arch != Arch::ARM || Call.Opcode != NdOp::CALL ||
-                Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
-                Call.SourceCallHint || Call.Output.Kind != MedVar::Reg ||
-                Call.Output.RegOff != TRI.IntReturnReg ||
-                Call.Output.Size != TRI.integerReturnWordBytes())
+            if (Call.Opcode == NdOp::INDIR_CALL) {
+              if (!DeclaredPairs.contains(Entry) ||
+                  resolveCalledEntry(Callee, Img, Call.Inputs[0]))
+                return false;
+              Indirect.insert(Call.Addr);
+              return true;
+            }
+            if (!NarrowProvider(Call))
               return false;
-            const auto It = Stubs.Definitions.find(Call.Inputs[0].ConstVal);
+            const va_t Target = Call.Inputs[0].ConstVal;
+            if (DeclaredPairs.count(Entry)) {
+              if (!ExternalPairs.count(Target) &&
+                  !(DeclaredPairs.count(Target) && Proven.count(Target)))
+                return false;
+              Forwarded.insert(Target);
+              return true;
+            }
+            if (Img.Arch != Arch::ARM || Call.NumInputs != 1 ||
+                (!StoredPair && !ObservedPairTargets.count(Entry)))
+              return false;
+            const auto It = Stubs.Definitions.find(Target);
             if (It == Stubs.Definitions.end() || !Proven.count(It->second))
               return false;
             Forwarded.insert(It->first);
@@ -1191,7 +1258,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           // A rejected exit also invalidates demand on its siblings. Publish
           // the independently authenticated targets only with the whole parent.
           if (!Forwarded.empty())
-            Stubs.Forwarded.emplace(Entry, std::move(Forwarded));
+            ForwardedPairs.emplace(Entry, std::move(Forwarded));
+          if (!Indirect.empty())
+            IndirectI64SitesByFunc[Entry].merge(Indirect);
           Proven.insert(TailTargets.begin(), TailTargets.end());
           Proven.insert(Entry);
           Changed = true;
@@ -1252,7 +1321,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     // Keep the same pair when another caller passes it straight
     // on, without introducing any demand on an unobserved stub.
     for (const auto &[Target, Own] : Stubs.Definitions)
-      if (Stubs.Forwarded.count(Own) && WideRetCallees.count(Own))
+      if (ForwardedPairs.count(Own) && WideRetCallees.count(Own))
         I64RetCallees.insert(Target);
     for (const auto &MF : Result.MedFuncs)
       if (MF.ReturnType && MF.ReturnType->Kind == NdTypeKind::Int &&
@@ -1321,6 +1390,9 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                    : MedCallReturnRanges{};
       for (size_t I = 0; I < Result.MedFuncs.size(); ++I) {
         auto Extra = Stubs.narrowCalls(Result.MedFuncs[I], WideRetCallees);
+        if (const auto It = ForwardedPairs.find(Result.MedFuncs[I].Entry);
+            It != ForwardedPairs.end())
+          Extra.merge(It->second);
         std::erase_if(Extra,
                       [&](va_t Target) { return I64RetCallees.count(Target); });
         bool CallsI64 = false;
@@ -1386,8 +1458,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
              Result.MedFuncs[I].RegistrationCallerCleanupABIComplete,
              Result.MedFuncs[I].RegistrationCxxEntryPopBytes,
              Result.MedFuncs[I].RegistrationSEHEntryPopBytes});
-        // The extra bindings are specific to this caller. A stub is not
-        // a definition and must never become a candidate in its own right.
+        // Extra bindings are specific to this proved caller. A stub is
+        // not a definition and must not become a candidate in its own right.
         I64RetCallees.insert(Extra.begin(), Extra.end());
         MedFunc NewMF =
             Reconv.convert(Result.LowFuncs[I], Img.Arch, Img.abiFormat());
@@ -1422,7 +1494,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                      Result.LowFuncs[Index].Entry == MF.Entry
                                  ? &Result.LowFuncs[Index]
                                  : nullptr;
-        modelCallWideIntReturn(MF, Img.Arch, &I64RetCallees, Low);
+        modelCallWideIntReturn(MF, Img.Arch, &I64RetCallees, Low,
+                               LinuxCalls != nullptr);
         debugVerifyMedFunc(MF, "modelCallWideIntReturn(forced)");
       }
     }

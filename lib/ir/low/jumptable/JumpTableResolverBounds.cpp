@@ -1274,6 +1274,14 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
     std::vector<uint32_t> PhysicalSlots;
     uint32_t Lower = limits::kMinJumpTableEntries;
     uint32_t Upper = ReadableCapacity;
+    // The Linux register thunk has a checked, complete label object.
+    // Read it exactly once or reject it. Searching shorter prefixes would
+    // re-charge the entire owner inventory and admit a cut-off table.
+    if (Rec.IsTableBranch && CurrentImg->X86LinuxSites) {
+      if (Upper != Info.PhysicalCapacity)
+        return 0;
+      Lower = Upper;
+    }
     size_t SearchPasses = 0;
     for (uint32_t Width = Upper - Lower + 1; Width != 0; Width >>= 1)
       ++SearchPasses;
@@ -5351,6 +5359,9 @@ bool CFGBuilder::inferBoundsFromModulo(
       std::vector<uint32_t> PhysicalSlots;
       uint32_t Lower = limits::kMinJumpTableEntries;
       uint32_t Upper = Info.PhysicalCapacity;
+      // A linked Linux label array has an exact extent, as in the mask proof.
+      if (Rec.IsTableBranch && CurrentImg->X86LinuxSites)
+        Lower = Upper;
       // The bounded read below performs a logarithmic search over physical
       // prefixes.  Prepay a safe upper bound for every slot that any search
       // path can inspect, including the format-native executable-owner

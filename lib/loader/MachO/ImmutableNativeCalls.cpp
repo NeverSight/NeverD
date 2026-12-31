@@ -145,12 +145,14 @@ class Trace {
     const auto &Op = Block.Ops[*Index];
     if (copy(Op))
       return address(Op.Inputs[0], *Index, Depth + 1);
-    const auto *B = boundary(Op);
     // Canonical LDR/LDP copies a loaded word to its architectural register.
     // The shared proof follows every reaching frame store and call; the
     // original producer still goes through the existing ADRP/ADD owner below.
-    if (B && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-        Op.Inputs[0].isTemp() && Op.Inputs[0].Size == 8) {
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Inputs[0].isTemp() &&
+        Op.Inputs[0].Size == 8) {
+      const auto *B = boundary(Op);
+      if (!B)
+        return std::nullopt;
       for (size_t I = *Index; I-- > B->FirstOp;) {
         const auto &Load = Block.Ops[I];
         if (!overlaps(Load.Output, Op.Inputs[0]))
@@ -177,8 +179,10 @@ class Trace {
       }
       return std::nullopt;
     }
-    const auto Word = B ? word(Op, B->OpCount) : std::nullopt;
-    if (!Word)
+    // ADRP and non-flag-setting ADD immediate each define the full
+    // register in a single operation. Check that exact occurrence.
+    const auto Word = word(Op, 1);
+    if (!Word || Op.Seq != 0)
       return std::nullopt;
     const unsigned Dst = *Word & 31;
     if (Op.Output != NdVar::reg(Dst * 8, 8))
@@ -190,21 +194,17 @@ class Trace {
           (int64_t(Imm) - ((Imm & 0x100000) ? 0x200000 : 0)) * 4096;
       if ((Delta < 0 && Page < uint64_t(-Delta)) ||
           (Delta >= 0 && Page > UINT64_MAX - uint64_t(Delta)) ||
-          B->OpCount != 1 || Op.Seq != 0 || Op.Opcode != NdOp::COPY ||
-          Op.NumInputs != 1 ||
+          Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
           Op.Inputs[0] != NdVar::addressFragment(Page + Delta, 8))
         return std::nullopt;
       return Address{Page + Delta, true};
     }
-    // Only ADDS snapshots its inputs for the flags. The unshifted ADD
-    // that finishes an ADRP is a single operation, even for ADD Xn, Xn.
-    if ((*Word & 0xffc00000) != 0x91000000 || B->OpCount != 1 ||
-        B->FirstOp != *Index || Op.Seq != 0 || Op.Opcode != NdOp::INT_ADD ||
+    if ((*Word & 0xffc00000) != 0x91000000 || Op.Opcode != NdOp::INT_ADD ||
         Op.NumInputs != 2 ||
         Op.Inputs[0] != NdVar::reg(((*Word >> 5) & 31) * 8, 8) ||
         Op.Inputs[1] != NdVar::scalar((*Word >> 10) & 0xfff, 4))
       return std::nullopt;
-    const auto Base = address(Op.Inputs[0], B->FirstOp, Depth + 1);
+    const auto Base = address(Op.Inputs[0], *Index, Depth + 1);
     const auto Offset = (*Word >> 10) & 0xfff;
     if (!Base || !Base->Page || Base->Value > UINT64_MAX - Offset)
       return std::nullopt;

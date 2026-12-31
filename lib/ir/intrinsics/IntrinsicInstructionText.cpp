@@ -7,6 +7,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SystemHint.h"
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/ConstantNames.h"
 
@@ -285,6 +286,9 @@ std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,
   }
   if (Field > 0xFFFF)
     return {};
+  if (!HasOutput)
+    if (const auto *Hint = aarch64SystemHint(Id, Field, HasRegister))
+      return Hint;
   const SystemField F(Field);
   switch (Id) {
   case Intrinsic::Mrs:

@@ -90,7 +90,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
     return;
 
   if (AArch64) {
-    // A guarded alternative ends its LowIR block. Skip the MedIR scan for
+    // A guarded patch or fault ends its LowIR block. Skip the MedIR scan for
     // ordinary AArch64 functions and selectors with no guarded effects.
     if (llvm::none_of(Low.Blocks, [](const LowBlock &Block) {
           return !Block.InstructionBoundaries.empty() &&
@@ -101,7 +101,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
       return;
     if (Func.SkippedSSA)
       throw LowToMedConversionError(
-          "AArch64 Linux alternative with guarded effects requires SSA");
+          "AArch64 Linux guarded effects require SSA");
   }
 
   // An existing PPC conditional return already has a caller-link proof.
@@ -177,17 +177,28 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
         continue;
 
       const auto Slot = GuardedSlots.find(Guard.Addr);
-      // Linux alternatives use a capability read, comparison, and guard.
-      // The read has already been admitted by LowIR boundary validation.
-      if (AArch64 &&
-          (GuardIndex < 2 ||
-           GuardBlock.Ops[GuardIndex - 2].Opcode != NdOp::INTRINSIC ||
-           !GuardBlock.Ops[GuardIndex - 2].NumInputs ||
-           !GuardBlock.Ops[GuardIndex - 2].Inputs[0].isConst() ||
-           static_cast<Intrinsic>(
-               GuardBlock.Ops[GuardIndex - 2].Inputs[0].ConstVal) !=
-               Intrinsic::A64_LinuxAlternativeApplied))
-        continue;
+      // These instruction-local guards were validated at the LowIR boundary.
+      if (AArch64) {
+        // A supplied error register and W/X projections insert operations
+        // between the fault result and the branch. Match the producer in
+        // this instruction, not a particular distance from the branch.
+        bool HasProducer = false;
+        for (size_t I = GuardIndex; I != 0;) {
+          const auto &Op = GuardBlock.Ops[--I];
+          if (Op.Addr != Guard.Addr)
+            break;
+          if (Op.Opcode != NdOp::INTRINSIC)
+            continue;
+          if (Op.NumInputs && Op.Inputs[0].isConst()) {
+            const auto Kind = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+            HasProducer = Kind == Intrinsic::A64_LinuxAlternativeApplied ||
+                          Kind == Intrinsic::A64_LinuxFaultLoad;
+          }
+          break;
+        }
+        if (!HasProducer)
+          continue;
+      }
       if ((Delayed && Slot == GuardedSlots.end()) ||
           (PPC && !PPCTransfers.contains(Guard.Addr)))
         continue;

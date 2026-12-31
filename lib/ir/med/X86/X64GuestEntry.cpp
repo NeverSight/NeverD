@@ -57,6 +57,52 @@ bool isI386LinuxSysenter(const BinaryImage &Image, va_t Entry) {
          !Image.functionHasBytePatch(Entry);
 }
 
+bool x86LinuxStackAdjustmentFlags(const BinaryImage &Image, const MedFunc &Func,
+                                  const MedOp &Op, unsigned Bytes) {
+  // Arithmetic flags observe numeric SP bits, not the address assigned to
+  // a private frame. Restrict the substitution to flag terms of the very
+  // instruction that adjusts SP, never the adjustment or a memory use.
+  if (Op.OriginSeq < 0 || Op.NumInputs != 2 ||
+      (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) ||
+      Bytes != Image.getPointerSize() || Func.SkippedSSA ||
+      Func.EntryKind != StackEntryKind::Call || Func.DoesNotReturn ||
+      Func.AnalystStackFrame || Func.Blocks.empty())
+    return false;
+  switch (Op.Opcode) {
+  case NdOp::INT_EQUAL: // ZF
+  case NdOp::INT_SLESS: // SF
+  case NdOp::INT_LESS:  // CF
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SBOR: // OF
+  case NdOp::INT_SOVF:
+    if (Op.Output.Kind != MedVar::Flag)
+      return false;
+    break;
+  case NdOp::SUBBYTES: // PF: low byte of the result
+  case NdOp::INT_XOR:  // AF: both SP versions
+    if (Op.Output.Kind != MedVar::Temp)
+      return false;
+    break;
+  default:
+    return false;
+  }
+  const auto &Entry = Func.Blocks.front();
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty() || !Image.isELF())
+    return false;
+  // ADD/SUB ESP, imm8/imm32 or their REX.W counterparts. A different
+  // instruction using the same register has no such provenance.
+  const unsigned Prefix = Image.Arch == Arch::X64;
+  const auto *Code = Image.readVA(Op.Addr, Prefix + 2);
+  if (!Code || (Prefix && Code[0] != 0x48))
+    return false;
+  const auto Opcode = Code[Prefix], ModRM = Code[Prefix + 1];
+  if ((Opcode != 0x83 && Opcode != 0x81) || (ModRM != 0xec && ModRM != 0xc4))
+    return false;
+  return isLinuxKernelTypeImage(Image) &&
+         !Image.hasBytePatchIn(Op.Addr, Prefix + (Opcode == 0x83 ? 3 : 6));
+}
+
 std::optional<unsigned> x86LinuxEntryStackBound(const BinaryImage &Image,
                                                 const MedFunc &Func,
                                                 const MedOp &Op) {

@@ -20,6 +20,7 @@
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/med/AArch64/AArch64LinuxFormat.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
@@ -47,6 +48,17 @@ struct DeclaredArgument {
 /// Where argument \p I of \p Call, bound to a declaration, passes.
 DeclaredArgument declaredArgument(const MedOp &Call, unsigned I,
                                   const TargetRegInfo &TRI) {
+  if (Call.SourceCallHint) {
+    // A native source call already carries SSA operands. Replace an
+    // undetermined register there, before the call ABI pass copies them
+    // into the call summary. Only use an unambiguous scalar carrier.
+    const auto &Location =
+        Call.SourceCallHint->Signature.Parameters[I].Location;
+    if (Location.Kind != SourceABICarrierKind::IntegerRegister ||
+        Location.ValueBytes != TRI.PointerSize)
+      return {};
+    return {Location.Kind, Location.RegisterOffset, 0, Location.ValueBytes};
+  }
   const auto Place = [&](const auto &Parameter) {
     // Every byte of a general register counts, whatever the argument's size.
     const bool Whole = Parameter.Kind == SourceABICarrierKind::IntegerRegister;
@@ -101,7 +113,9 @@ ValueKey keyOf(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer}; }
 /// values they reach unchanged.
 class UnsetValues {
 public:
-  explicit UnsetValues(const MedFunc &Func) : Func(Func) {
+  UnsetValues(const MedFunc &Func, const BinaryImage &Image,
+              const PipelineResult &Result)
+      : Func(Func), Image(Image), Result(Result) {
     for (const MedBlock &Block : Func.Blocks) {
       for (const PhiNode &Phi : Block.Phis)
         Phis.try_emplace(keyOf(Phi.Output), &Phi);
@@ -135,6 +149,8 @@ public:
             Work.push_back(&Arg.second);
       } else if (const auto Def = Defs.find(keyOf(V)); Def != Defs.end()) {
         const MedOp &Op = *Def->second;
+        if (voidCall(Op))
+          return true;
         if ((Op.Opcode == NdOp::COPY && Op.NumInputs == 1) ||
             (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
              Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal))
@@ -145,7 +161,30 @@ public:
   }
 
 private:
+  // Only consulted for a slot already proved unread by the destination
+  // body. A void call clobbers x0 without computing an argument. Variadic
+  // loggers get their source type later, during format-tail recovery.
+  bool voidCall(const MedOp &Op) const {
+    if (!Image.AArch64LinuxKernel || Op.Opcode != NdOp::CALL ||
+        Op.DoesNotReturn || !Op.NumInputs || !Op.Inputs[0].isConst())
+      return false;
+    if (Op.SourceCallHint)
+      return Op.SourceCallHint->Signature.ReturnType->Kind == NdTypeKind::Void;
+    const auto Target = Op.Inputs[0].ConstVal;
+    if (Op.IntegerCallSignature || Op.ScalarCallSignature ||
+        Result.CallPrototypeArguments.count(Target) ||
+        Image.functionHasBytePatch(Target))
+      return false;
+    const auto &ABIs = Image.AArch64LinuxKernel->RoutineABIs;
+    const auto It = ABIs.find(Target);
+    return It != ABIs.end() && aarch64LinuxFormatPrefix(It->second) &&
+           It->second != AArch64LinuxRoutineABI::Printk &&
+           It->second != AArch64LinuxRoutineABI::Panic;
+  }
+
   const MedFunc &Func;
+  const BinaryImage &Image;
+  const PipelineResult &Result;
   std::map<ValueKey, const PhiNode *> Phis;
   std::map<ValueKey, const MedOp *> Defs;
 };
@@ -172,9 +211,17 @@ void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result) {
     std::optional<UnsetValues> Values;
     for (MedBlock &Block : Func.Blocks)
       for (MedOp &Op : Block.Ops) {
-        if (Op.Opcode != NdOp::CALL || Op.SourceCallHint || Op.NumInputs < 2 ||
-            !Op.Inputs[0].isConst() ||
-            (!Op.IntegerCallSignature && !Op.ScalarCallSignature))
+        if (Op.Opcode != NdOp::CALL || Op.NumInputs < 2 ||
+            !Op.Inputs[0].isConst())
+          continue;
+        if (const auto &Hint = Op.SourceCallHint) {
+          if (!Img.AArch64LinuxKernel ||
+              Hint->CallKind != SourceCallTypeHint::Kind::Native ||
+              Hint->TargetAddress != Op.Inputs[0].ConstVal ||
+              !Hint->Signature.HasExplicitABI ||
+              Hint->Signature.Parameters.size() + 1 != Op.NumInputs)
+            continue;
+        } else if (!Op.IntegerCallSignature && !Op.ScalarCallSignature)
           continue;
         const UnreadInputs Unread = UnreadOf(Op.Inputs[0].ConstVal);
         if (!Unread.Registers && !Unread.StackWords)
@@ -184,7 +231,7 @@ void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result) {
           if (!Unread.cover(Passed, TRI, Layout))
             continue;
           if (!Values)
-            Values.emplace(Func);
+            Values.emplace(Func, Img, Result);
           if (Values->reach(Op.Inputs[I], Passed))
             Op.Inputs[I] = MedVar::makeConst(0, Op.Inputs[I].Size,
                                              ConstantAddressProvenance::Scalar);

@@ -231,6 +231,31 @@ TEST(HighCSourceCalls, RuntimeHeaderOwnsItsEnumerationDefinitions) {
   }
 }
 
+TEST(HighCSourceCalls, NativeCallTerminationStaysAtTheProvenSite) {
+  auto Void = NdType::makeVoid();
+  auto Hint = native("report_condition", Void, {});
+  Hint.TargetAddress = 0x3000;
+  HighFunc Caller;
+  Caller.Entry = 0x1000;
+  Caller.Name = "check";
+  Caller.ReturnType = Void;
+  Caller.ReturnsNoValue = true;
+  for (bool Terminal : {false, true}) {
+    HighStmt Site;
+    Site.Kind = StmtKind::Call;
+    Site.CallExpr = call(Hint, Void);
+    Site.CallExpr->DoesNotReturn = Terminal;
+    Caller.Body.push_back(std::move(Site));
+  }
+  const auto Source = emit({Caller}, true, Arch::AArch64);
+  EXPECT_EQ(Source.find("_Noreturn"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("    report_condition();\n"
+                        "    report_condition();\n"
+                        "    __builtin_unreachable();"),
+            std::string::npos)
+      << Source;
+}
+
 TEST(HighCSourceCalls, ARMFallthroughUsesOnlyTheEmittedDefinition) {
   for (const auto &[Target, NoReturn] :
        {std::pair{0x2000, true}, std::pair{0x1800, true},
@@ -2309,6 +2334,34 @@ int main(void) {
 )");
 }
 
+TEST(HighCSourceCalls, ByteOffsetOfTypedPointerReachesDefinedCallee) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Base = NdType::makePtr(Word);
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Read =
+      returning("read_member", HighExpr::makeLoad(parameter(0, Pointer), Word),
+                {Pointer});
+  Read.Entry = 0x2000;
+  auto Address = HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Base),
+                                     HighExpr::makeConst(16, 8));
+  Address->Type = Pointer;
+  auto Call = HighExpr::makeCall(Read.Name, Read.Entry, {Address});
+  Call->Type = Word;
+  auto Caller = returning("forward_member", Call, {Base});
+  Caller.Entry = 0x1000;
+  const auto Source = emit({Caller, Read});
+  const std::string Program = Source + R"(
+int main(void) {
+  uint64_t words[17] = {0};
+  words[2] = 42;
+  words[16] = 7;
+  return forward_member(words) != 42;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Program, {Level});
+}
+
 TEST(HighCSourceCalls, BytePointerCarriersAllowMachineBitOperations) {
   const auto Pointer = NdType::makePtr(NdType::makeInt(1));
   auto Shift = HighExpr::makeBinop(NdOp::INT_RIGHT, parameter(0, Pointer),
@@ -2919,6 +2972,59 @@ TEST(HighCSourceCalls, GuardedPhiCleanupKeepsTargetLabelsExecutable) {
 int main(void) {
     for (int condition = -256; condition <= 256; ++condition)
         if (guarded_value(condition) != (condition ? 42 : 7)) return 1;
+    return 0;
+}
+)");
+}
+
+TEST(HighCSourceCalls, FoldedReturnPreservesAnEnteredDecision) {
+  const auto Integer = NdType::makeInt(4);
+  MedVar Variable;
+  Variable.Kind = MedVar::Temp;
+  Variable.Id = 10;
+  Variable.Size = 4;
+  auto Value = HighExpr::makeVar(Variable);
+  Value->Type = Integer;
+  auto Function = returning("choose_path", Value, {Integer, Integer});
+  auto Return = Function.Body.back();
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = Value;
+  Assign.Val = HighExpr::makeConst(17, 4);
+  auto Invoke = Assign;
+  Invoke.Val = call(native("other_value", Integer, {}), Integer);
+  HighStmt Choice;
+  Choice.Kind = StmtKind::IfElse;
+  Choice.Addr = 0x2040;
+  Choice.Cond = parameter(1, Integer);
+  Choice.Body = {Assign};
+  Choice.ElseBody = {Invoke};
+  HighStmt Jump;
+  Jump.Kind = StmtKind::Goto;
+  Jump.GotoTarget = Choice.Addr;
+  HighStmt Skip;
+  Skip.Kind = StmtKind::If;
+  Skip.Cond = parameter(0, Integer);
+  Skip.Body = {Jump};
+  HighStmt Observe;
+  Observe.Kind = StmtKind::Call;
+  Observe.CallExpr =
+      call(native("observe_path", NdType::makeVoid(), {}), NdType::makeVoid());
+  Function.Body = {Skip, Observe, Choice, Return};
+  const auto Source = emit({Function});
+  ASSERT_NE(Source.find("L_2040:"), std::string::npos) << Source;
+  compileAndRun(Source + R"(
+static unsigned observations, calls;
+void observe_path(void) { ++observations; }
+int32_t other_value(void) { ++calls; return 23; }
+int main(void) {
+    for (int skip = 0; skip <= 1; ++skip) {
+        for (int value = 0; value <= 1; ++value) {
+            observations = calls = 0;
+            if (choose_path(skip, value) != (value ? 17 : 23)) return 1;
+            if (observations != !skip || calls != !value) return 2;
+        }
+    }
     return 0;
 }
 )");
