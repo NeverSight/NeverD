@@ -27155,6 +27155,15 @@ argument and continues the search. The outer filter sees the updated
 high word and the handler returns both halves. Each case runs with
 the argument unchanged and with a replacement before the fault.
 
+`SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
+`seh_filter_entry.c` at the same three levels for Win32. The first pair of
+filters passes a parameter to a callee, increments it and selects the handler
+using the new value. In another frame, a filter writes one byte and resumes
+the search. The outer filter, cleanup and handler must see the same word.
+The program also calls that function without a fault. At O0 the entry code
+precedes filters of another frame. Folding them into the entry can turn a
+stack allocation into a read of an undefined register.
+
 ## Copying part of an incoming word
 
 Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`

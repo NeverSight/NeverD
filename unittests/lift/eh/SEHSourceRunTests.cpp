@@ -387,6 +387,17 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
   }
 }
 
+TEST(SEHSourceRuns, OutOfLineFiltersReadOnlyTheirInstallersFrame) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_filter_entry.c"},
+         "first 6 5\ngood 17 0 0\ncaught 1122a744 1122a744 1122a744",
+         Level,
+         Machine::X86});
+  }
+}
+
 /// Programs about one side of scopes each, on both machines: a table lists
 /// the scopes of an x64 function by its code, and x86 code links a record into
 /// a chain on the stack and numbers the scope it is in there.
