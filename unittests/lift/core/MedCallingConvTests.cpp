@@ -5521,6 +5521,47 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
   }
 }
 
+TEST(MedABIPass, OnlyPushedWordsExtendAnI386VariadicCall) {
+  for (bool ThroughFrame : {false, true}) {
+    for (bool Variadic : {false, true}) {
+      SCOPED_TRACE(ThroughFrame);
+      SCOPED_TRACE(Variadic);
+      CallStackProofCase C;
+      const auto Word = C.constant(C.TRI.PointerSize);
+      const auto FP = reg(11, 1, C.TRI.PointerSize, x86reg::RBP, C.A);
+      C.block().Ops.push_back(unary(NdOp::COPY, FP, C.EntrySP));
+      auto SP = C.setSP(NdOp::INT_SUB, C.EntrySP, Word);
+      C.store(ThroughFrame ? C.arithmetic(NdOp::INT_SUB, FP, Word) : SP, 17);
+      // The word remains live across a call that takes no arguments.
+      constexpr va_t Inner = 0x3000;
+      C.block().Ops.push_back(unary(NdOp::CALL, {}, C.constant(Inner)));
+      SP = C.setSP(NdOp::INT_SUB, SP, Word);
+      C.store(SP, 7);
+      C.call();
+
+      BinaryImage Img;
+      Img.Arch = C.A;
+      Img.Format = BinaryFormat::COFF;
+      Img.Bits = Bitness::Bits32;
+      std::map<va_t, int> Registers{{C.Callee, 0}, {Inner, 0}};
+      std::map<va_t, int> Total{{C.Callee, Variadic ? 1 : 2}, {Inner, 0}};
+      std::map<va_t, bool> Variable{{C.Callee, Variadic}};
+      recoverCallAbi(C.F, C.A, {{C.Callee, "outer"}, {Inner, "inner"}}, &Img,
+                     &Registers, &Total, nullptr, nullptr, nullptr, nullptr,
+                     &Variable);
+      ASSERT_EQ(C.F.CallInfos.size(), 2U);
+      const auto &Args = C.F.CallInfos.back().Args;
+      ASSERT_EQ(Args.size(), ThroughFrame && Variadic ? 1U : 2U);
+      ASSERT_TRUE(Args[0].isConst());
+      EXPECT_EQ(Args[0].ConstVal, 7U);
+      if (Args.size() == 2) {
+        ASSERT_TRUE(Args[1].isConst());
+        EXPECT_EQ(Args[1].ConstVal, 17U);
+      }
+    }
+  }
+}
+
 TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr Arch A = Arch::X86;
   constexpr va_t Callee = 0x2000;

@@ -162,6 +162,7 @@ private:
   };
   using ExportedJoins = std::map<size_t, std::optional<size_t>>;
 
+  bool isStackPointer(const MedVar &V) const;
   void collectEvents();
   size_t position(const MedBlock &Block) const {
     return static_cast<size_t>(&Block - Func.Blocks.data());
