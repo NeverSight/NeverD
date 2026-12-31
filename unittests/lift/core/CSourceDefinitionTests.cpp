@@ -666,6 +666,50 @@ TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
                   .contains("read_next("));
 }
 
+TEST(CSourceDefinitions, LongerNamesAreNotDuplicateInlineCalls) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare void @before_read_item()
+    declare i64 @read_item()
+    define i64 @take_item() {
+      call void @before_read_item()
+      %item = call i64 @read_item()
+      ret i64 %item
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("take_item");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, Function->getEntryBlock().getTerminator()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Function));
+    return Text;
+  };
+  const std::string Ordinary = Render(nullptr);
+  CSourceMap Map;
+  EXPECT_EQ(Render(&Map), Ordinary);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Ordinary).drop_front(Map.Definitions.front().Begin);
+  EXPECT_EQ(Body.count("before_read_item("), 1u) << Body.str();
+  EXPECT_EQ(Body.count("read_item("), 2u) << Body.str();
+  EXPECT_TRUE(Body.contains("return read_item(")) << Body.str();
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  EXPECT_EQ(Map.Anchors.front().Function, 0x4000u);
+}
+
 TEST(CSourceDefinitions, LLVMCRecordsDefinitionsWithoutKnownEntries) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;
