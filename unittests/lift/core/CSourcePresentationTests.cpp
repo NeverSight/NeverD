@@ -4186,9 +4186,14 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       Options.LLVMSources = &Sources;
       bool SawCodeIdentifier = false;
       Options.RecordDefinitions = [&](const std::vector<TypeRef> &Types) {
+        // This unit requests only spelled names. Each must reach the
+        // callback once, in lexical order, with or without a source map.
+        std::string Previous;
         for (auto Type : Types) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
+          EXPECT_LT(Previous, Type->SourceName);
+          Previous = Type->SourceName;
           SawCodeIdentifier |= Type->SourceName == "real_identifier";
           EXPECT_NE(Type->SourceName, "read_value");
           EXPECT_NE(Type->SourceName, "comment_record");
