@@ -721,6 +721,8 @@ public:
   /// Whether \p From and \p To are the ends of a table of functions of the
   /// image, each word of which is one or empty.
   bool isFunctionTable(fast::Value From, fast::Value To) const;
+  /// Whether \p V loads a complete stack argument as wide as the result cell.
+  bool resultStackWord(fast::Value V) const;
   /// Fills in \p Out what \p V, which a way out leaves in the integer
   /// result cell, shows of how many bytes the result has; and that one hands
   /// back what \p Call returned, which the function read.
@@ -3470,6 +3472,18 @@ void Worker::handsBackAgain(const Statement &Call, Summary &Out) const {
     Out.Shape.Open = true;
 }
 
+bool Worker::resultStackWord(fast::Value V) const {
+  const auto &Word = Values.node(V);
+  return Registers.ListsStackArguments && Word.Kind == ValueKind::Load &&
+         Word.Aux == 0 &&
+         Word.Size == Registers.cellBytes(Registers.IntegerResult) &&
+         Word.Size == Registers.stackWord() && Values.isStack(Word.A) &&
+         Values.stackOffset(Word.A) >= Registers.StackArgumentsAtEntry &&
+         (Values.stackOffset(Word.A) - Registers.StackArgumentsAtEntry) %
+                 Word.Size ==
+             0;
+}
+
 void Worker::resultShape(fast::Value V, Summary &Out) const {
   const unsigned Cell = Registers.cellBytes(Registers.IntegerResult);
   // C's int is as wide as the register, or its low half.
@@ -3533,16 +3547,7 @@ void Worker::resultShape(fast::Value V, Summary &Out) const {
     // A whole argument loaded into the result register and then
     // patched in its low bytes supplies the high bytes too. Values
     // that only preserve an old destination were handled by lowOnly.
-    const ValueNode &Base = Values.node(Old);
-    const bool StackWord =
-        Registers.ListsStackArguments && Base.Kind == ValueKind::Load &&
-        Base.Aux == 0 && Base.Size == Cell &&
-        Base.Size == Registers.stackWord() && Values.isStack(Base.A) &&
-        Values.stackOffset(Base.A) >= Registers.StackArgumentsAtEntry &&
-        (Values.stackOffset(Base.A) - Registers.StackArgumentsAtEntry) %
-                Base.Size ==
-            0;
-    if (L.Size < Int && !Part && !StackWord) {
+    if (L.Size < Int && !Part && !resultStackWord(Old)) {
       Shape.leaves(L.Size);
       return;
     }
@@ -3778,6 +3783,27 @@ void Worker::resultEvidence(Summary &Out) {
       }
       Visit(Id, NotReadLater);
     }
+  // A function can compare two arguments, return one unchanged on
+  // equality and jump to a callee otherwise. Reading the result for
+  // that test is compatible with handing it back. Leave the other
+  // exit to decide whether a caller might be given a result.
+  // Capture the direct tail exits before visiting ordinary returns,
+  // which can add calls to ResultFrom in any order.
+  const bool HasTail = !Out.ResultFrom.empty();
+  const auto TestsArgument = [&](const BlockBody &Block, fast::Value V) {
+    if (!HasTail || !resultStackWord(V))
+      return false;
+    const auto Statements = Body.statements(Block);
+    if (Statements.size() != 1 ||
+        Statements.front().Kind != StatementKind::Branch)
+      return false;
+    const auto &Condition = Values.node(Statements.front().A);
+    return Condition.Kind == ValueKind::Operation &&
+           (Condition.Opcode == NdOp::INT_EQUAL ||
+            Condition.Opcode == NdOp::INT_NOTEQUAL) &&
+           ((Condition.A == V && resultStackWord(Condition.B)) ||
+            (Condition.B == V && resultStackWord(Condition.A)));
+  };
   while (!Work.empty()) {
     const auto [At, Way] = Work.pop_back_val();
     const BlockBody &B = Body.Blocks[At];
@@ -3795,12 +3821,15 @@ void Worker::resultEvidence(Summary &Out) {
       // zero a compiler told to clear the registers a call may change left
       // there with the argument registers; nor the room of the frame a pop
       // took back.
-      if (Way == ReadLater ||
-          (B.ResultUses[0] & (ResultReadSince | ResultLeftOver)) ||
-          Registers.isProtectorCheck(
-              Values, Left->V,
-              [&](va_t Slot) { return Names.importAt(Slot); }) ||
-          (Flow.clearedResults(At) & FunctionFlow::IntegerResultCleared))
+      if (Way == NotReadLater && (B.ResultUses[0] & ResultReadSince) &&
+          !(B.ResultUses[0] & ResultLeftOver) && TestsArgument(B, Left->V))
+        Out.ResultUsed = true;
+      else if (Way == ReadLater ||
+               (B.ResultUses[0] & (ResultReadSince | ResultLeftOver)) ||
+               Registers.isProtectorCheck(
+                   Values, Left->V,
+                   [&](va_t Slot) { return Names.importAt(Slot); }) ||
+               (Flow.clearedResults(At) & FunctionFlow::IntegerResultCleared))
         Out.ResultUnset = true;
       else {
         Out.ResultSet = true;

@@ -243,6 +243,40 @@ TEST(FastM68K, AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf) {
   EXPECT_NE(Out.find("((uint16_t *)&stack_8)[1]"), std::string::npos) << Out;
 }
 
+TEST(FastM68K, ComparedInputCanBeReturnedBesideATailCall) {
+  // difference: move.l 4(sp),d0; sub.l 8(sp),d0; rts
+  // pick: move.l 4(sp),d0; move.l 8(sp),d1; cmp.l d0,d1; bne.s swap; rts
+  // swap: move.l d0,8(sp); move.l d1,4(sp); bra.w difference
+  const auto Image = image({0x20, 0x2f, 0,    4, 0x90, 0xaf, 0,    8,    0x4e,
+                            0x75, 0x20, 0x2f, 0, 4,    0x22, 0x2f, 0,    8,
+                            0xb2, 0x80, 0x66, 2, 0x4e, 0x75, 0x2f, 0x40, 0,
+                            8,    0x2f, 0x41, 0, 4,    0x60, 0,    0xff, 0xde});
+  const auto Out = fasttest::decompile(
+      Image, {{Image.Entry, "difference"}, {Image.Entry + 10, "pick"}});
+  const auto Pick = fasttest::functionText(Out, "pick");
+  EXPECT_NE(Pick.find("uint32_t pick(uint32_t stack_4, uint32_t stack_8)"),
+            std::string::npos)
+      << Pick;
+  EXPECT_NE(Pick.find("return d0;"), std::string::npos) << Pick;
+  EXPECT_NE(Pick.find("return difference(d1, d0);"), std::string::npos) << Pick;
+}
+
+TEST(FastM68K, AComparedWordAloneDoesNotForceATailResult) {
+  // keep: moveq #1,d0; rts
+  // nothing: rts
+  // guard: move.l 4(sp),d0; move.l 8(sp),d1; cmp.l d0,d1; bne.s nothing; rts
+  const auto Image =
+      image({0x70, 1,    0x4e, 0x75, 0x4e, 0x75, 0x20, 0x2f, 0,    4,
+             0x22, 0x2f, 0,    8,    0xb2, 0x80, 0x66, 0xf2, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "keep"},
+                                               {Image.Entry + 4, "nothing"},
+                                               {Image.Entry + 6, "guard"}});
+  EXPECT_NE(Out.find("void nothing("), std::string::npos) << Out;
+  const auto Guard = fasttest::functionText(Out, "guard");
+  EXPECT_NE(Guard.find("void guard("), std::string::npos) << Guard;
+  EXPECT_NE(Guard.find("nothing();"), std::string::npos) << Guard;
+}
+
 TEST(FastM68K, PushedAbsoluteWordsCanBeNumbersOrMappedAddresses) {
   // pea $1234.w; bsr.s take; addq.l #4,sp; rts
   // take: move.l 4(sp),d0; rts
