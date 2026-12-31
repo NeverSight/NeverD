@@ -4388,7 +4388,7 @@ static void solveWrites(llvm::ArrayRef<OrderedEffect> Funcs,
 /// Keep a floating result only if every return can leave a number.
 /// A callee can disprove this only where the caller returns its result.
 /// A rejected bit stays clear, including on recursive paths.
-static void solveNumberResults(const LocalRegisterEffectRefs &Funcs,
+static void solveNumberResults(llvm::ArrayRef<OrderedEffect> Funcs,
                                GPRFamilyMask Arguments,
                                CallRegisterSummaries &Result) {
   auto &Writes = Result.MayWrite;
@@ -4401,18 +4401,23 @@ static void solveNumberResults(const LocalRegisterEffectRefs &Funcs,
     const auto Own = Result.EntryReads.find(Entry);
     return Own == Result.EntryReads.end() || Own->second[kX64VectorFamilyBase];
   };
-  for (auto &[Entry, Mask] : Writes) {
-    if (Mask & kFPReturnWriteBit) {
-      const LocalRegisterEffect &F = *Funcs.at(Entry);
-      if (MayReturnNumber(Entry, F.Number)) {
-        Mask |= kNumberResultBit;
-        for (va_t Callee : F.Number.From)
-          if (F.Callees.count(Callee))
-            Users[Callee].push_back(Entry);
-        continue;
-      }
+  // solveWrites published a subset of these bodies in the same order.
+  // Match each known mask to its body without another lookup by address.
+  auto Next = Writes.begin();
+  for (const auto &[Entry, F] : Funcs) {
+    if (Next == Writes.end())
+      break;
+    if (Next->first != Entry)
+      continue;
+    auto &Mask = (Next++)->second;
+    if (!(Mask & kFPReturnWriteBit) || !MayReturnNumber(Entry, F->Number)) {
+      Mask &= ~kNumberResultBit;
+      continue;
     }
-    Mask &= ~kNumberResultBit;
+    Mask |= kNumberResultBit;
+    for (va_t Callee : F->Number.From)
+      if (F->Callees.count(Callee))
+        Users[Callee].push_back(Entry);
   }
   // Only a callee supplying some candidate can start a rejection chain.
   for (const auto &User : Users)
@@ -4895,7 +4900,7 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
         Own != Reads.end() && !FixedEntryReads.count(Entry))
       joinReads(Own->second, Known.Parameters);
 
-  solveNumberResults(Funcs, ArgumentFamilies, Result);
+  solveNumberResults(Ordered, ArgumentFamilies, Result);
   return Result;
 }
 
