@@ -517,9 +517,11 @@ LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
   UnnamedReads Unnamed;
   const CallArgumentConvention *Convention =
       callArgumentConvention(TargetArch, TargetFormat);
-  // The registers of a call among an image's own functions are described or
-  // on the stack where only those take register arguments.
-  if (!Convention || !Convention->RegparmOnlyForInternalCalls)
+  // An ordinary i386 call uses the stack unless its registers are
+  // described. Linux kernel calls can acquire their regparm operands
+  // after SSA, in particular when all three registers precede a push.
+  if (!Convention || !Convention->RegparmOnlyForInternalCalls ||
+      (LinuxCalls && SourceReturnProjectionEnabled))
     Unnamed.Arguments = TRI.integerArgumentLayout(TargetFormat).Registers;
   if (const uint64_t Second = secondIntegerResultRegister(TRI))
     Unnamed.SecondResult = Second;

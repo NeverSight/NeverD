@@ -13590,6 +13590,49 @@ TEST(X86LinuxKernelSource, HighByteDoesNotRequireAnExistingDwordRead) {
     }
 }
 
+TEST(X86LinuxKernelSource, I386UpdatedByteBeforeRegparmJoin) {
+  // Both arms pass (mask & 1 ? 4 : 0), mask | 0x2500, 17 and 40.
+  // A full replacement before the call instead passes the old mask.
+  for (bool Replace : {false, true}) {
+    SCOPED_TRACE(Replace);
+    std::vector<uint8_t> Code = {0x57,             // push edi
+                                 0x89, 0xc7,       // mov edi,eax
+                                 0x89, 0xfa,       // mov edx,edi
+                                 0x80, 0xce, 0x25, // or dh,0x25
+                                 0x83, 0xe0, 1,    // and eax,1
+                                 0x74, 3,          // jz join
+                                 0x83, 0xc0, 3};   // add eax,3
+    if (Replace)
+      Code.insert(Code.end(), {0x89, 0xfa});    // mov edx,edi
+    Code.insert(Code.end(), {0x6a, 40,          // push 40
+                             0xb9, 17, 0, 0, 0, // mov ecx,17
+                             0xe8, 7, 0, 0, 0,  // call sum4
+                             0x83, 0xc4, 4,     // add esp,4
+                             0x01, 0xf8,        // add eax,edi
+                             0x5f, 0xc3});      // pop edi; ret
+    const auto Sum = Entry + Code.size();
+    Code.insert(Code.end(),
+                {0x01, 0xd0, 0x01, 0xc8, 0x03, 0x44, 0x24, 4, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = "transform";
+    I.Symbols.front().Size = Sum - Entry;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("sum4", Sum, 9, true).Origin = NameOrigin::Stated;
+    for (bool Together : {false, true}) {
+      SCOPED_TRACE(Together);
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            EXPECT_EQ(F.Params.size(), 1u) << C.str();
+            EXPECT_TRUE(C.contains("sum4(")) << C.str();
+            EXPECT_EQ(C.contains(" | "), !Replace) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Together ? Sum : InvalidVA);
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, HighByteBelongsToIncomingAmd64Argument) {
   // mov eax,edx; test dh,1; jz done; inc eax; done: ret
   auto I = image(Arch::X64, BinaryFormat::ELF,

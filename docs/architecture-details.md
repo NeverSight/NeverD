@@ -24183,7 +24183,11 @@ the I/O or extend the outgoing stack scan. The linked Linux
 `_raw_spin_unlock_irqrestore` takes a lock pointer and a word of saved
 flags and returns void, whether or not its body was selected.
 Merge partial register writes into the call's inputs before discarding
-clobbered writes. A byte written before a void call must not become part
+clobbered writes. In an i386 Linux source projection, a regparm call
+with a stack suffix can acquire its operands after SSA. Until then,
+keep the byte updates that reach a possible argument across a branch,
+without changing an explicit signature. A full overwrite ends the
+dependency. A byte written before a void call must not become part
 of a return value after it. In LLVMC, forwarding a frame load to a saved
 call result keeps the result live even if its only IR use was the store.
 
