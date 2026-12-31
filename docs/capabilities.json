@@ -16600,13 +16600,15 @@
       "owner": "loader",
       "targets": [
         "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory",
-        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule"
+        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule",
+        "Portable C for the 16-bit AX result of an integer routine selected by CS:IP or exported ordinal, including direct calls within the same segment"
       ],
       "docs": [
         "docs/ne.md"
       ],
       "limitations": [
-        "NeverD lists 16-bit x86 code but does not lift it: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "The native image loader rejects NE. Use the ne subcommand for the module listing or a single routine.",
+        "AX recovery assumes a valid stack without wraparound and ordinary near or far returns. It rejects unresolved transfers, unsupported segment accesses and reads of undefined values. It does not model the other registers or flags as outputs.",
         "The code listing does not follow indirect jumps or calls. An entry the module does not export and the target of any other internal relocation may name data, and are listed only as candidates.",
         "The decoder names CWD and CBW in 16-bit code after their 32-bit forms, CDQ and CWDE.",
         "A part the format does not allow (a segment's bytes past the file's end, a relocation's unknown kind or target, a chain that leaves its segment or repeats) is listed with its problem, not refused: whoever uses the part refuses it.",
@@ -16695,7 +16697,7 @@
           "runner": "gtest",
           "target": "NeverDNEModuleTests",
           "source": "unittests/loader/NEModuleTests.cpp",
-          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotLiftItsCode",
+          "filter": "NEModule.IdentifyAndLoadDirectUsersToSegmentedRecovery",
           "platforms": [
             "darwin",
             "linux",
@@ -16833,6 +16835,50 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.NearAndFarFramesNameTheRightWords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.NearCallsBindEachReturnToItsCallerAndPrivateArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.SelectorRestoresNeedTheOriginalWordOnEveryPath",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.EveryPathNeedsAnOrdinaryFrameAndDefinedValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
@@ -16841,7 +16887,171 @@
         "cli": [
           "neverd ne",
           "neverd ne --json",
-          "neverd ne --code"
+          "neverd ne --code",
+          "neverd ne --c",
+          "neverd ne --ordinal"
+        ],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.m68k-integer",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "lift",
+      "targets": [
+        "Big-endian ELF32 objects and static executables, flat images with optional system vectors and linear Mega Drive cartridges",
+        "Integer instructions and selected System V calls on the 68000, with explicit 68010 and 68020 processor choices for flat images"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "The vector table uses guest addresses and requires an aligned reset handler in mapped program bytes. Raw images need an explicit platform for System V argument recovery.",
+        "Cartridge mapping covers linear images up to 4 MiB. It does not emulate hardware or bank switching.",
+        "The integer profile excludes floating-point units, dynamic linking and native rewriting. Unsupported instruction forms stop lifting."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.ExplicitCoreSelectsItsSystemExceptionSlots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.InvalidVectorsAndExplicitEntriesNeverFallBackToCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KCartridge.MapsOnlyTheProgramAsExecutable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KCartridge.RecognizedInvalidMappingsAreNotBootable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.DirectTransfersUseTheExtensionPC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.RejectsAmbiguousOrUnsupportedFixupsBeforeLoading",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.StackArgumentsAndCalleeSavesSurviveTheCallLoop",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.ExtendedSubtractionKeepsBothBorrowsAndTheStickyZero",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [
+          "neverd annotate --load-vectors",
+          "neverd bookmarks --load-vectors",
+          "neverd callgraph --load-vectors",
+          "neverd calltree --load-vectors",
+          "neverd cfg --load-vectors",
+          "neverd dashboard --load-vectors",
+          "neverd decompile --load-vectors",
+          "neverd disasm --load-vectors",
+          "neverd entrypoints --load-vectors",
+          "neverd export --load-vectors",
+          "neverd exports --load-vectors",
+          "neverd fast-decompile --load-vectors",
+          "neverd funcs --load-vectors",
+          "neverd function-edits --load-vectors",
+          "neverd headers --load-vectors",
+          "neverd hex --load-vectors",
+          "neverd imports --load-vectors",
+          "neverd info --load-vectors",
+          "neverd items --load-vectors",
+          "neverd lift --load-vectors",
+          "neverd operands --load-vectors",
+          "neverd patch --load-vectors",
+          "neverd paths --load-vectors",
+          "neverd relocs --load-vectors",
+          "neverd rename --load-vectors",
+          "neverd scan --load-vectors",
+          "neverd search --load-vectors",
+          "neverd sections --load-vectors",
+          "neverd segments --load-vectors",
+          "neverd sigs --load-vectors",
+          "neverd strings --load-vectors",
+          "neverd switches --load-vectors",
+          "neverd sym-explore --load-vectors",
+          "neverd symbols --load-vectors",
+          "neverd xrefs --load-vectors"
         ],
         "json": []
       }
