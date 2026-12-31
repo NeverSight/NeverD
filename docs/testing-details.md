@@ -27447,6 +27447,9 @@ returns a word of the rebuilt array. A counter update after the join
 keeps the two incoming values live. Check the call count, pointer identity
 and both words after the caller changes one of them. The IR cases also
 check the original bits of a numeric use alongside a relocated return.
+For both a select and a PHI, copy the caller's pointer twice and require
+the argument itself on the runtime arm. Truncating and zero-extending
+before the copies must prevent this proof.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,

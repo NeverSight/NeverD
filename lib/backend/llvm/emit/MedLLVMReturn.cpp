@@ -110,9 +110,13 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         return nullptr;
       const auto &L = Select->Inputs[1];
       const auto &R = Select->Inputs[2];
-      if ((isBoundEntryWord(L) &&
+      const auto FromArgument = [&](const MedVar &Arm) {
+        const auto *Word = returnedWordSource(Arm);
+        return Word && isBoundEntryWord(*Word);
+      };
+      if ((FromArgument(L) &&
            summarizeConstantProvenance(R).Model == Model::Address) ||
-          (isBoundEntryWord(R) &&
+          (FromArgument(R) &&
            summarizeConstantProvenance(L).Model == Model::Address))
         return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
                                           /*FailClosed=*/false, Builder);

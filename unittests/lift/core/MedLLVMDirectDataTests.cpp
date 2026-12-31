@@ -787,6 +787,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     Copies,
     Phi,
     PhiIncoming,
+    PhiForwarded,
+    PhiTruncated,
     PhiCopiedAddress,
     PhiUnbound,
     PhiMasked,
@@ -794,6 +796,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     CopiedAddress,
     Optional,
     Incoming,
+    Forwarded,
     Identity,
     Unbound,
     Masked,
@@ -815,6 +818,8 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                             Choice::Copies,
                             Choice::Phi,
                             Choice::PhiIncoming,
+                            Choice::PhiForwarded,
+                            Choice::PhiTruncated,
                             Choice::PhiCopiedAddress,
                             Choice::PhiUnbound,
                             Choice::PhiMasked,
@@ -822,6 +827,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                             Choice::CopiedAddress,
                             Choice::Optional,
                             Choice::Incoming,
+                            Choice::Forwarded,
                             Choice::Identity,
                             Choice::Unbound,
                             Choice::Masked,
@@ -884,20 +890,33 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           Arg.Kind = MedVar::Param;
           Arg.RegOff = TRI.integerParamRegs(Format)[0];
           F.Params.push_back(Arg);
-          const bool Incoming =
-              Form == Choice::Incoming || Form == Choice::Identity;
+          const bool Incoming = Form == Choice::Incoming ||
+                                Form == Choice::Forwarded ||
+                                Form == Choice::Identity;
           const auto Left = Arm(1, DataVA + 0x20);
           auto Right = Form == Choice::Optional
                            ? MedVar::makeConst(
                                  0, Size, ConstantAddressProvenance::Scalar)
                            : Arm(2, DataVA + 0x50);
-          const bool PhiArgument =
-              Form == Choice::PhiIncoming || Form == Choice::PhiCopiedAddress;
+          const bool ForwardedPhi =
+              Form == Choice::PhiForwarded || Form == Choice::PhiTruncated;
+          const bool PhiArgument = ForwardedPhi ||
+                                   Form == Choice::PhiIncoming ||
+                                   Form == Choice::PhiCopiedAddress;
           const bool MixedPhi = PhiArgument || Form == Choice::PhiMasked ||
                                 Form == Choice::PhiUnbound;
           if (Incoming || PhiArgument) {
             Right = Arg;
-            if (Form == Choice::Identity) {
+            if (ForwardedPhi || Form == Choice::Forwarded) {
+              if (Form == Choice::PhiTruncated) {
+                auto Low = Value(6);
+                Low.Size = Size / 2;
+                Add(NdOp::SUBBYTES, Low, {Arg, MedVar::makeConst(0, 1)});
+                Right = Add(NdOp::INT_ZEXT, Value(7), {Low});
+              }
+              Right = Add(NdOp::COPY, Value(8), {Right});
+              Right = Add(NdOp::COPY, Value(9), {Right});
+            } else if (Form == Choice::Identity) {
               Right.Kind = MedVar::Reg;
               Right.SSAVer = 0;
               Add(NdOp::COPY, Right, {Right});
@@ -986,7 +1005,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
               F.Blocks[3].Preds = {1, 2};
               F.Blocks[3].Phis.push_back(
                   {MixedPhi ? Result : Value(3), {{1, Left}, {2, Right}}});
-              if (Form == Choice::PhiIncoming)
+              if (PhiArgument)
                 Add(NdOp::INT_AND, Value(15),
                     {Result, MedVar::makeConst(
                                  255, Size, ConstantAddressProvenance::Scalar)},
@@ -1018,7 +1037,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           promoteRegisters(*Probe);
           // One incoming value can already have the same bits as an
           // image address. The numeric use still sees the original PHI.
-          if (Form == Choice::PhiIncoming) {
+          if (PhiArgument) {
             bool SawRaw = false;
             for (const auto &BB : *Probe)
               for (const auto &I : BB)
@@ -1028,7 +1047,7 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                     for (const auto &Input : Phi->incoming_values())
                       if (auto *C =
                               llvm::dyn_cast<llvm::ConstantInt>(Input.get()))
-                        SawRaw |= C->getZExtValue() == Left.ConstVal;
+                        SawRaw |= C->getZExtValue() == DataVA + 0x20;
             EXPECT_TRUE(SawRaw);
           }
           bool SawReturn = false;
@@ -1051,6 +1070,9 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
               if (!Seen.insert(V).second)
                 continue;
               FoundIndex |= llvm::isa<llvm::Argument>(V);
+              if (auto *Phi = llvm::dyn_cast<llvm::PHINode>(V))
+                for (const auto &In : Phi->incoming_values())
+                  FoundIncoming |= In.get() == Probe->getArg(0);
               if (auto *Sel = llvm::dyn_cast<llvm::SelectInst>(V)) {
                 const llvm::Value *Other = Sel->getFalseValue();
                 if (auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Other))
@@ -1075,10 +1097,11 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             EXPECT_EQ(FoundStorage,
                       !Numeric && HasValue && Form != Choice::Distance &&
                           Form != Choice::Masked && Form != Choice::Unbound &&
+                          Form != Choice::PhiTruncated &&
                           Form != Choice::PhiMasked &&
                           Form != Choice::PhiUnbound);
-            if (Incoming)
-              EXPECT_TRUE(FoundIncoming);
+            if (Incoming || PhiArgument)
+              EXPECT_EQ(FoundIncoming, Form != Choice::PhiTruncated);
             if (Indexed || Form == Choice::PhiIndex ||
                 Form == Choice::Optional || PhiArgument)
               EXPECT_TRUE(FoundIndex);

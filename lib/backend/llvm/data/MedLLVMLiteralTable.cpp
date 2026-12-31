@@ -356,6 +356,25 @@ bool MedLLVMEmitter::isBoundEntryWord(const MedVar &V) const {
               addressProvenanceVarKey(V));
 }
 
+const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
+  const MedVar *Word = &V;
+  llvm::SmallPtrSet<const MedOp *, 4> Seen;
+  while (!Word->isConst()) {
+    if (lookupPhi(*Word) || lookupCallClobber(*Word))
+      return nullptr;
+    const auto *Def = lookupDef(*Word);
+    if (!Def || Def->Opcode != NdOp::COPY || isBoundEntryWord(*Word))
+      break;
+    if (!Seen.insert(Def).second ||
+        addressProvenanceVarKey(Def->Output) !=
+            addressProvenanceVarKey(*Word) ||
+        !pointerPreservingInput(*Def) || Def->Inputs[0].Size != V.Size)
+      return nullptr;
+    Word = &Def->Inputs[0];
+  }
+  return Word;
+}
+
 // One incoming edge returns a caller's pointer or a call result. A second
 // edge returns a deferred read-only address. Replacing the bits of the
 // merged integer cannot tell these apart when the bits happen to match.
@@ -400,21 +419,19 @@ MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
           return Edge.BlockId == Block.Id;
         }))
       return {};
-    const auto *Def = Arg.isConst() ? nullptr : lookupDef(Arg);
-    if (isBoundEntryWord(Arg) ||
+    const auto *C = returnedWordSource(Arg);
+    if (!C)
+      return {};
+    const auto *Def = lookupDef(*C);
+    if (isBoundEntryWord(*C) ||
         (Def &&
          (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
          Def->NumInputs &&
-         addressProvenanceVarKey(Def->Output) ==
-             addressProvenanceVarKey(Arg))) {
+         addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(*C))) {
       Runtime = true;
       continue;
     }
-    const MedVar *C = &Arg;
-    if (Def && Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
-        addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(Arg))
-      C = &Def->Inputs[0];
-    if (!C->isConst() || C->Size != Out.Size)
+    if (!C->isConst())
       return {};
     if (!C->ConstVal && C->Provenance == ConstantAddressProvenance::Scalar)
       continue;

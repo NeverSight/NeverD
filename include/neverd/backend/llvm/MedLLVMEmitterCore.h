@@ -656,6 +656,8 @@ private:
   /// A pointer-sized value still supplied by a bound register argument.
   /// The entry copy may name the same register on both sides.
   bool isBoundEntryWord(const MedVar &V) const;
+  /// Strip only full-width SSA copies when proving a returned choice.
+  const MedVar *returnedWordSource(const MedVar &V) const;
   struct ReturnedDataPhi {
     llvm::AllocaInst *Original = nullptr;
     llvm::AllocaInst *Slot = nullptr;

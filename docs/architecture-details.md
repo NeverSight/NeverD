@@ -15268,9 +15268,11 @@ arm is a pointer-width scalar zero it stays null. A full-width result
 of a direct or indirect call keeps the SSA value produced by that call.
 A returned selection can also use the caller's argument as an alternative
 to a read-only default. The argument must still name a bound, pointer-sized
-entry value. An identity copy of the same register at entry preserves it.
-An unbound register, a narrower value or arithmetic on the argument gives
-no such evidence.
+entry value. Both a selection and a PHI can follow full-width copies
+back to that value. Check each output against the exact SSA operand
+before following its input. The same-register entry marker ends the
+search. A cycle, a call clobber, a narrower value or arithmetic on the
+argument cannot establish this identity.
 When the branches join at a PHI, a call result or an argument can already
 be a runtime pointer. For a direct full-width return, the ordinary edges
 also supply the return value. Each static edge uses its own verified
