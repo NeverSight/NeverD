@@ -673,6 +673,11 @@ struct RegisterModel {
   unsigned stackWord() const {
     return StackWordBytes ? StackWordBytes : AddressBytes;
   }
+  /// First byte of the low part of a stack word, in memory order.
+  unsigned lowStackInset(unsigned Bytes) const {
+    const unsigned Word = stackWord();
+    return !LittleEndian && Bytes < Word ? Word - Bytes : 0;
+  }
   /// A floating argument past the floating argument registers goes where
   /// an integer would, in the next integer register while one is left and
   /// only then on the stack, as RISC-V's convention passes it.

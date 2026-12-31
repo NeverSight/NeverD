@@ -194,19 +194,10 @@ const StatedFunction *StatedFunctions::find(va_t Entry) const {
   return Known == Index.end() ? nullptr : &Functions[Known->second];
 }
 
-// Scalars smaller than a stack word can occupy its low bytes on a
-// big-endian target. A piece at the start of a slot still starts there.
-static unsigned lowStackInset(const RegisterModel &Registers, unsigned Bytes) {
-  const unsigned Word = Registers.stackWord();
-  if (Registers.LittleEndian || Bytes >= Word || !llvm::isPowerOf2_32(Bytes))
-    return 0;
-  return Word - Bytes;
-}
-
 unsigned fast::statedStackInset(const RegisterModel &Registers,
                                 const StatedFunction &Function, unsigned K,
                                 unsigned Bytes) {
-  const unsigned Inset = lowStackInset(Registers, Bytes);
+  const unsigned Inset = Registers.lowStackInset(Bytes);
   if (!Inset)
     return 0;
   const uint64_t At = Registers.StackArgumentsAtEntry +
@@ -239,7 +230,8 @@ fast::statedArguments(const RegisterModel &Registers,
       const uint32_t From = Argument.At - Registers.StackArgumentsAtEntry;
       const uint32_t K = From / Word;
       if ((From % Word != 0 &&
-           From % Word != lowStackInset(Registers, Argument.Bytes)) ||
+           (!llvm::isPowerOf2_32(Argument.Bytes) ||
+            From % Word != Registers.lowStackInset(Argument.Bytes))) ||
           Argument.Bytes > Word || K >= 32 ||
           K >= fast::limits::kMaxStackArguments || ((Words >> K) & 1))
         return std::nullopt;
