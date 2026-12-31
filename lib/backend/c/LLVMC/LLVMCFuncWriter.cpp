@@ -12080,8 +12080,11 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
   // `test eax, eax`) runs it twice, and text that drops the use loses it.
   // The text decides, so a function whose text prints such a call other than
   // once is rendered again with those calls as statements.  Both of a source
-  // map's renders count the same plain text.
-  StatementCalls.clear();
+  // map's renders count the same plain text. A marked render of just
+  // this body may already have the calls its ordinary render kept.
+  if (!SourceRecorder || OnlyFunction != &Fn ||
+      SelectedFunctions.selected().size() != 1)
+    StatementCalls.clear();
   for (unsigned Render = 1;; ++Render) {
     std::string Text;
     llvm::raw_string_ostream TextOS(Text);

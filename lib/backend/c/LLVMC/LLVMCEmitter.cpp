@@ -165,6 +165,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -5080,6 +5081,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     return true;
   }
   std::string Ordinary;
+  std::set<const llvm::CallBase *> SettledCalls;
   std::optional<std::set<std::string>> AllowedRecords;
   for (;;) {
     llvm::raw_string_ostream OS(Ordinary);
@@ -5087,8 +5089,13 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
                       Relocations);
     Plain.AllowedAccessedRecords = AllowedRecords ? &*AllowedRecords : nullptr;
     Plain.writeModule(*Projection, ProjectionOnly);
-    if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size())
+    if (Plain.DefinedAccessedRecords.size() == Plain.AccessedRecords.size()) {
+      // Only a single selected definition owns the writer's final call set.
+      // Keep it for the same function in this projection, never across units.
+      if (Opts.SourceMap && Plain.SelectedFunctions.selected().size() == 1)
+        SettledCalls = std::move(Plain.StatementCalls);
       break;
+    }
     // Only the completed body reveals which records the unit will define.
     // Each retry admits a strictly smaller set of named member views.
     AllowedRecords = std::move(Plain.DefinedAccessedRecords);
@@ -5114,6 +5121,10 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
                          &SourceAddresses, Relocations);
       Marked.AllowedAccessedRecords =
           AllowedRecords ? &*AllowedRecords : nullptr;
+      // The combined proof can start at the placement the ordinary text
+      // required. Independent retries still start from scratch.
+      if (Mode == Recording::DefinitionsAndInstructions)
+        Marked.StatementCalls = std::move(SettledCalls);
       Marked.writeModule(*Projection, ProjectionOnly);
       return Recorder.finish(Annotated, Ordinary);
     } catch (const std::exception &) {

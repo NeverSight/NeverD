@@ -612,6 +612,60 @@ TEST(CSourceDefinitions, LLVMCCombinesNavigationOnlyWithoutLibraryEvidence) {
   CheckNavigation(Combined);
 }
 
+TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i64 @read_next()
+    define i64 @double_result() {
+      %item = call i64 @read_next()
+      %sum = add i64 %item, %item
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("double_result");
+  rewrite_source::setOriginalVA(*Function, 0x4000);
+  LLVMSourceMap Sources;
+  Sources.Functions[0x4000] = Function;
+  Sources.Observations.push_back(
+      {0x4000, {0x4010, 0}, &Function->getEntryBlock().front()});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.LLVMSources = &Sources;
+  RecordingDebugContext Debug;
+  const auto Render = [&](CSourceMap *Map) {
+    Options.SourceMap = Map;
+    Debug.Queries = 0;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Function));
+    return Text;
+  };
+  const auto Ordinary = Render(nullptr);
+  const auto Queries = Debug.Queries;
+  ASSERT_GT(Queries, 0u);
+  CSourceMap Map;
+  EXPECT_EQ(Render(&Map), Ordinary);
+  // A single sink reads the same result twice. Only the ordinary projection
+  // has to discover that inlining the call there would repeat its effect.
+  EXPECT_LT(Debug.Queries, 2 * Queries);
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  const auto Body =
+      llvm::StringRef(Ordinary).drop_front(Map.Definitions[0].Begin);
+  EXPECT_EQ(Body.count("read_next("), 1u) << Ordinary;
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Anchor = Map.Anchors.front();
+  EXPECT_EQ(Anchor.Function, 0x4000u);
+  EXPECT_EQ(Anchor.Occurrences,
+            (std::vector<sigs::LibraryOccurrence>{{0x4010, 0}}));
+  EXPECT_TRUE(llvm::StringRef(Ordinary)
+                  .slice(Anchor.Span.Begin, Anchor.Span.End)
+                  .contains("read_next("));
+}
+
 TEST(CSourceDefinitions, LLVMCRecordsDefinitionsWithoutKnownEntries) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Diagnostic;
