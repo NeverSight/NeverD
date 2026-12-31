@@ -1035,7 +1035,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             Candidates.push_back(Entry);
         }
         for (va_t Entry : DWARFDebugContext::embeddedIntegerDefinitions(
-                 Img, Candidates, 2 * TRI.integerReturnWordBytes()))
+                 Img, Candidates, 2 * TRI.integerReturnWordBytes(),
+                 /*IncludeConstantCopies=*/true))
           DeclaredPairs.insert(Entry);
         WideRetCallees.insert(DeclaredPairs.begin(), DeclaredPairs.end());
 

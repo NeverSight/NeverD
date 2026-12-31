@@ -2458,6 +2458,14 @@ embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
   return Found;
 }
 
+// The spelling identifies a candidate, not a prototype. A specialized
+// definition can keep the abstract result while dropping parameters.
+static bool inheritsConstantCopyResult(llvm::DWARFDie Die, llvm::StringRef Name,
+                                       llvm::StringRef Symbol) {
+  return constantPropagationParent(Symbol) == Name &&
+         !Die.find(llvm::dwarf::DW_AT_type) && inheritedCPrototype(Die);
+}
+
 std::vector<va_t>
 DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
                                            std::span<const va_t> Entries) {
@@ -2470,21 +2478,27 @@ DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
       },
       [](va_t, llvm::DWARFDie Die, llvm::StringRef Name,
          llvm::StringRef Symbol) {
-        return constantPropagationParent(Symbol) == Name &&
-               inheritedCPrototype(Die);
+        return inheritsConstantCopyResult(Die, Name, Symbol);
       });
 }
 
 std::vector<va_t> DWARFDebugContext::embeddedIntegerDefinitions(
-    const BinaryImage &Image, std::span<const va_t> Entries, uint16_t Bytes) {
+    const BinaryImage &Image, std::span<const va_t> Entries, uint16_t Bytes,
+    bool IncludeConstantCopies) {
   return embeddedCDefinitions(
-      Image, Entries, [Bytes](va_t, llvm::DWARFDie Die) {
+      Image, Entries,
+      [Bytes](va_t, llvm::DWARFDie Die) {
         const auto Type = Impl::resolveDeclaredType(Die);
         if (Type.TheStatus != Impl::DeclaredTypeResolution::Status::Found)
           return false;
         const auto Result = Impl::classifyReturnValue(Type.TypeDie);
         return Result.Kind == AuthenticatedReturnKind::Integer &&
                Result.Size == Bytes;
+      },
+      [IncludeConstantCopies](va_t, llvm::DWARFDie Die, llvm::StringRef Name,
+                              llvm::StringRef Symbol) {
+        return IncludeConstantCopies &&
+               inheritsConstantCopyResult(Die, Name, Symbol);
       });
 }
 
@@ -3544,10 +3558,35 @@ i386ForwardTarget(llvm::DWARFDie Die, llvm::DWARFDie Scope, llvm::DWARFDie Call,
 }
 } // namespace
 
-// GCC can move a discarded formal behind all live ones. A pointer
-// recoverable solely from the call site's abstract parameter is debug
-// information, not an additional argument. Every remaining argument
-// must still match both the original order and the actual entry location.
+// A discarded pointer may be a literal null, or recoverable only after
+// entry from the call site's abstract parameter. Neither takes a slot.
+static bool debugOnlyI386Parameter(llvm::DWARFDie Param, llvm::DWARFDie Removed,
+                                   va_t Entry, va_t End) {
+  using namespace llvm::dwarf;
+  if (const auto Value = Param.find(DW_AT_const_value))
+    return Value->getAsUnsignedConstant() == 0 && !Param.find(DW_AT_location);
+  auto Locations = Param.getLocations(DW_AT_location);
+  if (!Locations) {
+    llvm::consumeError(Locations.takeError());
+    return false;
+  }
+  if (Locations->empty())
+    return false;
+  // DW_OP_GNU_parameter_ref takes a CU-relative DIE offset.
+  constexpr uint8_t ParameterRef = 0xfa;
+  const auto Offset = Removed.getOffset() - Param.getDwarfUnit()->getOffset();
+  for (const auto &L : *Locations)
+    if (!L.Range || L.Range->LowPC <= Entry ||
+        L.Range->LowPC >= L.Range->HighPC || L.Range->HighPC > End ||
+        L.Expr.size() != 6 || L.Expr.front() != ParameterRef ||
+        llvm::support::endian::read32le(L.Expr.data() + 1) != Offset ||
+        L.Expr.back() != DW_OP_stack_value)
+      return false;
+  return true;
+}
+
+// GCC can move a discarded formal behind all live ones. Require the
+// original order and actual entry location of each remaining scalar.
 bool DWARFDebugContext::Impl::visitI386CloneParameters(
     va_t Entry, llvm::DWARFDie Die,
     llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit) {
@@ -3564,35 +3603,20 @@ bool DWARFDebugContext::Impl::visitI386CloneParameters(
     return false;
   for (auto P : Params)
     if (P.getTag() != DW_TAG_formal_parameter || P.find(DW_AT_type) ||
-        P.find(DW_AT_const_value) || P.find(DW_AT_artificial) ||
-        P.find(DW_AT_specification))
+        P.find(DW_AT_artificial) || P.find(DW_AT_specification) ||
+        (P != Params.back() && P.find(DW_AT_const_value)))
       return false;
   const auto Removed =
       Params.back().getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
-  if (!Removed || Removed.getDwarfUnit() != Die.getDwarfUnit())
+  if (!Removed || Removed.getDwarfUnit() != Die.getDwarfUnit() ||
+      !completeValueAttributes(Params.back()) ||
+      !debugOnlyI386Parameter(Params.back(), Removed, Entry, End))
     return false;
-  auto Locations = Params.back().getLocations(DW_AT_location);
-  if (!Locations) {
-    llvm::consumeError(Locations.takeError());
-    return false;
-  }
-  if (Locations->empty())
-    return false;
-  // DW_OP_GNU_parameter_ref takes a CU-relative DIE offset.
-  constexpr uint8_t ParameterRef = 0xfa;
-  const auto Offset = Removed.getOffset() - Die.getDwarfUnit()->getOffset();
-  for (const auto &L : *Locations)
-    if (!L.Range || L.Range->LowPC <= Entry ||
-        L.Range->LowPC >= L.Range->HighPC || L.Range->HighPC > End ||
-        L.Expr.size() != 6 || L.Expr.front() != ParameterRef ||
-        llvm::support::endian::read32le(L.Expr.data() + 1) != Offset ||
-        L.Expr.back() != DW_OP_stack_value)
-      return false;
 
   size_t Live = 0;
   bool Skipped = false;
   const auto Match = [&](llvm::DWARFDie Formal, uint16_t Bytes, bool Pointer) {
-    if (Formal.find(DW_AT_specification) ||
+    if (Bytes > 8 || Formal.find(DW_AT_specification) ||
         Formal.find(DW_AT_abstract_origin) || Live + 1 >= Params.size())
       return false;
     if (Formal == Removed) {
@@ -3604,7 +3628,7 @@ bool DWARFDebugContext::Impl::visitI386CloneParameters(
                Formal &&
            Visit(Actual, Bytes, Pointer);
   };
-  return visitIntegerParameters(Origin, 4, ParameterForm::OneWord, Match) &&
+  return visitIntegerParameters(Origin, 4, ParameterForm::I386Regparm, Match) &&
          Skipped && Live + 1 == Params.size();
 }
 
@@ -3666,8 +3690,9 @@ DWARFDebugContext::embeddedI386RegparmParameters(
           return true;
         };
         if (Die == ConstantCopy) {
-          if (!Impl::visitI386CloneParameters(Entry, Die, Visit) ||
-              Register != std::size(Regs) || !StackBytes)
+          // Visit proves the register prefix and the entire stack suffix.
+          // An eight-byte scalar can leave ECX unused.
+          if (!Impl::visitI386CloneParameters(Entry, Die, Visit) || !StackBytes)
             return false;
         } else if (!Impl::visitIntegerParameters(
                        Die, 4, Impl::ParameterForm::I386Regparm, Visit) ||

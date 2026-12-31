@@ -22856,6 +22856,14 @@ a pointer or an `unsigned long` is still one word. The i386 time namespace
 conversion takes a clock ID in EAX, a duration in EDX and ECX, and the
 offsets pointer on the stack. Its result is a new EDX:EAX pair.
 
+For a selected i386 Linux definition with a numeric `.constprop.N`
+suffix, a direct abstract origin in the same compilation unit can supply
+the integer result width. Require the parent name, C prototype and exact
+entry extent to agree. The prototype supplies a reason to look for two
+words, not proof that the copy returns them. Check the carriers at every
+exit. Do not infer a pair for an omitted provider from its parent, or
+inherit the parent's parameter list.
+
 At a shared i386 exit, the two words need not both have PHIs. For a
 declared double word, several guards can retain one full literal write
 to EDX. Require the same reaching definition on every normal predecessor;
@@ -22950,10 +22958,11 @@ supplied that value. Keep both stack effects.
 
 For an i386 Linux call, a shorter live register prefix does not move the
 first pushed word into an unused register. An embedded C definition can
-supply the physical count only when every formal has an entry location:
+supply the physical count only when every live formal has an entry location:
 EAX, EDX, ECX in order, then consecutive words starting at offset zero
 from a CFA frame base. Check the location at the entry PC, not a later
-spill. Reject gaps, wider arguments and ambiguous locations. For a
+spill. A doubleword that cannot fit in the remaining registers goes
+entirely on the stack. Reject gaps and ambiguous locations. For a
 selected definition, bind those carriers before SSA. For both selected
 and omitted targets, keep the proved count through both setup scans and
 signature bounding. Bind register-only calls before SSA so an incoming
@@ -22964,6 +22973,13 @@ written to EAX for a segment load need not be a result. When HighC
 compacts unused parameters, match the kernel register prefix before
 dropping any positions. The stack-only cdecl order would move an ECX
 argument into EAX.
+
+A constant-propagation copy can move a discarded pointer to the end of
+the concrete parameter list. Require either a null constant with no
+location, or only later debug references to that same abstract parameter.
+The other scalar parameters must retain their original order and prove
+the full register and stack layout. A missing location by itself cannot
+remove a parameter.
 
 For a joint source projection, preventing inlining
 alone does not preserve these calls: LLVM can replace unused arguments by

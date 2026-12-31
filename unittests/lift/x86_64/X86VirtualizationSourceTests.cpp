@@ -3768,6 +3768,60 @@ TEST(X86LinuxKernelSource, I386CloneOmitsOnlyTheReferencedFormal) {
   }
 }
 
+namespace {
+void addCloneSection(BinaryImage &I, const char *Name,
+                     std::vector<uint8_t> Bytes) {
+  Section S;
+  S.Name = Name;
+  S.FileOff = I.Raw.size();
+  S.FileSz = S.Size = Bytes.size();
+  I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
+  I.Sections.push_back(std::move(S));
+}
+
+// A specialized definition need not retain the abstract parameter list.
+void addClonePrototype(BinaryImage &I, llvm::StringRef Name,
+                       uint8_t ResultBytes, bool Prototyped) {
+  const auto Length = static_cast<uint8_t>(I.Symbols.front().Size);
+  const uint8_t Word = ResultBytes == 8 ? 8 : 4;
+  // DWARF 4: abstract C prototype with two parameters. Only the
+  // second is present at the concrete entry, via abstract_origin.
+  std::vector<uint8_t> Abbrev = {1, 0x11, 1, 0x13, 5, 0,    0,
+                                 2, 0x2e, 1, 3,    8, 0x20, 0x0b};
+  if (Prototyped)
+    Abbrev.insert(Abbrev.end(), {0x27, 0x19});
+  if (ResultBytes)
+    Abbrev.insert(Abbrev.end(), {0x49, 0x13});
+  Abbrev.insert(Abbrev.end(),
+                {0,    0,    3,    5,    0,    0x49, 0x13, 0, 0, 4,
+                 0x24, 0,    0xb,  0xb,  0x3e, 0xb,  0,    0, 5, 0x2e,
+                 1,    0x31, 0x13, 0x11, 1,    0x12, 6,    0, 0, 6,
+                 5,    0,    0x31, 0x13, 0,    0,    0});
+  addCloneSection(I, ".debug_abbrev", std::move(Abbrev));
+  const uint8_t Width = I.is64Bit() ? 8 : 4;
+  std::vector<uint8_t> Info = {0, 0,     0, 0, 4, 0, 0,    0, 0,
+                               0, Width, 1, 2, 0, 4, Word, 7, 2};
+  Info.insert(Info.end(), Name.begin(), Name.end());
+  Info.insert(Info.end(), {0, 1});
+  if (ResultBytes)
+    Info.insert(Info.end(), {14, 0, 0, 0});
+  Info.insert(Info.end(), {3, 14, 0, 0, 0});
+  const auto Second = static_cast<uint8_t>(Info.size());
+  Info.insert(Info.end(), {3, 14, 0, 0, 0, 0, 5, 17, 0, 0, 0, 0, 0x10});
+  Info.resize(Info.size() + Width - 2);
+  Info.insert(Info.end(), {Length, 0, 0, 0, 6, Second, 0, 0, 0, 0, 0});
+  Info[0] = static_cast<uint8_t>(Info.size() - 4);
+  addCloneSection(I, ".debug_info", std::move(Info));
+  std::vector<uint8_t> Ranges(16 + 4 * Width);
+  Ranges[0] = static_cast<uint8_t>(Ranges.size() - 4);
+  Ranges[4] = 2;
+  Ranges[10] = Width;
+  Ranges[17] = 0x10;
+  Ranges[16 + Width] = Length;
+  addCloneSection(I, ".debug_aranges", std::move(Ranges));
+}
+} // namespace
+
 TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsOnlyTheVoidResultOfAClone) {
   enum class Origin { Void, Word, NoPrototype, Unrelated };
   for (const auto A : {Arch::X64, Arch::X86}) {
@@ -3791,50 +3845,9 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsOnlyTheVoidResultOfAClone) {
           NameOrigin::Stated;
       I.addSymbol("report", Entry + Length + 6, 6, true).Origin =
           NameOrigin::Stated;
-      auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
-        Section S;
-        S.Name = Name;
-        S.FileOff = I.Raw.size();
-        S.FileSz = S.Size = Bytes.size();
-        I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
-        I.Sections.push_back(std::move(S));
-      };
-      // DWARF 4: abstract C prototype with two parameters. Only the
-      // second is present at the concrete entry, via abstract_origin.
-      std::vector<uint8_t> Abbrev = {1, 0x11, 1, 0x13, 5, 0,    0,
-                                     2, 0x2e, 1, 3,    8, 0x20, 0x0b};
-      if (Kind != Origin::NoPrototype)
-        Abbrev.insert(Abbrev.end(), {0x27, 0x19});
-      if (Kind == Origin::Word)
-        Abbrev.insert(Abbrev.end(), {0x49, 0x13});
-      Abbrev.insert(Abbrev.end(),
-                    {0,    0,    3,    5,    0,    0x49, 0x13, 0, 0, 4,
-                     0x24, 0,    0xb,  0xb,  0x3e, 0xb,  0,    0, 5, 0x2e,
-                     1,    0x31, 0x13, 0x11, 1,    0x12, 6,    0, 0, 6,
-                     5,    0,    0x31, 0x13, 0,    0,    0});
-      Add(".debug_abbrev", std::move(Abbrev));
-      const uint8_t Width = I.is64Bit() ? 8 : 4;
-      std::vector<uint8_t> Info = {0, 0,     0, 0, 4, 0, 0, 0, 0,
-                                   0, Width, 1, 2, 0, 4, 4, 7, 2};
-      llvm::StringRef Name = Kind == Origin::Unrelated ? "owner" : "apply";
-      Info.insert(Info.end(), Name.begin(), Name.end());
-      Info.insert(Info.end(), {0, 1});
-      if (Kind == Origin::Word)
-        Info.insert(Info.end(), {14, 0, 0, 0});
-      Info.insert(Info.end(), {3, 14, 0, 0, 0});
-      const auto Second = static_cast<uint8_t>(Info.size());
-      Info.insert(Info.end(), {3, 14, 0, 0, 0, 0, 5, 17, 0, 0, 0, 0, 0x10});
-      Info.resize(Info.size() + Width - 2);
-      Info.insert(Info.end(), {Length, 0, 0, 0, 6, Second, 0, 0, 0, 0, 0});
-      Info[0] = static_cast<uint8_t>(Info.size() - 4);
-      Add(".debug_info", std::move(Info));
-      std::vector<uint8_t> Ranges(16 + 4 * Width);
-      Ranges[0] = static_cast<uint8_t>(Ranges.size() - 4);
-      Ranges[4] = 2;
-      Ranges[10] = Width;
-      Ranges[17] = 0x10;
-      Ranges[16 + Width] = Length;
-      Add(".debug_aranges", std::move(Ranges));
+      addClonePrototype(I, Kind == Origin::Unrelated ? "owner" : "apply",
+                        Kind == Origin::Word ? 4 : 0,
+                        Kind != Origin::NoPrototype);
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
         EXPECT_EQ(F.ReturnsNoValue, Void) << C.str();
         EXPECT_EQ(F.Params.size(), 1u) << C.str();
@@ -3851,6 +3864,153 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsOnlyTheVoidResultOfAClone) {
     for (const auto *Symbol : {"apply.constprop.x", "apply.constprop.42.cold",
                                "apply.isra.42", "apply.part.42"})
       Check(Symbol, Origin::Void, false);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386ConstantCopyNeedsADeclaredAndDefinedPair) {
+  // Clamp the signed input pair to zero. The two CMOVs need not denote
+  // a wide result in a function whose C prototype returns a single word.
+  const std::vector<uint8_t> Clamp = {0x53, 0x56, 0x89, 0xc3, 0x89, 0xd6, 0x31,
+                                      0xc0, 0x31, 0xd2, 0x89, 0xf1, 0x39, 0xc3,
+                                      0x19, 0xd1, 0x0f, 0x4d, 0xc3, 0x0f, 0x4d,
+                                      0xd6, 0x5e, 0x5b, 0xc3};
+  auto Check = [&](llvm::StringRef Symbol, std::vector<uint8_t> Code,
+                   uint8_t Bytes, bool Prototyped, bool Wide) {
+    SCOPED_TRACE(Symbol.str());
+    SCOPED_TRACE(static_cast<unsigned>(Bytes));
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    markLinkedKernel(I);
+    I.Symbols.front().Name = Symbol.str();
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    addClonePrototype(I, "clamp", Bytes, Prototyped);
+    // A provider omitted from the selection cannot prove its carriers.
+    const va_t Entries[] = {Entry};
+    EXPECT_TRUE(
+        DWARFDebugContext::embeddedIntegerDefinitions(I, Entries, 8).empty());
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_TRUE(F.ReturnType) << C.str();
+      EXPECT_EQ(F.ReturnType->Size, Wide ? 8u : 4u) << C.str();
+      EXPECT_EQ(C.contains("int64_t clamp_"), Wide) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  };
+  constexpr llvm::StringLiteral Copy = "clamp.constprop.7";
+  Check(Copy, Clamp, 8, true, true);
+  Check(Copy, Clamp, 4, true, false);
+  Check(Copy, Clamp, 8, false, false);
+  for (const auto *Name : {"other.constprop.7", "clamp.constprop.x",
+                           "clamp.constprop.7.cold", "clamp.isra.7"})
+    Check(Name, Clamp, 8, true, false);
+  // Neither an untouched EDX nor one used to form EAX supplies a high word.
+  Check(Copy, {0x8d, 0x40, 1, 0xc3}, 8, true, false);
+  Check(Copy, {1, 0xc2, 0x8d, 0x42, 1, 0xc3}, 8, true, false);
+}
+
+TEST(X86LinuxKernelSource, I386NullSpecializationKeepsAStackPairIntact) {
+  enum Case {
+    Exact,
+    LiveConstant,
+    NonPointer,
+    ShiftedPair,
+    Nonzero,
+    WrongSlot
+  };
+  for (auto K :
+       {Exact, LiveConstant, NonPointer, ShiftedPair, Nonzero, WrongSlot}) {
+    SCOPED_TRACE(K);
+    // Poison ECX. The doubleword cannot straddle ECX and the stack.
+    // clang-format off
+    std::vector<uint8_t> Code = {
+        0x6a, 35, 0x6a, 17, 0xb9, 85, 0, 0, 0,
+        0xba, 2, 0, 0, 0, 0xb8, 1, 0, 0, 0,
+        0xe8, 4, 0, 0, 0, 0x83, 0xc4, 8, 0xc3};
+    // clang-format on
+    const auto Start = uint8_t(Code.size());
+    Code.insert(Code.end(),
+                {1, 0xd0, 3, 0x44, 0x24, 4, 3, 0x44, 0x24, 8, 0xc3});
+    const auto End = uint8_t(Code.size());
+    const auto Length = uint8_t(End - Start);
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    markLinkedKernel(I);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Name = "relay";
+    I.Symbols.front().Size = Start;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    const va_t Target = Entry + Start;
+    I.addSymbol("sum.constprop.4", Target, Length, true).Origin =
+        NameOrigin::Stated;
+    // DWARF 4: abstract (word, pointer, word, doubleword). The discarded
+    // pointer follows all three live formals in the concrete definition.
+    // clang-format off
+    addCloneSection(I, ".debug_abbrev", {
+        1, 0x11, 1, 0x13, 5, 0, 0,
+        2, 0x24, 0, 0xb, 0xb, 0x3e, 0xb, 0, 0,
+        3, 0x0f, 0, 0xb, 0xb, 0, 0,
+        4, 0x2e, 1, 3, 8, 0x27, 0x19, 0x49, 0x13, 0x20, 0xb, 0, 0,
+        5, 5, 0, 0x49, 0x13, 0, 0,
+        6, 0x2e, 1, 0x31, 0x13, 0x11, 1, 0x12, 6, 0x40, 0x18, 0, 0,
+        7, 5, 0, 0x31, 0x13, 2, 0x18, 0, 0,
+        8, 5, 0, 0x31, 0x13, 0x1c, 0xb, 0, 0,
+        9, 5, 0, 0x31, 0x13, 0x1c, 0xb, 2, 0x18, 0, 0, 0});
+    // clang-format on
+    std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4, 1, 2, 0};
+    auto Die = [&](std::initializer_list<uint8_t> Data) {
+      const auto Offset = uint8_t(Info.size());
+      Info.insert(Info.end(), Data);
+      return Offset;
+    };
+    const auto Word = Die({2, 4, 7});
+    const auto Pair = Die({2, 8, 7});
+    const auto Ptr = Die({3, 4});
+    const auto Origin = Die({4, 's', 'u', 'm', 0, Word, 0, 0, 0, 1});
+    const auto First = Die({5, Word, 0, 0, 0});
+    const auto Removed = Die({5, K == NonPointer ? Word : Ptr, 0, 0, 0});
+    const auto Second = Die({5, Word, 0, 0, 0});
+    const auto Third = Die({5, Pair, 0, 0, 0});
+    Die({0, 6, Origin, 0, 0, 0, Start, 0x10, 0, 0, Length, 0, 0, 0, 1, 0x9c});
+    Die({7, First, 0, 0, 0, 1, 0x50});
+    Die({7, Second, 0, 0, 0, 1, uint8_t(K == WrongSlot ? 0x51 : 0x52)});
+    Die({7, Third, 0, 0, 0, 2, 0x91, uint8_t(K == ShiftedPair ? 4 : 0)});
+    if (K == LiveConstant)
+      Die({9, Removed, 0, 0, 0, 0, 1, 0x51});
+    else
+      Die({8, Removed, 0, 0, 0, uint8_t(K == Nonzero)});
+    Die({0, 0});
+    Info[0] = uint8_t(Info.size() - 4);
+    addCloneSection(I, ".debug_info", std::move(Info));
+    addCloneSection(I, ".debug_aranges",
+                    {28, 0,    0, 0, 2,   0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
+                     0,  0x10, 0, 0, End, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    const va_t Entries[] = {Target};
+    const auto Layout =
+        DWARFDebugContext::embeddedI386RegparmParameters(I, Entries);
+    ASSERT_EQ(Layout.contains(Target), K == Exact);
+    if (K != Exact)
+      continue;
+    EXPECT_EQ(Layout.at(Target), (std::vector<uint16_t>{4, 4, 8}));
+    for (auto Extra : {InvalidVA, Target})
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &Call = F.CallInfos.front();
+            const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
+            ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
+            const auto &Params = Op.IntegerCallSignature->Parameters;
+            ASSERT_EQ(Params.size(), 4u);
+            EXPECT_EQ(Params[0].Register, x86reg::RAX);
+            EXPECT_EQ(Params[1].Register, x86reg::RDX);
+            ASSERT_EQ(Call.Args.size(), 4u);
+            for (unsigned J = 2; J < 4; ++J) {
+              EXPECT_EQ(Params[J].Kind, SourceABICarrierKind::Stack);
+              EXPECT_EQ(Params[J].StackOffset, 4 * (J - 1));
+              ASSERT_TRUE(Call.Args[J].isConst()) << C.str();
+              EXPECT_EQ(Call.Args[J].ConstVal, J == 2 ? 17u : 35u);
+            }
+            EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Extra);
   }
 }
 
