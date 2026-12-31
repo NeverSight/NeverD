@@ -7695,6 +7695,11 @@ llvm::Error run(const BinaryImage &Image,
         const bool Restored =
             Earlier && W.restore(*Earlier, Entries[I], Facts, Calls[I].Callees,
                                  Calls[I].SlotCallees);
+        // Paged output retains all the text. Release the packed arrays
+        // as soon as the worker has copied the body or rejected its facts.
+        // A caller revisited after refinement can be read again.
+        if (Apart && Earlier)
+          Readings.dropBody(I);
         if (!Reuse && !Restored &&
             !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,

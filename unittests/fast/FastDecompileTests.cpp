@@ -15,6 +15,7 @@
 #include "../../lib/fast/FastExplore.h"
 #include "../../lib/fast/FastFlow.h"
 #include "../../lib/fast/FastGraph.h"
+#include "../../lib/fast/FastKept.h"
 #include "../../lib/fast/FastParameters.h"
 #include "../../lib/fast/FastRegisters.h"
 #include "../../lib/fast/FastValue.h"
@@ -5369,8 +5370,13 @@ TEST(FastDecompile, PreservesNavigationAcrossCompactAndFullWidthPages) {
   fast::FastViewPages Pages;
   const auto Compare = [&](const BinaryImage &Image, const auto &Names) {
     fast::FastDecompileOutput Whole;
-    ASSERT_FALSE(
-        static_cast<bool>(fast::fastDecompileFunctions(Image, Names, Whole)));
+    // Read every body afresh for the reference, including callers that
+    // need another listing after their callees' arguments change.
+    fast::setKeptBound(0);
+    auto Failure = fast::fastDecompileFunctions(Image, Names, Whole);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_FALSE(static_cast<bool>(Failure))
+        << llvm::toString(std::move(Failure));
     ASSERT_FALSE(static_cast<bool>(Pages.read(Image, Names)));
     ASSERT_EQ(Whole.Functions.size(), Pages.Output.Functions.size());
     ASSERT_EQ(Whole.Functions.size(), Pages.Maps.size());
