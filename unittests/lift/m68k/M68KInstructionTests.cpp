@@ -780,6 +780,78 @@ TEST_F(M68KInstruction, MalformedTestAndSetCannotCommitAWrite) {
   EXPECT_EQ(CPU.getRegister(A0), Base + Image.Segments.front().Size);
 }
 
+TEST_F(M68KInstruction, CompareSwapSetsFlagsFromMemoryMinusTheCompareRegister) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  for (const auto Size : {1u, 2u, 4u}) {
+    const auto Sign = uint32_t{1} << (8 * Size - 1);
+    const auto Mask = Sign | (Sign - 1);
+    for (uint32_t Original : {0u, 1u, Sign - 1, Sign, Mask}) {
+      for (uint32_t Expected : {0u, 1u, Sign - 1, Sign, Mask}) {
+        CPU.reset();
+        CPU.setStrictMode(true);
+        const auto Compare = (0xabba1234u & ~Mask) | Expected;
+        CPU.setRegister(D0, Compare);
+        CPU.setRegister(D1, 0x3456789a);
+        CPU.setRegister(A0, Base + 1);
+        CPU.setRegister(m68k::X, 1);
+        for (unsigned J = 0; J < Size; ++J)
+          Data[J + 1] = Original >> ((Size - J - 1) * 8);
+        // CAS.B/W/L D0,D1,(A0)+. Unaligned operands are valid on a 68020.
+        ASSERT_TRUE(execute({uint8_t(Size == 1   ? 10
+                                     : Size == 2 ? 12
+                                                 : 14),
+                             0xd8, 0, 0x40}));
+        const bool Equal = Original == Expected;
+        const auto Difference = (Original - Expected) & Mask;
+        EXPECT_EQ(CPU.getRegister(D0), (Compare & ~Mask) | Original);
+        EXPECT_EQ(CPU.getRegister(D1), 0x3456789au);
+        EXPECT_EQ(CPU.getRegister(A0), Base + 1 + Size);
+        EXPECT_EQ(CPU.getRegister(m68k::C), Original < Expected);
+        EXPECT_EQ(CPU.getRegister(m68k::N), bool(Difference & Sign));
+        EXPECT_EQ(CPU.getRegister(m68k::Z), Equal);
+        EXPECT_EQ(CPU.getRegister(m68k::V),
+                  bool((Original ^ Expected) & (Original ^ Difference) & Sign));
+        EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+        EXPECT_EQ(read(NdVar::dataAddress(Base + 1, 4), Size),
+                  Equal ? 0x3456789au & Mask : Original);
+        unsigned Atomic = 0;
+        for (const auto &Op : Ops) {
+          ASSERT_NE(Op.Opcode, NdOp::LOAD);
+          ASSERT_NE(Op.Opcode, NdOp::STORE);
+          if (Op.Opcode == NdOp::ATOMIC_CMPXCHG) {
+            ++Atomic;
+            EXPECT_EQ(Op.MemoryOrdering,
+                      NdMemoryOrdering::SequentiallyConsistent);
+            EXPECT_EQ(Op.Output.Size, Size);
+          }
+        }
+        EXPECT_EQ(Atomic, 1u);
+      }
+    }
+  }
+}
+
+TEST_F(M68KInstruction,
+       CompareSwapRetainsAliasesAndRefusesTwoAddressTransfers) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  Image.Segments.front().Data[4] = 0x80;
+  CPU.setRegister(D0, 0x11223300);
+  CPU.setRegister(m68k::SP, Base + 4);
+  ASSERT_TRUE(execute({0x0a, 0xdf, 0, 0})); // CAS.B D0,D0,(SP)+
+  EXPECT_EQ(CPU.getRegister(D0), 0x11223380u);
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 6);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  EXPECT_EQ(read(NdVar::dataAddress(Base + 4, 4), 1), 0x80u);
+  // The two addresses of CAS2 cannot be two independent atomic operations.
+  const uint8_t Pair[] = {0x0c, 0xfc, 0x80, 0x40, 0x90, 0xc2};
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Pair, sizeof(Pair), PC, Insn), sizeof(Pair));
+  const auto Before = Ops;
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_EQ(Ops, Before);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

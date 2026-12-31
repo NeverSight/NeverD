@@ -1356,6 +1356,29 @@ struct State : IntegerLiftState {
     write(Dest, Value);
   }
 
+  void compareSwap(uint16_t Bytes) {
+    const auto &Compare = D.operands[0], &Update = D.operands[1],
+               &Memory = D.operands[2];
+    if (CPU != Core::M68020 || D.op_count != 3 ||
+        (Bytes != 1 && Bytes != Word && Bytes != Long) ||
+        Compare.type != M68K_OP_REG || !isData(Compare.reg) ||
+        Update.type != M68K_OP_REG || !isData(Update.reg) ||
+        Memory.type != M68K_OP_MEM || pcRelative(Memory.address_mode))
+      refuse();
+    const auto Expected = resize(full(Compare.reg), Bytes);
+    const auto Desired = resize(full(Update.reg), Bytes);
+    const auto Dest = locate(Memory, Bytes);
+    const auto Old = makeTemp(Bytes);
+    emit(NdOp::ATOMIC_CMPXCHG, Old, {Dest.EA, Expected, Desired},
+         NdMemoryOrdering::SequentiallyConsistent);
+    finish(Dest);
+    // Set flags as for CMP Dc,<ea>. On success the old value already
+    // equals Dc, so writing back that value also covers the failure case.
+    arithmetic(true, Old, Expected, true);
+    writeData(Compare.reg, Old);
+    Audited = true;
+  }
+
   void conditionalTrap() {
     if (CPU != Core::M68020 || !isConditionalTrap(I))
       refuse();
@@ -1388,6 +1411,8 @@ struct State : IntegerLiftState {
         (D.op_count == 2 && D.operands[1].mem.bitfield))
       return bitField();
     const auto Bytes = static_cast<uint16_t>(D.op_size.cpu_size);
+    if (I.id == M68K_INS_CAS)
+      return compareSwap(Bytes);
     if (I.id == M68K_INS_ASL || I.id == M68K_INS_ASR || I.id == M68K_INS_LSL ||
         I.id == M68K_INS_LSR || I.id == M68K_INS_ROL || I.id == M68K_INS_ROR ||
         I.id == M68K_INS_ROXL || I.id == M68K_INS_ROXR)

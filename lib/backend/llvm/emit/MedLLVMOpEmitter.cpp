@@ -1612,8 +1612,12 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           Builder.CreateIntCast(Desired, ValTy, false, "atomic_cmp_desired");
     llvm::Value *Ptr = resolveAtomicMemoryPtr(
         Op.Inputs[0], Op.Output.Size, ValTy, Builder, Op.MemoryAddressSpace);
+    // MC68020 CAS can address an unaligned operand. The size of a
+    // transfer alone is not an alignment promise on this processor.
+    const auto Alignment =
+        TargetArch == Arch::M68K ? llvm::Align(1) : llvm::Align(Op.Output.Size);
     auto *CmpXchg = Builder.CreateAtomicCmpXchg(
-        Ptr, Expected, Desired, llvm::MaybeAlign(Op.Output.Size),
+        Ptr, Expected, Desired, Alignment,
         toLLVMAtomicOrdering(Op.MemoryOrdering),
         toLLVMAtomicCmpXchgFailureOrdering(Op.MemoryOrdering));
     CmpXchg->setWeak(false);
