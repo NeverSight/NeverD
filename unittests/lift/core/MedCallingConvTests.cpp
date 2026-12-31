@@ -14700,6 +14700,60 @@ TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
   }
 }
 
+TEST(CallRegisterEffects, ADeclaredLiveScalarReplacesOnlyItsIntegerGap) {
+  // A downstream call can make the summary list both banks for position
+  // two. The entry reads XMM1 and R8, with no value in RDX unless the
+  // body actually reads it. Never append the double after R8.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const auto Xmm1 = x86reg::VectorBase + 64;
+  const auto Base = NdVar::reg(x86reg::RCX, 8);
+  std::map<va_t, GPRReadWidths> Reads;
+  for (auto Reg : {x86reg::RCX, x86reg::RDX, x86reg::R8})
+    Reads[0x1000][Reg / 8] = 8;
+  Reads[0x1000][kX64VectorFamilyBase + 1] = 8;
+  using Kind = SourceABICarrierKind;
+  std::map<va_t, FloatingCallArguments> Signatures;
+  Signatures[0x1000].Scalars = {{Kind::IntegerRegister, x86reg::RCX, 0, 8},
+                                {Kind::FloatingRegister, Xmm1, 0, 8, true},
+                                {Kind::IntegerRegister, x86reg::R8, 0, 8}};
+  enum Case { Fixed, BothLive, WrongWidth, WrongRegister, Unstated };
+  for (auto C : {Fixed, BothLive, WrongWidth, WrongRegister, Unstated}) {
+    SCOPED_TRACE(C);
+    auto Low = makeOneBlockLow(0x1000, "write_values", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 8),
+           {NdVar::reg(Xmm1, 16), NdVar::cst(0, 4)});
+      Push(NdOp::STORE, NdVar(), {Base, NdVar::tmp(1, 8)});
+      Push(NdOp::STORE, NdVar(), {Base, NdVar::reg(x86reg::R8, 8)});
+      if (C == BothLive)
+        Push(NdOp::STORE, NdVar(), {Base, NdVar::reg(x86reg::RDX, 8)});
+      Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+    });
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    auto Declared = Signatures;
+    if (C == WrongWidth)
+      Declared[0x1000].Scalars[1].Bytes = 4;
+    if (C == WrongRegister)
+      Declared[0x1000].Scalars[1].Register = x86reg::VectorBase;
+    if (C != Unstated)
+      Converter.setCallEntryFloatingArguments(&Declared);
+    const MedFunc F = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_EQ(F.Params.size(), C == Fixed ? 3u : 4u);
+    EXPECT_EQ(F.Params[0].RegOff, x86reg::RCX);
+    EXPECT_EQ(F.Params[1].RegOff, C == Fixed ? Xmm1 : x86reg::RDX);
+    EXPECT_EQ(F.Params[2].RegOff, x86reg::R8);
+    const auto &Scalar = F.Params[C == Fixed ? 1 : 3];
+    EXPECT_EQ(Scalar.RegOff, Xmm1);
+    EXPECT_GE(Scalar.Id, 0);
+    if (C == BothLive)
+      EXPECT_GE(F.Params[1].Id, 0);
+    EXPECT_EQ(F.FPParamScalarBytes.at(Xmm1), 8u);
+  }
+}
+
 TEST(CallRegisterEffects, LanesAboveAScalarAreReadAsWideAsItsRegisterIs) {
   // `vaddsd xmm2, xmm1, xmm0` takes the upper half of XMM2 from XMM1, and
   // `vaddss` all above the float.  What reads no more of XMM2 than the sum
