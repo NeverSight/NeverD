@@ -1417,7 +1417,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       // each identity copy's version from it; a later copy is a real write.
       if (Root == 0) {
         const auto &Entry = Func.Blocks.front();
-        if (LinuxCalls && SourceReturnProjectionEnabled &&
+        if ((TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
             Entry.isFunctionEntry(Func.Entry) && Entry.Preds.empty() &&
             Entry.ExceptionalPreds.empty())
           bindX86EntryHighBytes(InitOps, [&](uint64_t Reg) {

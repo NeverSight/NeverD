@@ -615,11 +615,6 @@ inline constexpr int kHighVariableEditsStatementUnknownUnknownVisitsLimit =
     100000;
 inline constexpr int kHighVariableEditsStatementUnknownDepthLimit = 200;
 
-// lib/ir/high/lower/CallArgCollection.cpp
-inline constexpr int
-    kCallArgCollectionMedToHighConverterCollectCallArgsInlineUniqueLoadVarsDepthLimit =
-        8;
-
 // lib/ir/high/lower/X86/CallArgCollectionWin64.cpp
 inline constexpr int
     kCallArgCollectionWin64ResolvePassThroughParamsIsSlotDepthLimit = 8;
@@ -1045,9 +1040,6 @@ inline constexpr int kCallArgCollectionConsiderStorePeelLimit = 4;
 /// arguments.
 inline constexpr size_t kCallArgStoreScanBlocks = 64;
 inline constexpr int kCallArgCollectionExprFromWindowValuePeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadPeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadFromWindowsPeelLimit =
-    8;
 
 // lib/ir/high/lower/MedToHigh.cpp
 inline constexpr int kMedToHighMedToHighConverterReduceLateGotosRoundLimit = 8;

@@ -607,6 +607,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_64/X86_64_MiscTests.cpp
   x86_64/X86_64_MulDivTests.cpp
   x86_64/X86_64_ObjectImmediateTests.cpp
+  x86_64/X86_64_PartialRegisterTests.cpp
   x86_64/X86_64_PipelineE2ETests.cpp
   x86_64/X86_64_RclRcrTests.cpp
   x86_64/X86_64_RotateShiftTests.cpp
@@ -673,6 +674,7 @@ add_neverd_unittest(NeverDLiftTests
   core/IntegerCallArgumentsTests.cpp
   core/HighCIntegerWidthTests.cpp
   core/HighCDemandedBytesTests.cpp
+  core/HighCArgumentValueTests.cpp
   core/HighCMemberValueTests.cpp
   core/CSourceDefinitionTests.cpp
   core/CStringCommentTests.cpp

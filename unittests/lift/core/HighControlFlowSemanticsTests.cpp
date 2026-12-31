@@ -8148,6 +8148,58 @@ TEST(HighControlFlowSemantics, JumpIntoALoopBodySkipsItsTest) {
   EXPECT_FALSE(Kept(Always)) << "an always-true loop skips nothing";
 }
 
+TEST(HighControlFlowSemantics, AJumpBeforeALoopKeepsItsLabel) {
+  // `if (x) goto L; else y; L: goto H; H: while (1) ...`: the second jump
+  // does what falling into the loop does, but the first one still enters it.
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Addr = Loop.LoopHeaderAddr = 0x1100;
+  Loop.Cond = HighExpr::makeConst(1, 1);
+  Loop.Body = {assign(0x1104, 0, 0)};
+  auto Labelled = [](const std::vector<HighStmt> &Body, va_t Label) {
+    unsigned Count = 0;
+    walkStmts(Body, [&](const HighStmt &S) {
+      Count += S.Kind == StmtKind::Block && S.Body.empty() && S.Addr == Label;
+    });
+    return Count == 1;
+  };
+  auto Jumps = [](const std::vector<HighStmt> &Body, va_t Target) {
+    unsigned Count = 0;
+    walkStmts(Body, [&](const HighStmt &S) {
+      Count += S.Kind == StmtKind::Goto && S.GotoTarget == Target;
+    });
+    return Count;
+  };
+  HighStmt Enter;
+  Enter.Kind = StmtKind::If;
+  Enter.Addr = 0x1000;
+  Enter.Cond = local(0);
+  Enter.Body = {jump(0x1004, 0x1080)};
+
+  std::vector<HighStmt> Before = {Enter, assign(0x1008, 0, 0),
+                                  jump(0x1080, 0x1100), Loop};
+  eliminateGotoToLoop(Before);
+  EXPECT_EQ(Jumps(Before, 0x1100), 0u);
+  EXPECT_EQ(Jumps(Before, 0x1080), 1u);
+  EXPECT_TRUE(Labelled(Before, 0x1080));
+
+  HighStmt Arm;
+  Arm.Kind = StmtKind::If;
+  Arm.Addr = 0x1010;
+  Arm.Cond = local(1);
+  Arm.Body = {assign(0x1014, 0, 0), jump(0x1080, 0x1100)};
+  std::vector<HighStmt> InArm = {Enter, Arm, Loop};
+  eliminateGotoToLoop(InArm);
+  EXPECT_EQ(Jumps(InArm, 0x1100), 0u);
+  EXPECT_TRUE(Labelled(InArm, 0x1080));
+
+  // A jump nothing enters leaves nothing behind.
+  std::vector<HighStmt> Alone = {assign(0x1008, 0, 0), jump(0x1080, 0x1100),
+                                 Loop};
+  eliminateGotoToLoop(Alone);
+  EXPECT_EQ(Alone.size(), 2u);
+}
+
 TEST(HighControlFlowSemantics, SameArmsMergeOnlyWhenTheyLeave) {
   // `if (x == 1) y = y + 1; if (x == 1) y = y + 1; return y;` runs the
   // increment twice; `if (x == 1 || x == 1)` would run it once.

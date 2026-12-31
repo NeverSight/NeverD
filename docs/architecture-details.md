@@ -7834,6 +7834,23 @@ Clang's -O2 pad compared the W21 view of a parameter kept in X21 across the
 throwing call; no projection reached the pad, and the read took a later
 block's load in HighC and trapped in LLVM C.
 
+On x86 a write of AL, AH or AX, and one of an XMM register by a legacy
+instruction, keeps the rest of its register.
+`mergePartialWritesCrossBlockX86` follows the bytes of each such register
+through the function: which are still as entered, which a call or a write
+left, and which writes reach a read of more than they wrote, in another block
+or in the next round of a loop. Such a write becomes an assignment of the
+whole register, spliced from the bytes it kept and those it wrote, and Phase C
+projects the views other blocks read from the splice. A return hands the
+second result register back whole, and a call nothing describes passes each
+argument register whole, though neither names a register it reads. A result
+is as wide as the register too where the return's block writes a part of it
+and the function computed the rest. A register that joins whole and by its low
+byte stays joined both ways, which the proof of a shifted return compares. The
+bytes a function is entered with are its caller's: the copy of a register onto
+itself that stands for them at the entry defines none for `MedByteDemand`, and
+AH, BH, CH and DH of a parameter are its second byte.
+
 ## System boundary
 
 The Qt workbench keeps project writes and browsing in one `neverd-worker` and
@@ -11693,7 +11710,9 @@ the lost entry. When several effects of one instruction share a block,
 the block owns their only address. Flattening keeps that address ahead of
 all the effects if the dispatcher enters there, even after the last ordinary
 jump disappears. This keeps a finally's local unwind ahead of the load
-that supplies its next comparison. HighC prints a call that may unwind
+that supplies its next comparison. A jump dropped because the loop it enters
+follows it leaves an empty block at its own address where another jump goes
+there. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
 as the bytes it loaded, as it takes a load instruction's. The freeze of a

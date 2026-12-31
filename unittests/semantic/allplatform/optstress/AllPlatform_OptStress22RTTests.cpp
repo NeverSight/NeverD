@@ -11,8 +11,8 @@
 //   * nestw16   - a 16-bit accumulator carried across a *nested* inner loop and
 //                 read wide at the outer level.  The loop-carried narrow phi must
 //                 survive the inner back-edge and the outer wide read must observe
-//                 {stale-upper | zext(phi)} (mergeLoopCarriedPartialReads in a
-//                 nested setting, not just the single-loop popcount idiom).
+//                 {stale-upper | zext(phi)} (mergePartialWritesCrossBlockX86 in
+//                 a nested setting, not just the single-loop popcount idiom).
 //   * nestb8    - the 8-bit version of nestw16 (DIL/CL-style byte carried across
 //                 a nested loop).
 //   * carry3    - an explicit 96-bit add/sub carry+borrow chain (three 32-bit

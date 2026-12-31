@@ -8,8 +8,7 @@
 /// Strongly connected components of a directed graph given as successor
 /// lists over nodes 0..N-1, computed in one linear pass. A node can reach
 /// another node of its component, and only those, along a path that comes
-/// back to it; it lies on a cycle when its component has another node or it
-/// has an edge to itself.
+/// back to it.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -71,22 +70,6 @@ stronglyConnectedComponents(const std::vector<std::vector<size_t>> &Succs) {
     }
   }
   return Component;
-}
-
-/// Whether each node of the graph whose successors are \p Succs lies on a
-/// cycle.
-inline std::vector<bool>
-nodesOnCycles(const std::vector<std::vector<size_t>> &Succs) {
-  const std::vector<size_t> Component = stronglyConnectedComponents(Succs);
-  std::vector<size_t> Size(Succs.size(), 0);
-  for (size_t C : Component)
-    ++Size[C];
-  std::vector<bool> OnCycle(Succs.size(), false);
-  for (size_t Node = 0; Node < Succs.size(); ++Node)
-    OnCycle[Node] = Size[Component[Node]] > 1 ||
-                    std::find(Succs[Node].begin(), Succs[Node].end(), Node) !=
-                        Succs[Node].end();
-  return OnCycle;
 }
 
 } // namespace neverd

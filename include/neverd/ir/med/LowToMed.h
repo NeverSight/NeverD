@@ -417,12 +417,14 @@ private:
   MedVar spliceX86Subregister(const MedVar &Wide, const MedVar &Narrow,
                               uint16_t ByteOffset, va_t Addr,
                               std::vector<MedOp> &Ops);
-  /// x86/x86-64: when a preserving partial write (AL/AX, legacy XMM/scalar
-  /// SIMD, ...) has a parent register read in a *different* block (so Phase
-  /// B2's in-block merge cannot reach it), define the wide parent right after
-  /// the partial write so buildSsa carries the merged value across the block
-  /// boundary / into successor phis (LowToMedX86.cpp, Phase B2x).
-  void mergePartialWritesCrossBlockX86(MedFunc &Func);
+  /// x86/x86-64 and AVR: where a partial write that keeps the register's
+  /// other bytes (AL/AX, legacy XMM, half an AVR pair) may reach a wider read
+  /// in another block or in the next round of a loop, out of Phase B2's
+  /// reach, or one no operand shows, let it define the whole register too, so
+  /// buildSsa carries it there (LowToMedX86CrossBlock.cpp, Phase B2x).
+  /// Returns the view each such definition was made of, by the temporary with
+  /// the whole register's value.
+  std::map<int, MedVar> mergePartialWritesCrossBlockX86(MedFunc &Func);
   /// ARM ELF: the `PC + R_ARM_REL32` literal values CFGBuilder proved at their
   /// ADD outputs, keyed by instruction and op sequence, and the outputs whose
   /// proof is ambiguous (LowToMedARM.cpp).  Empty for other images.
@@ -461,7 +463,6 @@ private:
   bool redirectWideSubpieceToNarrowARM(MedBlock &MB, size_t OI,
                                        const RegWriteMap &Writes);
 
-  void mergeLoopCarriedPartialReads(MedFunc &Func);
   /// The AVR's call ABI enters a function with r1 zero: define it so at the
   /// entry, but in an interrupt handler, which the ABI does not enter.
   void defineAVREntryZero(MedFunc &Func);

@@ -5299,14 +5299,7 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
 
-    // Complementary direction: the block above fixes a narrow read that should
-    // come from a wider loop PHI; this fixes a WIDE read that must merge a
-    // narrower loop-carried sub-register PHI (e.g. byte-popcount `movl %edi`
-    // over `shrb %dil`).  Runs post-SSA so the narrow phi is visible.
-    mergeLoopCarriedPartialReads(Func);
-    debugVerifyMedFunc(Func, "mergeLoopCarriedPartialReads");
-
-    // ARM/AArch64 analogue: a wide vector (Q) read at a loop header that
+    // ARM/AArch64: a wide vector (Q) read at a loop header that
     // resolves to the loop-invariant preamble value because only its 64-bit
     // halves (D sub-registers) are loop-carried via phis.  Reconstruct from the
     // half phis.

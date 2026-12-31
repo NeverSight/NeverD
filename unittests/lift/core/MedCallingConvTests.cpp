@@ -12655,6 +12655,46 @@ TEST(LowToMedX86CallingConv, NonstandardInputsExcludePreservationAndDeadLanes) {
     }
 }
 
+TEST(LowToMedX86CallingConv, AWriteOfTheRegisterEndsWhatAPartialOneKept) {
+  // `mov ecx, [rdi]; jz 1f; and ch, 0xe3; or ecx, esi`: the last instruction
+  // reads the bytes of ECX beside CH and writes all of RCX. The write of CH is
+  // read as part of ECX there and nowhere as part of RCX, so nothing takes the
+  // upper six bytes of RCX.
+  const NdVar CH = NdVar::reg(x86reg::RCX + 1, 1);
+  const NdVar ECX = NdVar::reg(x86reg::RCX, 4);
+  const NdVar RAX = NdVar::reg(x86reg::RAX, 8);
+  LowFunc Low = makeOneBlockLow(0x1000, "flags", [&](auto Push) {
+    Push(NdOp::COPY, RAX, {NdVar::cst(0, 8)});
+    Push(NdOp::LOAD, ECX, {NdVar::reg(x86reg::RDI, 8)});
+  });
+  LowOp &Branch = Low.Blocks.front().Ops.back();
+  Branch.Opcode = NdOp::COND_BR;
+  Branch.addInput(NdVar::cst(0x1200, 8));
+  Branch.addInput(NdVar::reg(x86reg::ZF, 1));
+  const LowFunc Rest = makeOneBlockLow(0x1100, "flags", [&](auto Push) {
+    Push(NdOp::INT_AND, CH, {CH, NdVar::cst(0xe3, 1)});
+    Push(NdOp::INT_OR, ECX, {ECX, NdVar::reg(x86reg::RSI, 4)});
+    Push(NdOp::COPY, NdVar::reg(x86reg::RAX, 4), {ECX});
+  });
+  const LowFunc End = makeOneBlockLow(0x1200, "flags", [](auto) {});
+  for (const LowFunc *Part : {&Rest, &End}) {
+    LowBlock &Block = Low.Blocks.emplace_back(Part->Blocks.front());
+    Block.Id = static_cast<int>(Low.Blocks.size()) - 1;
+    Block.Preds = {0};
+    Block.Ops.back().addInput(RAX);
+    Low.Blocks.front().Succs.push_back(Block.Id);
+  }
+  const MedFunc Med =
+      LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::ELF);
+  bool Joins = false;
+  for (const MedBlock &Block : Med.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      Joins |= Op.Opcode == NdOp::CONCAT && Op.Output.Size == 4;
+      EXPECT_NE(Op.Output.Size, 6u);
+    }
+  EXPECT_TRUE(Joins);
+}
+
 TEST(LowToMedX86CallingConv, ScalarSSEMergeIsNotAParameterUntilALaneIsRead) {
   // `cvtsi2ss xmm2, eax; movss [esp+4], xmm2` keeps xmm2's upper lanes, so
   // its incoming value flows on there unread.  A phantom XMM parameter would

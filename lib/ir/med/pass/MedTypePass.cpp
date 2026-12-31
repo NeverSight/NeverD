@@ -1880,6 +1880,20 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       Bytes = std::max(Bytes, HeldBytes(Arm.second, Depth));
     return Bytes;
   };
+  // The bytes \p Return hands back in the register its block writes in part:
+  // where it reads all of it, the write is spliced into what the rest of the
+  // register keeps. A caller may read those bytes too.
+  const auto SplicedBytes = [&](const MedOp &Return) -> uint16_t {
+    if (!TRI.ReturnOperandIsValue || Return.NumInputs != 1)
+      return 0;
+    const auto Def = Defs.find({Return.Inputs[0].Id, Return.Inputs[0].SSAVer});
+    if (Def == Defs.end())
+      return 0;
+    const MedOp &Op = *Def->second;
+    const bool JoinsUpperBytes = Op.Opcode == NdOp::CONCAT &&
+                                 Op.NumInputs == 2 && !Op.Inputs[0].isConst();
+    return JoinsUpperBytes || KeptAbove(Op) ? WrittenBytes(Op) : uint16_t{0};
+  };
   // The widest of the writes that reach the end of \p Return from the blocks
   // before it, each path followed back to its last write or merge of the
   // register.  A path with neither proves nothing of the result.
@@ -2140,8 +2154,8 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       // What this path leaves, in its own block or one before it.
       if (!UseFloat)
         if (const MedOp *Write = WidestInt ? WidestInt : EarlierInt)
-          WidestReturnedBytes =
-              std::max(WidestReturnedBytes, WrittenBytes(*Write));
+          WidestReturnedBytes = std::max(
+              {WidestReturnedBytes, WrittenBytes(*Write), SplicedBytes(*Rit)});
 
       // No in-block integer-return write: the result may arrive through a
       // return-register PHI at a merged epilogue.  Type it by the widest
