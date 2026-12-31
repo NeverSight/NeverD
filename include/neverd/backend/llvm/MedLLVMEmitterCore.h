@@ -655,6 +655,13 @@ private:
   /// A pointer-sized value still supplied by a bound register argument.
   /// The entry copy may name the same register on both sides.
   bool isBoundEntryWord(const MedVar &V) const;
+  struct ReturnedDataPhi {
+    llvm::AllocaInst *Original = nullptr;
+    llvm::AllocaInst *Slot = nullptr;
+    std::map<int, llvm::Constant *> Addresses;
+  };
+  ReturnedDataPhi planReturnedDataPhi(const MedBlock &Block,
+                                      const PhiNode &Phi);
   /// Whether \p V, the function's incoming register, holds nothing its
   /// caller chose: a register the convention leaves unspecified at entry
   /// (TargetRegInfo::isUnspecifiedAtEntry) of a function whose debug

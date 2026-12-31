@@ -15265,6 +15265,12 @@ to a read-only default. The argument must still name a bound, pointer-sized
 entry value. An identity copy of the same register at entry preserves it.
 An unbound register, a narrower value or arithmetic on the argument gives
 no such evidence.
+When the branches join at a PHI, a call result or an argument can already
+be a runtime pointer. For a direct full-width return, the ordinary edges
+also supply the return value. Each static edge uses its own verified
+read-only object. A runtime edge uses the exact word written by the
+parallel PHI copies. Other consumers retain the original PHI, even if a
+runtime pointer and an original address happen to have identical bits.
 Only the arm naming the image object moves with it. An explicit nonzero
 integer with the same bits as an address keeps its value. On targets
 where the return operand names the control destination, the result

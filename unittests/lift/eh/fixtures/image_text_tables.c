@@ -151,6 +151,22 @@ APART void show_default(void) {
   printf("default %d %u %d %u\n", A == values() + 1, *A, B == &Local, *B);
 }
 
+static unsigned Fetched;
+static unsigned Last = 9;
+APART const unsigned *request_word(void) {
+  ++Fetched;
+  return &Last;
+}
+extern const unsigned *requested(unsigned Fetch);
+
+APART void show_requests(void) {
+  const unsigned *A = requested(0);
+  const unsigned *B = requested(1);
+  Last += 7;
+  printf("request %d %u %d %u %u %u\n", A == values() + 1, *A, B == &Last, *B,
+         Fetched, queries());
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -183,6 +199,7 @@ int main(void) {
   show_indirect(optional_text, 0);
   show_indirect(optional_text, 1);
   printf("queries %u\n", queries());
+  show_requests();
   show_index(0);
   show_index(2);
   show_index(3);

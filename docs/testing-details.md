@@ -27375,6 +27375,12 @@ return that same address and expose a subsequent change to the local.
 The IR tests cover a bound argument and its identity copy, an unbound
 register, an overwritten argument register and integers with the same bits.
 
+A second selection calls a function in another translation unit or
+returns a word of the rebuilt array. A counter update after the join
+keeps the two incoming values live. Check the call count, pointer identity
+and both words after the caller changes one of them. The IR cases also
+check the original bits of a numeric use alongside a relocated return.
+
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on

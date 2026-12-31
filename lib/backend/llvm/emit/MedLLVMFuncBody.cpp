@@ -1499,7 +1499,14 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
     // Group: (PredId, TargetBlockId) → list of (PhiOutput, PhiArg)
     using EdgeKey = std::pair<int, int>;
-    std::map<EdgeKey, std::vector<std::pair<MedVar, MedVar>>> EdgePhis;
+    struct EdgeCopy {
+      const MedVar &Dst, &Src;
+      llvm::AllocaInst *Original;
+      llvm::AllocaInst *ReturnSlot;
+      llvm::Constant *Address;
+      llvm::Value *Pending = nullptr;
+    };
+    std::map<EdgeKey, std::vector<EdgeCopy>> EdgePhis;
     // A guarded block that falls through into the block its scope resumes at
     // (MinGW's startup code) reaches that block both ways; its ordinary edge
     // keeps the copies.
@@ -1520,13 +1527,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       for (auto &Phi : Blk.Phis) {
         if (AArch64ReturnProtectionPhis.contains(&Phi))
           continue;
+        const auto Returned = planReturnedDataPhi(Blk, Phi);
         for (auto &[PredId, Var] : Phi.Args) {
           // A throwing call never reaches its ordinary block terminator.
           // These copies are emitted immediately before the call when it is
           // converted to an invoke by emitNativeItaniumEH().
           if (IsOnlyExceptionalEdge(PredId, Blk.Id))
             continue;
-          EdgePhis[{PredId, Blk.Id}].emplace_back(Phi.Output, Var);
+          const auto Static = Returned.Addresses.find(PredId);
+          EdgePhis[{PredId, Blk.Id}].push_back(
+              {Phi.Output, Var, Returned.Original, Returned.Slot,
+               Static == Returned.Addresses.end() ? nullptr : Static->second});
         }
       }
     }
@@ -1576,9 +1587,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           continue;
         llvm::IRBuilder<> InsBuilder(InsTerm);
 
-        std::vector<std::pair<MedVar, llvm::Value *>> Pending;
-        Pending.reserve(Copies.size());
-        for (auto &[Dst, Src] : Copies) {
+        for (auto &Copy : Copies) {
+          const auto &Dst = Copy.Dst;
+          const auto &Src = Copy.Src;
           llvm::Value *Val = nullptr;
           if (!Src.isConst()) {
             auto SrcKey = std::make_pair(Src.Id, Src.SSAVer);
@@ -1607,11 +1618,21 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             Val = getPhiIncomingValue(Src, Dst.Size, InsBuilder);
           if (FatalCodePointerResolution || FatalDataPointerResolution)
             return nullptr;
-          Pending.emplace_back(Dst, Val);
+          Copy.Pending = Val;
         }
 
-        for (auto &[Dst, Val] : Pending)
-          setVar(Dst, Val, InsBuilder);
+        for (const auto &Copy : Copies) {
+          setVar(Copy.Dst, Copy.Pending, InsBuilder);
+          if (!Copy.ReturnSlot)
+            continue;
+          // setVar has already converted the runtime value to the exact
+          // destination width. Only the static edge needs different bits.
+          llvm::Value *Value = Copy.Address;
+          if (!Value)
+            Value = InsBuilder.CreateLoad(Copy.Original->getAllocatedType(),
+                                          Copy.Original);
+          InsBuilder.CreateStore(Value, Copy.ReturnSlot);
+        }
       }
     }
   }

@@ -19,7 +19,9 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Instructions.h"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -351,6 +354,95 @@ bool MedLLVMEmitter::isBoundEntryWord(const MedVar &V) const {
           addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V) &&
           addressProvenanceVarKey(Def->Inputs[0]) ==
               addressProvenanceVarKey(V));
+}
+
+// One incoming edge returns a caller's pointer or a call result. A second
+// edge returns a deferred read-only address. Replacing the bits of the
+// merged integer cannot tell these apart when the bits happen to match.
+MedLLVMEmitter::ReturnedDataPhi
+MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
+  const auto &Out = Phi.Output;
+  if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA || Phi.ExceptionalEntry ||
+      Out.Size != Img->getPointerSize() || Phi.Args.size() < 2 ||
+      !Block.ExceptionalPreds.empty() ||
+      Block.Preds.size() != Phi.Args.size() ||
+      !CurFunc->getReturnType()->isIntegerTy(Out.Size * 8) ||
+      usesOriginalImageStorage())
+    return {};
+  const auto At = VarAllocs.find({Out.Id, Out.SSAVer});
+  if (At == VarAllocs.end() ||
+      At->second->getAllocatedType() != CurFunc->getReturnType())
+    return {};
+  llvm::SmallVector<llvm::LoadInst *, 2> Loads;
+  for (auto *User : At->second->users()) {
+    auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
+    if (!Load || !Load->isSimple() ||
+        Load->getType() != CurFunc->getReturnType())
+      return {};
+    if (Load->hasOneUse() && llvm::isa<llvm::ReturnInst>(*Load->user_begin()))
+      Loads.push_back(Load);
+  }
+  if (Loads.empty() || lookupPhi(Out) != &Phi || phiIsSelfRecurrent(Phi))
+    return {};
+  const auto *Blocks = uniqueBlocksById();
+  if (!Blocks)
+    return {};
+  std::set<int> Remaining(Block.Preds.begin(), Block.Preds.end());
+  std::map<int, const MedVar *> Static;
+  bool Runtime = false;
+  for (const auto &[Pred, Arg] : Phi.Args) {
+    if (!Remaining.erase(Pred) || Arg.Size != Out.Size)
+      return {};
+    const auto From = Blocks->find(Pred);
+    if (From == Blocks->end() ||
+        !llvm::is_contained(From->second->Succs, Block.Id) ||
+        llvm::any_of(From->second->ExceptionalSuccs, [&](const auto &Edge) {
+          return Edge.BlockId == Block.Id;
+        }))
+      return {};
+    const auto *Def = Arg.isConst() ? nullptr : lookupDef(Arg);
+    if (isBoundEntryWord(Arg) ||
+        (Def &&
+         (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
+         Def->NumInputs &&
+         addressProvenanceVarKey(Def->Output) ==
+             addressProvenanceVarKey(Arg))) {
+      Runtime = true;
+      continue;
+    }
+    const MedVar *C = &Arg;
+    if (Def && Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+        addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(Arg))
+      C = &Def->Inputs[0];
+    if (!C->isConst() || C->Size != Out.Size)
+      return {};
+    if (!C->ConstVal && C->Provenance == ConstantAddressProvenance::Scalar)
+      continue;
+    if (C->Provenance != ConstantAddressProvenance::Address ||
+        Img->isCodeAddress(C->ConstVal) || !addrInCodePtrMirrorRun(C->ConstVal))
+      return {};
+    Static.emplace(Pred, C);
+  }
+  if (!Runtime || Static.empty())
+    return {};
+  ReturnedDataPhi Result;
+  auto *Ty = CurFunc->getReturnType();
+  for (const auto &[Pred, C] : Static) {
+    auto *Address = tryResolveReadOnlyDataOccurrence(*C, C->ConstVal, 0);
+    if (!Address)
+      return {};
+    Result.Addresses.emplace(Pred,
+                             llvm::ConstantExpr::getPtrToInt(Address, Ty));
+  }
+  // Keep all other uses of the original PHI in their own address model.
+  // The edge copies below already have the exact dynamic value available.
+  auto &Entry = CurFunc->getEntryBlock();
+  llvm::IRBuilder<> Builder(&Entry, Entry.begin());
+  Result.Original = At->second;
+  Result.Slot = Builder.CreateAlloca(Ty, nullptr, "returned.address");
+  for (auto *Load : Loads)
+    Load->setOperand(0, Result.Slot);
+  return Result;
 }
 
 llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(

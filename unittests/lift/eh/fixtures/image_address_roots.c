@@ -61,3 +61,10 @@ const unsigned *optional_values(unsigned Present) {
 const unsigned *default_value(const unsigned *Other) {
   return Other ? Other : Values + 2;
 }
+
+extern const unsigned *request_word(void);
+const unsigned *requested(unsigned Fetch) {
+  const unsigned *Word = Fetch ? request_word() : Values + 2;
+  ++Queries;
+  return Word;
+}
