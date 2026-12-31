@@ -463,6 +463,61 @@ TEST(FastSPU, LocalCallsDistinguishUnknownArgumentsFromStatedCounts) {
   }
 }
 
+TEST(FastSPU, ARegisterSaveAreaDoesNotDeclareEverySlotAsAnArgument) {
+  // Save r4 and r5 below the entry SP, publish the address and exchange
+  // mailbox words. A tail caller sets only r3 and r4.
+  const auto Image = spuWords({0x24ff8084, 0x24ffc085, 0x1cf80082, 0x21a00e02,
+                               0x00600000, 0x21a00f03, 0x01a00e83, 0x35000000,
+                               0x40800883, 0x40800484, 0x327ffb00});
+  for (bool Called : {false, true}) {
+    SCOPED_TRACE(Called);
+    std::vector<std::pair<va_t, std::string>> Entries = {{0, "publish"}};
+    if (Called)
+      Entries.emplace_back(32, "send");
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, Entries, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Save = fasttest::functionText(Out, "publish");
+    EXPECT_NE(Save.find("Prototype unknown"), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("_in)"), std::string::npos) << Out;
+    for (unsigned R : {4u, 5u})
+      for (unsigned L = 0; L < spu::kWordsPerRegister; ++L)
+        EXPECT_NE(Save.find("__spu_entry_word(" + std::to_string(R) + ", " +
+                            std::to_string(L) + ")"),
+                  std::string::npos)
+            << Out;
+    EXPECT_NE(Save.find("__spu_entry_word(1, 0)"), std::string::npos) << Out;
+    EXPECT_NE(Save.find("__spu_local_store("), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("local_20"), std::string::npos) << Out;
+    EXPECT_EQ(Save.find("&stack_0"), std::string::npos) << Out;
+    auto First = Save.find("*(uint128_t *)");
+    ASSERT_NE(First, std::string::npos) << Out;
+    auto Second = Save.find("*(uint128_t *)", First + 1);
+    ASSERT_NE(Second, std::string::npos) << Out;
+    auto Address = Save.find("neverd_spu_wrch(");
+    auto Sync = Save.find("neverd_spu_dsync()");
+    auto Signal = Save.find("neverd_spu_wrch(", Address + 1);
+    EXPECT_LT(Second, Address) << Out;
+    EXPECT_LT(Address, Sync) << Out;
+    EXPECT_LT(Sync, Signal) << Out;
+    EXPECT_LT(Signal, Save.find("neverd_spu_rdch(")) << Out;
+    if (Called) {
+      const auto Send = fasttest::functionText(Out, "send");
+      EXPECT_NE(Send.find("argument count unknown"), std::string::npos) << Out;
+      EXPECT_EQ(Send.find("__spu_entry_word(5,"), std::string::npos) << Out;
+    }
+  }
+}
+
+TEST(FastSPU, ARegisterSaveDoesNotCloseAnUnknownSuccessor) {
+  // stqd $4,-16($1); bi $7
+  const auto Image = spuWords({0x24ffc084, 0x35000380});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "open"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_TRUE(fasttest::functionText(Out, "open").empty()) << Out;
+}
+
 TEST(FastSPU, ACallerKeepsTheScalarContract) {
   for (uint32_t First : {0x3e000183u, 0x18128183u}) {
     const auto Image = callFromSPUFrame(First);
@@ -564,6 +619,18 @@ TEST(FastSPU, AMultiBlockFrameStillHasAllPhysicalInputWords) {
       << Out;
   EXPECT_NE(Out.find("*(uint128_t *)"), std::string::npos) << Out;
   EXPECT_EQ(Out.find("r3 = __spu_entry_word"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, ARegisterSaveRequiresAnUnchangedStackAndNegativeOffset) {
+  // Adjust r1 before a negative displacement, or store directly into
+  // the back chain of the caller. Neither identifies an entry save.
+  for (bool Adjust : {false, true}) {
+    const auto Image = Adjust ? spuWords({0x1cf44081, 0x24ffc084, 0x35000000})
+                              : spuWords({0x24000084, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "other"}}, &Stats);
+    EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  }
 }
 
 TEST(FastSPU, UnalignedOrCallerOwnedSlotsCannotJustBeForwarded) {

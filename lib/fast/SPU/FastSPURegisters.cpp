@@ -326,55 +326,76 @@ SPUArguments neverd::fast::spuArguments(const FunctionFlow &Flow,
   return Args;
 }
 
-bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
-                                     const FunctionGraph &G) {
+SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
+                                            const FunctionGraph &G,
+                                            const BinaryImage &Image) {
   if (G.Entry == NoBlock || G.Order.size() != G.Blocks.size() ||
       F.Instructions.empty() || !F.Gaps.empty() || !F.RuntimeNotes.empty() ||
       !F.ExceptionEntries.empty() || !F.FrameEntries.empty() ||
       !F.LandingRanges.empty() || F.Instructions.front().Address != F.Entry)
-    return false;
+    return SPUEntryView::Unavailable;
   // Entry liveness already combines the paths through a branch or a loop.
   // Use it only if every possible successor is in this graph, or is a
   // return or a proved stopping instruction.
-  bool HasExit = false;
+  bool HasExit = false, SavesRegisters = false, WritesStack = false;
   for (const auto &B : G.Blocks) {
     if (B.Joined || B.ExceptionEntry || B.LandingPad || B.CaseCount || !B.Count)
-      return false;
+      return SPUEntryView::Unavailable;
     const auto &Last = F.Instructions[B.First + B.Count - 1];
     const bool Jumps = Last.Leaves == Transfer::Jump ||
                        Last.Leaves == Transfer::ConditionalJump;
     if (Jumps != (B.Taken != NoBlock) ||
         Last.fallsThrough() != (B.Next != NoBlock))
-      return false;
+      return SPUEntryView::Unavailable;
     HasExit |= Last.Leaves == Transfer::Return || Last.Leaves == Transfer::Stop;
   }
   for (const auto &I : F.Instructions) {
     if (I.preventsIndependentRead() || I.CallNeverReturns || I.Gap ||
         I.Threaded)
-      return false;
+      return SPUEntryView::Unavailable;
     bool Stops = false;
     for (const auto &Op : F.Ops[I]) {
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::STORE)
-        return false;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return SPUEntryView::Unavailable;
+      WritesStack |= spu::usesStackRegister(Op.Output.expand());
+      if (Op.Opcode == NdOp::STORE) {
+        // A register save area can include unused argument slots. Keep
+        // each store and read the register state without claiming a
+        // fixed count or a quadword parameter for every saved register.
+        if (I.Size != spu::kInstructionBytes || I.Template || I.SlotAt)
+          return SPUEntryView::Unavailable;
+        const auto *Raw = Image.readVA(I.Address, I.Size);
+        if (!Raw)
+          return SPUEntryView::Unavailable;
+        const spu::Instruction D(llvm::support::endian::read32be(Raw));
+        if (D.opcode() != spu::Opcode::STQD || D.ra() != spu::kStackRegister ||
+            D.displacement() >= 0 || D.rt() < spu::kFirstArgument ||
+            D.rt() > spu::kLastArgument)
+          return SPUEntryView::Unavailable;
+        SavesRegisters = true;
+      }
       // SPU state accesses consume only their declared operands. They
       // cannot call a function with an unknown argument list.
       if (Op.Opcode == NdOp::INTRINSIC) {
         if (Op.Elements || !Op.NumInputs || !Op.Inputs[0].isConst())
-          return false;
+          return SPUEntryView::Unavailable;
         const auto E = spu::effect(static_cast<Intrinsic>(Op.Inputs[0].Offset));
         if (!E || !E->matches(Arch::SPU, Op.expand(),
                               [](const NdVar &V) { return V.Offset; }))
-          return false;
+          return SPUEntryView::Unavailable;
         if (E->terminates()) {
           if (I.Count != 1)
-            return false;
+            return SPUEntryView::Unavailable;
           Stops = true;
         }
       }
     }
     if (Stops != (I.Leaves == Transfer::Stop))
-      return false;
+      return SPUEntryView::Unavailable;
   }
-  return HasExit;
+  // Even one assignment to r1 can move a negative store into the
+  // caller's frame or change which quadword the alignment mask selects.
+  if (!HasExit || (SavesRegisters && WritesStack))
+    return SPUEntryView::Unavailable;
+  return SavesRegisters ? SPUEntryView::Registers : SPUEntryView::Parameters;
 }

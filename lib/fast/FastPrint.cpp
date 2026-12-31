@@ -675,6 +675,16 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     else
       type(Size);
   };
+  if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU && !Space) {
+    // Addresses are offsets in the SPU local store. Separate host
+    // objects for adjacent saves would discard their common base.
+    Out->append("*(");
+    Type();
+    Out->append(" *)__spu_local_store(");
+    value(Address, PrecLowest);
+    Out->push_back(')');
+    return typed(Size, PrecUnary);
+  }
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
@@ -1713,6 +1723,19 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       if (Delta) {
         Out->append(Delta < 0 ? " - " : " + ");
         decimal(Delta < 0 ? -static_cast<uint64_t>(Delta) : Delta);
+        Out->push_back(')');
+      }
+      return typed(N.Size, PrecPrimary);
+    }
+    if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU) {
+      if (Offset)
+        Out->push_back('(');
+      Out->append("__spu_entry_word(");
+      decimal(spu::kStackRegister);
+      Out->append(", 0)");
+      if (Offset) {
+        Out->append(Offset < 0 ? " - 0x" : " + 0x");
+        hex(Offset < 0 ? -static_cast<uint64_t>(Offset) : Offset);
         Out->push_back(')');
       }
       return typed(N.Size, PrecPrimary);
@@ -8642,8 +8665,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
-  const SPUArguments Incoming =
-      Image.Arch == Arch::SPU ? spuArguments(Fl, G.Entry) : SPUArguments{};
+  const SPUArguments Incoming = Image.Arch == Arch::SPU && !F.ShowEntryRegisters
+                                    ? spuArguments(Fl, G.Entry)
+                                    : SPUArguments{};
   const bool Wider = Incoming.needsWiderSignature(Registers);
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
@@ -8657,7 +8681,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Takes = Known->Arguments;
     if (!Known->Declared)
       refineArguments(Registers, Takes, Reads);
-  } else if (Fl.facts()) {
+  } else if (F.ShowEntryRegisters || Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.
     Unprototyped = !Wider;
@@ -8963,7 +8987,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
              !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
-  if (Unprototyped)
+  if (F.ShowEntryRegisters)
+    Text.append("    // Partial listing. Prototype unknown. Saved words are "
+                "read from entry registers.\n");
+  else if (Unprototyped)
     Text.append(
         "    // Prototype unknown. Incoming registers are shown directly.\n");
   if (Protected)

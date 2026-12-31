@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Recover register positions for a leaf with no scalar caller contract.
+/// Distinguish register saves from the parameters of an SPU leaf.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -16,6 +16,10 @@
 
 #include <bitset>
 #include <cstdint>
+
+namespace neverd {
+struct BinaryImage;
+}
 
 namespace neverd::fast {
 
@@ -44,8 +48,12 @@ struct SPUArguments {
 };
 
 SPUArguments spuArguments(const FunctionFlow &Flow, uint32_t Entry);
-bool isSPUArgumentLeaf(const ExploredFunction &Function,
-                       const FunctionGraph &Graph);
+
+enum class SPUEntryView { Unavailable, Parameters, Registers };
+
+SPUEntryView spuLeafEntryView(const ExploredFunction &Function,
+                              const FunctionGraph &Graph,
+                              const BinaryImage &Image);
 
 } // namespace neverd::fast
 

@@ -333,6 +333,9 @@ struct WalkMarks {
   bool OverlappingEntry = false;
   /// Distinct instruction starts reached on different paths share bytes.
   bool OverlappingStreams = false;
+  /// A listing may read physical entry words when a register save does
+  /// not establish a parameter list. Such a view supplies no call facts.
+  bool ShowEntryRegisters = false;
   size_t MissingInstructions = 0;
   bool PushedArgumentBytesKnown = true;
   /// The processor enters the function below the error code of an exception
