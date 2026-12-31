@@ -213,15 +213,15 @@ TEST_F(SPUInstruction, AnInsertionNeedsAnUnbrokenRunOfOriginalOperations) {
   spu::InsertionShuffles Reader;
   EXPECT_TRUE(Reader.read(0, Mask, No).empty());
   EXPECT_TRUE(Reader.read(4, Shuffle, Yes).empty());
-  Reader.read(0, Mask, Yes);
+  EXPECT_TRUE(Reader.read(0, Mask, Yes).empty());
   EXPECT_TRUE(Reader.read(8, Shuffle, Yes).empty());
-  Reader.read(0, Mask, Yes);
-  Reader.read(4, 0x04000186, Yes); // ori $6,$3,0
+  EXPECT_TRUE(Reader.read(0, Mask, Yes).empty());
+  EXPECT_TRUE(Reader.read(4, 0x04000186, Yes).empty()); // ori $6,$3,0
   EXPECT_TRUE(Reader.read(8, Shuffle, Yes).empty());
-  Reader.read(0, Mask, Yes);
+  EXPECT_TRUE(Reader.read(0, Mask, Yes).empty());
   EXPECT_TRUE(Reader.read(4, Shuffle, No).empty());
-  Reader.read(0, Mask, Yes);
-  Reader.read(4, 0x24000087, Yes); // stqd $7,0($1)
+  EXPECT_TRUE(Reader.read(0, Mask, Yes).empty());
+  EXPECT_TRUE(Reader.read(4, 0x24000087, Yes).empty()); // stqd $7,0($1)
   EXPECT_FALSE(Reader.read(8, Shuffle, Yes).empty());
   EXPECT_FALSE(Reader.read(12, 0xb0c1c186, Yes).empty()); // writes r6
   EXPECT_TRUE(Reader.read(16, Shuffle, Yes).empty());
@@ -415,6 +415,72 @@ TEST_F(SPUInstruction, IntegerConversionsDiscardLowBitsAndScaleByPowersOfTwo) {
   expect(4, {0x3c000001u, 0x3ffeffffu, 0x3f7fffffu, 0x3f800000u});
 }
 
+TEST_F(SPUInstruction, StatusWritesIgnoreFalseTargetsAndClearUnusedBits) {
+  set(4, {~0u, ~0u, ~0u, ~0u});
+  set(5, {1, 2, 3, 4});
+  execute(0x77400205); // fscrwr $5,$4
+  expect(5, {1, 2, 3, 4});
+  execute(0x73000003); // fscrrd $3
+  expect(3, {0xf07, 0x3f07, 0x3f07, 0xf07});
+  set(4, {0x301u, 0x402u, 0x2104u, 0x900u});
+  execute(0x77400204); // fscrwr $4,$4
+  expect(4, {0x301u, 0x402u, 0x2104u, 0x900u});
+  execute(0x73000005); // fscrrd $5
+  expect(5, {0x301u, 0x402u, 0x2104u, 0x900u});
+}
+
+TEST_F(SPUInstruction, StatusReadsNeedStateAndCannotCrossAnUnknownCall) {
+  translate(0x73000003);
+  ASSERT_EQ(Ops.front().Opcode, NdOp::INTRINSIC);
+  EXPECT_FALSE(CPU.step(Ops.front()));
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  execute(0x73000003);
+  CPU.setCallPreservedRegisters({});
+  execute(0x33000100); // brsl $0,.+8
+  translate(0x73000003);
+  EXPECT_FALSE(CPU.step(Ops.front()));
+}
+
+TEST_F(SPUInstruction, StatusFlagsAccumulateOnlyForNonzeroUnderflow) {
+  set(4, {0x804u, 0x1200u, 0x2001u, 0x100u});
+  execute(0x77400200); // fscrwr $4
+  set(4, {1, ~0u, 0, 2});
+  execute(0x76870204); // csflt $4,$4,127
+  expect(4, {0, 0, 0, 0x00800000u});
+  execute(0x73000005); // fscrrd $5
+  expect(5, {0x807, 0x1203, 0x2001, 0x100});
+  set(4, {0, ~0u, 1, 0x80000000u});
+  execute(0x76c70203); // cuflt $3,$4,127
+  expect(3, {0, 0x0fffffffu, 0, 0x0f800000u});
+  execute(0x73000005);
+  expect(5, {0x807, 0x1203, 0x2003, 0x100});
+  set(4, {0, 0, 0, 0});
+  execute(0x77400200);
+  execute(0x73000005);
+  expect(5, {0, 0, 0, 0});
+}
+
+TEST_F(SPUInstruction, ChannelEffectsNeedADeviceEvenWithKnownInputs) {
+  set(3, {17, 18, 19, 20});
+  set(4, {1, 2, 3, 4});
+  for (uint32_t Word : {0x01a00e83u, 0x01e00c03u, 0x21a00e04u}) {
+    SCOPED_TRACE(Word);
+    translate(Word);
+    unsigned Effects = 0;
+    for (const LowOp &Op : Ops) {
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        ++Effects;
+        EXPECT_FALSE(CPU.step(Op));
+      } else if (!Effects) {
+        ASSERT_TRUE(CPU.step(Op));
+      }
+    }
+    EXPECT_EQ(Effects, 1u);
+    expect(3, {17, 18, 19, 20});
+  }
+}
+
 TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
   for (uint32_t Word : {0x35900000u, 0x3580c1feu, 0x10002002u, 0x127fff83u}) {
     SCOPED_TRACE(Word);
@@ -438,9 +504,8 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0u, 0x00000102u, 0x00600000u, 0x01a00d84u, 0x21a00e03u,
-                        0x77000203u, 0xffffffffu, 0x35080000u, 0x35640182u,
-                        0x35400200u, 0x73000003u, 0x77400203u, 0x7f800200u,
+  for (uint32_t Word : {0u, 0x00000102u, 0x00600000u, 0x77000203u, 0xffffffffu,
+                        0x35080000u, 0x35640182u, 0x35400200u, 0x7f800200u,
                         0x00400000u, 0x00500000u, 0x28014203u, 0x21800283u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;

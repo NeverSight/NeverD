@@ -1,0 +1,20 @@
+//===- Effects.def - Cell SPU state and channel operations -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Keep each device transaction and each access to floating-point state
+/// observable, including reads whose results the function discards.
+///
+//===----------------------------------------------------------------------===//
+
+// ID, stable value, source name, result bytes, channel selector, data bytes.
+NEVERD_SPU_EFFECT(SPUReadFPSCR, 18166, "neverd_spu_fscrrd", 16, false, 0)
+NEVERD_SPU_EFFECT(SPUWriteFPSCR, 18167, "neverd_spu_fscrwr", 0, false, 16)
+NEVERD_SPU_EFFECT(SPURaiseFPSCR, 18168, "neverd_spu_raise_fpscr", 0, false, 16)
+NEVERD_SPU_EFFECT(SPUReadChannel, 18169, "neverd_spu_rdch", 16, true, 0)
+NEVERD_SPU_EFFECT(SPUWriteChannel, 18170, "neverd_spu_wrch", 0, true, 16)
+NEVERD_SPU_EFFECT(SPUChannelCount, 18171, "neverd_spu_rchcnt", 4, true, 0)
+#undef NEVERD_SPU_EFFECT

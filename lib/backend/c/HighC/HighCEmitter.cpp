@@ -75,6 +75,7 @@
 #include "neverd/ir/high/X86/X86FPStateShape.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86FourSource.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
@@ -330,7 +331,7 @@ namespace {
 /// header declares either.
 bool intrinsicCNameNeedsHeader(Intrinsic Id) {
   const char *Name = intrinsicCName(Id);
-  return Name && llvm::StringRef(Name) != "__builtin_trap";
+  return Name && !spu::effect(Id) && llvm::StringRef(Name) != "__builtin_trap";
 }
 
 /// Whether C takes the signature \p Func is emitted with, its debug
@@ -2103,6 +2104,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   bool NeedsAArch64RawCall = false;
   bool NeedsSMEHeader = false;
   bool NeedsWindowsLseProbe = false;
+  std::set<Intrinsic> SPUEffects;
   bool NeedsAArch64ResultStorageCall = false;
   // Executable C states AArch64 result storage in X8 as native code passes
   // it (AArch64ResultStorageC.h): a call that hands it over, or a function
@@ -2142,6 +2144,8 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
           !Expr->SourceCalleeType && Expr->IntrinsicId == Intrinsic::None)
         collectWindowsArguments(*Expr, Wrappers);
       NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
+      if (spu::effect(Expr->IntrinsicId))
+        SPUEffects.insert(Expr->IntrinsicId);
       if (Expr->IntrinsicId == Intrinsic::A64_WindowsLseProbe) {
         if (Opts.TheArch != Arch::AArch64 ||
             Opts.Format != BinaryFormat::COFF ||
@@ -2222,6 +2226,28 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   }
   // Every spelling of a 16-byte integer, in types and in the intrinsics'
   // casts alike, takes the C23 type a 32-bit target has.
+  auto WriteSPUEffects = [&] {
+    for (Intrinsic Id : SPUEffects) {
+      const auto E = *spu::effect(Id);
+      const char *Name = intrinsicCName(Id);
+      if (isOwnFunctionName(Name, Funcs))
+        throw std::runtime_error(
+            "SPU runtime name conflicts with an image function");
+      const char *Result = E.ResultBytes == 0   ? "void"
+                           : E.ResultBytes == 4 ? "unsigned int"
+                                                : "unsigned __int128";
+      OS << "extern " << Result << " " << Name << "(";
+      if (E.Channel)
+        OS << "unsigned int";
+      if (E.DataBytes)
+        OS << (E.Channel ? ", " : "") << "unsigned __int128";
+      if (!E.Channel && !E.DataBytes)
+        OS << "void";
+      OS << ");\n";
+    }
+    if (!SPUEffects.empty())
+      OS << "\n";
+  };
   auto WriteInt128Spelling = [&] {
     if (Int128AsBitInt)
       OS << "#define __int128 _BitInt(128)\n\n";
@@ -2250,6 +2276,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   }
   if (!Opts.EmitIncludes) {
     WriteInt128Spelling();
+    WriteSPUEffects();
     if (NeedsBlockObject)
       OS << "typedef struct _Block_object _Block_object;\n\n";
     if (Has256BitInteger)
@@ -2407,6 +2434,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << "#pragma STDC FENV_ACCESS ON\n";
   OS << "\n";
   WriteInt128Spelling();
+  WriteSPUEffects();
   if (NeedsBlockObject)
     OS << "typedef struct _Block_object _Block_object;\n\n";
   if (Has256BitInteger)

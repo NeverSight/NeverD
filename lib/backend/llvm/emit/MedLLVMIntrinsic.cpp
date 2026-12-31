@@ -376,6 +376,46 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     }
     return Call;
   }
+  if (const auto E = spu::effect(IC)) {
+    if (!spuEffectMedShapeIsValid(Op, TargetArch, *E))
+      return refuseUnhandled();
+    // There is no native SPU TargetMachine. Keep the device transaction
+    // visible as a single effectful runtime call, even for a dead result.
+    llvm::SmallVector<llvm::Type *, 2> Types;
+    llvm::SmallVector<llvm::Value *, 2> Args;
+    if (E->Channel)
+      Args.push_back(Builder.getInt32(Op.Inputs[1].ConstVal));
+    if (E->DataBytes) {
+      const auto &Data = Op.Inputs[1 + E->Channel];
+      rejectEscapingAddressFragment(Data, "SPU state");
+      auto *V = getVar(Data, Builder);
+      if (!V->getType()->isIntegerTy(E->DataBytes * 8))
+        return refuseUnhandled();
+      Args.push_back(V);
+    }
+    for (auto *V : Args)
+      Types.push_back(V->getType());
+    llvm::Type *Result = Builder.getVoidTy();
+    if (E->ResultBytes)
+      Result = Builder.getIntNTy(E->ResultBytes * 8);
+    auto *Ty = llvm::FunctionType::get(Result, Types, false);
+    auto *M = Builder.GetInsertBlock()->getModule();
+    const auto *Name = intrinsicCName(IC);
+    // Never route this operation through a function from the image.
+    constexpr auto Marker = "neverd.spu.effect";
+    auto *Existing = M->getNamedValue(Name);
+    auto *Helper = llvm::dyn_cast_or_null<llvm::Function>(Existing);
+    if (Existing) {
+      if (!Helper || !Helper->isDeclaration() ||
+          Helper->getFunctionType() != Ty || !Helper->hasFnAttribute(Marker))
+        return refuseUnhandled();
+    } else {
+      Helper = llvm::Function::Create(Ty, llvm::GlobalValue::ExternalLinkage,
+                                      Name, M);
+      Helper->addFnAttr(Marker);
+    }
+    return Builder.CreateCall(Helper, Args);
+  }
   if (integer_memory::owns(IC)) {
     if (Op.NumInputs < 2 || !Op.Inputs[1].isConst())
       return refuseUnhandled();

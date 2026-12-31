@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/lift/SPU/SPUFrame.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
@@ -47,7 +48,7 @@ namespace {
 // They never name an incoming register or a physical operand. A cell is
 // available again after the last reload of its saved value.
 constexpr unsigned kMaxSaves = fast::limits::kMaxHeldSlots;
-constexpr uint64_t kSaved = spu::kPC + spu::kWordBytes;
+constexpr uint64_t kSaved = spu::kFPSCR + spu::kQuadwordBytes;
 constexpr unsigned kSavedCell = (kSaved - spu::word(0)) / spu::kWordBytes;
 
 bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
@@ -337,10 +338,21 @@ bool neverd::fast::isSPUArgumentLeaf(const ExploredFunction &F,
     if (I.Calls || I.Gap || I.FallsIntoEntry || I.Threaded ||
         (&I != &F.Instructions.back() && I.Leaves != Transfer::None))
       return false;
-    for (const auto &Op : F.Ops[I])
+    for (const auto &Op : F.Ops[I]) {
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::STORE)
+          Op.Opcode == NdOp::STORE)
         return false;
+      // SPU state accesses consume only their declared operands. They
+      // cannot call a function with an unknown argument list.
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        if (Op.Elements || !Op.NumInputs || !Op.Inputs[0].isConst())
+          return false;
+        const auto E = spu::effect(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+        if (!E || !E->matches(Arch::SPU, Op.expand(),
+                              [](const NdVar &V) { return V.Offset; }))
+          return false;
+      }
+    }
   }
   return true;
 }

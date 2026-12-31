@@ -161,6 +161,64 @@ struct State : IntegerLiftState {
     return true;
   }
 
+  // Big-endian slot zero contains the most significant word. SUBBYTES
+  // counts from the least significant end of the quadword.
+  NdVar pack(const Words &Values) {
+    const auto High = join(Values[0], Values[1]);
+    const auto Low = join(Values[2], Values[3]);
+    return join(High, Low);
+  }
+
+  NdVar quadword(unsigned R) {
+    return pack({lane(R, 0), lane(R, 1), lane(R, 2), lane(R, 3)});
+  }
+
+  Words unpack(NdVar V) {
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L)
+      Result[L] = slice(V, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
+    return Result;
+  }
+
+  bool stateAccess() {
+    switch (D.opcode()) {
+    case Opcode::FSCRWR:
+      // RT is only a scheduling hint. It receives no value.
+      emitVoidIntrinsic(Intrinsic::SPUWriteFPSCR, {quadword(D.ra())});
+      return true;
+    case Opcode::FSCRRD: {
+      NdVar V = makeTemp(kQuadwordBytes);
+      emitIntrinsic(Intrinsic::SPUReadFPSCR, V);
+      auto Result = unpack(V);
+      // ISA 9.3. Unused bits read as zero, including after FSCRWR.
+      constexpr std::array<uint32_t, kWordsPerRegister> Masks = {
+          0x0f07, 0x3f07, 0x3f07, 0x0f07};
+      for (unsigned L = 0; L < Result.size(); ++L)
+        Result[L] = op(NdOp::INT_AND, Result[L], imm(Masks[L]));
+      write(D.rt(), Result);
+      return true;
+    }
+    case Opcode::WRCH:
+      emitVoidIntrinsic(Intrinsic::SPUWriteChannel,
+                        {imm(D.ra()), quadword(D.rt())});
+      return true;
+    case Opcode::RDCH: {
+      NdVar V = makeTemp(kQuadwordBytes);
+      emitIntrinsic(Intrinsic::SPUReadChannel, V, {imm(D.ra())});
+      write(D.rt(), unpack(V));
+      return true;
+    }
+    case Opcode::RCHCNT: {
+      NdVar V = makeTemp(kWordBytes);
+      emitIntrinsic(Intrinsic::SPUChannelCount, V, {imm(D.ra())});
+      write(D.rt(), {V, imm(0), imm(0), imm(0)});
+      return true;
+    }
+    default:
+      return false;
+    }
+  }
+
   bool memory() {
     NdVar Address;
     switch (D.opcode()) {
@@ -184,21 +242,12 @@ struct State : IntegerLiftState {
     if (!Address.isConst())
       Address = op(NdOp::INT_AND, Address, imm(kQuadwordMask));
 
-    // A single aligned transfer. Big-endian slot zero contains the most
-    // significant word, but SUBBYTES counts from the least significant.
     const auto T = D.rt();
     if (D.opcode() == Opcode::STQD || D.opcode() == Opcode::STQX ||
-        D.opcode() == Opcode::STQA || D.opcode() == Opcode::STQR) {
-      const NdVar High = join(lane(T, 0), lane(T, 1));
-      const NdVar Low = join(lane(T, 2), lane(T, 3));
-      emit(NdOp::STORE, {}, {Address, join(High, Low)});
-    } else {
-      const NdVar V = load(Address, kQuadwordBytes);
-      Words Result;
-      for (unsigned L = 0; L < Result.size(); ++L)
-        Result[L] = slice(V, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
-      write(T, Result);
-    }
+        D.opcode() == Opcode::STQA || D.opcode() == Opcode::STQR)
+      emit(NdOp::STORE, {}, {Address, quadword(T)});
+    else
+      write(T, unpack(load(Address, kQuadwordBytes)));
     return true;
   }
 
@@ -673,7 +722,7 @@ struct State : IntegerLiftState {
   // 126. Shift the leading one to the top, dropping the low eight bits to
   // truncate, including for negative numbers. ORing in one for the count
   // keeps the shift below 32 without changing any nonzero count.
-  NdVar fromInteger(NdVar A) {
+  NdVar fromInteger(NdVar A, NdVar &Flags) {
     const bool Signed = D.opcode() == Opcode::CSFLT;
     NdVar Magnitude = A;
     if (Signed) {
@@ -689,6 +738,13 @@ struct State : IntegerLiftState {
         op(NdOp::INT_OR, op(NdOp::INT_LEFT, Exponent, imm(23)), Fraction);
     if (Signed)
       Value = op(NdOp::INT_OR, Value, op(NdOp::INT_AND, A, imm(0x80000000u)));
+    // Only a magnitude of one at scale 127 is nonzero and below
+    // the normal range. Set both UNF and DIFF for that slice.
+    if (D.scale() == 127) {
+      auto Tiny = op(NdOp::INT_EQUAL, Magnitude, imm(1), 1);
+      Flags = select(Tiny, imm(3), imm(0));
+      return select(op(NdOp::INT_LESS, Magnitude, imm(2), 1), imm(0), Value);
+    }
     return select(op(NdOp::INT_EQUAL, A, imm(0), 1), imm(0), Value);
   }
 
@@ -696,12 +752,6 @@ struct State : IntegerLiftState {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
     switch (D.opcode()) {
-    case Opcode::CSFLT:
-    case Opcode::CUFLT:
-      // The largest scale can also update the sticky FPSCR flags.
-      if (D.scale() == 127)
-        return std::nullopt;
-      return fromInteger(A);
     case Opcode::CFLTS:
     case Opcode::CFLTU:
       return toInteger(A);
@@ -828,7 +878,7 @@ struct State : IntegerLiftState {
     // the whole operation until both effects can be represented together.
     if (D.interruptBits())
       return false;
-    if (branch() || memory() || rearrange())
+    if (branch() || memory() || stateAccess() || rearrange())
       return true;
     // ISA section 8. Branch hints affect prediction only, never the PC
     // or register state. Retain a separate instruction boundary.
@@ -840,6 +890,15 @@ struct State : IntegerLiftState {
     }
     if (D.opcode() == Opcode::SHUFB) {
       write(D.rt(), shuffle());
+      return true;
+    }
+    if (D.opcode() == Opcode::CSFLT || D.opcode() == Opcode::CUFLT) {
+      Words Values, Flags;
+      for (unsigned L = 0; L < Values.size(); ++L)
+        Values[L] = fromInteger(lane(D.ra(), L), Flags[L]);
+      if (D.scale() == 127)
+        emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+      write(D.rt(), Values);
       return true;
     }
     Words Result;

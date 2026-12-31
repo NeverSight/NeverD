@@ -72,6 +72,35 @@ TEST(FastSPU, ScalarRoutinesUseOnlyPreferredWords) {
   EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
 }
 
+TEST(FastSPU, ChannelEffectsKeepTheirOrderAndWidth) {
+  // rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
+  const auto Image = spuWords({0x01a00e83, 0x21a00e03, 0x01e00c03, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "transfer"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Read = Out.find("neverd_spu_rdch(");
+  const auto Write = Out.find("neverd_spu_wrch(");
+  const auto Count = Out.find("neverd_spu_rchcnt(");
+  EXPECT_LT(Read, Write) << Out;
+  EXPECT_LT(Write, Count) << Out;
+  EXPECT_NE(Count, std::string::npos) << Out;
+  EXPECT_NE(Out.find("uint128_t"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("neverd_spu_rdch(", Read + 1), std::string::npos) << Out;
+}
+
+TEST(FastSPU, StatusAccessSurvivesEvenIfOnlyOneWordIsReturned) {
+  // fscrwr $5,$3; fscrrd $3; bi $0
+  const auto Image = spuWords({0x77400185, 0x73000003, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image, {{0, "status"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_LT(Out.find("neverd_spu_fscrwr("), Out.find("neverd_spu_fscrrd("))
+      << Out;
+  EXPECT_NE(Out.find("neverd_spu_fscrrd("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("status(unsigned __int128 r3_in)"), std::string::npos)
+      << Out;
+}
+
 TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {
   // cg $3,$3,$4; bi $0
   const uint8_t Code[] = {0x18, 0x41, 0x01, 0x83, 0x35, 0, 0, 0};

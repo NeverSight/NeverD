@@ -33,6 +33,7 @@
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X64CallRCX.h"
 #include "neverd/ir/intrinsics/X86/X86AmxState.h"
 #include "neverd/ir/intrinsics/X86/X86AtomicMemory.h"
@@ -67,6 +68,12 @@ inline bool hasTerminalTrapShape(const MedOp &Op) {
   return Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
          canMarkTerminalTrap(static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
                              Op.Inputs[1].ConstVal);
+}
+
+inline bool spuEffectMedShapeIsValid(const MedOp &Op, Arch A,
+                                     const spu::Effect &Effect) {
+  return hasValidMedIntrinsicId(Op) && Op.IntrinsicOutputs.empty() &&
+         Effect.matches(A, Op, [](const MedVar &V) { return V.ConstVal; });
 }
 
 inline bool powerPCFixedPointMedShapeIsValid(const MedOp &Op, Arch A,

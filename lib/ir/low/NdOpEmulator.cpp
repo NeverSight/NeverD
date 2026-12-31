@@ -30,6 +30,7 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/LowArchitecturalValue.h"
@@ -39,6 +40,7 @@
 #include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -822,6 +824,36 @@ bool NdOpEmulator::stepWithState(
     return false;
   if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto E = spu::effect(Id)) {
+      if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
+          isAddressProvenance(Op.Inputs[0].Provenance))
+        return false;
+      // Device readiness and data cannot be inferred from the image.
+      if (E->Channel)
+        return false;
+      if (Id == Intrinsic::SPUReadFPSCR) {
+        const auto Bytes = getRegisterBytes(spu::kFPSCR);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) || !Bytes ||
+            Bytes->size() != spu::kQuadwordBytes)
+          return false;
+        writeOutputBytes(Op.Output, *Bytes);
+        return true;
+      }
+      const auto &Data = Op.Inputs[1];
+      if ((!Data.isReg() && !Data.isTemp() && !Data.isConst()) ||
+          !knownOperandBytes(Data, 0, spu::kQuadwordBytes))
+        return false;
+      auto Bytes = readOperandBytes(Data);
+      if (Id == Intrinsic::SPURaiseFPSCR) {
+        const auto Old = getRegisterBytes(spu::kFPSCR);
+        if (!Old || Old->size() != Bytes.size())
+          return false;
+        for (unsigned I = 0; I < Bytes.size(); ++I)
+          Bytes[I] |= (*Old)[I];
+      }
+      setRegisterBytes(spu::kFPSCR, Bytes);
+      return true;
+    }
     if (const auto D = ppc::fixedPoint(Id))
       return executePowerPCFixedPoint(Op, *D, Following);
     if (riscv::isMISAUpdate(Id))

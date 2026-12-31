@@ -88,6 +88,7 @@
 #include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -3529,6 +3530,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       }
       return ppc::fixedPointSource(*D, exprStr(*E.Operands[0]),
                                    exprStr(*E.Operands[1]), Condition);
+    }
+    if (const auto Effect = spu::effect(E.IntrinsicId)) {
+      if (Opts.TheArch != Arch::SPU || !E.IntrinsicOutputs.empty() ||
+          E.Operands.size() !=
+              unsigned(Effect->Channel) + (Effect->DataBytes != 0) ||
+          (E.Type ? E.Type->Size : 0) != Effect->ResultBytes ||
+          (Effect->Channel &&
+           (!E.Operands[0] || E.Operands[0]->Kind != ExprKind::Const ||
+            E.Operands[0]->ConstVal > 0x7f)) ||
+          (Effect->DataBytes &&
+           (!E.Operands.back() || !E.Operands.back()->Type ||
+            E.Operands.back()->Type->Size != Effect->DataBytes)))
+        throw std::runtime_error("invalid SPU instruction effect");
     }
     if (integer_memory::owns(E.IntrinsicId)) {
       if (E.Operands.empty() || E.Operands.front()->Kind != ExprKind::Const)
