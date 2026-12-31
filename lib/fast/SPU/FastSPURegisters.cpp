@@ -288,11 +288,26 @@ bool projectCallFrames(ExploredFunction &Function, const BinaryImage &Image,
                        bool &Device) {
   size_t Budget = neverd::limits::ir::kSourceEntrySpillWork;
   llvm::SmallVector<LowOp, 16> Ops;
-  for (auto &I : Function.Instructions) {
+  for (size_t Index = 0; Index < Function.Instructions.size(); ++Index) {
+    auto &I = Function.Instructions[Index];
     if (!I.Calls)
       continue;
-    if (I.Template || I.SlotAt || I.Size != spu::kInstructionBytes ||
-        !spu::validPC(I.Address))
+    if (I.Template || I.SlotAt)
+      return false;
+    va_t PC = I.Address;
+    // The walk represents BISLED as the event test and a guarded call.
+    // Only the latter changes the device frame. Its synthetic address
+    // is one byte into the same four-byte instruction.
+    if (Index && Function.Instructions[Index - 1].GuardsNext) {
+      const auto &Guard = Function.Instructions[Index - 1];
+      if (Guard.Address + Guard.Size != I.Address ||
+          Guard.Size + I.Size != spu::kInstructionBytes)
+        return false;
+      PC = Guard.Address;
+    } else if (I.Size != spu::kInstructionBytes) {
+      return false;
+    }
+    if (!spu::validPC(PC))
       return false;
     const auto Body = Function.Ops[I];
     auto Call = llvm::find_if(Body, [](const WalkOp &Op) {
@@ -317,10 +332,10 @@ bool projectCallFrames(ExploredFunction &Function, const BinaryImage &Image,
     for (const auto &Op : Body) {
       if (&Op == Call)
         spu::enterFrame(
-            Ops, I.Address, [](NdVar V) { return V; }, Temp, NdVar::scalar);
+            Ops, PC, [](NdVar V) { return V; }, Temp, NdVar::scalar);
       Ops.push_back(Function.Ops.expand(I, Op));
       if (&Op == Call && !I.CallNeverReturns)
-        spu::leaveFrame(Ops, I.Address, NdVar::scalar);
+        spu::leaveFrame(Ops, PC, NdVar::scalar);
     }
     I.First = 0;
     I.Count = Ops.size();

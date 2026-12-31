@@ -739,6 +739,25 @@ TEST(FastSPU, DeviceOffsetsStayNumericWhenTheirValuesNameImageObjects) {
       << Out;
 }
 
+TEST(FastSPU, AGuardedCallUsesTheLinkOfTheWholeInstruction) {
+  // Save link and stack, adjust all four words, then bisled $0,$4
+  // or bisled $0,$0. The event check and the call share one PC.
+  for (uint32_t Branch : {0x35600200u, 0x35600000u}) {
+    const auto Image =
+        spuWords({0x24004080, 0x24ff8081, 0x1cf80081, Branch, 0x1c01c183,
+                  0x3400c080, 0x1c080081, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "on_event"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Event = Out.find("__neverd_spu_external_event()");
+    const auto Enter = Out.find("__neverd_spu_enter_frame(0x10,");
+    const auto Leave = Out.find("__neverd_spu_leave_frame()");
+    EXPECT_LT(Event, Enter) << Out;
+    EXPECT_LT(Enter, Leave) << Out;
+    EXPECT_NE(Leave, std::string::npos) << Out;
+  }
+}
+
 TEST(FastSPU, QuadwordsUseLocalOffsetsIncludingZero) {
   // lqa $5,0; stqa $5,-32; orx $3,$5; bi $0
   // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
