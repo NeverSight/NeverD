@@ -29901,6 +29901,12 @@ call-frame projection, and `HighFrameAddress` share this target policy.
 Pointer inference records frame aliases at address width while preserving
 pointer values at pointer width. Load forwarding and dead-store cleanup use
 the same distinction. A truncated n32 address is not an entry-frame proof.
+When a bound n32 call takes a pointer through the low word of a register,
+HighIR asks the stack proof about the full register. If it names a local,
+the call uses the same entry-SP displacement as a load from that local.
+Only then does the call take the four-byte pointer. This does not turn a
+four-byte integer parameter into an address or narrow any other use of the
+register.
 
 A relocatable object's undefined symbols resolve in one shared layer,
 `include/neverd/loader/ObjectExterns.h`. Each format's loader collects the
