@@ -1934,19 +1934,30 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // A caller that immediately releases its arguments can also show
   // them. Require every released word to have been stored in this block,
   // below the entry stack pointer. Adjacent locals are still live.
-  const unsigned Limit = Pushed ? fast::limits::kMaxStackArguments : Released;
+  // On a tail jump the caller has no return site at which to release
+  // words. With its frame given back, the consecutive argument slots
+  // it rewrote above the return address show what it passes instead.
+  const auto &Transfer = Body->Statements[Id];
+  const bool Replaced = Leaves && Transfer.Kind == StatementKind::TailCall &&
+                        Transfer.A == NoValue && !Transfer.ThroughSlot &&
+                        callerReleasesArguments() &&
+                        Values.isStack(StackPointer) &&
+                        Values.stackOffset(StackPointer) == 0;
+  const unsigned Limit =
+      Pushed || Replaced ? fast::limits::kMaxStackArguments : Released;
   Value Top = Limit ? First() : NoValue;
   unsigned Shown = 0;
-  if (Limit && !Leaves &&
-      (Pushed ? Values.isStackRelative(Top)
-              : Values.isStack(Top) &&
-                    Values.stackOffset(Top) <= -int64_t(Released) * Word))
+  if (Replaced ||
+      (Limit && !Leaves &&
+       (Pushed ? Values.isStackRelative(Top)
+               : Values.isStack(Top) &&
+                     Values.stackOffset(Top) <= -int64_t(Released) * Word)))
     for (int64_t At = Values.stackOffset(Top); Shown < Limit;) {
       const Value Stored = storedInFrame(At, Values.stackAfter(Top));
       if (Stored == NoValue)
         break;
       const ValueNode &N = Values.node(Stored);
-      if (N.Size % Word != 0 || (Released && N.Size != Word) ||
+      if ((Pushed ? N.Size % Word != 0 : N.Size != Word) ||
           (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
            N.B == Current &&
            !(N.A < 64 && ((writtenBefore(Current) >> N.A) & 1))))
@@ -1962,7 +1973,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // room the function's frame keeps for them, they are as likely its
   // lowest locals: only a callee known to take words is passed any, and
   // only those it takes.
-  unsigned Count = Pushed || Shown == Released ? Shown : 0;
+  unsigned Count = !Released || Shown == Released ? Shown : 0;
   unsigned Taken = 0;
   // Whose shape says how wide each word's argument is.
   const ArgumentShape *Widths = nullptr;

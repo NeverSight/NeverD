@@ -297,6 +297,41 @@ TEST(FastM68K, PushedAbsoluteWordsCanBeNumbersOrMappedAddresses) {
   EXPECT_NE(Pointer.find("take(&g_1234)"), std::string::npos) << Pointer;
 }
 
+TEST(FastM68K, LocalTailCallUsesTheIncomingWordsTheCallerReplaced) {
+  const auto Test = [](uint8_t First) {
+    // moveq #3,d0; move.l d0,First(sp); moveq #5,d0; move.l d0,8(sp)
+    // jmp take; take: move.l 4(sp),d0; rts
+    const auto Image = image({0x70, 3,    0x2f, 0x40, 0,    First, 0x70, 5,
+                              0x2f, 0x40, 0,    8,    0x4e, 0xf9,  0,    0x40,
+                              0,    0x12, 0x20, 0x2f, 0,    4,     0x4e, 0x75});
+    const auto Read = [&]() {
+      fast::FastDecompileOutput Output;
+      if (auto E = fast::fastDecompileFunction(
+              Image, {{Image.Entry, "pass"}, {Image.Entry + 18, "take"}},
+              Image.Entry, Output)) {
+        ADD_FAILURE() << llvm::toString(std::move(E));
+        return std::string();
+      }
+      EXPECT_EQ(Output.Functions.size(), 1u);
+      return Output.Functions.empty() ? std::string()
+                                      : Output.Functions.front().Text;
+    };
+    const auto Local = Read();
+    if (First == 4) {
+      EXPECT_NE(Local.find("take(3, 5)"), std::string::npos) << Local;
+      // A whole read sees that the actual callee takes just one word.
+      const auto Whole = fasttest::decompile(
+          Image, {{Image.Entry, "pass"}, {Image.Entry + 18, "take"}});
+      EXPECT_NE(Whole.find("take(3)"), std::string::npos) << Whole;
+    } else {
+      // No write of the first stack word, so no complete prefix.
+      EXPECT_NE(Local.find("take()"), std::string::npos) << Local;
+    }
+  };
+  Test(4);
+  Test(12);
+}
+
 TEST(FastM68K, LocalCallsKeepOnlyTheWordsReleasedByTheCaller) {
   // The first push is a local, read back after a call that takes two words.
   // move.l 4(sp),-(sp); move.l 12(sp),-(sp); move.l 12(sp),-(sp)
