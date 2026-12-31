@@ -439,6 +439,57 @@ TEST(HighCValueAvailability, GotoJoinsUseEveryIncomingPath) {
   }
 }
 
+TEST(HighCValueAvailability, AProtectedExitKeepsOnlyItsCatchContinuation) {
+  for (bool NoReturn : {false, true}) {
+    SCOPED_TRACE(NoReturn);
+    HighFunc F;
+    F.ExceptionMetadata.emplace();
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall("work", 0, {});
+    Call.CallExpr->DoesNotReturn = NoReturn;
+    std::string Body;
+    llvm::raw_string_ostream Out(Body);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.CurrentFunc = &F;
+    Writer.MsvcInvokes[&Call] = {0, {0x1020}};
+    Writer.MsvcEstablisherFrame = "&frame";
+    Writer.MsvcFunctionTable = "table";
+    Writer.writeMsvcInvokeCall(Call, "work", 1);
+    EXPECT_EQ(llvm::StringRef(Body).contains("__builtin_unreachable();"),
+              NoReturn)
+        << Body;
+
+    // An exception resumes in the parent, including one raised by a call
+    // with no normal return. A returning call also reaches the next statement.
+    std::string Program = R"(
+      #include <stdint.h>
+      static int neverd_eh_msvc_invoke(int fail, int *call, int *table,
+                                      int state, int floor, void *frame,
+                                      uintptr_t *continuation) {
+        *continuation = 0x1020;
+        return fail;
+      }
+      static int run(int work) {
+        int neverd_eh_call, frame, table;
+        goto start;
+      L_1020: return 9;
+      start: ;
+    )" + Body;
+    if (!NoReturn)
+      Program += "return 7;\n";
+    Program += "}\n";
+    Program += NoReturn
+                   ? "int main(void) { return run(1) != 9; }"
+                   : "int main(void) { return run(1) != 9 || run(0) != 7; }";
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Program, {Level, "-Werror=return-type"});
+  }
+}
+
 TEST(HighCValueAvailability, TerminalIndirectTransfersAreNotMissingLabels) {
   for (va_t Target : {InvalidVA, va_t(0x2000)}) {
     HighFunc F = diamond();
