@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace neverd;
 
@@ -217,6 +218,62 @@ TEST(X86_64ColdFragment, TheLoaderBindsAPartThatBeginsWithALandingPad) {
                              return Site.GuardedRange.Begin > *Cold &&
                                     Site.LandingPadVA == *Cold + 1;
                            }));
+}
+
+// The first call of step passes the incoming argument unchanged. The
+// other two set it before their exception-table rows. Selecting only the
+// caller leaves the PLT's indirect jumps out of argument recovery.
+TEST(X86_64ColdFragment, SelectingOnlyTheCallerKeepsTheIncomingArgument) {
+  for (const char *File :
+       {"test_gcc_cold_pad_x64.so", "test_gcc_cold_pad_x64_stripped.so"}) {
+    SCOPED_TRACE(File);
+    const auto Img = loadFixture(File);
+    if (!Img)
+      GTEST_SKIP() << "the fixture links with ld.lld";
+    const Symbol *Caller = Img->findSymbol("gcc_cold_pad");
+    ASSERT_NE(Caller, nullptr);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries.insert(Caller->Addr);
+    Pipeline P;
+    PipelineResult Result = P.run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto Source = [&]() {
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      Pipeline::dumpHighIR(Result.HighFuncs, OS);
+      return Text;
+    };
+    const std::string Original = Source();
+    const size_t First = Original.find("step(");
+    ASSERT_NE(First, std::string::npos) << Original;
+    EXPECT_EQ(Original.find("step(arg0)"), First) << Original;
+    EXPECT_EQ(Original.find("step()"), std::string::npos) << Original;
+
+    // Direct the two explicit setups to another import. The untouched
+    // parameter alone cannot establish that step reads it.
+    std::vector<MedOp *> Steps;
+    std::optional<MedVar> Other;
+    for (auto &Block : Result.MedFuncs.front().Blocks)
+      for (auto &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        const Import *Target = Img->findImportStubAt(Op.Inputs[0].ConstVal);
+        if (Target && Target->Name == "step")
+          Steps.push_back(&Op);
+        if (Target && Target->Name == "leave")
+          Other = Op.Inputs[0];
+      }
+    ASSERT_EQ(Steps.size(), 3u);
+    ASSERT_TRUE(Other);
+    for (MedOp *Call : llvm::drop_begin(Steps))
+      Call->Inputs[0] = *Other;
+    P.rebuildHighIR(*Img, Opts, Result);
+    const std::string Unrelated = Source();
+    EXPECT_NE(Unrelated.find("step()"), std::string::npos) << Unrelated;
+  }
 }
 
 // Its handler and its cleanup are the function's code.
