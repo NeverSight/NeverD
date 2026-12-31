@@ -579,6 +579,25 @@ TEST(SEHSourceRuns, X87CodeKeepsTheFrameItsHandlersRead) {
   expectExportsRunAsOriginal({{"seh_x87.c", "seh_x87.s"}, "9: 200 144"});
 }
 
+/// A separate caller varies the number of bytes copied from each argument.
+/// Each output word keeps its own remaining bytes.
+TEST(SEHSourceRuns, ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal(
+          {{"frame_copy_words.c", "frame_three_sizes.c"},
+           "0 aabbccddeeff0011 bbccddee12345678 5577991133557799\n"
+           "1 aabbccddeeff0009 bbccddee123456ef 55779911335577e5\n"
+           "4 aabbccdd06070809 bbccddee90abcdef 55779911b2c3d4e5\n"
+           "7 aa03040506070809 bb34567890abcdef 558f90a1b2c3d4e5\n"
+           "8 0203040506070809 1234567890abcdef 7e8f90a1b2c3d4e5",
+           Level,
+           For});
+    }
+}
+
 /// Objects of a frame whose callees go on from the byte they get the address
 /// of: past a member, back to the start of its record, along an array, and to
 /// what only they touch. An export holds the objects apart, and without what

@@ -27124,6 +27124,16 @@ the reservation and marks only the committed bytes initialized.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
 
+## Copying part of an incoming word
+
+Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`
+in `NeverDSEHSourceRunTests`. A separate translation unit takes the
+addresses of three 64-bit arguments. The caller requests 0, 1, 4, 7 and
+8 bytes from each. Compare all three destination words including their
+untouched high bytes. The Win32 caller passes the source words on the
+stack. Win64 uses the registers after the output pointer and passes
+the byte count on the stack.
+
 ## Win64 callback and variadic forwarding
 
 Build `NeverDSEHSourceRunTests` and run both fixtures together.
