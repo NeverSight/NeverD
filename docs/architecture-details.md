@@ -32832,8 +32832,13 @@ agree. It proves that accesses stay within private locals or the disjoint
 incoming argument area. A filter may hand a single parent address to a
 direct leaf on top of its own stack. Check that the leaf takes exactly
 that slot, follows only fixed displacements inside the private area
-and returns a scalar. Attribute each read and write to the filter call
-so a handler observes the changed bytes. Escaping pointers, a partial
+and returns a scalar. The protected body can pass one such address
+to a leaf too. A push must be balanced immediately after the call and
+the cleanup flags must be dead. When the caller uses a reserved word
+instead, no frame access outside that transfer may read the word and
+the register carrying the address must be overwritten before reuse.
+Attribute each borrowed read and write to its call so the filter and
+handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts
 prevent the change. The source view then uses a fixed offset
 from the entry frame for ESI. The native graph retains the original

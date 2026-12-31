@@ -333,7 +333,8 @@ private:
   /// The blocks of the filters clang-cl compiled to functions of their own, in
   /// which EBP is not this frame's, and what those do with this frame.
   std::set<int> FilterBlocks;
-  std::vector<OutlinedFilterUse> FilterUses;
+  /// Frame accesses made by filters and by leaves borrowing local storage.
+  std::vector<OutlinedFilterUse> IndirectUses;
   /// The blocks that call `__SEH_epilog4`.
   std::set<int> Epilogues;
   /// What the frame's `__finally` scopes run.
@@ -595,14 +596,13 @@ private:
     std::vector<OutlinedFilterUse> &Uses;
   };
 
-  /// A filter has passed a parent address as its first stack word.
+  /// A filter or the protected body passed a local address on the stack.
   /// Distinguish the stack slot from the pointer it holds. Allow only
   /// constant displacements into the private part of the parent and
   /// scalar data in the opposite direction. An unbound register could
   /// still point at the installation, including after a partial write.
-  bool filterBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
-                    const LowOp &Call, BorrowedLocal Local,
-                    size_t &Work) const {
+  bool leafBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
+                  const LowOp &Call, BorrowedLocal Local, size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
     enum Origin { Scalar, Stack, Parent };
     struct Value {
@@ -758,7 +758,7 @@ private:
         return false;
     }
     if (Local)
-      return filterBorrow(Body, Begin, Past, Framed, Call, *Local, Work);
+      return leafBorrow(Body, Begin, Past, Framed, Call, *Local, Work);
     std::map<Location, int64_t> Incoming;
     va_t Instruction = InvalidVA;
     NdVar Carrier;
@@ -841,11 +841,113 @@ private:
            (End <= Parent || Begin >= Parent + int64_t(sizeof(uint32_t)));
   }
 
+  /// A stack word reserved in the aligned area can retain a pointer past
+  /// the call. Such a word must be write-only outside the proved call. ECX,
+  /// which carried that pointer, must be overwritten before any later use.
+  struct LocalCalls {
+    int64_t Bias;
+    std::vector<OutlinedFilterUse> &Uses;
+    bool Reserved = false;
+    bool ReadsSlot = false;
+    bool ReadsCarrier = false;
+  };
+
+  /// Check the complete transfer of one local address. A push has its own
+  /// word below the allocation, with an immediate caller cleanup. Another
+  /// form writes ECX to the outgoing area through a copy of ESP in EAX.
+  bool bodyBorrow(const LowBlock &Block, size_t &Index, int64_t Offset,
+                  bool Reserved, LocalCalls &Calls, size_t &Work) const {
+    constexpr int64_t Word = sizeof(uint32_t);
+    const auto &Ops = Block.Ops;
+    const auto &Layout = *Chain.RealignedFrame;
+    const auto AX = NdVar::reg(x86reg::RAX, Word);
+    const auto CX = NdVar::reg(x86reg::RCX, Word);
+    const auto ChangeSP = [&](const LowOp &Op, NdOp Code) {
+      return Op.Opcode == Code && Op.Output == SP && Op.NumInputs == 2 &&
+             Op.Inputs[0] == SP && Op.Inputs[1].isConst() &&
+             Op.Inputs[1].Size == Word && Op.Inputs[1].Offset == Word;
+    };
+    if (!privateBytes(Offset, 1) || !llvm::isInt<32>(Offset - Calls.Bias) ||
+        Index + 1 >= Ops.size())
+      return false;
+
+    size_t Next = Index + 1;
+    const va_t Setup = Ops[Next].Addr;
+    if (Reserved) {
+      if (!privateBytes(Layout.BaseOffset, Word))
+        return false;
+      std::map<Location, int64_t> Address{{locationOf(AX), 0}};
+      while (Next < Ops.size() && Ops[Next].Addr == Setup &&
+             Ops[Next].Output.isTemp()) {
+        const LowOp &Part = Ops[Next++];
+        if (Part.Output.Size < Word || !Part.NumInputs ||
+            Part.Inputs[0].Size < Word || !distanceOf(Part, Address))
+          return false;
+        note(Part, Address);
+      }
+      if (Next == Ops.size() || Ops[Next].Addr != Setup ||
+          Ops[Next].NumInputs != 2 || Ops[Next].Inputs[0].Size < Word ||
+          !Address.count(locationOf(Ops[Next].Inputs[0])) ||
+          Address.at(locationOf(Ops[Next].Inputs[0])) != 0)
+        return false;
+    } else if (!ChangeSP(Ops[Next++], NdOp::INT_SUB) || Next >= Ops.size() ||
+               Ops[Next].Addr != Setup || Ops[Next].NumInputs != 2 ||
+               Ops[Next].Inputs[0] != SP) {
+      return false;
+    }
+
+    const LowOp &Store = Ops[Next++];
+    if (Store.Opcode != NdOp::STORE ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.Inputs[1] != (Reserved ? CX : AX) || Next >= Ops.size())
+      return false;
+    const LowOp &Call = Ops[Next++];
+    BorrowedLocal Local{int32_t(Offset - Calls.Bias), Calls.Bias, Calls.Uses};
+    Calls.Uses.push_back(
+        {OutlinedFilterUse::Kind::Address, Local.FromFrame, Ops[Index].Addr});
+    if (!ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local))
+      return false;
+    if (Reserved) {
+      Calls.Reserved = true;
+      Index = Next - 1;
+      return true;
+    }
+    if (Next >= Ops.size())
+      return false;
+    // The add restoring ESP can set flags derived from the alignment.
+    // A later observation of any of them makes the padding significant.
+    const va_t Restore = Ops[Next].Addr;
+    const size_t First = Next;
+    while (Next < Ops.size() && Ops[Next].Addr == Restore)
+      ++Next;
+    bool Restored = false;
+    for (size_t I = First; I != Next; ++I) {
+      const auto &Op = Ops[I];
+      if (ChangeSP(Op, NdOp::INT_ADD) && !Restored) {
+        Restored = true;
+        continue;
+      }
+      if (!isSourceFrameScalarTransfer(Op.Opcode) ||
+          (!Op.Output.isTemp() && !isFlag(Op.Output)) ||
+          (isFlag(Op.Output) && isReadPast(Block, Next, Op.Output, &Work)))
+        return false;
+      for (unsigned K = 0; K < Op.NumInputs; ++K) {
+        const auto &V = Op.Inputs[K];
+        if (!V.isTemp() && !V.isConst() && V != SP)
+          return false;
+      }
+    }
+    Index = Next - 1;
+    return Restored;
+  }
+
   /// Once the record is installed, every use of ESI must be a bounded
   /// reference to this allocation. EBP-relative accesses must stay in
   /// the separate incoming argument area. In particular, an offset that
   /// happens to land in the right place for one padding is not enough.
-  bool privateBody(const LowBlock &Block, bool Arm, size_t &Work) const {
+  bool privateBody(const LowBlock &Block, bool Arm, LocalCalls &Calls,
+                   size_t &Work) const {
     constexpr int64_t Word = sizeof(uint32_t);
     constexpr uint8_t Epilogue[] = {0x8d, 0x65, 0xf4, 0x5e,
                                     0x5f, 0x5b, 0x5d, 0xc3};
@@ -868,7 +970,10 @@ private:
     // The register used to install the record can still name the
     // allocation. Only a full overwrite kills such an alias.
     auto Aliases = InstallerAliases;
-    for (const LowOp &Op : Block.Ops) {
+    const auto CX = NdVar::reg(x86reg::RCX, Word);
+    bool UnboundCX = true;
+    for (size_t Index = 0; Index < Block.Ops.size(); ++Index) {
+      const auto &Op = Block.Ops[Index];
       if (Op.Addr <= Chain.ChainInstallVA || Op.Addr >= End ||
           (Arm && Op.Addr < Block.StartAddr + 9))
         continue;
@@ -879,6 +984,15 @@ private:
         for (unsigned I = 0; I < Op.NumInputs; ++I)
           if (overlaps(Op.Inputs[I], NdVar::reg(Reg, Word)))
             return false;
+      if (UnboundCX) {
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          if (overlaps(Op.Inputs[I], CX))
+            Calls.ReadsCarrier = true;
+        if (isCall(Op) && !StackArgument)
+          Calls.ReadsCarrier = true;
+        if (Op.Output == CX)
+          UnboundCX = false;
+      }
       if (Op.Output.isReg() && Op.Output.Size == Word)
         Aliases.erase(Op.Output.Offset);
       if (isCall(Op)) {
@@ -908,6 +1022,18 @@ private:
       }
       if (StackArgument && writes(Op, AX))
         return false;
+      if (!WroteArgument && Op.Output == (StackArgument ? CX : AX) &&
+          Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].Size == Word) {
+        if (const auto At = distanceOf(Op, Locals)) {
+          if (!bodyBorrow(Block, Index, *At, StackArgument, Calls, Work) ||
+              Block.Ops[Index].Addr >= End)
+            return false;
+          UnboundCX |= StackArgument;
+          StackArgument = false;
+          continue;
+        }
+      }
       for (unsigned I = 0; I < Op.NumInputs; ++I) {
         const auto &V = Op.Inputs[I];
         if (overlaps(V, SP) || ((overlaps(V, LocalBase) || overlaps(V, FP) ||
@@ -934,6 +1060,8 @@ private:
           return false;
         if (const auto It = Locals.find(Key); It != Locals.end()) {
           const int64_t Offset = It->second;
+          if (!Store && Offset < Layout.BaseOffset + Word)
+            Calls.ReadsSlot = true;
           if (StackArgument && Store && Offset < Layout.BaseOffset + Word)
             WroteArgument = Offset == Layout.BaseOffset && Size == Word;
           if (!privateBytes(Offset, Size) &&
@@ -956,10 +1084,11 @@ private:
   bool onlyPrivateLocals(int64_t Bias) {
     std::map<va_t, int32_t> Arguments;
     std::vector<OutlinedFilterUse> Borrowed;
+    LocalCalls Calls{Bias, Borrowed};
     std::set<va_t> Arms;
     for (const auto &S : Chain.Scopes)
       Arms.insert(S.HandlerVA);
-    for (const auto &Use : FilterUses) {
+    for (const auto &Use : IndirectUses) {
       const int64_t At = Use.FromFrame + Bias;
       if (Use.What == OutlinedFilterUse::Kind::Read &&
           At == -RuntimeFrameAboveRecord - int64_t(sizeof(uint32_t)) &&
@@ -1005,15 +1134,26 @@ private:
       if (Start < Func.Entry ||
           (Arms.count(Start) && Start <= Chain.ChainInstallVA) ||
           (Block->Preds.empty() && Start != Func.Entry && !Arms.count(Start)) ||
-          !privateBody(*Block, Arms.count(Start), Work))
+          !privateBody(*Block, Arms.count(Start), Calls, Work))
         return false;
     }
     if (!Arguments.empty())
       return false;
-    for (const auto &Use : Borrowed)
-      if (!chargeAccess(Use.Size))
+    if (Calls.Reserved) {
+      const auto TouchesSlot = [&](const OutlinedFilterUse &Use) {
+        return Use.FromFrame + Bias <
+               Chain.RealignedFrame->BaseOffset + int64_t(sizeof(uint32_t));
+      };
+      if (Calls.ReadsSlot || Calls.ReadsCarrier ||
+          llvm::any_of(IndirectUses, TouchesSlot) ||
+          llvm::any_of(Borrowed, TouchesSlot))
         return false;
-    FilterUses.insert(FilterUses.end(), Borrowed.begin(), Borrowed.end());
+    }
+    for (const auto &Use : Borrowed)
+      if (Use.What != OutlinedFilterUse::Kind::Address &&
+          !chargeAccess(Use.Size))
+        return false;
+    IndirectUses.insert(IndirectUses.end(), Borrowed.begin(), Borrowed.end());
     return true;
   }
 
@@ -1323,7 +1463,7 @@ private:
           !chargeAccess(Use.Size))
         return false;
     FilterBlocks.insert(Reached.begin(), Reached.end());
-    FilterUses.insert(FilterUses.end(), Uses->begin(), Uses->end());
+    IndirectUses.insert(IndirectUses.end(), Uses->begin(), Uses->end());
     return true;
   }
 
@@ -1512,24 +1652,24 @@ private:
       std::vector<LowOp *> Writes;
       std::vector<LowOp *> Reloads;
       unsigned Reads = 0;
-      bool FilterWrites = false;
+      bool IndirectWrites = false;
     };
     std::map<int64_t, Slot> Slots;
     // A handler can read a word after a filter changed just one byte.
-    // Record every byte touched by both the main body and its filters.
+    // Record every byte touched in the body, its filters and borrowed calls.
     const auto NoteAccess = [](auto &Uses, int64_t Offset, uint16_t Size,
                                va_t Address) {
       for (unsigned I = 0; I < Size; ++I)
         Uses[static_cast<int32_t>(uint32_t(Offset) + I)].push_back(Address);
     };
-    for (const OutlinedFilterUse &Use : FilterUses)
+    for (const OutlinedFilterUse &Use : IndirectUses)
       switch (Use.What) {
       case OutlinedFilterUse::Kind::Read:
         ++Slots[Use.FromFrame].Reads;
         NoteAccess(Facts.FrameReads, Use.FromFrame, Use.Size, Use.Addr);
         break;
       case OutlinedFilterUse::Kind::Write:
-        Slots[Use.FromFrame].FilterWrites = true;
+        Slots[Use.FromFrame].IndirectWrites = true;
         NoteAccess(Facts.FrameWrites, Use.FromFrame, Use.Size, Use.Addr);
         break;
       case OutlinedFilterUse::Kind::Address:
@@ -1607,7 +1747,7 @@ private:
       // The function saves it again where a `setjmp` could come back, with its
       // pushes popped: the same stack pointer.  The prologue can save it from a
       // copy, as clang-cl -O0 does.
-      if (Value == Saved.end() || Slot.FilterWrites ||
+      if (Value == Saved.end() || Slot.IndirectWrites ||
           !llvm::all_of(Slot.Writes, [&](const LowOp *Write) {
             return Write->Inputs[1] == SP ||
                    llvm::any_of(Builds, [&](const PrologueStore &Store) {
@@ -2578,12 +2718,17 @@ private:
 
   /// Whether some way on from the op at \p First of \p Site reads \p Reg
   /// before anything writes it.
-  bool isReadPast(const LowBlock &Site, size_t First, const NdVar &Reg) const {
+  bool isReadPast(const LowBlock &Site, size_t First, const NdVar &Reg,
+                  size_t *CalleeWork = nullptr) const {
     std::set<int> Walked;
     std::vector<std::pair<const LowBlock *, size_t>> Work{{&Site, First}};
     while (!Work.empty()) {
       const auto [Block, Begin] = Work.back();
       Work.pop_back();
+      if (CalleeWork &&
+          !registration_abi::chargeCalleeWork(
+              *CalleeWork, 1 + Block->Ops.size() + Block->Succs.size()))
+        return true;
       bool Ended = false;
       for (size_t I = Begin; I < Block->Ops.size() && !Ended; ++I) {
         const LowOp &Op = Block->Ops[I];

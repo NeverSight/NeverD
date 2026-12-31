@@ -27428,9 +27428,14 @@ or stored, a missing word, an incoming register, an indexed access or a
 byte reaching the saved parent must leave the original layout intact.
 
 `SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes an
-eight-byte parent local through a Win32 filter. A leaf computes one
-byte from another before the handler changes a third. Compare the
-whole word on the normal and exceptional exits at all three levels.
+Win32 local of eight bytes through a filter. A second path hands it to
+a leaf inside the protected body first. The filter computes a new byte
+from the byte that leaf wrote and the handler changes a third. Compare
+the whole word after normal returns and faults at all three levels.
+`X86SEHDisplay.OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame`
+checks both a push and a reserved slot. A short address, a mismatched
+cleanup, a live flag or a later read of a saved pointer prevents the
+frame change. The physical graph keeps the original registration.
 
 `SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
 `seh_filter_entry.c` at the same three levels for Win32. The first pair of

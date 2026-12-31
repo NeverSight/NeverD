@@ -392,7 +392,8 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
         {{"seh_filter_borrow.c"},
-         "normal 1122330b55667788\nfilter 117a334455a57788",
+         "normal 1122330b55667788\nfilter 117a334455a57788\n"
+         "touch 1122330b55668b88\nboth 118e334455a58b88",
          Level,
          Machine::X86});
   }
