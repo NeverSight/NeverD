@@ -186,6 +186,60 @@ bool specializedContextTransition(
   return (Unread & 3) == 3;
 }
 
+// The source probe returns void. In a specialized copy the bitmap is a
+// global, but W0 is still read after writing ZCR_EL1 and calling sve_get_vl.
+// A nullary declaration alone does not prove that the getter overwrites X0.
+bool specializedSVEProbe(const BinaryImage &Image, const PipelineResult &Result,
+                         const LowFunc &Body,
+                         const std::map<va_t, const LowFunc *> &Selected) {
+  if (Body.AnalysisOnly || !lowBlocksShowEveryEntry(CallRegisterBodyView(Body)))
+    return false;
+  const auto &Kernel = *Image.AArch64LinuxKernel;
+  va_t Getter = InvalidVA;
+  for (const auto &Block : Body.Blocks) {
+    bool WritesZCR = false;
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
+          Op.Inputs[0] == NdVar::cst(unsigned(Intrinsic::Msr), 2) &&
+          Op.Inputs[1] == NdVar::scalar(AARCH64_SYSREG_ZCR_EL1, 2))
+        WritesZCR = true;
+      if (Op.Opcode != NdOp::CALL || !WritesZCR)
+        continue;
+      if (!Op.NumInputs || !Op.Inputs[0].isConst() || Op.Addr < Body.Entry ||
+          Kernel.mayPatchInstructions(Image, Body.Entry, Op.Addr + 4) ||
+          hasJumpLabel(Kernel, Body.Entry, Op.Addr + 4))
+        return false;
+      const va_t Target = Op.Inputs[0].Offset;
+      if ((Getter != InvalidVA && Getter != Target) ||
+          Image.statedFunctionNameAt(Target) != "sve_get_vl")
+        return false;
+      Getter = Target;
+      WritesZCR = false;
+    }
+  }
+  if (Getter == InvalidVA)
+    return false;
+  bool Specialized = false;
+  const auto Check = [&](const LowFunc &Read) {
+    const auto End = Read.Entry + Read.computedSize();
+    if (Read.AnalysisOnly || !Read.hasCompleteLiftCoverage() ||
+        !lowBlocksShowEveryEntry(CallRegisterBodyView(Read)) ||
+        Kernel.mayPatchInstructions(Image, Read.Entry, End) ||
+        hasJumpLabel(Kernel, Read.Entry, End) ||
+        !Kernel.exceptionSitesIn(Read.Entry, End).empty())
+      return;
+    const auto Effect = localRegisterEffect(Image, Read);
+    const auto Unread = unreadAArch64VoidArguments(Image, Body, nullptr,
+                                                   {{Read.Entry, &Effect}});
+    Specialized = Unread & 1;
+  };
+  if (const auto It = Selected.find(Getter); It != Selected.end())
+    Check(*It->second);
+  else
+    visitOmittedCallSignatureBodies(Image, Result, {Getter}, Check);
+  return Specialized;
+}
+
 // set_p*_at(mm, addr, slot, value) can be outlined after eliminating
 // mm and addr. A name or the number of writes before BL does not tell
 // us whether this happened. In particular the MTE path can itself call a

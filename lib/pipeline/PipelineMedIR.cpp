@@ -3354,6 +3354,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           ABI == AArch64LinuxRoutineABI::KVMHypInitProtection ||
           ABI == AArch64LinuxRoutineABI::KVMModuleUnmap ||
           ABI == AArch64LinuxRoutineABI::KVMVGICv3SetLR ||
+          ABI == AArch64LinuxRoutineABI::SVEProbeVQs ||
           ABI == AArch64LinuxRoutineABI::NodePageAllocation) {
         KernelArgumentProbes.emplace(Entry, ABI);
         continue;
@@ -3753,6 +3754,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (pipeline_detail::writesVGICListRegister(Img, Body))
         if (auto Hint = linuxKernelRoutineSignature(ABI))
           Publish(std::move(*Hint));
+      return;
+    }
+    if (ABI == AArch64LinuxRoutineABI::SVEProbeVQs) {
+      if (pipeline_detail::specializedSVEProbe(Img, Result, Body,
+                                               SourceCalleeFunctions))
+        Publish(
+            *linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction));
       return;
     }
     if (ABI == AArch64LinuxRoutineABI::KVMHypInitProtection) {

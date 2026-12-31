@@ -182,6 +182,13 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   // never a clone, PI alias or the gap to the following kallsyms label.
   if (Name == "dma_channel_rebalance")
     return ABI::NullaryVoidHook;
+  // arch/arm64/kernel/fpsimd.c: LTO can replace the bitmap argument
+  // with a global. Only the probe's own body establishes that variant.
+  if (Name == "sve_probe_vqs")
+    return ABI::SVEProbeVQs;
+  // arch/arm64/kvm/arch_timer.c updates the run structure in place.
+  if (Name == "kvm_timer_update_run")
+    return ABI::KVMVCPUOperation;
   // External interfaces from linux/audit.h and linux/timekeeping.h.
   // Keep PI copies, clones and the bool-returning auxiliary clock distinct.
   if (Name == "__audit_syscall_entry")

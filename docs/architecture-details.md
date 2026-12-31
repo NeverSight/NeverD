@@ -32080,6 +32080,13 @@ an FPCR scratch value nor the final ZA cursor is a result. The VL queries
 still return an unsigned 32-bit length. A declaration never substitutes for
 the proof of the physical body or joins the following entry.
 
+The private SVE bitmap probe consumes the length but does not return it.
+Only publish a parameterless probe when the ZCR_EL1 write and the direct
+length query are present and the query's actual register effects prove
+that no path observes the incoming bitmap pointer. Selecting just the
+caller still requires both bodies. The KVM timer run update takes one
+vCPU pointer and returns void, not the preceding timer predicate.
+
 For an untyped wrapper that forwards a declared W0 result on every exit,
 both C projections keep the callee's 32-bit source type. The extension
 bound to the call describes the physical X0 value. A separate write to X0

@@ -50,6 +50,11 @@ bool specializedContextTransition(
     const BinaryImage &Image, const LowFunc &Body,
     const std::map<va_t, GPRFamilyMask> &StateInputs);
 
+/// Prove the private SVE probe no longer observes its bitmap parameter.
+bool specializedSVEProbe(const BinaryImage &Image, const PipelineResult &Result,
+                         const LowFunc &Body,
+                         const std::map<va_t, const LowFunc *> &Selected);
+
 std::optional<SourceFunctionTypeHint>
 pageTableInstallSignature(const BinaryImage &Image, const LowFunc &Body,
                           const std::map<va_t, GPRFamilyMask> &CallInputs);

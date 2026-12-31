@@ -8981,6 +8981,38 @@ def check_kvm_guest_queries(neverd, folder):
                 assert re.search(r"(?m)^ +return (?!0;).+;", text), text
 
 
+def check_sve_probe_arguments(neverd, folder):
+    """A specialized bitmap probe consumes the vector length, not entry X0."""
+    probe, read, caller = 0x680, 0x800, 0xA00
+    # MOV W8,#1 or LDR X8,[X0]; MSR ZCR_EL1,X8; BL; LSR W8,W0,#4.
+    # The second write keeps the observed VL live after the call.
+    for case in ("global", "pointer", "other-reader", "other-probe"):
+        name = "sve_probe_vqs" + ("_count" if case == "other-probe" else "")
+        body = (BTI, PUSH_LR, 0xF9400008 if case == "pointer" else 0x52800028,
+                0xD5181208, branch(probe + 16, read) | 1 << 31,
+                0x53047C08, 0xD5181208, POP_LR, RET)
+        # BTI C; RDVL X0,#1; RET vs a reader that observes entry X0.
+        get_vl = (BTI, 0x91000400 if case == "other-reader" else 0x04BF5020, RET)
+        bodies = [(probe, name, body), (read, "sve_get_vl", get_vl),
+                  (caller, "probe_once", (PUSH_LR, 0x528000A0,
+                                         branch(caller + 8, probe) | 1 << 31,
+                                         0x52800120, POP_LR, RET))]
+        for opts, base in kernel_body_pairs(folder, "probe-" + case, bodies):
+            for text in kernel_sources(neverd, opts, base + probe, folder / "probe.c"):
+                empty = re.search(r"^void sve_probe_vqs\((?:void)?\) \{", text, re.M)
+                assert bool(empty) == (case == "global"), text
+                if case == "global":
+                    assert "no recovered" not in text and "__builtin_trap" not in text, text
+                    assert text.lower().count('"zcr_el1"') == 2 and "sve_get_vl()" in text, text
+                    assert not re.search(r"\breturn\s+[^;]", text), text
+                if case == "pointer":
+                    assert re.search(r"^.*sve_probe_vqs\([^)]*arg0", text, re.M), text
+            if case == "global":
+                for text in kernel_sources(neverd, opts, base + caller, folder / "caller.c"):
+                    assert re.search(r"^ +sve_probe_vqs\(\);", text, re.M), text
+                    assert "return 9;" in text and "__builtin_trap" not in text, text
+
+
 def check_kvm_timer_and_trace(neverd, folder):
     """Residual X0 in the IRQ setter and the trace record is not a return."""
     ctx, irq, trace, ordinary = 0x440, 0x500, 0x600, 0x700
@@ -9001,9 +9033,13 @@ def check_kvm_timer_and_trace(neverd, folder):
                   (0x880, "kvm_timer_update_irq", (BTI, 0x39000001, 0x39000041, RET)),
                   (0x900, "kvm_vgic_map_is_active", (BTI, 0x38614800, RET)),
                   (0x980, "__kvm_nvhe_tracing_reserve_entry", (BTI, 0x91002000, RET)),
-                  (0xA00, "__kvm_nvhe_tracing_commit_entry", (BTI, 0xD5033BBF, RET))]
+                  (0xA00, "__kvm_nvhe_tracing_commit_entry", (BTI, 0xD5033BBF, RET)),
+                  # Update observes the flag from should_fire; it does not return it.
+                  (0xB00, "kvm_timer_update_run",
+                   (BTI, PUSH_LR, branch(0xB08, 0x800) | 1 << 31,
+                    0x34000040, 0xD5033BBF, POP_LR, RET))]
         for opts, base in kernel_body_pairs(folder, f"event-{flag}", bodies):
-            for (pc, name, _), nargs in zip(bodies, (1, 3, 1 + flag, 1, 1, 3, 2, 1, 0)):
+            for (pc, name, _), nargs in zip(bodies, (1, 3, 1 + flag, 1, 1, 3, 2, 1, 0, 1)):
                 if flag and pc != trace:
                     continue
                 for text in kernel_sources(neverd, opts, base + pc, folder / "event.c"):
@@ -9012,12 +9048,12 @@ def check_kvm_timer_and_trace(neverd, folder):
                     assert header, text
                     count = 0 if header[2] in ("", "void") else len(header[2].split(","))
                     assert count == nargs, text
-                    assert (header[1] == "void") == (pc in (ctx, trace, 0x880, 0xA00)), text
+                    assert (header[1] == "void") == (pc in (ctx, trace, 0x880, 0xA00, 0xB00)), text
                     if pc in (0x800, 0x900):
                         assert header[1] == "uint8_t", text
                     if pc == 0x980:
                         assert "*" in header[1], text
-                    if pc == ctx:
+                    if pc in (ctx, 0xB00):
                         assert "__dmb(" in text and "if (" in text, text
                     if pc == trace:
                         assert "tpidr_el1" in text.lower(), text
@@ -10221,6 +10257,7 @@ def main():
             check_page_table_install(args.neverd, Path(directory))
             check_kvm_call_context(args.neverd, Path(directory))
             check_kvm_handler_inputs(args.neverd, Path(directory))
+            check_sve_probe_arguments(args.neverd, Path(directory))
             check_kvm_timer_and_trace(args.neverd, Path(directory))
             check_kvm_guest_queries(args.neverd, Path(directory))
             check_linux_conduits(args.neverd, Path(directory))

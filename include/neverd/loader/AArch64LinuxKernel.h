@@ -407,7 +407,8 @@ enum class AArch64LinuxRoutineABI {
   LogPostWriteMMIO,
   AuditSyscallEntry,
   TimekeepingRead,
-  TimekeepingClockRead
+  TimekeepingClockRead,
+  SVEProbeVQs
 };
 
 constexpr bool aarch64LinuxMMIOTrace(AArch64LinuxRoutineABI ABI) {

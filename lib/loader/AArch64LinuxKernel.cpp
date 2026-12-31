@@ -2790,7 +2790,7 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
            ABI == Kind::KVMHypExecMappings || ABI == Kind::KVMHypIOMappings ||
            ABI == Kind::KVMHypPrivateMapping || ABI == Kind::LockClassInit ||
            ABI == Kind::FrequencyConstraintsInit ||
-           ABI == Kind::DeviceQoSAllocate;
+           ABI == Kind::DeviceQoSAllocate || ABI == Kind::SVEProbeVQs;
   };
   const auto knownABI = [&](AArch64LinuxRoutineABI ABI) {
     // Limit the architecture setup interface and the Bluetooth timestamp

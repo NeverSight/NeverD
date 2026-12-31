@@ -19334,6 +19334,10 @@ function's integer result.
 
 In `CallState`, test the KVM status join with a bypass around a call:
 the following no-argument helper must not require the previous X0.
+Compare the specialized SVE bitmap probe with a live bitmap pointer,
+a length reader that consumes X0 and a similarly named routine. Select
+the probe and its caller separately in the raw Image and relocated ELF.
+Keep the timer predicate and its guarded effect in the void run update.
 Pass 32-bit DRM coefficients and the mixed-width Bluetooth suffix in
 eight-byte slots, leaving the padding unwritten. Verify the signedness,
 number and order of the arguments, including the newer timestamp.
