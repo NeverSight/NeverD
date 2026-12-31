@@ -17945,6 +17945,12 @@ A changed or dropped callee invalidates every reader in its cycle.
 The call site decides which variable arguments it passes. Exclude their
 registers from the initial widths as well as every later update, so a
 recursive caller cannot retain a transient read.
+For an XMM register copied into the return register, a scalar use can
+determine how many bytes the copy reads. Acyclic calls have their callee
+widths on the first visit. In a cycle, propagate observed reads before
+assigning the full vector width to copies that still have no width.
+Evaluate those defaults against the same set of observed reads. A later
+solve must reconsider a default if it contributed to the saved widths.
 For Win64 calls LowToMed publishes those argument registers as CALL inputs.
 SSA then sees a caller's pass-through argument, and HighC passes exactly the
 arguments the callee reads. Stack arguments follow the 32-byte home area.

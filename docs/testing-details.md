@@ -12247,6 +12247,13 @@ owner of the earlier body cannot authorize reuse after a replacement.
 Keep a tail caller alive as its target appears or disappears. Compare
 each result with a fresh solve to check that reusing the other bodies'
 target lists preserves the current tail classification.
+In `CallRegisterUnread`, reverse the addresses of mutually recursive
+callees and change the observed scalar width between retained solves.
+Compare each result with a fresh solve. A second case forwards a return
+through two callers and checks 4, 8 and 16 bytes at each step. Also
+check that a restored stack argument uses the current callee evidence,
+that a saved byte can escape across a backward edge and that rejecting
+a floating result affects only callers that return it.
 Physical-write cases retain restores and writes crossing family boundaries;
 opaque operations, independent roots and exceptional edges invalidate proof.
 Selected, prepared, cached and whole-image runs compare the separate body
