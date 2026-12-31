@@ -96,6 +96,9 @@ inline constexpr size_t kHeldTextBytes = size_t{16} << 20;
 /// one pass to the next, which reads the functions past it again
 /// (FastKept.h): all those of some 45 MB of code.
 inline constexpr size_t kKeptReadingBytes = size_t{512} << 20;
+/// One unrestricted local listing keeps at most this many packed bytes
+/// between its summary and its text. A larger body is read again.
+inline constexpr size_t kLocalKeptReadingBytes = size_t{1} << 20;
 /// What it keeps for each byte of a larger image's code, where that is more:
 /// about half of them. Below a quarter, walking every function first costs
 /// more than it saves.

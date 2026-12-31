@@ -5843,9 +5843,14 @@ llvm::Error run(const BinaryImage &Image,
   std::atomic<size_t> LargeEntry{NoFunction};
   Worker::WalkBuffers SpareWalkBuffers;
   bool Independent = false;
-  // What a pass read that the next can start from. A bounded view reads few
-  // functions, and the walk is of operations.
-  KeptReadings Readings(Only || Walk ? 0 : Count, keptBound(CodeBytes));
+  // A local listing can reuse the same checked body as a whole-image
+  // read, but need only keep one small body. A foreground request must
+  // still charge every walk, and a walk of operations needs the lifts.
+  const size_t KeptBytes = keptBound(CodeBytes);
+  KeptReadings Readings(
+      Budget || Walk ? 0 : Count,
+      Only ? std::min(KeptBytes, fast::limits::kLocalKeptReadingBytes)
+           : KeptBytes);
   // The register cells below 64 each function or what it calls may write.
   std::vector<uint64_t> Writes(Count);
   const auto ResolveWrites = [&] {

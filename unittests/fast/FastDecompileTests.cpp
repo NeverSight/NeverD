@@ -3562,6 +3562,36 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
             std::string::npos);
 }
 
+TEST(FastDecompile, LocalListingsMatchFreshReadsWhenBodiesCannotBeKept) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  for (const auto &[Entry, Name] : Listed) {
+    SCOPED_TRACE(Name);
+    fast::FastDecompileOutput Kept, Fresh;
+    fast::FastDecompileStats A, B;
+    auto Error = fast::fastDecompileFunction(Image, Listed, Entry, Kept, &A);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    fast::setKeptBound(0);
+    Error = fast::fastDecompileFunction(Image, Listed, Entry, Fresh, &B);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Kept.Functions.size(), 1u);
+    ASSERT_EQ(Fresh.Functions.size(), 1u);
+    EXPECT_EQ(Kept.Heading, Fresh.Heading);
+    const auto &Left = Kept.Functions.front();
+    const auto &Right = Fresh.Functions.front();
+    EXPECT_EQ(Left.Text, Right.Text);
+    EXPECT_EQ(Left.LeftOut, Right.LeftOut);
+    EXPECT_EQ(Left.Partial, Right.Partial);
+    EXPECT_EQ(Left.Lines, Right.Lines);
+    EXPECT_EQ(Left.Instructions, Right.Instructions);
+    EXPECT_EQ(A.Instructions, B.Instructions);
+    EXPECT_EQ(A.Operations, B.Operations);
+    EXPECT_EQ(A.Evaluated, B.Evaluated);
+    EXPECT_EQ(A.Rewritten, B.Rewritten);
+  }
+}
+
 TEST(FastDecompile, ReaderKeepsNamesAfterTheInputListChanges) {
   const auto Image = fixtureImage();
   auto Listed = fixtureFunctions();
