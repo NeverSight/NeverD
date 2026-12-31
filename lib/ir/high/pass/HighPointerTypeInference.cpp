@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -571,8 +572,8 @@ public:
     if (Entry.Pointers.empty() && Origins.empty())
       return {};
     std::vector<std::optional<TypeState>> Inputs(Graph.Nodes.size());
-    Inputs[Graph.Entry] = Entry;
     size_t StateEntries = Entry.size();
+    Inputs[Graph.Entry] = std::move(Entry);
     std::deque<size_t> Pending{Graph.Entry};
     std::vector<bool> Queued(Graph.Nodes.size());
     Queued[Graph.Entry] = true;
@@ -582,13 +583,20 @@ public:
       Queued[Index] = false;
       auto Output =
           transfer(Graph.Nodes[Index], Effects[Index], *Inputs[Index]);
-      for (size_t Successor : Graph.Nodes[Index].Successors) {
+      const auto &Successors = Graph.Nodes[Index].Successors;
+      for (size_t I = 0; I < Successors.size(); ++I) {
+        const size_t Successor = Successors[I];
         if (!spend(Output.size() + 1))
           break;
         auto &Input = Inputs[Successor];
         bool Changed = !Input;
         if (!Input) {
-          Input = Output;
+          // The last edge can take the maps. Earlier edges still need
+          // their own copy, even when the same successor occurs twice.
+          if (I + 1 == Successors.size())
+            Input = std::move(Output);
+          else
+            Input = Output;
           StateEntries += Input->size();
         } else {
           const size_t Before = Input->size();
@@ -615,9 +623,10 @@ public:
       return {};
     // Commit only after reaching a fixed point. In particular a loop back edge
     // must be included before a first-iteration pointer fact can type a local.
+    // No edge reads these inputs again. Consume each state as we visit it.
     for (size_t I = 0; I < Graph.Nodes.size() && Complete; ++I)
-      transfer(Graph.Nodes[I], Effects[I], Inputs[I].value_or(TypeState()),
-               true);
+      transfer(Graph.Nodes[I], Effects[I],
+               std::move(Inputs[I]).value_or(TypeState()), true);
     if (!Complete)
       return {};
     for (const auto &Key : Rejected)
