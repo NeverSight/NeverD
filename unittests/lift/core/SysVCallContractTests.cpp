@@ -5744,13 +5744,44 @@ TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
     EXPECT_EQ(declaredParameters(Source, "unmasked"), 3u) << Source;
     EXPECT_EQ(declaredParameters(Source, "ored"), 3u) << Source;
     EXPECT_EQ(declaredParameters(Source, "gapped"), 3u) << Source;
-    // LLVM folds the call to the 4 it returns.
-    if (!LLVM) {
-      EXPECT_NE(body(Source, "callmask").find("0x1234"), std::string::npos)
-          << Source;
-      EXPECT_NE(body(Source, "callword").find("0x12345678"), std::string::npos)
-          << Source;
-    }
+    // A small tail callee can be inlined even before source emission.
+    // Check the complete immediate where the call or its AND consumes it.
+    const auto HasInput = [&](va_t Address, va_t Target, uint64_t Value) {
+      for (const auto &Func : Result.MedFuncs) {
+        if (Func.Entry != Address)
+          continue;
+        for (const auto &Block : Func.Blocks)
+          for (const auto &Op : Block.Ops) {
+            if (Op.Dead || Op.NumInputs < 2)
+              continue;
+            const auto &First = Op.Inputs[0];
+            const auto &Last = Op.Inputs[Op.NumInputs - 1];
+            if (Op.Opcode == NdOp::CALL && First.isConst() &&
+                First.ConstVal == Target && Last.isConst() &&
+                Last.ConstVal == Value)
+              return true;
+            if (Op.Opcode == NdOp::INT_AND && Target == EntryMask &&
+                First.isConst() && Last.isConst() &&
+                ((First.ConstVal == Value && Last.ConstVal == 15) ||
+                 (Last.ConstVal == Value && First.ConstVal == 15)))
+              return true;
+          }
+      }
+      return false;
+    };
+    EXPECT_TRUE(HasInput(CallMask, EntryMask, 0x1234));
+    EXPECT_TRUE(HasInput(CallWord, WordMask, 0x12345678));
+    EXPECT_EQ(declaredParameters(Source, "callmask"), 0u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "callword"), 2u) << Source;
+    compileAndRun(Source + R"(
+int main(void) {
+  if (callmask() != 4 || entrymask(0x123a) != 10)
+    return 1;
+  if (callword(3, 3) != 0x5601 || callword(3, 5) != 0x5600)
+    return 2;
+  return masked(15, 15) != 1 || masked(15, 2) != 0 || caller() != 0;
+}
+)");
     // The bytes masked away leave no trace in the body.
     const std::string Body = body(Source, "masked");
     EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
