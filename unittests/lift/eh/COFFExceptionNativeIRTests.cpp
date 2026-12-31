@@ -1034,12 +1034,20 @@ TEST(COFFExceptionIR, LLVMCNativeMixedDestructorChainPrintsInUnwindOrder) {
   const auto ObjectEnd = Source.find(';', ObjectAt);
   ASSERT_NE(InnerEnd, std::string::npos) << Source;
   ASSERT_NE(ObjectEnd, std::string::npos) << Source;
-  EXPECT_EQ(Source.substr(InnerAt, InnerEnd - InnerAt).find("-32"),
-            std::string::npos)
-      << Source;
-  EXPECT_NE(Source.substr(ObjectAt, ObjectEnd - ObjectAt).find("-32"),
-            std::string::npos)
-      << Source;
+  // The direct funclet receives the frame itself. The destructor receives
+  // the object below that same base, printed as a subtraction (e.g. - 0x20).
+  const llvm::StringRef Text(Source);
+  auto Base = Text.slice(InnerAt, InnerEnd).split('&').second;
+  ASSERT_TRUE(Base.consume_back(")")) << Source;
+  ASSERT_TRUE(Base.starts_with("eh_object_base")) << Source;
+  ASSERT_EQ(Base.find_first_of(" +-()"), llvm::StringRef::npos) << Source;
+  auto Address = Text.slice(ObjectAt, ObjectEnd).split('&').second;
+  ASSERT_TRUE(Address.consume_front(Base)) << Source;
+  ASSERT_TRUE(Address.consume_front(" - ")) << Source;
+  ASSERT_TRUE(Address.consume_back("))")) << Source;
+  uint64_t Distance = 0;
+  ASSERT_FALSE(Address.getAsInteger(0, Distance)) << Source;
+  EXPECT_EQ(Distance, 32u) << Source;
 }
 
 TEST(COFFExceptionIR, LLVMCNativeNestedOutOfLineFuncletsPrintInUnwindOrder) {
