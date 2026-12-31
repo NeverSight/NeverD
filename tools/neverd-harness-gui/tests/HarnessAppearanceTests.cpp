@@ -3884,6 +3884,7 @@ ChatComposer {
   void replyVersionsStayInPlace() {
     checkMainWindow(WindowCheck::ReplyVersions);
   }
+  void independentPassageFollowUp() { checkMainWindow(WindowCheck::Passage); }
   void queueFromBothComposers() { checkMainWindow(WindowCheck::Queue); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -3940,6 +3941,7 @@ private:
     Selection,
     ObjectApproval,
     ReplyVersions,
+    Passage,
     Queue,
     Steering,
     Repeat
@@ -5857,10 +5859,10 @@ private:
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    const bool liveChat = check == WindowCheck::Steering ||
-                          check == WindowCheck::Queue ||
-                          check == WindowCheck::ReplyVersions ||
-                          check == WindowCheck::ObjectApproval;
+    const bool liveChat =
+        check == WindowCheck::Steering || check == WindowCheck::Queue ||
+        check == WindowCheck::ReplyVersions || check == WindowCheck::Passage ||
+        check == WindowCheck::ObjectApproval;
     if (check == WindowCheck::Source || check == WindowCheck::Commands) {
       QFETCH(QString, language);
       QFETCH(QString, theme);
@@ -5927,9 +5929,11 @@ private:
     context->setContextProperty(
         "windowFrame", QVariantMap{{"shadowMargin", 0}, {"maximized", false}});
     context->setContextProperty("startupError", QString{});
-    context->setContextProperty(
-        "initialSidePanel",
-        atStart || check == WindowCheck::SideChat ? "" : "chat");
+    context->setContextProperty("initialSidePanel",
+                                atStart || check == WindowCheck::SideChat ||
+                                        check == WindowCheck::Passage
+                                    ? ""
+                                    : "chat");
     QQmlComponent component(
         &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/Main.qml")));
     std::unique_ptr<QObject> root(component.create());
@@ -6095,6 +6099,94 @@ private:
       QVERIFY(workspace.updateMemorySettings(true, false));
       if (check == WindowCheck::ReplyVersions) {
         checkReplyVersions(*window, engine, appearance, workspace, model);
+        return;
+      }
+      if (check == WindowCheck::Passage) {
+        auto *main = find("requestComposer");
+        QVERIFY(main);
+        main->forceActiveFocus();
+        main->setProperty("text", "Keep my draft.");
+        main->setProperty("cursorPosition", 4);
+        const auto id = workspace.messages().last().toMap()["id"].toString();
+        auto *source = visibleItem(window->contentItem(), "messageText:" + id);
+        QVERIFY(source);
+        QVERIFY(waitForFrame(*window));
+        source->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(source, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 4)));
+        QCOMPARE(source->property("selectedText").toString(), "Only");
+        QVERIFY(source->property("canFollowUp").toBool());
+        QVERIFY(QMetaObject::invokeMethod(source, "followUp"));
+        QTRY_VERIFY(find("passageQuestion") &&
+                    find("passageQuestion")->hasActiveFocus());
+        auto *question = find("passageQuestion");
+        checkNoteSelection(engine, question);
+        QCOMPARE(find("passageQuote")->property("text").toString(), "Only");
+        const auto size = window->size();
+        const auto sideId = workspace.sideChat()->id();
+        const auto count = workspace.messages().size();
+        question->setProperty("text", "What does this mean?");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("passageThread") && source->hasActiveFocus());
+        QCOMPARE(source->property("selectedText").toString(), "Only");
+        const auto badge = [&] {
+          return visibleItem(window->contentItem(), "resumePassage:" + id);
+        };
+        QTRY_VERIFY(badge());
+        QVERIFY(QMetaObject::invokeMethod(badge(), "click"));
+        QTRY_VERIFY(question->hasActiveFocus());
+        QCOMPARE(question->property("text").toString(), "What does this mean?");
+        // Another selection on the same version cannot silently redirect
+        // the unsent question. Explicitly retarget only the quote.
+        source->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(source, "select", Q_ARG(int, 8),
+                                          Q_ARG(int, 12)));
+        QVERIFY(QMetaObject::invokeMethod(source, "followUp"));
+        QTRY_VERIFY(find("replacePassage"));
+        QCOMPARE(find("passageQuote")->property("text").toString(), "Only");
+        QVERIFY(QMetaObject::invokeMethod(find("replacePassage"), "click"));
+        QTRY_COMPARE(find("passageQuote")->property("text").toString(), "main");
+        QCOMPARE(question->property("text").toString(), "What does this mean?");
+        QVERIFY(model.Requests.isEmpty());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(model.Requests.size(), 1);
+        QTRY_VERIFY(find("passageStop"));
+        const auto input =
+            QJsonDocument(model.Requests.first()["input"].toArray()).toJson();
+        QVERIFY(input.contains("main") &&
+                input.contains("What does this mean?"));
+        QVERIFY(!input.contains("Keep my draft.") && !input.contains("Only"));
+        QVERIFY(!workspace.running());
+        model.respond(0, test::answer("A separate **answer**."));
+        QTRY_VERIFY(find("quoteFollowUp"));
+        QTRY_VERIFY(badge() && badge()->property("text").toString() == "1");
+        QCOMPARE(window->size(), size);
+        QCOMPARE(workspace.sideChat()->id(), sideId);
+        QCOMPARE(workspace.sideChats().size(), 1);
+        QCOMPARE(workspace.messages().size(), count);
+        QCOMPARE(main->property("text").toString(), "Keep my draft.");
+        QCOMPARE(main->property("cursorPosition").toInt(), 4);
+        QVERIFY(workspace.draftContext().isEmpty());
+        captureSheet(*window, engine, appearance, "passage-follow-up");
+        question->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("passageThread"));
+        QVERIFY(find("conversationMap"));
+        main->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_L,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("conversationMapSearch") &&
+                    find("conversationMapSearch")->hasActiveFocus());
+        find("conversationMapSearch")->setProperty("text", "what mean");
+        QTRY_COMPARE(find("conversationMapRows")->property("count").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(find("quoteFollowUp"));
+        QVERIFY(QMetaObject::invokeMethod(find("quoteFollowUp"), "click"));
+        QTRY_COMPARE(workspace.draftContext().size(), 1);
+        QCOMPARE(workspace.draftContext().first().toMap()["text"].toString(),
+                 "A separate **answer**.");
+        QCOMPARE(main->property("text").toString(), "Keep my draft.");
+        QCOMPARE(model.Requests.size(), 1);
         return;
       }
       if (check == WindowCheck::ObjectApproval) {
@@ -12158,6 +12250,7 @@ ChatTranscript {
     width: 480; height: 420
     property color neutral: Theme.secondary
     property string attached: ""
+    property string visited: ""
     property string draft: ""
     onReuseRequested: prompt => draft = prompt
     property int reads: 0
@@ -12167,6 +12260,12 @@ ChatTranscript {
         property string toolAccess: "full"
         property var activeProject: ({sessionId: "main"})
         function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
+        function passageThread(request) { return {} }
+        function researchPlan(side) {
+            return {steps: [{title: "Rounding", evidence_ids: ["example"]}],
+                    questions: ["Which units?"]}
+        }
+        function openTextLink(link) { list.visited = link }
         function execution(id) {
             list.reads++
             let rows = []
@@ -12184,7 +12283,7 @@ ChatTranscript {
         turnUsage:{hasExecution:true, executionRows:9, failedTools:1},
         text:"# First\n\n" + "Some text.\n\n".repeat(25) +
              "## Code sample\n\n```js\nlet a = 1;\nlet b = 2;\n```\n\n" +
-             "More text.\n\n".repeat(30) + "## Final\n\nDone."}]
+             "More text.\n\n".repeat(30) + "## Final\n\nDone [1](nd-evidence:/" + "/example)."}]
 }
 )",
         QUrl::fromLocalFile(path).resolved(QUrl("ReplyTest.qml")));
@@ -12321,6 +12420,22 @@ ChatTranscript {
     const auto *outline = visibleItem(&dock, "replyOutline");
     QTRY_VERIFY(outline->mapToScene(QPointF()).y() >= list->height());
     QVERIFY(!find("replyOutline"));
+    // Evidence is searchable by its surrounding prose and follows the
+    // original rendered link rather than guessing from the label.
+    auto *map = visibleItem(&dock, "conversationMap");
+    QVERIFY(map);
+    QVERIFY(QMetaObject::invokeMethod(map, "click"));
+    QTRY_VERIFY(window.activeFocusItem() &&
+                window.activeFocusItem()->objectName() ==
+                    "conversationMapSearch");
+    window.activeFocusItem()->setProperty("text", "done example rounding");
+    auto *rows = visibleItem(window.contentItem(), "conversationMapRows");
+    QVERIFY(rows);
+    QTRY_COMPARE(rows->property("count").toInt(), 1);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(list->property("visited").toString(), "nd-evidence://example");
+    QTRY_COMPARE(eval("itemAtIndex(0).messageBody.selectedText").toString(),
+                 "1");
     list->setProperty("navigationDock",
                       QVariant::fromValue<QQuickItem *>(nullptr));
   }
@@ -12555,6 +12670,23 @@ ChatTranscript {
                  "word");
     QTRY_VERIFY(
         eval("itemAtIndex(0).messageBody.selectedText === ''").toBool());
+    // Rendered ranges tolerate an inserted paragraph, not a new version.
+    eval("messages = [{id:'v',role:'assistant',replyVersion:2,"
+         "text:'Now **word**.'}]");
+    QTRY_VERIFY(eval("itemAtIndex(0)?.entry.id === 'v'").toBool());
+    const auto passage = eval("itemAtIndex(0).messageBody.documentModel."
+                              "selectPassage('v', 2, 4, 'word')");
+    engine.rootContext()->setContextProperty("testPassage", passage);
+    eval("messages = [{id:'v',role:'assistant',replyVersion:2,"
+         "text:'Introduction.\\n\\nNow **word**.'}]");
+    QTRY_VERIFY(eval("itemAtIndex(0).messageBody.length > 20").toBool());
+    QVERIFY(!eval("goToPassage({text:'word', passage:Object.assign({}, "
+                  "testPassage, {version:1})})")
+                 .toBool());
+    QVERIFY(eval("goToPassage({text:'word', passage:testPassage})").toBool());
+    QTRY_VERIFY(eval("itemAtIndex(0).messageBody.selectionStart > 4 && "
+                     "itemAtIndex(0).messageBody.selectedText === 'word'")
+                    .toBool());
   }
 
   void referencePreviewKeepsOriginalText() {

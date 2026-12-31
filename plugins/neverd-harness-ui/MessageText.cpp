@@ -33,6 +33,8 @@ MessageText::MessageText(const AppearanceContext *appearance, QWidget *parent)
     : QTextBrowser(parent), Appearance(appearance), Color(appearance) {
   setObjectName("NeverDHarnessMessageText");
   setOpenLinks(false);
+  setTextInteractionFlags(textInteractionFlags() |
+                          Qt::TextSelectableByKeyboard);
   setFrameShape(NoFrame);
   setDocument(&Renderer.textDocument());
   viewport()->setAutoFillBackground(false);
@@ -233,7 +235,7 @@ void MessageText::contextMenuEvent(QContextMenuEvent *event) {
                     this, [this, pos] { Renderer.copyCodeAt(pos); });
   }
   if (const auto selected = textCursor().selectedText(); !selected.isEmpty()) {
-    menu->addAction(
+    auto *quote = menu->addAction(
         chatIcon("comment", Color("SecondaryText")),
         QCoreApplication::translate("neverd::gui::pluginui::ChatTranscript",
                                     "Quote in reply"),
@@ -241,6 +243,7 @@ void MessageText::contextMenuEvent(QContextMenuEvent *event) {
           QuoteSelection(
               QString(selected).replace(QChar::ParagraphSeparator, '\n'));
         });
+    quote->setEnabled(QuoteEnabled);
   }
   if (ExtendMenu)
     ExtendMenu(*menu);

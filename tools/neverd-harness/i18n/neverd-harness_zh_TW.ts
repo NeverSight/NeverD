@@ -1122,6 +1122,18 @@
         <source>Could not resend this question.</source>
         <translation>無法重新傳送這個問題。</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>對話導覽</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>獨立追問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追問：%1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2935,10 @@ Analysis revision %3 · %4</source>
         <source>Copy file path</source>
         <translation>複製檔案路徑</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>追問這段內容</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3748,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask in side chat</source>
         <translation>在側邊追問</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>單獨追問</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4680,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>仍可查看完整對話。模型上下文空間不足，未包含較早的訊息。</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>對話選段</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>無法儲存追問。</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>無法儲存這份草稿。</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>這次追問未收到完整回答。</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>追問內容已超出模型的上下文視窗。</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8440,29 @@ Install with: %2</source>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>不支援此格式、動圖或過大圖片：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>追問這段內容</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>無法儲存這份草稿。</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>只傳送這段引文和相關追問，不呼叫工具。</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>停止追問</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>改用目前選取內容</translation>
     </message>
 </context>
 </TS>

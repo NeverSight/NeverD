@@ -733,6 +733,143 @@ private slots:
     QVERIFY(workspace.prepareClose());
   }
 
+  void independentPassagesStayWithAnswerVersions() {
+    QTemporaryDir dir;
+    ModelServer server;
+    const auto home = dir.filePath("home");
+    const auto project = dir.filePath("project");
+    const auto protocol = ModelProtocol::Responses;
+    QString error;
+    QVariantMap original;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      workspace.setDraft("Private main question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      server.respond(0, protocol,
+                     "Sensitive prefix. Round down. Private suffix.");
+      QTRY_VERIFY(!workspace.running());
+      const auto row = [&] { return workspace.messages().at(1).toMap(); };
+      const auto id = row()["id"].toString();
+      original = {{"messageId", id},
+                  {"version", 1},
+                  {"start", 18},
+                  {"text", "Round down."},
+                  {"prefix", "Sensitive prefix. "},
+                  {"suffix", " Private suffix."}};
+      const auto thread = [&](const QString &action,
+                              const QString &draft = QString{}) {
+        return workspace.passageThread(
+            {{"action", action}, {"anchor", original}, {"draft", draft}});
+      };
+      const auto opened = thread("open");
+      QVERIFY2(!opened["id"].toString().isEmpty(),
+               qPrintable(opened["error"].toString()));
+      QCOMPARE(server.Requests.size(), 1);
+      workspace.setDraft("Unsent main draft");
+      QVERIFY(!thread("save", "Why?").contains("error"));
+      QCOMPARE(thread("open")["draft"].toString(), "Why?");
+      QTRY_VERIFY(row()["hasFollowUpDraft"].toBool());
+      QSignalSpy updates(&workspace, &WorkspaceClient::passageUpdated);
+      const auto started = thread("send", "Why?");
+      QVERIFY2(started["busy"].toBool(),
+               qPrintable(started["error"].toString()));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!workspace.running());
+      const auto request = server.Requests.at(1);
+      const auto body = QJsonDocument(request).toJson();
+      QVERIFY(body.contains("Round down.") && body.contains("Why?"));
+      QVERIFY(!body.contains("Sensitive prefix") &&
+              !body.contains("Private suffix"));
+      QVERIFY(!body.contains("Private main question") &&
+              !body.contains("Unsent main draft"));
+      QVERIFY(!request.contains("previous_response_id"));
+      QVERIFY(request["tools"].toArray().isEmpty());
+      QVERIFY(thread("open")["busy"].toBool());
+      server.respond(1, protocol, "Only in this thread.");
+      QTRY_VERIFY(!updates.isEmpty() &&
+                  !updates.last().at(0).toMap()["busy"].toBool());
+      QTRY_COMPARE(row()["followUpCount"].toInt(), 1);
+      QCOMPARE(workspace.messages().size(), 2);
+      QCOMPARE(workspace.draft(), "Unsent main draft");
+      QVERIFY(workspace.sideChats().isEmpty());
+      const auto answered = thread("open");
+      QCOMPARE(answered["id"], opened["id"]);
+      QCOMPARE(
+          answered["history"].toList().first().toMap()["answer"].toString(),
+          "Only in this thread.");
+      QCOMPARE(answered["draft"].toString(), QString{});
+      // Explicitly quote back. No surrounding text should be in the main
+      // prompt.
+      workspace.attachAnchoredPassage(original, "Quote", false);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QCOMPARE(workspace.draftContext()
+                   .first()
+                   .toMap()["passage"]
+                   .toMap()["prefix"]
+                   .toString(),
+               "Sensitive prefix. ");
+      workspace.setDraft("Continue the main answer");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      const auto main = QJsonDocument(server.Requests.at(2)).toJson();
+      QVERIFY(!main.contains("Only in this thread.") && !main.contains("Why?"));
+      QVERIFY(!main.contains("passage") && !main.contains("messageId"));
+      // Independent transport: cancelling the follow-up must not cancel the
+      // main question.
+      QVERIFY(thread("send", "Give an example")["busy"].toBool());
+      QTRY_COMPARE(server.Requests.size(), 4);
+      QVERIFY(QJsonDocument(server.Requests.at(3))
+                  .toJson()
+                  .contains("Only in this thread."));
+      QCOMPARE(thread("cancel")["draft"].toString(), "Give an example");
+      QVERIFY(workspace.running());
+      server.respond(2, protocol, "Main answer is done.");
+      QTRY_VERIFY(!workspace.running());
+      QVERIFY(workspace.regenerateAnswer(id, false));
+      QTRY_COMPARE(server.Requests.size(), 5);
+      server.respond(4, protocol, "Round down.");
+      QTRY_VERIFY(!workspace.running());
+      QTRY_COMPARE(row()["replyVersion"].toInt(), 2);
+      QVERIFY(!row().contains("followUpCount"));
+      QVERIFY(thread("open").contains("error"));
+      QVERIFY(workspace.selectReplyVersion(row()["id"].toString(), 0, false));
+      QTRY_COMPARE(row()["followUpCount"].toInt(), 1);
+      QCOMPARE(thread("open")["draft"].toString(), "Give an example");
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    const auto saved =
+        reopened.passageThread({{"action", "open"}, {"anchor", original}});
+    QCOMPARE(saved["history"].toList().size(), 1);
+    QCOMPARE(saved["draft"].toString(), "Give an example");
+    QCOMPARE(server.Requests.size(), 5);
+
+    // A rejected request is not an answer. Preserve both the old answer
+    // and the current question; do not replay it on the user's behalf.
+    QSignalSpy rejected(&reopened, &WorkspaceClient::passageUpdated);
+    const auto retry = reopened.passageThread({{"action", "send"},
+                                               {"anchor", original},
+                                               {"id", saved["id"]},
+                                               {"draft", saved["draft"]}});
+    QVERIFY(retry["busy"].toBool());
+    QTRY_COMPARE(server.Requests.size(), 6);
+    server.sendJson(5, {{"error", QJsonObject{{"message", "denied"}}}}, 400);
+    QTRY_VERIFY(!rejected.isEmpty() &&
+                !rejected.last().at(0).toMap()["busy"].toBool());
+    const auto errorState = rejected.last().at(0).toMap();
+    QVERIFY(!errorState["error"].toString().isEmpty());
+    QCOMPARE(errorState["draft"], saved["draft"]);
+    QCOMPARE(errorState["history"], saved["history"]);
+    QCOMPARE(server.Requests.size(), 6);
+    QVERIFY(reopened.prepareClose());
+  }
+
   void editTranscript_data() {
     QTest::addColumn<bool>("side");
     QTest::newRow("main") << false;

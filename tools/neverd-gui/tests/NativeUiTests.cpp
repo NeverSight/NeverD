@@ -2815,6 +2815,190 @@ private slots:
     QCOMPARE(model.Requests.size(), 4);
   }
 
+  void workbenchPassageThreads_data() {
+    harnessComposerFitsTheWorkbench_data();
+  }
+
+  void workbenchPassageThreads() {
+    QFETCH(int, theme);
+    QFETCH(QString, language);
+    ScopedTestSettings settings("HarnessPassages");
+    QVERIFY(settings.isValid());
+    const auto home = useHarnessHome(settings.filePath("."));
+    auto &palette = Theme::instance();
+    const auto prior = palette.choice();
+    const auto direction = qApp->layoutDirection();
+    const auto restore = qScopeGuard([&] {
+      qApp->setLayoutDirection(direction);
+      palette.setChoice(prior);
+      palette.apply();
+    });
+    QSettings().setValue("ui/language", language);
+    qApp->setLayoutDirection(language == "ar" ? Qt::RightToLeft
+                                              : Qt::LeftToRight);
+    palette.setChoice(Theme::Choice(theme));
+    palette.apply();
+    ModelServer model;
+    QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
+    const QJsonObject profile{
+        {"protocol", "responses"},
+        {"model", "writer"},
+        {"url",
+         QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort())}};
+    QVERIFY(write(settings.filePath("config.json"),
+                  QJsonObject{{"version", 1},
+                              {"projects", QJsonArray{}},
+                              {"generateMemory", false},
+                              {"mcpPath", QStringLiteral(TEST_MCP)},
+                              {"model", profile}}));
+    const auto binary = settings.filePath("notes.bin");
+    QVERIFY(write(binary, QByteArray("notes")));
+    Session session(QStringLiteral(TEST_WORKER));
+    QWidget window;
+    GuiPluginUiHost host(
+        window, session, [&] { return window.rect().adjusted(0, 0, 0, -32); },
+        [](const auto &) {});
+    window.resize(1024, 790);
+    window.show();
+    session.open(binary);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 12000);
+    session.pluginServices().setSelectionProvider([] {
+      return QJsonObject{{"function_address", "0x11000"},
+                         {"selection_text", "main-selection-only"}};
+    });
+    session.pluginServices().refreshContext();
+    ActionRegistry registry;
+    AnalysisPlugins plugins(session, registry, nullptr,
+                            QStringLiteral(TEST_HARNESS_UI), &host);
+    auto *launcher =
+        window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    QVERIFY(panel && launcher);
+    launcher->click();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto button = [panel](const char *name) {
+      return panel->findChild<QAbstractButton *>(QLatin1String(name));
+    };
+    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *composer = panel->findChild<QWidget *>("NeverDHarnessComposer");
+    auto *shelf = panel->findChild<QWidget *>("NeverDHarnessPassage");
+    auto *history = panel->findChild<QScrollArea *>("NeverDHarnessTranscript");
+    auto *field =
+        panel->findChild<QPlainTextEdit *>("NeverDHarnessPassagePrompt");
+    auto *ask = button("NeverDHarnessAskSelection");
+    auto *quote = button("NeverDHarnessQuoteSelection");
+    auto *fresh = button("NeverDHarnessNewChat");
+    QVERIFY(prompt && composer && shelf && history && field && ask && quote &&
+            fresh);
+    QTRY_VERIFY(fresh->isEnabled());
+    prompt->setPlainText("main-question-only");
+    QTest::keyClick(prompt, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 1, 20000);
+    const QString phrase = "向下取整";
+    model.respond(
+        0,
+        answer("最初，向下取整。\n\n" +
+               QStringLiteral("A question about rounding.\n\n").repeated(18) +
+               "第二次，**向下取整**。\n\n" +
+               QStringLiteral("A different paragraph.\n\n").repeated(20)));
+    QTRY_VERIFY(fresh->isEnabled());
+    auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
+    QVERIFY(reply);
+    auto *text = reply->findChild<QTextBrowser *>("NeverDHarnessMessageText");
+    QVERIFY(text);
+    QTRY_VERIFY(text->toPlainText().count(phrase) == 2);
+    const auto occurrence =
+        text->document()->find(phrase, text->document()->find(phrase));
+    QVERIFY(!occurrence.isNull());
+    const auto size = panel->size();
+    const QString draft = "keep main draft";
+    prompt->setPlainText(draft);
+    auto cursor = prompt->textCursor();
+    cursor.setPosition(5);
+    cursor.setPosition(2, QTextCursor::KeepAnchor);
+    prompt->setTextCursor(cursor);
+    auto *bar = history->verticalScrollBar();
+    QTRY_VERIFY(bar->maximum() > 0);
+    bar->setValue(bar->maximum() / 2);
+    text->setFocus();
+    text->setTextCursor(occurrence);
+    QTRY_VERIFY(quote->isVisible() && ask->isVisible());
+    QVERIFY(!shelf->isVisible());
+    captureChat(panel,
+                QString::fromLatin1(QTest::currentDataTag()) + "-selection");
+    quote->click();
+    auto *jump = composer->findChild<QToolButton *>("NeverDHarnessJumpQuote");
+    auto *remove =
+        composer->findChild<QToolButton *>("NeverDHarnessRemoveQuote");
+    QVERIFY(jump && remove);
+    QTRY_VERIFY(jump->isVisible() && remove->isVisible());
+    QCOMPARE(prompt->toPlainText(), draft);
+    QCOMPARE(prompt->textCursor().anchor(), 5);
+    QCOMPARE(prompt->textCursor().position(), 2);
+    bar->setValue(0);
+    jump->click();
+    QTRY_VERIFY(!text->extraSelections().isEmpty());
+    QCOMPARE(text->extraSelections().first().cursor.selectionStart(),
+             occurrence.selectionStart());
+    auto *back = button("NeverDHarnessBackToReading");
+    QTRY_VERIFY(back && back->isVisible());
+    back->click();
+    QTRY_VERIFY(text->extraSelections().isEmpty());
+    remove->click();
+    QVERIFY(!jump->isVisible());
+    bar->setValue(bar->maximum() / 2);
+    const auto reading = bar->value();
+    text->setFocus();
+    text->setTextCursor(QTextCursor(text->document()));
+    text->setTextCursor(occurrence);
+    QTRY_VERIFY(ask->isVisible());
+    ask->click();
+    QTRY_VERIFY(shelf->isVisible() && field->hasFocus() &&
+                !field->isReadOnly());
+    QCOMPARE(shelf->window(), panel->window());
+    QCOMPARE(panel->size(), size);
+    const QString followUp = "follow-up-only";
+    field->setPlainText(followUp);
+    captureChat(panel,
+                QString::fromLatin1(QTest::currentDataTag()) + "-follow-up");
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(shelf->isHidden() && text->hasFocus());
+    QTRY_VERIFY(qAbs(bar->value() - reading) <= 2);
+    QCOMPARE(prompt->toPlainText(), draft);
+    QCOMPARE(prompt->textCursor().position(), 2);
+    const auto resume = [&] { return button("NeverDHarnessResumePassage"); };
+    QTRY_VERIFY(resume() && resume()->isVisible());
+    resume()->click();
+    QTRY_COMPARE(field->toPlainText(), followUp);
+    QCOMPARE(model.Requests.size(), 1);
+    QTest::keyClick(field, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 2, 12000);
+    const auto request = model.Requests.last();
+    QVERIFY(request["tools"].toArray().isEmpty());
+    const auto body = QJsonDocument(request).toJson();
+    QVERIFY(body.contains(followUp.toUtf8()));
+    QVERIFY(body.contains(phrase.toUtf8()));
+    QVERIFY(!body.contains("main-question-only") &&
+            !body.contains("main-selection-only"));
+    QVERIFY(!body.contains("different paragraph") &&
+            !body.contains(draft.toUtf8()));
+    model.respond(1, answer("side-answer-only"));
+    auto *share = button("NeverDHarnessSharePassage");
+    QTRY_VERIFY(share && share->isVisible() && !field->isReadOnly());
+    QCOMPARE(prompt->toPlainText(), draft);
+    QCOMPARE(panel->findChildren<QWidget *>("NeverDHarnessUserMessage").size(),
+             1);
+    captureChat(panel, QString::fromLatin1(QTest::currentDataTag()) +
+                           "-follow-up-answer");
+    share->click();
+    QTRY_VERIFY(prompt->hasFocus());
+    QCOMPARE(prompt->toPlainText(), draft + "\n\n> side-answer-only\n\n");
+    prompt->undo();
+    QCOMPARE(prompt->toPlainText(), draft);
+    QCOMPARE(model.Requests.size(), 2);
+  }
+
   void workbenchUpdatesFollowTheirTurn_data() {
     harnessComposerFitsTheWorkbench_data();
   }

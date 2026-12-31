@@ -42,6 +42,7 @@ def conversation(cli, home, context):
         send(command="initialize", protocol=1, mode="workbench", context=context)
         ready = until("ready")
         assert ready["modelControls"] is True
+        assert ready["passageThreads"] is True
         yield invoke, until, ready
         process.stdin.close()
         assert process.wait(timeout=10) == 0
@@ -448,7 +449,7 @@ def run(cli, root, server, context, attachment):
     with conversation(cli, home, context) as (invoke, until, ready):
         assert "options" not in ready
         entries = until("messages")["entries"]
-        allowed = {"role", "text", "status", "runId", "editKey", "edited"}
+        allowed = {"role", "text", "status", "runId", "editKey", "edited", "passageId"}
         for entry in entries:
             if entry["role"] != "assistant":
                 assert entry["canResend"] and set(entry) <= allowed | {"canResend"}
@@ -473,6 +474,23 @@ def run(cli, root, server, context, attachment):
         question = next(row for row in entries if row["role"] == "user")
         original_count = len(server.requests)
         old_key = question["editKey"]
+        # The saved preview resolves an opaque handle, not the persistent
+        # row ID or the authority to edit. Draft changes are independent of
+        # the main transcript, and never prepare or request a model.
+        assert question["passageId"] and question["passageId"] != old_key
+        anchor = dict(messageId=question["passageId"], version=1,
+                      start=0, text=question["text"], prefix="", suffix="")
+
+        def passage(action, **fields):
+            return result(invoke, until, "passageThread", "",
+                          dict(action=action, anchor=anchor, **fields))
+
+        opened = passage("open")
+        assert not opened["history"] and not opened["draft"] and not opened["busy"]
+        assert passage("send", draft="Not prepared")["error"]
+        assert passage("save", id=opened["id"], draft="Clarify")["draft"] == "Clarify"
+        assert passage("open")["draft"] == "Clarify"
+        assert not passage("save", id=opened["id"], draft="")["draft"]
         invoke("editMessage", "", old_key, "Edited in the workbench")
         edited = until("messages")["entries"][0]
         assert edited["edited"] and edited["text"] == "Edited in the workbench"

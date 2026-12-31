@@ -26,6 +26,7 @@ public:
   void render(const QString &text, int zoom, bool growing);
   QSize minimumSizeHint() const override { return {0, minimumHeight()}; }
   const harness::MarkdownDocument &renderer() const { return Renderer; }
+  bool QuoteEnabled = true;
   std::function<void(const QString &)> QuoteSelection;
   std::function<void(QMenu &)> ExtendMenu;
 

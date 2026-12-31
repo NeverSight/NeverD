@@ -65,7 +65,14 @@ ApplicationWindow {
     property bool projectsExpanded: true
     readonly property bool projectsVisible: !emptyWorkspace && projectsExpanded
     property bool sideOpen: false
-    onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
+    onSideOpenChanged: if (!sideOpen) {
+        if (details.activeView.kind === "passage") {
+            details.passage.flush()
+            mainChat.transcript.keepReadingLine(true)
+            resumeReading(details.passage.origin)
+        }
+        backend.dismissPendingViews()
+    }
     property string menuObject: ""
     property string removeName: ""
     property string removeDirectory: ""
@@ -88,6 +95,7 @@ ApplicationWindow {
     }
     function retraceConversation(index) {
         if (!canVisit || (index !== previousVisit && index !== nextVisit) || index < 0) return
+        if (!details.passage.flush()) return
         const entry = conversationVisits.entries[index]
         pendingVisit = index
         try {
@@ -105,6 +113,7 @@ ApplicationWindow {
     property string noticeText: ""
     property var sideViews: []
     property int sideIndex: 0
+    property string beforePassage: ""
     property string memoryObject: ""
     property string memoryRecordId: ""
 
@@ -132,12 +141,43 @@ ApplicationWindow {
             lastProject = backend.activeId
             lastSession = session
             rememberConversation(lastProject, lastSession)
+            details.passage.clear()
             sideViews = []
             sideIndex = 0
             if (!backend.activeId || !changedProject) sideOpen = false
             else if (sideOpen && !requestedView) requestedView = "files"
         }
         if (requestedView) openSide(requestedView, "")
+    }
+    function resumeReading(origin) {
+        if (origin?.visible) origin.forceActiveFocus()
+        else mainChat.focusContent()
+    }
+    function openPassage(anchor, origin) {
+        if (!details.passage.openFor(anchor, origin)) {
+            noticeText = details.passage.error
+            noticeTimer.restart()
+            return
+        }
+        if (!sideOpen || details.activeView.kind !== "passage") {
+            beforePassage = sideOpen ? details.activeView.key : ""
+            mainChat.transcript.keepReadingLine()
+        }
+        openSide("passage", "")
+        details.passage.focusQuestion()
+    }
+    // A changed answer version is a different source, even if the excerpt
+    // is identical. Retire the old tab; its saved conversation stays put.
+    Connections {
+        target: mainChat.transcript
+        function onMessagesChanged() {
+            const anchor = details.passage.anchor
+            if (!anchor || mainChat.transcript.messages.some(row => row.id === anchor.messageId
+                    && (row.replyVersion || 1) === anchor.version)) return
+            const index = window.sideViews.findIndex(view => view.kind === "passage")
+            details.passage.clear()
+            if (index >= 0) window.dismissSide(index)
+        }
     }
     function openSide(kind, objectId) {
         if (!backend.activeId) return
@@ -167,16 +207,29 @@ ApplicationWindow {
     }
     function dismissSide(index) {
         if (!sideViews[index]) return
+        const passage = sideViews[index].kind === "passage"
+        const origin = passage && sideOpen && sideIndex === index ? details.passage.origin : null
+        if (passage) {
+            if (!details.passage.flush()) return
+            if (origin) mainChat.transcript.keepReadingLine(true)
+            details.passage.clear()
+        }
+        const selected = sideIndex
         const remaining = sideViews.slice()
         remaining.splice(index, 1)
         sideViews = remaining
         if (!remaining.length) {
             sideOpen = false
             sideIndex = 0
-            mainChat.focusContent()
+            if (!origin) mainChat.focusContent()
+        } else if (index !== selected) {
+            sideIndex = selected > index ? selected - 1 : selected
         } else {
-            selectSide(Math.min(index, remaining.length - 1))
+            const previous = origin ? remaining.findIndex(view => view.key === beforePassage) : -1
+            selectSide(previous >= 0 ? previous : Math.min(index, remaining.length - 1))
+            if (origin && !beforePassage) sideOpen = false
         }
+        if (origin) resumeReading(origin)
     }
     function showSettings() {
         if (!window.editingFiles && !settingsDialog.visible) settingsDialog.open()
@@ -246,7 +299,7 @@ ApplicationWindow {
         if (editingFiles) {
             close.accepted = false
             editorHost.item.requestExit(true)
-        } else close.accepted = backend.prepareClose()
+        } else close.accepted = details.passage.flush() && backend.prepareClose()
     }
     Loader {
         id: editorHost
@@ -805,6 +858,7 @@ ApplicationWindow {
                             onOpenRequested: openProjectDialog.open()
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
+                            onPassageRequested: (anchor, origin) => window.openPassage(anchor, origin)
                             onEditRequested: (path, location) => window.beginEditing(path, location, false)
                             onModelSettingsRequested: window.showModelSettings()
                             onEffortRequested: sessionModelDialog.showFor(false, true)
@@ -1027,7 +1081,7 @@ ApplicationWindow {
             z: 2
             automaticWidth: window.compactColumns ? Theme.detailsCompactWidth
                           : ["evidence", "review", "research"].includes(details.activeView.kind) ? 520
-                          : details.activeView.kind === "chat" ? 380 : 324
+                          : ["chat", "passage"].includes(details.activeView.kind) ? 380 : 324
             minimum: Theme.detailsMinimumWidth
             maximum: details.floating ? Math.min(Theme.detailsMaximumWidth, shell.width - 32)
                      : Math.min(Theme.detailsMaximumWidth, shell.width - Theme.spaceSmall
@@ -1035,6 +1089,7 @@ ApplicationWindow {
         }
         backend: controller
         views: window.sideViews
+        transcript: mainChat.transcript
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
         onSearchFilesRequested: filePicker.browse()
         onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)

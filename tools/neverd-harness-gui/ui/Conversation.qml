@@ -7,6 +7,8 @@ Surface {
     id: conversation
     readonly property alias canFind: findBar.available
     readonly property alias finding: findBar.opened
+    readonly property alias transcript: messageList
+    signal passageRequested(var anchor, Item origin)
     readonly property bool readingFile: previewBody.activeFocus || (findBar.inFile && findBar.activeFocus)
     function findInChat() {
         sourceBar.cancel()
@@ -464,6 +466,9 @@ Surface {
             Layout.leftMargin: -readingInset
             Layout.rightMargin: -readingInset
             onReuseRequested: prompt => composer.insertPrompt(prompt)
+            onPassageRequested: (anchor, origin) => conversation.passageRequested(anchor, origin || composer)
+            onArchivedQuoteRequested: ref => draftReferences.previewReference(ref, true)
+            onResearchRequested: conversation.panelRequested("research")
             onFocusComposerRequested: composer.forceActiveFocus()
             backend: conversation.backend
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
@@ -489,6 +494,7 @@ Surface {
             onResumeRequested: conversation.backend.resumeInputQueue()
         }
         ContextChips {
+            id: draftReferences
             Layout.fillWidth: true
             transcript: messageList
             references: conversation.backend.draftContext

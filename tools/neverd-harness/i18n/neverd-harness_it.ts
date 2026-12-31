@@ -1122,6 +1122,18 @@
         <source>Could not resend this question.</source>
         <translation>Non è stato possibile reinviare la domanda.</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>Mappa della conversazione</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Approfondimenti</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Approfondimenti: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2935,10 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Copy file path</source>
         <translation>Copia percorso del file</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Chiedi di questo passaggio</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3748,10 @@ Durante l’analisi puoi chiedere ridenominazioni, commenti o tipi più precisi.
     <message>
         <source>Ask in side chat</source>
         <translation>Chiedi nella chat laterale</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Chiedi a parte</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4680,26 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>La conversazione completa è ancora visibile. I messaggi meno recenti non rientrano più nel contesto del modello.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>Passaggio della conversazione</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>Impossibile salvare l’approfondimento.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Impossibile salvare questa bozza.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>La risposta all’approfondimento è incompleta.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>Gli approfondimenti superano il contesto del modello.</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8440,29 @@ Installa con: %2</translation>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>Immagine non supportata, animata o troppo grande: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Chiedi di questo passaggio</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Impossibile salvare questa bozza.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>Invia solo la citazione e gli approfondimenti. Senza strumenti.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Interrompi approfondimento</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Usa questa selezione</translation>
     </message>
 </context>
 </TS>
