@@ -246,3 +246,10 @@ Stgm, Stzgm, Ldgm,
 // A checked Linux KCFI failure: imm16, X target and X type. A warning
 // resumes at the guarded transfer; the BRK itself is always executed.
 A64_LinuxCFIBreak,
+
+// Dependent read at SP. The input feeds the address dependency; it is
+// neither the address itself nor a fence.
+A64_CounterOrdering,
+
+// A single alternative load: address, access bytes, capability, RCpc.
+A64_LinuxAlternativeLoad,

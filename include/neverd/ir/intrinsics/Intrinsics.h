@@ -666,13 +666,6 @@ enum class Intrinsic : uint16_t {
 #define NEVERD_SPU_EFFECT(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/SPU/Effects.def"
 
-  // Source projection of a dependent AArch64 read at SP. The input is
-  // the value feeding the address dependency, not the address or a fence.
-  A64_CounterOrdering = 18199,
-
-  // A single alternative load: address, access bytes, capability, RCpc.
-  A64_LinuxAlternativeLoad = 18200,
-
   _Count = 21000
 };
 
