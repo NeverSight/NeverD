@@ -3769,8 +3769,8 @@ TEST(X86LinuxKernelSource, I386CloneOmitsOnlyTheReferencedFormal) {
 }
 
 namespace {
-void addCloneSection(BinaryImage &I, const char *Name,
-                     std::vector<uint8_t> Bytes) {
+void addKernelDebugSection(BinaryImage &I, const char *Name,
+                           std::vector<uint8_t> Bytes) {
   Section S;
   S.Name = Name;
   S.FileOff = I.Raw.size();
@@ -3797,7 +3797,7 @@ void addClonePrototype(BinaryImage &I, llvm::StringRef Name,
                  0x24, 0,    0xb,  0xb,  0x3e, 0xb,  0,    0, 5, 0x2e,
                  1,    0x31, 0x13, 0x11, 1,    0x12, 6,    0, 0, 6,
                  5,    0,    0x31, 0x13, 0,    0,    0});
-  addCloneSection(I, ".debug_abbrev", std::move(Abbrev));
+  addKernelDebugSection(I, ".debug_abbrev", std::move(Abbrev));
   const uint8_t Width = I.is64Bit() ? 8 : 4;
   std::vector<uint8_t> Info = {0, 0,     0, 0, 4, 0, 0,    0, 0,
                                0, Width, 1, 2, 0, 4, Word, 7, 2};
@@ -3811,14 +3811,14 @@ void addClonePrototype(BinaryImage &I, llvm::StringRef Name,
   Info.resize(Info.size() + Width - 2);
   Info.insert(Info.end(), {Length, 0, 0, 0, 6, Second, 0, 0, 0, 0, 0});
   Info[0] = static_cast<uint8_t>(Info.size() - 4);
-  addCloneSection(I, ".debug_info", std::move(Info));
+  addKernelDebugSection(I, ".debug_info", std::move(Info));
   std::vector<uint8_t> Ranges(16 + 4 * Width);
   Ranges[0] = static_cast<uint8_t>(Ranges.size() - 4);
   Ranges[4] = 2;
   Ranges[10] = Width;
   Ranges[17] = 0x10;
   Ranges[16 + Width] = Length;
-  addCloneSection(I, ".debug_aranges", std::move(Ranges));
+  addKernelDebugSection(I, ".debug_aranges", std::move(Ranges));
 }
 } // namespace
 
@@ -3942,7 +3942,7 @@ TEST(X86LinuxKernelSource, I386NullSpecializationKeepsAStackPairIntact) {
     // DWARF 4: abstract (word, pointer, word, doubleword). The discarded
     // pointer follows all three live formals in the concrete definition.
     // clang-format off
-    addCloneSection(I, ".debug_abbrev", {
+    addKernelDebugSection(I, ".debug_abbrev", {
         1, 0x11, 1, 0x13, 5, 0, 0,
         2, 0x24, 0, 0xb, 0xb, 0x3e, 0xb, 0, 0,
         3, 0x0f, 0, 0xb, 0xb, 0, 0,
@@ -3977,10 +3977,11 @@ TEST(X86LinuxKernelSource, I386NullSpecializationKeepsAStackPairIntact) {
       Die({8, Removed, 0, 0, 0, uint8_t(K == Nonzero)});
     Die({0, 0});
     Info[0] = uint8_t(Info.size() - 4);
-    addCloneSection(I, ".debug_info", std::move(Info));
-    addCloneSection(I, ".debug_aranges",
-                    {28, 0,    0, 0, 2,   0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
-                     0,  0x10, 0, 0, End, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    addKernelDebugSection(I, ".debug_info", std::move(Info));
+    addKernelDebugSection(I, ".debug_aranges",
+                          {28, 0, 0, 0, 2, 0, 0,    0, 0, 0,   4,
+                           0,  0, 0, 0, 0, 0, 0x10, 0, 0, End, 0,
+                           0,  0, 0, 0, 0, 0, 0,    0, 0, 0});
     const va_t Entries[] = {Target};
     const auto Layout =
         DWARFDebugContext::embeddedI386RegparmParameters(I, Entries);
@@ -7688,6 +7689,41 @@ TEST(X86LinuxKernelSource, I386TraceClockForwardsBothWords) {
   });
 }
 
+TEST(X86LinuxKernelSource, I386FixedClockThroughStaticCall) {
+  // sched_clock forwards EDX:EAX from a patchable call. The initial
+  // implementation proves the result width, not a permanent destination.
+  auto Check = [](const char *Provider, bool Tagged, bool Wide) {
+    SCOPED_TRACE(Provider);
+    SCOPED_TRACE(Tagged);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x55, 0x89, 0xe5, 0xe8, 2,    0,
+                    0,    0,    0x5d, 0xc3, 0xe9, 3,
+                    0,    0,    0,    0x0f, 0xb9, uint8_t(Tagged ? 0xcc : 0xcd),
+                    0x0f, 0x31, 0xc3});
+    markLinkedKernel(I);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Name = "sched_clock";
+    I.Symbols.front().Size = 10;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("__SCT__pv_sched_clock", Entry + 10, 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Provider, Entry + 18, 3, true).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    ASSERT_EQ(x86LinuxStaticCallTarget(I, Entry + 10).has_value(), Tagged);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_TRUE(F.ReturnType);
+      EXPECT_EQ(F.ReturnType->Size, Wide ? 8u : 4u) << C.str();
+      EXPECT_TRUE(C.contains("__SCT__pv_sched_clock(")) << C.str();
+      EXPECT_FALSE(C.contains("native_sched_clock(")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  };
+  Check("native_sched_clock", true, true);
+  Check("native_sched_clock", false, false);
+  Check("ktime_get_with_offset", true, false);
+  Check("other_clock", true, false);
+}
+
 TEST(X86LinuxKernelSource, I386TraceClockKeepsBothProviders) {
   enum Case {
     Match,
@@ -7763,6 +7799,84 @@ TEST(X86LinuxKernelSource, I386TraceClockKeepsBothProviders) {
   }
 }
 
+namespace {
+// A single C compilation unit with two adjacent, fully sized definitions.
+// The wrapper and provider need not use the same argument registers.
+void describeI386PairForwarder(BinaryImage &I, uint8_t WrapperSize,
+                               uint8_t ProviderSize, bool Wrapper,
+                               bool Provider, llvm::ArrayRef<uint8_t> Inputs,
+                               llvm::ArrayRef<uint8_t> Arguments) {
+  markLinkedKernel(I);
+  I.Symbols.front().Name = "wrapper";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = WrapperSize;
+  I.addSymbol("provider", Entry + WrapperSize, ProviderSize, true).Origin =
+      NameOrigin::Stated;
+  addKernelDebugSection(
+      I, ".debug_abbrev",
+      {1,    0x11, 1,    0x13, 5,    0, 0, 2, 0x24, 0,    0x0b, 0x0b, 0x3e,
+       0x0b, 0,    0,    3,    0x2e, 1, 3, 8, 0x11, 1,    0x12, 6,    0x27,
+       0x19, 0x49, 0x13, 0,    0,    4, 5, 0, 0x49, 0x13, 0,    0,    0});
+  std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
+                               4, 1, 2, 0, 2, 4, 7, 2, 8, 7};
+  auto Function = [&](llvm::StringRef Name, uint8_t Offset, uint8_t Size,
+                      bool Wide, llvm::ArrayRef<uint8_t> Parameters) {
+    Info.push_back(3);
+    Info.insert(Info.end(), Name.begin(), Name.end());
+    Info.insert(Info.end(), {0, Offset, 0x10, 0, 0, Size, 0, 0, 0,
+                             uint8_t(Wide ? 17 : 14), 0, 0, 0});
+    for (uint8_t Bytes : Parameters)
+      Info.insert(Info.end(), {4, uint8_t(Bytes == 8 ? 17 : 14), 0, 0, 0});
+    Info.push_back(0);
+  };
+  Function("wrapper", 0, WrapperSize, Wrapper, Inputs);
+  Function("provider", WrapperSize, ProviderSize, Provider, Arguments);
+  Info.push_back(0);
+  Info[0] = uint8_t(Info.size() - 4);
+  addKernelDebugSection(I, ".debug_info", std::move(Info));
+  addKernelDebugSection(
+      I, ".debug_aranges",
+      {28, 0, 0, 0,    2, 0, 0,
+       0,  0, 0, 4,    0, 0, 0,
+       0,  0, 0, 0x10, 0, 0, uint8_t(WrapperSize + ProviderSize),
+       0,  0, 0, 0,    0, 0, 0,
+       0,  0, 0, 0});
+}
+} // namespace
+
+TEST(X86LinuxKernelSource, I386JoinedLiteralAndDirectPair) {
+  // ECX selects either UINT64_MAX or provider(EDX:EAX, ECX, 3).
+  // Both further pairs travel on the stack; the first operand stays put.
+  const auto Check = [](bool Wrapper, bool Provider) {
+    SCOPED_TRACE(Wrapper);
+    SCOPED_TRACE(Provider);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x85, 0xc9, 0x75, 0x0c, 0xb8, 0xff, 0xff, 0xff, 0xff, 0xba,
+                    0xff, 0xff, 0xff, 0xff, 0xeb, 0x0f, 0x6a, 0,    0x6a, 3,
+                    0x6a, 0,    0x51, 0xe8, 4,    0,    0,    0,    0x83, 0xc4,
+                    0x10, 0xc3, 0x03, 0x44, 0x24, 4,    0x13, 0x54, 0x24, 8,
+                    0x03, 0x44, 0x24, 12,   0x13, 0x54, 0x24, 16,   0xc3});
+    describeI386PairForwarder(I, 32, 17, Wrapper, Provider, {8, 4}, {8, 8, 8});
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_TRUE(F.ReturnType);
+      const bool Wide = Wrapper && Provider;
+      EXPECT_EQ(F.ReturnType->Size, Wide ? 8u : 4u) << C.str();
+      EXPECT_EQ(C.contains("int64_t wrapper("), Wide) << C.str();
+      if (Wide) {
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &Call = F.CallInfos.front();
+        EXPECT_EQ(F.Blocks[Call.BlockId].Ops[Call.OpIdx].Output.Size, 8u)
+            << C.str();
+        EXPECT_TRUE(C.contains("int64_t provider(")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  };
+  Check(true, true);
+  Check(false, true);
+  Check(true, false);
+}
+
 TEST(X86LinuxKernelSource, I386GuardedPairNeedsBothDefinitions) {
   // call provider; mov ecx,eax; test ecx,ecx; jne trap; ret; ud2.
   // The return block does not read EDX. A separate unit can still see the
@@ -7775,45 +7889,11 @@ TEST(X86LinuxKernelSource, I386GuardedPairNeedsBothDefinitions) {
          0x85, 0xc9, 0x75, 1,   0xc3, 0x0f, 0x0b,
          0x8d, 0x44, 0x10, 3,   0x90, 0xba, 9,
          0,    0,    0,    0xc3});
-    markLinkedKernel(I);
-    I.Symbols.front().Name = "wrapper";
-    I.Symbols.front().Origin = NameOrigin::Stated;
-    I.Symbols.front().Size = 14;
-    I.addSymbol("provider", Entry + 14, 11, true).Origin = NameOrigin::Stated;
-    auto Add = [&](const char *Name, std::vector<uint8_t> Data) {
-      Section S;
-      S.Name = Name;
-      S.FileOff = I.Raw.size();
-      S.FileSz = S.Size = Data.size();
-      I.Raw.insert(I.Raw.end(), Data.begin(), Data.end());
-      I.Sections.push_back(std::move(S));
-    };
-    // The provider computes eax + edx + 3 and sets edx to 9. Two optional
-    // formal parameters model a regparm call with already bound operands.
-    Add(".debug_abbrev",
-        {1,    0x11, 1,    0x13, 5,    0, 0, 2, 0x24, 0,    0x0b, 0x0b, 0x3e,
-         0x0b, 0,    0,    3,    0x2e, 1, 3, 8, 0x11, 1,    0x12, 6,    0x27,
-         0x19, 0x49, 0x13, 0,    0,    4, 5, 0, 0x49, 0x13, 0,    0,    0});
-    std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
-                                 4, 1, 2, 0, 2, 4, 7, 2, 8, 7};
-    auto Function = [&](llvm::StringRef Name, uint8_t Offset, uint8_t Size,
-                        bool Wide) {
-      Info.push_back(3);
-      Info.insert(Info.end(), Name.begin(), Name.end());
-      Info.insert(Info.end(), {0, Offset, 0x10, 0, 0, Size, 0, 0, 0,
-                               uint8_t(Wide ? 17 : 14), 0, 0, 0});
-      if (Arguments)
-        Info.insert(Info.end(), {4, 14, 0, 0, 0, 4, 14, 0, 0, 0});
-      Info.push_back(0);
-    };
-    Function("wrapper", 0, 14, Wrapper);
-    Function("provider", 14, 11, Provider);
-    Info.push_back(0);
-    Info[0] = uint8_t(Info.size() - 4);
-    Add(".debug_info", std::move(Info));
-    Add(".debug_aranges",
-        {28, 0,    0, 0, 2,  0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0,
-         0,  0x10, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    // Optional words in EAX and EDX model already bound operands.
+    if (Arguments)
+      describeI386PairForwarder(I, 14, 11, Wrapper, Provider, {4, 4}, {4, 4});
+    else
+      describeI386PairForwarder(I, 14, 11, Wrapper, Provider, {}, {});
     return I;
   };
   for (bool Arguments : {false, true})

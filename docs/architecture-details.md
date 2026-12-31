@@ -22864,6 +22864,17 @@ words, not proof that the copy returns them. Check the carriers at every
 exit. Do not infer a pair for an omitted provider from its parent, or
 inherit the parent's parameter list.
 
+For a declared i386 pair returned through a patchable static call, keep
+the slot as the call target. Its tagged, unpatched jump can identify an
+omitted initial provider with a fixed no-argument pair ABI. A narrow or
+argument-taking fixed ABI cannot supply that evidence. Do not chain slots.
+
+At a two-way join, a direct call and a scalar literal can each provide
+both result words. Match the low word to that call's definition and the
+high word to its full EDX clobber on the same predecessor, then verify the
+provider independently. Bound integer operands, including stacked pairs,
+are not a return type. Indirect calls still need the dispatch proof.
+
 At a shared i386 exit, the two words need not both have PHIs. For a
 declared double word, several guards can retain one full literal write
 to EDX. Require the same reaching definition on every normal predecessor;

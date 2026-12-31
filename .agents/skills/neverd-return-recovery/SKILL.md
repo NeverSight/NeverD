@@ -104,6 +104,11 @@ exceptional edge or missing definition. Check the full value in HighC
 and both LLVMC modes after recompilation. For two consecutive 64-bit
 regparm arguments, poison ECX and put the second pair entirely on the
 stack. Test both wrap directions with distinct upper halves.
+For a call joined with a literal, test narrow declarations on either
+side separately. Recompile the wide case with a value that carries out
+of EAX; a callback model that always clears EDX cannot check the result.
+For a patchable clock slot, verify the original slot is still called.
+Try both a damaged tag and an incompatible fixed provider.
 
 When timing source return recovery, enable
 `setSourceReturnProjectionEnabled(true)` and time `LowToMedConverter::convert`

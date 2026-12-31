@@ -1043,13 +1043,12 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         // A guard between call and ret can leave EDX:EAX intact. For
         // declared pair wrappers only, batch the missing provider lookups.
         // Never substitute DWARF for a selected body's exit proof.
-        if (Embedded && !DeclaredPairs.empty()) {
+        if (!DeclaredPairs.empty()) {
           Candidates.clear();
           std::vector<std::pair<va_t, va_t>> StaticCalls;
-          auto External = [&](va_t Target) {
+          auto Omitted = [&](va_t Target) {
             return !ByEntry.contains(Target) &&
-                   !Result.CallUserPrototypes.count(Target) &&
-                   !LinuxCalls->Direct.contains(Target);
+                   !Result.CallUserPrototypes.count(Target);
           };
           for (va_t Entry : DeclaredPairs)
             for (const auto &Block : ByEntry.at(Entry)->Blocks)
@@ -1057,18 +1056,20 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                 if (!NarrowProvider(Op))
                   continue;
                 const va_t Target = Op.Inputs[0].ConstVal;
-                if (!External(Target))
+                if (!Omitted(Target) || LinuxCalls->Direct.contains(Target))
                   continue;
-                Candidates.push_back(Target);
+                if (Embedded)
+                  Candidates.push_back(Target);
                 // A static-call slot has no C definition. Its initial
                 // implementation can corroborate a declared wrapper's
                 // result width. Keep calling the patchable slot itself.
                 if (Op.NumInputs != 1)
                   continue;
                 if (auto Initial = x86LinuxStaticCallTarget(Img, Target);
-                    Initial && External(*Initial)) {
+                    Initial && Omitted(*Initial)) {
                   StaticCalls.emplace_back(Target, *Initial);
-                  Candidates.push_back(*Initial);
+                  if (Embedded && !LinuxCalls->Direct.contains(*Initial))
+                    Candidates.push_back(*Initial);
                 }
               }
           llvm::sort(Candidates);
@@ -1079,6 +1080,13 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             ExternalPairs.insert(Target);
           // Never let one newly accepted slot vouch for another slot.
           std::erase_if(StaticCalls, [&](const auto &Call) {
+            // A fixed nullary clock ABI already describes the initial
+            // provider. Do not look past an incompatible fixed contract.
+            if (const auto It = LinuxCalls->Direct.find(Call.second);
+                It != LinuxCalls->Direct.end())
+              return !LinuxCalls->Pairs.contains(Call.second) ||
+                     !It->second.Arguments.Parameters.empty() ||
+                     It->second.Result != TRI.IntReturnReg;
             return !ExternalPairs.contains(Call.second);
           });
           for (const auto &Call : StaticCalls)

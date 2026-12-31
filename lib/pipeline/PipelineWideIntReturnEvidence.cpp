@@ -309,12 +309,13 @@ class PairReturnEvidence {
                : nullptr;
   }
 
-  // The high word of an untyped callback starts out as a call clobber.
+  // The high word of a narrow call starts out as a call clobber.
   // A declared pair can forward that exact EDX:EAX at a shared exit
   // with a literal or guarded direct pair. Both halves must match.
-  bool forwardsJoinedCallback(
-      const MedBlock &Block, const PhiNode &Low, const PhiNode &High,
-      llvm::function_ref<bool(const MedOp &)> Forward) const {
+  bool
+  forwardsJoinedPair(const MedBlock &Block, const PhiNode &Low,
+                     const PhiNode &High,
+                     llvm::function_ref<bool(const MedOp &)> Forward) const {
     if (Block.Preds.size() != 2 || !Block.ExceptionalPreds.empty() ||
         High.ExceptionalEntry || !Func.UnsafeIndirectBranchAddresses.empty())
       return false;
@@ -346,23 +347,43 @@ class PairReturnEvidence {
       if (It == Definitions.end() || It->second.second != Pred)
         continue;
       const MedOp &Call = *It->second.first;
-      if (Call.Opcode != NdOp::INDIR_CALL || !Call.CallSiteId ||
-          Call.NumInputs != 1 || Call.Inputs[0].isConst() ||
-          Call.Inputs[0].Size != Width || Call.Output.Size != Width ||
-          Call.SourceCallHint || Call.IntegerCallSignature ||
-          Call.ScalarCallSignature || Call.RegisterReturnFields ||
-          Call.PreservesCallerSaved || Call.DoesNotReturn || Call.IsTailCall)
+      if (!Call.CallSiteId || !Call.NumInputs || Call.Output.Size != Width ||
+          Call.SourceCallHint || Call.ScalarCallSignature ||
+          Call.RegisterReturnFields || Call.PreservesCallerSaved ||
+          Call.DoesNotReturn || Call.IsTailCall)
         continue;
       auto Literal = [](const MedVar &V) {
         return V.isConst() &&
                (V.Provenance == ConstantAddressProvenance::Unknown ||
                 V.Provenance == ConstantAddressProvenance::Scalar);
       };
+      const auto ForwardsBoth = [&] {
+        return llvm::any_of(Func.CallClobbers,
+                            [&](const MedCallClobber &C) {
+                              return C.CallSiteId == Call.CallSiteId &&
+                                     !C.PreservedPrefixSize &&
+                                     C.Value == *Second &&
+                                     C.Value.Size == Width;
+                            }) &&
+               Forward(Call);
+      };
+      const bool OtherLiteral = Literal(*OtherLow) && Literal(*OtherHigh);
+      if (Call.Opcode == NdOp::CALL) {
+        // The independently declared direct provider can already have
+        // bound register and stack arguments. They do not describe EDX.
+        if (OtherLiteral && Call.Inputs[0].isConst())
+          return ForwardsBoth();
+        continue;
+      }
       // In regparm(3) a different target register could leave EAX
       // carrying an argument. Require the dispatch itself in EAX.
+      if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+          Call.Inputs[0].isConst() || Call.Inputs[0].Size != Width ||
+          Call.IntegerCallSignature)
+        continue;
       const auto &Arm = *Blocks.at(Pred);
       const MedOp *Dispatch = nullptr;
-      if (Literal(*OtherLow) && Literal(*OtherHigh)) {
+      if (OtherLiteral) {
         if (&Call != &Arm.Ops.front())
           Dispatch = &Call - 1;
       } else {
@@ -376,13 +397,7 @@ class PairReturnEvidence {
           (Dispatch->Inputs[0] != Call.Inputs[0] &&
            Dispatch->Output != Call.Inputs[0]))
         return false;
-      return llvm::any_of(Func.CallClobbers,
-                          [&](const MedCallClobber &C) {
-                            return C.CallSiteId == Call.CallSiteId &&
-                                   !C.PreservedPrefixSize &&
-                                   C.Value == *Second && C.Value.Size == Width;
-                          }) &&
-             Forward(Call);
+      return ForwardsBoth();
     }
     return false;
   }
@@ -400,7 +415,7 @@ class PairReturnEvidence {
             (!PairReturn || P.Output == PairReturn->Inputs[0]))
           FirstWord = &P;
     if (PairReturn && FirstWord && Forward &&
-        forwardsJoinedCallback(*Blocks.at(BlockId), *FirstWord, Phi, Forward))
+        forwardsJoinedPair(*Blocks.at(BlockId), *FirstWord, Phi, Forward))
       return true;
     std::vector<std::pair<MedVar, int>> Pending{{Phi.Output, BlockId}};
     std::set<ValueKey> Seen;
