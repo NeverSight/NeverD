@@ -8950,6 +8950,37 @@ TEST(HighControlFlowSemantics, StackCheckNameDoesNotAuthorizeDeletingCalls) {
   }
 }
 
+TEST(HighControlFlowSemantics, LateLoadWithMaximumIdAndVersion) {
+  constexpr int Last = std::numeric_limits<int>::max();
+  auto Read = assign(0x1000, Last, 0);
+  Read.Dst->Var.SSAVer = Last;
+  Read.Val = HighExpr::makeLoad(local(9), Read.Dst->Type);
+  auto Use = local(Last);
+  Use->Var.SSAVer = Last;
+  HighFunc F;
+  F.Body = {Read, result(0x1004, Use)};
+  ASSERT_TRUE(inlineAdjacentLoads(F));
+  ASSERT_EQ(F.Body.size(), 1u);
+  EXPECT_EQ(F.Body.front().RetVal, Read.Val);
+}
+
+TEST(HighControlFlowSemantics, LiveDefinitionWithMaximumIdAndVersion) {
+  constexpr int Last = std::numeric_limits<int>::max();
+  auto Copy = assign(0x1004, Last, 0);
+  Copy.Dst->Var.SSAVer = Last;
+  Copy.Val = local(1);
+  auto Use = local(Last);
+  Use->Var.SSAVer = Last;
+  HighFunc F;
+  F.Body = {assign(0x1000, 1, 42), Copy, assign(0x1008, Last, 7),
+            result(0x100c, Use)};
+  // Only the last SSA version is live. Follow its input, not version zero.
+  eliminateUnusedValues(F.Body);
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body[0].Dst->Var.Id, 1);
+  EXPECT_EQ(F.Body[1].Dst->Var.SSAVer, Last);
+}
+
 TEST(HighControlFlowSemantics, LiveValueCyclesAndNestedEffectsSurviveDCE) {
   for (unsigned Sink = 0; Sink < 5; ++Sink) {
     SCOPED_TRACE(Sink);
