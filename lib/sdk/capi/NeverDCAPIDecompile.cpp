@@ -2041,26 +2041,16 @@ sourceFunctionView(Session &S, va_t Entry,
                           std::move(Addresses)});
     Start = End;
   }
-  llvm::json::Object Identity = S.functionIdentity(Entry);
-  // Known function identities, including debug-only and C-projected names
-  // that the image's symbol table cannot resolve. Navigation uses the entry;
-  // the symbol remains available for source spelling and editing.
-  llvm::json::Array Renamed;
-  for (const CSourceName &Name : Map.Names)
-    if (Name.TheKind == CSourceName::Kind::Function && Name.Address)
-      Renamed.push_back(
-          llvm::json::Object{{"identifier", Name.Identifier},
-                             {"symbol", jsonSafeText(Name.Symbol)},
-                             {"address", vaHex(*Name.Address)}});
+  const llvm::json::Value Identity(S.functionIdentity(Entry));
   // Both page sizes identify edits against the same original LowIR.
   const auto CallSnapshot = Low ? sourceCallSnapshot(*Low) : std::string();
   const auto Metadata = [&](bool Slim) {
     std::string Text;
     llvm::raw_string_ostream Out(Text);
+    Out.SetBuffered();
     llvm::json::OStream J(Out);
     J.object([&] {
-      J.attribute("function_identity",
-                  llvm::json::Value(llvm::json::Object(Identity)));
+      J.attribute("function_identity", Identity);
       J.attribute("variable_snapshot", Map.VariableSnapshot);
       if (!Slim)
         writeFrameProof(J, S, Source, Low);
@@ -2129,10 +2119,25 @@ sourceFunctionView(Session &S, va_t Entry,
         for (const auto &Reason : Map.StaleVariableTypes)
           J.value(Reason);
       });
-      J.attribute("identifier_symbols",
-                  Slim ? llvm::json::Array() : llvm::json::Array(Renamed));
-      J.attribute("library_regions",
-                  Slim ? llvm::json::Array() : llvm::json::Array(Regions));
+      // Emit function identities directly from the map, including names
+      // known only to the debugger or the C projection. Keep the same
+      // member order as the JSON object writer.
+      J.attributeArray("identifier_symbols", [&] {
+        if (Slim)
+          return;
+        for (const CSourceName &Name : Map.Names)
+          if (Name.TheKind == CSourceName::Kind::Function && Name.Address)
+            J.object([&] {
+              J.attribute("address", vaHex(*Name.Address));
+              J.attribute("identifier", llvm::StringRef(Name.Identifier));
+              J.attribute("symbol", jsonSafeText(Name.Symbol));
+            });
+      });
+      J.attributeArray("library_regions", [&] {
+        if (!Slim)
+          for (const auto &Region : Regions)
+            J.value(Region);
+      });
       const bool Partial = Source.Route == Session::SourceRoute::Partial;
       if (Partial)
         J.attribute("partial", true);
@@ -2154,6 +2159,7 @@ sourceFunctionView(Session &S, va_t Entry,
           S.PipeResult.LibraryRecognitionBudgetExhausted.contains(Entry));
       J.attribute("total_lines", static_cast<int64_t>(View->Rows.size()));
     });
+    Out.flush();
     return Text;
   };
   View->FullMetadata = Metadata(false);

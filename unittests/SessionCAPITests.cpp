@@ -13681,6 +13681,11 @@ TEST_F(SessionCAPITest, SourcePagesKeepEscapedTextAndMetadata) {
   const std::string Last = R"(return "x\\y";)";
   neverd::CSourceMap Map;
   Map.VariableSnapshot = "a\"b\\c\n{}";
+  using Name = neverd::CSourceName;
+  Map.Names = {{Name::Kind::Function, "visit", "a\"b\\c\n", Entry},
+               {Name::Kind::Object, "item", "item", Entry + 1},
+               {Name::Kind::Function, "unknown", "", std::nullopt},
+               {Name::Kind::Function, "finish", "bad\xff", Entry + 2}};
   for (const bool High : {true, false}) {
     const char *Stage = High ? "c" : "llvmc";
     SCOPED_TRACE(Stage);
@@ -13698,6 +13703,19 @@ TEST_F(SessionCAPITest, SourcePagesKeepEscapedTextAndMetadata) {
       const auto *Page = Parsed->getAsObject();
       ASSERT_NE(Page, nullptr);
       EXPECT_EQ(Page->getString("variable_snapshot"), Map.VariableSnapshot);
+      const auto *Symbols = Page->getArray("identifier_symbols");
+      ASSERT_NE(Symbols, nullptr);
+      ASSERT_EQ(Symbols->size(), 2u);
+      const auto *Begin = Symbols->front().getAsObject();
+      const auto *End = Symbols->back().getAsObject();
+      ASSERT_NE(Begin, nullptr);
+      ASSERT_NE(End, nullptr);
+      EXPECT_EQ(Begin->getString("identifier"), "visit");
+      EXPECT_EQ(Begin->getString("address"), neverd::sdk::vaHex(Entry));
+      EXPECT_EQ(Begin->getString("symbol"), Map.Names.front().Symbol);
+      EXPECT_EQ(End->getString("identifier"), "finish");
+      EXPECT_EQ(End->getString("address"), neverd::sdk::vaHex(Entry + 2));
+      EXPECT_EQ(End->getString("symbol"), llvm::json::fixUTF8("bad\xff"));
       EXPECT_EQ(Page->getString("text"), Offset == 0   ? First
                                          : Offset == 1 ? Last
                                                        : std::string());
