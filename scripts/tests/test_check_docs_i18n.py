@@ -509,10 +509,10 @@ class LocalizedSiblingLinkTests(unittest.TestCase):
                             and "docs/ja/gui.md" in error for error in errors), errors)
 
     def test_deep_links_and_the_english_counterpart_stay_on_the_english_page(self) -> None:
-        path = Path("docs/de/testing.md")
+        path = Path("docs/de/testing-details.md")
         text = self.read(path)
         self.assertIn("](../darwin-emulation.md#", text)
-        self.assertIn("](../testing.md)", text)
+        self.assertIn("](../testing-details.md)", text)
         self.assertEqual(self.check({}), [])
 
     def test_an_english_link_is_accepted_while_the_page_is_untranslated(self) -> None:
@@ -1025,9 +1025,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                       "DriverResources.h", "CM_RESOURCE_LIST",
                                       "MmMapIoSpace", "MmMapIoSpaceEx", "MmUnmapIoSpace",
                                       "driver-register-bank-scenario.json")),
-            ("architecture.md", ("DriverResources.def", "KernelMMIO",
+            ("architecture-details.md", ("DriverResources.def", "KernelMMIO",
                                  "KernelModelResources", "UnicornBackend")),
-            ("testing.md", ("DriverResourceScenarioTests.cpp", "KernelMMIOTests.cpp",
+            ("testing-details.md", ("DriverResourceScenarioTests.cpp", "KernelMMIOTests.cpp",
                             "KernelMMIOFailureTests.cpp",
                             "KernelResourceBridgeTests.cpp", "UnicornMMIOTests.cpp",
                             "DriverWDMResourceTests.cpp", "NEVERD_WDM_RESOURCE_FIXTURE",
@@ -1056,9 +1056,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
             ("driver-emulation.md", ("DriverInterrupts.h", "interrupt_events",
                                      "raw_vector", "translated_level", "claimed",
                                      "undelivered_reason", "source_request_index")),
-            ("architecture.md", ("KernelResources", "KernelInterrupts",
+            ("architecture-details.md", ("KernelResources", "KernelInterrupts",
                                   "KernelModelInterruptEvents", "KernelModelInterrupts")),
-            ("testing.md", ("DriverInterruptScenarioTests.cpp", "KernelInterruptsTests.cpp",
+            ("testing-details.md", ("DriverInterruptScenarioTests.cpp", "KernelInterruptsTests.cpp",
                              "KernelInterruptBridgeTests.cpp", "SchedulerInterruptTests.cpp",
                              "DriverWDMInterruptTests.cpp", "NEVERD_WDM_INTERRUPT_CFG_FIXTURE")),
         ):
@@ -1092,9 +1092,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                      "logical_address", "map_registers", "read_memory",
                                      "write_memory", "DmaWritable", "IoGetDmaAdapter",
                                      "GetScatterGatherList", "PutScatterGatherList")),
-            ("architecture.md", ("KernelPhysicalMemory", "KernelDMAEvents",
+            ("architecture-details.md", ("KernelPhysicalMemory", "KernelDMAEvents",
                                   "KernelModelPhysicalMemory", "KernelModelDMATransfers")),
-            ("testing.md", ("DriverDMAScenarioTests.cpp", "KernelPhysicalMemoryTests.cpp",
+            ("testing-details.md", ("DriverDMAScenarioTests.cpp", "KernelPhysicalMemoryTests.cpp",
                              "BackendBackingTests.cpp", "KernelDMATests.cpp",
                              "KernelDMABridgeTests.cpp", "SchedulerDMATests.cpp",
                              "DriverWDMDMATests.cpp", "NEVERD_WDM_DMA_CFG_FIXTURE")),
@@ -1129,9 +1129,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                      "FlushAdapterBuffers", "FreeMapRegisters",
                                      "KeFlushIoBuffers", "CurrentIrp",
                                      "driver-dma-channel-scenario.json")),
-            ("architecture.md", ("KernelDMAChannels", "KernelModelDMAChannels",
+            ("architecture-details.md", ("KernelDMAChannels", "KernelModelDMAChannels",
                                   "DMAAdapterControl")),
-            ("testing.md", ("KernelDMAChannelTests.cpp", "KernelDMAChannelBridgeTests.cpp",
+            ("testing-details.md", ("KernelDMAChannelTests.cpp", "KernelDMAChannelBridgeTests.cpp",
                              "DriverWDMDMAChannelTests.cpp", "NEVERD_WDM_DMA_CHANNEL_CFG_FIXTURE",
                              "test_driver_dma_channel_integration.py")),
         ):
@@ -1166,8 +1166,8 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                      "EXCEPTION_EXECUTE_HANDLER", "GetExceptionCode",
                                      "ProbeForRead", "ProbeForWrite",
                                      "driver-seh-scenario.json")),
-            ("architecture.md", ("KernelGuestException", "X64SEH")),
-            ("testing.md", ("KernelSEHTests.cpp", "KernelExceptionTests.cpp",
+            ("architecture-details.md", ("KernelGuestException", "X64SEH")),
+            ("testing-details.md", ("KernelSEHTests.cpp", "KernelExceptionTests.cpp",
                              "DriverWDMSEHTests.cpp", "NEVERD_WDM_SEH_CFG_FIXTURE",
                              "test_driver_seh_integration.py")),
         ):
@@ -1200,8 +1200,8 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
             ("driver-emulation.md", ("IoInitializeRemoveLockEx", "IoAcquireRemoveLockEx",
                                       "IoReleaseRemoveLockEx", "IoReleaseRemoveLockAndWaitEx",
                                       "STATUS_DELETE_PENDING", "Driver Verifier")),
-            ("architecture.md", ("KernelRemoveLocks",)),
-            ("testing.md", ("KernelRemoveLocksTests.cpp", "KernelRemoveLockBridgeTests.cpp",
+            ("architecture-details.md", ("KernelRemoveLocks",)),
+            ("testing-details.md", ("KernelRemoveLocksTests.cpp", "KernelRemoveLockBridgeTests.cpp",
                             "DriverWDMRemoveLockTests.cpp", "NEVERD_WDM_REMOVE_LOCK_FIXTURE",
                             "NEVERD_WDM_REMOVE_LOCK_CFG_FIXTURE",
                             "NEVERD_WDM_REMOVE_LOCK_DBG_FIXTURE",
@@ -1226,9 +1226,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                       "system_state_after", "reported_device_power",
                                       "DO_POWER_PAGABLE", "DO_POWER_INRUSH",
                                       "driver-power-scenario.json")),
-            ("architecture.md", ("DriverPower.def", "DriverPowerOperation",
+            ("architecture-details.md", ("DriverPower.def", "DriverPowerOperation",
                                  "KernelModelPowerRequests", "KernelModelPowerCompletion")),
-            ("testing.md", ("DriverPowerScenarioTests.cpp", "KernelPowerRequestTests.cpp",
+            ("testing-details.md", ("DriverPowerScenarioTests.cpp", "KernelPowerRequestTests.cpp",
                             "KernelPowerCompletionTests.cpp", "DriverWDMPowerTests.cpp",
                             "NEVERD_WDM_POWER_FIXTURE", "NEVERD_WDM_POWER_CFG_FIXTURE")),
         ):
@@ -1251,11 +1251,11 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                                       "STATUS_RESOURCE_REQUIREMENTS_CHANGED", "0x119",
                                       "provider_present", "bus_received_at_100ns",
                                       "bus_completed_at_100ns", "add_device:<ID>")),
-            ("architecture.md", ("DriverPnp.h", "DeviceLifecycle.def",
+            ("architecture-details.md", ("DriverPnp.h", "DeviceLifecycle.def",
                                  "devicePnpFinalStatusError",
                                  "KernelModelPnpDevices", "KernelModelPnpRequests",
                                  "KernelModelPnpCompletion")),
-            ("testing.md", ("DriverPnpScenarioTests.cpp", "KernelPnpDeviceTests.cpp",
+            ("testing-details.md", ("DriverPnpScenarioTests.cpp", "KernelPnpDeviceTests.cpp",
                             "KernelPnpRequestTests.cpp", "KernelPnpCompletionTests.cpp",
                             "DriverWDMPnpTests.cpp", "NEVERD_WDM_PNP_FIXTURE",
                             "NEVERD_WDM_PNP_CFG_FIXTURE")),
@@ -1288,7 +1288,7 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
             (Path("docs/zh-CN/android.md"), "java_source_count"),
             (Path("docs/zh-CN/android.md"), "dex-code-references"),
             (Path("docs/ja/android.md"), "target_utf16"),
-            (Path("docs/fr/testing.md"), "NEVERD_REFERENCE_TEST_BINARY"),
+            (Path("docs/fr/testing-details.md"), "NEVERD_REFERENCE_TEST_BINARY"),
         ):
             with self.subTest(path=path, token=token):
                 self.assertIn(token, view.read_text(path))
@@ -1644,8 +1644,8 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
             ),
         }
         architecture_paths = (
-            Path("docs/architecture.md"),
-            *(Path(f"docs/{locale}/architecture.md") for locale in i18n.LOCALES),
+            Path("docs/architecture-details.md"),
+            *(Path(f"docs/{locale}/architecture-details.md") for locale in i18n.LOCALES),
         )
         self.assertEqual(i18n.ARCHITECTURE_CAPABILITY_TOKENS, capability_tokens)
         self.assertEqual(i18n.ARCHITECTURE_DOCS, architecture_paths)
@@ -1680,7 +1680,7 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
                         )
 
     def test_matrix_runs_the_architecture_semantic_guard(self) -> None:
-        path = Path("docs/zh-CN/architecture.md")
+        path = Path("docs/zh-CN/architecture-details.md")
         token = "`neverd translate-object`"
         text = i18n.RepositoryView(use_index=False).read_text(path)
         self.assertIn(token, text)
@@ -2261,7 +2261,7 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         )
 
     def test_sbf_ownership_section_mutation_is_wired_into_matrix(self) -> None:
-        path = Path("docs/zh-CN/testing.md")
+        path = Path("docs/zh-CN/testing-details.md")
         source = i18n.RepositoryView(use_index=False).read_text(path)
         headings = list(
             i18n.re.finditer(r"^(#{1,6})\s+([^\n]+)\n", source, flags=i18n.re.MULTILINE)
@@ -2364,7 +2364,7 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         )
 
     def test_sbf_testing_evidence_requires_accept_reject_counts_together(self) -> None:
-        path = Path("docs/zh-CN/testing.md")
+        path = Path("docs/zh-CN/testing-details.md")
         source = i18n.RepositoryView(use_index=False).read_text(path)
         marker = "1,399"
         self.assertEqual(source.count(marker), 1)
@@ -2462,8 +2462,8 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
     def test_every_testing_locale_requires_literal_git_fetch(self) -> None:
         token = "git fetch"
         testing_paths = (
-            Path("docs/testing.md"),
-            *(Path(f"docs/{locale}/testing.md") for locale in i18n.LOCALES),
+            Path("docs/testing-details.md"),
+            *(Path(f"docs/{locale}/testing-details.md") for locale in i18n.LOCALES),
         )
         self.assertIn(token, i18n.TESTING_REQUIRED_TOKENS)
 
@@ -2490,8 +2490,8 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
             *(Path(f"docs/{locale}/evm.md") for locale in i18n.LOCALES),
         )
         testing_paths = (
-            Path("docs/testing.md"),
-            *(Path(f"docs/{locale}/testing.md") for locale in i18n.LOCALES),
+            Path("docs/testing-details.md"),
+            *(Path(f"docs/{locale}/testing-details.md") for locale in i18n.LOCALES),
         )
         view = i18n.RepositoryView(use_index=False)
 
@@ -2555,9 +2555,9 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
 
         paths = (
             Path("docs/evm.md"),
-            Path("docs/testing.md"),
+            Path("docs/testing-details.md"),
             *(Path(f"docs/{locale}/evm.md") for locale in i18n.LOCALES),
-            *(Path(f"docs/{locale}/testing.md") for locale in i18n.LOCALES),
+            *(Path(f"docs/{locale}/testing-details.md") for locale in i18n.LOCALES),
         )
         view = i18n.RepositoryView(use_index=False)
         for path in paths:
