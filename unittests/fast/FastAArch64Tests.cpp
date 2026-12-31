@@ -443,6 +443,43 @@ TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
   EXPECT_NE(Whole.find((**Page).Text), std::string::npos);
 }
 
+TEST(FastAArch64, ExactCalleeViewPreservesTheBudgetBoundaryAcrossReads) {
+  // The branch, add and return each count for discovery, the first
+  // summary and the final read. All three must leave a positive balance.
+  constexpr size_t Budget = fast::limits::kMaxViewInstructions;
+  constexpr size_t Last = (Budget - 1) / 3;
+  for (const size_t Total : {Last, Last + 1, Budget}) {
+    SCOPED_TRACE(Total);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    const va_t Top = 0x405000;
+    std::vector<uint8_t> Code = {0x01, 0x00, 0x00, 0x14}; // b .+4
+    Listed.emplace_back(Top, "enter_leaf");
+    Listed.emplace_back(Top + Code.size(), "long_leaf");
+    for (size_t I = 3; I < Total; ++I)
+      Code.insert(Code.end(), {0x1f, 0x20, 0x03, 0xd5}); // nop
+    Code.insert(Code.end(), {0x00, 0x04, 0x00, 0x11});   // add w0, w0, #1
+    Code.insert(Code.end(), {0xc0, 0x03, 0x5f, 0xd6});   // ret
+    fasttest::mapBytes(Image, ".long", Top,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    Image.Entry = Top;
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Before = Reader.read(AddOne);
+    ASSERT_TRUE(bool(Before)) << llvm::toString(Before.takeError());
+    ASSERT_TRUE(Before->has_value());
+    auto Large = Reader.read(Top);
+    ASSERT_TRUE(bool(Large)) << llvm::toString(Large.takeError());
+    EXPECT_EQ(Large->has_value(), Total == Last);
+    auto After = Reader.read(AddOne);
+    ASSERT_TRUE(bool(After)) << llvm::toString(After.takeError());
+    ASSERT_TRUE(After->has_value());
+    EXPECT_EQ((**After).Text, (**Before).Text);
+    EXPECT_EQ((**After).Lines, (**Before).Lines);
+    EXPECT_EQ((**After).Instructions, (**Before).Instructions);
+  }
+}
+
 TEST(FastAArch64, DeepTailChainYieldsToWholeProgramAnalysis) {
   auto Image = fixtureImage();
   auto Listed = fixtureFunctions();

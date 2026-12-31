@@ -5573,9 +5573,11 @@ llvm::Error run(const BinaryImage &Image,
     const auto Entry = FindDefinition(Address);
     if (!Entry)
       return true;
-    if (Discover && Needed.insert(*Entry).second)
+    if (!Discover)
+      return Needed.contains(*Entry);
+    if (Needed.insert(*Entry).second)
       Selected.push_back(*Entry);
-    return Needed.count(*Entry) != 0;
+    return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
   const auto CheckReads = [&](bool Discover) {
     if (!RemainingInstructions)
@@ -5599,7 +5601,7 @@ llvm::Error run(const BinaryImage &Image,
     }
     Dependencies.Functions.clear();
     Dependencies.Slots.clear();
-    return Selected.size() <= fast::limits::kMaxViewDependencies;
+    return true;
   };
   // A caller can observe a second result without the printer joining
   // the registers into one integer. Track the inputs to that result too.
@@ -5622,23 +5624,33 @@ llvm::Error run(const BinaryImage &Image,
     Facts.Later = ListedDefinition;
     Facts.Dependencies = &Dependencies;
     Names.ImportReads = &Dependencies.Functions;
-    Follow(*Only, true);
+    if (!Follow(*Only, true))
+      return llvm::Error::success();
     llvm::DenseSet<va_t> NoInferredReturns;
     ReadOnlyBytesScope Reads(Fixups);
     Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
              NoInferredReturns, Budget, &Walks);
+    // Discovery also supplies the first summary pass. Its instructions
+    // count twice, and a page needs a positive balance after both. Stop
+    // at the first charge that cannot leave that balance, even for an odd
+    // allowance.
     const size_t Before = RemainingInstructions;
+    const size_t DiscoveryBudget = Before - Before / 2;
+    RemainingInstructions = DiscoveryBudget;
     for (size_t I = 0; I < Selected.size(); ++I) {
       auto &First = FirstSummaries.emplace_back();
       First.Entry = Selected[I];
       Summary &S = First.Result;
       W.readSummary(First.Entry, Facts, S, TrackSecond ? &First.High : nullptr);
+      if (!RemainingInstructions)
+        return llvm::Error::success();
       First.Jumps = W.findings();
       // A partial walk can still name dependencies for the closure.
       if (S.WalkFailed)
         W.walkedCallees(S);
       for (va_t Address : S.Callees)
-        Follow(Address, true);
+        if (!Follow(Address, true))
+          return llvm::Error::success();
       for (va_t Slot : S.SlotCallees)
         Dependencies.Slots.insert(Slot);
       if (!CheckReads(true))
@@ -5646,13 +5658,8 @@ llvm::Error run(const BinaryImage &Image,
       if (S.WalkFailed)
         S.Callees.clear();
     }
-    // The first pass starts with the same call facts and no inferred
-    // nonreturning functions. Keep its previous budget charge so that
-    // the bounded view yields to whole-image analysis at the same limit.
-    const size_t FirstPassCost = Before - RemainingInstructions;
-    if (FirstPassCost >= RemainingInstructions)
-      return llvm::Error::success();
-    RemainingInstructions -= FirstPassCost;
+    const size_t FirstPassCost = DiscoveryBudget - RemainingInstructions;
+    RemainingInstructions = Before - 2 * FirstPassCost;
 
     llvm::sort(Selected);
     Entries = Selected;
