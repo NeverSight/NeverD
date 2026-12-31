@@ -3075,6 +3075,15 @@ class ModuleImageTests(unittest.TestCase):
         for key, value in values.items():
             self.assertEqual(result["environment"][key], value)
 
+    def test_i386_delay_records_keep_64_bit_observations(self):
+        kernel = dict(self.kernel, arch="x86")
+        module = dict(self.module, arch="x86")
+        values = dict(jiffies="0xFFFFFFFF", monotonic_ns=1,
+                      delays=[dict(op="msleep", msecs=5000, elapsed_ns=5000000000, ticks=1500)])
+        result = module_options(kernel, module, {"environment": values})
+        for key, value in values.items():
+            self.assertEqual(result["environment"][key], value)
+
     def test_i386_module_services_have_explicit_policy_and_layouts(self):
         kernel, _ = images("x86")
         module = dict(self.module, arch="x86")

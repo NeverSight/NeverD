@@ -7054,8 +7054,8 @@ A record describes the requested arguments and the observed time until
 the call returned. No host thread sleeps. Only a standalone module without
 `kernel_id` can use these records.
 
-Bind `X64-delay-O2.ko` or `AArch64-delay-O2.ko` as `demo`. The probe
-returns `0x2A` after seven calls. The counter wraps from
+Bind `I386-delay-O2.ko`, `X64-delay-O2.ko` or `AArch64-delay-O2.ko` as
+`demo`. The probe returns `0x2A` after seven calls. The counter wraps from
 `0xFFFFFFFFFFFFFFFE` to 2. The monotonic clock ends at 16,124,018 ns.
 
 ```json
@@ -7065,7 +7065,6 @@ returns `0x2A` after seven calls. The counter wraps from
     "cpu": {"backend": "unicorn"},
     "module_id": "demo",
     "symbol": "guest_delays",
-    "gki": "android16-6.12",
     "jiffies": "0xFFFFFFFFFFFFFFFE",
     "tick_hz": 250,
     "monotonic_ns": 11, "realtime_ns": 22, "boottime_ns": 33,
@@ -7092,7 +7091,7 @@ or 1026 (idle). The observed `elapsed_ns` must cover the requested
 milliseconds or minimum microseconds. It can exceed the range's upper
 bound when rescheduling takes longer. For busy waits, record the actual
 `usecs`, `nsecs` or `xloops` argument. Both
-[x86-64](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/delay.c)
+[x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/lib/delay.c)
 and [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/delay.c)
 can pass a scaled loop count. It does not determine elapsed time.
 
@@ -7102,9 +7101,16 @@ rejects signed overflow across the whole sequence before execution.
 Supply `ticks` on every record exactly when `jiffies` is present. This
 unsigned delta updates the read-only guest counter, with 64-bit wrap.
 A positive `msleep` needs at least one tick. With `tick_hz` the minimum
-is the converted millisecond request. The [selected GKI](android-gki-kernels.md#module-parameters)
-may add one more. The caller supplies the observed delta because the
-tick phase and scheduling latency are unknown.
+uses the guest's millisecond conversion, including its maximum timeout.
+The caller supplies the observed delta because the tick phase and
+scheduling latency are unknown.
+
+On i386, the [range limits](https://github.com/torvalds/linux/blob/v6.12/include/linux/delay.h)
+and busy-wait arguments must fit in 32 bits. `ticks` and `elapsed_ns`
+retain their full width. Reading `jiffies` gives the low word of
+`jiffies_64`. For x86-64 or arm64 you can also set `"gki":"android16-6.12"`
+in this example. Some earlier [GKI versions](android-gki-kernels.md#module-parameters)
+require one more tick for `msleep`.
 
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run

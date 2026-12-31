@@ -4113,7 +4113,9 @@ i386 按来宾字宽处理节拍和饱和边界，非整数比例采用内核生
 
 独立模块可在两次寄存器访问之间回放 `delays` 记录。每条记录分别给出调用参数和实测经过的纳秒数，宿主线程不会休眠。该字段与 `kernel_id` 互斥。
 
-将 `X64-delay-O2.ko` 或 `AArch64-delay-O2.ko` 绑定为 `demo`。示例调用七次后返回 `0x2A`。计数器从 `0xFFFFFFFFFFFFFFFE` 回绕到 2，单调时钟变为 16,124,018 纳秒。
+i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/linux/delay.h)和忙等待参数必须能用 32 位无符号整数表示。`ticks` 和 `elapsed_ns` 保留 64 位，`jiffies` 读取 `jiffies_64` 的低 32 位。毫秒换算的最大超时按来宾字长计算。在 x86-64 和 arm64 上，下面的示例还可以指定 `"gki":"android16-6.12"`。
+
+将 `I386-delay-O2.ko`、`X64-delay-O2.ko` 或 `AArch64-delay-O2.ko` 绑定为 `demo`。示例调用七次后返回 `0x2A`。计数器从 `0xFFFFFFFFFFFFFFFE` 回绕到 2，单调时钟变为 16,124,018 纳秒。
 
 ```json
 {
@@ -4122,7 +4124,6 @@ i386 按来宾字宽处理节拍和饱和边界，非整数比例采用内核生
     "cpu": {"backend": "unicorn"},
     "module_id": "demo",
     "symbol": "guest_delays",
-    "gki": "android16-6.12",
     "jiffies": "0xFFFFFFFFFFFFFFFE",
     "tick_hz": 250,
     "monotonic_ns": 11, "realtime_ns": 22, "boottime_ns": 33,

@@ -481,12 +481,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     const auto Bytes = llvm::fromHex(*H);
     C.RandomBytes.assign(Bytes.begin(), Bytes.end());
   }
-  if (const auto *Records = O->get("delays")) {
-    auto Delays = decodeDelays(*Records, C.Time, C.GKI);
-    if (!Delays)
-      return Delays.takeError();
-    C.Delays = std::move(*Delays);
-  }
   if (C.Entry && !C.Symbol.empty())
     return failure("choose one of symbol and entry");
   if (auto E = boolean(*O, "return_u64", C.ReturnU64))
@@ -529,6 +523,12 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   auto ABI = kernelABI(ISA);
   if (!ABI)
     return ABI.takeError();
+  if (const auto *Records = O->get("delays")) {
+    auto Delays = decodeDelays(*Records, C.Time, C.GKI, ABI->info().wordMax());
+    if (!Delays)
+      return Delays.takeError();
+    C.Delays = std::move(*Delays);
+  }
   for (auto [Value, Wide] : Arguments) {
     if (Wide) {
       auto Words = ABI->u64Words(C.Arguments.size(), Value);
@@ -560,6 +560,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "boottime_ns",
                            "tai_ns",
                            "raw_ns",
+                           "delays",
                            "kernel_page_size",
                            "memory_pages",
                            "bitmap_abi",

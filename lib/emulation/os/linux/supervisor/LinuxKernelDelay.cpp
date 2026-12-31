@@ -25,7 +25,7 @@ constexpr uint32_t TaskIdle = TaskUninterruptible | 0x400;
 constexpr uint64_t NSPerUS = 1000, NSPerMS = 1000000;
 
 llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
-                        const linux_model::GKIContract *GKI) {
+                        const linux_model::GKIContract *GKI, uint64_t WordMax) {
   auto Name = O.getString("op").value_or("");
   D.Function = Name.str();
   auto Elapsed = number(O.get("elapsed_ns"), "elapsed_ns");
@@ -44,6 +44,8 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
     auto Max = number(O.get("max_us"), "max_us");
     if (!Max)
       return Max.takeError();
+    if (*Max > WordMax)
+      return failure("delay range exceeds guest word");
     if (*Min > *Max || *Max > INT64_MAX / NSPerUS || *Elapsed < *Min * NSPerUS)
       return failure("invalid delay range or elapsed_ns below min_us");
     D.First = *Min;
@@ -74,11 +76,13 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
     auto Value = number(O.get(Key), Key);
     if (!Value)
       return Value.takeError();
+    if (*Value > WordMax)
+      return failure("delay argument exceeds guest word");
     D.First = *Value;
     if (Name == "msleep") {
       if (*Value > INT32_MAX || *Elapsed < *Value * NSPerMS)
         return failure("invalid msleep duration or elapsed_ns below msecs");
-      MinimumTicks = D.After.minimumSleepTicks(*Value);
+      MinimumTicks = D.After.minimumSleepTicks(*Value, WordMax);
       if (GKI && GKI->ExtraSleepTick)
         ++MinimumTicks;
     }
@@ -89,7 +93,7 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
       return Ticks.takeError();
     if (*Ticks < MinimumTicks)
       return failure("delay ticks below msleep timeout");
-    // Linux unsigned long jiffies wraps, unlike ktime_t observations.
+    // jiffies_64 wraps at 64 bits. i386 jiffies aliases its low word.
     *D.After.Jiffies += *Ticks;
   } else if (O.get("ticks"))
     return failure("delay ticks require jiffies");
@@ -107,7 +111,7 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
 
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
-             const linux_model::GKIContract *GKI) {
+             const linux_model::GKIContract *GKI, uint64_t WordMax) {
   const auto *A = Input.getAsArray();
   if (!A || A->empty() || A->size() > MaxDelays)
     return failure("delays requires 1 to 4096 records");
@@ -119,7 +123,7 @@ decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
       return failure("expected a delay object");
     KernelDelay D;
     D.After = Records.empty() ? Initial : Records.back().After;
-    if (auto E = decodeDelay(*O, D, GKI))
+    if (auto E = decodeDelay(*O, D, GKI, WordMax))
       return std::move(E);
     Records.push_back(std::move(D));
   }

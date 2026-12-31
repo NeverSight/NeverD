@@ -3024,7 +3024,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
                        "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz",
-                       "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns",
+                       "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",

@@ -241,7 +241,7 @@ struct KernelHeap {
 struct KernelTime {
   std::optional<uint64_t> Jiffies, TickHz;
   std::optional<uint64_t> MonotonicNS, RealtimeNS, BoottimeNS, TAINs, RawNS;
-  uint64_t minimumSleepTicks(uint32_t Msecs) const;
+  uint64_t minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const;
 };
 
 /// One closed Open Firmware property set per node. A device, its fwnode
@@ -339,7 +339,7 @@ struct KernelDelay {
 };
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
-             const linux_model::GKIContract *GKI);
+             const linux_model::GKIContract *GKI, uint64_t WordMax);
 
 /// One observed access to a driver-owned register map. Map identifies
 /// the opaque guest pointer, never an address to access on the host.

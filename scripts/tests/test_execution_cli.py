@@ -2203,7 +2203,7 @@ class ExecutionCLI(unittest.TestCase):
         directory = Path(OPTIONS.kernel_fixtures).resolve()
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
-                           "timers", "time", "delayed_work", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
+                           "timers", "time", "delay", "delayed_work", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
                            "user_buffer", "scan", "numbers", "tokens") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",

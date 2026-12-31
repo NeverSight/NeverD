@@ -10,10 +10,10 @@ section(".modinfo") static const
 section(".gnu.linkonce.this_module") Word descriptor;
 
 extern volatile Word jiffies;
-extern volatile Word jiffies_64;
-extern long ktime_get(void);
-extern long ktime_get_with_offset(int);
-extern Word ktime_get_raw_fast_ns(void);
+extern volatile unsigned long long jiffies_64;
+extern long long ktime_get(void);
+extern long long ktime_get_with_offset(int);
+extern unsigned long long ktime_get_raw_fast_ns(void);
 extern void msleep(unsigned);
 extern void usleep_range(Word, Word);
 extern void usleep_range_state(Word, Word, unsigned);
@@ -52,6 +52,13 @@ Word guest_sleep(unsigned msecs) {
 Word guest_range(Word min, Word max, unsigned state) {
   usleep_range_state(min, max, state);
   return ktime_get();
+}
+
+unsigned long long guest_wait_ticks(Word loops) {
+  __const_udelay(loops);
+  if (jiffies != (Word)jiffies_64)
+    return 0;
+  return jiffies_64;
 }
 
 Word guest_interruptible(void) { return msleep_interruptible(10); }

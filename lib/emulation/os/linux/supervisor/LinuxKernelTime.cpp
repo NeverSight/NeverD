@@ -159,9 +159,9 @@ llvm::Expected<uint64_t> sample(const KernelTime &Time, llvm::StringRef Name,
 }
 } // namespace
 
-uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs) const {
+uint64_t KernelTime::minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const {
   // A positive timeout needs at least one tick even without CONFIG_HZ.
-  return TickHz ? toTicks(Msecs, *TickHz, Millis, UINT64_MAX)
+  return TickHz ? toTicks(Msecs, *TickHz, Millis, WordMax)
                 : uint64_t(Msecs != 0);
 }
 

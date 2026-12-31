@@ -237,6 +237,8 @@ protected:
   void checkTargetFabrics();
   void checkIRQDomains();
   void checkTimerWheel();
+  void checkDelays();
+  void checkDelayMismatch();
   void checkFixedTime();
   void checkTimeErrors();
   void checkRoundedJiffies();
@@ -11114,7 +11116,15 @@ TEST_P(LinuxKernelExecution,
 }
 
 TEST_P(LinuxKernelExecution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {
-  const auto Fields = R"(,"symbol":"guest_delays","gki":"android16-6.12",
+  checkDelays();
+}
+TEST_P(LinuxI386Execution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {
+  checkDelays();
+}
+
+void LinuxKernelExecution::checkDelays() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const auto Fields = R"(,"symbol":"guest_delays",
     "jiffies":"0xfffffffffffffffe","tick_hz":250,"monotonic_ns":11,
     "realtime_ns":22,"boottime_ns":33,"tai_ns":44,"raw_ns":55,
     "delays":[
@@ -11128,10 +11138,13 @@ TEST_P(LinuxKernelExecution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {
     ])";
   for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
     SCOPED_TRACE(Fixture);
-    auto Scene = create(Fixture, Fields);
+    auto Scene =
+        create(Fixture, std::string(Fields) +
+                            (I386 ? "" : R"(,"gki":"android16-6.12")"));
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Space = llvm::cantFail(Scene->ResolveSpace("kernel"));
-    EXPECT_EQ(word(*Scene->Run, JiffiesBase), UINT64_MAX - 1);
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase),
+              (I386 ? UINT32_MAX : UINT64_MAX) - 1);
     auto E = Scene->Run->run();
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
@@ -11151,6 +11164,56 @@ TEST_P(LinuxKernelExecution, DelaysAdvanceObservedClocksAndReadOnlyTicks) {
     EXPECT_EQ(word(*Scene->Run, JiffiesBase), 2u);
     EXPECT_FALSE(llvm::cantFail(Space->canAccess(JiffiesBase, 8, Write)));
   }
+}
+
+TEST_P(LinuxI386Execution, DelayArgumentsUseWordsAndTicksKeepTheirHighHalf) {
+  for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, R"(,"symbol":"guest_wait_ticks",
+      "arguments":["0xffffffff"],"return_u64":true,
+      "jiffies":"0xffffffff","monotonic_ns":"0xffffffff",
+      "delays":[{"op":"__const_udelay","xloops":"0xffffffff",
+                 "elapsed_ns":"0x100000004","ticks":"0x100000003"}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x200000002");
+    EXPECT_EQ(O.getString("jiffies"), "0x200000002");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x200000003");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 2u);
+  }
+  for (
+      auto Record :
+      {R"({"op":"usleep_range","min_us":1,"max_us":4294967296,"elapsed_ns":1000})",
+       R"({"op":"__udelay","usecs":4294967296,"elapsed_ns":0})",
+       R"({"op":"__ndelay","nsecs":4294967296,"elapsed_ns":0})",
+       R"({"op":"__const_udelay","xloops":4294967296,"elapsed_ns":0})"}) {
+    auto Scene =
+        create("delay-O0.ko", std::string(R"(,"delays":[)") + Record + "]");
+    ASSERT_FALSE(bool(Scene)) << Record;
+    EXPECT_NE(llvm::toString(Scene.takeError()).find("exceeds guest word"),
+              std::string::npos);
+  }
+}
+
+TEST_P(LinuxI386Execution, SleepMinimumUsesGuestMaxJiffyOffset) {
+  // At 2000 Hz this request exceeds the i386 MAX_JIFFY_OFFSET.
+  const std::string Request =
+      R"(,"symbol":"guest_sleep","arguments":[600000000],
+    "tick_hz":2000,"jiffies":0,"delays":[{"op":"msleep",
+    "msecs":600000000,"elapsed_ns":600000000000000,"ticks":)";
+  auto Short = create("delay-O2.ko", Request + "1073741821}]");
+  ASSERT_FALSE(bool(Short));
+  EXPECT_NE(llvm::toString(Short.takeError()).find("below msleep timeout"),
+            std::string::npos);
+  auto Scene = create("delay-O2.ko", Request + "1073741822}]");
+  ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+  auto E = llvm::cantFail(Scene->Run->run());
+  ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+  EXPECT_EQ(report(*Scene).getAsObject()->getString("return_value"),
+            "0x3FFFFFFE");
 }
 
 TEST_P(LinuxKernelExecution, SleepTimeoutFollowsTheSelectedGKI) {
@@ -11206,6 +11269,13 @@ TEST_P(LinuxKernelExecution, DelayCursorPersistsAcrossNestedCalls) {
 }
 
 TEST_P(LinuxKernelExecution, DelayMismatchDoesNotAdvanceOrConsume) {
+  checkDelayMismatch();
+}
+TEST_P(LinuxI386Execution, DelayMismatchDoesNotAdvanceOrConsume) {
+  checkDelayMismatch();
+}
+
+void LinuxKernelExecution::checkDelayMismatch() {
   const std::string Fields = R"(,"jiffies":7,"monotonic_ns":13,
     "delays":[{"op":"usleep_range_state","min_us":1,"max_us":2,"state":2,"elapsed_ns":1300,"ticks":1}])";
   for (auto Request : {R"(,"symbol":"guest_range","arguments":[0,2,2])",

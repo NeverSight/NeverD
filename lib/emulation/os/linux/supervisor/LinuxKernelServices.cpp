@@ -98,6 +98,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "__ktime_get_real_seconds" || Name == "ns_to_timespec64" ||
       Name.starts_with("jiffies_to_") || Name.ends_with("_to_jiffies") ||
       Name == "nsecs_to_jiffies64";
+  const bool Delay = !Delays.empty() &&
+                     (Name == "msleep" || Name.starts_with("usleep_range") ||
+                      Name.ends_with("delay"));
   const bool USB = Name == "usb_control_msg" ||
                    Name == "usb_control_msg_send" ||
                    Name == "usb_control_msg_recv";
@@ -225,7 +228,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !TimeHelper && !KernelDMI::handles(Name) &&
+      !TimeHelper && !Delay && !KernelDMI::handles(Name) &&
       !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
       !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
@@ -608,9 +611,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
        Name.starts_with("device_property_") ||
        Name.starts_with("fwnode_property_")))
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
-  if (!Delays.empty() &&
-      (Name == "msleep" || Name.starts_with("usleep_range") ||
-       Name.ends_with("delay")))
+  if (Delay)
     return delayCall(CPU, Name, Args[0], Args[1], Args[2]);
   if (Name == "__init_rwsem")
     return initRWSem(CPU, Info, Args[0]);
