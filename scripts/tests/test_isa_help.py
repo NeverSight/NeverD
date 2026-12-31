@@ -197,6 +197,11 @@ class RecordedExamples(unittest.TestCase):
     def test_sbf_examples_are_reproduced(self):
         self.check_family("sbf")
 
+    def test_bytecode_examples_are_reproduced(self):
+        for family in ("jvm", "dex", "python", "lua", "luajit", "luau",
+                       "luastack", "wasm", "cil"):
+            self.check_family(family)
+
 
 class LabelDetection(unittest.TestCase):
     """An example that defines a label branches, so it is assembled into an object file and linked."""

@@ -200,4 +200,4 @@
 "ifnull",
 "ifnonnull",
 "goto_w",
-"MAX",
+"jsr_w",

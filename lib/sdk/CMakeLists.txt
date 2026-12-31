@@ -113,7 +113,8 @@ endif()
 # The instruction reference (resources/isa), embedded so a lookup reads no file
 # at run time. common.json holds the labels, categories and spelling notes
 # every reply uses; each other document is one instruction-set family.
-set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf)
+set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf
+    jvm dex python lua luajit luau luastack wasm cil)
 set(NEVERD_ISA_HELP_DIR "${CMAKE_CURRENT_BINARY_DIR}/isa")
 set(NEVERD_ISA_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
