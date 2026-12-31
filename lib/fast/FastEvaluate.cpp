@@ -1143,21 +1143,77 @@ uint64_t BlockEvaluator::releasedNext(const ExploredInstruction &Insn) const {
            Registers.locate(Var.Offset, Cell, Within) &&
            Cell == Registers.StackPointer && Within == 0;
   };
-  // A release is the instruction's only operation on stack-only
-  // targets. In particular a load with post-increment also raises the
-  // stack pointer but reads a local instead of releasing arguments.
-  const auto Ops = Function->Ops[*Next];
-  if (callerReleasesArguments() && Ops.size() != 1)
-    return 0;
   // The first write of the stack pointer adds the bytes to it as the call
   // left it: LEAVE first gives it the frame register's value.
-  for (const WalkOp &Op : Ops) {
+  for (const WalkOp &Op : Function->Ops[*Next]) {
     if (!IsStackPointer(Op.Output))
       continue;
     if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
         IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst())
       return Op.Inputs[1].Offset;
     return 0;
+  }
+  return 0;
+}
+
+// On a caller-cleanup convention a result can be used before the
+// outgoing words are released. Stop at the next call or control transfer.
+// Only pass a read if its address proves it lies above all released bytes.
+uint64_t BlockEvaluator::releasedInBlock() const {
+  const Block &B = Graph->Blocks[Current];
+  const uint64_t SP = Registers.cellOffset(Registers.StackPointer);
+  const unsigned Width = Registers.AddressBytes;
+  const auto Touches = [&](const WalkVar &V) {
+    return V.isReg() && V.Size && V.Offset < SP + Width &&
+           V.Offset + V.Size > SP;
+  };
+  const WalkVar Stack = WalkVar::reg(SP, Width);
+  uint64_t Available = fast::limits::kMaxStackReach;
+  for (uint32_t I = Instruction; I < B.First + B.Count; ++I) {
+    const ExploredInstruction &Next = Function->Instructions[I];
+    if (Next.Gap || Next.Calls || Next.Leaves != Transfer::None)
+      return 0;
+    const auto Ops = Function->Ops[Next];
+    std::optional<WalkVar> Address;
+    for (const WalkOp &Op : Ops) {
+      if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+          Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
+          Op.Bind == WalkOp::Binding::None) {
+        const uint64_t Offset = Op.Inputs[1].Offset;
+        // The adjustment must stand alone. A load with post-increment
+        // raises the stack pointer too, but reads a saved value.
+        if ((Ops.size() == 1 && Op.Output == Stack) ||
+            (Ops.size() == 2 && &Op == &Ops.front() && Op.Output.isTemp() &&
+             Ops.back().Opcode == NdOp::COPY && Ops.back().NumInputs == 1 &&
+             Ops.back().Inputs[0] == Op.Output && Ops.back().Output == Stack))
+          return Offset <= Available ? Offset : 0;
+        if (Address || !Op.Output.isTemp() || Op.Output.Size != Width ||
+            Offset >= fast::limits::kMaxStackReach)
+          return 0;
+        Address = Op.Output;
+        Available = std::min(Available, Offset);
+        continue;
+      }
+      if (Touches(Op.Output))
+        return 0;
+      for (unsigned K = 0; K < Op.NumInputs; ++K)
+        if (Touches(Op.Inputs[K]))
+          return 0;
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 && Address &&
+          Op.Inputs[0] == *Address) {
+        Address.reset();
+        continue;
+      }
+      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 3 &&
+          Op.Inputs[0].isConst() &&
+          Op.Inputs[0].Offset ==
+              static_cast<uint64_t>(Intrinsic::RequireAligned))
+        continue;
+      if (!isPure(Op.Opcode) && Op.Opcode != NdOp::NOP)
+        return 0;
+    }
+    if (Address)
+      return 0;
   }
   return 0;
 }
@@ -1931,7 +1987,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // found it where no path from the function's start to the block may have
   // written it.
   const bool Pushed = Registers.ArgumentsOnStack;
-  // A caller that immediately releases its arguments can also show
+  // A caller that releases its arguments in this block can also show
   // them. Require every released word to have been stored in this block,
   // below the entry stack pointer. Adjacent locals are still live.
   // On a tail jump the caller has no return site at which to release
@@ -3847,7 +3903,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           stackProbeBytes(Body->Statements[Id]) == NoValue) {
         unsigned Released = 0;
         if (callerReleasesArguments()) {
-          const uint64_t Bytes = releasedNext(Insn);
+          const uint64_t Bytes = releasedInBlock();
           const unsigned Word = Registers.stackWord();
           if (Bytes % Word == 0 &&
               Bytes / Word <= fast::limits::kMaxStackArguments)

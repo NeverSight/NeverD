@@ -359,6 +359,52 @@ TEST(FastM68K, LocalCallsKeepOnlyTheWordsReleasedByTheCaller) {
   EXPECT_EQ(Run(), Out);
 }
 
+TEST(FastM68K, ACallerMayReleaseWordsAfterIndependentWork) {
+  const auto Check = [](llvm::ArrayRef<uint8_t> Bytes, bool Argument) {
+    const auto Image = image(Bytes);
+    const auto Target = Image.Entry + Bytes.size() - 4;
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "caller"}, {Target, "work"}}, Image.Entry,
+            Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(Argument ? "work(stack_4)" : "work()"),
+              std::string::npos)
+        << Text;
+  };
+  // Each caller starts with move.l 4(sp),-(sp) and bsr.s work.
+  // addq.l #1,d0; addq.l #4,sp; rts
+  Check({0x2f, 0x2f, 0, 4, 0x61, 6, 0x52, 0x80, 0x58, 0x8f, 0x4e, 0x75, 0x70, 3,
+         0x4e, 0x75},
+        true);
+  // add.l 8(sp),d0; addq.l #4,sp; rts (reads above the released word)
+  Check({0x2f, 0x2f, 0, 4, 0x61, 8, 0xd0, 0xaf, 0, 8, 0x58, 0x8f, 0x4e, 0x75,
+         0x70, 3, 0x4e, 0x75},
+        true);
+  // lea 4(sp),sp; rts
+  Check({0x2f, 0x2f, 0, 4, 0x61, 6, 0x4f, 0xef, 0, 4, 0x4e, 0x75, 0x70, 3, 0x4e,
+         0x75},
+        true);
+  // add.l (sp),d0; addq.l #4,sp; rts (reads the saved local)
+  Check({0x2f, 0x2f, 0, 4, 0x61, 6, 0xd0, 0x97, 0x58, 0x8f, 0x4e, 0x75, 0x70, 3,
+         0x4e, 0x75},
+        false);
+  // add.l 2(sp),d0; addq.l #4,sp; rts (overlaps the saved local)
+  Check({0x2f, 0x2f, 0, 4, 0x61, 8, 0xd0, 0xaf, 0, 2, 0x58, 0x8f, 0x4e, 0x75,
+         0x70, 3, 0x4e, 0x75},
+        false);
+  // move.l d0,(sp); addq.l #4,sp; rts (writes over the saved local)
+  Check({0x2f, 0x2f, 0, 4, 0x61, 6, 0x2e, 0x80, 0x58, 0x8f, 0x4e, 0x75, 0x70, 3,
+         0x4e, 0x75},
+        false);
+  // lea 8(sp),a1; addq.l #4,sp; rts (address escapes)
+  Check({0x2f, 0x2f, 0, 4, 0x61, 8, 0x43, 0xef, 0, 8, 0x58, 0x8f, 0x4e, 0x75,
+         0x70, 3, 0x4e, 0x75},
+        false);
+}
+
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
   const auto Check = [](llvm::ArrayRef<uint8_t> Bytes) {
     const auto Image = image(Bytes);

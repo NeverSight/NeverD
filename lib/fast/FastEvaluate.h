@@ -904,8 +904,8 @@ private:
   /// transfer statement \p Id the words of them it lists, which start at
   /// \p StackPointer, what that register holds there. \p Leaves says that it
   /// is a jump that leaves the function, not a call.
-  /// For a call, Released is the number of outgoing words its next
-  /// instruction gives back on a stack-only, caller-cleanup convention.
+  /// For a call, Released is the number of outgoing words its block
+  /// gives back on a stack-only, caller-cleanup convention.
   void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer,
                           unsigned Released = 0);
   bool callerReleasesArguments() const {
@@ -1154,6 +1154,9 @@ private:
   /// Bytes added to the stack pointer by the next instruction, or zero
   /// if it shows no such adjustment.
   uint64_t releasedNext(const ExploredInstruction &Insn) const;
+  /// Bytes a caller releases after the call, possibly after working
+  /// on its result without touching the outgoing words.
+  uint64_t releasedInBlock() const;
   /// Every path from the instruction after this call replaces the stack
   /// pointer before reading it. Cache the answer at block entries only
   /// when the question crosses a block boundary.
