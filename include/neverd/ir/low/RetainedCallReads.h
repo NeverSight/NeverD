@@ -28,6 +28,9 @@ struct RetainedCallReads {
     std::weak_ptr<const LocalRegisterEffect> Owner;
     std::optional<GPRFamilyMask> Writes;
     bool SavesVectorArguments = false;
+    // Recompute a default return width after explicit reads stabilize.
+    // Seeding a later solve with it would make it look like an observation.
+    bool ReturnDefault = false;
     enum { None, Complete, Partial } Kind = None;
     GPRReadWidths Widths{};
     // Only bodies with no tail classification to redo can refer to a row.

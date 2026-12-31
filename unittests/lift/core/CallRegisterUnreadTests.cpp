@@ -2039,6 +2039,89 @@ TEST(CallRegisterUnread, ASavedVectorArgumentIsRead) {
         << K;
 }
 
+TEST(CallRegisterUnread, ARecursiveScalarUsePrecedesTheReturnCopyDefault) {
+  // The caller copies XMM2 to XMM0, then either returns it or passes it
+  // through a pair of mutually recursive functions. A known scalar read of
+  // XMM0 gives the width of the copy, just as a local read would.
+  constexpr uint8_t Result = kX64VectorFamilyBase, Source = Result + 2;
+  constexpr va_t Caller = 0x3000;
+  constexpr auto Volatile = GPRFamilyMask{1} << Result;
+  constexpr auto Arguments = GPRFamilyMask{1} << Source;
+  for (bool Reverse : {false, true}) {
+    const va_t User = Reverse ? 0x2000 : 0x1000;
+    const va_t Relay = Reverse ? 0x1000 : 0x2000;
+    RegisterStep Copy, CallRelay, CallUser;
+    Copy.Kills = Volatile;
+    Copy.VectorCopy = {Result, Source};
+    CallRelay.Callee = Relay;
+    CallUser.Callee = User;
+    auto Branch = std::make_shared<LocalRegisterEffect>();
+    Branch->Blocks = {{{Copy}, {1, 2}}, {{CallRelay}, {}}, {{}, {}}};
+    Branch->Callees.insert(Relay);
+    auto Pass = std::make_shared<LocalRegisterEffect>(body({CallUser}));
+    Pass->Callees.insert(User);
+    RetainedCallReads Previous;
+    for (uint8_t Bytes : {8, 4, 0, 8}) {
+      SCOPED_TRACE(Reverse);
+      SCOPED_TRACE(static_cast<int>(Bytes));
+      RegisterStep Read;
+      Read.Reads[Result] = Bytes;
+      auto Use = std::make_shared<LocalRegisterEffect>(body({Read, CallRelay}));
+      Use->Callees.insert(Relay);
+      const LocalRegisterEffectRefs Refs{
+          {Caller, Branch.get()}, {User, Use.get()}, {Relay, Pass.get()}};
+      auto Fresh = solveCallRegisterEffects(Refs, Volatile, Arguments);
+      ASSERT_TRUE(Fresh.EntryReads.contains(Caller));
+      EXPECT_EQ(Fresh.EntryReads.at(Caller)[Source],
+                Bytes ? Bytes : kX64VectorFamilyBytes);
+      RetainedCallReads Next;
+      Next.Entries[Caller].Owner = Branch;
+      Next.Entries[Relay].Owner = Pass;
+      Next.Entries[User].Owner = Use;
+      const auto Kept =
+          solveRetainingCallReads(Refs, Volatile, Arguments, &Previous, Next);
+      EXPECT_EQ(Kept.EntryReads, Fresh.EntryReads);
+      Previous = std::move(Next);
+    }
+  }
+}
+
+TEST(CallRegisterUnread, AReturnedScalarCanSizeTheCopyOfItsCaller) {
+  // The leaf returns XMM1 or a float it computes. The middle function
+  // copies XMM0 to XMM1 for that call. In the outer function XMM2 goes
+  // to XMM0, either as its result or as the middle function's argument.
+  constexpr va_t Outer = 0x1000, Middle = 0x2000, Leaf = 0x3000;
+  constexpr uint8_t Result = kX64VectorFamilyBase;
+  constexpr auto Masks = vectorArgumentFamilies(3);
+  const auto Copy = [](uint8_t Into, uint8_t From) {
+    RegisterStep S;
+    S.Kills = GPRFamilyMask{1} << Into;
+    S.VectorCopy = {Into, From};
+    return S;
+  };
+  RegisterStep Convert, CallLeaf, CallMiddle;
+  CallMiddle.Callee = Middle;
+  CallLeaf.Callee = Leaf;
+  LocalRegisterEffect A, B, C;
+  A.Callees.insert(Middle);
+  B.Callees.insert(Leaf);
+  A.Blocks = {
+      {{Copy(Result, Result + 2)}, {1, 2}}, {{CallMiddle}, {}}, {{}, {}}};
+  B.Blocks = {{{Copy(Result + 1, Result), CallLeaf}, {}}};
+  for (uint8_t Width : {4, 8, 16}) {
+    SCOPED_TRACE(static_cast<int>(Width));
+    Convert.LowWrites[Result] = Width;
+    C.Blocks = {
+        {{Copy(Result, Result + 1)}, {1, 2}}, {{Convert}, {}}, {{}, {}}};
+    const LocalRegisterEffectRefs Bodies{{Outer, &A}, {Middle, &B}, {Leaf, &C}};
+    const auto Output = solveCallRegisterEffects(Bodies, Masks, Masks);
+    ASSERT_EQ(Output.EntryReads.size(), 3u);
+    EXPECT_EQ(Output.EntryReads.at(Leaf)[Result + 1], Width);
+    EXPECT_EQ(Output.EntryReads.at(Middle)[Result], Width);
+    EXPECT_EQ(Output.EntryReads.at(Outer)[Result + 2], Width);
+  }
+}
+
 TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
   // `movaps xmm0, xmm1; cmp ecx, 4; jge done; cvtsd2ss xmm0, xmm2; done: ret`
   // returns its second argument on one way: nothing but the return reads the

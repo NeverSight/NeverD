@@ -3890,6 +3890,8 @@ struct ReadTarget {
 /// the code it leaves for may read.
 /// \p Summary and \p VariadicImports say which pushed arguments a call
 /// reads (RegisterStep::SlotRead).
+/// With \p DeferredCopy, flag a returned copy without a known width and
+/// leave its width out until the callees' reads have settled.
 GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const llvm::DenseMap<va_t, ReadTarget> &Targets,
                               GPRFamilyMask ConventionVolatile,
@@ -3897,7 +3899,8 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const std::set<va_t> &DispatchThunks,
                               bool Certain,
                               const CallRegisterSummaries &Summary,
-                              const std::set<va_t> &VariadicImports) {
+                              const std::set<va_t> &VariadicImports,
+                              bool *DeferredCopy) {
   const GPRFamilyMask VolatileFamilies =
       F.CallClobbers.value_or(ConventionVolatile);
   // The low bytes of each family that are live, the vector families a
@@ -3911,6 +3914,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
     // could also read an argument at full width. Neither is an entry read.
     uint16_t Escapes = 0;
     bool ReturnsVector = false;
+    bool CallsLater = false;
     bool operator==(const LiveFamilies &) const = default;
   };
   auto Clear = [](LiveFamilies &Live, GPRFamilyMask Mask) {
@@ -4013,6 +4017,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       // The bytes of the copy, or of the bitwise result, that later reads
       // need, before the step's write ends their life.
+      State.CallsLater |= CallsFirst;
       const auto &Copy = Step.VectorCopy;
       const bool CopiesLow = Copy && !Copy->Computed;
       uint8_t Copied = Copy           ? Live[Copy->Output]
@@ -4023,9 +4028,23 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       // A copy into XMM0 that nothing else reads and a later block returns is
       // the result there: `movaps xmm0, xmm1; cmp ecx, 4; jge done; ...;
       // done: ret`.
-      if (!Copied && State.ReturnsVector && CopiesLow &&
-          Copy->Output == kX64VectorFamilyBase)
-        Copied = ResultBytes();
+      if (State.ReturnsVector && CopiesLow &&
+          Copy->Output == kX64VectorFamilyBase &&
+          Copied < kX64VectorFamilyBytes) {
+        // A scalar write reaching a different return supplies evidence
+        // immediately. Only the default for an untyped copy must wait.
+        const uint8_t Width = ResultBytes();
+        if (Width < kX64VectorFamilyBytes)
+          Copied = std::max(Copied, Width);
+        else if (!Copied) {
+          // An earlier call cannot change what reads this result. A
+          // copy with no later calls is already settled within its body.
+          if (DeferredCopy && State.CallsLater)
+            *DeferredCopy = true;
+          else
+            Copied = Width;
+        }
+      }
       const bool CopiedWhole = CopiesLow && ((State.Whole >> Copy->Output) & 1);
       const auto &Byte = Step.LocalByte;
       const bool OnlyLocalByte = Byte && Live[Byte->Output] <= 1 &&
@@ -4094,6 +4113,7 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
           Out.Whole |= State[S].In.Whole;
           Out.Escapes |= State[S].In.Escapes;
           Out.ReturnsVector |= State[S].In.ReturnsVector;
+          Out.CallsLater |= State[S].In.CallsLater;
         }
       if (Block.Succs.empty()) {
         Out.Widths = returnedVectorCopies(Block);
@@ -4674,6 +4694,8 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
     const LocalRegisterEffect *Effect;
     GPRReadWidths *Widths;
     bool Partial;
+    bool DeferredCopy = false;
+    bool Settled = false;
     // Previous stays immutable until the solve finishes.
     const RetainedCallReads::Record *Prior = nullptr;
   };
@@ -4727,7 +4749,8 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
       else if (Owner) {
         auto &S = Solved[T.Job];
         S.Prior = Prior;
-        Queued[T.Job] = Owner->Same && S.Effect->SlotReads.empty();
+        Queued[T.Job] =
+            Owner->Same && !Prior->ReturnDefault && S.Effect->SlotReads.empty();
       }
     }
     // Count the actual intersection. Equal sizes alone can hide a
@@ -4774,8 +4797,10 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
           Dirty.push_back(Reader);
         }
     for (size_t I = 0; I != Solved.size(); ++I)
-      if (Queued[I])
+      if (Queued[I]) {
         *Solved[I].Widths = Solved[I].Prior->Widths;
+        Solved[I].Settled = true;
+      }
   }
   // Depth-first post-order puts every callee outside a cycle first.
   std::deque<size_t> Pending;
@@ -4796,32 +4821,67 @@ solveEffects(const LocalRegisterEffectRefs &Funcs,
         }
         continue;
       }
+      // A job whose dependencies all finish earlier has its final inputs
+      // on the first visit. A dependency on the active stack, or on
+      // another reader of such a cycle, still permits later observations.
+      Solved[Node].Settled = llvm::all_of(
+          Named[Node], [&](size_t Callee) { return Solved[Callee].Settled; });
       Pending.push_back(Node);
       Stack.pop_back();
     }
   }
-  while (!Pending.empty()) {
-    const size_t I = Pending.front();
-    Pending.pop_front();
-    Queued[I] = 0;
-    GPRReadWidths &Widths = *Solved[I].Widths;
-    GPRReadWidths Next = Widths;
-    const auto Known = Stated.find(Solved[I].Entry);
-    joinReads(Next,
-              entryLiveWidths(*Solved[I].Effect, Targets, VolatileFamilies,
-                              ArgumentFamilies, DispatchThunks,
-                              Solved[I].Partial || Known != Stated.end(),
-                              Result, VariadicImports));
+  // A scalar use may arrive through a cycle after a caller was first
+  // visited. Joining a default vector width then would prevent the scalar
+  // width from ever reaching that copy. Solve observed reads first.
+  const auto Evaluate = [&](size_t I, bool *DeferredCopy) {
+    const auto &S = Solved[I];
+    GPRReadWidths Next = *S.Widths;
+    const auto Known = Stated.find(S.Entry);
+    joinReads(Next, entryLiveWidths(*S.Effect, Targets, VolatileFamilies,
+                                    ArgumentFamilies, DispatchThunks,
+                                    S.Partial || Known != Stated.end(), Result,
+                                    VariadicImports, DeferredCopy));
     if (Known != Stated.end())
       OmitVariable(Next, Known->second.Variable);
+    return Next;
+  };
+  const auto Publish = [&](size_t I, const GPRReadWidths &Next) {
+    GPRReadWidths &Widths = *Solved[I].Widths;
     if (Next == Widths)
-      continue;
+      return;
     Widths = Next;
     for (size_t Reader : Readers[I])
       if (!Queued[Reader]) {
         Queued[Reader] = 1;
         Pending.push_back(Reader);
       }
+  };
+  llvm::SmallVector<size_t, 4> Deferred;
+  const auto Drain = [&] {
+    while (!Pending.empty()) {
+      const size_t I = Pending.front();
+      Pending.pop_front();
+      Queued[I] = 0;
+      bool Copy = false;
+      Publish(I, Evaluate(I, Solved[I].Settled ? nullptr : &Copy));
+      if (Copy && !std::exchange(Solved[I].DeferredCopy, true))
+        Deferred.push_back(I);
+    }
+  };
+  Drain();
+  if (!Deferred.empty()) {
+    // Read every unresolved return against the same fixed point before
+    // publishing any default. Only the affected callers need another visit.
+    llvm::SmallVector<std::pair<size_t, GPRReadWidths>, 4> Results;
+    for (size_t I : Deferred)
+      if (const auto Next = Evaluate(I, nullptr); Next != *Solved[I].Widths)
+        Results.emplace_back(I, Next);
+    for (const auto &[I, Next] : Results) {
+      if (Current)
+        Current->Entries.find(Solved[I].Entry)->second.ReturnDefault = true;
+      Publish(I, Next);
+    }
+    Drain();
   }
 
   if (Current) {
