@@ -455,6 +455,24 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     return false;
 
   std::vector<Block> Blocks(Fn.size());
+  // A PHI, deferred copy or omitted conversion transports availability.
+  // Keep the guard on the actual reader so its trapping expression and
+  // the work that depends on it stay in the same arm.
+  auto KeepReadGuards = [&](const llvm::Value &V) {
+    for (const auto *User : V.users()) {
+      const auto *Read = llvm::cast<llvm::Instruction>(User);
+      if (!llvm::isa<llvm::PHINode>(Read) &&
+          !DeferredUnknownFlags.count(Read) && !OmittedUnknowns.count(Read))
+        Blocks[BlockLayout.lookup(Read->getParent())].KeepGuard = true;
+    }
+  };
+  // A deferred value with no payload traps just like a direct marker,
+  // unless all the bits its readers need are known (valueStr).
+  if (!EdgesOnly)
+    for (const auto &[Value, Flag] : DeferredUnknownFlags)
+      if (!ObservedKnownBits.count(Value) && isDeferredUnknownInput(Value))
+        KeepReadGuards(*Value);
+
   std::vector<llvm::BasicBlock *> Layout;
   Layout.reserve(Fn.size());
   // Null denotes default. Shared case labels (including default) have a
@@ -493,20 +511,10 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       }
       continue;
     }
-    // A direct read of missing machine state prints a trapping expression.
-    // Preserve its guard. A PHI, deferred copy or omitted conversion
-    // transports availability instead of observing the value here.
     for (auto &I : BB) {
       auto *Call = llvm::dyn_cast<llvm::CallInst>(&I);
-      if (!Call || Call->use_empty() || !Call->arg_empty() ||
-          !llvm_source_unknown::isValue(Call))
-        continue;
-      for (auto *User : Call->users()) {
-        auto *Read = llvm::cast<llvm::Instruction>(User);
-        if (!llvm::isa<llvm::PHINode>(Read) &&
-            !DeferredUnknownFlags.count(Read) && !OmittedUnknowns.count(Read))
-          Blocks[BlockLayout.lookup(Read->getParent())].KeepGuard = true;
-      }
+      if (Call && Call->arg_empty() && llvm_source_unknown::isValue(Call))
+        KeepReadGuards(I);
     }
     // Like an inlined value, a missing-state marker has no statement
     // of its own. Consumers still own the read (including PHI edges).
