@@ -8803,6 +8803,21 @@ TEST(SourceStackSpills, GoCodeSavesTheRegistersAWriteBarrierKeeps) {
     markSourceStackAccesses(Func, Arch::X64, BinaryFormat::ELF,
                             StackEntryKind::Call, &Image);
     EXPECT_EQ(save(Func).PrologueSave, Barrier);
+
+    // The same word at the call's stack pointer can be an argument.
+    // The entry pass runs before call recovery can prove otherwise.
+    for (NdOp Call : {NdOp::CALL, NdOp::INDIR_CALL}) {
+      SCOPED_TRACE(static_cast<int>(Call));
+      MedFunc Caller = pushedRbx();
+      auto &Ops = Caller.Blocks.front().Ops;
+      Ops.insert(
+          Ops.begin() + 6,
+          op(Call, none(),
+             {Call == NdOp::CALL ? MedVar::makeConst(0x3000, 8) : rcx(0)}));
+      markSourceStackAccesses(Caller, Arch::X64, BinaryFormat::ELF,
+                              StackEntryKind::Call, &Image);
+      EXPECT_FALSE(save(Caller).PrologueSave);
+    }
   }
 }
 

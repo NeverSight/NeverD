@@ -1040,12 +1040,13 @@ bool homesUnreadArgument(const MedFunc &Func, const TargetRegInfo &TRI,
 /// but the one it returns buffer space in (GoWriteBarrierKind).
 bool keepsRegister(const MedFunc &Func, const TargetRegInfo &TRI,
                    Arch Architecture, BinaryFormat Convention,
-                   const BinaryImage *Image, const MedVar &Saved) {
+                   const BinaryImage *Image, const MedVar &Saved,
+                   bool MayPassStackWords = false) {
   if (TRI.isFramePointer(Saved.RegOff) || TRI.isLinkRegister(Saved.RegOff))
     return true;
   if (Image && isGoCode(*Image, Func.Entry)) {
     const GoWriteBarrier *Barrier = goWriteBarrierAt(*Image, Func.Entry);
-    return Barrier &&
+    return Barrier && !MayPassStackWords &&
            goWriteBarrierKeeps(Architecture, Barrier->Kind, Saved.RegOff);
   }
   return Func.PreservesAllRegisters ||
@@ -1101,16 +1102,23 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
   // What the function hands back in registers, once a word of its frame
   // record is asked about: __builtin_return_address reads one again.
   std::optional<llvm::DenseSet<ValueKey, ValueKeyInfo>> Returned;
-  // Go code keeps no register for its caller but the stack and frame
-  // pointers, as its calls keep none (callRegisterContractOf): an incoming
-  // RBX, R12 or X19 is a parameter or scratch there, and a store of it, such
-  // as a closure's captured string length, is no prologue save.
-  const bool KeepsOnlyFrame = Image && isGoCode(*Image, Func.Entry);
+  // A barrier keeps the register for its caller, but may also pass the
+  // stored word to a flush. Here call arguments need not be bound yet.
+  // Only use the extra preserved registers on a leaf. The loop proof
+  // in markKeptRegisterSpills checks the arguments after call recovery.
+  const bool MayPassStackWords =
+      Image && goWriteBarrierAt(*Image, Func.Entry) &&
+      llvm::any_of(Func.Blocks, [](const MedBlock &Block) {
+        return llvm::any_of(Block.Ops, [](const MedOp &Op) {
+          return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+        });
+      });
   for (const FrameAccess &Save : Stores) {
     const MedVar &Saved = Save.Op->Inputs[1];
     if (Save.Op->PrologueSave || Saved.Kind != MedVar::Reg || !Saved.Size ||
         !isEntryLiveInValue(Func, Saved, Saved.RegOff) ||
-        !(keepsRegister(Func, TRI, Architecture, Convention, Image, Saved) ||
+        !(keepsRegister(Func, TRI, Architecture, Convention, Image, Saved,
+                        MayPassStackWords) ||
           (!Root && homesUnreadArgument(Func, TRI, Architecture, Convention,
                                         Layout, Save))))
       continue;
