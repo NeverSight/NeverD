@@ -104,7 +104,7 @@ affected checks. Broaden coverage for shared semantics, ISA/format changes,
 or PR review.
 
 Changes to Harness (including its GUI), the `neverd-harness-ui` workbench
-plugin or ToolHub/MCP require a [real-engine handoff](docs/testing.md#desktop-gui-checks-on-windows-linux-and-macos).
+plugin or ToolHub/MCP require a [real-engine handoff](docs/testing-details.md#desktop-gui-checks-on-windows-linux-and-macos).
 [Matching PRs](.github/ci-policy.md#harness-handoff) from this repository to
 `dev` request it automatically. Check for a Desktop GUI handoff at the PR
 head first. If missing, replace `BRANCH` with the reviewed branch in this

@@ -233,7 +233,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 ### 回编导出 C 时要注意
 
 - 必须加 `-fasync-exceptions`，否则 Clang 看不到 `__try` 里的访存故障，会直接删掉处理器。MinGW 目标还要加 `-fms-extensions`。
-- 整份 HighC 可能已定义带名字的导入跳板。Win64 上先查原始跳转目标和导入表。若生成的目标文件定义了函数、只缺对应的 `__imp_` 槽，让导入库只提供该槽，保留生成的函数。链接后对照映射文件和 DLL 归属，见[测试指南](docs/testing.md#linking-named-win64-import-thunks)。不要对所有重复定义一律加 `-force:multiple`。
+- 整份 HighC 可能已定义带名字的导入跳板。Win64 上先查原始跳转目标和导入表。若生成的目标文件定义了函数、只缺对应的 `__imp_` 槽，让导入库只提供该槽，保留生成的函数。链接后对照映射文件和 DLL 归属，见[测试指南](docs/testing-details.md#linking-named-win64-import-thunks)。不要对所有重复定义一律加 `-force:multiple`。
 - Clang 自己有几处异常处理缺陷，导出的 C 会绕开：`optnone`、`__declspec(noinline)`、空的 `__try { } __except (0) { }`、`__finally` 末尾按编号跳转，都是为此打印的。MSVC 不受影响，但 `cl.exe` 不能编译导出的 C，因为它用了 Clang 的扩展。
 - 用 `--language=source` 导出的 C++ 会带 `catch (...)` 清理，`longjmp` 展开时不会执行它们。要对跑请用 `--language=c`。
 
@@ -252,12 +252,12 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 
 按原程序、HighC 和 LLVMC 三方比较。以下是各次本地运行的记录，未执行的路径和导出中的分析标记仍须单独检查。
 
-- **ARM 与 ARM64。** 原先缺 Microsoft C++ 异常分发的整份导出已能回编。四轮 Windows 10 ARM64 客户机的结果按映像去重后，112 个正常原件对应的 224 个回编程序都与原件一致。另有 8 个 clang-cl ARM64 原件自身异常退出，对应 16 次结果相同，单列在[测试指南](docs/testing.md#exception-flow-as-c-execution-qualification)。这 240 份导出都保留了分析标记。后来固定 `_CxxThrowException` 的原型，VS2019 Thumb `/GS /O2` 的 `cxx_eh_probe` 和两份改变输入的对照都在两种 C 中提前中断。`a92e909128` 修改了显式实参的识别，见 `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`。在同一客户机环境中复验了全部 72 次运行。两种 C 都通过原版探针，改变输入后分别得到预期的 `nested=-100` 和 `nested=-200`，原先提前中断的六次均与原件一致。
+- **ARM 与 ARM64。** 原先缺 Microsoft C++ 异常分发的整份导出已能回编。四轮 Windows 10 ARM64 客户机的结果按映像去重后，112 个正常原件对应的 224 个回编程序都与原件一致。另有 8 个 clang-cl ARM64 原件自身异常退出，对应 16 次结果相同，单列在[测试指南](docs/testing-details.md#exception-flow-as-c-execution-qualification)。这 240 份导出都保留了分析标记。后来固定 `_CxxThrowException` 的原型，VS2019 Thumb `/GS /O2` 的 `cxx_eh_probe` 和两份改变输入的对照都在两种 C 中提前中断。`a92e909128` 修改了显式实参的识别，见 `WindowsEHCorpus.ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome`。在同一客户机环境中复验了全部 72 次运行。两种 C 都通过原版探针，改变输入后分别得到预期的 `nested=-100` 和 `nested=-200`，原先提前中断的六次均与原件一致。
 - **32 位 x86。** 两种 C 各回编 72 个程序和 12 个配套 DLL。Windows 10 x64 的 WoW64 和使用微软 x86 运行库的 Wine 都跑过这批文件。72 个原件均满足预期，两组回编程序的退出码、标准输出和错误输出均与对应原件一致。跨环境逐字节核对了 216 次执行的输出。36 次 `xcpt4` 各核对 90 行，其中 29、58、61、87、89 明确跳过。Windows 10 ARM64 上的最小 x86 程序超时，该环境未计入。原生改写的除零和商溢出另有独立测试，见 `b44bbb751c`。
 - **Microsoft C++ 调用记录。** 同一函数里受保护的同步调用依次使用记录，LLVMC 现在只为当前这次函数执行保留一份，分别取所有调用要求的最大尺寸和最严对齐。正常路径先取走返回值，异常路径另存续执行位置。`24fa633094` 的三次调用在 ARM64 的 `-O0` 和 `-O2` 下原来各占 24、56、24 字节，现共用 56 字节。在 Windows 10 ARM64 上，两个原件及各自的 HighC、LLVMC 回编程序依次输出 `5687`、`21`、`257`、`53`，对应正常返回和三个调用点分别抛出异常。x64 版在 Windows 10 和 Wine 上的结果相同。
 - **ARM 客户机复验。** 这轮运行含上述两组，共 30 组 ARM64、32 组 Thumb。逐一核对了 76 份配套 DLL 和 186 次执行的退出码、标准输出及错误输出。46 个原件正常返回。另外 16 个 Thumb 原件改变了探针输入，均返回 1 并报告 `nested=-100` 或 `nested=-200`，其余字段仍为 `cleanups=11 rethrow=42 guarded=42`。两路回编程序在 62 组中均与各自原件一致。
-- **x64 调用记录与栈帧。** 单独对照 `7b4acde61a` 前后的 132 个 EXE 和 24 个 DLL。HighC 文本均相同，LLVMC 有 47 个映像变化。84 个多调用点函数的记录数组从 346 个减至 84 个，合计从 8,002 字节降至 2,672 字节。用 Clang 23 的 `-O1 -fasync-exceptions` 回编后，按[展开记录](docs/testing.md#measuring-a-shared-microsoft-c-call-record)能唯一匹配的 3,183 个 LLVMC 函数里，这 84 个函数的静态栈帧各缩小 16 至 144 字节，合计从 30,896 降至 26,032 字节。其余 3,099 个不变。关闭内联后用 Clang 栈用量报告和 COFF 展开记录交叉检查，6,505 个函数中仍只有同样的 84 个缩小，合计同样少 4,864 字节。合计数只用于逐函数对照，不能推算线程的峰值栈用量。
-- **x64 异常路径。** 在调用记录复用前后，Windows 10 x64 虚拟机和 Wine 每轮各运行 132 个原件、132 个 HighC 和 132 个 LLVMC 回编程序。每组映像配套 24 个 DLL。132 个原件均满足预期，每轮 396 次执行的退出码、标准输出和错误输出在两种环境中逐一吻合。72 次 `xcpt4` 各核对 90 行，每次只有第 29 项明确跳过。[测试指南](docs/testing.md#linking-named-win64-import-thunks)记录了具名导入跳板和私有可写对象的核对方法。
+- **x64 调用记录与栈帧。** 单独对照 `7b4acde61a` 前后的 132 个 EXE 和 24 个 DLL。HighC 文本均相同，LLVMC 有 47 个映像变化。84 个多调用点函数的记录数组从 346 个减至 84 个，合计从 8,002 字节降至 2,672 字节。用 Clang 23 的 `-O1 -fasync-exceptions` 回编后，按[展开记录](docs/testing-details.md#measuring-a-shared-microsoft-c-call-record)能唯一匹配的 3,183 个 LLVMC 函数里，这 84 个函数的静态栈帧各缩小 16 至 144 字节，合计从 30,896 降至 26,032 字节。其余 3,099 个不变。关闭内联后用 Clang 栈用量报告和 COFF 展开记录交叉检查，6,505 个函数中仍只有同样的 84 个缩小，合计同样少 4,864 字节。合计数只用于逐函数对照，不能推算线程的峰值栈用量。
+- **x64 异常路径。** 在调用记录复用前后，Windows 10 x64 虚拟机和 Wine 每轮各运行 132 个原件、132 个 HighC 和 132 个 LLVMC 回编程序。每组映像配套 24 个 DLL。132 个原件均满足预期，每轮 396 次执行的退出码、标准输出和错误输出在两种环境中逐一吻合。72 次 `xcpt4` 各核对 90 行，每次只有第 29 项明确跳过。[测试指南](docs/testing-details.md#linking-named-win64-import-thunks)记录了具名导入跳板和私有可写对象的核对方法。
 - **恢复执行时的异常码。** 用 `df2b65a9c3` 的链接方式，在 Windows 10 x64 虚拟机复测了 40 组 x64、12 组 x86 程序。两种 C 各三档优化，均与同环境的原件一致。和 Wine 内置运行库相比，只有 `seh_resume_registers` 的原件和六个回编程序有一行差异。`handled(9, 0)` 读到的异常码低字节在 Windows 为 5，在这次 Wine 运行为 0，因而分别返回 540、40。改用微软的 `vcruntime140.dll` 后，Wine 也得到 540。两种运行库的 `handled(9, 1)` 都返回 41。可用 `NEVERD_TEST_WIN64_VCRUNTIME140` 指定可信的 x64 DLL，对相同程序再跑一遍。
 - **x64 间接调用。** 包装函数原样传递入口参数，调用后只恢复栈指针和对 EAX 或 RAX 加减立即数时，两种 C 都保留这些参数。`SEHSourceRuns.AdjustingTheResultKeepsTheArgumentsOfTheCallback` 的正常路径和异常路径分别返回 86 和 269，见 `947ef53bb7`。
 - **x64 回调结果写回。** `dfa0322e09` 覆盖了回调返回后将 `RAX` 或 `EAX` 写回已知的可写映像地址，再返回原值或调整后的结果。`SEHSourceRuns.SavingTheResultKeepsTheArgumentsOfTheCallback` 的正常路径和异常路径都核对返回值及其副本。`edfc5c20aa` 增加了按返回值符号决定是否写回的分支。第一行应为 `64 59 59 59 349 344 84 84`，第二行应为 `105 58 2147483648 112`。末尾的 `112` 核对的是跳过写回时仍能读到上次保存的值。
@@ -267,7 +267,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 - **Win64 映像内变参调用。** `SEHSourceRuns.PassingWordsToALocalVariadicRoutine` 的第一行 `111 484 3306 17` 核对正常路径、异常路径和长短两种尾跳转。直接尾跳转各自按调用方提供的栈字数转发，只有实际遍历参数的函数需要保存这些字。`e049a59028`、`ec85311fd1` 和 `fed86b1d92` 增加了跨块尾跳转、多级转发和跨块实参设置。
 - **变参寄存器的部分改写。** `f44f346318` 和 `3cc7d5df0d` 覆盖了先写 DL、R8B 或 R8W 再转发整个字的情况。低字节来自本次写入，其余字节必须来自相应的入口参数。`c09db894e3` 沿已证实的尾跳转逐级检查所有调用方。任何一处缺少完整的变参寄存器、使用固定声明或分析不完整，都不能用这条规则补齐。其中两行分别是块内改写后跨块跳转的 `10785572 239` 和经过两个独立函数的 `10661156 239`。
 - **分支上的变参。** `389cbaafb5` 覆盖两条分支分别准备寄存器和两个不同栈字，汇合后再经两级跳转的调用。最后一行应为 `16595 81 31402 189`。遗漏两个栈字时，两个低位结果分别少 80 和 100。任一路径缺写、窄写、借用未定义寄存器，或调用方自己还要读取这个槽，都不能据此补入该槽及之后的字。
-- **两种转发样例的优化级。** 上面两个回归入口都用 `-O0`、`-O1`、`-O2` 编译原件。每个原件分别与自己的六个回编版本对照，见[测试命令](docs/testing.md#win64-callback-and-variadic-forwarding)。连同其余 `SEHSourceRuns` 用例，本轮 30 项共 48 个 x64 和 12 个 x86 输入。在 Windows 10 里逐项核对 420 次执行，均与同环境原件及对应的 Wine 记录一致。需要 `vcruntime140.dll` 的 x64 程序在两种环境都使用同一份微软 DLL。
+- **两种转发样例的优化级。** 上面两个回归入口都用 `-O0`、`-O1`、`-O2` 编译原件。每个原件分别与自己的六个回编版本对照，见[测试命令](docs/testing-details.md#win64-callback-and-variadic-forwarding)。连同其余 `SEHSourceRuns` 用例，本轮 30 项共 48 个 x64 和 12 个 x86 输入。在 Windows 10 里逐项核对 420 次执行，均与同环境原件及对应的 Wine 记录一致。需要 `vcruntime140.dll` 的 x64 程序在两种环境都使用同一份微软 DLL。
 - **Win64 变参中的指针。** `c40932c624` 还覆盖了两个具名参数和格式串指针。`SEHSourceRuns.VariadicCallsKeepTheFormatAndUntouchedWords` 在 Windows 10 和 Wine 上对照原件和六个回编版本（两种 C 各用 `-O0`、`-O1`、`-O2`），均输出 `146 76 32 1092`。
 - **PE32+ 映像相对地址。** `SEHSourceRuns.TablesAtADistanceFromTheImageBaseMoveWithTheImage` 验证只读 DWORD 加映像基址的结果仍指向正确的可写对象，也验证有条件地选择两个表项之一。单独读该 DWORD 时仍得到原数。两种 C 在 `-O0`、`-O1` 和 `-O2` 下都与原件一致，见 `9ad1d25bce`。
 - **原先缺少 `__try` 的 14 个函数。** `WindowsEHModesCorpus.Arm64CrossingFiltersKeepTheirHandlersInLLVMC` 和 `ClangClX86NestedFiltersKeepTheRegisteredFrame` 核对了父函数里的过滤调用和处理器。只统计整份 C 的子句数会把别的函数也算进去。
@@ -315,7 +315,7 @@ HighC 中缺少入口寄存器定义和缺少语义的诊断分别净增 4、8 �
 
 ### 换基址运行两个编译单元
 
-`d3cb22f5d7` 在 [Win64 回编测试](docs/testing.md#returning-addresses-into-a-linked-image)中给回编程序指定了不同的首选基址。此前两个只读数组的原地址恰好在 Wine 中可读，而 Windows 10 上的 9 个 LLVMC 回编程序都因访问违规退出。修复后，跨编译单元返回字符串、只读数组的内部地址和可写数组的内部地址，调用方能重读刚写过的元素以及相邻的元素。
+`d3cb22f5d7` 在 [Win64 回编测试](docs/testing-details.md#returning-addresses-into-a-linked-image)中给回编程序指定了不同的首选基址。此前两个只读数组的原地址恰好在 Wine 中可读，而 Windows 10 上的 9 个 LLVMC 回编程序都因访问违规退出。修复后，跨编译单元返回字符串、只读数组的内部地址和可写数组的内部地址，调用方能重读刚写过的元素以及相邻的元素。
 
 本轮 `SEHSourceRuns` 在 Windows 10 和 Wine 中复跑了 49 个 x64 和 12 个 x86 原件。每个原件分别对照两种 C 各三档优化的回编程序。共 427 次执行，退出状态和输出都与对应的原件一致。检查 PE 头确认 294 个 x64 回编程序都使用新基址。
 
