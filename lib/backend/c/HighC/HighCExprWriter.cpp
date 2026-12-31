@@ -3737,6 +3737,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           OpStrs.size() != 3 || !E.Type || !E.Operands[0] || !E.Operands[1] ||
           !E.Operands[2] || E.Operands[0]->Kind != ExprKind::Const ||
           E.Operands[2]->Kind != ExprKind::Const || !E.Operands[1]->Type ||
+          isAddressProvenance(E.Operands[0]->ConstProvenance) ||
+          isAddressProvenance(E.Operands[2]->ConstProvenance) ||
+          (E.Operands[1]->Kind == ExprKind::Const &&
+           !m68k::validTestAndSetAddress(
+               E.Operands[1]->ConstVal,
+               E.Operands[1]->ConstProvenance ==
+                   ConstantAddressProvenance::AddressFragment)) ||
           !m68k::testAndSetShape(
               E.Type->Size, E.Operands[1]->Type->Size, E.Operands[0]->ConstVal,
               E.Operands[2]->ConstVal, E.MemoryOrdering, E.MemoryAddressSpace))

@@ -19,6 +19,7 @@
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/NdOpEmulator.h"
+#include "neverd/ir/med/M68K/TestAndSet.h"
 #include "neverd/lift/M68K/M68KLifter.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
 #include "neverd/loader/BinaryImage.h"
@@ -754,6 +755,42 @@ TEST_F(M68KInstruction, MemoryTestAndSetIsOneAtomicByteAndUsesTheOldValue) {
   }
 }
 
+TEST(M68KInstructionShape, TestAndSetUsesNativeAddressAndResultValues) {
+  MedOp Op;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.NumInputs = 4;
+  Op.Inputs = {
+      MedVar::makeConst(uint64_t(Intrinsic::M68KTestAndSet), sizeof(Intrinsic)),
+      MedVar::makeConst(0x80, 1), MedVar::makeConst(Base, 4),
+      MedVar::makeConst(1, 2)};
+  Op.Output.Size = 1;
+  Op.MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+  const auto Valid = [&] { return m68k::validTestAndSet(Op, Arch::M68K); };
+  ASSERT_TRUE(Valid());
+  EXPECT_FALSE(m68k::validTestAndSet(Op, Arch::X64));
+  Op.Output.TheArch = Arch::ARM;
+  EXPECT_FALSE(Valid());
+  Op.Output.TheArch = Arch::M68K;
+  for (auto Kind : {MedVar::Temp, MedVar::Reg, MedVar::Param, MedVar::Stack}) {
+    Op.Inputs[2].Kind = Kind;
+    Op.Inputs[2].TheArch = Arch::M68K;
+    EXPECT_TRUE(Valid());
+    Op.Inputs[2].TheArch = Arch::ARM;
+    EXPECT_FALSE(Valid());
+  }
+  Op.Inputs[2].TheArch = Arch::Unknown;
+  for (auto Kind : {MedVar::Flag, MedVar::Unspecified, MedVar::EHSelector,
+                    MedVar::SEHExceptionCode}) {
+    Op.Inputs[2].Kind = Kind;
+    EXPECT_FALSE(Valid());
+  }
+  Op.Inputs[2] =
+      MedVar::makeConst(Base, 4, ConstantAddressProvenance::AddressFragment);
+  EXPECT_FALSE(Valid());
+  Op.Inputs[2] = MedVar::makeConst(UINT64_C(0x100002000), 4);
+  EXPECT_FALSE(Valid());
+}
+
 TEST_F(M68KInstruction, MalformedTestAndSetCannotCommitAWrite) {
   CPU.setRegister(A0, Base);
   ASSERT_NO_FATAL_FAILURE(lift({0x4a, 0xd0})); // TAS (A0)
@@ -768,6 +805,12 @@ TEST_F(M68KInstruction, MalformedTestAndSetCannotCommitAWrite) {
   EXPECT_FALSE(CPU.step(Changed));
   Changed = Valid;
   Changed.Inputs[3] = NdVar::scalar(2, 2);
+  EXPECT_FALSE(CPU.step(Changed));
+  Changed = Valid;
+  Changed.Inputs[2] = NdVar::addressFragment(Base, 4);
+  EXPECT_FALSE(CPU.step(Changed));
+  Changed = Valid;
+  Changed.Inputs[2] = NdVar::dataAddress(UINT64_C(0x100002000), 4);
   EXPECT_FALSE(CPU.step(Changed));
   Changed = Valid;
   Changed.Inputs[2] = NdVar::reg(m68k::address(1), 4);

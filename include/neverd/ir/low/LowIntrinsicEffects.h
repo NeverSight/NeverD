@@ -340,6 +340,10 @@ inline LowMemoryOperandView lowIntrinsicMemoryOperands(const LowOp &Op) {
     if (isAddressProvenance(Op.Inputs[0].Provenance) || !Mask.isConst() ||
         isAddressProvenance(Mask.Provenance) || !Width.isConst() ||
         Width.Size != 2 || isAddressProvenance(Width.Provenance) ||
+        (Address.isConst() &&
+         !m68k::validTestAndSetAddress(
+             Address.Offset, Address.Provenance ==
+                                 ConstantAddressProvenance::AddressFragment)) ||
         !m68k::testAndSetShape(Op.Output.Size, Address.Size, Mask.Offset,
                                Width.Offset, Op.MemoryOrdering,
                                Op.MemoryAddressSpace))
