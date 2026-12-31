@@ -47,6 +47,9 @@ struct OutlinedFilterUse {
   va_t Addr = 0;
   /// Memory width for reads and writes. Taking an address has no width.
   uint16_t Size = 0;
+  /// An address placed at ESP immediately before this direct call.
+  /// The caller must prove which bytes the callee can use.
+  bool FirstArgument = false;
 };
 
 /// What the filter whose code is \p Blocks, entered at \p Root, does with the

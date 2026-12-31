@@ -40,6 +40,7 @@
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/SourceFrameAnalysis.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFSEH4Entry.h"
@@ -588,13 +589,135 @@ private:
     return Known;
   }
 
+  struct BorrowedLocal {
+    int32_t FromFrame;
+    int64_t Bias;
+    std::vector<OutlinedFilterUse> &Uses;
+  };
+
+  /// A filter has passed a parent address as its first stack word.
+  /// Distinguish the stack slot from the pointer it holds. Allow only
+  /// constant displacements into the private part of the parent and
+  /// scalar data in the opposite direction. An unbound register could
+  /// still point at the installation, including after a partial write.
+  bool filterBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
+                    const LowOp &Call, BorrowedLocal Local,
+                    size_t &Work) const {
+    constexpr uint16_t Word = sizeof(uint32_t);
+    enum Origin { Scalar, Stack, Parent };
+    struct Value {
+      Origin Base;
+      uint16_t Width;
+      int64_t Offset = 0;
+    };
+    std::map<Location, Value> Known;
+    Known.emplace(locationOf(Framed ? FP : SP), Value{Stack, Word});
+    const auto Read = [&](const NdVar &V) -> std::optional<Value> {
+      if (V.isConst())
+        return Value{Scalar, V.Size};
+      const auto It = Known.find(locationOf(V));
+      if (It == Known.end() || !V.Size || V.Size > It->second.Width ||
+          (It->second.Base != Scalar && V.Size != It->second.Width))
+        return {};
+      return It->second;
+    };
+    const auto IsScalar = [&](const NdVar &V) {
+      const auto Found = Read(V);
+      return Found && Found->Base == Scalar;
+    };
+    const auto First = Local.Uses.size();
+    va_t Instruction = InvalidVA;
+    for (const LowOp &Op : Body.Ops) {
+      if (Op.Addr < Begin || Op.Addr >= Past)
+        continue;
+      if (!registration_abi::chargeCalleeWork(Work, 1) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      if (Op.Opcode == NdOp::NOP)
+        continue;
+      if (Instruction != Op.Addr) {
+        Instruction = Op.Addr;
+        std::erase_if(Known, [](const auto &Entry) {
+          return Entry.first.first != VnodeSpace::REG;
+        });
+      }
+      const auto &Out = Op.Output;
+      const bool Store = Op.Opcode == NdOp::STORE;
+      if (!Store && !Out.isTemp() && !isFlag(Out) &&
+          !(Out.isReg() && Out.Size <= Word &&
+            (Out.Offset == x86reg::RAX || Out.Offset == x86reg::RCX ||
+             Out.Offset == x86reg::RDX)))
+        return false;
+      const auto V = Op.NumInputs ? Read(Op.Inputs[0]) : std::nullopt;
+      if (!V)
+        return false;
+      Value Next{Scalar, Out.Size};
+      if (Store || Op.Opcode == NdOp::LOAD) {
+        if (Op.NumInputs != (Store ? 2 : 1))
+          return false;
+        const auto Bytes = Store ? Op.Inputs[1].Size : Out.Size;
+        if (V->Base == Stack) {
+          if (Store || V->Offset != (Framed ? 2 * Word : Word) || Bytes != Word)
+            return false;
+          Next.Base = Parent;
+          Next.Offset = Local.FromFrame;
+        } else {
+          if (V->Base != Parent ||
+              !privateBytes(V->Offset + Local.Bias, Bytes) ||
+              (Store && !IsScalar(Op.Inputs[1])))
+            return false;
+          const auto Kind = Store ? OutlinedFilterUse::Kind::Write
+                                  : OutlinedFilterUse::Kind::Read;
+          Local.Uses.push_back({Kind, int32_t(V->Offset), Call.Addr, Bytes});
+          if (Store)
+            continue;
+        }
+      } else if (V->Base != Scalar) {
+        if ((Out.Size != Word && Out.Size != sizeof(va_t)) ||
+            (V->Base == Stack && !Out.isTemp()))
+          return false;
+        Next.Base = V->Base;
+        Next.Offset = V->Offset;
+        if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+            Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+            Op.Inputs[1].Size == Word) {
+          const auto Step = signedValue(Op.Inputs[1]);
+          Next.Offset += Op.Opcode == NdOp::INT_ADD ? Step : -Step;
+          if (!llvm::isInt<32>(Next.Offset))
+            return false;
+        } else if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT) ||
+                   Op.NumInputs != 1 || Out.Size < V->Width)
+          return false;
+      } else {
+        if (!isSourceFrameScalarTransfer(Op.Opcode))
+          return false;
+        for (unsigned I = 1; I < Op.NumInputs; ++I)
+          if (!IsScalar(Op.Inputs[I]))
+            return false;
+      }
+      if (Out.isReg() && Out.Size < Word) {
+        const auto It = Known.find(locationOf(Out));
+        if (It != Known.end() && It->second.Base != Scalar)
+          return false;
+      }
+      Known.insert_or_assign(locationOf(Out), Next);
+    }
+    return Local.Uses.size() != First &&
+           IsScalar(NdVar::reg(x86reg::RAX, Word)) &&
+           llvm::none_of(Known, [](const auto &Entry) {
+             return Entry.first.first == VnodeSpace::REG &&
+                    Entry.second.Base == Parent;
+           });
+  }
+
   enum class LeafInput { ECX, StackWord, FilterWords };
 
   /// A scratch register can hold an address into the installation even
   /// at a call. Check the leaf's reads independently of its stack balance.
   /// It can take ECX or the outgoing word, or the filter's two words.
-  bool ignoresLocalBase(const LowOp &Call, LeafInput Input,
-                        size_t &Work) const {
+  bool ignoresLocalBase(const LowOp &Call, LeafInput Input, size_t &Work,
+                        const BorrowedLocal *Local = nullptr) const {
     if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
         !Call.Inputs[0].isConst())
       return false;
@@ -614,7 +737,10 @@ private:
       return false;
     constexpr int64_t Word = sizeof(uint32_t);
     constexpr uint8_t Setup[] = {0x55, 0x89, 0xe5}; // push ebp; mov ebp,esp
-    const bool Framed = Input != LeafInput::ECX;
+    const auto *Entry = codeAt(Target, sizeof(Setup));
+    const bool HasSetup =
+        Entry && std::equal(std::begin(Setup), std::end(Setup), Entry);
+    const bool Framed = Local ? HasSetup : Input != LeafInput::ECX;
     const int64_t Arguments = Input == LeafInput::FilterWords ? 2 : 1;
     const va_t Begin = Target + (Framed ? sizeof(Setup) : 0);
     const va_t Past = Body.EndAddr - (Framed ? 2 : 1);
@@ -625,13 +751,14 @@ private:
     if (!Exit || Exit[Body.EndAddr - Past - 1] != 0xc3)
       return false;
     if (Framed) {
-      const auto *Entry = codeAt(Target, sizeof(Setup));
-      if (!Entry || !std::equal(std::begin(Setup), std::end(Setup), Entry) ||
-          Exit[0] != 0x5d || llvm::none_of(Body.Ops, [&](const LowOp &Op) {
+      if (!HasSetup || Exit[0] != 0x5d ||
+          llvm::none_of(Body.Ops, [&](const LowOp &Op) {
             return Op.Addr == Past && Op.Output == FP;
           }))
         return false;
     }
+    if (Local)
+      return filterBorrow(Body, Begin, Past, Framed, Call, *Local, Work);
     std::map<Location, int64_t> Incoming;
     va_t Instruction = InvalidVA;
     NdVar Carrier;
@@ -826,7 +953,9 @@ private:
     return !StackArgument;
   }
 
-  bool onlyPrivateLocals(int64_t Bias) const {
+  bool onlyPrivateLocals(int64_t Bias) {
+    std::map<va_t, int32_t> Arguments;
+    std::vector<OutlinedFilterUse> Borrowed;
     std::set<va_t> Arms;
     for (const auto &S : Chain.Scopes)
       Arms.insert(S.HandlerVA);
@@ -836,8 +965,11 @@ private:
           At == -RuntimeFrameAboveRecord - int64_t(sizeof(uint32_t)) &&
           Use.Size == sizeof(uint32_t))
         continue;
-      if (Use.What == OutlinedFilterUse::Kind::Address ||
-          !privateBytes(At, Use.Size))
+      if (Use.What == OutlinedFilterUse::Kind::Address) {
+        if (!Use.FirstArgument || !privateBytes(At, 1) ||
+            !Arguments.emplace(Use.Addr, Use.FromFrame).second)
+          return false;
+      } else if (!privateBytes(At, Use.Size))
         return false;
     }
     size_t Work = 0;
@@ -852,11 +984,22 @@ private:
       if (FilterBlocks.count(Block->Id)) {
         if (Start == Func.Entry || Arms.count(Start))
           return false;
-        for (const auto &Op : Block->Ops)
-          if (Op.Opcode == NdOp::INTRINSIC ||
-              (isCall(Op) &&
-               !ignoresLocalBase(Op, LeafInput::FilterWords, Work)))
+        for (const auto &Op : Block->Ops) {
+          if (Op.Opcode == NdOp::INTRINSIC)
             return false;
+          if (!isCall(Op))
+            continue;
+          const auto Arg = Arguments.find(Op.Addr);
+          if (Arg == Arguments.end()) {
+            if (!ignoresLocalBase(Op, LeafInput::FilterWords, Work))
+              return false;
+            continue;
+          }
+          BorrowedLocal Local{Arg->second, Bias, Borrowed};
+          if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
+            return false;
+          Arguments.erase(Arg);
+        }
         continue;
       }
       if (Start < Func.Entry ||
@@ -865,6 +1008,12 @@ private:
           !privateBody(*Block, Arms.count(Start), Work))
         return false;
     }
+    if (!Arguments.empty())
+      return false;
+    for (const auto &Use : Borrowed)
+      if (!chargeAccess(Use.Size))
+        return false;
+    FilterUses.insert(FilterUses.end(), Borrowed.begin(), Borrowed.end());
     return true;
   }
 

@@ -32814,9 +32814,13 @@ supplies a third coordinate, sixteen bytes above the registration record.
 The display pass can remove the alignment padding from its copy of the
 function when the installer, saved parent EBP, saved ESP and handler reloads
 agree. It proves that accesses stay within private locals or the disjoint
-incoming argument area. An address escaping to a filter or a callee, a
-partial use of a saved register, or a call outside the checked leaf
-contracts prevents the change. The source view then uses a fixed offset
+incoming argument area. A filter may hand a single parent address to a
+direct leaf on top of its own stack. Check that the leaf takes exactly
+that slot, follows only fixed displacements inside the private area
+and returns a scalar. Attribute each read and write to the filter call
+so a handler observes the changed bytes. Escaping pointers, a partial
+use of a saved register or a call outside the checked leaf contracts
+prevent the change. The source view then uses a fixed offset
 from the entry frame for ESI. The native graph retains the original
 alignment and registration offsets.
 

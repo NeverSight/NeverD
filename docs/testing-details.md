@@ -27399,6 +27399,15 @@ the entry and runtime coordinates independently. It changes one access,
 reload or call at a time and checks that a failed proof leaves the
 original aligned allocation intact. It also covers partial accesses to
 a register saved by the filter and full replacement of its stack slot.
+The filter can pass one local to a leaf with or without a frame pointer.
+Check the address and the bytes touched by the leaf. A pointer returned
+or stored, a missing word, an incoming register, an indexed access or a
+byte reaching the saved parent must leave the original layout intact.
+
+`SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes an
+eight-byte parent local through a Win32 filter. A leaf computes one
+byte from another before the handler changes a third. Compare the
+whole word on the normal and exceptional exits at all three levels.
 
 `SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
 `seh_filter_entry.c` at the same three levels for Win32. The first pair of

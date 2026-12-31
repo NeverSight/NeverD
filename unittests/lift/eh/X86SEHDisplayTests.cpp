@@ -787,6 +787,17 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     FilterSavedReused,
     FilterReturnsBase,
     FilterReturnsSaved,
+    Borrow,
+    FramedBorrow,
+    WrongWord,
+    BorrowParent,
+    ReadParent,
+    WriteParent,
+    IndexedByte,
+    StoreAddress,
+    ReturnAddress,
+    CallerRegister,
+    ByteArgument,
     Count
   };
   for (int I = None; I < Count; ++I) {
@@ -878,7 +889,18 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
         F.bytes({0x89, 0x51, uint8_t(8 - 52)}); // mov [ecx-44],edx
       F.bytes({uint8_t(Edit == FilterSavedReused ? 0x5a : 0x5e)});
     }
-    if (Edit == FilterCall || Edit == ShortFilter || Edit == OverreadFilter) {
+    const bool ByAddress = Edit >= Borrow;
+    if (ByAddress) {
+      const int Base = Edit == BorrowParent ? 24 : 8;
+      F.bytes({0x8d, 0x41, uint8_t(Base - 52)}); // lea eax,[ecx+disp8]
+      if (Edit == ByteArgument)
+        F.bytes({0x83, 0xec, 4, 0x88, 0x04, 0x24}); // sub esp,4; mov [esp],al
+      else
+        F.bytes({0x50}); // push eax
+      Leaf = F.callForward();
+      F.bytes({0x83, 0xc4, 4});
+    } else if (Edit == FilterCall || Edit == ShortFilter ||
+               Edit == OverreadFilter) {
       if (Edit != ShortFilter)
         F.bytes({0x6a, 2});
       F.bytes({0x6a, 1});
@@ -891,7 +913,25 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     F.bytes({0x5d, 0xc3});
     if (Leaf) {
       F.landCall(*Leaf);
-      if (Edit == RegisterCall)
+      if (ByAddress) {
+        if (Edit == FramedBorrow)
+          F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x45, 8}); // mov eax,[ebp+8]
+        else
+          F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == WrongWord ? 8 : 4)});
+        if (Edit == IndexedByte)
+          F.bytes({0x0f, 0xb6, 0x0c, 0x08}); // movzx ecx,byte [eax+ecx]
+        else if (Edit != CallerRegister)
+          F.bytes({0x0f, 0xb6, 0x48, uint8_t(Edit == ReadParent ? 16 : 1)});
+        if (Edit == StoreAddress)
+          F.bytes({0x89, 0x40, 4}); // mov [eax+4],eax
+        else
+          F.bytes({0x88, 0x48, uint8_t(Edit == WriteParent ? 16 : 6)});
+        if (Edit != ReturnAddress)
+          F.bytes({0xb8, 1, 0, 0, 0});
+        if (Edit == FramedBorrow)
+          F.bytes({0x5d});
+        F.bytes({0xc3});
+      } else if (Edit == RegisterCall)
         F.bytes({0x8b, 0x01, 0xc3}); // mov eax,[ecx]; ret
       else if (Edit == CalleeBase)
         F.bytes({0x89, 0xf0, 0xc3}); // mov eax,esi; ret
@@ -916,7 +956,8 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
     const bool Safe = Edit == None || Edit == Overwritten ||
                       Edit == RegisterCall || Edit == StackCall ||
                       Edit == FilterCall || Edit == FilterReused ||
-                      Edit == FilterSaved || Edit == FilterSavedReused;
+                      Edit == FilterSaved || Edit == FilterSavedReused ||
+                      Edit == Borrow || Edit == FramedBorrow;
     const auto &Chain = *Low.ExceptionMetadata->Registration;
     EXPECT_EQ(Chain.RealignedFrame.has_value(), !Safe);
     EXPECT_EQ(Chain.RegistrationOffset, Safe ? -32 : -16);
@@ -940,6 +981,11 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
       EXPECT_EQ(Display->RecordFromFrame, -32);
       EXPECT_TRUE(Display->FrameWrites.count(-59));
       EXPECT_TRUE(Display->FrameReads.count(-59));
+      if (ByAddress) {
+        EXPECT_TRUE(Display->FrameAddressesTaken.count(-60));
+        EXPECT_TRUE(Display->FrameWrites.count(-54));
+        EXPECT_FALSE(Display->FrameWrites.count(-55));
+      }
     } else {
       const auto *Block = Low.blockFor(Definition);
       ASSERT_TRUE(Block);
