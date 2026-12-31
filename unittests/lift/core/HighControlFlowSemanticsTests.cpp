@@ -10955,6 +10955,47 @@ TEST(HighControlFlowSemantics, JumpOntoARepeatedAddressIsNotAFallthrough) {
   EXPECT_TRUE(F.Body[1].Body.empty());
 }
 
+TEST(HighControlFlowSemantics, FallthroughUsesTheLabelOnTheTry) {
+  // A selector at the try entry puts the original first instruction in
+  // the else arm. A jump to their shared label still runs the selector.
+  constexpr va_t Entry = 0x1070;
+  HighStmt Guard;
+  Guard.Kind = StmtKind::IfElse;
+  Guard.Addr = Entry;
+  Guard.Cond = local(1);
+  Guard.Body = {assign(Entry, 1, 0)};
+  Guard.ElseBody = {assign(Entry, 2, 7)};
+  HighStmt Try;
+  Try.Kind = StmtKind::SEHTry;
+  Try.Addr = Entry;
+  Try.EHRange = {Entry, 0x1090};
+  Try.Body = {Guard, assign(0x1080, 3, 8)};
+  HighEHClause Except;
+  Except.Kind = HighEHClauseKind::SEHExcept;
+  Except.HandlerVA = 0x1100;
+  Try.EHClauses = {Except};
+  Try.EHClauseBodies = {{assign(0x1100, 2, 9)}};
+  HighStmt Arm = conditional(0x1050, Entry);
+  Arm.Body = {assign(0x1054, 1, 1), jump(0x1058, Entry)};
+
+  // If the address labels an earlier instruction, the jump goes there.
+  HighFunc F;
+  F.Body = {assign(Entry, 1, 0), Arm, Try, result(0x1090, local(2))};
+  reduceSingleUseGotos(F.Body, /*SpliceRegions=*/false);
+  EXPECT_EQ(countKind(F, StmtKind::Goto), 1u);
+  ASSERT_EQ(F.Body.size(), 4u);
+  ASSERT_FALSE(F.Body[1].Body.empty());
+  EXPECT_EQ(F.Body[1].Body.back().GotoTarget, Entry);
+
+  F.Body = {Arm, Try, result(0x1090, local(2))};
+  reduceSingleUseGotos(F.Body, /*SpliceRegions=*/false);
+  EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
+  ASSERT_EQ(F.Body.size(), 3u);
+  ASSERT_EQ(F.Body[0].Body.size(), 1u);
+  EXPECT_EQ(F.Body[0].Body.front().Kind, StmtKind::Assign);
+  EXPECT_EQ(F.Body[1].Kind, StmtKind::SEHTry);
+}
+
 TEST(HighControlFlowSemantics, HandlerReceivesNoBlockFromOutside) {
   // __try { if (x) goto M; v = 1; } __except (1) { goto L; }  return v;
   // L: if (x) { M: v = 3; }  v = v + 4;  return v;
