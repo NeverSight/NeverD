@@ -4292,7 +4292,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
   return nullptr;
 }
 
-bool MedLLVMEmitter::isProgramFilledCallSlot(va_t SlotVA) const {
+bool MedLLVMEmitter::isProgramFilledPointerSlot(va_t SlotVA) const {
   const uint16_t PointerSize = Img ? Img->getPointerSize() : 0;
   if (!Img || PointerSize == 0 || SlotVA > InvalidVA - PointerSize)
     return false;
@@ -4421,7 +4421,7 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
     const uint16_t PointerSize = Img->getPointerSize();
     if (Segment && Segment->isWritable() && !Segment->isExecutable() &&
         PointerSize != 0 && (V.Size == 0 || V.Size == PointerSize) &&
-        isProgramFilledCallSlot(SlotVA)) {
+        isProgramFilledPointerSlot(SlotVA)) {
       // The cell is data at its own address, rebuilt as every store to it is,
       // including in a zero-filled tail.
       const MedVar Cell = MedVar::makeConst(

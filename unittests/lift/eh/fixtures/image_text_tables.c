@@ -187,6 +187,19 @@ APART void show_replaced(void) {
          *B, Slot == &Replacement, *Slot, Replaced);
 }
 
+extern const unsigned *exchanged(unsigned Pick, const unsigned *Next);
+APART void show_exchanged(void) {
+  unsigned First = 10, Second = 21;
+  const unsigned *A = exchanged(0, &First);
+  const unsigned *B = exchanged(1, &Second);
+  const unsigned *C = exchanged(1, 0);
+  const unsigned *D = exchanged(2, 0);
+  First += 7;
+  Second += 8;
+  printf("exchange %d %u %d %u %d %u %d %u %u\n", A == values() + 1, *A,
+         B == &First, *B, C == &Second, *C, D == &Last, *D, Fetched);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -221,6 +234,7 @@ int main(void) {
   printf("queries %u\n", queries());
   show_requests();
   show_replaced();
+  show_exchanged();
   show_index(0);
   show_index(2);
   show_index(3);

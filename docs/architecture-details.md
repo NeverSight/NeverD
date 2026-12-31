@@ -15281,6 +15281,14 @@ slot holds at the return. A store or a call can change it in between.
 Use the saved value on the edge or in the select. This proof cannot
 classify an arbitrary memory read or a partial load as a pointer.
 
+A runtime pointer may also come from a writable image cell. The cell
+must start empty and belong to one complete mutable mirror. Require the
+same storage for the cell and its address owner. Reject any overlapping
+loader fixup, runtime binding or import storage. The existing test for
+program-filled pointer slots also rules out an import table in the same
+section. Keep the load's SSA result even when the program replaces the
+cell before returning it.
+
 When the branches join at a PHI, a call result or an argument can already
 be a runtime pointer. For a direct full-width return, the ordinary edges
 also supply the return value. Each static edge uses its own verified

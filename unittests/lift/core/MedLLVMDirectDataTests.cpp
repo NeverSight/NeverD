@@ -789,6 +789,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
     PhiIncoming,
     PhiLoaded,
     PhiNarrowLoad,
+    PhiSaved,
+    PhiNonzero,
+    PhiRelocated,
+    Saved,
     PhiForwarded,
     PhiTruncated,
     PhiCopiedAddress,
@@ -823,6 +827,10 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                             Choice::PhiIncoming,
                             Choice::PhiLoaded,
                             Choice::PhiNarrowLoad,
+                            Choice::PhiSaved,
+                            Choice::PhiNonzero,
+                            Choice::PhiRelocated,
+                            Choice::Saved,
                             Choice::PhiForwarded,
                             Choice::PhiTruncated,
                             Choice::PhiCopiedAddress,
@@ -858,6 +866,28 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
               Form == Choice::Backwards || Form == Choice::RowAndColumn ||
               Form == Choice::ReverseColumn || Form == Choice::SelectedRow;
           BinaryImage Image = image(A, Format, /*Writable=*/false, CodeVA);
+          const bool SavedPhi = Form == Choice::PhiSaved ||
+                                Form == Choice::PhiNonzero ||
+                                Form == Choice::PhiRelocated;
+          const bool Saved = SavedPhi || Form == Choice::Saved;
+          constexpr va_t MutableVA = 0x5000, SlotVA = MutableVA + 0x20;
+          if (Saved) {
+            // A separate mutable mirror, with a relocated pointer elsewhere
+            // in the segment and a slot the program may replace.
+            Segment Mirror = Image.Segments.back();
+            Mirror.VA = MutableVA;
+            Mirror.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+            Image.CodePtrRelocSlots.insert(MutableVA + 8);
+            if (Form != Choice::PhiNonzero)
+              std::fill_n(Mirror.Data.begin() + (SlotVA - MutableVA),
+                          Image.getPointerSize(), 0);
+            if (Form == Choice::PhiRelocated) {
+              BaseRelocation Overlap;
+              Overlap.Address = SlotVA - 1;
+              Image.BaseRelocations.push_back(Overlap);
+            }
+            Image.Segments.push_back(std::move(Mirror));
+          }
           MedFunc F = function(Image);
           if (A == Arch::AArch64)
             F.CC = CallingConv::ARM_AAPCS;
@@ -909,9 +939,9 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           const bool PhiArgument = ForwardedPhi ||
                                    Form == Choice::PhiIncoming ||
                                    Form == Choice::PhiCopiedAddress;
-          const bool PhiLoad =
-              Form == Choice::PhiLoaded || Form == Choice::PhiNarrowLoad;
-          const bool Loaded = PhiLoad || Form == Choice::Loaded;
+          const bool PhiLoad = SavedPhi || Form == Choice::PhiLoaded ||
+                               Form == Choice::PhiNarrowLoad;
+          const bool Loaded = PhiLoad || Form == Choice::Loaded || Saved;
           const bool MixedPhi = PhiArgument || PhiLoad ||
                                 Form == Choice::PhiMasked ||
                                 Form == Choice::PhiUnbound;
@@ -919,13 +949,17 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
             auto Word = Value(7);
             if (Form == Choice::PhiNarrowLoad)
               Word.Size = Size / 2;
-            Right = Add(NdOp::LOAD, Word, {Arg});
+            const auto Slot =
+                Saved ? MedVar::makeConst(SlotVA, Size,
+                                          ConstantAddressProvenance::Address)
+                      : Arg;
+            Right = Add(NdOp::LOAD, Word, {Slot});
             if (Word.Size < Size)
               Right = Add(NdOp::INT_ZEXT, Value(8), {Right});
             // The alternative is the word from before the store.
             Add(NdOp::STORE, {},
-                {Arg, MedVar::makeConst(0, Size,
-                                        ConstantAddressProvenance::Scalar)});
+                {Slot, MedVar::makeConst(0, Size,
+                                         ConstantAddressProvenance::Scalar)});
           } else if (Incoming || PhiArgument) {
             Right = Arg;
             if (ForwardedPhi || Form == Choice::Forwarded) {
@@ -1092,8 +1126,12 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
               if (!Seen.insert(V).second)
                 continue;
               FoundIndex |= llvm::isa<llvm::Argument>(V);
-              if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V))
+              if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V)) {
                 Read = Load;
+                // The slot's own storage cannot prove the static arm.
+                if (Saved)
+                  continue;
+              }
               if (auto *Phi = llvm::dyn_cast<llvm::PHINode>(V))
                 for (const auto &In : Phi->incoming_values())
                   FoundIncoming |= In.get() == Probe->getArg(0);
@@ -1123,13 +1161,16 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                           Form != Choice::Masked && Form != Choice::Unbound &&
                           Form != Choice::PhiTruncated &&
                           Form != Choice::PhiNarrowLoad &&
+                          Form != Choice::PhiNonzero &&
+                          Form != Choice::PhiRelocated &&
                           Form != Choice::PhiMasked &&
                           Form != Choice::PhiUnbound);
             if (Incoming || PhiArgument)
               EXPECT_EQ(FoundIncoming, Form != Choice::PhiTruncated);
             if (Loaded) {
               ASSERT_NE(Read, nullptr);
-              EXPECT_TRUE(FoundIndex);
+              if (!Saved)
+                EXPECT_TRUE(FoundIndex);
               for (const auto &BB : *Probe)
                 for (const auto &I : BB)
                   if (llvm::isa<llvm::LoadInst>(I))

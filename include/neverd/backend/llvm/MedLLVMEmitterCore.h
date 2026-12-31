@@ -658,8 +658,8 @@ private:
   bool isBoundEntryWord(const MedVar &V) const;
   /// Strip only full-width SSA copies when proving a returned choice.
   const MedVar *returnedWordSource(const MedVar &V) const;
-  /// A bound argument or the word already read through one.
-  bool isCallerReturnWord(const MedVar &Source) const;
+  /// A bound argument or a word loaded from caller or program storage.
+  bool isRuntimeReturnWord(const MedVar &Source) const;
   struct ReturnedDataPhi {
     llvm::AllocaInst *Original = nullptr;
     llvm::AllocaInst *Slot = nullptr;
@@ -1833,7 +1833,7 @@ private:
   /// Whether the pointer-width cell at \p SlotVA is filled only by the
   /// program: no relocation, import binding or loader contract names it, no
   /// import table shares its section, and the image starts it empty.
-  bool isProgramFilledCallSlot(va_t SlotVA) const;
+  bool isProgramFilledPointerSlot(va_t SlotVA) const;
   /// The current function's tables isSlotTableInCode can name, found once
   /// per function: most functions keep none in their code.
   mutable const MedFunc *SlotTablesInCodeFunc = nullptr;

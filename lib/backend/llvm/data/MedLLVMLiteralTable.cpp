@@ -375,7 +375,7 @@ const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
   return Word;
 }
 
-bool MedLLVMEmitter::isCallerReturnWord(const MedVar &Source) const {
+bool MedLLVMEmitter::isRuntimeReturnWord(const MedVar &Source) const {
   if (isBoundEntryWord(Source))
     return true;
   const auto *Load = lookupDef(Source);
@@ -390,10 +390,31 @@ bool MedLLVMEmitter::isCallerReturnWord(const MedVar &Source) const {
   // Check the origin of the slot. Keep the SSA value of the load, as
   // another store or a call may have replaced the contents by the join.
   const auto *Slot = returnedWordSource(Load->Inputs[0]);
-  return Slot && isBoundEntryWord(*Slot);
+  if (!Slot || !Slot->isConst())
+    return Slot && isBoundEntryWord(*Slot);
+
+  // The program can also save the pointer in a mutable image cell. Require
+  // a single shared mirror and no initial pointer (including partial loader
+  // fixups). A preinitialized cell may still contain original-image bits.
+  uint64_t VA, Owner;
+  if (!Img || Slot->Size != Source.Size || !Source.Size ||
+      Source.Size != Img->getPointerSize() ||
+      !resolveMaterializableDataAddress(*Slot, VA, &Owner) ||
+      VA > InvalidVA - Source.Size || Img->isCodeAddress(VA) ||
+      isReadOnlyAfterReloc(Img->getSegmentFor(VA)))
+    return false;
+  const auto Run = completePointerMirrorRun(VA);
+  if (!Run || (Owner != InvalidVA && completePointerMirrorRun(Owner) != Run))
+    return false;
+  const va_t First = VA >= Source.Size ? VA - (Source.Size - 1) : 0;
+  if (hasRelocationProvenanceIn(*Img, First, VA + Source.Size) ||
+      overlapsRuntimeCallablePointerSlot(*Img, VA, Source.Size))
+    return false;
+  ensureImportStorageSnapshot();
+  return isProgramFilledPointerSlot(VA);
 }
 
-// One incoming edge returns a caller's pointer or a call result. A second
+// One incoming edge returns a runtime pointer or a call result. A second
 // edge returns a deferred read-only address. Replacing the bits of the
 // merged integer cannot tell these apart when the bits happen to match.
 MedLLVMEmitter::ReturnedDataPhi
@@ -441,7 +462,7 @@ MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
     if (!C)
       return {};
     const auto *Def = lookupDef(*C);
-    if (isCallerReturnWord(*C) ||
+    if (isRuntimeReturnWord(*C) ||
         (Def &&
          (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
          Def->NumInputs &&

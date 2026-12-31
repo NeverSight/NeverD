@@ -27469,6 +27469,13 @@ pointer and selects either the old pointer or a read-only array element.
 After both calls, change the old and new objects. Verify both identities,
 their distinct values, the array element and the call count.
 
+Repeat the exchange through a writable image slot. A static array, a
+saved pointer and a call result arrive on different edges. Check the
+identity and value of each after the slot has changed. The direct IR
+checks require a single load for both a select and a PHI. They also
+cover a nonzero initializer and a relocation beginning just before the
+slot. Neither establishes a program-filled cell.
+
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on

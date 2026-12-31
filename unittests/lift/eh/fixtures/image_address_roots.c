@@ -74,3 +74,16 @@ const unsigned *before_replace(const unsigned **Slot, unsigned Pick) {
   const unsigned *Saved = *Slot;
   return replace_word(Slot, Pick) ? Saved : Values + 2;
 }
+
+static const unsigned *Previous;
+const unsigned *exchanged(unsigned Pick, const unsigned *Next) {
+  const unsigned *Result;
+  if (Pick == 0)
+    Result = Values + 2;
+  else if (Pick == 1)
+    Result = Previous;
+  else
+    Result = request_word();
+  Previous = Next;
+  return Result;
+}
