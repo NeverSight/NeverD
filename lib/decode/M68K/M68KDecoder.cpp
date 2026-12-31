@@ -32,7 +32,7 @@ constexpr auto Long = M68K_CPU_SIZE_LONG;
 constexpr auto Unsized = M68K_CPU_SIZE_NONE;
 
 struct Opcode {
-  m68k_insn Id;
+  unsigned Id;
   const char *Name;
 };
 
@@ -583,6 +583,13 @@ struct Reader {
     case 11:
     case 13:
       return addSubtractCompare(Major);
+    case 10:
+    case 15:
+      // The 68000 takes an emulator exception on the opcode word alone.
+      // The low twelve bits belong to the handler, which sees the whole word.
+      immediate(A, Bits);
+      return finish(
+          Major == 10 ? Opcode{LineAId, "linea"} : Opcode{LineFId, "linef"}, 1);
     case 14:
       return shift();
     default:
@@ -611,7 +618,7 @@ const char *regName(m68k_reg R) {
   }
 }
 
-void printOperand(llvm::raw_ostream &OS, m68k_insn Id, const Operand &O,
+void printOperand(llvm::raw_ostream &OS, unsigned Id, const Operand &O,
                   uint32_t Address) {
   switch (O.type) {
   case M68K_OP_REG:
@@ -620,7 +627,9 @@ void printOperand(llvm::raw_ostream &OS, m68k_insn Id, const Operand &O,
   case M68K_OP_IMM:
     // MOVEQ sign-extends a byte. LINK adds a signed word to the stack
     // pointer. Keep the encoded field intact for lifting.
-    if (Id == M68K_INS_MOVEQ)
+    if (Id == LineAId || Id == LineFId)
+      OS << '$' << llvm::format_hex_no_prefix(O.imm, 4);
+    else if (Id == M68K_INS_MOVEQ)
       OS << '#' << llvm::SignExtend32<8>(O.imm);
     else if (Id == M68K_INS_LINK)
       OS << '#' << llvm::SignExtend32<16>(O.imm);

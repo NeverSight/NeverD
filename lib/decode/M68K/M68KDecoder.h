@@ -1,5 +1,4 @@
-//===- M68KDecoder.h - Base 68000 instruction decoder ------------*- C++
-//-*-===//
+//===- M68KDecoder.h - 68000 instruction decoder --------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -10,6 +9,8 @@
 
 #ifndef NEVERD_LIB_DECODE_M68K_M68KDECODER_H
 #define NEVERD_LIB_DECODE_M68K_M68KDECODER_H
+
+#include "neverd/decode/M68K/InstructionIDs.h"
 
 #include "capstone/capstone.h"
 #include "llvm/ADT/ArrayRef.h"

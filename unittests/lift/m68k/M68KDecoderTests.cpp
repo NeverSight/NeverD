@@ -149,6 +149,35 @@ TEST_F(M68KDecoder, ReuseDoesNotLeakPrintedOrImplicitOperands) {
   EXPECT_EQ(Detail.m68k.operands[1].reg, M68K_REG_D0);
 }
 
+TEST_F(M68KDecoder, EmulatorLinesKeepTheirWordAndDoNotReadExtensions) {
+  std::array<uint8_t, 6> Code = {0, 0, 0x4e, 0x75, 0xff, 0xff};
+  for (const auto Line : {0xa000u, 0xf000u}) {
+    for (unsigned Word = Line; Word <= Line + 0xfff; ++Word) {
+      llvm::support::endian::write16be(Code.data(), Word);
+      ASSERT_TRUE(decode(Code, 0x1000, false)) << Word;
+      ASSERT_EQ(I.size, 2u);
+      ASSERT_EQ(I.id, Line == 0xa000 ? m68k::LineAId : m68k::LineFId);
+      ASSERT_EQ(Detail.m68k.op_count, 1);
+      const auto &Field = Detail.m68k.operands[0];
+      EXPECT_EQ(Field.type, M68K_OP_IMM);
+      EXPECT_EQ(Field.imm, Word);
+      EXPECT_EQ(Detail.m68k.op_size.cpu_size, M68K_CPU_SIZE_NONE);
+      EXPECT_TRUE(decode({Code.data(), 2}, 0xfffffffeu, false));
+      EXPECT_FALSE(decode({Code.data(), 1}, 0xfffffffeu, false));
+    }
+  }
+  ASSERT_TRUE(decode({0xa0, 0x01}));
+  EXPECT_EQ(I.id, m68k::LineAId);
+  EXPECT_STREQ(I.mnemonic, "linea");
+  EXPECT_STREQ(I.op_str, "$a001");
+  ASSERT_TRUE(decode({0xf2, 0x00, 0, 0}));
+  EXPECT_EQ(I.id, m68k::LineFId);
+  EXPECT_STREQ(I.mnemonic, "linef");
+  EXPECT_STREQ(I.op_str, "$f200");
+  ASSERT_TRUE(decode({0x4a, 0xfc}));
+  EXPECT_EQ(I.id, M68K_INS_ILLEGAL);
+}
+
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
   // $0012 is a legal brief extension, nonempty mask and immediate. For each
   // primary word, truncation by even a single byte must invalidate the result.
