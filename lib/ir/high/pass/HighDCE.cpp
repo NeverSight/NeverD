@@ -231,6 +231,7 @@ class AssignmentEffects {
   };
   llvm::DenseMap<const HighExpr *, size_t> Indices;
   std::vector<Node> Nodes;
+  bool HasAssignments = false;
 
   size_t intern(const HighExpr *Expr) {
     auto [It, Inserted] = Indices.try_emplace(Expr, Nodes.size());
@@ -244,6 +245,7 @@ public:
                              const HighFunc *Func = nullptr) {
     PrivateFrameReads FrameReads(Func);
     walkStmts(Stmts, [&](const HighStmt &S) {
+      HasAssignments |= S.Kind == StmtKind::Assign;
       // Deleting the last child can make a parent assignment removable in a
       // later iteration. Its RHS is immutable too and needs a classification.
       if (isLocalValueAssignment(S) && !plainValue(*S.Val))
@@ -285,6 +287,8 @@ public:
           Work.push_back(Parent);
         }
   }
+
+  bool hasAssignments() const { return HasAssignments; }
 
   bool removable(const HighStmt &S) const {
     if (!assignmentCanBeRemoved(S))
@@ -654,6 +658,8 @@ static void preDCE(std::vector<HighStmt> &Stmts,
                    const HighFunc *Func = nullptr) {
   size_t Before = Stmts.size();
   const AssignmentEffects Effects(Stmts, Func);
+  if (!Effects.hasAssignments())
+    return;
   for (int PreIter = 0;
        PreIter < ::neverd::limits::ir::kHighDCEPreDCEPreIterLimit; ++PreIter) {
     LiveKeys Refs;
@@ -879,6 +885,12 @@ static void iterativeDCE(HighFunc &Func,
       // Copy propagation can expose a private-frame address after pre-DCE.
       // Every phase must classify that read with the same frame contract.
       const AssignmentEffects Effects(Func.Body, &Func);
+      if (!Effects.hasAssignments()) {
+        // No definition can be removed or inlined. Keep the expression
+        // simplification of the last iteration, including calls and returns.
+        simplifyAllExprs(Func.Body);
+        return;
+      }
       for (int Iter = 0;
            Iter < ::neverd::limits::ir::kHighDCEIterativeDCEIterLimit; ++Iter) {
         LiveKeys Refs;
@@ -1126,8 +1138,8 @@ void MedToHighConverter::eliminateDeadStmts(
   // Semantic rewriting can make the scalar definitions that held an MBA
   // expansion dead. Remove them without feeding the shared result back through
   // copy propagation, which could create a cycle in the expression DAG.
-  {
-    const AssignmentEffects Effects(Func.Body, &Func);
+  if (const AssignmentEffects Effects(Func.Body, &Func);
+      Effects.hasAssignments()) {
     for (int Iter = 0;
          Iter < ::neverd::limits::ir::
                     kHighDCEMedToHighConverterEliminateDeadStmtsIterLimit;

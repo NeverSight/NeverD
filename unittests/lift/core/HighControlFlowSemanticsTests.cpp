@@ -16586,6 +16586,25 @@ TEST(HighControlFlowDAG, SharedPurePrefixCannotHideAnEffectfulSibling) {
   EXPECT_TRUE(containsVariable(Body));
 }
 
+TEST(HighControlFlowSemantics, PlainAssignmentsInACatchStillNeedLiveness) {
+  // No top-level assignment and no complex RHS to classify for effects.
+  // Only the second of the two catch-local definitions reaches a read.
+  HighFunc F;
+  auto &Region = F.Body.emplace_back();
+  Region.Kind = StmtKind::CxxTry;
+  Region.EHClauses.emplace_back().Kind = HighEHClauseKind::CxxCatch;
+  Region.EHClauseBodies.push_back(
+      {assign(0x2000, 1, 17), assign(0x2004, 2, 23), result(0x2008, local(2))});
+  eliminateUnusedValues(F);
+  ASSERT_EQ(F.Body.size(), 1u);
+  ASSERT_EQ(F.Body.front().EHClauseBodies.size(), 1u);
+  const auto &Handler = F.Body.front().EHClauseBodies.front();
+  ASSERT_EQ(Handler.size(), 2u);
+  EXPECT_EQ(Handler.front().Kind, StmtKind::Assign);
+  EXPECT_EQ(Handler.front().Addr, 0x2004u);
+  EXPECT_EQ(Handler.back().Kind, StmtKind::Return);
+}
+
 TEST(HighControlFlowSemantics, UnusedValuesKeepPlainReadsAndTheirAddresses) {
   for (bool Nested : {false, true}) {
     SCOPED_TRACE(Nested);
