@@ -5529,6 +5529,14 @@ Double-click to go to the declaration.</source>
         <translation>快速模式已略过此函数（%1）。关闭快速模式可查看完整反编译结果。</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>内嵌汇编 · 只读</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>部分汇编 · 只读</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>快速伪代码，供阅读</translation>
     </message>
@@ -5629,6 +5637,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>返回普通源码</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>纯内嵌汇编</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>只显示函数的原始指令。C、C++ 和 Rust 使用内嵌汇编，Go 使用函数内注释块。仅供阅读。</translation>
     </message>
     <message>
         <source>Fast</source>

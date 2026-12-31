@@ -13125,6 +13125,95 @@ TEST_F(SessionCAPITest, ImageViewKeepsUnknownStorageOutOfStandaloneC) {
   }
 }
 
+TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
+  // mov eax,edi; jmp over two bytes; add eax,7; ret. The source expression
+  // folds away both the copy and the jump. Neither may disappear from ASM.
+  const std::string Code("\x89\xf8\xeb\x02\x90\x90\x83\xc0\x07\xc3", 10);
+  const auto Path = write("asm.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Before = takeString(neverd_decompile_image_view(Session, Entry));
+  ASSERT_NE(Before.find("return "), std::string::npos) << Before;
+  std::string Text;
+  std::vector<uint64_t> Addresses;
+  for (size_t Offset = 0;;) {
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, "asm", Offset, 2));
+    ASSERT_TRUE(Page.getString("text"))
+        << takeString(neverd_last_error(Session));
+    EXPECT_EQ(Page.getString("dialect"), "c");
+    EXPECT_FALSE(Page.get("source_variables"));
+    EXPECT_EQ(Page.getBoolean("provenance_complete"), false);
+    Text += Page.getString("text")->str();
+    for (const auto &Row : *Page.getArray("rows")) {
+      const auto &R = *Row.getAsObject();
+      EXPECT_FALSE(R.get("origin_seq"));
+      for (const auto &VA : *R.getArray("addresses"))
+        Addresses.push_back(std::stoull(VA.getAsString()->str(), nullptr, 16));
+    }
+    if (Page.getBoolean("complete").value_or(false))
+      break;
+    ASSERT_GT(Page.getInteger("next_offset").value_or(0), Offset);
+    Offset = *Page.getInteger("next_offset");
+  }
+  EXPECT_EQ(Addresses,
+            (std::vector<uint64_t>{Entry, Entry + 2, Entry + 6, Entry + 9}));
+  EXPECT_NE(Text.find("__asm {\n        mov eax, edi\n        jmp "),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("add eax, 7\n        ret\n    }"), std::string::npos);
+  EXPECT_EQ(Text.find("return "), std::string::npos);
+  EXPECT_EQ(Text.find("nop"), std::string::npos);
+  EXPECT_NE(Before.find(Text.substr(0, Text.find('\n'))), std::string::npos);
+  auto ATT = takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
+  ASSERT_TRUE(ATT.getString("text"));
+  EXPECT_TRUE(ATT.getString("text")->contains("movl %edi, %eax"));
+  EXPECT_TRUE(ATT.getString("text")->contains("__asm__ volatile("));
+  EXPECT_EQ(takeString(neverd_decompile_image_view(Session, Entry)), Before);
+}
+
+TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
+  for (const auto &[Name, Language, Header, Block] :
+       std::vector<std::array<std::string, 4>>{
+           {"_ZN4Demo4workEi", "cpp", "Demo::work(", "__asm {"},
+           {"_RNvCs8vGhbR5OvgK_13rust_eh_probe4main", "rust",
+            "fn rust_eh_probe::main(", "core::arch::asm!("},
+           {"runtime.gopanic", "go", "func ", "/* Go asm"}}) {
+    SCOPED_TRACE(Name);
+    const auto Path = write(Language + ".elf", makeNamedNativeELF(Name));
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    const auto Entry = neverd_session_entry_addr(Session);
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, "asm", 0, 100));
+    ASSERT_TRUE(Page.getString("text"))
+        << takeString(neverd_last_error(Session));
+    const auto Text = *Page.getString("text");
+    EXPECT_EQ(Page.getString("dialect"), Language);
+    EXPECT_TRUE(Text.contains(Header)) << Text.str();
+    EXPECT_TRUE(Text.contains(Block)) << Text.str();
+    EXPECT_FALSE(Text.contains("return "));
+    if (Language == "go") {
+      EXPECT_TRUE(Text.contains("MOVL $7, AX")) << Text.str();
+      EXPECT_TRUE(Text.contains("RET\n    */")) << Text.str();
+    }
+    if (Language == "rust") {
+      EXPECT_TRUE(Text.contains("\"ret\",")) << Text.str();
+      auto ATT =
+          takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
+      ASSERT_TRUE(ATT.getString("text"));
+      EXPECT_TRUE(ATT.getString("text")->contains("options(raw, att_syntax)"));
+    }
+    auto C = takeView(neverd_ir_view_json(Session, Entry, "asm-c", 0, 100));
+    EXPECT_EQ(C.getString("dialect"), "c");
+    EXPECT_TRUE(C.getString("text").value_or("").contains("__asm {"));
+  }
+  const auto Path = write("asm-arm.elf", makeNativeELF(true));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto ARM = takeView(neverd_ir_view_json(
+      Session, neverd_session_entry_addr(Session), "asm", 0, 100));
+  ASSERT_TRUE(ARM.getString("text"));
+  EXPECT_TRUE(ARM.getString("text")->contains("mov w0, #7"));
+  EXPECT_TRUE(ARM.getString("text")->contains("\"ret"));
+}
+
 TEST_F(SessionCAPITest, PartialSourceKeepsBothSidesOfAnUnliftedInstruction) {
   // mov eax,esi; xacquire lock xadd [rdi],eax; mov eax,42; ret.
   constexpr char Code[] = "\x89\xf0\xf2\xf0\x0f\xc1\x07\xb8\x2a\0\0\0\xc3";
@@ -13144,6 +13233,15 @@ TEST_F(SessionCAPITest, PartialSourceKeepsBothSidesOfAnUnliftedInstruction) {
   EXPECT_NE(View.find("mov eax, 0x2a", Asm), std::string::npos);
   EXPECT_NE(View.find("return;", Asm), std::string::npos);
   EXPECT_EQ(View.find("__asm", Asm + 1), std::string::npos);
+  auto Assembly = takeView(neverd_ir_view_json(Session, Entry, "asm", 0, 100));
+  ASSERT_TRUE(Assembly.getString("text"));
+  EXPECT_EQ(Assembly.getBoolean("partial"), true);
+  EXPECT_TRUE(Assembly.getString("text")->contains("mov eax, esi"));
+  EXPECT_TRUE(Assembly.getString("text")->contains("xacquire lock xadd"));
+  EXPECT_TRUE(Assembly.getString("text")->contains("effects unknown"));
+  EXPECT_TRUE(Assembly.getString("text")->contains("mov eax, 0x2a"));
+  EXPECT_FALSE(Assembly.getString("text")->contains("return;"));
+  EXPECT_FALSE(Assembly.getString("text")->contains("INT_ZEXT"));
   for (const char *Stage : {"c", "llvmc", "source"}) {
     SCOPED_TRACE(Stage);
     std::vector<uint64_t> Addresses;
@@ -13274,6 +13372,12 @@ TEST_F(SessionCAPITest, PartialSourceResumesOnlyAtKnownInstructionBoundaries) {
     EXPECT_NE(Text.find("__asm { .byte 0x0f }"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("mov eax, 0x2a") != std::string::npos, Branch) << Text;
     EXPECT_EQ(Text.find("return;") != std::string::npos, Branch) << Text;
+    auto Page = takeView(neverd_ir_view_json(Session, Entry, "asm", 0, 100));
+    ASSERT_TRUE(Page.getString("text"));
+    const auto Listing = *Page.getString("text");
+    EXPECT_TRUE(Listing.contains(".byte 0x0f")) << Listing.str();
+    EXPECT_TRUE(Listing.contains("decode failure at"));
+    EXPECT_EQ(Listing.contains("mov eax, 0x2a"), Branch) << Listing.str();
   }
 }
 

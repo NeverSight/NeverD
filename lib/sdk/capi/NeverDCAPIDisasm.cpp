@@ -15,6 +15,7 @@
 #include "JSONText.h"
 #include "KernelTextExport.h"
 #include "ProcessorImage.h"
+#include "RecoveredInstructions.h"
 #include "SessionImpl.h"
 #include "X86TextOutput.h"
 
@@ -406,9 +407,44 @@ const LowFunc *recoveredFunction(Session &S, va_t Entry) {
   return Function;
 }
 
-const uint8_t *decodeRecoveredInstruction(Session &S, va_t Address,
-                                          uint16_t Size, InstructionMode Mode,
-                                          DecodedInsn &Instruction) {
+} // namespace
+
+llvm::SmallVector<PhysicalInstruction, 32>
+neverd::sdk::recoveredInstructions(const LowFunc &Function, va_t FirstAddress) {
+  llvm::SmallVector<PhysicalInstruction, 32> Boundaries;
+  for (const LowBlock &Block : Function.Blocks)
+    for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
+      if (isSyntheticTailCall(Block, Boundary))
+        continue;
+      Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
+        if (Address >= FirstAddress)
+          Boundaries.push_back({Address, &Boundary, Size});
+      });
+    }
+  // Overlapping blocks can name the same physical start. Keep the first
+  // boundary in CFG order, including its decode mode and execution unit.
+  const auto ByAddress = [](const auto &A, const auto &B) {
+    return A.Address < B.Address;
+  };
+  const auto NotIncreasing = [](const auto &A, const auto &B) {
+    return A.Address >= B.Address;
+  };
+  if (std::adjacent_find(Boundaries.begin(), Boundaries.end(), NotIncreasing) !=
+      Boundaries.end()) {
+    llvm::stable_sort(Boundaries, ByAddress);
+    Boundaries.erase(std::unique(Boundaries.begin(), Boundaries.end(),
+                                 [](const auto &A, const auto &B) {
+                                   return A.Address == B.Address;
+                                 }),
+                     Boundaries.end());
+  }
+  return Boundaries;
+}
+
+const uint8_t *
+neverd::sdk::decodeRecoveredInstruction(Session &S, va_t Address, uint16_t Size,
+                                        InstructionMode Mode,
+                                        DecodedInsn &Instruction) {
   const auto *Bytes = S.Img.readVA(Address, Size);
   if (!Bytes || !Size || !S.Dec.selectMode(S.Img, Address, Mode)) {
     S.setError("recovered instruction has no matching readable bytes or mode");
@@ -421,6 +457,7 @@ const uint8_t *decodeRecoveredInstruction(Session &S, va_t Address,
   return Bytes;
 }
 
+namespace {
 llvm::json::Object irOperand(const NdVar &Value,
                              const TargetRegInfo &Registers) {
   llvm::json::Object Row{{"offset", vaHex(Value.Offset)}, {"size", Value.Size}};
@@ -711,38 +748,7 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
   if ((Options & NEVERD_DISASM_FLOW) &&
       !prepareFunctionReferences(*S, Function->Entry))
     return nullptr;
-  struct PhysicalInstruction {
-    va_t Address;
-    const LowInstructionBoundary *Owner;
-    uint16_t Size;
-  };
-  llvm::SmallVector<PhysicalInstruction, 32> Boundaries;
-  for (const LowBlock &Block : Function->Blocks)
-    for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
-      if (isSyntheticTailCall(Block, Boundary))
-        continue;
-      Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
-        if (Address >= FirstAddress)
-          Boundaries.push_back({Address, &Boundary, Size});
-      });
-    }
-  // Overlapping blocks can name the same physical start. Keep the first
-  // boundary in CFG order, including its decode mode and execution unit.
-  const auto ByAddress = [](const auto &A, const auto &B) {
-    return A.Address < B.Address;
-  };
-  const auto NotIncreasing = [](const auto &A, const auto &B) {
-    return A.Address >= B.Address;
-  };
-  if (std::adjacent_find(Boundaries.begin(), Boundaries.end(), NotIncreasing) !=
-      Boundaries.end()) {
-    llvm::stable_sort(Boundaries, ByAddress);
-    Boundaries.erase(std::unique(Boundaries.begin(), Boundaries.end(),
-                                 [](const auto &A, const auto &B) {
-                                   return A.Address == B.Address;
-                                 }),
-                     Boundaries.end());
-  }
+  const auto Boundaries = recoveredInstructions(*Function, FirstAddress);
   const size_t Limit = std::clamp(MaxInsns, 1, kMaxFunctionDisasmPage);
   std::string Buf;
   llvm::raw_string_ostream OS(Buf);

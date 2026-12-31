@@ -23,6 +23,7 @@
 #include "common/binary/Tools.h"
 
 #include "neverd/loader/COFF/HybridView.h"
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
@@ -9218,12 +9219,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const bool spelled = representation == "source" ||
                          representation == "cpp" || representation == "rust" ||
                          representation == "go";
+    const bool assembly = sdk::isAssemblyView(representation);
     // `fast` is the fast decompile route's text, which no analysis of the
     // function precedes.
     if (representation != "c" && representation != "llvmc" &&
         representation != "low" && representation != "med" &&
         representation != "high" && representation != "llvm" &&
-        representation != "fast" && !spelled)
+        representation != "fast" && !spelled && !assembly)
       throw Error("unsupported", "Unknown code representation");
     const auto fastFlag = [&](const char *key) {
       const auto it = p.find(key);
@@ -9314,7 +9316,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (representation == "low" || representation == "med" ||
         representation == "high" || representation == "llvm" ||
         representation == "c" || representation == "llvmc" ||
-        representation == "fast" || spelled) {
+        representation == "fast" || spelled || assembly) {
       // A client that keeps pages names the one it has (if_none_match), and
       // is answered without the encoded page another client reads.
       const auto etags = p.contains("if_none_match");
@@ -9325,8 +9327,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      // The SDK caches and pages FAST text.
-      if (representation != "fast")
+      // The SDK pages FAST and assembly. Neither is an editable source
+      // document: in particular never apply C aliases to register names.
+      if (representation != "fast" && !assembly)
         if (auto named = namedViewPage(entry, representation, offset, limit,
                                        wholeDocumentLimit, options,
                                        etags ? nullptr : encoded,
@@ -9405,7 +9408,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       } else
         mappingStatus = "unavailable_engine_api";
     }
-    if (spelled)
+    if (spelled || assembly)
       throw Error("unavailable", !reason.empty() ? reason
                                  : error().empty()
                                      ? "This representation is unavailable"

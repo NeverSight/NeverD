@@ -5539,6 +5539,14 @@ Double-click to go to the declaration.</source>
         <translation>Быстрый режим пропустил эту функцию (%1). Для полной декомпиляции отключите быстрый режим.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Ассемблерная вставка · только чтение</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Неполный ассемблерный код · только чтение</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Быстрый псевдокод, для чтения</translation>
     </message>
@@ -5639,6 +5647,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>Вернуться к обычному исходному коду</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>Только ассемблер</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Показать исходные инструкции функции в виде ассемблерной вставки, а в Go — в блоке комментария. Только для чтения.</translation>
     </message>
     <message>
         <source>Fast</source>

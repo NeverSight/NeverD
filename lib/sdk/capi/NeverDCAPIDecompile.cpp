@@ -13,7 +13,9 @@
 
 #include "../../backend/c/CIdentifier.h"
 #include "FastView.h"
+#include "FunctionAssembly.h"
 #include "FunctionAuditReason.h"
+#include "FunctionDeclaration.h"
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
 #include "LibraryPresentation.h"
@@ -48,6 +50,7 @@
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFRustEmitter.h"
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/StringScan.h"
 #include "neverd/types/TypeRender.h"
@@ -88,6 +91,8 @@ struct IRFunctionView {
   std::string Stage;
   std::string Text;
   std::vector<Line> Lines;
+  std::optional<SourceDialect> AssemblyLanguage;
+  bool Partial = false;
 };
 struct SourceFunctionView {
   struct Row {
@@ -1040,7 +1045,8 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
     return 1;
   if (Stage != "cfg" && Stage != "call_sites" && Stage != "low" &&
       Stage != "med" && Stage != "high" && Stage != "llvm" &&
-      Stage != "llvmc" && Stage != "source" && !sourceDialectFromKey(Stage)) {
+      Stage != "llvmc" && Stage != "source" && !isAssemblyView(Stage) &&
+      !sourceDialectFromKey(Stage)) {
     S->setError("invalid function view");
     return 0;
   }
@@ -2155,13 +2161,7 @@ sourceFunctionView(Session &S, va_t Entry,
   return View;
 }
 
-/// Only a local decode/lift refusal has an instruction view. An unknown
-/// entry, a failed proof of a return, or a later emission error keeps its
-/// own diagnostic. Do not cache a listing as editable or re-liftable C.
-const Session::FunctionSource *partialSource(Session &S, va_t Entry) {
-  constexpr auto Route = Session::SourceRoute::Partial;
-  if (const auto *Cached = S.findFunctionSource(Entry, Route))
-    return Cached;
+const PipelineFunctionAudit *partialSourceAudit(const Session &S, va_t Entry) {
   const auto &Audits = S.PipeResult.FunctionAudits;
   const auto Audit = llvm::find_if(
       Audits, [Entry](const auto &A) { return A.Entry == Entry; });
@@ -2175,6 +2175,19 @@ const Session::FunctionSource *partialSource(Session &S, va_t Entry) {
       !S.SourceOptions.VariableTypes.empty() ||
       !S.SourceOptions.StackFrame.Variables.empty())
     return nullptr;
+  return &*Audit;
+}
+
+/// Only a local decode/lift refusal has an instruction view. An unknown
+/// entry, a failed proof of a return, or a later emission error keeps its
+/// own diagnostic. Do not cache a listing as editable or re-liftable C.
+const Session::FunctionSource *partialSource(Session &S, va_t Entry) {
+  constexpr auto Route = Session::SourceRoute::Partial;
+  if (const auto *Cached = S.findFunctionSource(Entry, Route))
+    return Cached;
+  const auto *Audit = partialSourceAudit(S, Entry);
+  if (!Audit)
+    return nullptr;
   PartialSource Listing = renderPartialSource(S, *Audit);
   if (Listing.Text.empty())
     return nullptr;
@@ -2185,17 +2198,10 @@ const Session::FunctionSource *partialSource(Session &S, va_t Entry) {
   return Source;
 }
 
-/// Writes a bounded page from the kept source's physical row index. Function
-/// metadata and span validation have the same lifetime as the emitted text.
-void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
-                     neverd_va_t Entry, llvm::StringRef Stage, size_t Offset,
-                     size_t Limit, std::optional<SourceDialect> Dialect) {
+const Session::FunctionSource *
+sourceForView(neverd_session_t Sess, va_t Entry, llvm::StringRef Stage,
+              std::optional<SourceDialect> &Dialect) {
   auto &S = *toSession(Sess);
-  assert((Stage == "llvmc" || Dialect) && "an unoffered view reached a page");
-  if (!(S.Processor ? prepareProcessorView(S, Entry, Stage)
-                    : prepareFunction(Sess, Entry, viewDepth(Stage))))
-    throw std::runtime_error(S.LastError);
-  (void)S.synchronizeFunctions();
   const Session::FunctionSource *Source = nullptr;
   // The automatic language view can still show a C listing when there
   // is no definition to translate into the program's source language.
@@ -2228,6 +2234,54 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
     }
   }
   assert(Source && Source->Map && "successful native emission keeps its map");
+  return Source;
+}
+
+void emitAssemblyView(neverd_session_t Sess, IRFunctionView &View,
+                      const IRRowSink &Sink) {
+  auto &S = *toSession(Sess);
+  const auto Entry = View.Entry;
+  (void)S.synchronizeFunctions();
+  const auto Stage = View.Stage.starts_with("asm-c") ? "c" : "source";
+  auto Dialect = viewDialect(S, Entry, Stage);
+  std::optional<std::string> Signature;
+  const auto *Audit = partialSourceAudit(S, Entry);
+  if (!Audit && S.findHighFunc(Entry)) {
+    const auto *Source = sourceForView(Sess, Entry, Stage, Dialect);
+    Signature = printedSignature(Source->Text, Entry);
+  } else if (Dialect == SourceDialect::C) {
+    if (const auto Prototype = entryPrototype(S, Entry))
+      Signature = llvm::StringRef(Prototype->PrototypeDeclaration)
+                      .rtrim(" ;\n\t")
+                      .str();
+  }
+  View.AssemblyLanguage = Dialect;
+  View.Partial = Audit != nullptr;
+  emitFunctionAssembly(S, Entry, *Dialect, View.Stage.ends_with("-att"),
+                       Signature.value_or(""), Audit,
+                       [&](llvm::StringRef Text, std::optional<va_t> Address) {
+                         IRRowOrigin Origin;
+                         if (Address) {
+                           Origin.Kind = "instruction";
+                           Origin.Status = "instruction_anchor";
+                           Origin.Address = Address;
+                         }
+                         Sink(Text, Origin);
+                       });
+}
+
+/// Writes a bounded page from the kept source's physical row index. Function
+/// metadata and span validation have the same lifetime as the emitted text.
+void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
+                     neverd_va_t Entry, llvm::StringRef Stage, size_t Offset,
+                     size_t Limit, std::optional<SourceDialect> Dialect) {
+  auto &S = *toSession(Sess);
+  assert((Stage == "llvmc" || Dialect) && "an unoffered view reached a page");
+  if (!(S.Processor ? prepareProcessorView(S, Entry, Stage)
+                    : prepareFunction(Sess, Entry, viewDepth(Stage))))
+    throw std::runtime_error(S.LastError);
+  (void)S.synchronizeFunctions();
+  const auto *Source = sourceForView(Sess, Entry, Stage, Dialect);
   if (!Source->View)
     Source->View = sourceFunctionView(S, Entry, *Source);
   const SourceFunctionView &View = *Source->View;
@@ -2913,7 +2967,8 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       auto Page = llvmViewPage(*View, FuncEntry, Offset, Limit);
       return dupStr(jsonToString(llvm::json::Value(std::move(Page))));
     }
-    if (Stage != "low" && Stage != "med" && Stage != "high") {
+    const bool Assembly = isAssemblyView(Stage);
+    if (Stage != "low" && Stage != "med" && Stage != "high" && !Assembly) {
       Result["mapping_status"] = "unsupported_representation";
       return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
     }
@@ -2963,7 +3018,9 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
         }
         View->Text.append(Chunk.data(), Chunk.size());
       };
-      if (Stage == "low")
+      if (Assembly)
+        emitAssemblyView(Sess, *View, Sink);
+      else if (Stage == "low")
         emitLowView(*Low, Sink, true, S->Processor.get());
       else if (Stage == "med")
         emitMedView(*Med, Low, Sink);
@@ -2974,6 +3031,10 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       S->IRView = std::move(View);
     }
     const auto &View = *S->IRView;
+    if (View.AssemblyLanguage)
+      Result["dialect"] = sourceDialectKey(*View.AssemblyLanguage);
+    if (View.Partial)
+      Result["partial"] = true;
     const size_t Total = View.Lines.size();
     const size_t Begin = std::min(Offset, Total);
     const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
@@ -2989,7 +3050,9 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
       const auto &Origin = View.Lines[I].Source;
       llvm::json::Object Row;
       Row["line"] = static_cast<int64_t>(I);
-      Row["object_id"] = Origin.ObjectId;
+      Row["object_id"] = Assembly ? View.Stage + ":" + vaHex(FuncEntry) +
+                                        ":line:" + std::to_string(I)
+                                  : Origin.ObjectId;
       Row["kind"] = Origin.Kind;
       Row["mapping_status"] = Origin.Status;
       llvm::json::Array Addresses;
