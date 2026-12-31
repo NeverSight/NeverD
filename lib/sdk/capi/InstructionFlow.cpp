@@ -36,7 +36,9 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cassert>
+#include <cstring>
 #include <deque>
 #include <iterator>
 #include <limits>
@@ -972,6 +974,8 @@ class X86DataAccessCache {
     uint64_t Bytes = 0;
     unsigned Size = 0;
   };
+  // A one-byte instruction needs no following byte as part of its key.
+  std::bitset<std::numeric_limits<uint8_t>::max() + 1> Single;
   llvm::SmallVector<Entry, 2> Table;
   unsigned Shift = 0;
   Entry *Slot = nullptr;
@@ -992,24 +996,35 @@ public:
   }
 
   unsigned lookup(const uint8_t *Code, size_t Available) {
-    Slot = nullptr;
-    if (Available < sizeof(Bytes))
-      return 0;
-    Bytes = readLE<uint64_t>(Code);
+    assert(Available && !Table.empty());
+    if (Single.test(*Code))
+      return 1;
+    if (Available >= sizeof(Bytes)) {
+      Bytes = readLE<uint64_t>(Code);
+    } else {
+      uint8_t Tail[sizeof(Bytes)]{};
+      std::memcpy(Tail, Code, Available);
+      Bytes = readLE<uint64_t>(Tail);
+    }
     // Hash three bytes so short instructions can match even when the
     // following instruction differs.
     const uint32_t Hash =
         (static_cast<uint32_t>(Bytes) & 0xffffffu) * 0x9e3779b9u;
     Slot = &Table[Hash >> Shift];
     const unsigned Size = Slot->Size;
-    if (Size &&
+    // Padding a tail helps select a slot, but never supplies input bytes.
+    if (Size && Size <= Available &&
         !((Bytes ^ Slot->Bytes) & llvm::maskTrailingOnes<uint64_t>(Size * 8)))
       return Size;
     return 0;
   }
 
   void remember(unsigned Size) {
-    if (Slot && Size <= sizeof(Bytes))
+    if (!Slot)
+      return;
+    if (Size == 1)
+      Single.set(static_cast<uint8_t>(Bytes));
+    else if (Size <= sizeof(Bytes))
       *Slot = {Bytes, Size};
   }
 };
