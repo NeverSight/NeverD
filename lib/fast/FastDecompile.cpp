@@ -7563,8 +7563,9 @@ llvm::Error run(const BinaryImage &Image,
             Image.functionHasBytePatch(Entries[I]))
           return false;
         return llvm::any_of(S.SlotResultFrom, [&](va_t Slot) {
-          const auto Import = Names.Imports.find(Slot);
-          return Import != Names.Imports.end() && !SlotOwns.count(Slot) &&
+          const auto &Imports = Names.Bound.Imports;
+          const auto Import = Imports.find(Slot);
+          return Import != Imports.end() && !SlotOwns.count(Slot) &&
                  !SlotRead.count(Slot) &&
                  typedVoidImport(Image, Slot, Import->second) &&
                  !NamedLike(Import->second);
