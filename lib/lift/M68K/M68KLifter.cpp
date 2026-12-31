@@ -547,6 +547,74 @@ struct State : IntegerLiftState {
     emit(NdOp::COND_BR, {}, {Dest, Taken});
   }
 
+  NdVar bitSelector(uint8_t Selector) {
+    if (M68K_BF_IS_REG(Selector))
+      return full(m68k_reg(M68K_REG_D0 + M68K_BF_REG_NUM(Selector)));
+    return imm(Selector);
+  }
+
+  void bitField() {
+    const bool Insert = I.id == M68K_INS_BFINS;
+    const auto &Field = D.operands[Insert ? 1 : 0];
+    const auto &Other = D.operands[Insert ? 0 : 1];
+    if (CPU != Core::M68020 || Field.type != M68K_OP_REG ||
+        !isData(Field.reg) || !Field.mem.bitfield ||
+        (D.op_count == 2 && (Other.type != M68K_OP_REG || !isData(Other.reg))))
+      refuse();
+    const auto &M = Field.mem;
+    constexpr unsigned Bits = Long * kBitsPerByte;
+    const auto RawOffset = bitSelector(M.offset);
+    const auto Offset = RawOffset.isConst()
+                            ? RawOffset
+                            : op(NdOp::INT_AND, RawOffset, imm(Bits - 1));
+    const auto Width = bitSelector(M.width);
+    // Left justify the field, with register bit zero at the MSB. Negating
+    // the width modulo 32 also makes a dynamic zero select all 32 bits.
+    const auto Shift = Width.isConst()
+                           ? imm(Bits - Width.Offset)
+                           : op(NdOp::INT_AND, op(NdOp::INT_SUB, imm(0), Width),
+                                imm(Bits - 1));
+    const auto Mask = op(NdOp::INT_LEFT, imm(UINT32_MAX), Shift);
+    const auto Dest = full(Field.reg);
+    const auto Rotated = rotate(Dest, Offset);
+    const auto Value = Insert ? op(NdOp::INT_LEFT, full(Other.reg), Shift)
+                              : op(NdOp::INT_AND, Rotated, Mask);
+    logic(Value);
+    Audited = true;
+    NdVar Updated;
+    switch (I.id) {
+    case M68K_INS_BFTST:
+      return;
+    case M68K_INS_BFEXTU:
+    case M68K_INS_BFEXTS:
+      assign(full(Other.reg),
+             op(I.id == M68K_INS_BFEXTU ? NdOp::INT_RIGHT : NdOp::INT_ASHR,
+                Value, Shift));
+      return;
+    case M68K_INS_BFFFO: {
+      const auto Length = op(NdOp::INT_SUB, imm(Bits), Shift);
+      const auto Index = select(flag(Z), Length, op(NdOp::LZCOUNT, Value));
+      assign(full(Other.reg), op(NdOp::INT_ADD, Offset, Index));
+      return;
+    }
+    case M68K_INS_BFCHG:
+      Updated = op(NdOp::INT_XOR, Rotated, Mask);
+      break;
+    case M68K_INS_BFSET:
+      Updated = op(NdOp::INT_OR, Rotated, Mask);
+      break;
+    case M68K_INS_BFCLR:
+    case M68K_INS_BFINS:
+      Updated = op(NdOp::INT_AND, Rotated, op(NdOp::INT_NOT, Mask));
+      if (Insert)
+        Updated = op(NdOp::INT_OR, Updated, Value);
+      break;
+    default:
+      refuse();
+    }
+    assign(Dest, rotate(Updated, Offset, true));
+  }
+
   void bitOperation() {
     const auto &Index = D.operands[0], &Target = D.operands[1];
     if (Index.type != M68K_OP_IMM &&
@@ -1109,6 +1177,9 @@ struct State : IntegerLiftState {
     }
     if (D.op_size.type != M68K_SIZE_TYPE_CPU)
       refuse();
+    if (D.operands[0].mem.bitfield ||
+        (D.op_count == 2 && D.operands[1].mem.bitfield))
+      return bitField();
     const auto Bytes = static_cast<uint16_t>(D.op_size.cpu_size);
     if (I.id == M68K_INS_ASL || I.id == M68K_INS_ASR || I.id == M68K_INS_LSL ||
         I.id == M68K_INS_LSR || I.id == M68K_INS_ROL || I.id == M68K_INS_ROR ||
