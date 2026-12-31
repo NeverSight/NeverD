@@ -9955,12 +9955,14 @@ TEST(FastDecompile, TellsCallersWhatIsLeftForAnUnknownImport) {
 }
 
 TEST(FastDecompile, LocalViewsMatchEachBodyWithItsOwnImportAliases) {
-  // Each wrapper moves esi into edi and calls the same stub. Where the
-  // name binds back to the wrapper, the call alone proves no argument.
-  constexpr uint8_t Code[] = {0x89, 0xf7, 0xe8, 17,   0, 0, 0, 0xc3,
-                              0x89, 0xf7, 0xe8, 9,    0, 0, 0, 0xc3,
-                              0x89, 0xf7, 0xe8, 1,    0, 0, 0, 0xc3,
-                              0xff, 0x25, 0xe2, 0x1f, 0, 0};
+  // Each wrapper moves esi into edi and calls a different stub of the
+  // same import. Where the name binds back to the wrapper, the call
+  // alone proves no argument.
+  constexpr uint8_t Code[] = {
+      0x89, 0xf7, 0xe8, 17,   0,    0,    0,    0xc3, 0x89, 0xf7, 0xe8,
+      15,   0,    0,    0,    0xc3, 0x89, 0xf7, 0xe8, 13,   0,    0,
+      0,    0xc3, 0xff, 0x25, 0xe2, 0x1f, 0,    0,    0xff, 0x25, 0xdc,
+      0x1f, 0,    0,    0xff, 0x25, 0xd6, 0x1f, 0,    0};
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -9974,10 +9976,13 @@ TEST(FastDecompile, LocalViewsMatchEachBodyWithItsOwnImportAliases) {
   fasttest::mapBytes(Image, ".got", 0x403000, SegmentFlags::Readable,
                      std::begin(Slot), std::end(Slot));
   fasttest::bindImport(Image, "relay", 0x403000);
+  ASSERT_TRUE(Image.recordImportStub(0x401024, 0));
   ASSERT_TRUE(Image.recordImportStub(0x401018, 0));
+  ASSERT_TRUE(Image.recordImportStub(0x40101e, 0));
   Image.Exports.push_back({"relay", 0, 0x401010, true});
   Image.Exports.push_back({"other", 0, 0x401008, false});
   Image.Exports.push_back({"relay", 0, 0x401000, false});
+  Image.Exports.push_back({"relay", 0, 0x401000, true});
   const std::vector<std::pair<va_t, std::string>> Listed = {
       {0x401000, "first"}, {0x401008, "middle"}, {0x401010, "last"}};
   const fast::FastViewReader Reader(Image, Listed);
