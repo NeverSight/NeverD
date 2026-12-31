@@ -88,3 +88,18 @@ split_wrap:
 	addq	$40, %rsp
 	retq
 	.seh_endproc
+
+# Replace a byte without changing the other bits of the entry word.
+	.globl	low_byte
+	.p2align	4
+low_byte:
+	movb	$90, %dl
+	movl	$3, %ecx
+	jmp	collect
+
+	.globl	next_byte
+	.p2align	4
+next_byte:
+	movb	$90, %r8b
+	movl	$5, %ecx
+	jmp	collect

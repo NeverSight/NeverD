@@ -169,14 +169,20 @@ std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads);
 
-/// Destination of the one tail transfer in a straight-line Win64 body
-/// with no other calls, stores or changes of SP. The register effects
-/// determine which argument words this body can forward.
-std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
-                                          va_t Entry);
+struct X64VariadicTail {
+  va_t Target = InvalidVA;
+  /// Families with a constant written to the low byte or low word.
+  GPRFamilyMask Partial = 0;
+};
 
-/// Jumps that leave the unnamed arguments in place. Report each entry
-/// with its immediate destination, starting at the local variadic
+/// The one tail transfer in a straight-line Win64 body with no other calls,
+/// stores or changes of SP. Check the shape of writes to the unnamed suffix
+/// beginning at First. Whether its callers supply the words is separate.
+std::optional<X64VariadicTail> x64VariadicTail(CallRegisterBodyView Body,
+                                               va_t Entry, size_t First);
+
+/// Jumps that pass the unnamed arguments in their original slots. Report each
+/// entry with its immediate destination, starting at the local variadic
 /// prologue, so a fixed declaration can stop the chain at any hop.
 std::vector<std::pair<va_t, va_t>>
 x64VariadicTails(const LocalRegisterEffectRefs &Effects,

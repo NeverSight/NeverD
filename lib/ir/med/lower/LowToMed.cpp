@@ -3104,13 +3104,14 @@ MedFunc LowToMedConverter::convertFunction(
   };
   // A Win64 wrapper can take a stack argument and forward a whole suffix
   // of its register parameters to a local variadic prologue. The entry
-  // summary includes those reads (settleX64HomeSpills). At this call,
-  // require every one of the words to still hold its entry value.
-  std::optional<va_t> VariadicTail;
-  if (Low.Blocks.size() > 1 && TheArch == Arch::X64 &&
-      Fmt == BinaryFormat::COFF && CallVariadicFrom &&
-      CallVariadicFrom->count(Low.Entry))
-    VariadicTail = x64VariadicTailTarget(CallRegisterBodyView(Low), Low.Entry);
+  // summary includes those reads (settleX64HomeSpills). A tail transfer
+  // can additionally replace low bytes of a word supplied by the caller.
+  std::optional<X64VariadicTail> VariadicTail;
+  if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && CallVariadicFrom)
+    if (const auto It = CallVariadicFrom->find(Low.Entry);
+        It != CallVariadicFrom->end() && It->second > 0)
+      VariadicTail =
+          x64VariadicTail(CallRegisterBodyView(Low), Low.Entry, It->second);
   const bool TraceVariadicInputs =
       TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && CallVariadicFrom &&
       !CallVariadicFrom->empty() && Low.Blocks.size() > 1 &&
@@ -3120,15 +3121,15 @@ MedFunc LowToMedConverter::convertFunction(
       });
   const auto KeepVariadicArguments = [&](va_t Target, bool Tail,
                                          const CallSetupState &State) {
-    if (Low.Blocks.size() != 1 &&
-        (Tail ? VariadicTail != Target : !TraceVariadicInputs))
+    const bool Passes = Tail && VariadicTail && VariadicTail->Target == Target;
+    if (Low.Blocks.size() != 1 && (Tail ? !Passes : !TraceVariadicInputs))
       return;
     const auto From = CallVariadicFrom->find(Target);
     if (From == CallVariadicFrom->end() || From->second <= 0 ||
         static_cast<size_t>(From->second) >= ArgSlots)
       return;
     if (Tail) {
-      // A transparent jump has the same open suffix as the prologue
+      // A forwarding jump has the same open suffix as the prologue
       // receiving it. Its callers determine how many words are available.
       const auto Own = CallVariadicFrom->find(Low.Entry);
       if (Own == CallVariadicFrom->end() || Own->second != From->second)
@@ -3147,7 +3148,8 @@ MedFunc LowToMedConverter::convertFunction(
           return;
     }
     for (size_t I = From->second; I < ArgSlots; ++I)
-      if (!State.untouched(I))
+      if (!State.untouched(I) &&
+          !(Passes && ((VariadicTail->Partial >> (ArgRegs[I] / 8)) & 1)))
         return;
     std::fill(DispatchCallSetup.begin() + From->second,
               DispatchCallSetup.begin() + ArgSlots,

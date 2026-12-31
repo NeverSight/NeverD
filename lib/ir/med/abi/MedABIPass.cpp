@@ -41,6 +41,7 @@
 #include "neverd/ir/med/MedOwnFramePlaces.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnArguments.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/ReadUnknownArgument.h"
@@ -8264,6 +8265,41 @@ void med_calling_conv_detail::boundSourcePrintCalls(
     boundARMPrintCalls(Funcs, Image);
 }
 
+/// An x64 low-byte or low-word write keeps the rest of its entry word.
+/// Check the actual SSA composition before forwarding stack arguments.
+static const MedVar *tailWordSource(const MedBlock &Block, size_t Before,
+                                    const MedVar &Arg) {
+  if (Arg.Kind != MedVar::Temp)
+    return &Arg;
+  const auto Find = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    if (V.Kind != MedVar::Temp)
+      return nullptr;
+    const MedOp *Def = nullptr;
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
+      if (Op.Output != V)
+        continue;
+      if (Def || I >= Before || Op.Output.Size != V.Size || Op.Opcode != Code ||
+          !medScalarByteProjectionIsValid(Op))
+        return nullptr;
+      Def = &Op;
+      Before = I;
+    }
+    return Def;
+  };
+  const MedOp *Merge = Find(Arg, NdOp::CONCAT);
+  if (!Merge)
+    return nullptr;
+  const auto &Low = Merge->Inputs[1];
+  if (!Low.isConst() || (Low.Size != 1 && Low.Size != 2))
+    return nullptr;
+  const MedOp *High = Find(Merge->Inputs[0], NdOp::SUBBYTES);
+  if (!High || High->Inputs[1].ConstVal != Low.Size ||
+      High->Inputs[0].Size != Arg.Size)
+    return nullptr;
+  return &High->Inputs[0];
+}
+
 void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
                              BinaryFormat Fmt, llvm::ArrayRef<Export> Exports,
                              const BinaryImage *Img,
@@ -8364,16 +8400,17 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
         !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != CI.TargetAddr)
       return nullptr;
     for (size_t I = F.VariadicFirstRegister; I < Registers.size(); ++I) {
-      const auto &Arg = CI.Args[I];
+      const auto *Arg = tailWordSource(Block, CI.OpIdx, CI.Args[I]);
       const auto &Param = F.Params[I];
-      if (Param.Kind != MedVar::Param || Param.RegOff != Registers[I] ||
-          (Arg.Kind != MedVar::Reg && Arg.Kind != MedVar::Param) ||
-          Param.Size != TRI.PointerSize || Arg.Size != Param.Size ||
-          Arg.RegOff != Param.RegOff || Arg.Id != Param.Id ||
-          Arg.SSAVer != Param.SSAVer)
+      if (!Arg || Param.Kind != MedVar::Param || Param.RegOff != Registers[I] ||
+          (Arg->Kind != MedVar::Reg && Arg->Kind != MedVar::Param) ||
+          Param.Size != TRI.PointerSize || Arg->Size != Param.Size ||
+          Arg->RegOff != Param.RegOff || Arg->Id != Param.Id ||
+          Arg->SSAVer != Param.SSAVer)
         return nullptr;
       // SSA can still name the register seeded by the entry copy.
-      if (Arg.Kind == MedVar::Reg && !isEntryLiveInValue(F, Arg, Param.RegOff))
+      if (Arg->Kind == MedVar::Reg &&
+          !isEntryLiveInValue(F, *Arg, Param.RegOff))
         return nullptr;
     }
     return &CI;

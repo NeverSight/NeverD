@@ -415,6 +415,12 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
     DuplicateAddress,
     Exceptional,
     Disconnected,
+    LowByte,
+    LowWord,
+    WrongSlice,
+    WrongSource,
+    DifferentInput,
+    MissingSlice,
     Alone,
     EntryCopies,
     NoEntryCopy,
@@ -439,6 +445,12 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
                     Shape::DuplicateAddress,
                     Shape::Exceptional,
                     Shape::Disconnected,
+                    Shape::LowByte,
+                    Shape::LowWord,
+                    Shape::WrongSlice,
+                    Shape::WrongSource,
+                    Shape::DifferentInput,
+                    Shape::MissingSlice,
                     Shape::Alone,
                     Shape::EntryCopies,
                     Shape::NoEntryCopy,
@@ -534,6 +546,22 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
         Jump.Args.back().Size = 4;
       if (S == Shape::OtherRegister)
         Jump.Args.back().RegOff = x86reg::R8;
+      if (S == Shape::LowByte || S == Shape::LowWord ||
+          S == Shape::WrongSlice || S == Shape::WrongSource ||
+          S == Shape::DifferentInput || S == Shape::MissingSlice) {
+        const unsigned N = S == Shape::LowWord ? 2 : 1;
+        auto High = temp(11);
+        High.Size -= N;
+        auto From = Jump.Args[S == Shape::WrongSource ? 1 : 2];
+        if (S == Shape::DifferentInput)
+          ++From.SSAVer;
+        if (S != Shape::MissingSlice)
+          B.Ops.push_back(op(NdOp::SUBBYTES, High,
+                             {From, Word(S == Shape::WrongSlice ? 0 : N)}));
+        Jump.Args[2] = temp(12);
+        B.Ops.push_back(
+            op(NdOp::CONCAT, Jump.Args[2], {High, MedVar::makeConst(90, N)}));
+      }
       Jump.OpIdx = static_cast<int>(B.Ops.size());
       B.Ops.push_back(
           op(NdOp::CALL, none(),
@@ -570,7 +598,7 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
       if (S != Shape::Alone)
         EXPECT_EQ(Jump.Args.back(), Word(0));
       if (S == Shape::Jump || S == Shape::Alone || S == Shape::EntryCopies ||
-          S == Shape::Across) {
+          S == Shape::Across || S == Shape::LowByte || S == Shape::LowWord) {
         EXPECT_EQ(Through.VariadicOverflowCount, 0);
         EXPECT_EQ(Jump.Args[4], Through.Params[4]);
         EXPECT_EQ(Jump.Args[5], Through.Params[5]);

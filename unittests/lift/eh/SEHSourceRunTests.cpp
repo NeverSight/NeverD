@@ -499,10 +499,11 @@ TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
 /// numbers of words to the same prologue. A separate entry takes one
 /// stack word from its direct caller and three from a tail jump.
 /// The caller or wrapper may prepare words before a block boundary.
+/// Updates to DL and R8B leave the high bytes of the words live.
 TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
-  expectExportsRunAsOriginal(
-      {{"seh_variadic_words.c", "seh_variadic_jumps.s"},
-       "111 484 3306 17\n476 239 23\n149 1916 734\n492 111"});
+  expectExportsRunAsOriginal({{"seh_variadic_words.c", "seh_variadic_jumps.s"},
+                              "111 484 3306 17\n476 239 23\n149 1916 734\n492 "
+                              "111\n1185092 23 10661156 239"});
 }
 
 TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {

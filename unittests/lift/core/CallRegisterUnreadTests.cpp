@@ -79,15 +79,32 @@ TEST(CallRegisterUnread, AHighByteWriteChangesTheVariadicWord) {
     Block.Ops.front().Output = NdVar::reg(Byte, 1);
     auto Effect = localRegisterEffect(Image, Jump);
     ASSERT_TRUE(Effect.StackTailCallees.count(Target));
+    LocalRegisterEffect Calls;
+    const auto Caller = Jump.Entry + 0x100;
     const auto Forwards = [&] {
-      return !x64VariadicTails({{Jump.Entry, &Effect}, {Target, &Homes}},
-                               [&](va_t Entry, auto Visit) {
-                                 EXPECT_EQ(Entry, Jump.Entry);
-                                 Visit(CallRegisterBodyView(Jump));
-                               })
+      return !x64VariadicTails(
+                  {{Jump.Entry, &Effect}, {Target, &Homes}, {Caller, &Calls}},
+                  [&](va_t Entry, auto Visit) {
+                    EXPECT_EQ(Entry, Jump.Entry);
+                    Visit(CallRegisterBodyView(Jump));
+                  })
                   .empty();
     };
     EXPECT_EQ(Forwards(), Byte == x86reg::RCX + 1);
+    // When the caller supplies every unnamed word, a low byte can be
+    // merged with its entry value. DH still cannot stand for that merge.
+    auto &Steps = Calls.Blocks.emplace_back().Steps;
+    Steps.resize(2);
+    Steps.back().Callee = Jump.Entry;
+    for (uint64_t Register : {x86reg::RDX, x86reg::R8, x86reg::R9})
+      Steps.front().Kills |= GPRFamilyMask{1} << (Register / 8);
+    EXPECT_EQ(Forwards(), Byte != x86reg::RDX + 1);
+    Steps.front().Kills &= ~(GPRFamilyMask{1} << (x86reg::R8 / 8));
+    EXPECT_EQ(Forwards(), Byte == x86reg::RCX + 1);
+    Steps.front().Kills |= GPRFamilyMask{1} << (x86reg::R8 / 8);
+    Steps.push_back(Steps.back());
+    EXPECT_EQ(Forwards(), Byte == x86reg::RCX + 1);
+    Steps.pop_back();
     Effect.BodyUnknown = true;
     EXPECT_FALSE(Forwards());
   }

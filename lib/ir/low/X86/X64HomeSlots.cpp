@@ -514,6 +514,14 @@ public:
     return false;
   }
 
+  bool preparesSuffix(va_t Entry, size_t First) {
+    const auto &Known = incoming(Entry);
+    return !Known.Callers.empty() &&
+           llvm::all_of(
+               llvm::ArrayRef(Families).drop_front(First),
+               [&](unsigned Family) { return (Known.Prepared >> Family) & 1; });
+  }
+
   struct HomeCalls {
     llvm::SmallPtrSet<const RegisterStep *, 2> Sites;
     llvm::ArrayRef<unsigned> Families;
@@ -539,10 +547,7 @@ public:
     if (First >= Families.size())
       return std::nullopt;
     const auto Suffix = llvm::ArrayRef(Families).drop_front(First);
-    const auto &Known = incoming(Entry);
-    if (Known.Callers.empty() || llvm::any_of(Suffix, [&](unsigned Family) {
-          return !((Known.Prepared >> Family) & 1);
-        }))
+    if (!preparesSuffix(Entry, First))
       return std::nullopt;
     HomeCalls Found;
     Found.Families = Suffix;
@@ -673,16 +678,18 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
   return Settled;
 }
 
-std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
-                                          va_t Entry) {
-  if (!lowBlocksShowEveryEntry(Body))
+std::optional<X64VariadicTail> x64VariadicTail(CallRegisterBodyView Body,
+                                               va_t Entry, size_t First) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Registers =
+      TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
+  if (!First || First >= Registers.size() || !lowBlocksShowEveryEntry(Body))
     return std::nullopt;
   const auto *Last = detail::variadicTailBlock<LowBlock>(
       Body.Blocks, Entry, [](const auto &V) { return V.Offset; });
   if (!Last)
     return std::nullopt;
-  const auto SP = getTargetRegInfo(Arch::X64).StackPointer;
-  std::optional<va_t> Target;
+  X64VariadicTail Jump;
   for (const LowBlock &Block : Body.Blocks) {
     llvm::ArrayRef<LowOp> Ops = Block.Ops;
     if (&Block == Last) {
@@ -694,40 +701,60 @@ std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
       if ((Tail.Opcode != NdOp::CALL && Tail.Opcode != NdOp::BRANCH) ||
           !Tail.NumInputs || !Tail.Inputs[0].isConst())
         return std::nullopt;
-      Target = Tail.Inputs[0].Offset;
+      Jump.Target = Tail.Inputs[0].Offset;
     }
     // Each block ends with the transfer checked here or by variadicTailBlock.
-    for (const LowOp &Op : Ops.drop_back())
+    for (const LowOp &Op : Ops.drop_back()) {
       if (!detail::isVariadicTailSetup(Op.Opcode) ||
           (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-          (Op.Output.isReg() && Op.Output.Offset == SP))
+          (Op.Output.isReg() && Op.Output.Offset == TRI.StackPointer))
         return std::nullopt;
+      if (!Op.Output.isReg())
+        continue;
+      for (uint64_t Register : Registers.drop_front(First)) {
+        const auto &Out = Op.Output;
+        if (Out.Offset >= Register + TRI.FullRegWidth ||
+            (Out.Offset < Register && Register - Out.Offset >= Out.Size))
+          continue;
+        const auto Bit = GPRFamilyMask{1} << *gprFamilyOf(Arch::X64, Register);
+        if (Out.Offset != Register || (Out.Size != 1 && Out.Size != 2) ||
+            Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+            !Op.Inputs[0].isConst() || Op.Inputs[0].Size != Out.Size ||
+            (Jump.Partial & Bit))
+          return std::nullopt;
+        Jump.Partial |= Bit;
+      }
+    }
   }
-  return Target;
+  return Jump;
 }
 
-// The target reads unnamed words through its va_list. No part of the
-// intervening body may read or change even one byte of those registers.
-static bool forwardsRegisters(const LocalRegisterEffect &Effect, va_t Target,
-                              llvm::ArrayRef<uint64_t> Registers) {
-  // A write of DH, for example, changes RDX without killing the family
-  // or redefining its low bytes. Consult the original writes as well.
+// The target reads unnamed words through its va_list. Require the original
+// registers to reach the jump, possibly with their low bytes replaced.
+static std::optional<GPRFamilyMask>
+forwardedParts(const LocalRegisterEffect &Effect, va_t Target,
+               llvm::ArrayRef<uint64_t> Registers) {
   if (Effect.BodyUnknown)
-    return false;
+    return std::nullopt;
+  GPRFamilyMask Suffix = 0, Partial = 0;
   for (uint64_t Register : Registers)
-    if ((Effect.BodyWrites >> *gprFamilyOf(Arch::X64, Register)) & 1)
-      return false;
+    Suffix |= GPRFamilyMask{1} << *gprFamilyOf(Arch::X64, Register);
   bool Tail = false;
   for (const RegisterBlock &Block : Effect.Blocks)
     for (const RegisterStep &S : Block.Steps) {
       Tail |= S.TailCallee && S.Callee == Target;
       for (uint64_t Register : Registers) {
         const unsigned K = *gprFamilyOf(Arch::X64, Register);
-        if (S.Reads[K] || S.LowWrites[K] || ((S.Kills >> K) & 1))
-          return false;
+        if (S.Reads[K] || ((S.Kills >> K) & 1))
+          return std::nullopt;
+        if (S.LowWrites[K])
+          Partial |= GPRFamilyMask{1} << K;
       }
     }
-  return Tail;
+  // A write of DH changes RDX without killing it or writing its low byte.
+  if (!Tail || (Effect.BodyWrites & Suffix) != Partial)
+    return std::nullopt;
+  return Partial;
 }
 
 std::vector<std::pair<va_t, va_t>>
@@ -744,24 +771,28 @@ x64VariadicTails(const LocalRegisterEffectRefs &Effects,
       Paths.addJump(Entry, *E->StackTailCallees.begin());
   }
   std::vector<std::pair<va_t, va_t>> Tails;
+  ArgumentRegisterCalls Calls(Effects);
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto Registers =
       TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
   Paths.visit([&](va_t Entry, va_t Target, size_t First) {
     const auto &E = *Effects.at(Entry);
-    if (First >= Registers.size() ||
-        !forwardsRegisters(E, Target, Registers.drop_front(First)))
+    if (First >= Registers.size())
+      return false;
+    const auto Partial = forwardedParts(E, Target, Registers.drop_front(First));
+    if (!Partial || (*Partial && !Calls.preparesSuffix(Entry, First)))
       return false;
     // StackTailCallees proves entry SP reaches the destination. Also
     // require the incoming stack words themselves to be untouched.
-    bool Unchanged = false;
+    bool Passes = false;
     Visit(Entry, [&](CallRegisterBodyView Body) {
-      Unchanged = Body.Blocks.size() == E.Blocks.size() &&
-                  x64VariadicTailTarget(Body, Entry) == Target;
+      if (Body.Blocks.size() == E.Blocks.size())
+        if (const auto Jump = x64VariadicTail(Body, Entry, First))
+          Passes = Jump->Target == Target && Jump->Partial == *Partial;
     });
-    if (Unchanged)
+    if (Passes)
       Tails.emplace_back(Entry, Target);
-    return Unchanged;
+    return Passes;
   });
   return Tails;
 }

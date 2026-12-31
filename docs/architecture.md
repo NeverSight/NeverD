@@ -17614,7 +17614,7 @@ words that the routine will home. Lowering checks the entry reads and
 register origins before including them in the setup.
 
 For a direct tail jump, `x64VariadicTails` checks the entry stack pointer,
-the unchanged unnamed registers and the absence of intervening stores or
+the unnamed register words and the absence of intervening stores or
 other calls. A straight-line chain of blocks can end in that jump. LowIR
 and MedIR each check that every internal jump names its sole successor,
 that the successor has no other predecessor and that there are no
@@ -17625,9 +17625,18 @@ checks each unnamed argument against its parameter and the entry copy
 when SSA still refers to a register. It sizes each such entry from its
 own callers before sizing the target. For several jumps in succession,
 the prologue supplies the suffix one hop at a time. A fixed declaration
-or a changed word stops the proof there. A cycle cannot supply its own
+or an unsupported write stops the proof. A cycle cannot supply its own
 suffix. Stack word counts flow in the opposite direction, from outer
 callers towards the prologue, before shorter calls receive padding.
+
+A constant low-byte or low-word write can leave the rest of an unnamed
+word intact. In that case every observed direct caller must supply the
+whole suffix. LowIR checks the original register writes and requires a
+single constant copy at the start of each affected register. A write of
+DH does not qualify. In MedIR the high part of a merged word must be
+a slice of the corresponding entry parameter, at exactly the offset
+occupied by the new low bytes. Only then may the jump pass on the
+caller's stack words.
 A jump passes the extra parameters directly, with no spill area of its
 own. The function that walks the list owns the spills. A longer call of
 that function can pad a shorter jump with zeros without adding parameters

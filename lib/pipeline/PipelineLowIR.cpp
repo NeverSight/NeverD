@@ -6463,7 +6463,7 @@ bool computeCallRegisterEffects(
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
       FixedEntryStackArgs, VariadicStackArgs, Stated);
-  // A transparent tail takes the same open suffix. Only publish it after
+  // A forwarding tail takes the same open suffix. Only publish it after
   // resolving the target's actual contract. In particular, keep a fixed
   // declaration on either end of the jump. The nearest jump comes first,
   // so a rejected entry cannot pass the suffix on to an outer jump.
