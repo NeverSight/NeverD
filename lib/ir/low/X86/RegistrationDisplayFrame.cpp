@@ -590,6 +590,41 @@ private:
     return Known;
   }
 
+  /// A direct store can carry its PE32 address through an instruction-local
+  /// copy and zero extension. Check the complete destination independently
+  /// of what the caller proves about the stored value.
+  bool storesToImage(const LowBlock &Block, const LowOp &Store,
+                     size_t &Work) const {
+    if (!Image || Store.Opcode != NdOp::STORE || Store.NumInputs != 2 ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.MemoryOrdering != NdMemoryOrdering::None)
+      return false;
+    NdVar Value = Store.Inputs[0];
+    const LowOp *At = &Store;
+    const auto Unwrap = [&](NdOp Opcode) {
+      if (At == Block.Ops.data())
+        return false;
+      --At;
+      if (At->Addr != Store.Addr || At->Opcode != Opcode ||
+          At->NumInputs != 1 || At->Output != Value || !Value.isTemp())
+        return false;
+      Value = At->Inputs[0];
+      return true;
+    };
+    if (Value.isTemp()) {
+      if (At != Block.Ops.data() && (At - 1)->Opcode == NdOp::INT_ZEXT &&
+          (Value.Size != sizeof(uint64_t) || !Unwrap(NdOp::INT_ZEXT) ||
+           Value.Size != sizeof(uint32_t)))
+        return false;
+      const auto Width = Value.Size;
+      if (!Unwrap(NdOp::COPY) || Value.Size != Width)
+        return false;
+    }
+    const auto Address = registration_state::imageAddressConstant(Value);
+    return Address && registration_abi::hasSEHCallbackImageMemory(
+                          *Image, *Address, Store.Inputs[1].Size, true, Work);
+  }
+
   struct BorrowedLocal {
     llvm::ArrayRef<int32_t> Offsets;
     int64_t Bias;
@@ -657,6 +692,11 @@ private:
         if (Op.NumInputs != (Store ? 2 : 1))
           return false;
         const auto Bytes = Store ? Op.Inputs[1].Size : Out.Size;
+        if (Store && V->Base == Scalar) {
+          if (!IsScalar(Op.Inputs[1]) || !storesToImage(Body, Op, Work))
+            return false;
+          continue;
+        }
         if (V->Base == Stack) {
           const int64_t At = V->Offset - (Framed ? 2 * Word : Word);
           if (Store || Bytes != Word || At < 0 || At % Word ||
@@ -698,7 +738,10 @@ private:
           if (!IsScalar(Op.Inputs[I]))
             return false;
       }
-      if (Out.isReg() && Out.Size < Word) {
+      // A byte read through EAX may replace AL. Read only accepts the
+      // new low bytes until a wider definition, and the return requires
+      // a complete scalar in EAX. Other registers have no such check.
+      if (Out.isReg() && Out.Size < Word && Out.Offset != x86reg::RAX) {
         const auto It = Known.find(locationOf(Out));
         if (It != Known.end() && It->second.Base != Scalar)
           return false;
@@ -764,8 +807,6 @@ private:
       return leafBorrow(Body, Begin, Past, Framed, Call, *Local, Work);
     std::map<Location, int64_t> Incoming;
     va_t Instruction = InvalidVA;
-    NdVar Carrier;
-    std::optional<uint32_t> Address;
     std::set<uint64_t> Defined;
     for (const LowOp &Op : Body.Ops) {
       if (Op.Addr < Begin || Op.Addr >= Past)
@@ -777,7 +818,6 @@ private:
         return false;
       if (Op.Addr != Instruction) {
         Incoming = {{locationOf(FP), 0}};
-        Address.reset();
         Instruction = Op.Addr;
       }
       for (unsigned I = 0; I < Op.NumInputs; ++I) {
@@ -797,27 +837,8 @@ private:
                    !distanceOf(Op, Incoming))
           return false;
       }
-      // A direct PE32 store can carry its address through COPY and a
-      // zero extension within the same instruction.
-      if (Op.Opcode == NdOp::STORE) {
-        if (Op.NumInputs != 2)
-          return false;
-        const auto Dest =
-            Address && Op.Inputs[0] == Carrier
-                ? Address
-                : registration_state::imageAddressConstant(Op.Inputs[0]);
-        if (!Dest || !registration_abi::hasSEHCallbackImageMemory(
-                         *Image, *Dest, Op.Inputs[1].Size, true, Work))
-          return false;
-      }
-      if (Op.NumInputs == 1 && Op.Output.isTemp() && Op.Opcode == NdOp::COPY &&
-          Op.Output.Size == Word)
-        Address = registration_state::imageAddressConstant(Op.Inputs[0]);
-      else if (!(Address && Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
-                 Op.Inputs[0] == Carrier && Op.Output.isTemp() &&
-                 Op.Output.Size == sizeof(uint64_t)))
-        Address.reset();
-      Carrier = Op.Output;
+      if (Op.Opcode == NdOp::STORE && !storesToImage(Body, Op, Work))
+        return false;
       note(Op, Incoming);
       for (const uint64_t R : {x86reg::RAX, x86reg::RCX, x86reg::RDX,
                                x86reg::RBX, x86reg::RSI, x86reg::RDI}) {
@@ -1134,8 +1155,10 @@ private:
               !(Size == Word && Store && Offset == -Word &&
                 Op.Inputs[1].isConst()))
             return false;
-        } else if (Store || !Incoming.count(Key) ||
-                   Incoming.at(Key) < 2 * Word ||
+        } else if (Store) {
+          if (!Op.Inputs[1].isConst() || !storesToImage(Block, Op, Work))
+            return false;
+        } else if (!Incoming.count(Key) || Incoming.at(Key) < 2 * Word ||
                    Incoming.at(Key) + Size >
                        limits::kMaxSourceCallBorrowedBytes)
           return false;

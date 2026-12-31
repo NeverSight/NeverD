@@ -33027,12 +33027,18 @@ leaf in consecutive whole words at the top of its stack. The final ESP
 determines each argument's position for both pushes and stores to
 reserved slots. The caller must reclaim exactly those words immediately
 after the call. The leaf may read only those argument slots, follow fixed
-displacements inside the private area and return a scalar. The same bounds apply when the
-protected body passes several local addresses to a leaf. Its pushes need
-an immediate cleanup of the entire argument list with no live flags.
+displacements inside the private area and return a scalar. The same
+bounds apply when the protected body passes several local addresses to
+a leaf. The caller must immediately undo its pushes with no live flags.
 A reserved outgoing area must remain disjoint from reads in the body,
 filters, handlers and borrowed accesses. ECX cannot carry a pointer
 into a later use.
+
+The parent may initialize a writable image object with a constant and
+the leaf may store a scalar there. The instruction must identify the
+complete destination by its absolute PE32 address. After a load through
+EAX replaces AL, only that byte is available until the leaf defines
+more bytes. A store of EAX or a return still needs a full scalar.
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

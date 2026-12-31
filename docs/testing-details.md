@@ -27467,8 +27467,13 @@ a leaf inside the protected body first. The filter computes a new byte
 from the byte that leaf wrote and the handler changes a third. Another
 filter takes two addresses and copies a modified byte from one local
 into the other. A call in the protected body copies the same byte before
-an operation that can fault. Compare the whole result after normal
-returns and faults at all three levels.
+an operation that can fault. In both cases the leaf records the byte in
+writable image storage. Compare the whole result and the recorded byte
+after normal returns and faults at all three levels.
+`X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
+absolute store encodings. An ambiguous or incomplete destination,
+read-only storage, an import slot, an indirect store or a surviving
+part of a parent pointer prevents the frame change.
 `X86SEHDisplay.AProtectedCallKeepsTheOrderOfBorrowedWords` and
 `X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` check pushes,
 reserved slots, reversed pointers and aliases. A gap, a partial write,
