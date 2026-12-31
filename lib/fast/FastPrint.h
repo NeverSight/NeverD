@@ -151,6 +151,8 @@ private:
     Signed,
     /// The value as a signed number of its own width.
     SignedWide,
+    /// A flag helper takes the arithmetic width from its first argument.
+    FlagWidth,
   };
 
   /// How one way out of a block is written.

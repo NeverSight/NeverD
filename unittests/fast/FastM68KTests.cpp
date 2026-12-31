@@ -106,6 +106,32 @@ TEST(FastM68K, APartialReplacementKeepsTheRestOfTheResult) {
   EXPECT_NE(Out.find("uint32_t low_word("), std::string::npos) << Out;
 }
 
+TEST(FastM68K, ArithmeticFlagsKeepTheWidthOfALiteralFirstOperand) {
+  const auto Check = [](uint8_t Op, uint8_t Size, uint8_t Condition,
+                        const char *Flag) {
+    // moveq #1,d0; move.l 4(sp),d1; add or sub d1,d0;
+    // scs or svs d0; andi.l #1,d0; rts
+    const auto Image = image({0x70, 1, 0x22, 0x2f, 0, 4, Op, Size, Condition,
+                              0xc0, 0x02, 0x80, 0, 0, 0, 1, 0x4e, 0x75});
+    const auto Text = fasttest::decompile(Image, {{Image.Entry, "flag"}});
+    EXPECT_NE(Text.find(Flag), std::string::npos) << Text;
+  };
+  Check(0xd0, 0x01, 0x55, "__int_carry8((uint8_t)1,");
+  Check(0xd0, 0x41, 0x55, "__int_carry8((uint16_t)1,");
+  Check(0xd0, 0x41, 0x59, "__int_sovf8((uint16_t)1,");
+  Check(0x90, 0x01, 0x59, "__int_sbor8((uint8_t)1,");
+}
+
+TEST(FastM68K, CarryReadsTheWidthAfterAByteIsZeroExtended) {
+  // moveq #0,d0; move.b 7(sp),d0; add.l 8(sp),d0;
+  // bcc.s no; moveq #1,d0; rts; no: moveq #0,d0; rts
+  const auto Image =
+      image({0x70, 0, 0x10, 0x2f, 0,    7,    0xd0, 0xaf, 0,    8,
+             0x64, 4, 0x70, 1,    0x4e, 0x75, 0x70, 0,    0x4e, 0x75});
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "flag"}});
+  EXPECT_NE(Text.find("__int_carry8((uint32_t)"), std::string::npos) << Text;
+}
+
 TEST(FastM68K, ABoundsCheckReadsTheResultWithoutReplacingIt) {
   // move.l 4(sp),d0; andi.l #255,d0; chk.w #255,d0; rts
   const auto Image =

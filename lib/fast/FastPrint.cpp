@@ -1006,6 +1006,11 @@ FunctionPrinter::Shown FunctionPrinter::fit(size_t At, unsigned Size, Need N,
   case Need::Wide:
     Fits = T.Bytes >= naturalBytes(Size);
     break;
+  case Need::FlagWidth:
+    // Bytes describes the promoted type. An unsigned byte or halfword
+    // promotes to signed int, which need not be the width of the operand.
+    Fits = T.Bytes == Size && !T.Signed && T.Ext == Extension::Zero;
+    break;
   case Need::Signed:
     // A signed type that holds an unsigned reading of the value holds the
     // signed one too.
@@ -1055,14 +1060,14 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
     return T;
   }
   const size_t At = Out->size();
-  // The low bytes of a wider value read as signed: one cast cuts and
-  // reads.
-  if ((N == Need::Signed || N == Need::SignedWide) && !Named &&
-      Node.Kind == ValueKind::Operation && Node.Opcode == NdOp::SUBBYTES &&
-      Values.constantBits(Node.B) == 0 &&
+  // One cast both cuts the low bytes and gives them the required type.
+  if ((N == Need::Signed || N == Need::SignedWide ||
+       (N == Need::FlagWidth && Node.Size < naturalBytes(Node.Size))) &&
+      !Named && Node.Kind == ValueKind::Operation &&
+      Node.Opcode == NdOp::SUBBYTES && Values.constantBits(Node.B) == 0 &&
       (Node.Size == 1 || Node.Size == 2 || Node.Size == 4 || Node.Size == 8)) {
     const Shown T = value(Node.A, PrecUnary, lowWanted(Node.Size));
-    return cast(At, Out->size(), Node.Size, true, T);
+    return cast(At, Out->size(), Node.Size, N != Need::FlagWidth, T);
   }
   return fit(At, Node.Size, N, value(V, Parent));
 }
@@ -2282,7 +2287,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     decimal(N.Size * 8);
   }
   Out->push_back('(');
-  operand(N.A, PrecLowest, Need::Zero);
+  // The suffix names the flag's result width. A literal such as 1
+  // otherwise makes both byte and word additions look like int additions.
+  const bool Flag = N.Opcode == NdOp::INT_CARRY || N.Opcode == NdOp::INT_SOVF ||
+                    N.Opcode == NdOp::INT_SBOR;
+  operand(N.A, PrecLowest, Flag ? Need::FlagWidth : Need::Zero);
   if (N.B != NoValue) {
     Out->append(", ");
     operand(N.B, PrecLowest, Need::Zero);
