@@ -40,6 +40,17 @@ struct Opcode {
   const char *Name;
 };
 
+constexpr Opcode mulDivOpcode(bool Multiply, bool Signed,
+                              bool NarrowPair = false) {
+  if (Multiply)
+    return Signed ? Opcode{M68K_INS_MULS, "muls"}
+                  : Opcode{M68K_INS_MULU, "mulu"};
+  if (NarrowPair)
+    return Signed ? Opcode{M68K_INS_DIVSL, "divsl"}
+                  : Opcode{M68K_INS_DIVUL, "divul"};
+  return Signed ? Opcode{M68K_INS_DIVS, "divs"} : Opcode{M68K_INS_DIVU, "divu"};
+}
+
 constexpr Opcode Branches[] = {
     {M68K_INS_BRA, "bra"}, {M68K_INS_BSR, "bsr"}, {M68K_INS_BHI, "bhi"},
     {M68K_INS_BLS, "bls"}, {M68K_INS_BCC, "bcc"}, {M68K_INS_BCS, "bcs"},
@@ -526,7 +537,27 @@ struct Reader {
     return finish({M68K_INS_MOVEM, "movem"}, 2, Width);
   }
 
+  bool longMultiplyDivide() {
+    uint16_t Ext;
+    if (!word(Ext) || (Ext & 0x83f8) || !ea(A, Bits, Data, Long))
+      return false;
+
+    const bool Divide = Bits & 0x0040;
+    const bool Wide = Ext & 0x0400;
+    const auto Low = dataReg(Ext >> 12), High = dataReg(Ext & 7);
+    // DIVSL/DIVUL return a remainder and a quotient for a 32-bit dividend.
+    // A 64-bit dividend always needs both input halves, even if Dr == Dq.
+    const bool NarrowPair = Divide && !Wide && High != Low;
+    if (Wide || NarrowPair)
+      regPair(B, High, Low);
+    else
+      reg(B, Low);
+    return finish(mulDivOpcode(!Divide, Ext & 0x0800, NarrowPair), 2, Long);
+  }
+
   bool miscellaneous() {
+    if (CPU == Core::M68020 && (Bits & 0xff80) == 0x4c00)
+      return longMultiplyDivide();
     if (CPU != Core::M68000 && (Bits & 0xfff8) == 0x4848) {
       immediate(A, Y);
       return finish({M68K_INS_BKPT, "bkpt"}, 1);
@@ -714,13 +745,9 @@ struct Reader {
 
   bool logical(bool GroupC) {
     if (!Size) {
-      constexpr Opcode MulDiv[] = {{M68K_INS_DIVU, "divu"},
-                                   {M68K_INS_DIVS, "divs"},
-                                   {M68K_INS_MULU, "mulu"},
-                                   {M68K_INS_MULS, "muls"}};
       reg(B, dataReg(X));
       return ea(A, Bits, Data, Word) &&
-             finish(MulDiv[(GroupC ? 2 : 0) + (OpMode >> 2)], 2, Word);
+             finish(mulDivOpcode(GroupC, OpMode & 4), 2, Word);
     }
     if (OpMode == 4 && Mode < 2)
       return paired(GroupC ? Opcode{M68K_INS_ABCD, "abcd"}

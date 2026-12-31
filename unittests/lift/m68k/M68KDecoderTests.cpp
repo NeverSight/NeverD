@@ -520,6 +520,65 @@ TEST_F(M68KDecoder, ValidatesBothCompareAndSwapExtensionsAndCore) {
   EXPECT_FALSE(later({4, 0xc0, 8, 0}));
 }
 
+TEST_F(M68KDecoder, LongMultiplyPreservesTheHighAndLowProductRegisters) {
+  ASSERT_TRUE(later({0x4c, 0, 0x20, 0}));
+  EXPECT_EQ(I.id, M68K_INS_MULU);
+  EXPECT_STREQ(I.mnemonic, "mulu.l");
+  EXPECT_STREQ(I.op_str, "d0, d2");
+  // Dh is unused when only the low half of the product is requested.
+  ASSERT_TRUE(later({0x4c, 0x10, 0x48, 7}));
+  EXPECT_EQ(I.id, M68K_INS_MULS);
+  EXPECT_STREQ(I.op_str, "(a0), d4");
+  ASSERT_TRUE(later({0x4c, 0x1f, 0x64, 5}));
+  const auto &Result = Detail.m68k.operands[1];
+  EXPECT_EQ(Result.type, M68K_OP_REG_PAIR);
+  EXPECT_EQ(Result.reg_pair.reg_0, M68K_REG_D5);
+  EXPECT_EQ(Result.reg_pair.reg_1, M68K_REG_D6);
+  EXPECT_STREQ(I.op_str, "(a7)+, d5:d6");
+  ASSERT_TRUE(later({0x4c, 0x3a, 0x1c, 7, 0, 4}));
+  EXPECT_STREQ(I.mnemonic, "muls.l");
+  EXPECT_STREQ(I.op_str, "4(pc), d7:d1");
+}
+
+TEST_F(M68KDecoder, LongDivideDistinguishesDividendWidthAndRemainder) {
+  ASSERT_TRUE(later({0x4c, 0x41, 0x30, 3}));
+  EXPECT_EQ(I.id, M68K_INS_DIVU);
+  EXPECT_STREQ(I.mnemonic, "divu.l");
+  EXPECT_STREQ(I.op_str, "d1, d3");
+  ASSERT_TRUE(later({0x4c, 0x42, 0x48, 4}));
+  EXPECT_EQ(I.id, M68K_INS_DIVS);
+  EXPECT_STREQ(I.op_str, "d2, d4");
+  ASSERT_TRUE(later({0x4c, 0x43, 0x14, 0}));
+  EXPECT_EQ(I.id, M68K_INS_DIVU);
+  EXPECT_STREQ(I.op_str, "d3, d0:d1");
+  ASSERT_TRUE(later({0x4c, 0x7c, 0x5c, 4, 0x80, 0, 0, 0}));
+  EXPECT_EQ(I.size, 8u);
+  EXPECT_STREQ(I.mnemonic, "divs.l");
+  EXPECT_STREQ(I.op_str, "#$80000000, d4:d5");
+  ASSERT_TRUE(later({0x4c, 0x45, 0x70, 2}));
+  EXPECT_EQ(I.id, M68K_INS_DIVUL);
+  EXPECT_STREQ(I.mnemonic, "divul.l");
+  EXPECT_STREQ(I.op_str, "d5, d2:d7");
+  ASSERT_TRUE(later({0x4c, 0x68, 0x68, 3, 0xff, 0xfe}));
+  EXPECT_EQ(I.id, M68K_INS_DIVSL);
+  EXPECT_STREQ(I.mnemonic, "divsl.l");
+  EXPECT_STREQ(I.op_str, "-2(a0), d3:d6");
+  // A repeated register still supplies both halves of a wide dividend.
+  ASSERT_TRUE(later({0x4c, 0x40, 0x3c, 3}));
+  EXPECT_EQ(I.id, M68K_INS_DIVS);
+  EXPECT_STREQ(I.op_str, "d0, d3:d3");
+}
+
+TEST_F(M68KDecoder, RejectsInvalidLongMultiplyAndDivideExtensions) {
+  EXPECT_FALSE(decode({0x4c, 0, 0, 0}));
+  EXPECT_FALSE(later({0x4c, 0x40, 0, 0}, m68k::Core::M68010));
+  EXPECT_FALSE(later({0x4c, 0, 0x80, 0}));
+  EXPECT_FALSE(later({0x4c, 0x40, 2, 0}));
+  EXPECT_FALSE(later({0x4c, 0x40, 0, 8}));
+  EXPECT_FALSE(later({0x4c, 8, 0, 0}));
+  EXPECT_FALSE(later({0x4c, 0x7c, 0, 0, 1, 2, 3}));
+}
+
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
   // $0012 is a legal brief extension, nonempty mask and immediate. For each
   // primary word, truncation by even a single byte must invalidate the result.
