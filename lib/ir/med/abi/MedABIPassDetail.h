@@ -423,8 +423,18 @@ class MedDefSiteIndex {
 public:
   explicit MedDefSiteIndex(const MedFunc &Func) : Func(Func) {}
   MedDefSite find(const MedVar &V);
+  /// The argument setup walk distinguishes widths and ignores the unused
+  /// register field of temporaries. Its first matching PHI can differ from
+  /// the unique definition of the unqualified SSA value.
+  using ArgumentKey = std::tuple<int, int, int, uint64_t, uint16_t>;
+  static ArgumentKey argumentKey(const MedVar &V) {
+    return {static_cast<int>(V.Kind), V.Id, V.SSAVer,
+            V.Kind == MedVar::Reg ? V.RegOff : 0, V.Size};
+  }
+  const PhiNode *argumentPhi(const MedVar &V);
   void invalidate() {
     Sites.clear();
+    ArgumentPhis.reset();
     StackDeltas.clear();
     EntryOffsets.clear();
     Built = false;
@@ -464,12 +474,14 @@ public:
 private:
   using Identity = std::tuple<int, int, int, uint64_t>;
   using StackDeltaKey = std::pair<Identity, uint64_t>;
+  using PhiMap = llvm::DenseMap<ArgumentKey, const PhiNode *>;
   static Identity key(const MedVar &V) {
     return {static_cast<int>(V.Kind), V.Id, V.SSAVer, V.RegOff};
   }
 
   const MedFunc &Func;
   llvm::DenseMap<Identity, MedDefSite> Sites;
+  std::unique_ptr<PhiMap> ArgumentPhis;
   llvm::DenseMap<StackDeltaKey, StackDelta> StackDeltas;
   std::vector<std::unique_ptr<EntryStackOffsetProof>> EntryOffsets;
   bool Built = false;

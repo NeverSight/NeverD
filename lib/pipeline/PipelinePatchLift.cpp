@@ -325,7 +325,9 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   materializeKnownStructReturnCallSites(Img, Result);
 
-  bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
+  const bool SourceView = Opts.SourceProjection && !Opts.PatchMode;
+  bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
+                       SourceView, SourceView);
   keepCallersValueInReturnRegister(Img, Result);
   if (Opts.SourceProjection && !Opts.PatchMode)
     passUnreadArguments(Img, Result);

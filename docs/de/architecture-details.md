@@ -76,7 +76,9 @@ Der Lader akzeptiert statisch gebundene `EM_SPU`-Programme im Big-Endian-Format,
 
 Jedes Register enthält vier 32-Bit-Wörter. Skalare verwenden Wort null. Ein Vektorargument belegt auch dann nur ein Register, wenn mehrere Wörter gelesen werden. Ein auf dem Stack gesicherter Wert darf nur direkt weitergereicht werden, wenn er der Funktion gehört und für aufgerufene Funktionen unsichtbar ist.
 
-Der Decoder erkennt auch Befehle, die noch nicht übersetzt werden können. Unterstützt werden Ganzzahloperationen und vier Vergleiche mit erweiterter einfacher Genauigkeit. Nicht unterstützte Effekte wie die Kanalein- und -ausgabe führen zu einer Diagnose. Fast kennzeichnet die ausgelassene Funktion.
+Die Übersetzung umfasst Ganzzahlen, erweiterte einfache und doppelte Genauigkeit sowie Konvertierungen. Die Gleitkommahilfen bewahren die Reihenfolge der Lese- und Schreibzugriffe auf das FPSCR. Kanalzugriffe und Interrupts erfordern ein Gerätemodell. Die Signaturen der Hilfsfunktionen stehen in `include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast kann den Sicherungsbereich für Register auch bei unbekannter Parameterzahl anzeigen. In diesem Fall kennzeichnet Fast die Ausgabe als unvollständig und liest die Wörter aus den Registern beim Funktionseintritt. Aus den gesicherten Wörtern allein ergibt sich kein variadischer Prototyp.
 
 ## Quelltextrekonstruktion von Eingangswerten auf dem Stack
 

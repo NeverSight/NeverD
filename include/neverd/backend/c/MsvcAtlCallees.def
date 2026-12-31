@@ -5,7 +5,9 @@
 // This file intentionally has no include guard.
 //
 // MSVC_ATL_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND, MAX_ARGS,
-//                 RETURN_KIND, CLASS_STEM, FASTCALL)
+//                 RETURN_KIND, FASTCALL)
+//
+// MSVC_ATL_STRING_CLASS(NAME): a class template whose members these are.
 //
 // Display-only CStringT/CSimpleStringT members shared by ATL and MFC.
 // MsvcCallees.def combines these with the common MSVC C++ member rules and
@@ -15,18 +17,26 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef MSVC_ATL_CALLEE
-#define MSVC_ATL_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND,         \
-                        MAX_ARGS, RETURN_KIND, CLASS_STEM, FASTCALL)
+#ifndef MSVC_ATL_STRING_CLASS
+#define MSVC_ATL_STRING_CLASS(NAME)
 #endif
 
-MSVC_ATL_CALLEE(Cstr, "cstr", 'B', Suffix, Fixed, 1, WCharPtr, FromMatch, 1)
-MSVC_ATL_CALLEE(IsEmpty, "IsEmpty", 0, Exact, Fixed, 1, Bool, CStringT, 1)
-MSVC_ATL_CALLEE(GetLength, "GetLength", 0, Exact, Fixed, 1, Int32, CStringT, 1)
-MSVC_ATL_CALLEE(GetManager, "GetManager", 0, Exact, Fixed, 1, VoidPtr, CStringT,
-                1)
-MSVC_ATL_CALLEE(Format, "Format", 0, Exact, Keep, 2, Void, CStringT, 1)
-MSVC_ATL_CALLEE(Concatenate, "Concatenate", 0, Exact, Keep, 5, Void, CStringT,
-                1)
+MSVC_ATL_STRING_CLASS("CStringT")
+MSVC_ATL_STRING_CLASS("CSimpleStringT")
+
+#undef MSVC_ATL_STRING_CLASS
+
+#ifndef MSVC_ATL_CALLEE
+#define MSVC_ATL_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND,         \
+                        MAX_ARGS, RETURN_KIND, FASTCALL)
+#endif
+
+MSVC_ATL_CALLEE(Cstr, "cstr", MsvcConversionDecoration, StringMember, Fixed, 1,
+                WCharPtr, 1)
+MSVC_ATL_CALLEE(IsEmpty, "IsEmpty", 0, StringMember, Fixed, 1, Bool, 1)
+MSVC_ATL_CALLEE(GetLength, "GetLength", 0, StringMember, Fixed, 1, Int32, 1)
+MSVC_ATL_CALLEE(GetManager, "GetManager", 0, StringMember, Fixed, 1, VoidPtr, 1)
+MSVC_ATL_CALLEE(Format, "Format", 0, StringMember, Keep, 2, Void, 1)
+MSVC_ATL_CALLEE(Concatenate, "Concatenate", 0, StringMember, Keep, 5, Void, 1)
 
 #undef MSVC_ATL_CALLEE

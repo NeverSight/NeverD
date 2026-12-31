@@ -938,9 +938,13 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
     // Availability changes when the value may be read, not its C carrier.
     // A typed call result still needs the destination's normal conversion.
     const TypeRef Declared = declaredTypeNamed(Name);
-    Payload =
-        assignedText(Declared ? Declared : Stmt.Dst->Type,
-                     SelectedAs ? *SelectedAs : *Stmt.Val, std::move(Payload));
+    const HighExpr &Given = SelectedAs ? *SelectedAs : *Stmt.Val;
+    // A carrier that is declared as the number it holds takes its bits.
+    if (auto Bits = reinterpretedBits(Declared, Given.Type, Payload))
+      Payload = std::move(*Bits);
+    else
+      Payload = assignedText(Declared ? Declared : Stmt.Dst->Type, Given,
+                             std::move(Payload));
   }
   // The zero is only an unavailable payload. It cannot become a recovered
   // machine value: every observation checks the accompanying availability.
@@ -1343,6 +1347,48 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       return Text;
     };
   };
+  // Discarding a call's primary result can leave an expression statement.
+  // Its other outputs still have the same definitions as in an assignment.
+  const auto WriteIntrinsic = [&](const HighExpr &Call,
+                                  const HighExpr *Primary) {
+    auto Name = [this](const MedVar &V) { return varName(V); };
+    auto Live = [this](const MedVar &V) {
+      return !Analysis.DeadVars.count(varName(V));
+    };
+    auto Rendered = renderMemoryIntrinsicStatement(
+        Opts.TheArch, Call, Primary, MemoryOperand(Call), Name,
+        [&](const MedVar &V) {
+          const bool OmittedPrimary = Primary &&
+                                      (Primary->Kind == ExprKind::Var ||
+                                       Primary->Kind == ExprKind::Phi) &&
+                                      Primary->Var == V &&
+                                      Analysis.OmittedCallResults.count(&Stmt);
+          return !OmittedPrimary && Live(V);
+        },
+        [this](const HighExpr &E, uint16_t Width) {
+          return isSameWidthUnsigned(E, Width);
+        },
+        Opts.Format == BinaryFormat::COFF,
+        [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
+          return disjointMemory(A, B, Bytes);
+        },
+        X86DivideErrorHelper);
+    if (Rendered.empty() && !Call.IntrinsicOutputs.empty()) {
+      Rendered = reconstructedStackMemoryStatement(Call);
+      if (Rendered.empty()) {
+        Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
+            Opts.TheArch, Call.IntrinsicId, Call.IntrinsicOutputs,
+            Call.Operands, [this](const HighExpr &E) { return exprStr(E); },
+            Name, Live);
+        if (!Rendered.empty())
+          HasCIntrinsics = true;
+      }
+    }
+    if (Rendered.empty())
+      return false;
+    writeCIndentedSnippet(OS, Rendered, Indent);
+    return true;
+  };
   // C++ spells the Itanium runtime's rethrow of the caught exception.
   if (Opts.StructuredExceptionSyntax &&
       (Stmt.Kind == StmtKind::Call || Stmt.Kind == StmtKind::ExprStmt ||
@@ -1411,51 +1457,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       OS << ";\n";
       break;
     }
-    if (Stmt.Val->Kind == ExprKind::Call) {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.Val, Stmt.Dst.get(), MemoryOperand(*Stmt.Val),
-          [this](const MedVar &V) { return varName(V); },
-          [this, &Stmt](const MedVar &V) {
-            const bool OmittedPrimary =
-                Analysis.OmittedCallResults.count(&Stmt) && Stmt.Dst &&
-                (Stmt.Dst->Kind == ExprKind::Var ||
-                 Stmt.Dst->Kind == ExprKind::Phi) &&
-                Stmt.Dst->Var == V;
-            return !OmittedPrimary && !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
     if (Stmt.Val->Kind == ExprKind::Call &&
-        !Stmt.Val->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.Val);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.Val->IntrinsicId, Stmt.Val->IntrinsicOutputs,
-          Stmt.Val->Operands, [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+        WriteIntrinsic(*Stmt.Val, Stmt.Dst.get()))
+      break;
     if (Stmt.Val->Kind == ExprKind::Call &&
         (Stmt.Val->IntrinsicId == Intrinsic::Svc ||
          Stmt.Val->IntrinsicId == Intrinsic::ArmSvc)) {
@@ -1713,14 +1717,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (!DeclaredType)
         DeclaredType = Stmt.Dst->Type;
       // The local's declaration owns its C type: a call's pointer parameter
-      // types its assignments only as emitLocalDecls declared it.
+      // types its assignments only as emitLocalDecls declared it.  A name that
+      // a stack slot shares is declared as the slot, maybe an integer.
       const auto Declared = DeclaredCTypes.find(DestName);
       const bool DeclaredPointer = Declared != DeclaredCTypes.end() &&
                                    Declared->second &&
                                    Declared->second->Kind == NdTypeKind::Ptr;
+      const bool DeclaredInteger = Declared != DeclaredCTypes.end() &&
+                                   Declared->second &&
+                                   Declared->second->Kind == NdTypeKind::Int;
+      if (DeclaredInteger && DeclaredType &&
+          DeclaredType->Kind == NdTypeKind::Ptr)
+        DeclaredType = Declared->second;
       bool PointerTypeFromCall = false;
       if (auto It = PointerArgDestTypes.find(varName(Stmt.Dst->Var));
-          It != PointerArgDestTypes.end() && It->second &&
+          It != PointerArgDestTypes.end() && It->second && !DeclaredInteger &&
           (!DeclaredPointer ||
            typeToC(Declared->second) == typeToC(It->second)) &&
           (!DeclaredType || DeclaredType->Kind == NdTypeKind::Int ||
@@ -1738,7 +1749,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // assignments give as that pointer.
       bool PointerFromCallResult = false;
       if (const TypeRef Pointer = callResultPointerTypeNamed(DestName);
-          Pointer && (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
+          Pointer && !DeclaredInteger &&
+          (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
         DeclaredType = Pointer;
         PointerFromCallResult = true;
       }
@@ -1767,7 +1779,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
         ProjectedValueType = Pointer;
       // So does an element of a typed pointer that is a pointer itself, as
-      // `((void**)v)[i]` is.
+      // `((void**)v)[i]` is, or whose member at its start is one, as
+      // `map->buckets[i].items` is.
       if ((!ProjectedValueType ||
            ProjectedValueType->Kind != NdTypeKind::Ptr) &&
           Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
@@ -1776,7 +1789,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 typedIndexAccess(*Stmt.Val->Operands[0],
                                  Stmt.Val->Type ? Stmt.Val->Type->Size : 0,
                                  accessClassOf(Stmt.Val.get()));
-            Element && Element->Member.empty() && Element->ElemType &&
+            Element && Element->ElemType &&
             Element->ElemType->Kind == NdTypeKind::Ptr)
           ProjectedValueType = Element->ElemType;
       const std::string AddressText =
@@ -1859,6 +1872,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                  ((ProjectedValueType &&
                    ProjectedValueType->Kind == NdTypeKind::Ptr) ||
                   printsPointer(*Stmt.Val, ValueText) ||
+                  printsPointerElement(*Stmt.Val, ValueText) ||
                   callPrintsPointer(*Stmt.Val)))
         OS << "(" << typeToC(IntegerDestination) << ")(uintptr_t)(" << ValueText
            << ")";
@@ -1917,6 +1931,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       OS << DestS << " = " << ValS;
     }
+    if (Stmt.IsPhiCopy)
+      OS << selectedAddressNote(*Stmt.Val);
     OS << ";\n";
     if (PointerInitializer == &Stmt)
       OS << "\n";
@@ -2029,25 +2045,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member = renderMemberAccess(*Stmt.StoreAddr,
-                                           Stmt.StoreVal && Stmt.StoreVal->Type
-                                               ? Stmt.StoreVal->Type->Size
-                                               : 0,
-                                           accessClassOf(Stmt.StoreVal.get()));
-          Member && !namedFrameSlot(*Stmt.StoreAddr)) {
+      if (auto Place = assignedPlace(*Stmt.StoreAddr,
+                                     Stmt.StoreVal && Stmt.StoreVal->Type
+                                         ? Stmt.StoreVal->Type->Size
+                                         : 0,
+                                     accessClassOf(Stmt.StoreVal.get()));
+          Place && !namedFrameSlot(*Stmt.StoreAddr)) {
         bool Overlayed = false;
         if (auto Overlay =
-                callOverlayIntegerMemberStore(*Member, *Stmt.StoreVal)) {
-          Member = std::move(Overlay);
+                callOverlayIntegerMemberStore(Place->Text, *Stmt.StoreVal)) {
+          Place->Text = std::move(*Overlay);
           Overlayed = true;
         }
         emitIndent(Indent);
-        OS << *Member << " = ";
+        OS << Place->Text << " = ";
         std::string Value = exprStr(*Stmt.StoreVal);
         const TypeRef StoredType = Stmt.StoreVal->Type;
-        const TypeRef MemberType =
-            typedMemberType(*Stmt.StoreAddr, StoredType ? StoredType->Size : 0,
-                            accessClassOf(Stmt.StoreVal.get()));
+        const TypeRef MemberType = Place->Type;
         // Prefer decimal for small values in ordinary word-sized members.
         // Narrow tags, masks and symbolic addresses keep their spelling.
         if (!Overlayed && MemberType && MemberType->Kind == NdTypeKind::Int &&
@@ -2094,8 +2108,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    StoredType->Kind != NdTypeKind::Float &&
                    (MemberType->Kind == NdTypeKind::Ptr ||
                     StoredType->Kind == NdTypeKind::Ptr) &&
-                   !isZeroConstant(*Stmt.StoreVal) &&
-                   memberOfDefinedRecord(*Stmt.StoreAddr)) {
+                   !isZeroConstant(*Stmt.StoreVal) && Place->Defined) {
           // A member the unit's definitions declare takes their type,
           // which C converts the stored bytes' type to only by a cast:
           // an address to a pointer of another type, or an integer.  An
@@ -2134,7 +2147,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 }
             }
           if (!(ObjectMember && Untyped))
-            Value = "(__typeof__(" + *Member + "))(" + Value + ")";
+            Value = "(__typeof__(" + Place->Text + "))(" + Value + ")";
         } else if (const TypeRef Integer =
                        !Overlayed && MemberType && !MemberType->IsEnum &&
                                MemberType->Kind == NdTypeKind::Int
@@ -2293,46 +2306,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // The ABI or the projected frame proves this check always passes.
     if (frameStorageAlignmentHolds(*Stmt.CallExpr))
       break;
-    {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.CallExpr, nullptr, MemoryOperand(*Stmt.CallExpr),
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
-    if (!Stmt.CallExpr->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.CallExpr);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.CallExpr->IntrinsicId,
-          Stmt.CallExpr->IntrinsicOutputs, Stmt.CallExpr->Operands,
-          [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+    if (WriteIntrinsic(*Stmt.CallExpr, nullptr))
+      break;
     emitIndent(Indent);
     OS << callStatementText(*Stmt.CallExpr) << "\n";
     break;
@@ -2356,21 +2331,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                             MissingLocal(Stmt.RetVal->Var));
       if (IndirectReturnName.empty() && !InferredVoid && !Unknown) {
         const std::string Value = formatReturnExpr(*Stmt.RetVal);
-        if (Value.find("arguments") != std::string::npos) {
+        if (Value.find(VaListName) != std::string::npos) {
+          const std::string Result = MemoryIdentifiers.allocate("va_result");
           emitIndent(Indent);
           OS << "{\n";
           emitIndent(Indent + 1);
-          OS << declaredAs(FuncReturnType, "va_result") << " = " << Value
-             << ";\n";
+          OS << declaredAs(FuncReturnType, Result) << " = " << Value << ";\n";
           emitIndent(Indent + 1);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent + 1);
-          OS << "return va_result;\n";
+          OS << "return " << Result << ";\n";
           emitIndent(Indent);
           OS << "}\n";
         } else {
           emitIndent(Indent);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
           OS << "return " << Value << ";\n";
         }
@@ -2378,7 +2353,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       if (!InferredVoid || !Stmt.RetVal || !returnedCall(*Stmt.RetVal)) {
         emitIndent(Indent);
-        OS << "va_end(arguments);\n";
+        OS << "va_end(" << VaListName << ");\n";
       }
     }
     emitIndent(Indent);
@@ -2396,7 +2371,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << callStatementText(*Call) << "\n";
         emitIndent(Indent);
         if (currentVaStart()) {
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
         }
       }
@@ -2662,7 +2637,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (!Stmt.SwitchExpr)
       return;
     emitIndent(Indent);
-    OS << "switch (" << exprStr(*Stmt.SwitchExpr) << ") {\n";
+    // C switches on an integer; a pointer some numbers are told from, such as
+    // a signal's handler, is switched on by its address.
+    std::string Selector = exprStr(*Stmt.SwitchExpr);
+    if (printsPointer(*Stmt.SwitchExpr, Selector) ||
+        callPrintsPointer(*Stmt.SwitchExpr))
+      Selector = "(uintptr_t)(" + Selector + ")";
+    OS << "switch (" << Selector << ") {\n";
     // A body that already leaves the case needs no `break` after it.
     auto endsInJump = [&](const std::vector<HighStmt> &Body) {
       if (Body.empty() || Analysis.DeadStmts.count(&Body.back()))
@@ -2834,6 +2815,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << ";\n";
         break;
       }
+      if (Stmt.Val->Kind == ExprKind::Call &&
+          !Stmt.Val->IntrinsicOutputs.empty() &&
+          WriteIntrinsic(*Stmt.Val, nullptr))
+        break;
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
           Stmt.Val->SourceObservedLoad) {
         writeActingParts(*Stmt.Val, Indent);
@@ -4816,6 +4801,11 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
   // Both load hiding and statement rendering must make the same decision.
   TypeRef DisplayType =
       typedMemberType(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  const auto Element =
+      DisplayType ? std::nullopt
+                  : declaredElement(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  if (Element)
+    DisplayType = Element->Type;
   if (auto Disp = frameDisplacement(*S.StoreAddr)) {
     auto Slot = FrameSlots.find(*Disp);
     if (Slot != FrameSlots.end())
@@ -4827,7 +4817,7 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
     return false;
   if (Ty->IsSigned &&
       (!DisplayType ||
-       (!namedFrameSlot(*S.StoreAddr) &&
+       (!Element && !namedFrameSlot(*S.StoreAddr) &&
         !typedMemberAccess(*S.StoreAddr, Ty->Size,
                            /*EnterNestedAtZero=*/true, Ty->accessClass()))))
     return false;
@@ -4881,9 +4871,14 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
   const std::string Imm = std::to_string(Abs);
   if (auto Member =
           typedMemberAccess(Addr, Ty ? Ty->Size : 0, /*EnterNestedAtZero=*/true,
-                            Ty ? Ty->accessClass() : NdAccessClass::Unknown);
+                            Ty ? Ty->accessClass() : NdAccessClass::Unknown,
+                            /*RenderChoice=*/nullptr, /*Store=*/true);
       Member && !namedFrameSlot(Addr))
     return *Member + Op + Imm;
+  if (const auto Element =
+          declaredIndexAccess(Addr, Ty ? Ty->Size : 0,
+                              Ty ? Ty->accessClass() : NdAccessClass::Unknown))
+    return Element->text() + Op + Imm;
   if (auto Slot = namedFrameSlot(Addr))
     return *Slot + Op + Imm;
   if (auto Member = frameRecordMember(Addr, Ty))

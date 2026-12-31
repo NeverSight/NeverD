@@ -770,6 +770,39 @@ TEST(InternalNoReturn, ScreenWantsEveryReturnAfterACallThatCannotComeBack) {
   EXPECT_EQ(screened(Image), "b1 b3 w b5 ");
 }
 
+TEST(InternalNoReturn, AProofUsesTheCallsNamesAndTheUsersOverrides) {
+  constexpr va_t Leaf = Base + 0x10;
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+    for (const char *Name : {"abort", "nd_sample_worker"}) {
+      SCOPED_TRACE(Name);
+      auto Image =
+          imageWith(callerThen({0xc3}), {{Base, "nd_runner"}, {Leaf, Name}});
+      Image.Format = Format;
+      const std::set<va_t> Entries{Base, Leaf};
+      const auto Check = [&](bool Expected) {
+        const libc::NoReturnTargetIndex Names(Image);
+        const InternalNoReturnIndex Index(Image, &Entries, &Names, nullptr,
+                                          nullptr);
+        EXPECT_EQ(Index.neverReturns(Base, 0), Expected);
+        Decoder Dec;
+        ASSERT_TRUE(Dec.init(Image));
+        CFGBuilder Builder;
+        Builder.setKnownFuncEntries(&Entries);
+        Builder.setNoReturnTargetIndex(&Names);
+        const LowFunc Body =
+            Builder.build(Image, Dec, Base, Image.getFunctionNameAt(Base));
+        EXPECT_EQ(Body.Name, "nd_runner");
+        EXPECT_EQ(lowFunctionNeverReturns(Body, Image.Arch), Expected);
+      };
+      Check(std::string_view(Name) == "abort");
+      Image.UserNoReturn[Leaf] = false;
+      Check(false);
+      Image.UserNoReturn[Leaf] = true;
+      Check(true);
+    }
+  }
+}
+
 TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
   const auto screen = [](std::vector<uint8_t> Code) {
     const size_t Size = Code.size();

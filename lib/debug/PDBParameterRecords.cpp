@@ -120,8 +120,12 @@ void ParameterRecords::read(const CVSymbol &Record) {
   case SymbolKind::S_DEFRANGE_REGISTER_REL:
     // What passes by address is where an argument's register points.
     if (Open)
-      if (const auto Range = deserialized<DefRangeRegisterRelSym>(Record))
-        place(PositionOf(*Range), /*Given=*/true);
+      if (const auto Range = deserialized<DefRangeRegisterRelSym>(Record)) {
+        const auto Position = PositionOf(*Range);
+        Parameters.back().Pointed =
+            Position && Range->Hdr.BasePointerOffset == 0;
+        place(Position, /*Given=*/true);
+      }
     return;
   case SymbolKind::S_DEFRANGE_REGISTER_REL_INDIR:
   case SymbolKind::S_DEFRANGE_FRAMEPOINTER_REL:

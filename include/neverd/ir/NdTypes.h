@@ -90,6 +90,10 @@ struct NdType {
   bool IsSigned = false;
   bool IsUnion = false;
 
+  /// Display qualifiers of the object a pointer member refers to. These
+  /// belong to the pointer's spelling, never to the shared record layout.
+  bool DisplayPointeeConst = false;
+  bool DisplayPointeeVolatile = false;
   /// For Ptr
   std::shared_ptr<NdType> Pointee;
 
@@ -275,20 +279,25 @@ struct NdType {
     return std::nullopt;
   }
 
-  /// \p ArrayElements false keeps an array a single member, as a writer that
-  /// names no elements reads it.
+  /// The type of the member displayFieldPathAt names, none of an
+  /// enumeration, whose names are its values'.  \p ArrayElements false keeps
+  /// an array a single member, as a writer that names no elements reads it.
+  /// Use the same \p EnterNestedAtZero as the path: an address can name
+  /// a whole record whose first field a read of the same bytes names.
   std::shared_ptr<NdType>
   displayFieldTypeAt(uint64_t Offset, uint16_t AccessSize = 0,
                      bool ArrayElements = true,
-                     NdAccessClass Class = NdAccessClass::Unknown) const {
-    if (Kind != NdTypeKind::Struct ||
+                     NdAccessClass Class = NdAccessClass::Unknown,
+                     bool EnterNestedAtZero = true) const {
+    if (Kind != NdTypeKind::Struct || IsEnum ||
         FieldDisplayNames.size() != FieldDisplayOffsets.size() ||
         FieldDisplayTypes.size() != FieldDisplayOffsets.size())
       return nullptr;
     if (const std::optional<size_t> Exact =
             displayFieldIndexAt(Offset, AccessSize, Class)) {
       const std::shared_ptr<NdType> &ExactTy = FieldDisplayTypes[*Exact];
-      if (ExactTy && ExactTy->Kind == NdTypeKind::Struct && !ExactTy->IsEnum)
+      if (EnterNestedAtZero && ExactTy && ExactTy->Kind == NdTypeKind::Struct &&
+          !ExactTy->IsEnum)
         if (auto Inner = ExactTy->displayFieldTypeAt(0, AccessSize,
                                                      ArrayElements, Class))
           return Inner;
@@ -302,28 +311,34 @@ struct NdType {
     const uint64_t Rel =
         Offset - static_cast<uint64_t>(FieldDisplayOffsets[*Best]);
     if (Container->Kind == NdTypeKind::Array)
-      return displayElementTypeAt(*Container, Rel, AccessSize, Class);
+      return displayElementTypeAt(*Container, Rel, AccessSize, Class,
+                                  EnterNestedAtZero);
     if (Rel == 0) {
-      if (auto Inner = Container->displayFieldTypeAt(0, AccessSize,
-                                                     ArrayElements, Class))
-        return Inner;
+      if (EnterNestedAtZero)
+        if (auto Inner = Container->displayFieldTypeAt(0, AccessSize,
+                                                       ArrayElements, Class))
+          return Inner;
       // The record itself only where the access reads it whole.
       if (AccessSize != 0 && Container->Size != 0 &&
           Container->Size != AccessSize)
         return nullptr;
       return Container;
     }
-    return Container->displayFieldTypeAt(Rel, AccessSize, ArrayElements, Class);
+    return Container->displayFieldTypeAt(Rel, AccessSize, ArrayElements, Class,
+                                         EnterNestedAtZero);
   }
 
   /// Unique display path at \p Offset, including nested record steps
   /// (`holder.p`, `record.id`).  No exact slot and no unique
   /// containing record field stay raw. A nonzero \p AccessSize may
   /// pick one overlay at a shared offset; same-width overlays stay raw.
+  /// An enumeration's names are its values', not members.
   std::optional<std::string>
   displayFieldPathAt(uint64_t Offset, uint16_t AccessSize = 0,
                      bool EnterNestedAtZero = true, bool ArrayElements = true,
                      NdAccessClass Class = NdAccessClass::Unknown) const {
+    if (IsEnum)
+      return std::nullopt;
     if (auto Exact = displayFieldNameAt(Offset, AccessSize, Class)) {
       if (EnterNestedAtZero &&
           FieldDisplayTypes.size() == FieldDisplayOffsets.size()) {
@@ -481,25 +496,27 @@ struct NdType {
   /// The type of what displayElementPathAt names.
   static std::shared_ptr<NdType>
   displayElementTypeAt(const NdType &Array, uint64_t Rel, uint16_t AccessSize,
-                       NdAccessClass Class = NdAccessClass::Unknown) {
+                       NdAccessClass Class = NdAccessClass::Unknown,
+                       bool EnterNestedAtZero = true) {
     const std::shared_ptr<NdType> &Elem = Array.ElemType;
     if (!Elem || Elem->Size == 0 || (Array.Size != 0 && Rel >= Array.Size))
       return nullptr;
     const uint64_t Inner = Rel % Elem->Size;
     const bool Record = Elem->Kind == NdTypeKind::Struct && !Elem->IsEnum;
     if (Inner == 0) {
-      if (Record)
+      if (Record && EnterNestedAtZero)
         if (auto Member = Elem->displayFieldTypeAt(0, AccessSize, true, Class))
           return Member;
       if (AccessSize == 0 || AccessSize == Elem->Size)
         return Elem;
     }
     if (Record)
-      return Inner == 0
-                 ? nullptr
-                 : Elem->displayFieldTypeAt(Inner, AccessSize, true, Class);
+      return Inner == 0 ? nullptr
+                        : Elem->displayFieldTypeAt(Inner, AccessSize, true,
+                                                   Class, EnterNestedAtZero);
     if (Elem->Kind == NdTypeKind::Array)
-      return displayElementTypeAt(*Elem, Inner, AccessSize, Class);
+      return displayElementTypeAt(*Elem, Inner, AccessSize, Class,
+                                  EnterNestedAtZero);
     return nullptr;
   }
 

@@ -15,6 +15,8 @@
 
 #include "neverd/ir/low/NdOpEmulator.h"
 
+#include "SPU/Arithmetic.h"
+
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/ir/X86/X87Constant.h"
@@ -30,7 +32,9 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
+#include "neverd/ir/intrinsics/X86/X86RegisterShuffle.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/LowArchitecturalValue.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -39,6 +43,7 @@
 #include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -722,6 +727,23 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // These register-only executors validate their operands and memory tags.
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto Shuffle = x86RegisterShuffle(Id)) {
+      const auto Vector = [](const NdVar &V) {
+        return V.isReg() || V.isTemp();
+      };
+      if (Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          !Shuffle->matches(Op, Img.Arch, Vector,
+                            [](const NdVar &V) { return V.Offset; }) ||
+          !knownOperandBytes(Op.Inputs[1], 0, Op.Output.Size) ||
+          !knownOperandBytes(Op.Inputs[2], 0, Op.Output.Size))
+        return false;
+      writeOutputBytes(
+          Op.Output,
+          shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
+                          readOperandBytes(Op.Inputs[2]),
+                          Shuffle->Immediate ? Op.Inputs[3].Offset : 0));
+      return true;
+    }
     switch (Id) {
     case Intrinsic::X86_SaddSat:
     case Intrinsic::X86_UaddSat:
@@ -749,42 +771,6 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       const auto Result = Add ? (Signed ? A.sadd_sat(B) : A.uadd_sat(B))
                               : (Signed ? A.ssub_sat(B) : A.usub_sat(B));
       writeOutput(Op.Output, Result.getZExtValue());
-      return true;
-    }
-    case Intrinsic::Unpcklps:
-    case Intrinsic::Unpckhps:
-    case Intrinsic::Unpcklpd:
-    case Intrinsic::Unpckhpd:
-    case Intrinsic::Pshufb:
-    case Intrinsic::Palignr:
-    case Intrinsic::Permd:
-    case Intrinsic::Perm2f128:
-    case Intrinsic::Shufps: {
-      const bool HasImmediate = Id == Intrinsic::Palignr ||
-                                Id == Intrinsic::Shufps ||
-                                Id == Intrinsic::Perm2f128;
-      const unsigned Width = Op.Output.Size;
-      if ((Id == Intrinsic::Permd && Width == 16) ||
-          (Id == Intrinsic::Perm2f128 && Width != 32))
-        return false;
-      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
-          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-          Op.MemoryOrdering != NdMemoryOrdering::None ||
-          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-          (Width != 16 && Width != 32 && Width != 64) ||
-          Op.NumInputs != (HasImmediate ? 4 : 3) || Op.Inputs[0].Size != 2 ||
-          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
-          (HasImmediate && (!Op.Inputs[3].isConst() || Op.Inputs[3].Size != 1 ||
-                            Op.Inputs[3].Offset > UINT8_MAX)))
-        return false;
-      for (const auto &V : {Op.Inputs[1], Op.Inputs[2]})
-        if (V.Size != Width || (!V.isReg() && !V.isTemp()) ||
-            !knownOperandBytes(V, 0, Width))
-          return false;
-      writeOutputBytes(Op.Output,
-                       shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
-                                       readOperandBytes(Op.Inputs[2]),
-                                       HasImmediate ? Op.Inputs[3].Offset : 0));
       return true;
     }
     case Intrinsic::RISCVHPMRead:
@@ -822,6 +808,91 @@ bool NdOpEmulator::stepWithState(
     return false;
   if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto E = spu::effect(Id)) {
+      if (!E->matches(Img.Arch, Op, [](const NdVar &V) { return V.Offset; }) ||
+          isAddressProvenance(Op.Inputs[0].Provenance))
+        return false;
+      if (Id == Intrinsic::SPUStackPointer) {
+        const auto SP =
+            NdVar::reg(spu::word(spu::kStackRegister), spu::kWordBytes);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
+            !knownOperandBytes(SP, 0, spu::kWordBytes))
+          return false;
+        writeOutput(Op.Output, static_cast<uint32_t>(readOperand(SP)));
+        return true;
+      }
+      if (E->accessesLocalStore()) {
+        const auto &Offset = Op.Inputs[1];
+        if (!knownOperandBytes(Offset, 0, spu::kWordBytes) ||
+            (readOperand(Offset) & ~uint64_t{spu::kQuadwordMask}))
+          return false;
+        const bool Store = Id == Intrinsic::SPUStoreQuadword;
+        if (Store ? !knownOperandBytes(Op.Inputs[2], 0, spu::kQuadwordBytes)
+                  : (!Op.Output.isReg() && !Op.Output.isTemp()))
+          return false;
+        LowOp Access = Op;
+        Access.Opcode = Store ? NdOp::STORE : NdOp::LOAD;
+        Access.NumInputs = 0;
+        Access.addInput(Offset);
+        if (Store)
+          Access.addInput(Op.Inputs[2]);
+        return Store ? executeStore(Access) : executeLoad(Access);
+      }
+      if (Id == Intrinsic::SPUHaltIf) {
+        const auto &Halt = Op.Inputs[1];
+        return !isAddressProvenance(Halt.Provenance) &&
+               knownOperandBytes(Halt, 0, spu::kWordBytes) &&
+               static_cast<uint32_t>(readOperand(Halt)) == 0;
+      }
+      if (E->LaneBytes) {
+        auto Status = getRegisterBytes(spu::kFPSCR);
+        spu::ArithmeticInputs Operands{};
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) || !Status ||
+            E->Selector || E->Quadwords > Operands.size())
+          return false;
+        for (unsigned I = 0; I < E->Quadwords; ++I) {
+          const auto &Input = Op.Inputs[1 + I];
+          if ((!Input.isReg() && !Input.isTemp() && !Input.isConst()) ||
+              !knownOperandBytes(Input, 0, spu::kQuadwordBytes))
+            return false;
+          const auto Bytes = readOperandBytes(Input);
+          llvm::copy(Bytes, Operands[I].begin());
+        }
+        spu::Quadword Result;
+        if (!spu::evaluateArithmetic(*E, Operands, Result, *Status))
+          return false;
+        writeOutputBytes(Op.Output, Result);
+        setRegisterBytes(spu::kFPSCR, *Status);
+        return true;
+      }
+      // No environment is available for external registers, device
+      // transactions, synchronization or stop signals.
+      if (Id != Intrinsic::SPUReadFPSCR && Id != Intrinsic::SPUWriteFPSCR &&
+          Id != Intrinsic::SPURaiseFPSCR)
+        return false;
+      if (Id == Intrinsic::SPUReadFPSCR) {
+        const auto Bytes = getRegisterBytes(spu::kFPSCR);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) || !Bytes ||
+            Bytes->size() != spu::kQuadwordBytes)
+          return false;
+        writeOutputBytes(Op.Output, *Bytes);
+        return true;
+      }
+      const auto &Data = Op.Inputs[1];
+      if ((!Data.isReg() && !Data.isTemp() && !Data.isConst()) ||
+          !knownOperandBytes(Data, 0, spu::kQuadwordBytes))
+        return false;
+      auto Bytes = readOperandBytes(Data);
+      if (Id == Intrinsic::SPURaiseFPSCR) {
+        const auto Old = getRegisterBytes(spu::kFPSCR);
+        if (!Old || Old->size() != Bytes.size())
+          return false;
+        for (unsigned I = 0; I < Bytes.size(); ++I)
+          Bytes[I] |= (*Old)[I];
+      }
+      setRegisterBytes(spu::kFPSCR, Bytes);
+      return true;
+    }
     if (const auto D = ppc::fixedPoint(Id))
       return executePowerPCFixedPoint(Op, *D, Following);
     if (riscv::isMISAUpdate(Id))

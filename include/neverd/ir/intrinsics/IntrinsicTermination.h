@@ -10,6 +10,7 @@
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86Interrupts.h"
 
 #include <optional>
@@ -65,6 +66,11 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   case Intrinsic::X86SmmReturnContext:
   case Intrinsic::X86SgxTransferAtContext:
     return true;
+  case Intrinsic::SPUInterruptReturn:
+  case Intrinsic::SPUStop:
+    return Operand && spu::effect(Id)->acceptsSelector(*Operand);
+  case Intrinsic::SPUStopD:
+    return !Operand;
   case Intrinsic::M68KInstructionException:
     return m68k::exceptionVector(Id, Operand).has_value();
 #define NEVERD_M68K_INTEGER_TRAP(Name, ...) case Intrinsic::Name:

@@ -8,7 +8,10 @@
 #include "../../../lib/ir/high/lower/HighEntryStackOffsets.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/high/MedToHigh.h"
+
+#include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
 #include <functional>
@@ -16,6 +19,8 @@
 #include <map>
 #include <random>
 #include <set>
+#include <string>
+#include <utility>
 
 using namespace neverd;
 using neverd::detail::HighEntryStackOffsets;
@@ -606,6 +611,73 @@ TEST(HighEntryStackOffsets, SharedIndexesKeepDefinitionAndPhiIdentities) {
   F.Function.Blocks.front().Phis.clear();
   HighEntryStackOffsets Next(F.Function, F.Architecture);
   EXPECT_EQ(Next.uniquePhi(Join), nullptr);
+}
+
+// A runtime decrement is a call in the source. Even when the address is
+// its only user, that user must read the storage the call allocated.
+TEST(HighEntryStackOffsets, ASingleAddressKeepsItsStackAllocation) {
+  for (const auto &[Target, Format] :
+       {std::pair{Arch::X64, BinaryFormat::ELF},
+        std::pair{Arch::X64, BinaryFormat::COFF},
+        std::pair{Arch::X86, BinaryFormat::ELF},
+        std::pair{Arch::AArch64, BinaryFormat::ELF}}) {
+    for (unsigned Uses : {1u, 2u}) {
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(static_cast<int>(Format));
+      SCOPED_TRACE(Uses);
+      Fixture F(Target);
+      MedFunc &M = F.Function;
+      MedBlock &Entry = M.Blocks.front();
+      Entry.Id = 0;
+      Entry.StartAddr = M.Entry;
+      Entry.EndAddr = M.Entry + 0x20;
+      MedVar Size = F.value(1);
+      Size.Kind = MedVar::Param;
+      Size.SSAVer = 0;
+      M.Params.push_back(Size);
+      MedVar Base = F.SP;
+      Base.SSAVer = 1;
+      MedOp Allocate;
+      Allocate.Opcode = NdOp::INT_SUB;
+      Allocate.Addr = M.Entry;
+      Allocate.Output = Base;
+      Allocate.addInput(F.SP);
+      Allocate.addInput(Size);
+      Entry.Ops.push_back(Allocate);
+      for (unsigned I = 0; I < Uses; ++I) {
+        MedVar At = F.add(2 + I, Base, (1 + I) * Size.Size);
+        Entry.Ops.back().Addr = M.Entry + 4 + I * 8;
+        MedOp Store;
+        Store.Opcode = NdOp::STORE;
+        Store.Addr = Entry.Ops.back().Addr + 4;
+        Store.MemoryOrdering = NdMemoryOrdering::Release;
+        Store.addInput(At);
+        Store.addInput(Size);
+        Entry.Ops.push_back(Store);
+      }
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = Entry.EndAddr - 1;
+      Return.addInput(Size);
+      Entry.Ops.push_back(Return);
+
+      const auto High = MedToHighConverter().convert(M, F.Architecture);
+      CEmitterOptions Options;
+      Options.TheArch = F.Architecture;
+      Options.Format = Format;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      ASSERT_TRUE(HighCEmitter().emit({High}, Out, Options));
+      Out.flush();
+      const auto Call = Text.find("__builtin_alloca(");
+      ASSERT_NE(Call, std::string::npos) << Text;
+      EXPECT_EQ(Text.find("__builtin_alloca(", Call + 1), std::string::npos)
+          << Text;
+      EXPECT_EQ(Text.find("incoming register has no definition"),
+                std::string::npos)
+          << Text;
+    }
+  }
 }
 
 TEST(HighEntryStackOffsets, ItaniumCallFramesKeepTheMachineAddressWidth) {

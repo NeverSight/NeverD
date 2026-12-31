@@ -1,9 +1,14 @@
-//===- HighSourceFlow.cpp - Source flow analysis
-//---------------------------===//
+//===- HighSourceFlow.cpp - Source flow analysis --------------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Check control flow and definite assignment in the recovered source.
+///
+//===----------------------------------------------------------------------===//
+
 #include "neverd/ir/high/HighSourceFlow.h"
 
 #include "pass/HighRuntimeEntries.h"
@@ -298,10 +303,28 @@ class SourceFlow {
     }
     return E;
   }
+  /// Take the negations off \p Test. Returns whether what is left holds the
+  /// opposite.
+  static bool peelNegations(ExprPtr &Test) {
+    bool Inverted = false;
+    for (unsigned Depth = 0;
+         Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth && Test &&
+         Test->Kind == ExprKind::UnaryOp && Test->Op == NdOp::BOOL_NOT &&
+         Test->Operands.size() == 1 && Test->IntrinsicOutputs.empty() &&
+         Test->MemoryOrdering == NdMemoryOrdering::None &&
+         Test->MemoryAddressSpace == NdMemoryAddressSpace::Default;
+         ++Depth) {
+      Inverted = !Inverted;
+      Test = Test->Operands[0];
+    }
+    return Inverted;
+  }
+
   std::optional<Predicate> predicate(const ExprPtr &Expression) {
     ExprPtr Value = Expression;
     ExprPtr Other;
     bool Nonzero = true;
+    const bool Inverted = peelNegations(Value);
     if (Value && Value->Kind == ExprKind::BinOp &&
         (Value->Op == NdOp::INT_EQUAL || Value->Op == NdOp::INT_NOTEQUAL) &&
         Value->Operands.size() == 2) {
@@ -371,7 +394,7 @@ class SourceFlow {
       if (Right < Left)
         std::swap(Left, Right);
     }
-    return Predicate{Left, Right, Value->Type->Size, Nonzero, Bit};
+    return Predicate{Left, Right, Value->Type->Size, Nonzero != Inverted, Bit};
   }
   void branch(size_t Index, const ExprPtr &Condition, size_t Yes, size_t No) {
     Nodes[Index].Test = Condition;
@@ -746,15 +769,7 @@ class SourceFlow {
         continue;
       ++BranchTests;
       auto Condition = N.Test;
-      for (unsigned Depth = 0;
-           Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth &&
-           Condition && Condition->Kind == ExprKind::UnaryOp &&
-           Condition->Op == NdOp::BOOL_NOT && Condition->Operands.size() == 1 &&
-           Condition->IntrinsicOutputs.empty() &&
-           Condition->MemoryOrdering == NdMemoryOrdering::None &&
-           Condition->MemoryAddressSpace == NdMemoryAddressSpace::Default;
-           ++Depth)
-        Condition = Condition->Operands[0];
+      peelNegations(Condition);
       HasStoredBooleanTest |= scalarLocal(Condition);
     }
     if (BranchTests < 2)
@@ -776,13 +791,24 @@ class SourceFlow {
         }
     std::map<std::pair<size_t, size_t>, bool> Dominance;
     size_t DominanceWork = 0;
+    // The walks are independent and share one budget. Mark their stops and
+    // visits by walk number so a short walk need not clear the whole graph.
+    std::vector<size_t> Visited, Pending;
+    size_t Walk = 0;
+    const auto BeginWalk = [&] {
+      if (Visited.empty())
+        Visited.resize(Nodes.size());
+      ++Walk;
+      Pending.clear();
+    };
     auto Dominates = [&](size_t Definition, size_t Use) {
       const auto Key = std::pair{Definition, Use};
       if (auto It = Dominance.find(Key); It != Dominance.end())
         return It->second;
       bool Result = Definition != Use;
-      std::vector<uint8_t> Seen(Nodes.size());
-      std::vector<size_t> Pending{Entry};
+      BeginWalk();
+      Pending.push_back(Entry);
+      Visited[Definition] = Walk;
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -792,13 +818,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Current == Definition || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -857,11 +883,11 @@ class SourceFlow {
       const auto Key = std::pair{Local, Use};
       if (auto It = CopyDominance.find(Key); It != CopyDominance.end())
         return It->second;
-      std::vector<uint8_t> Stops(Nodes.size()), Seen(Nodes.size());
+      BeginWalk();
       for (size_t Definition : Definitions)
-        Stops[Definition] = 1;
+        Visited[Definition] = Walk;
       bool Result = true;
-      std::vector<size_t> Pending{Entry};
+      Pending.push_back(Entry);
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -871,13 +897,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Stops[Current] || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -933,6 +959,64 @@ class SourceFlow {
       CopyRoots.emplace(Query, Root);
       return Root;
     };
+    const auto Canonicalize = [&](Predicate &Fact, size_t Use) {
+      const auto Canonical = [&](size_t Local) {
+        return CopyRoot(CopyRoot, Local, Use, 0).value_or(Local);
+      };
+      Fact.Local = Canonical(Fact.Local);
+      Fact.Other = Canonical(Fact.Other);
+      if (Fact.Other < Fact.Local)
+        std::swap(Fact.Local, Fact.Other);
+    };
+    // The comparison that a one-write boolean holds at \p Use. Every path there
+    // passes its definition, and none writes an operand after that: the
+    // boolean tells how the operands compared when it was stored.
+    const auto StoredComparison = [&](const ExprPtr &Boolean,
+                                      size_t Use) -> std::optional<Predicate> {
+      const size_t Local = local(Boolean->Var);
+      if (WriteCount[Local] != 1 || AddressTaken.count(Local) || Use == Entry)
+        return std::nullopt;
+      const size_t At = WriteAt[Local];
+      const auto *Definition = Nodes[At].Statement;
+      if (!Definition || Definition->Kind != StmtKind::Assign ||
+          !scalarLocal(Definition->Dst) ||
+          local(Definition->Dst->Var) != Local || !Definition->Val ||
+          Definition->Val->Kind != ExprKind::BinOp ||
+          (Definition->Val->Op != NdOp::INT_EQUAL &&
+           Definition->Val->Op != NdOp::INT_NOTEQUAL) ||
+          !Definition->Val->Type ||
+          Definition->Val->Type->Kind != NdTypeKind::Int ||
+          Definition->Val->Type->Size != Boolean->Type->Size ||
+          Definition->Dst->Type->Size != Boolean->Type->Size ||
+          !Definition->Body.empty() || !Definition->ElseBody.empty() ||
+          !Definition->Cases.empty() || !Definition->DefaultBody.empty())
+        return std::nullopt;
+      const auto Relation = predicate(Definition->Val);
+      // The store itself may overwrite one operand, as in P = (P == 0).
+      if (!Relation || Relation->Local == Local || Relation->Other == Local)
+        return std::nullopt;
+      BeginWalk();
+      Visited[At] = Walk;
+      Pending = Nodes[Use].Previous;
+      while (!Pending.empty()) {
+        const size_t Current = Pending.back();
+        Pending.pop_back();
+        if (Visited[Current] == Walk)
+          continue;
+        if (Current == Entry ||
+            ++DominanceWork >
+                ::neverd::limits::ir::
+                    kHighSourceFlowRefineDominatesDominanceWorkLimit)
+          return std::nullopt;
+        Visited[Current] = Walk;
+        for (const size_t Written : Nodes[Current].Writes)
+          if (Written == Relation->Local || Written == Relation->Other)
+            return std::nullopt;
+        Pending.insert(Pending.end(), Nodes[Current].Previous.begin(),
+                       Nodes[Current].Previous.end());
+      }
+      return Relation;
+    };
     std::vector<std::vector<std::optional<Predicate>>> CanonicalFacts;
     // A one-write boolean can preserve a repeated equality even when neither
     // operand was copied. Avoid materializing edge facts for direct tests that
@@ -942,60 +1026,21 @@ class SourceFlow {
       for (size_t I = 0; I < Nodes.size(); ++I) {
         CanonicalFacts.push_back(Nodes[I].EdgeFacts);
         // The emitter often stores a scalar equality in a one-write boolean
-        // local before testing it. Borrow the comparison only when every path
-        // to the test passes through that definition.
-        if (const auto &Test = Nodes[I].Test) {
-          ExprPtr Condition = Test;
-          bool Inverted = false;
-          for (unsigned Depth = 0;
-               Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth &&
-               Condition && Condition->Kind == ExprKind::UnaryOp &&
-               Condition->Op == NdOp::BOOL_NOT &&
-               Condition->Operands.size() == 1 &&
-               Condition->IntrinsicOutputs.empty() &&
-               Condition->MemoryOrdering == NdMemoryOrdering::None &&
-               Condition->MemoryAddressSpace == NdMemoryAddressSpace::Default;
-               ++Depth) {
-            Inverted = !Inverted;
-            Condition = Condition->Operands[0];
-          }
-          if (Condition && scalarLocal(Condition)) {
-            const size_t Boolean = local(Condition->Var);
-            if (WriteCount[Boolean] == 1 && !AddressTaken.count(Boolean) &&
-                Dominates(WriteAt[Boolean], I)) {
-              const auto *Definition = Nodes[WriteAt[Boolean]].Statement;
-              if (Definition && Definition->Kind == StmtKind::Assign &&
-                  scalarLocal(Definition->Dst) &&
-                  local(Definition->Dst->Var) == Boolean && Definition->Val &&
-                  Definition->Val->Kind == ExprKind::BinOp &&
-                  (Definition->Val->Op == NdOp::INT_EQUAL ||
-                   Definition->Val->Op == NdOp::INT_NOTEQUAL) &&
-                  Definition->Val->Type &&
-                  Definition->Val->Type->Kind == NdTypeKind::Int &&
-                  Definition->Val->Type->Size == Condition->Type->Size &&
-                  Definition->Dst->Type->Size == Condition->Type->Size &&
-                  Definition->Body.empty() && Definition->ElseBody.empty() &&
-                  Definition->Cases.empty() && Definition->DefaultBody.empty())
-                if (auto Relation = predicate(Definition->Val))
-                  for (size_t E = 0; E < CanonicalFacts.back().size(); ++E)
-                    if (Nodes[I].EdgeTruth[E]) {
-                      auto Fact = *Relation;
-                      Fact.Nonzero ^= Inverted ^ !*Nodes[I].EdgeTruth[E];
-                      CanonicalFacts.back()[E] = Fact;
-                    }
-            }
-          }
+        // local before testing it.
+        if (ExprPtr Condition = Nodes[I].Test) {
+          const bool Inverted = peelNegations(Condition);
+          if (scalarLocal(Condition))
+            if (const auto Relation = StoredComparison(Condition, I))
+              for (size_t E = 0; E < CanonicalFacts.back().size(); ++E)
+                if (Nodes[I].EdgeTruth[E]) {
+                  auto Fact = *Relation;
+                  Fact.Nonzero ^= Inverted ^ !*Nodes[I].EdgeTruth[E];
+                  CanonicalFacts.back()[E] = Fact;
+                }
         }
-        const auto Canonical = [&](size_t Local) {
-          return CopyRoot(CopyRoot, Local, I, 0).value_or(Local);
-        };
         for (auto &Fact : CanonicalFacts.back())
-          if (Fact) {
-            Fact->Local = Canonical(Fact->Local);
-            Fact->Other = Canonical(Fact->Other);
-            if (Fact->Other < Fact->Local)
-              std::swap(Fact->Local, Fact->Other);
-          }
+          if (Fact)
+            Canonicalize(*Fact, I);
       }
     }
     const auto Facts =
@@ -1021,6 +1066,65 @@ class SourceFlow {
         Seen.FirstNode = I;
       Seen.LastNode = I;
       ++Seen.Count;
+    }
+    // What an assignment leaves in a local that a branch tests alone: a number
+    // is zero or not, and a copy or a stored comparison is what its source
+    // was. Structured code joins its ways with such flags, `Saved = 1` on one
+    // and `Saved = A == B` on another.
+    struct StoredTruth {
+      Relation Tested;
+      std::optional<bool> Nonzero;
+      std::optional<Predicate> Source;
+    };
+    std::map<size_t, StoredTruth> Stored;
+    for (size_t I = 0; I < Nodes.size(); ++I) {
+      const auto *S = Nodes[I].Statement;
+      if (!S || S->Kind != StmtKind::Assign || !scalarLocal(S->Dst) ||
+          !S->Val || !S->Val->Type || S->Val->Type->Kind != NdTypeKind::Int ||
+          S->Val->Type->Size != S->Dst->Type->Size || !S->Body.empty() ||
+          !S->ElseBody.empty() || !S->Cases.empty() || !S->DefaultBody.empty())
+        continue;
+      const Relation Tested{local(S->Dst->Var), NoNode, 0};
+      const auto Test = Tests.find(Tested);
+      if (Test == Tests.end() || Test->second.Width != S->Dst->Type->Size)
+        continue;
+      const auto Observe = [&](Observations &Seen) {
+        ++Seen.Count;
+        Seen.FirstNode = std::min(Seen.FirstNode, I);
+        Seen.LastNode = std::max(Seen.LastNode, I);
+      };
+      // A flag is worth following with a single test. What a wider local is
+      // assigned counts where the local is tested twice anyway.
+      const bool Flag = S->Dst->Type->Size == 1;
+      if (S->Val->Kind == ExprKind::Const && S->Val->Operands.empty()) {
+        Stored.emplace(I, StoredTruth{Tested,
+                                      (S->Val->ConstVal &
+                                       integerMask(S->Dst->Type->Size)) != 0,
+                                      std::nullopt});
+        if (Flag)
+          Observe(Test->second);
+        continue;
+      }
+      // Another flag may hold a comparison itself.
+      ExprPtr Copied = S->Val;
+      const bool Inverted = peelNegations(Copied);
+      std::optional<Predicate> Source;
+      if (scalarLocal(Copied) && (Source = StoredComparison(Copied, I)))
+        Source->Nonzero ^= Inverted;
+      else
+        Source = predicate(S->Val);
+      if (!Source)
+        continue;
+      if (!CanonicalFacts.empty())
+        Canonicalize(*Source, I);
+      const auto Origin = Tests.find(Source->identity());
+      if (Origin == Tests.end() || Origin->second.Width != Source->Width)
+        continue;
+      Stored.emplace(I, StoredTruth{Tested, std::nullopt, *Source});
+      if (Flag) {
+        Observe(Test->second);
+        Observe(Origin->second);
+      }
     }
     std::map<Relation, uint32_t> Masks;
     std::map<size_t, uint32_t> InvalidatedBy;
@@ -1094,12 +1198,30 @@ class SourceFlow {
           const auto S = States[I];
           uint32_t Known = S.Known, Nonzero = S.Nonzero;
           const auto &Original = Nodes[S.Original];
+          // Read the source before the write ends what is known of it.
+          uint32_t Tested = 0;
+          std::optional<bool> Left;
+          if (const auto It = Stored.find(S.Original); It != Stored.end())
+            if (const auto Mask = Masks.find(It->second.Tested);
+                Mask != Masks.end()) {
+              Tested = Mask->second;
+              Left = It->second.Nonzero;
+              if (const auto &Source = It->second.Source)
+                if (const auto Origin = Masks.find(Source->identity());
+                    Origin != Masks.end() && (Known & Origin->second))
+                  Left = bool(Nonzero & Origin->second) == Source->Nonzero;
+            }
           for (size_t Written : Original.Writes)
             if (auto It = InvalidatedBy.find(Written);
                 It != InvalidatedBy.end()) {
               Known &= ~It->second;
               Nonzero &= ~It->second;
             }
+          if (Left) {
+            Known |= Tested;
+            if (*Left)
+              Nonzero |= Tested;
+          }
           for (size_t E = 0; E < Original.Next.size(); ++E) {
             uint32_t NextKnown = Known, NextNonzero = Nonzero;
             if (auto Fact = Facts(S.Original)[E])

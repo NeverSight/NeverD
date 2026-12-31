@@ -16,6 +16,7 @@
 #include "HighCWriter.h"
 
 #include "neverd/backend/c/CSourceMap.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -112,7 +113,28 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
           VisitImportType(Type->ElemType, true);
         }
       };
+  // The unit defines an object it reaches with the type the debug information
+  // declares it with (adoptDeclaredObjects).
+  std::set<va_t> SeenAddresses, SeenObjects;
+  const bool DefinesObjects = definesDeclaredObjects();
+  const auto VisitObject = [&](const HighExpr &E) {
+    if (!DefinesObjects || E.Kind != ExprKind::Const || !E.ConstVal ||
+        E.ConstProvenance == ConstantAddressProvenance::Scalar ||
+        E.ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+        !E.Type || E.Type->Size != pointerBytes(Opts.TheArch) ||
+        !SeenAddresses.insert(E.ConstVal).second ||
+        !isImageDataAddress(E.ConstVal))
+      return;
+    const auto Held = sizedObjectAt(E.ConstVal);
+    const va_t Begin = Held ? Held->first : E.ConstVal;
+    if (!SeenObjects.insert(Begin).second)
+      return;
+    if (const auto Object = Dbg->resolveDataObject(Begin);
+        Object && Object->Addr == Begin)
+      Visit(Object->Type);
+  };
   std::function<void(const HighExpr &)> VisitExpr = [&](const HighExpr &E) {
+    VisitObject(E);
     Visit(E.Type);
     Visit(E.SourcePointerType);
     Visit(globalPointerType(E));
@@ -258,6 +280,8 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
   if (RecordDefinitions.Records.empty() &&
       RecordDefinitions.HeaderRecords.empty())
     return false;
+  if (declaredObjectAddress(Addr, /*AsValue=*/false))
+    return true;
   const auto Typed = typedPointerOffset(Addr);
   if (!Typed || !Typed->first)
     return false;
@@ -268,7 +292,7 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
 void HighCWriter::writeSourceRecordDeclarations(
     const std::vector<HighFunc> &Funcs,
     const std::set<std::string> &CallTargets,
-    llvm::ArrayRef<TypeRef> FramePointers) {
+    llvm::ArrayRef<TypeRef> FramePointers, std::set<std::string> &Scalars) {
   std::set<std::string> Defined;
   for (const HighFunc &Function : Funcs)
     Defined.insert(Function.Name);
@@ -301,11 +325,13 @@ void HighCWriter::writeSourceRecordDeclarations(
             Tag != RecordDefinitions.Tags.end() ? Tag->second : Record->IsUnion;
         const char *Keyword = Union ? "union" : "struct";
         // So does a C library routine's name, which a header the unit
-        // includes may declare (`struct stat` beside <sys/stat.h>'s stat).
+        // includes may declare (`struct stat` beside <sys/stat.h>'s stat), and
+        // that of a vector type, which the intrinsic headers do.
         const bool Ordinary =
             CallTargets.count(Name) || AddressTakenFunctions.count(Name) ||
             Defined.count(Name) || GlobalIdentifierAllocator.holds(Name) ||
-            libc::headerOfDataObject(Name) || libc::isKnownFunction(Name);
+            libc::headerOfDataObject(Name) || libc::isKnownFunction(Name) ||
+            isIntrinsicVectorName(Name);
         if (Ordinary)
           TagRecords.emplace(Name, Union);
         else if (Declared.insert(Name).second) {
@@ -328,14 +354,22 @@ void HighCWriter::writeSourceRecordDeclarations(
       // pointee named by a field needs the same declaration as a parameter.
       for (const auto &Field : Type->Fields)
         Visit(Field);
+    } else if (!Type->SourceName.empty()) {
+      Scalars.insert(Type->SourceName);
     }
   };
   for (const TypeRef &Pointer : FramePointers)
     Visit(Pointer);
   auto Signature = [&](const FunctionSym &Function) {
-    Visit(Function.ReturnType);
+    // A record that comes back or passes by its address is named with it.
+    const TypeRef &Result = Function.ReturnType;
+    Visit(isMsvcIndirectReturn(Result, Opts.TheArch, Opts.Format)
+              ? NdType::makePtr(Result)
+              : Result);
     for (const auto &[Name, Type] : Function.Params)
-      Visit(Type);
+      Visit(passesAddressOfCopy(Opts.TheArch, Opts.Format, Type)
+                ? NdType::makePtr(Type)
+                : Type);
   };
   HighExprSet SeenExpressions;
   std::function<void(const ExprPtr &)> VisitCalls = [&](const ExprPtr &E) {
@@ -350,6 +384,13 @@ void HighCWriter::writeSourceRecordDeclarations(
     // Their checked prototype still owns every type named by the local.
     if (E->Kind == ExprKind::Call)
       Visit(indirectCallFunctionType(*E));
+    // A callee that is declared without its prototype still has its calls'
+    // arguments converted to the types that it states (noteDebugExtern).
+    if (E->Kind == ExprKind::Call && !E->IsIndirectCall &&
+        E->IntrinsicId == Intrinsic::None &&
+        ConflictingDebugExternSigs.count(callIdentifier(*E)))
+      if (const auto Callee = debugCallee(*E))
+        Signature(*Callee);
     E->forEachChildExpr(VisitCalls);
   };
   if (Opts.VariableTypes) {
@@ -523,7 +564,12 @@ void HighCWriter::recordSourceNames(const std::vector<HighFunc> &Funcs) {
         Variable.Name = Object.Name;
         Variable.Bytes = Object.Type->Size;
         Variable.Type = Object.Type;
-        Variable.Ambiguous = !dataNameWidth(Address, Object).has_value();
+        // A declared object has one width where its type is a scalar.
+        Variable.Ambiguous =
+            Object.Declared ? Object.Type->Kind == NdTypeKind::Array ||
+                                  (Object.Type->Kind == NdTypeKind::Struct &&
+                                   !Object.Type->IsEnum)
+                            : !dataNameWidth(Address, Object).has_value();
         recordSourceVariable(Opts.SourceMap->Variables, std::move(Variable));
       }
   }

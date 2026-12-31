@@ -76,7 +76,9 @@ Il caricatore accetta eseguibili `EM_SPU` big-endian con collegamento statico ch
 
 Ogni registro contiene quattro parole da 32 bit. Gli scalari usano la parola zero. Un argomento vettoriale occupa un solo registro anche se si leggono più parole. Un valore salvato sullo stack si può inoltrare direttamente solo se è privato e nessuna funzione chiamata può osservarlo.
 
-Il decodificatore riconosce anche istruzioni che non è ancora possibile tradurre. Sono supportate le operazioni intere e quattro confronti in precisione singola estesa. Gli effetti non supportati, come le operazioni di ingresso e uscita sui canali, generano una diagnostica. Fast indica la funzione omessa.
+La traduzione copre gli interi, la precisione singola estesa, la doppia precisione e le conversioni. Le funzioni ausiliarie in virgola mobile mantengono l’ordine delle letture e degli aggiornamenti di FPSCR. I canali e gli interrupt richiedono un modello del dispositivo. Le firme delle funzioni ausiliarie sono definite in `include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast può mostrare l’area di salvataggio dei registri anche se il numero dei parametri è sconosciuto. In tal caso indica che il recupero è parziale e legge le parole dai registri all’ingresso della funzione. Le sole parole salvate non determinano un prototipo variadico.
 
 ## Recupero dei valori di stack in ingresso
 

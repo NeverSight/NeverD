@@ -167,6 +167,8 @@ inline constexpr size_t kMaxNativeSourceDependencyCalls = 1000000;
 inline constexpr size_t kMaxLLVMCommentSections = 6;
 inline constexpr size_t kMaxLLVMCommentReaches = 16;
 inline constexpr size_t kLLVMCommentWidth = 78;
+/// Physical lines per saved offset in a cached LLVM view.
+inline constexpr size_t kLLVMViewLineStride = 64;
 inline constexpr size_t kDebugFileSampleNames = 8;
 
 // Symbolic C API defaults.

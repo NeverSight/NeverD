@@ -3974,6 +3974,33 @@ TEST(HighExprSimplify, UnassignedInputsStillNeedDemandWithoutDefinitions) {
       }
 }
 
+TEST(HighExprSimplify, ByteDemandWalksDeepGraphsOnAWorkerStack) {
+  const auto Unread = HighExpr::makeUndef(8);
+  const auto Address = HighExpr::makeUndef(8);
+  const auto Load = HighExpr::makeLoad(Address, Unread->Type);
+  const auto Base = HighExpr::makeBinop(NdOp::INT_OR, Unread, Load);
+  auto Deep = Base;
+  for (unsigned I = 0; I < 8192; ++I)
+    Deep = HighExpr::makeBinop(NdOp::INT_XOR, std::move(Deep),
+                               HighExpr::makeConst(I, 8));
+  HighFunc F;
+  F.Body = {assignValue(HighExpr::makeVar(tempOfSize(1, 8)), std::move(Deep))};
+  std::thread Worker([&] { zeroUndemandedUnknownBytes(F, Arch::X64); });
+  Worker.join();
+  EXPECT_EQ(Base->Operands.front()->Kind, ExprKind::Const);
+  EXPECT_EQ(Base->Operands.front()->ConstVal, 0u);
+  EXPECT_EQ(Base->Operands.back(), Load);
+  EXPECT_EQ(Load->Operands.front(), Address);
+
+  // Tear the chain down without recursing through the shared pointers.
+  Deep = std::move(F.Body.front().Val);
+  while (Deep && Deep != Base && !Deep->Operands.empty()) {
+    auto Next = std::move(Deep->Operands.front());
+    Deep->Operands.clear();
+    Deep = std::move(Next);
+  }
+}
+
 TEST(HighExprSimplify, SharedObservableSeedsDoNotSpendBudgetPerRoot) {
   for (const bool IndirectCall : {false, true}) {
     SCOPED_TRACE(IndirectCall);

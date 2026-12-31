@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Lower SPU transfers, quadword memory, SIMD integers and comparisons.
+/// Lower SPU transfers, memory, integer and floating-point instructions.
 /// Operand numbers and byte order follow SPU ISA v1.2.
 ///
 //===----------------------------------------------------------------------===//
@@ -16,6 +16,8 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/SPU/Instruction.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
+#include "neverd/lift/SPU/SPUInsertion.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -31,6 +33,12 @@ namespace {
 
 using Words = std::array<NdVar, kWordsPerRegister>;
 
+// Cell Broadband Engine Architecture v1.02, pp. 139-141. These channels
+// transfer 32 bits. Keep all four slots for unspecified channel widths.
+constexpr unsigned kOutboundMailbox = 28;
+constexpr unsigned kInboundMailbox = 29;
+constexpr unsigned kOutboundInterruptMailbox = 30;
+
 std::optional<Instruction> checked(const cs_insn &I) {
   if (I.illegal || !validPC(I.address) || I.size != kInstructionBytes)
     return std::nullopt;
@@ -43,6 +51,7 @@ std::optional<Instruction> checked(const cs_insn &I) {
 
 IntegerControl transfer(Instruction D, uint32_t PC) {
   switch (D.opcode()) {
+  case Opcode::IRET:
   case Opcode::STOP:
   case Opcode::STOPD:
     return {NdOp::INTRINSIC};
@@ -60,6 +69,10 @@ IntegerControl transfer(Instruction D, uint32_t PC) {
   case Opcode::BRHZ:
   case Opcode::BRHNZ:
     return {NdOp::COND_BR, D.target(PC)};
+  case Opcode::BISLED:
+    if (D.rt() != kLinkRegister)
+      return {NdOp::INDIR_BR, nextPC(PC)};
+    [[fallthrough]];
   case Opcode::BISL:
     return {D.rt() == kLinkRegister ? NdOp::INDIR_CALL : NdOp::INDIR_BR};
   case Opcode::BI:
@@ -78,8 +91,8 @@ IntegerControl transfer(Instruction D, uint32_t PC) {
 struct State : IntegerLiftState {
   const Instruction D;
 
-  State(const cs_insn &I, Instruction D, std::vector<LowOp> &Ops)
-      : IntegerLiftState(I.address, I.size, Ops, kWordBytes), D(D) {}
+  State(va_t PC, Instruction D, std::vector<LowOp> &Ops)
+      : IntegerLiftState(PC, kInstructionBytes, Ops, kWordBytes), D(D) {}
 
   static NdVar lane(unsigned R, unsigned L = 0) {
     return NdVar::reg(word(R, L), kWordBytes);
@@ -126,20 +139,29 @@ struct State : IntegerLiftState {
     const Opcode Code = D.opcode();
     const bool Indirect =
         D.format() == Format::Indirect || D.format() == Format::IndirectPair;
-    // BISL $r,$r branches to the old $r.
+    // Capture the old preferred word before a possible link write
+    // to the same register, including on a conditional BISLED.
     const NdVar Dest =
         Indirect ? op(NdOp::INT_AND, lane(D.ra()), imm(kInstructionMask))
                  : NdVar::codeAddress(Flow.Target, Width);
-    const bool Link =
-        Code == Opcode::BRSL || Code == Opcode::BRASL || Code == Opcode::BISL;
+    const bool Event = Code == Opcode::BISLED;
+    const bool Link = Code == Opcode::BRSL || Code == Opcode::BRASL ||
+                      Code == Opcode::BISL || Event;
     if (Link) {
       write(D.rt(),
             {NdVar::codeAddress(nextPC(Addr), Width), imm(0), imm(0), imm(0)});
       if (Flow.Opcode == NdOp::COPY)
         return true;
     }
-    if (Flow.Opcode == NdOp::COND_BR ||
-        (Indirect && Flow.Target != InvalidVA)) {
+    if (Event) {
+      // BISLED sets RT on either path. Skip both the state change
+      // and the transfer when there is no external event.
+      auto Pending = makeTemp(kWordBytes);
+      emitIntrinsic(Intrinsic::SPUExternalEvent, Pending);
+      const auto Skip = op(NdOp::INT_EQUAL, Pending, imm(0), 1);
+      emit(NdOp::COND_BR, {}, {NdVar::codeAddress(nextPC(Addr), Width), Skip});
+    } else if (Flow.Opcode == NdOp::COND_BR ||
+               (Indirect && Flow.Target != InvalidVA)) {
       const bool Half = Code == Opcode::BRHZ || Code == Opcode::BRHNZ ||
                         Code == Opcode::BIHZ || Code == Opcode::BIHNZ;
       const bool Zero = Code == Opcode::BRZ || Code == Opcode::BRHZ ||
@@ -154,10 +176,180 @@ struct State : IntegerLiftState {
       if (!Indirect)
         return true;
     }
+    if (const unsigned Mode = D.interruptBits())
+      emitVoidIntrinsic(Intrinsic::SPUSetInterrupts, {imm(Mode)});
     const bool Call =
         Flow.Opcode == NdOp::CALL || Flow.Opcode == NdOp::INDIR_CALL;
     emit(Flow.Opcode, Call ? lane(kFirstArgument) : NdVar{}, {Dest});
     return true;
+  }
+
+  // Big-endian slot zero contains the most significant word. SUBBYTES
+  // counts from the least significant end of the quadword.
+  NdVar pack(const Words &Values) {
+    const auto High = join(Values[0], Values[1]);
+    const auto Low = join(Values[2], Values[3]);
+    return join(High, Low);
+  }
+
+  NdVar quadword(unsigned R) {
+    return pack({lane(R, 0), lane(R, 1), lane(R, 2), lane(R, 3)});
+  }
+
+  Words unpack(NdVar V) {
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L)
+      Result[L] = slice(V, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
+    return Result;
+  }
+
+  // Keep the entire operation and its FPSCR update together even when
+  // a later write kills RT. Single precision uses RC as the addend,
+  // whereas double precision uses the incoming value of RT.
+  bool floatingArithmetic(Intrinsic Id) {
+    const auto A = quadword(D.ra());
+    const unsigned Count = effect(Id)->Quadwords;
+    NdVar Result = makeTemp(kQuadwordBytes);
+    if (Count == 1)
+      emitIntrinsic(Id, Result, {A});
+    else if (Count == 3)
+      emitIntrinsic(Id, Result,
+                    {A, quadword(D.rb()),
+                     quadword(D.format() == Format::RRR ? D.rc() : D.rt())});
+    else
+      emitIntrinsic(Id, Result, {A, quadword(D.rb())});
+    write(D.rt(), unpack(Result));
+    return true;
+  }
+
+  bool stateAccess() {
+    switch (D.opcode()) {
+    case Opcode::IRET:
+      // ISA sections 7 and 12. The device resumes at synchronized
+      // SRR0 with the requested interrupt state. RA is ignored. No
+      // source-level function is called and there is no fallthrough.
+      emitVoidIntrinsic(Intrinsic::SPUInterruptReturn,
+                        {imm(D.interruptBits())});
+      return true;
+    case Opcode::STOP:
+      emitVoidIntrinsic(Intrinsic::SPUStop, {imm(D.signal())});
+      return true;
+    case Opcode::STOPD:
+      // The encoded registers constrain scheduling only.
+      emitVoidIntrinsic(Intrinsic::SPUStopD);
+      return true;
+    case Opcode::HEQ:
+    case Opcode::HEQI:
+    case Opcode::HGT:
+    case Opcode::HGTI:
+    case Opcode::HLGT:
+    case Opcode::HLGTI: {
+      // ISA section 7. All three immediate forms sign-extend I10,
+      // including the unsigned comparison. RT is a scheduling hint.
+      const auto A = lane(D.ra());
+      const auto B =
+          D.format() == Format::RI10 ? imm(D.signed10()) : lane(D.rb());
+      const auto Code = D.opcode();
+      const auto Test =
+          Code == Opcode::HEQ || Code == Opcode::HEQI   ? NdOp::INT_EQUAL
+          : Code == Opcode::HGT || Code == Opcode::HGTI ? NdOp::INT_SLESS
+                                                        : NdOp::INT_LESS;
+      // The environment decides when a requested halt takes effect.
+      // There is a normal fallthrough when the predicate is false.
+      const auto Halt = op(Test, B, A, 1);
+      emitVoidIntrinsic(Intrinsic::SPUHaltIf, {resize(Halt, kWordBytes)});
+      return true;
+    }
+    case Opcode::SYNC:
+      emitVoidIntrinsic(D.synchronizesChannels() ? Intrinsic::SPUChannelSync
+                                                 : Intrinsic::SPUSync);
+      return true;
+    case Opcode::DSYNC:
+      emitVoidIntrinsic(Intrinsic::SPUDataSync);
+      return true;
+    case Opcode::FREST:
+      return floatingArithmetic(Intrinsic::SPUReciprocalEstimate);
+    case Opcode::FRSQEST:
+      return floatingArithmetic(Intrinsic::SPURootEstimate);
+    case Opcode::FA:
+      return floatingArithmetic(Intrinsic::SPUSingleAdd);
+    case Opcode::FS:
+      return floatingArithmetic(Intrinsic::SPUSingleSubtract);
+    case Opcode::FM:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiply);
+    case Opcode::FMA:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiplyAdd);
+    case Opcode::FMS:
+      return floatingArithmetic(Intrinsic::SPUSingleMultiplySubtract);
+    case Opcode::FNMS:
+      return floatingArithmetic(Intrinsic::SPUSingleNegativeMultiplySubtract);
+    case Opcode::FI:
+      return floatingArithmetic(Intrinsic::SPUSingleInterpolate);
+    case Opcode::DFA:
+      return floatingArithmetic(Intrinsic::SPUDoubleAdd);
+    case Opcode::DFS:
+      return floatingArithmetic(Intrinsic::SPUDoubleSubtract);
+    case Opcode::DFM:
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiply);
+    case Opcode::DFMA:
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiplyAdd);
+    case Opcode::DFMS:
+      return floatingArithmetic(Intrinsic::SPUDoubleMultiplySubtract);
+    case Opcode::DFNMA:
+      return floatingArithmetic(Intrinsic::SPUDoubleNegativeMultiplyAdd);
+    case Opcode::DFNMS:
+      return floatingArithmetic(Intrinsic::SPUDoubleNegativeMultiplySubtract);
+    case Opcode::FSCRWR:
+      // RT is only a scheduling hint. It receives no value.
+      emitVoidIntrinsic(Intrinsic::SPUWriteFPSCR, {quadword(D.ra())});
+      return true;
+    case Opcode::FSCRRD: {
+      NdVar V = makeTemp(kQuadwordBytes);
+      emitIntrinsic(Intrinsic::SPUReadFPSCR, V);
+      auto Result = unpack(V);
+      // ISA 9.3. Unused bits read as zero, including after FSCRWR.
+      constexpr std::array<uint32_t, kWordsPerRegister> Masks = {
+          0x0f07, 0x3f07, 0x3f07, 0x0f07};
+      for (unsigned L = 0; L < Result.size(); ++L)
+        Result[L] = op(NdOp::INT_AND, Result[L], imm(Masks[L]));
+      write(D.rt(), Result);
+      return true;
+    }
+    case Opcode::MTSPR:
+      emitVoidIntrinsic(Intrinsic::SPUWriteSpecial,
+                        {imm(D.ra()), quadword(D.rt())});
+      return true;
+    case Opcode::WRCH: {
+      const bool Mailbox =
+          D.ra() == kOutboundMailbox || D.ra() == kOutboundInterruptMailbox;
+      const auto Value = Mailbox ? pack({lane(D.rt()), imm(0), imm(0), imm(0)})
+                                 : quadword(D.rt());
+      emitVoidIntrinsic(Intrinsic::SPUWriteChannel, {imm(D.ra()), Value});
+      return true;
+    }
+    case Opcode::MFSPR:
+    case Opcode::RDCH: {
+      NdVar V = makeTemp(kQuadwordBytes);
+      emitIntrinsic(D.opcode() == Opcode::MFSPR ? Intrinsic::SPUReadSpecial
+                                                : Intrinsic::SPUReadChannel,
+                    V, {imm(D.ra())});
+      if (D.opcode() == Opcode::RDCH && D.ra() == kInboundMailbox) {
+        const auto First = slice(V, kQuadwordBytes - kWordBytes, kWordBytes);
+        write(D.rt(), {First, imm(0), imm(0), imm(0)});
+      } else {
+        write(D.rt(), unpack(V));
+      }
+      return true;
+    }
+    case Opcode::RCHCNT: {
+      NdVar V = makeTemp(kWordBytes);
+      emitIntrinsic(Intrinsic::SPUChannelCount, V, {imm(D.ra())});
+      write(D.rt(), {V, imm(0), imm(0), imm(0)});
+      return true;
+    }
+    default:
+      return false;
+    }
   }
 
   bool memory() {
@@ -183,21 +375,12 @@ struct State : IntegerLiftState {
     if (!Address.isConst())
       Address = op(NdOp::INT_AND, Address, imm(kQuadwordMask));
 
-    // A single aligned transfer. Big-endian slot zero contains the most
-    // significant word, but SUBBYTES counts from the least significant.
     const auto T = D.rt();
     if (D.opcode() == Opcode::STQD || D.opcode() == Opcode::STQX ||
-        D.opcode() == Opcode::STQA || D.opcode() == Opcode::STQR) {
-      const NdVar High = join(lane(T, 0), lane(T, 1));
-      const NdVar Low = join(lane(T, 2), lane(T, 3));
-      emit(NdOp::STORE, {}, {Address, join(High, Low)});
-    } else {
-      const NdVar V = load(Address, kQuadwordBytes);
-      Words Result;
-      for (unsigned L = 0; L < Result.size(); ++L)
-        Result[L] = slice(V, kQuadwordBytes - (L + 1) * kWordBytes, kWordBytes);
-      write(T, Result);
-    }
+        D.opcode() == Opcode::STQA || D.opcode() == Opcode::STQR)
+      emit(NdOp::STORE, {}, {Address, quadword(T)});
+    else
+      write(T, unpack(load(Address, kQuadwordBytes)));
     return true;
   }
 
@@ -438,6 +621,23 @@ struct State : IntegerLiftState {
     return select(Below(0x80), Value, Special);
   }
 
+  // The first word of an inserted element selects bytes 0..3 of RA,
+  // the second (for a doubleword) bytes 4..7.
+  static uint32_t insertionControl(unsigned SourceWord) {
+    return 0x00010203u + SourceWord * 0x04040404u;
+  }
+
+  void insertWords(unsigned ElementWords) {
+    Words Result;
+    for (unsigned L = 0; L < Result.size(); ++L) {
+      const unsigned From = L % ElementWords;
+      const NdVar Take =
+          op(NdOp::INT_EQUAL, lane(D.rc(), L), imm(insertionControl(From)), 1);
+      Result[L] = select(Take, lane(D.ra(), From), lane(D.rb(), L));
+    }
+    write(D.rt(), Result);
+  }
+
   Words shuffle() {
     Words Pairs;
     for (unsigned J = 0; J < Pairs.size(); ++J) {
@@ -525,7 +725,7 @@ struct State : IntegerLiftState {
       const uint32_t Keep = 0x10111213u + Start * 0x01010101u;
       if (Size >= kWordBytes) {
         const unsigned At = Start & ~(Size - 1);
-        const uint32_t Take = 0x00010203u + (Start - At) * 0x01010101u;
+        const uint32_t Take = insertionControl((Start - At) / kWordBytes);
         Result[L] = select(op(NdOp::INT_EQUAL, Index, imm(At), 1), imm(Take),
                            imm(Keep));
         continue;
@@ -621,10 +821,283 @@ struct State : IntegerLiftState {
                 Width);
   }
 
+  struct DoubleInput {
+    NdVar Raw, Magnitude, NaN, Denormal;
+  };
+
+  static NdVar doubleBits(uint64_t Value) {
+    return NdVar::scalar(Value, 2 * kWordBytes);
+  }
+
+  DoubleInput classifyDouble(unsigned R, unsigned L) {
+    auto Raw = join(lane(R, L), lane(R, L + 1));
+    auto Bits = op(NdOp::INT_AND, Raw, doubleBits(0x7fffffffffffffffULL));
+    auto NaN = op(NdOp::INT_LESS, doubleBits(0x7ff0000000000000ULL), Bits, 1);
+    auto Tiny = op(NdOp::INT_LESS, Bits, doubleBits(0x0010000000000000ULL), 1);
+    auto Nonzero = op(NdOp::INT_NOTEQUAL, Bits, doubleBits(0), 1);
+    return {Raw, Bits, NaN, op(NdOp::BOOL_AND, Tiny, Nonzero)};
+  }
+
+  // DFTSV inspects the original encoding, including signed zeros and
+  // denormals. In each pair of I7 bits the lower bit selects a negative.
+  NdVar testDouble(DoubleInput A) {
+    const unsigned Checks = D.rb();
+    auto Negative = op(NdOp::INT_SLESS, A.Raw, doubleBits(0), 1);
+    auto enabled = [&](unsigned Bit) {
+      return select(Negative, imm((Checks & Bit) != 0),
+                    imm((Checks & (2 * Bit)) != 0));
+    };
+    auto Infinity =
+        op(NdOp::INT_EQUAL, A.Magnitude, doubleBits(0x7ff0000000000000ULL), 1);
+    auto Zero = op(NdOp::INT_EQUAL, A.Magnitude, doubleBits(0), 1);
+    auto Match = select(A.Denormal, enabled(1), imm(0));
+    Match = select(Zero, enabled(4), Match);
+    Match = select(Infinity, enabled(16), Match);
+    return mask(select(A.NaN, imm((Checks & 64) != 0), Match), Width);
+  }
+
+  NdVar compareDouble(DoubleInput A, DoubleInput B, NdVar &Flags) {
+    const auto Code = D.opcode();
+    const bool Equal = Code == Opcode::DFCEQ || Code == Opcode::DFCMEQ;
+    const bool Absolute = Code == Opcode::DFCMEQ || Code == Opcode::DFCMGT;
+    auto key = [&](DoubleInput X) {
+      // Treat denormal inputs like the other Cell arithmetic operations.
+      // Signed magnitude converted to two's complement also joins both zeros.
+      auto V = select(X.Denormal, doubleBits(0), X.Magnitude);
+      if (Absolute)
+        return V;
+      auto Sign = op(NdOp::INT_ASHR, X.Raw, imm(63));
+      return op(NdOp::INT_SUB, op(NdOp::INT_XOR, V, Sign), Sign);
+    };
+    const auto Left = key(A), Right = key(B);
+    const auto Match =
+        op(Equal ? NdOp::INT_EQUAL : NdOp::INT_SLESS, Right, Left, 1);
+    // Both quiet and signaling NaNs raise INV. No NaN result is produced.
+    auto Unordered = op(NdOp::BOOL_OR, A.NaN, B.NaN);
+    auto Flushed = op(NdOp::BOOL_OR, A.Denormal, B.Denormal);
+    Flags = op(NdOp::INT_OR, select(Unordered, imm(0x400), imm(0)),
+               select(Flushed, imm(0x100), imm(0)));
+    return select(Unordered, imm(0), mask(Match, Width));
+  }
+
+  void doublePredicate() {
+    const bool Test = D.opcode() == Opcode::DFTSV;
+    Words Result, Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto A = classifyDouble(D.ra(), 2 * I);
+      auto Word =
+          Test ? testDouble(A)
+               : compareDouble(A, classifyDouble(D.rb(), 2 * I), Flags[I + 1]);
+      Result[2 * I] = Result[2 * I + 1] = Word;
+    }
+    if (!Test)
+      emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
+  // CFLTS and CFLTU do not set FPSCR flags. Place the implicit leading
+  // one at bit 31, then align the magnitude with a single logical shift.
+  // An exponent of zero stays zero even at the largest scale.
+  NdVar toInteger(NdVar A) {
+    constexpr unsigned Bias = 127;
+    const unsigned Scale = D.scale();
+    const bool Signed = D.opcode() == Opcode::CFLTS;
+    auto Exponent =
+        op(NdOp::INT_AND, op(NdOp::INT_RIGHT, A, imm(23)), imm(0xff));
+    auto Significand =
+        op(NdOp::INT_OR, op(NdOp::INT_LEFT, A, imm(8)), imm(0x80000000u));
+    // Keep the shift defined even for values discarded by the selects.
+    auto Shift = op(NdOp::INT_SUB, imm(Bias + 31 - Scale), Exponent);
+    auto Magnitude =
+        op(NdOp::INT_RIGHT, Significand, op(NdOp::INT_AND, Shift, imm(31)));
+    auto Small =
+        op(NdOp::INT_LESS, Exponent, imm(Scale == Bias ? 1 : Bias - Scale), 1);
+    auto Fits =
+        op(NdOp::INT_LESS, Exponent, imm(Bias + (Signed ? 31 : 32) - Scale), 1);
+    auto Negative = op(NdOp::INT_SLESS, A, imm(0), 1);
+    Magnitude = select(Small, imm(0), Magnitude);
+    if (!Signed)
+      return select(Negative, imm(0),
+                    select(Fits, Magnitude, imm(0xffffffffu)));
+    auto Value =
+        select(Negative, op(NdOp::INT_SUB, imm(0), Magnitude), Magnitude);
+    auto Limit = select(Negative, imm(0x80000000u), imm(0x7fffffffu));
+    return select(Fits, Value, Limit);
+  }
+
+  // Integer magnitudes fit exactly in the exponent range through scale
+  // 126. Shift the leading one to the top, dropping the low eight bits to
+  // truncate, including for negative numbers. ORing in one for the count
+  // keeps the shift below 32 without changing any nonzero count.
+  NdVar fromInteger(NdVar A, NdVar &Flags) {
+    const bool Signed = D.opcode() == Opcode::CSFLT;
+    NdVar Magnitude = A;
+    if (Signed) {
+      auto Negative = op(NdOp::INT_SLESS, A, imm(0), 1);
+      Magnitude = select(Negative, op(NdOp::INT_SUB, imm(0), A), A);
+    }
+    auto Leading = op(NdOp::LZCOUNT, op(NdOp::INT_OR, Magnitude, imm(1)));
+    auto Normal = op(NdOp::INT_LEFT, Magnitude, Leading);
+    auto Fraction = op(NdOp::INT_AND, op(NdOp::INT_RIGHT, Normal, imm(8)),
+                       imm(0x007fffffu));
+    auto Exponent = op(NdOp::INT_SUB, imm(127 + 31 - D.scale()), Leading);
+    auto Value =
+        op(NdOp::INT_OR, op(NdOp::INT_LEFT, Exponent, imm(23)), Fraction);
+    if (Signed)
+      Value = op(NdOp::INT_OR, Value, op(NdOp::INT_AND, A, imm(0x80000000u)));
+    // Only a magnitude of one at scale 127 is nonzero and below
+    // the normal range. Set both UNF and DIFF for that slice.
+    if (D.scale() == 127) {
+      auto Tiny = op(NdOp::INT_EQUAL, Magnitude, imm(1), 1);
+      Flags = select(Tiny, imm(3), imm(0));
+      return select(op(NdOp::INT_LESS, Magnitude, imm(2), 1), imm(0), Value);
+    }
+    return select(op(NdOp::INT_EQUAL, A, imm(0), 1), imm(0), Value);
+  }
+
+  // SPU ISA 9.2.1. FESD interprets an IEEE single, including infinities,
+  // unlike the extended-range arithmetic instructions. Model the original
+  // Cell/B.E. profile with signed flush of subnormal inputs and the default
+  // quiet NaN. These choices set the corresponding sticky FPSCR flags.
+  void extendSingle() {
+    Words Result;
+    Words Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto Input = lane(D.ra(), 2 * I);
+      const auto Sign = op(NdOp::INT_AND, Input, imm(0x80000000u));
+      const auto Bits = op(NdOp::INT_AND, Input, imm(0x7fffffffu));
+      const auto Tiny = op(NdOp::INT_LESS, Bits, imm(0x00800000u), 1);
+      const auto Inf = op(NdOp::INT_EQUAL, Bits, imm(0x7f800000u), 1);
+      const auto NaN = op(NdOp::INT_LESS, imm(0x7f800000u), Bits, 1);
+
+      // Rebase the exponent and split the 23 fraction bits, 20 in the
+      // upper word and 3 in the lower. The extension is exact.
+      const auto Head = op(NdOp::INT_ADD, op(NdOp::INT_RIGHT, Bits, imm(3)),
+                           imm((1023 - 127) << 20));
+      const auto High =
+          select(Tiny, imm(0), select(Inf, imm(0x7ff00000u), Head));
+      Result[2 * I] =
+          select(NaN, imm(0x7ff80000u), op(NdOp::INT_OR, Sign, High));
+      const auto Low = op(NdOp::INT_LEFT, Bits, imm(29));
+      Result[2 * I + 1] = select(Tiny, imm(0), select(NaN, imm(0), Low));
+
+      // IEEE exceptions for the two doubleword slots occupy bits
+      // 50..55 and 82..87. Only INV, NAN and DENORM can arise here.
+      const auto Signaling = op(NdOp::INT_LESS, Bits, imm(0x7fc00000u), 1);
+      const auto Zero = op(NdOp::INT_EQUAL, Bits, imm(0), 1);
+      const auto Denorm =
+          select(Tiny, select(Zero, imm(0), imm(0x100)), imm(0));
+      Flags[1 + I] =
+          select(NaN, select(Signaling, imm(0x600), imm(0x200)), Denorm);
+    }
+    emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
+  // FRDS first rounds to 24 bits of precision as if the exponent were
+  // unbounded. Align tiny values farther to the right to allow gradual
+  // underflow. At 54 discarded bits even the leading bit is below half an
+  // ulp. Larger counts have the same rounding decision in every mode.
+  NdVar roundSignificand(NdVar Mantissa, NdVar Shift, NdVar Nearest, NdVar Away,
+                         NdVar &Inexact) {
+    const auto One = NdVar::scalar(1, Mantissa.Size);
+    const auto Unit = op(NdOp::INT_LEFT, One, Shift);
+    const auto Half = op(NdOp::INT_RIGHT, Unit, imm(1));
+    const auto Rest = op(NdOp::INT_AND, Mantissa, op(NdOp::INT_SUB, Unit, One));
+    const auto Kept = resize(op(NdOp::INT_RIGHT, Mantissa, Shift), kWordBytes);
+    Inexact = op(NdOp::INT_NOTEQUAL, Rest, NdVar::scalar(0, Rest.Size), 1);
+
+    const auto Odd = op(NdOp::INT_NOTEQUAL, bit(Kept, 0), imm(0), 1);
+    const auto Tie = op(NdOp::INT_EQUAL, Rest, Half, 1);
+    const auto Above = op(NdOp::INT_LESS, Half, Rest, 1);
+    const auto RoundUp = op(NdOp::BOOL_OR, Above, op(NdOp::BOOL_AND, Tie, Odd));
+    const auto Increment =
+        select(Nearest, RoundUp, op(NdOp::BOOL_AND, Away, Inexact));
+    return op(NdOp::INT_ADD, Kept, resize(Increment, kWordBytes));
+  }
+
+  NdVar roundDouble(NdVar High, NdVar Low, NdVar Mode, NdVar &Flags) {
+    constexpr unsigned MinExponent = 1023 - 126;
+    constexpr unsigned MaxExponent = 1023 + 127;
+    constexpr unsigned Drop = 52 - 23;
+    const auto Sign = op(NdOp::INT_AND, High, imm(0x80000000u));
+    const auto Bits = op(NdOp::INT_AND, High, imm(0x7fffffffu));
+    const auto Exponent = op(NdOp::INT_RIGHT, Bits, imm(20));
+    const auto Fraction = op(NdOp::INT_AND, High, imm(0xfffff));
+    const auto Mantissa = join(op(NdOp::INT_OR, Fraction, imm(0x100000)), Low);
+    const auto Tiny = op(NdOp::INT_LESS, Exponent, imm(MinExponent), 1);
+    const auto Distance = op(NdOp::INT_SUB, imm(MinExponent + Drop), Exponent);
+    const auto Shift = select(
+        Tiny,
+        select(op(NdOp::INT_LESS, Distance, imm(54), 1), Distance, imm(54)),
+        imm(Drop));
+
+    // RN = 2 rounds positive magnitudes up and RN = 3 rounds negative
+    // magnitudes up. Neither direction increments an exact result.
+    const auto Nearest = op(NdOp::INT_EQUAL, Mode, imm(0), 1);
+    const auto Away =
+        op(NdOp::INT_EQUAL, Mode, op(NdOp::INT_ADD, imm(2), bit(High, 31)), 1);
+    NdVar Inexact;
+    const auto Rounded =
+        roundSignificand(Mantissa, Shift, Nearest, Away, Inexact);
+    // The implicit leading one contributes the first exponent unit.
+    // Addition carries a rounded fraction into the next exponent.
+    const auto Base =
+        select(Tiny, imm(0), op(NdOp::INT_SUB, Exponent, imm(MinExponent)));
+    const auto Magnitude =
+        op(NdOp::INT_ADD, op(NdOp::INT_LEFT, Base, imm(23)), Rounded);
+    const auto Infinity = imm(0x7f800000u);
+    const auto Overflow =
+        op(NdOp::BOOL_OR, op(NdOp::INT_LESS, imm(MaxExponent), Exponent, 1),
+           op(NdOp::INT_LESSEQUAL, Infinity, Magnitude, 1));
+    const auto Limit =
+        select(op(NdOp::BOOL_OR, Nearest, Away), Infinity, imm(0x7f7fffffu));
+    auto Value = select(Overflow, Limit, Magnitude);
+    // SPU ISA 9.2.2 measures tininess before rounding and only raises
+    // underflow for inexact results. Overflow always implies inexact.
+    Flags =
+        select(Overflow, imm(0x2800),
+               select(Inexact, select(Tiny, imm(0x1800), imm(0x800)), imm(0)));
+
+    // Replace the finite computation for zeros, subnormal inputs,
+    // infinities and NaNs using the same Cell/B.E. profile as FESD.
+    const auto ZeroExp = op(NdOp::INT_EQUAL, Exponent, imm(0), 1);
+    const auto MaxExp = op(NdOp::INT_EQUAL, Exponent, imm(0x7ff), 1);
+    const auto HasPayload =
+        op(NdOp::INT_NOTEQUAL, op(NdOp::INT_OR, Fraction, Low), imm(0), 1);
+    const auto NaN = op(NdOp::BOOL_AND, MaxExp, HasPayload);
+    const auto Signaling = op(NdOp::INT_LESS, Fraction, imm(0x80000), 1);
+    Value = select(ZeroExp, imm(0), select(MaxExp, Infinity, Value));
+    Flags = select(ZeroExp, select(HasPayload, imm(0x100), imm(0)),
+                   select(MaxExp, imm(0), Flags));
+    Flags = select(NaN, select(Signaling, imm(0x600), imm(0x200)), Flags);
+    return select(NaN, imm(0x7fc00000u), op(NdOp::INT_OR, Sign, Value));
+  }
+
+  void narrowDouble() {
+    NdVar Status = makeTemp(kQuadwordBytes);
+    emitIntrinsic(Intrinsic::SPUReadFPSCR, Status);
+    const auto Control = slice(Status, kQuadwordBytes - kWordBytes, kWordBytes);
+    Words Result;
+    Words Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto Mode = op(
+          NdOp::INT_AND, op(NdOp::INT_RIGHT, Control, imm(10 - 2 * I)), imm(3));
+      Result[2 * I] = roundDouble(lane(D.ra(), 2 * I), lane(D.ra(), 2 * I + 1),
+                                  Mode, Flags[I + 1]);
+      Result[2 * I + 1] = imm(0);
+    }
+    emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
     switch (D.opcode()) {
+    case Opcode::CFLTS:
+    case Opcode::CFLTU:
+      return toInteger(A);
     case Opcode::FCEQ:
     case Opcode::FCMEQ:
     case Opcode::FCGT:
@@ -744,11 +1217,7 @@ struct State : IntegerLiftState {
   }
 
   bool run() {
-    // A taken branch may also change the interrupt-enable state. Refuse
-    // the whole operation until both effects can be represented together.
-    if (D.interruptBits())
-      return false;
-    if (branch() || memory() || rearrange())
+    if (branch() || memory() || stateAccess() || rearrange())
       return true;
     // ISA section 8. Branch hints affect prediction only, never the PC
     // or register state. Retain a separate instruction boundary.
@@ -760,6 +1229,29 @@ struct State : IntegerLiftState {
     }
     if (D.opcode() == Opcode::SHUFB) {
       write(D.rt(), shuffle());
+      return true;
+    }
+    if (D.opcode() == Opcode::DFCEQ || D.opcode() == Opcode::DFCMEQ ||
+        D.opcode() == Opcode::DFCGT || D.opcode() == Opcode::DFCMGT ||
+        D.opcode() == Opcode::DFTSV) {
+      doublePredicate();
+      return true;
+    }
+    if (D.opcode() == Opcode::FRDS) {
+      narrowDouble();
+      return true;
+    }
+    if (D.opcode() == Opcode::FESD) {
+      extendSingle();
+      return true;
+    }
+    if (D.opcode() == Opcode::CSFLT || D.opcode() == Opcode::CUFLT) {
+      Words Values, Flags;
+      for (unsigned L = 0; L < Values.size(); ++L)
+        Values[L] = fromInteger(lane(D.ra(), L), Flags[L]);
+      if (D.scale() == 127)
+        emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+      write(D.rt(), Values);
       return true;
     }
     Words Result;
@@ -776,6 +1268,62 @@ struct State : IntegerLiftState {
 
 } // namespace
 
+llvm::ArrayRef<LowOp> InsertionShuffles::read(
+    va_t PC, uint32_t Word,
+    llvm::function_ref<bool(llvm::ArrayRef<LowOp>)> Matches) {
+  const unsigned Available = Next == PC ? ElementWords : 0;
+  ElementWords = 0;
+  if (!validPC(PC))
+    return {};
+  const Instruction D(Word);
+  unsigned Produces = 0;
+  switch (D.opcode()) {
+  case Opcode::CWD:
+  case Opcode::CWX:
+    Produces = 1;
+    break;
+  case Opcode::CDD:
+  case Opcode::CDX:
+    Produces = 2;
+    break;
+  case Opcode::SHUFB:
+    if (!Available || D.rc() != Control)
+      return {};
+    break;
+  case Opcode::STQD:
+  case Opcode::STQX:
+  case Opcode::STQA:
+  case Opcode::STQR:
+  case Opcode::NOP:
+  case Opcode::LNOP:
+    // No register changes between the mask and the shuffle.
+    if (!Available)
+      return {};
+    break;
+  default:
+    return {};
+  }
+
+  Scratch.clear();
+  State Original(PC, D, Scratch);
+  if (!Original.run() || !Matches(Scratch))
+    return {};
+  Next = PC + kInstructionBytes;
+  if (Produces) {
+    Control = D.rt();
+    ElementWords = Produces;
+    return {};
+  }
+  ElementWords = Available;
+  if (D.opcode() != Opcode::SHUFB)
+    return {};
+  if (D.rt() == Control)
+    ElementWords = 0;
+  Scratch.clear();
+  State(PC, D, Scratch).insertWords(Available);
+  return Scratch;
+}
+
 IntegerControl control(const cs_insn &I) {
   if (auto D = checked(I))
     return transfer(*D, I.address);
@@ -784,7 +1332,7 @@ IntegerControl control(const cs_insn &I) {
 
 void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
   if (auto D = checked(I)) {
-    State S(I, *D, Ops);
+    State S(I.address, *D, Ops);
     llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
     if (S.run()) {
       Rollback.release();

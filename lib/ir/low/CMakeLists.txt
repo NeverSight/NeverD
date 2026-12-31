@@ -109,6 +109,7 @@ add_neverd_component_library(NeverDIRLow
   CFGBuilderCallRegisters.cpp
   PrologueStackAllocation.cpp
   X86/X64AddressWalk.cpp
+  X86/X64ArgumentBytes.cpp
   X86/X64HandlerArguments.cpp
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
@@ -159,6 +160,7 @@ add_neverd_component_library(NeverDIRLow
   CallStackOffsets.cpp
   StackAddressFlow.cpp
   CallRegisterUnread.cpp
+  NumberResult.cpp
   CircleRange.cpp
   FuncDetector.cpp
   FuncDetectorMIPS.cpp

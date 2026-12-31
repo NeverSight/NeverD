@@ -392,7 +392,11 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
         {{"seh_filter_borrow.c"},
-         "normal 1122330b55667788\nfilter 117a334455a57788",
+         "normal 1122330b55667788\nfilter 117a334455a57788\n"
+         "touch 1122330b55668b88\nboth 118e334455a58b88\n"
+         "two 1122330b55667788\nrecord 0\npair 11cf334455a57788\nrecord 207\n"
+         "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
+         "207",
          Level,
          Machine::X86});
   }
@@ -605,6 +609,19 @@ TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
                                   Level,
                                   For});
     }
+}
+
+TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"printf_paths.c"},
+                                "wide   -31 42 110b334455667788\n"
+                                "short   -7 23\n"
+                                "wide  81 127 11d0334455667788\n"
+                                "counts 36 18 33",
+                                Level,
+                                Machine::X64});
+  }
 }
 
 /// A byte result can follow a call that did not define RAX. The same byte

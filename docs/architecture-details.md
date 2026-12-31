@@ -1367,6 +1367,14 @@ that keep a stack argument's place are not printed. Before, every such call
 printed the padding, eight `0.0` among it: jq's calls of its own
 `jv_string_fmt`, lua's `lua_pushfstring`, gawk's and bash's error reporters,
 sqlite's `sqlite3_mprintf` family and cgo's `fatalf`.
+A debug declaration can name the fixed prefix of a System V x86-64
+forwarder when it is variadic and the ABI places each named parameter
+whole in the corresponding saved integer register. The register save
+area, list initializer and forwarding uses still need the same HighIR
+proof. HighC checks the declaration once for both the definition and its
+callers, then gives the list and any result saved across `va_end` distinct
+local names.
+
 An ELF image's pointer slot that a single RELATIVE relocation starts at one
 of its function entries, inside PT_GNU_RELRO, holds that function once the
 dynamic linker has relocated it, and no instruction of the image can change
@@ -2215,6 +2223,15 @@ HighC also keeps an unclassified integer narrower than the target pointer as
 literal bits. Coinciding with readable image text cannot turn a byte, halfword
 or word occurrence into a string pointer. Explicit address provenance and
 actual memory-address contexts retain their separate object projection.
+An unclassified integer of pointer width is literal bits too where the loader
+moves the image (`relocatesItsAddresses`, which both C routes ask): code there
+computes every address it uses and the lifter says so, so 0x4c8 is a size or an
+offset, not the string the file has at that place. Only the code of an image
+that stays where it was linked may name an object by a plain number.
+A string that the code tells by its address, in an equality test, is an object
+of its own in HighC (`ImageObject::Compared`): every place that names it, the
+slots of a table among them, names the one array. C may give a literal of the
+same text another address, and the test would then fail.
 Integer selects share one projection for assignments, inline expressions and
 known conditions. Pointer spellings of frame addresses convert back to the
 integer carrier before either arm enters the C conditional expression.
@@ -2399,10 +2416,15 @@ argument occupies one register slot even if several words are read. The
 analysis can forward a saved stack value only when the slot is private and
 no callee can observe it.
 
-The decoder recognizes more instructions than the lifter can translate. The
-lifter handles integer operations and four extended single-precision
-comparisons. Unsupported effects such as channel I/O produce a diagnostic.
-Fast marks the affected function as omitted.
+The lifter handles integer operations, extended single precision, double
+precision and conversions. Floating-point helpers preserve the order of
+FPSCR reads and updates. Channel access and interrupt handling require a
+device model. The helper signatures are defined in
+`include/neverd/ir/intrinsics/SPU/Effects.def`.
+
+Fast can show a register save area even when the parameter count is unknown.
+In that case it marks the listing as partial and reads words from the entry
+registers. Saved words alone do not establish a variadic prototype.
 
 ## Mach-O object addresses
 
@@ -3971,6 +3993,14 @@ values no case: they belong to `default`. The check may branch there itself, or
 skip to the dispatch over a branch that does, as an ARM branch under a condition
 lifts.
 
+A chain or a tree of equality tests becomes a `switch` only where every value is
+a number. `recoverSwitchStatements` and `findCompareTreeSwitches` take no
+constant with address provenance as a case: C gives a string, an object or a
+function a place of its own, and a label with the image's address of it would
+never match. Such tests stay `if` statements that name the object. The selector
+itself can be a pointer that numbers are told from (a signal's handler); HighC
+switches on its address, `switch ((uintptr_t)(handler))`.
+
 `groupSwitchCases` prints cases with equal bodies once, with all their labels.
 It compares bodies of up to `kHighCFSimplifyMaxSharedCaseStmts` statements, from
 their last statement backwards, because a compiler that copies a dispatch gives
@@ -5381,6 +5411,20 @@ that address. An assembler gives every procedure of a module one placeholder
 type, so its modules state nothing. A procedure whose records leave a type of
 its signature undescribed is counted and left out. Procedures the linker
 found identical share one entry, which has the signature of each.
+A call of such code may be of any of them: `DebugContext::resolveCallee` gives
+it the types that all of them name, where `resolveFunction` keeps those of the
+one that the code is shown as.
+
+The table also lists each call through a pointer that the PDB records
+(`S_CALLSITEINFO`) with the type of what it calls. Both C routes pass and take
+what that type says (`resolveCallSite`), over anything the code suggests.
+
+`debug/PDBDataDeclarations` reads the records of the program's variables. A
+public symbol says only where an object lies, and a static object has none;
+the records add names, extents and types. One pass keeps the places in order,
+and the rest is read when someone asks (`resolveDataObject`,
+`sizedObjectBefore`): extents that a load does not need stay out of the
+image's own facts.
 
 ## IDA databases
 
@@ -5615,7 +5659,10 @@ name members share, as Go's blank fields `_` do, is numbered past the first
 local types do not hold, such as a virtual base, is left out with the reason
 (`DWARFTypeImportStats::Skipped`), as is one whose members cannot sit where
 they say. A base type local types do not spell, such as a complex number,
-holds its bytes.
+holds its bytes. The importer and the debug context read an array's bounds by
+one rule (`DWARFArrayBound.h`): only `DW_FORM_sdata` says that a bound has a
+sign, so the byte 0xff ends 256 elements, and a dimension that states no first
+index begins at its language's, which is one in Ada and Fortran.
 
 A whole-unit type import uses a separate, callback-scoped LLVM DWARF reader.
 Its expanded DIE arrays are released after the import; published type facts
@@ -6230,15 +6277,34 @@ records:
   standard spelling. When a local record tag shares a name with a system
   typedef or function, keep the local layout and use the tag in C.
   This avoids redeclaring the ordinary identifier from the header.
+- C asks whether a whole value is zero to make it a boolean, and Microsoft's
+  code sets the low byte of a register and leaves the rest. HighC reads that
+  byte wherever C converts (`booleanText`), and a function whose declaration
+  is narrower than its result register returns the declared bytes alone
+  (`setDeclaredResultBytes`).
+- HighC defines a data object by its declared type (`adoptDeclaredObjects`)
+  where its initializer can name every byte that is not zero and every access
+  finds its alignment, and then names its members and elements. A view of one
+  function initializes only what it reads of a large one. An object that C
+  cannot define so, such as a table of offsets to itself, stays an array of
+  bytes. An address that varies is a sum of the object's place, constants and
+  terms with a stride each, and a term indexes the array whose elements lie
+  its stride apart (`declaredElement`).
 - A type the system's header library declares, and lays out as the program
   does, comes from its header: the unit includes the header and checks the
   layout with `static_assert` instead of defining the type (`systemsOwn`).
+  glibc and musl hide the members a standard does not list from a program
+  compiled for that standard alone: debug information then calls
+  `tm_gmtoff` `__tm_gmtoff`. Joining the header library gives such members
+  the names the header has for the unit (`mergeHeaderTypes`), as the record
+  is the header's in all else.
   A record such a header names by a typedef alone (bionic's
   `typedef struct {...} pthread_mutex_t;`, glibc's `fd_set`) has no tag. The
   unit spells it by that name in its checks and its records, and neither
   HighC nor LLVM-C declares a `typedef struct X X;` of it
   (`CRecordDefinitions::HeaderTypedefs`), which would contradict the
-  header's.
+  header's. The program's own description of such a record, as DWARF gives
+  one, is the header's too (`EmbeddedCRenderer::namedByHeader`).
 - HighC asks for the records and enumerations its types reach before it
   writes, and the typedefs and enumerators the definitions declare reserve
   their names from the unit's own. The types it reaches include the
@@ -6255,7 +6321,11 @@ records:
   type, or an integer, to only by a cast. LLVM-C computes with integers: a
   parameter or a result that the debug information or a prototype types as
   a pointer is declared as that pointer, and converts where the code
-  computes with it, as does a pointer member it reads.
+  computes with it, as does a pointer member it reads, also one that a call
+  prints because every way to the call brings it (`ForwardedFieldArgs`). A
+  member that points to a function takes its value through its own type
+  (`castTypeOf`): the display types do not say how the definition qualifies
+  what the function's parameters point to.
 
 It also types the functions no debug information types from the prototype
 of the name each is shown under, as the kernel's exports are typed from
@@ -7182,7 +7252,11 @@ types:
   opaque pointers.
 
 Win64 placement then binds each parameter by its location, and the
-signature prints with the prototype's names. A declaration changes the
+signature prints with the prototype's names. A register that holds the address
+of a copy (`passesAddressOfCopy`) is a pointer to the record, in the heading
+and at calls. Whether a small Microsoft class passes so is stated by its
+procedures' own parameter records; where none says, the register is shown
+neither as the class nor as one of its members. A declaration changes the
 analysis only when it adds a prototype or changes a type a prototype names,
 through typedefs, pointers, arrays and members (`prototypeTypeNames`); such
 a declaration clears the pipeline. One that changes a record whose members
@@ -7478,7 +7552,15 @@ instruction then joins with the register's other lanes (`minss xmm0, [rsi];
 movss [rsi], xmm0`). Where something a direct caller does depends on the
 integer register after the call and nothing depends on the vector one, the
 integer is the result and the function is typed again without the float
-(`settleFloatReturnsByCallers`). A declaration settles
+(`settleFloatReturnsByCallers`). A float that only the callers show, as what a
+call through a pointer left, is as wide as they read it. It is the result only
+where the body sets no integer result and every way to a return may hold a
+float (`returnMayHoldNoFloat`). A view of one function reads the bodies of the
+direct callees it leaves out that take or return floats, and settles their
+results by its own calls (`floatingCalleesLeftOut`). A bitwise operation with
+a mask of the sign bit is the scalar's own absolute value, negation or copied
+sign where nothing reads the lanes beside it (`readX86SignMasks`). A result that
+masks select from two numbers is as wide as they are. A declaration settles
 it first (`settleFloatReturnsByDeclarations`): on an x64 COFF image, a
 function the debug information declares under the C convention returning an
 integer, a pointer, an enumeration or any record returns it in RAX. The
@@ -7730,7 +7812,9 @@ gives its call no output from the start (`applyCallRegisterEffect`). One
 that writes XMM0 keeps the output while the recovery of float and record
 results reads it; once those are bound, `keepCallersValueInReturnRegister`
 gives each read of RAX after the call the value that reached the call, and
-the call no output. That value is the one definition every path brings: a
+the call no output. Dead-code elimination runs before that and sees such a
+read take the call's output; it keeps the definition that reaches the call
+with it. That value is the one definition every path brings: a
 PHI, or the same value from each predecessor; where paths bring different
 values no PHI merges, the read stays as it was. This is x86-64's: on
 AArch64 and in Go's register ABI the return register is also the first
@@ -7812,6 +7896,13 @@ A local the unit declares an integer that holds the pointer, as the join
 of `modules.array` and zero Go's `itabsinit` keeps, is indexed through the
 pointer it is (`((runtime_moduledata**)(uintptr_t)v6)[i]`): C subscripts
 no integer.
+A cursor over a list whose link shares its place with a number, as a
+string's does with its length (`union { size_t length; struct node *next;
+}`), reads that place as either. It stays a pointer to the record its first
+definition loads (`collectFieldLoadForward`): it is declared so, reads its
+members by name, and an assignment converts the number. Where nothing but a
+use tells the record of a local the unit declares an integer, the member is
+read through a pointer the local is converted to.
 
 A register's views share no variable: X7, W7 and the byte the code reads
 with `ubfx x10, x7, #0, #8` are three, and `fixupSubRegisters` keeps them in
@@ -7833,6 +7924,23 @@ reach a narrow read follows a pad's exceptional predecessors too. Apple
 Clang's -O2 pad compared the W21 view of a parameter kept in X21 across the
 throwing call; no projection reached the pad, and the read took a later
 block's load in HighC and trapped in LLVM C.
+
+On x86 a write of AL, AH or AX, and one of an XMM register by a legacy
+instruction, keeps the rest of its register.
+`mergePartialWritesCrossBlockX86` follows the bytes of each such register
+through the function: which are still as entered, which a call or a write
+left, and which writes reach a read of more than they wrote, in another block
+or in the next round of a loop. Such a write becomes an assignment of the
+whole register, spliced from the bytes it kept and those it wrote, and Phase C
+projects the views other blocks read from the splice. A return hands the
+second result register back whole, and a call nothing describes passes each
+argument register whole, though neither names a register it reads. A result
+is as wide as the register too where the return's block writes a part of it
+and the function computed the rest. A register that joins whole and by its low
+byte stays joined both ways, which the proof of a shifted return compares. The
+bytes a function is entered with are its caller's: the copy of a register onto
+itself that stands for them at the entry defines none for `MedByteDemand`, and
+AH, BH, CH and DH of a parameter are its second byte.
 
 ## System boundary
 
@@ -8618,7 +8726,10 @@ a parameter of its own left in place, up to the last register it reads
 it stores through). A function that sets no register for the call and leaves
 those below in place, as `SeCompareSigningLevels` does below the R8 it loads
 its pointer through, may hand them on. Nothing says how many, so its call
-stops in both views. A verifier thunk sets none: its
+stops in both views. A number a position's vector register holds is that
+position's argument as it is for a call through a variable: a virtual call
+with a `double` second argument passes RCX and XMM1, whatever RDX was left
+with. A verifier thunk sets none: its
 call passed nothing, or, where it copied stack arguments, the wrong registers
 beside them. Call recovery hands on the registers the thunk's own read
 summary names and takes the stack arguments from what the thunk stores,
@@ -11201,10 +11312,13 @@ source identity. Data is named as the listing names it (user names, import
 slots with the suffix `DataNames.def` shares with the listing, debug and image
 symbols, strings). Each mirror's declaration goes under a comment that says
 which image bytes it stands for and which addresses the body reaches through
-it, from a walk of the body before printing; the annotation writer offers no
-hook before a global, so these comments go in after printing and every later
-offset moves by their length. Pages publish where the prelude ends and the epilogue
-begins, and, line by line, the image address each spelled global stands for.
+it, from a walk of the body before printing. The annotation writer has no
+hook before a global. The view assembles the annotated declarations in print
+order and adjusts the body offsets once. As it records references, it counts
+physical lines and saves an offset every `kLLVMViewLineStride` lines. A page
+seeks from the nearest preceding offset and reads the references on its
+lines in order. It publishes where the prelude ends and the epilogue begins
+and the image address each spelled global stands for.
 A mirror an instruction reaches at several offsets maps its spellings in
 printing order only when the counts agree, otherwise to its first byte. The
 rendered view is kept with the inspection module and dropped with the user's
@@ -11213,6 +11327,16 @@ named view renames the references' spellings with the text. Bytecode keeps its
 whole module as its text (`neverd_ir_llvm`), and its `llvm` pages report its
 architecture as unsupported, as its C pages do. A function another
 module only declares has no identity there, so the GUI resolves its name.
+
+For a linked image, the single-function LLVM view can declare a pointer
+table in a data segment as an external byte array. Its base, extent,
+mutability and instruction offsets still describe the same image storage.
+An ordinary slot pointing into mapped code needs no callable identity for
+this declaration. It establishes no function entry. Slot roles and ISA
+tags are checked, and a runtime-writable callable slot still needs its
+static fallback verified. Conflicting roles fail. Relocatable objects,
+tables among code and registration tables keep their ordinary resolution.
+Whole-module emission and reconstruction still resolve each initializer.
 
 The worker's `CodeEdits` owns pseudocode presentation aliases and unmapped line
 notes. `UserStateTables.def` includes this state in history, recovery, read-only
@@ -11333,7 +11457,12 @@ template arguments and explicit ABI arguments remain visible. DWARF record
 identities supply type spellings, not guessed layouts or implicit member-call
 conventions. Overloads that C numbers apart (`f` and `f_2`) read by their one
 C++ name, each linking its own symbol; two functions of one symbol, or a
-function and an object of one name, keep their C identifiers. The MSVC
+function and an object of one name, keep their C identifiers. A name that
+Microsoft decorated and the same name in words, as a PDB has it, give one
+identifier (`cxxNameStem`), and the symbol, not the identifier, tells a member
+of the library from a function that reads like one (`isMsvcCallee`). Static
+functions of one name have the names they are listed under
+(`functionListName`), in a view of one function too. The MSVC
 functions a unit calls under one C name merge into one declaration, unless
 their calls return floats of different widths, as the float and double
 instances of one template do: one declaration cannot return both, so each
@@ -11349,16 +11478,25 @@ a function, an object or a typedef at file scope (`td_ta_event_getmsg`'s
 result is no `msg` where the code calls `msg()`), and a bitwise, shift or
 multiplicative operator, an integer local and integer memory take a pointer as
 its address, an integer (`(uintptr_t)p & ~0xFF`): a local the text declares a
-pointer, a typed record's pointer member, a pointer object, or a value
-forwarded from one, or a pointer member of a record a frame slot holds, which
-the storage's record view reads (`(*(def *)&stack_storage.var_m114).opaque`).
+pointer, also one whose value is known on some paths only, a typed record's
+pointer member or a member's address, a pointer object, an element of an array
+of pointers, or a value forwarded from one, or a pointer member of a record a
+frame slot holds, which the storage's record view reads
+(`(*(def *)&stack_storage.var_m114).opaque`).
 So does an integer result returning one, integer memory taking a member's
 address (`&s->bl_tree[18]`), and an integer local taking a call's pointer
 result. A local the text declares a pointer takes an integer,
 as an indirect call's result, as the address it is. A C library routine
 takes a pointer to a typedef of its header's (bionic's long time_t, which the
 unit's exact widths call int32_t) and an array parameter (jmp_buf) through
-void *, as it takes a pointer to a record of its header's. In LLVM C, an
+void *, as it takes a pointer to a record of its header's. A pointer the text
+gives another type passes to such a record as the member its own record begins
+with (`pthread_mutex_lock(&p->mutex)`), as the array of them it is the address
+of (`_longjmp(j->b, 1)`), or else through void * (`headerRecordArgument`). A
+function whose parameter points to what an array member holds takes the array
+(`o->name`), and one whose parameter debug information points to `char` takes a
+single character that zeros follow as `"x"`, though it reads as `u"x"` too; any
+other string of another width converts to the parameter's type. In LLVM C, an
 object pointer parameter its header declares takes a frame member's address
 the same way where the member has another type (`frameAddressOfOtherType`):
 the start of a stack buffer `snprintf` formats into is a `uint64_t` member of
@@ -11693,7 +11831,9 @@ the lost entry. When several effects of one instruction share a block,
 the block owns their only address. Flattening keeps that address ahead of
 all the effects if the dispatcher enters there, even after the last ordinary
 jump disappears. This keeps a finally's local unwind ahead of the load
-that supplies its next comparison. HighC prints a call that may unwind
+that supplies its next comparison. A jump dropped because the loop it enters
+follows it leaves an empty block at its own address where another jump goes
+there. HighC prints a call that may unwind
 into a pad as its own statement where both arms of a conditional return calls,
 too. When a freeze reads it, LLVM C takes an AArch64 address-mode load's result
 as the bytes it loaded, as it takes a load instruction's. The freeze of a
@@ -17261,7 +17401,11 @@ use this graph. Bounded partitions track repeated equality tests between scalar
 locals or against zero. Swapped operands and unchanged-width integer views
 share the same fact; writing either operand invalidates it. Escaped locals stay
 unknown, inconsistent widths are rejected, and partition exhaustion
-falls back to the conservative graph. A PHI copy is removed only when its scalar
+falls back to the conservative graph. A one-byte flag that several places
+write, as the source region planner uses to join separate ways, is followed
+through its writes: a number, another flag or its negation, a comparison that
+is tested elsewhere. A comparison saved in a boolean stands for its operands
+only until one of them is written. A PHI copy is removed only when its scalar
 value is dead in every feasible context. Calls, loads, and stores keep their
 observable behavior; source labels survive removal. Adjacent byte slices of
 the same local are simplified in HighIR before this analysis, preserving their
@@ -17806,6 +17950,12 @@ A changed or dropped callee invalidates every reader in its cycle.
 The call site decides which variable arguments it passes. Exclude their
 registers from the initial widths as well as every later update, so a
 recursive caller cannot retain a transient read.
+For an XMM register copied into the return register, a scalar use can
+determine how many bytes the copy reads. Acyclic calls have their callee
+widths on the first visit. In a cycle, propagate observed reads before
+assigning the full vector width to copies that still have no width.
+Evaluate those defaults against the same set of observed reads. A later
+solve must reconsider a default if it contributed to the saved widths.
 For Win64 calls LowToMed publishes those argument registers as CALL inputs.
 SSA then sees a caller's pass-through argument, and HighC passes exactly the
 arguments the callee reads. Stack arguments follow the 32-byte home area.
@@ -18104,10 +18254,17 @@ arguments are only the fewest the call passes: a table of handlers often starts
 at a stub that ignores them all. `CallArgumentSetups` then tells what the
 caller sets up for this one call, in both banks, and the call passes that too,
 of a register behind another call only the byte where `setae cl` sets no more.
+A register one way sets and another leaves as the function was entered with it
+is set up too: `if (tagged) p &= ~3; hook(p);` writes RCX on one way only.
+Arithmetic on a register goes on with what it held, so a pointer that a loop
+reads through and advances was not set for the call behind the loop, and flags
+nothing reads are no use of the register they are computed from.
 A register set for the call alone proves the positions below it; one that
 served something else first, as the table of a switch does, counts only right
 behind the others. A float an earlier call returned counts only where that
-callee may write one. A slot only the loader fills, and one that starts at an
+callee may return one (`numberResult`): one that copies memory through XMM0, or
+writes it on some ways only, leaves nothing there for the next call. A slot only
+the loader fills, and one that starts at an
 import with a known declaration, keep that one contract. The key of the
 evidence in `PipelineResult::CallArgumentSources` is the variable's address:
 register-effect summaries read it in their fixed point
@@ -18145,6 +18302,22 @@ the arguments end before it. A load that changes a word in place, and one that
 stands for an argument of a callee with a known declaration, make no local. An
 argument may be stored on each of the ways that meet at the call. Both C routes
 ask the same table, HighC for the words its own scan of the setup finds.
+An outgoing word after the Win64 home area always follows all four register
+positions. For an unresolved call the setup scan saves the mask of untouched
+integer registers. The stack walk checks for a scalar store to the first
+outgoing slot in the call block at a known frame offset. A retained address,
+a load touching any byte of the slot or a later partial overwrite rules it
+out. Ordered ranges of local reads keep the furthest byte reached so far,
+so an unaligned load starting below the slot counts too. The stack and home
+slot walks get floating-point operand positions and byte counts from
+`x64_walk::floatingAccess`, including x87 context steps and F16C stores.
+Only a surviving setup can establish an incoming register read for callers
+of the wrapper. MedIR retains the full-word entry reads and requires both
+that evidence and a surviving outgoing word
+before promoting an additional parameter. This keeps later removal of a
+dead load from changing the wrapper's signature. Recovery stops at an
+unproved position instead of shifting a stack value into it.
+
 Both C routes consume this shared Med ABI recovery, including System V x64.
 Physical integer slot width owns promoted carriers (eight bytes on n32),
 independently of pointer width. LLVM call argument symbolization only converts
@@ -18833,9 +19006,10 @@ call in place of the jump and goes on where the call returns, as the program
 was written. The copied operations take the jump's address, which no label and
 no other call has, so the shared block and its call keep theirs. A path that
 falls through, and one whose format nothing is known of, stay with the shared
-block, whose call is bound only where all that stay agree. Shared operations
-that call, or a block an exception enters or leaves, are not copied, and
-machine views keep the function as it is.
+block, whose call is bound only where all that stay agree. Both HighC and
+LLVM C use this copy when projecting source. Machine lifting keeps the
+original call. A call with a user declaration, shared operations that call
+and blocks with exceptional edges are excluded from copying.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin retains its own
@@ -21981,6 +22155,9 @@ have a copy constructor, which has the caller pass the address of a copy
 instead. Of an entry that several folded procedures share, `statedOfBoth`
 states the arguments all of them are given, since the code they share reads no
 other, and a result where one of them returns one.
+When the records at an address agree on one signature, entries with that
+signature share a single declaration. An edit replaces only the declaration
+at its own address. Unedited entries still share their original placement.
 
 Three reads of a result register are none. An instruction that writes the low
 bytes of a register and keeps the others, as x86's `sete %al` does in LowIR,
@@ -22804,6 +22981,9 @@ preserves any jump entry used by the original code or by another copy.
 For an unsized data label in a large linked x86 Linux mapping, HighC can
 refer to the original address rather than inventing an array extent.
 This requires the original mapping, not standalone storage.
+A view of one function does so for any stretch of more than
+`kMaxImageViewStretchLen` bytes that no symbol begins: a stripped program's
+whole data section would otherwise be in each view that reads one table.
 
 Kernel log calls on amd64 bind integer arguments from a complete,
 unpatched read-only format, including Linux's long-long integer qualifier
@@ -26262,7 +26442,7 @@ callable and registration-owned storage keep their original-image contracts.
 
 `LLVMCStorage` shares explicit over-alignment across local and global objects and their declarations. String definitions retain the complete LLVM array extent, including trailing zero bytes. LLVM global values denote addresses in expressions and initializers; only object declarations and direct loads/stores use bare C names. Imported data bindings retain their existing address representation.
 
-The lifted stack frame prints as the byte array `frame0`. Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
+The lifted stack frame prints as the byte array `frame0`. A header's function that takes the address of these bytes takes it as `void *`, because C converts a pointer to an array to no other type by itself (`LLVMCWriter::headerFrameArgument`). Its named slots become separate C locals only while something tells the extent of every object whose address the function passes to a call or stores to memory: the debug type of the local at that place, or of one passed in the same position of the same callee. The type a callee's parameter points to is no such answer by itself, because `T *` takes an array of them as well (`writev`); it is one where it fills the region that begins at the address. Nor is the local's own type one where its place holds more than that: bytes left open behind it, more than the alignment of the next thing accounts for, belong to a larger temporary the debug information does not describe, and an address the function takes right behind it may be the end a callee compares with. A local whose address a callee takes has every byte the callee may reach, however few of them the function itself uses. Each word an access touches beside those objects is a local of its own as well, so the frame is never declared a second time next to them; where accesses there share bytes, or a pointer may lead to one of several places, everything stays in the one record. The analyst's variables are such objects too, and take their places before anything else does. `analyzeDeadFrameStores` records those escapes, and a frame store stays live while a call that may read memory can still run after it. A frame with an unbounded escape, or one that must stay whole for another reason, keeps one object, and its named slots become members of one record laid out like the regions of the frame that hold objects (`getFrameAllocationPieces`), or like the whole frame where they are not known. Such a member prints as `frame0.var_m10`. A run of bytes between them that an access or a block copy touches, or an address leads to, is an array under the name of its place, `frame0.var_m30`, and bytes nothing uses are named `gapXX`, as IDA names structure gaps, where C would not leave them out by itself. In a frame that stays whole an address leads only to the next thing the function uses, because the bytes behind that may be a saved register's. Members are integers or arrays of integers at aligned offsets, and only integer accesses use them: a floating-point, vector or pointer access stays on the frame bytes, where C does not convert the value. A record whose layout comes from the reader's headers keeps its bytes raw. One the unit defines prints its fields, `frame0.var_m30.length`, for an integer or pointer access of exactly a field's bytes, and so do the bytes a call takes for such a record where every access the function makes there fits its fields (`collectFrameArgumentRecords`). A member is read into a temporary where the load is, because a call can change escaped bytes before a later use.
 
 An instruction that moves an object's bytes through a register of the other
 class moves its bits. C converts a value it assigns, so an access of another
@@ -26342,6 +26522,13 @@ load in its block leaves the read where it was, and so does a read whose value
 is also stored to a local, which may print as the member wherever it is read.
 A PHI has no statement but its copies, so the source map
 records its occurrences there.
+A value that prints as such a read again has the type of its load, not the
+member's: a pointer member converts to the integer the load gives wherever the
+value is used (`LLVMCWriter::reprintedRead`).
+
+A function's first parameter names the members reached through its argument
+where it is one pointer to a record. Behind a `T **` lies a `T *`, which is no
+member of a `T`.
 
 A read of a frame place that has a name (`slotReadAtUses`) prints at its uses
 where no write to the frame can run between the load and the last statement that
@@ -32324,6 +32511,17 @@ registers flow over the exceptional edges. A pad reads any other register only
 where its value does not matter, so 0 stands for it. The fast route reads the
 same definition.
 
+On x64 a protected instruction can fault before a write in the same block.
+If a load writes RBX, the pad sees the RBX from before the load and the
+ordinary continuation sees the loaded value. For each preserved integer
+register the pad reads, `X64LandingPadReads` identifies writes at or after
+the first possible fault. `MedSSA` keeps the earlier value live on the
+exceptional edge and takes its version before the instruction starts.
+A write between two possible faults leaves the value on that edge unknown.
+The same holds if an ordinary branch from that block reaches the pad
+after the write. Both paths share one SSA argument for that predecessor.
+When the pad has a single incoming value it gets an explicit copy there.
+
 A Windows x64, ARM or AArch64 SEH handler root gives each nonvolatile register
 the one SSA version it has on entry to every protected block when no protected
 operation writes it, and an unknown value otherwise (`MedSSA`). ARM and AArch64
@@ -32824,11 +33022,25 @@ supplies a third coordinate, sixteen bytes above the registration record.
 The display pass can remove the alignment padding from its copy of the
 function when the installer, saved parent EBP, saved ESP and handler reloads
 agree. It proves that accesses stay within private locals or the disjoint
-incoming argument area. A filter may hand a single parent address to a
-direct leaf on top of its own stack. Check that the leaf takes exactly
-that slot, follows only fixed displacements inside the private area
-and returns a scalar. Attribute each read and write to the filter call
-so a handler observes the changed bytes. Escaping pointers, a partial
+incoming argument area. A filter may pass parent addresses to a direct
+leaf in consecutive whole words at the top of its stack. The final ESP
+determines each argument's position for both pushes and stores to
+reserved slots. The caller must reclaim exactly those words immediately
+after the call. The leaf may read only those argument slots, follow fixed
+displacements inside the private area and return a scalar. The same
+bounds apply when the protected body passes several local addresses to
+a leaf. The caller must immediately undo its pushes with no live flags.
+A reserved outgoing area must remain disjoint from reads in the body,
+filters, handlers and borrowed accesses. ECX cannot carry a pointer
+into a later use.
+
+The parent may initialize a writable image object with a constant and
+the leaf may store a scalar there. The instruction must identify the
+complete destination by its absolute PE32 address. After a load through
+EAX replaces AL, only that byte is available until the leaf defines
+more bytes. A store of EAX or a return still needs a full scalar.
+Attribute each borrowed read and write to its call so the filter and
+handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts
 prevent the change. The source view then uses a fixed offset
 from the entry frame for ESI. The native graph retains the original
@@ -35379,6 +35591,13 @@ symbols start or end at that address. Repeated requests for that address
 reuse the result. A second distinct address builds the module's full index.
 Both paths use the image's entry admission rules and symbol order for aliases.
 
+Taking the address of an omitted x86 function establishes its identity.
+When the unit also calls it directly, the LLVM emitter leaves the name
+available for call lowering to specify the argument and result types. Once
+the bodies are complete, table entries and other address users bind to the
+declaration with that name and original address. When the selected bodies
+contain no such call, the address retains its external declaration.
+
 The two C routes and LLVM share the assembly owner in `X64CallRCXNative.h`.
 Its Windows x64 SSE2 profile prevents live AVX upper halves crossing an
 under-described call. Other target intrinsics and wider caller values are
@@ -35565,6 +35784,15 @@ that floating-result evidence still cannot borrow the declaration. Recovery
 compares types with the shared structural source-type equality and checks
 parameter carrier widths and registers explicitly. Recreating the same type
 while recovering a recursive call does not invalidate a fixed prototype.
+
+On x64, source call recovery also checks a scalar floating result inferred
+from a body already read for its arguments. If a selected caller consumes
+the integer result and no caller consumes the floating result, the same
+byte-demand analysis used for a selected body settles the call and its
+declaration together. A wrapper can forward a floating result to another
+reader. A plain return alone supplies no evidence. This decision belongs to
+the current selection and leaves the cached body and explicit prototypes
+unchanged.
 
 The shared MBA mask partition owner retains complementary XOR words after
 opposite modular offsets. It can reduce `M-(M&Q)` without borrowing and combine

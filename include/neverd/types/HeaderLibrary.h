@@ -107,6 +107,10 @@ struct HeaderMerge {
 /// share the ordinary C namespace; plain tags remain separate. Prototypes
 /// whose by-value layouts change or whose named dependencies were removed
 /// are omitted.
+/// A record that debug information describes and the headers declare too stays
+/// the program's, but for members the headers hide from a program compiled for
+/// a bare standard (glibc's `__tm_gmtoff`): these take the names the headers
+/// give them otherwise.
 /// A known Windows kernel provider can complete its opaque executive pointer
 /// aliases from matching program PDB records. Existing program aliases win.
 HeaderMerge

@@ -79,10 +79,20 @@ complexTypeSections(llvm::StringRef Name, unsigned Bytes, bool Little) {
   return Sections;
 }
 
+/// How a unit writes the last index of an array: in a form of so many bytes,
+/// zero for a signed number, in a program of such addresses and a language
+/// whose own first index it does not state.
+struct BoundSpelling {
+  unsigned FormBytes = 0;
+  uint8_t AddressBytes = 8;
+  unsigned Language = 0;
+};
+
 // A signed subrange in raw DWARF exercises boundary values without asking a
 // compiler to create an object of that size.
 llvm::StringMap<std::unique_ptr<llvm::MemoryBuffer>>
-arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false) {
+arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false,
+                   const BoundSpelling &Spelling = {}) {
   using namespace llvm::dwarf;
   llvm::SmallString<128> Abbrev, Info;
   llvm::raw_svector_ostream A(Abbrev), I(Info);
@@ -95,7 +105,10 @@ arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false) {
       llvm::encodeULEB128(Attribute, A);
     A << char(0) << char(0);
   };
-  abbrev(1, DW_TAG_compile_unit, true, {});
+  if (Spelling.Language)
+    abbrev(1, DW_TAG_compile_unit, true, {DW_AT_language, DW_FORM_data2});
+  else
+    abbrev(1, DW_TAG_compile_unit, true, {});
   abbrev(2, DW_TAG_base_type, false,
          {DW_AT_name, DW_FORM_string, DW_AT_encoding, DW_FORM_data1,
           DW_AT_byte_size, DW_FORM_data1});
@@ -104,8 +117,16 @@ arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false) {
            {DW_AT_type, DW_FORM_ref4, DW_AT_GNU_vector, DW_FORM_flag_present});
   else
     abbrev(3, DW_TAG_array_type, true, {DW_AT_type, DW_FORM_ref4});
-  abbrev(4, DW_TAG_subrange_type, false,
-         {DW_AT_lower_bound, DW_FORM_sdata, DW_AT_upper_bound, DW_FORM_sdata});
+  const unsigned Form = Spelling.FormBytes == 1   ? DW_FORM_data1
+                        : Spelling.FormBytes == 2 ? DW_FORM_data2
+                        : Spelling.FormBytes == 4 ? DW_FORM_data4
+                                                  : DW_FORM_data8;
+  if (Spelling.FormBytes)
+    abbrev(4, DW_TAG_subrange_type, false, {DW_AT_upper_bound, Form});
+  else
+    abbrev(
+        4, DW_TAG_subrange_type, false,
+        {DW_AT_lower_bound, DW_FORM_sdata, DW_AT_upper_bound, DW_FORM_sdata});
   abbrev(5, DW_TAG_typedef, false,
          {DW_AT_name, DW_FORM_string, DW_AT_type, DW_FORM_ref4});
   A << char(0);
@@ -117,7 +138,9 @@ arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false) {
   u32(0);
   I << char(4) << char(0);
   u32(0);
-  I << char(8) << char(1);
+  I << char(Spelling.AddressBytes) << char(1);
+  if (Spelling.Language)
+    I << char(Spelling.Language) << char(Spelling.Language >> 8);
   const uint32_t ElementOffset = Info.size();
   I << char(2) << "unsigned char" << char(0) << char(DW_ATE_unsigned_char)
     << char(1);
@@ -125,8 +148,14 @@ arrayBoundSections(int64_t Lower, int64_t Upper, bool Vector = false) {
   I << char(3);
   u32(ElementOffset);
   I << char(4);
-  llvm::encodeSLEB128(Lower, I);
-  llvm::encodeSLEB128(Upper, I);
+  if (Spelling.FormBytes) {
+    char Bytes[8];
+    llvm::support::endian::write64le(Bytes, static_cast<uint64_t>(Upper));
+    I.write(Bytes, Spelling.FormBytes);
+  } else {
+    llvm::encodeSLEB128(Lower, I);
+    llvm::encodeSLEB128(Upper, I);
+  }
   I << char(0) << char(5) << "BoundedArray" << char(0);
   u32(ArrayOffset);
   I << char(0);
@@ -811,6 +840,54 @@ TEST(DWARFTypeImportArray, CountsSignedBoundsWithoutOverflow) {
     auto Context = llvm::DWARFContext::create(Sections, 8, true);
     DWARFTypeImportStats Stats;
     auto Library = importDWARFTypes(*Context, DataModel::LP64, &Stats);
+    ASSERT_TRUE(static_cast<bool>(Library))
+        << llvm::toString(Library.takeError());
+    EXPECT_TRUE(Stats.Skipped.empty());
+    const LocalType *Array = (*Library)->find("BoundedArray");
+    ASSERT_NE(Array, nullptr);
+    ASSERT_TRUE(Array->Target);
+    ASSERT_EQ(Array->Target->Kind, TypeExprKind::Array);
+    EXPECT_EQ(Array->Target->Count, Case.Count);
+  }
+}
+
+TEST(DWARFTypeImportArray, ReadsALastIndexAsItsProducerWritesIt) {
+  // GCC writes a last index in as few bytes as hold it, 255 as one. All ones
+  // are below zero only in the width of an address, where a zero-length array
+  // ends. Ada and Fortran count from one and do not say so.
+  using namespace llvm::dwarf;
+  constexpr uint64_t Ones = std::numeric_limits<uint64_t>::max();
+  const struct {
+    uint64_t Upper;
+    BoundSpelling Spelling;
+    std::optional<uint64_t> Count;
+  } Cases[] = {{127, {1, 8, DW_LANG_C99}, 128},
+               {198, {1, 8, DW_LANG_C99}, 199},
+               {255, {1, 8, DW_LANG_C99}, 256},
+               {255, {1, 4, DW_LANG_C99}, 256},
+               {0xffff, {2, 8, DW_LANG_C99}, 0x10000},
+               {0xffff, {2, 4, DW_LANG_C99}, 0x10000},
+               {0xffffffff, {4, 8, DW_LANG_C99}, uint64_t(1) << 32},
+               {0xffffffff, {4, 4, DW_LANG_C99}, std::nullopt},
+               {Ones, {8, 8, DW_LANG_C99}, std::nullopt},
+               {255, {1, 8, 0}, 256},
+               {10, {1, 8, DW_LANG_C_plus_plus_14}, 11},
+               {10, {1, 8, DW_LANG_Ada95}, 10},
+               {200, {1, 4, DW_LANG_Fortran90}, 200}};
+  for (const auto &Case : Cases) {
+    SCOPED_TRACE(testing::Message()
+                 << Case.Upper << " in " << Case.Spelling.FormBytes << " of "
+                 << unsigned(Case.Spelling.AddressBytes) << ", language "
+                 << Case.Spelling.Language);
+    auto Sections = arrayBoundSections(0, static_cast<int64_t>(Case.Upper),
+                                       /*Vector=*/false, Case.Spelling);
+    auto Context =
+        llvm::DWARFContext::create(Sections, Case.Spelling.AddressBytes, true);
+    DWARFTypeImportStats Stats;
+    auto Library = importDWARFTypes(
+        *Context,
+        Case.Spelling.AddressBytes == 4 ? DataModel::ILP32 : DataModel::LP64,
+        &Stats);
     ASSERT_TRUE(static_cast<bool>(Library))
         << llvm::toString(Library.takeError());
     EXPECT_TRUE(Stats.Skipped.empty());

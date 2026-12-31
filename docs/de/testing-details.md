@@ -92,6 +92,8 @@ Die Maschinenzustands-Quelltests für begrenztes `REP MOVS/STOS` prüfen Benutze
 
 Den Einstieg bei Adresse null, fehlerhafte Segmente, reservierte Kodierungen und die Reihenfolge aller vier Wörter prüfen. Sicherstellen, dass ein möglicher Stackzugriff der aufgerufenen Funktion die direkte Weitergabe des gesicherten Werts verhindert und Fast nicht unterstützte Eingaben meldet.
 
+Prüfen Sie Rundungsmodi, Ausnahmeflags und Mailboxbreiten. Testen Sie beide Pfade eines bedingten Sprungs. Wenn Sprungziel und Rücksprungadresse dasselbe Register verwenden, muss das ursprüngliche Ziel erhalten bleiben. Prüfen Sie, ob `iret` die Ausführung über den Gerätezustand fortsetzt.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

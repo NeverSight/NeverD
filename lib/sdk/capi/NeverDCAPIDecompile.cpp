@@ -56,6 +56,7 @@
 #include "neverd/types/TypeRender.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/NativeFormatting.h"
@@ -2771,39 +2772,32 @@ struct ScopedSourceView {
 llvm::json::Object llvmViewPage(const LLVMFunctionView &View, va_t Entry,
                                 size_t Offset, size_t Limit) {
   const llvm::StringRef Full(View.Text);
-  std::string Text;
-  size_t Total = 0, Shown = 0, ByteOffset = Full.size();
-  bool PageFull = false;
-  for (size_t Start = 0; Start < Full.size();) {
-    const size_t Newline = Full.find('\n', Start);
-    const size_t End =
-        Newline == llvm::StringRef::npos ? Full.size() : Newline + 1;
-    // A page ends before the line that would pass its byte budget; the next
-    // page starts there.
-    if (!PageFull && Total >= Offset && Total - Offset < Limit &&
-        End - Start > limits::kMaxViewPageBytes - Text.size()) {
-      if (Text.empty())
-        throw std::length_error("an IR line exceeds the 2 MiB page budget");
-      PageFull = true;
-    }
-    if (!PageFull && Total >= Offset && Total - Offset < Limit) {
-      if (Text.empty())
-        ByteOffset = Start;
-      Text.append(Full.data() + Start, End - Start);
-      ++Shown;
-    }
-    ++Total;
-    Start = End;
-  }
+  const size_t Total = View.LineCount;
   const size_t First = std::min(Offset, Total);
-  const size_t Last = First + Shown;
+  size_t Last = First + std::min(Limit, Total - First);
+  const size_t ByteOffset =
+      First == Last ? Full.size() : View.lineOffset(First);
+  size_t End = First == Last ? ByteOffset : View.lineOffset(Last);
+  // A page ends before the line that would pass its byte budget. Preserve
+  // the complete line for the next request, including its newline.
+  if (End - ByteOffset > limits::kMaxViewPageBytes) {
+    const auto Fits = Full.substr(ByteOffset, limits::kMaxViewPageBytes);
+    const size_t Break = Fits.rfind('\n');
+    if (Break == llvm::StringRef::npos)
+      throw std::length_error("an IR line exceeds the 2 MiB page budget");
+    End = ByteOffset + Break + 1;
+    Last = First + Fits.count('\n');
+  }
+  std::string Text = Full.slice(ByteOffset, End).str();
   llvm::json::Array References;
-  for (const LLVMViewReference &Reference : View.References)
-    if (Reference.Line >= First && Reference.Line < Last)
-      References.push_back(
-          llvm::json::Object{{"line", static_cast<int64_t>(Reference.Line)},
-                             {"name", jsonSafeText(Reference.Name)},
-                             {"address", vaHex(Reference.Address)}});
+  auto It = llvm::partition_point(View.References, [&](const auto &Reference) {
+    return Reference.Line < First;
+  });
+  for (; It != View.References.end() && It->Line < Last; ++It)
+    References.push_back(
+        llvm::json::Object{{"line", static_cast<int64_t>(It->Line)},
+                           {"name", jsonSafeText(It->Name)},
+                           {"address", vaHex(It->Address)}});
   llvm::json::Object Page{{"schema_version", 1},
                           {"address", vaHex(Entry)},
                           {"representation", "llvm"},
@@ -2824,14 +2818,12 @@ llvm::json::Object llvmViewPage(const LLVMFunctionView &View, va_t Entry,
   if (View.DefinitionBegin > 0 && View.DefinitionBegin <= Full.size() &&
       Full[View.DefinitionBegin - 1] == '\n')
     Page["prelude"] = llvm::json::Object{
-        {"lines", static_cast<int64_t>(
-                      Full.take_front(View.DefinitionBegin).count('\n'))},
+        {"lines", static_cast<int64_t>(View.PreludeLines)},
         {"end_byte", static_cast<int64_t>(View.DefinitionBegin)}};
   // The attribute groups and metadata it uses, after them.
   if (View.DefinitionEnd < Full.size())
     Page["epilogue"] = llvm::json::Object{
-        {"lines",
-         static_cast<int64_t>(Full.drop_front(View.DefinitionEnd).count('\n'))},
+        {"lines", static_cast<int64_t>(View.EpilogueLines)},
         {"begin_byte", static_cast<int64_t>(View.DefinitionEnd)}};
   return Page;
 }

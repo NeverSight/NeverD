@@ -25,6 +25,8 @@ struct BinaryImage;
 struct DebugVirtualCallArguments {
   std::map<SourceCallOccurrenceKey, FixedIntegerCallArguments> Integers;
   std::map<SourceCallOccurrenceKey, FloatingCallArguments> Floating;
+  /// The widths of the parameters a variadic callee names.
+  std::map<SourceCallOccurrenceKey, std::vector<uint16_t>> Variadic;
 };
 
 struct DebugPointerOperand {
@@ -41,6 +43,12 @@ DebugPointerOperands debugPointerOperandTypes(const BinaryImage &Image,
                                               const LowFunc &Low,
                                               const MedFunc &Med,
                                               DebugContext &Debug);
+
+/// Bind each call of \p Function through a pointer, by its occurrence, to the
+/// prototype \p Debug states of the call itself.
+DebugVirtualCallArguments debugCallSiteArguments(const BinaryImage &Image,
+                                                 const LowFunc &Function,
+                                                 const DebugContext &Debug);
 
 /// Follow pointer-width copies and primary-vtable loads from declared entry
 /// objects. Bind a complete virtual prototype to its call occurrence before

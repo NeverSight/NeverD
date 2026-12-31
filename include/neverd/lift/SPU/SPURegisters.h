@@ -44,6 +44,9 @@ constexpr uint64_t word(unsigned Index, unsigned Lane = 0) {
 }
 
 inline constexpr uint64_t kPC = word(kRegisterCount);
+/// The emulator stores FPSCR as a single quadword. It is volatile across
+/// unknown calls and is never an incoming argument.
+inline constexpr uint64_t kFPSCR = word(kRegisterCount + 1);
 
 } // namespace neverd::spu
 

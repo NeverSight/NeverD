@@ -701,12 +701,20 @@ void CFGBuilder::restoreAdjacentNoReturnCall(InsnRecord &Rec,
     Rec.Ops = std::move(Candidate.Ops);
 }
 
+// SPU branches can write a link outside the ABI link register and
+// change interrupt state. Synthetic fallthrough stubs have no such prefix.
+static bool hasSPUTailPrefix(Arch A, llvm::ArrayRef<LowOp> Ops) {
+  return A == Arch::SPU && Ops.size() > 1 &&
+         (Ops.back().Opcode == NdOp::BRANCH ||
+          Ops.back().Opcode == NdOp::INDIR_BR);
+}
+
 void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
   if (!CurrentImg)
     return;
   va_t Target = Rec.BranchTarget;
 
-  // The instruction's only effect is the control transfer, so drop every op it
+  // For a transfer with no other effects, drop every op it
   // lifted to (e.g. x86 emits a lone BRANCH; ARM also emits a `COPY PC, target`
   // pipeline model whose leftover constant would otherwise pollute
   // call-argument recovery) and replace them with CALL(retReg, target) +
@@ -725,9 +733,8 @@ void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
       std::binary_search(Failures.begin(), Failures.end(), Target);
   if (NeverReturns)
     Transfer.pop_back();
-  if (Rec.DelaySlot) {
-    // A delayed tail jump still performs every prefix and slot effect. Only
-    // its final transfer is replaced; physical-member slices stay stable.
+  if (Rec.DelaySlot || hasSPUTailPrefix(CurrentImg->Arch, Rec.Ops)) {
+    // Only replace the final transfer. Physical-member slices stay stable.
     const int Sequence = Rec.Ops.back().Seq;
     Rec.Ops.pop_back();
     for (size_t I = 0; I < Transfer.size(); ++I) {
@@ -1092,8 +1099,10 @@ void CFGBuilder::rewriteAsIndirectTailCall(InsnRecord &Rec) {
   // architectural bookkeeping into call-argument recovery.
   std::vector<LowOp> Rewritten;
   Rewritten.reserve(BranchIndex + 2);
+  const bool Preserve =
+      Rec.DelaySlot || hasSPUTailPrefix(CurrentImg->Arch, Rec.Ops);
   for (size_t I = 0; I < BranchIndex; ++I)
-    if (Rec.DelaySlot || Keep[I])
+    if (Preserve || Keep[I])
       Rewritten.push_back(Rec.Ops[I]);
 
   LowOp Call;

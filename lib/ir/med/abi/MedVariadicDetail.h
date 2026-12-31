@@ -161,14 +161,17 @@ std::optional<int> x64VaStartNamedGPRs(VariadicScan &S, uint64_t VaStartWord);
 /// Where a System V x86-64 va_start puts its va_list and register save area,
 /// as displacements from the entry stack pointer.
 struct X64VaStartGeometry {
-  int64_t VaList = 0;
+  /// Absent when va_arg has updated overflow_arg_area. The register save
+  /// slots still have their places, but this is not a proved forwarder.
+  std::optional<int64_t> VaList;
   int64_t SaveArea = 0;
 };
 
 /// The one va_list \p S's function initializes with \p VaStartWord: the
 /// stores of gp_offset and fp_offset (the word, whole or in halves), of
 /// overflow_arg_area at \p OverflowBase, and of reg_save_area.  Nothing when
-/// no single va_list has all four.
+/// no single va_list has all four. A changed overflow pointer can leave
+/// only the independent register save area known.
 std::optional<X64VaStartGeometry>
 x64VaStartGeometry(VariadicScan &S, uint64_t VaStartWord, int64_t OverflowBase);
 std::optional<int> aapcs64FirstVariadicRegister(VariadicScan &S);

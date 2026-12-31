@@ -8,24 +8,27 @@
 // patterns.  This round targets the two corners the NeverD hand-written MedIR
 // passes have repeatedly mishandled but that earlier probes only grazed:
 //
-//   * nestw16   - a 16-bit accumulator carried across a *nested* inner loop and
-//                 read wide at the outer level.  The loop-carried narrow phi must
-//                 survive the inner back-edge and the outer wide read must observe
-//                 {stale-upper | zext(phi)} (mergeLoopCarriedPartialReads in a
-//                 nested setting, not just the single-loop popcount idiom).
-//   * nestb8    - the 8-bit version of nestw16 (DIL/CL-style byte carried across
-//                 a nested loop).
+//   * nestw16   - a 16-bit accumulator carried across a *nested* inner loop
+//                 and read wide at the outer level.  The loop-carried narrow
+//                 phi must survive the inner back-edge and the outer wide
+//                 read must observe {stale-upper | zext(phi)}
+//                 (mergePartialWritesCrossBlockX86 in a nested setting, not
+//                 just the single-loop popcount idiom).
+//   * nestb8    - the 8-bit version of nestw16 (DIL/CL-style byte carried
+//                 across a nested loop).
 //   * carry3    - an explicit 96-bit add/sub carry+borrow chain (three 32-bit
-//                 limbs).  Carry/borrow flags materialized and re-consumed across
-//                 blocks (ADC/SBB / adds-adc lane crossing).
+//                 limbs).  Carry/borrow flags materialized and re-consumed
+//                 across blocks (ADC/SBB / adds-adc lane crossing).
 //   * flagreuse - one comparison consumed three ways (branch, select, and a
-//                 second materialization) so MedFlags must not fold the polarity
-//                 or drop a re-use.
-//   * bytelane  - four signed-char lanes pulled from one 32-bit word, mixed and
-//                 repacked entirely in registers (sub-byte sign extension without
-//                 memory, defeats the OptStress21 stack-resident variant).
-//   * funnel    - data-dependent funnel shifts ((x<<n)|(y>>(32-n)), n in 1..31)
-//                 that clang lowers to SHLD/SHRD on x86 and ext/orr-shift on ARM.
+//                 second materialization) so MedFlags must not fold the
+//                 polarity or drop a re-use.
+//   * bytelane  - four signed-char lanes pulled from one 32-bit word, mixed
+//                 and repacked entirely in registers (sub-byte sign extension
+//                 without memory, defeats the OptStress21 stack-resident
+//                 variant).
+//   * funnel    - data-dependent funnel shifts ((x<<n)|(y>>(32-n)), n in
+//                 1..31) that clang lowers to SHLD/SHRD on x86 and
+//                 ext/orr-shift on ARM.
 //
 // Every kernel is integer-only, folds to a single integer return and lowers to
 // no runtime helper (no 64-bit divide / no float), so all four targets are
@@ -139,12 +142,18 @@ static std::vector<RoundTripTC> makeOptStress22TC(const char *prefix, const char
 }
 // clang-format on
 
-static const std::vector<RoundTripTC> kX64 = makeOptStress22TC("x64o22", "long");
+static const std::vector<RoundTripTC> kX64 =
+    makeOptStress22TC("x64o22", "long");
 static const std::vector<RoundTripTC> kX86 = makeOptStress22TC("x86o22", "int");
-static const std::vector<RoundTripTC> kA64 = makeOptStress22TC("a64o22", "long");
+static const std::vector<RoundTripTC> kA64 =
+    makeOptStress22TC("a64o22", "long");
 static const std::vector<RoundTripTC> kARM = makeOptStress22TC("armo22", "int");
 
-INSTANTIATE_TEST_SUITE_P(OptStress22, X64OptStress22RT, ::testing::ValuesIn(kX64), rtTCName);
-INSTANTIATE_TEST_SUITE_P(OptStress22, X86OptStress22RT, ::testing::ValuesIn(kX86), rtTCName);
-INSTANTIATE_TEST_SUITE_P(OptStress22, A64OptStress22RT, ::testing::ValuesIn(kA64), rtTCName);
-INSTANTIATE_TEST_SUITE_P(OptStress22, ARM32OptStress22RT, ::testing::ValuesIn(kARM), rtTCName);
+INSTANTIATE_TEST_SUITE_P(OptStress22, X64OptStress22RT,
+                         ::testing::ValuesIn(kX64), rtTCName);
+INSTANTIATE_TEST_SUITE_P(OptStress22, X86OptStress22RT,
+                         ::testing::ValuesIn(kX86), rtTCName);
+INSTANTIATE_TEST_SUITE_P(OptStress22, A64OptStress22RT,
+                         ::testing::ValuesIn(kA64), rtTCName);
+INSTANTIATE_TEST_SUITE_P(OptStress22, ARM32OptStress22RT,
+                         ::testing::ValuesIn(kARM), rtTCName);

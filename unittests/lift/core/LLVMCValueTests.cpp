@@ -186,6 +186,79 @@ __attribute__((noreturn, force_align_arg_pointer)) void _start(void) {
   ASSERT_EQ(Result, 0) << Error << '\n' << Source;
 }
 
+TEST(LLVMCValues, PublicObjectsInsideAMirrorKeepTheirLinkage) {
+  using namespace neverd;
+  struct CounterDebug : NullDebugContext {
+    DataObjectSym Counter{"steps", 0x2008, 4, false, NdType::makeInt(4)};
+    std::optional<DataObjectSym> resolveDataObject(va_t VA) const override {
+      return VA == Counter.Addr ? std::optional(Counter) : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  };
+  enum Case { Public, Local, Unknown, Oversized, InvalidName, FunctionName };
+  for (Case C :
+       {Public, Local, Unknown, Oversized, InvalidName, FunctionName}) {
+    SCOPED_TRACE(C);
+    CounterDebug Debug;
+    Debug.Counter.HasLinkerName = C != Local;
+    if (C == Unknown)
+      Debug.Counter.Type.reset();
+    if (C == Oversized) {
+      Debug.Counter.Size = 8;
+      Debug.Counter.Type = NdType::makeInt(8);
+    }
+    if (C == InvalidName)
+      Debug.Counter.Name = "steps\nextra";
+    if (C == FunctionName)
+      Debug.Counter.Name = "advance";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+@__nd_codeptr_2000 = linkonce_odr global <{ i64, i32 }> <{ i64 1, i32 7 }>, align 8
+define void @advance(i32 %n) {
+  %p = getelementptr i8, ptr @__nd_codeptr_2000, i64 8
+  %v = load i32, ptr %p
+  %sum = add i32 %v, %n
+  store i32 %sum, ptr %p
+  ret void
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Symbol Data;
+    Data.Name = Debug.Counter.Name;
+    Data.Addr = Debug.Counter.Addr;
+    Image.Symbols.push_back(Data);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, &Debug, &Image));
+    if (C != Public) {
+      EXPECT_EQ(Source.find(".globl "), std::string::npos) << Source;
+      continue;
+    }
+    const std::string Driver = R"(
+extern unsigned steps;
+void advance(unsigned);
+int main(void) {
+  if (steps != 7) return 1;
+  steps = 12;
+  advance(3);
+  return steps != 15;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      compileAndRun(Source, Level, {}, false, false, {}, Driver);
+  }
+}
+
 TEST(LLVMCValues, DebugNamedCallbackSlotsKeepTheirLoadedTargets) {
   using namespace neverd;
   constexpr va_t Address = 0x140003000;

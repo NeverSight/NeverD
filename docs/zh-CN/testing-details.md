@@ -96,6 +96,8 @@
 
 检查零地址入口、非法段、保留编码和四个字的顺序。验证被调函数可以读取栈时，保存的值不会被直接转发。检查 Fast 是否明确报告不支持的输入。
 
+检查舍入模式、异常标志和邮箱位宽。测试条件分支的两条路径。目标寄存器与链接寄存器重叠时，写入链接仍须保留原目标。检查 `iret` 是否通过设备状态恢复执行。
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

@@ -1414,6 +1414,13 @@ It checks the entry reads, the format register, the four-byte `long`,
 the width argument of a star conversion and the first stack slot. A
 foreign DLL, writable or incomplete bytes, an overlapping fixup, a patched
 terminator and unsupported conversions must leave the call unbound.
+`SEHSourceRuns.OnlyOnePrintfPathPassesAStackWord` runs a Win64 wrapper
+whose longer format reads a fifth argument. The shorter path receives
+a null pointer and must skip the load. The output and the two formats'
+return counts must agree with the original at all three optimization levels.
+`SysVCallContract.EachPathToASharedCallPassesWhatItsFormatNames` checks
+that LLVM C sees the two argument lists and machine lifting keeps a single
+call.
 `Win64CallContract.RelocatedCallbacksBindTheFinalExternalIdentifier` executes
 direct calls, relocated callback loads and address-taking through both C
 routes at O0/O2 with UBSan. An omitted provider and colliding data/function
@@ -6200,6 +6207,10 @@ order of all four words. Check that a call that can read the stack prevents
 a saved value from being forwarded. Verify that Fast reports unsupported
 inputs explicitly.
 
+Check rounding modes, exception flags and mailbox widths. Test both outcomes
+of a conditional branch. A link write must preserve the old destination if
+the registers overlap. Check that `iret` resumes through the device state.
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure
@@ -9106,6 +9117,9 @@ the GOT's mirror before the definition under a comment saying what it stands
 for, and name the `__libc_start_main` slot as the listing does; pages keep the prelude, epilogue and by-line references
 through small pages, a rename of the slot reaches the comment, and `main`'s
 strings read beside their references.
+`LLVMViewCanSeekAcrossAMultilineInstruction` reads the lines of a long
+switch in reverse order. It checks the physical positions, the prelude
+and epilogue counts and a reference after the switch.
 `LLVMViewMapsEachSpellingOfAMirrorToItsOwnOffset` renders a hand-written
 module: a mirror spelled at two offsets on one line, and on a call whose
 callee prints before its arguments, maps each spelling to its own address, and
@@ -11448,6 +11462,11 @@ routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the
 image's calls recover their arguments module-wide. Each call passes what it
 sets and no `0.0`, the one with stack arguments as HighC prints it too.
+`DebugVariadicForwarderKeepsTheNamedPrefix` compiles and runs the HighC
+projection of a System V x86-64 forwarder with debug information and empty,
+register and stack argument lists. `AVariadicDeclarationMustFitTheSavedRegisters`
+checks colliding names, a fixed signature, a different prefix length, a
+floating parameter and permuted integer registers.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.
@@ -11473,6 +11492,8 @@ other: it returns no float and no path reads one.
 `ARegisterACalleeNeverWritesKeepsTheCallersValue` runs callers that keep a
 value in RAX across calls to callees that write XMM0 and never RAX, one of
 which returns a double a wrapper hands back.
+`AValueKeptAcrossACallNeedsNoOtherReader` runs callers whose kept value
+nothing else reads and whose return is in another block, in both C routes.
 `AAPCS64CallContract.SelectedFloatingRecordsKeepEveryObservedField` covers
 the record such a callee returns in the vector registers, which the call's
 output must stay for until it is bound.
@@ -12237,6 +12258,13 @@ owner of the earlier body cannot authorize reuse after a replacement.
 Keep a tail caller alive as its target appears or disappears. Compare
 each result with a fresh solve to check that reusing the other bodies'
 target lists preserves the current tail classification.
+In `CallRegisterUnread`, reverse the addresses of mutually recursive
+callees and change the observed scalar width between retained solves.
+Compare each result with a fresh solve. A second case forwards a return
+through two callers and checks 4, 8 and 16 bytes at each step. Also
+check that a restored stack argument uses the current callee evidence,
+that a saved byte can escape across a backward edge and that rejecting
+a floating result affects only callers that return it.
 Physical-write cases retain restores and writes crossing family boundaries;
 opaque operations, independent roots and exceptional edges invalidate proof.
 Selected, prepared, cached and whole-image runs compare the separate body
@@ -12281,6 +12309,16 @@ offset is computed once.
 positions across direct/indirect calls, all mixed four-slot masks, stack
 arguments and absolute XMM positions. It retains explicit source operands,
 nonstandard callee register order and SysV's independent register banks.
+For callbacks with stack arguments, `NeverDCallStackRangeTests` checks
+fourth-register forwarding against home slots, reloaded locals, escaped
+addresses, differing stack offsets and intervening calls.
+It pairs a load that ends at the boundary with one that crosses it, checks
+both widths of F16C stores and follows x87 loads of 4, 8 and 10 bytes. It also
+passes a home address to a reader of the first half or all of its bytes and
+rejects a malformed x87 selector as evidence of a bounded read.
+`NeverDWin64CallContractTests` runs both C projections of a direct caller
+whose callback wrapper forwards R9 before the fifth argument. It also
+checks that removing a local load cannot create an extra parameter.
 Run this focused owner and the shared ABI/call-contract suites after
 changing positional recovery.
 
@@ -27423,10 +27461,28 @@ Check the address and the bytes touched by the leaf. A pointer returned
 or stored, a missing word, an incoming register, an indexed access or a
 byte reaching the saved parent must leave the original layout intact.
 
-`SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes an
-eight-byte parent local through a Win32 filter. A leaf computes one
-byte from another before the handler changes a third. Compare the
-whole word on the normal and exceptional exits at all three levels.
+`SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes a
+Win32 local of eight bytes through a filter. A second path hands it to
+a leaf inside the protected body first. The filter computes a new byte
+from the byte that leaf wrote and the handler changes a third. Another
+filter takes two addresses and copies a modified byte from one local
+into the other. A call in the protected body copies the same byte before
+an operation that can fault. In both cases the leaf records the byte in
+writable image storage. Compare the whole result and the recorded byte
+after normal returns and faults at all three levels.
+`X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
+absolute store encodings. An ambiguous or incomplete destination,
+read-only storage, an import slot, an indirect store or a surviving
+part of a parent pointer prevents the frame change.
+`X86SEHDisplay.AProtectedCallKeepsTheOrderOfBorrowedWords` and
+`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` check pushes,
+reserved slots, reversed pointers and aliases. A gap, a partial write,
+an out-of-bounds access, an unmatched cleanup or a pointer reload
+prevents the frame change.
+`X86SEHDisplay.OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame`
+checks both a push and a reserved slot. A short address, a mismatched
+cleanup, a live flag or a later read of a saved pointer prevents the
+frame change. The physical graph keeps the original registration.
 
 `SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
 `seh_filter_entry.c` at the same three levels for Win32. The first pair of

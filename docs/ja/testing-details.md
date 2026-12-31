@@ -92,6 +92,8 @@
 
 アドレス 0 の開始点、不正なセグメント、予約されたエンコーディング、4 ワードの順序を確認します。呼び出し先がスタックを読める場合に退避値が直接転送されないことと、Fast が未対応の入力を明示することを確認します。
 
+丸めモード、例外フラグ、メールボックスのビット幅を確認します。条件分岐の両方の経路をテストします。分岐先とリンクに同じレジスタを使う場合も、リンクの書き込み前の分岐先を維持する必要があります。`iret` がデバイスの状態に従って実行を再開することを確認します。
+
 ```sh
 cmake --build build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests
 ctest --test-dir build-release -R '^(SPUDecoder|SPUImage|SPUInstruction|FastSPU)\.' --output-on-failure

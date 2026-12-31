@@ -18,6 +18,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
@@ -38,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,7 +55,7 @@ using ELF = llvm::object::ELF32BE;
 struct ImageFile {
   ELF::Ehdr Header{};
   std::array<ELF::Phdr, 2> Programs{};
-  alignas(16) std::array<uint8_t, 80> Text{};
+  alignas(16) std::array<uint8_t, 96> Text{};
   std::array<uint8_t, 16> Data{};
   std::array<ELF::Shdr, 5> Sections{};
   char Names[38] = "\0.text\0.data\0.shstrtab\0.fini\0.SpuGUID";
@@ -102,6 +104,18 @@ struct ImageFile {
     llvm::support::endian::write32be(Text.data(), 0x18010183);     // a $3,$3,$4
     llvm::support::endian::write32be(Text.data() + 4, 0x35000000); // bi $0
     llvm::support::endian::write32be(Data.data(), 0x12345678);
+  }
+
+  void instructions(llvm::ArrayRef<uint32_t> Words) {
+    ASSERT_LE(Words.size(), Text.size() / spu::kInstructionBytes);
+    Sections[1].sh_size = Words.size() * spu::kInstructionBytes;
+    Programs[0].p_filesz = Text.size();
+    Programs[0].p_memsz = Text.size();
+    auto *At = Text.data();
+    for (uint32_t Word : Words) {
+      llvm::support::endian::write32be(At, Word);
+      At += spu::kInstructionBytes;
+    }
   }
 
   llvm::MemoryBufferRef buffer() const {
@@ -185,6 +199,13 @@ llvm::Expected<BinaryImage> loadScalarProgram(ImageFile &File) {
   Call.Name = "plus_one";
   Image->Symbols.push_back(std::move(Call));
   return Image;
+}
+
+void addFunction(BinaryImage &Image, va_t Start, unsigned Bytes,
+                 const char *Name) {
+  auto S = Symbol::makeFunc(Start, Bytes);
+  S.Name = Name;
+  Image.Symbols.push_back(std::move(S));
 }
 
 void checkSource(const BinaryImage &Image, PipelineResult &R, bool LLVM,
@@ -271,6 +292,161 @@ TEST(SPUImage, KeepFrameWhenTheCalleeCanObserveItOrTheViewIsPhysical) {
   }
 }
 
+TEST(SPUImage, LocalStoreOffsetsAreNotHostPointers) {
+  ImageFile File;
+  File.instructions({// lqa $5,-16; stqa $5,-32; orx $3,$5; bi $0
+                     0x30fffe05, 0x20fffc05, 0x3e000283, 0x35000000,
+                     // stqd $4,16($3); lqd $5,-48($3); orx $3,$5; bi $0
+                     0x24004184, 0x34ff4185, 0x3e000283, 0x35000000,
+                     // lqa $5,0; orx $3,$5; bi $0
+                     0x30800005, 0x3e000283, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "copy_last");
+  addFunction(*Image, 16, 16, "indexed");
+  addFunction(*Image, 32, 12, "read_zero");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs)
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead) {
+            ASSERT_NE(Op.Opcode, NdOp::LOAD) << F.Name;
+            ASSERT_NE(Op.Opcode, NdOp::STORE) << F.Name;
+          }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace, from, to;
+static quad sent, received;
+quad neverd_spu_lq(unsigned offset) {
+    trace = trace * 10 + 1;
+    from = offset;
+    return sent;
+}
+void neverd_spu_stq(unsigned offset, quad value) {
+    trace = trace * 10 + 2;
+    to = offset;
+    received = value;
+}
+int main(void) {
+    sent = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    if (copy_last() != 15 || trace != 12 || from != 0x3fff0 ||
+        to != 0x3ffe0 || received != sent)
+        return 1;
+    if (indexed(0x4002f, ~sent) != 15 || trace != 1221 ||
+        from != 0x3fff0 || to != 0x30 || received != ~sent)
+        return 2;
+    if (read_zero() != 15 || trace != 12211 || from)
+        return 3;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, IndexedTransferCanNameTheVerySameFrameSlot) {
+  // Allocate 48 bytes. SP+32 can also be reached through SP+r4.
+  ImageFile File;
+  File.instructions(
+      {// stqd $3,32($1); lqx $5,$1,$4
+       0x1cf40081, 0x24008083, 0x38810085, 0x3e000283, 0x1c0c0081, 0x35000000,
+       // stqx $3,$1,$4; lqd $5,32($1)
+       0x1cf40081, 0x28810083, 0x34008085, 0x3e000283, 0x1c0c0081, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "mixed_read");
+  addFunction(*Image, 24, 24, "mixed_write");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static quad cells[16384];
+static unsigned sp;
+unsigned neverd_spu_sp(void) { return sp; }
+quad neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    return cells[a >> 4];
+}
+void neverd_spu_stq(unsigned a, quad v) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    cells[a >> 4] = v;
+}
+int main(void) {
+    quad v = ((quad)1 << 96) | ((quad)2 << 64) | ((quad)4 << 32) | 8;
+    for (sp = 0; sp < 0x40000; sp += 16) {
+        unsigned slot = ((sp - 16) & 0x3fff0) >> 4;
+        unsigned other = ((sp - 32) & 0x3fff0) >> 4;
+        cells[other] = 16;
+        if (mixed_read(v, 47) != 15 || cells[slot] != v) return 1;
+        if (mixed_read(v, 16) != 16 || cells[slot] != v) return 2;
+        cells[slot] = 32;
+        if (mixed_write(v, 16) != 32 || cells[other] != v) return 3;
+        if (mixed_write(v, 32) != 15 || cells[slot] != v) return 4;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, HeaderReadNeedsTheEntryStackOffset) {
+  // lqd $5,16($1); orx $3,$5; bi $0
+  ImageFile File;
+  File.instructions({0x34004085, 0x3e000283, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "read_header");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    bool Read = false;
+    for (const auto &B : R.MedFuncs.front().Blocks)
+      for (const auto &Op : B.Ops)
+        if (!Op.Dead && Op.Opcode == NdOp::INTRINSIC && Op.NumInputs)
+          Read |= Op.Inputs[0].isConst() &&
+                  Op.Inputs[0].ConstVal ==
+                      static_cast<uint64_t>(Intrinsic::SPULoadQuadword);
+    ASSERT_TRUE(Read);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned offset;
+unsigned neverd_spu_sp(void) { return offset; }
+unsigned __int128 neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    return (unsigned __int128)(a ^ 0x8172u) << 32;
+}
+int main(void) {
+    for (offset = 0; offset < 0x40000; offset += 16)
+        if ((unsigned)read_header() != (((offset + 16) & 0x3fff0u) ^ 0x8172u))
+            return 1;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, FrameProofIsBoundedByBothHeadersAndTheLocalStore) {
   EXPECT_TRUE(spu::inFrame(-48, 48));
   EXPECT_TRUE(spu::inFrame(16, 48));
@@ -288,27 +464,22 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
       0x3e000183, 0x35000000,             // orx $3,$3; bi $0
       0x3f810183, 0x35000000,             // rotqbyi $3,$3,4; bi $0
       0x3e000205, 0x18014183, 0x35000000, // orx $5,$4; a $3,$3,$5; bi $0
-      0x18010183, 0x3e000183, 0x35000000  // a $3,$3,$4; orx $3,$3; bi $0
+      0x18010183, 0x3e000183, 0x35000000, // a $3,$3,$4; orx $3,$3; bi $0
+      // orx $12,$4 is dead. Keep r4 only where r5 is an argument.
+      0x3e00020c, 0x1c004183, 0x35000000, // ai $3,$3,1; bi $0
+      0x3e00020c, 0x3e000183, 0x35000000, // orx $3,$3; bi $0
+      0x3e00020c, 0x18014183, 0x35000000  // a $3,$3,$5; bi $0
   };
-  File.Sections[1].sh_size = sizeof(Code);
-  File.Programs[0].p_filesz = File.Text.size();
-  File.Programs[0].p_memsz = File.Text.size();
-  auto *At = File.Text.data();
-  for (uint32_t Word : Code) {
-    llvm::support::endian::write32be(At, Word);
-    At += spu::kInstructionBytes;
-  }
+  File.instructions(Code);
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  auto Add = [&](va_t Start, unsigned Bytes, const char *Name) {
-    auto S = Symbol::makeFunc(Start, Bytes);
-    S.Name = Name;
-    Image->Symbols.push_back(std::move(S));
-  };
-  Add(0, 8, "reduce_words");
-  Add(8, 8, "second_word");
-  Add(16, 12, "mixed");
-  Add(28, 12, "sum_words");
+  addFunction(*Image, 0, 8, "reduce_words");
+  addFunction(*Image, 8, 8, "second_word");
+  addFunction(*Image, 16, 12, "mixed");
+  addFunction(*Image, 28, 12, "sum_words");
+  addFunction(*Image, 40, 12, "discarded");
+  addFunction(*Image, 52, 12, "discarded_packed");
+  addFunction(*Image, 64, 12, "gap");
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     PipelineOptions Options;
@@ -318,13 +489,18 @@ TEST(SPUImage, ReductionAndPermutationReadAllRequiredArgumentWords) {
     llvm::LLVMContext Context;
     auto R = Pipeline().run(*Image, Context, Options);
     ASSERT_TRUE(R.Success) << R.Error;
-    ASSERT_EQ(R.MedFuncs.size(), 4u);
+    ASSERT_EQ(R.MedFuncs.size(), 7u);
     for (const auto &F : R.MedFuncs) {
-      ASSERT_EQ(F.Params.size(), F.Entry < 16 ? 1u : 2u) << F.Name;
+      const unsigned Count = F.Name == "gap"                              ? 3u
+                             : F.Name == "mixed" || F.Name == "sum_words" ? 2u
+                                                                          : 1u;
+      ASSERT_EQ(F.Params.size(), Count) << F.Name;
+      ASSERT_EQ(F.TypedParams.size(), Count) << F.Name;
       ASSERT_TRUE(F.ReturnType);
       EXPECT_EQ(F.ReturnType->Size, spu::kWordBytes) << F.Name;
       for (unsigned I = 0; I < F.Params.size(); ++I) {
-        const bool Scalar = F.Name == "mixed" && !I;
+        const bool Scalar = F.Name == "gap" || F.Name == "discarded" ||
+                            (F.Name == "mixed" && !I);
         EXPECT_EQ(F.Params[I].Size,
                   Scalar ? spu::kWordBytes : spu::kQuadwordBytes)
             << F.Name;
@@ -338,10 +514,631 @@ int main(void) {
         if ((uint32_t)reduce_words(arg) != v ||
             (uint32_t)second_word(arg) != (i==1?v:0) ||
             (uint32_t)mixed(19,arg) != v+19 ||
+            (uint32_t)discarded(v) != v+1 ||
+            (uint32_t)discarded_packed(arg) != v ||
+            (uint32_t)gap(v,v+1,19) != v+19 ||
             (uint32_t)sum_words(arg, arg) != v+v ||
             (uint32_t)sum_words(arg, (unsigned __int128)(0u-v)<<((3-i)*32)) != 0)
             return 1;
     }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, InsertionsExposeOnlyTheWordsReadByTheSource) {
+  ImageFile File;
+  const uint32_t Code[] = {
+      // il $5,0; cwd $6,0($4); shufb $3,$3,$5,$6; bi $0
+      0x40800005, 0x3ec00206, 0xb0614186, 0x35000000,
+      // il $5,0; cdd $6,0($4); shufb $3,$3,$5,$6; orx $3,$3; bi $0
+      0x40800005, 0x3ee00206, 0xb0614186, 0x3e000183, 0x35000000};
+  File.instructions(Code);
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  auto First = Symbol::makeFunc(0, 16);
+  First.Name = "inserted";
+  Image->Symbols.push_back(std::move(First));
+  auto Second = Symbol::makeFunc(16, 20);
+  Second.Name = "two_words";
+  Image->Symbols.push_back(std::move(Second));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), 2u) << F.Name;
+      EXPECT_EQ(F.Params[0].Size,
+                F.Entry ? spu::kQuadwordBytes : spu::kWordBytes)
+          << F.Name;
+      EXPECT_EQ(F.Params[1].Size, spu::kWordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    unsigned __int128 pair = ((unsigned __int128)0x10608420u << 96) |
+                             ((unsigned __int128)0x80010004u << 64) | 0xffffffffu;
+    for (unsigned i = 0; i < 32; ++i)
+        if ((uint32_t)inserted(0x82100408u, i) != ((i & 12) ? 0 : 0x82100408u) ||
+            (uint32_t)two_words(pair, i) != 0x90618424u)
+            return 1;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, BranchesAndLoopsReturnWordsFromPackedArguments) {
+  ImageFile File;
+  File.instructions({// brz $3,other; rotqbyi $3,$4,4; br join
+                     // other: rotqbyi $3,$5,8; join: ai $3,$3,-5; bi $0
+                     0x20000183, 0x3f810203, 0x32000100, 0x3f820283, 0x1cfec183,
+                     0x35000000,
+                     // andi $3,$3,7; brz $3,done
+                     // loop: rotqbyi $4,$4,4; ai $3,$3,-1; brnz $3,loop
+                     // done: ori $3,$4,0; bi $0
+                     0x1401c183, 0x20000203, 0x3f810204, 0x1cffc183, 0x217fff03,
+                     0x04000203, 0x35000000,
+                     // biz $4,$0; rotqbyi $3,$3,4; bi $0
+                     0x25000004, 0x3f810183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "merge_words");
+  addFunction(*Image, 24, 28, "rotate_words");
+  addFunction(*Image, 52, 12, "guard_word");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), F.Name == "merge_words" ? 3u : 2u) << F.Name;
+      for (unsigned I = 0; I < F.Params.size(); ++I) {
+        const bool Packed = F.Name == "guard_word" ? I == 0 : I != 0;
+        EXPECT_EQ(F.Params[I].Size,
+                  Packed ? spu::kQuadwordBytes : spu::kWordBytes)
+            << F.Name;
+      }
+    }
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    typedef unsigned __int128 quad;
+    quad a = (quad)0xaaff3300u << 96 | (quad)0x80000001u << 64 |
+             (quad)0x23456789u << 32 | 0x12345678u;
+    quad b = (quad)9 << 32;
+    for (unsigned i = 0; i != 16; ++i) {
+        uint32_t r = a >> (32 * (3 - (i & 3)));
+        if ((uint32_t)merge_words(i,a,b) != (i ? 0x7ffffffcu : 4u) ||
+            (uint32_t)rotate_words(i,a) != r ||
+            (uint32_t)guard_word(a,i) != (i ? 0x80000001u : 0xaaff3300u))
+            return 1;
+    }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, DoubleArithmeticKeepsFullArgumentsAndOrderedStatusEffects) {
+  ImageFile File;
+  File.instructions({// dfm $3,$3,$4; bi $0
+                     0x59c10183, 0x35000000,
+                     // dfnms $3,$4,$5; bi $0
+                     0x6bc14203, 0x35000000,
+                     // dfma $3,$4,$5; il $3,42; bi $0
+                     0x6b814203, 0x40801503, 0x35000000,
+                     // fesd $3,$3; frds $3,$3; bi $0
+                     0x77000183, 0x77200183, 0x35000000,
+                     // frds $3,$3; fscrrd $3; orx $3,$3; bi $0
+                     0x77200183, 0x73000003, 0x3e000183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 8, "product");
+  addFunction(*Image, 8, 8, "subtract_product");
+  addFunction(*Image, 16, 12, "discard_product");
+  addFunction(*Image, 28, 12, "round_trip");
+  addFunction(*Image, 40, 16, "round_flags");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 5u);
+    for (const auto &F : R.MedFuncs) {
+      const bool Fused =
+          F.Name == "subtract_product" || F.Name == "discard_product";
+      ASSERT_EQ(F.Params.size(), Fused                 ? 3u
+                                 : F.Name == "product" ? 2u
+                                                       : 1u)
+          << F.Name;
+      for (const auto &Param : F.Params)
+        EXPECT_EQ(Param.Size, spu::kQuadwordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned trace;
+static quad left, right, accumulator, status;
+quad neverd_spu_dfm(quad a, quad b) {
+    trace = 1;
+    return a == left && b == right ? b : 0;
+}
+quad neverd_spu_dfnms(quad a, quad b, quad c) {
+    trace = 2;
+    return a == left && b == right && c == accumulator ? c : 0;
+}
+quad neverd_spu_dfma(quad a, quad b, quad c) {
+    trace = a == left && b == right && c == accumulator ? 3 : 4;
+    return a;
+}
+quad neverd_spu_fscrrd(void) { trace = trace * 10 + 5; return status; }
+void neverd_spu_raise_fpscr(quad mask) { trace = trace * 10 + 6; status |= mask; }
+int main(void) {
+    left = (quad)7 << 96 | (quad)9 << 32 | 1;
+    right = (quad)19 << 96 | (quad)11 << 64 | 2;
+    accumulator = (quad)23 << 96 | (quad)13 << 32 | 3;
+    if (product(left, right) != 19 || trace != 1)
+        return 1;
+    if (subtract_product(accumulator, left, right) != 23 || trace != 2)
+        return 2;
+    if (discard_product(accumulator, left, right) != 42 || trace != 3)
+        return 3;
+    trace = 0;
+    quad singles = (quad)0x3f800005 << 96 | (quad)0x80000001u << 32;
+    if (round_trip(singles) != 0x3f800005 || trace != 656 ||
+        status != (quad)0x100 << 32)
+        return 4;
+    trace = 0;
+    quad doubles = (quad)0x3ff00000 << 96 | (quad)1 << 64 | 0x7ff0000000000001ULL;
+    if (round_flags(doubles) != 0xf00 || trace != 565 ||
+        status != ((quad)0x800 << 64 | (quad)0x700 << 32))
+        return 5;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
+  ImageFile File;
+  File.instructions({// rdch $3,$ch29; wrch $ch28,$3; rchcnt $3,$ch24; bi $0
+                     0x01a00e83, 0x21a00e03, 0x01e00c03, 0x35000000,
+                     // rdch $3,$ch29; il $3,37; bi $0
+                     0x01a00e83, 0x40801283, 0x35000000,
+                     // fscrwr $5,$3; fscrrd $3; bi $0
+                     0x77400185, 0x73000003, 0x35000000,
+                     // csflt $3,$3,127; fscrrd $3; orx $3,$3; bi $0
+                     0x76870183, 0x73000003, 0x3e000183, 0x35000000,
+                     // rchcnt $4,$ch24; rchcnt $3,$ch24; a $3,$3,$4; bi $0
+                     0x01e00c04, 0x01e00c03, 0x18010183, 0x35000000,
+                     // wrch $ch126,$3; stop 0x102; invalid encoding
+                     0x21a03f03, 0x00000102, 0x01a04000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "forward_event");
+  addFunction(*Image, 16, 12, "discard_event");
+  addFunction(*Image, 28, 12, "replace_status");
+  addFunction(*Image, 40, 16, "update_status");
+  addFunction(*Image, 56, 16, "check_twice");
+  addFunction(*Image, 72, 12, "send_and_stop");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 6u);
+    for (const auto &F : R.MedFuncs) {
+      const bool Packed = F.Name == "replace_status" ||
+                          F.Name == "update_status" ||
+                          F.Name == "send_and_stop";
+      ASSERT_EQ(F.Params.size(), Packed ? 1u : 0u) << F.Name;
+      if (Packed)
+        EXPECT_EQ(F.Params.front().Size, spu::kQuadwordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+typedef unsigned __int128 quad;
+static jmp_buf stopped;
+static unsigned count, path, signal_code;
+static quad event, saved, status;
+quad neverd_spu_rdch(unsigned channel) {
+    path = path * 10 + (channel == 29 ? 1 : 9);
+    return event;
+}
+void neverd_spu_wrch(unsigned channel, quad value) {
+    path = path * 10 + (channel == 28 ? 2 : channel == 126 ? 4 : 9);
+    saved = value;
+}
+unsigned neverd_spu_rchcnt(unsigned channel) {
+    path = path * 10 + (channel == 24 ? 3 : 9);
+    return ++count;
+}
+quad neverd_spu_fscrrd(void) { return status; }
+void neverd_spu_fscrwr(quad value) { status = value; }
+void neverd_spu_raise_fpscr(quad value) { status |= value; }
+_Noreturn void neverd_spu_stop(unsigned code) {
+    signal_code = code;
+    longjmp(stopped, 1);
+}
+int main(void) {
+    event = (quad)0xf1234567u << 96 | (quad)0x33333333u << 32 | 5;
+    if (forward_event() != 1 || path != 123 ||
+        saved != (quad)0xf1234567u << 96)
+        return 1;
+    if (discard_event() != 37 || path != 1231)
+        return 2;
+    if (check_twice() != 5 || path != 123133)
+        return 3;
+    if (replace_status(event) != (0xf1234567u & 0xf07u))
+        return 4;
+    status = (quad)0x400 << 96;
+    if (update_status((quad)1 << 32) != 0x403 ||
+        status != ((quad)0x400 << 96 | (quad)3 << 32))
+        return 5;
+    saved = 0;
+    if (!setjmp(stopped)) {
+        send_and_stop(event);
+        return 6;
+    }
+    if (signal_code != 0x102 || saved != event || path != 1231334)
+        return 7;
+    return 0;
+}
+)c");
+  }
+}
+
+bool hasDynamicTransferAt(const LowFunc &F, va_t At) {
+  // A final indirect branch can already be an indirect tail call.
+  for (const auto &Block : F.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Addr == At &&
+          (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) &&
+          Op.NumInputs && !Op.Inputs[0].isConst())
+        return true;
+  return false;
+}
+
+TEST(SPUImage, IndirectBranchesRequireACompleteLocalProof) {
+  // il $4,0; ai $4,$4,19; bi $4; <unreachable>; bi $0
+  ImageFile File;
+  File.instructions(
+      {0x40800004, 0x1c04c204, 0x35000200, 0xffffffff, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 20, "local");
+  Decoder D;
+  ASSERT_TRUE(D.init(*Image));
+  auto F = CFGBuilder().build(*Image, D, 0, "local");
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  ASSERT_EQ(F.Blocks.size(), 2u);
+  EXPECT_EQ(F.Blocks.back().StartAddr, 16u);
+  ASSERT_FALSE(F.Blocks.back().Ops.empty());
+  EXPECT_EQ(F.Blocks.back().Ops.back().Opcode, NdOp::RETURN);
+
+  // Truncate the file inside the destination instruction. Reading zeroes
+  // from the segment's in-memory extent must not manufacture a STOP.
+  Image->Segments.front().FileSz = 17;
+  auto Short = CFGBuilder().build(*Image, D, 0, "local");
+  ASSERT_EQ(Short.Blocks.size(), 1u);
+  EXPECT_TRUE(hasDynamicTransferAt(Short, 8));
+}
+
+TEST(SPUImage, AClobberedLocalAddressDoesNotAddAnEdge) {
+  // ila $4,19; <clobber>; bi $4; <unreachable>; bi $0; bi $0
+  // Clobbers are ai $4,$3,0, lqa $4,128 and brsl $0,.+16 respectively.
+  for (uint32_t Clobber : {0x1c000184, 0x30801004, 0x33000200}) {
+    SCOPED_TRACE(Clobber);
+    ImageFile File;
+    File.instructions(
+        {0x42000984, Clobber, 0x35000200, 0xffffffff, 0x35000000, 0x35000000});
+    llvm::support::endian::write32be(File.Data.data(), 16);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    addFunction(*Image, 0, 20, "indirect");
+    addFunction(*Image, 20, 4, "callee");
+    Decoder D;
+    ASSERT_TRUE(D.init(*Image));
+    auto F = CFGBuilder().build(*Image, D, 0, "indirect");
+    ASSERT_TRUE(F.hasCompleteLiftCoverage());
+    for (const auto &Block : F.Blocks)
+      EXPECT_NE(Block.StartAddr, 16u);
+    EXPECT_TRUE(hasDynamicTransferAt(F, 8));
+  }
+}
+
+TEST(SPUImage, EventDispatchKeepsBothLocalSuccessors) {
+  // ila $4,19; bislede $4,$4; ai $3,$3,9; bi $0
+  // at 16: ai $3,$3,-17; bi $0. The event reads the old $4.
+  ImageFile File;
+  File.instructions(
+      {0x42000984, 0x35640204, 0x1c024183, 0x35000000, 0x1cfbc183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 24, "dispatch");
+  Decoder D;
+  ASSERT_TRUE(D.init(*Image));
+  auto F = CFGBuilder().build(*Image, D, 0, "dispatch");
+  ASSERT_TRUE(F.hasCompleteLiftCoverage());
+  std::set<va_t> Starts;
+  for (const auto &Block : F.Blocks)
+    Starts.insert(Block.StartAddr);
+  ASSERT_TRUE(Starts.count(8));
+  ASSERT_TRUE(Starts.count(16));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned pending, reads, mode;
+unsigned neverd_spu_external_event(void) {
+    reads++;
+    return pending;
+}
+void neverd_spu_set_interrupts(unsigned value) { mode = mode * 10 + value; }
+int main(void) {
+    if (dispatch(25) != 34 || mode || reads != 1)
+        return 1;
+    pending = 0x80000000;
+    if (dispatch(25) != 8 || mode != 1 || reads != 2)
+        return 2;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, TailRecoveryPreservesInterruptAndLinkWrites) {
+  // bie $4, bid $3, bisld $3,$3, bisle $5,$3, brsl $3,8.
+  // A link outside $0 is an explicit register definition.
+  struct Case {
+    uint32_t Word;
+    unsigned Interrupt, Link;
+  };
+  constexpr Case Cases[] = {{0x35040200, 1, 0},
+                            {0x35080180, 2, 0},
+                            {0x35280183, 2, 3},
+                            {0x35240185, 1, 5},
+                            {0x33000103, 0, 3}};
+  for (auto [Word, Interrupt, Reg] : Cases) {
+    SCOPED_TRACE(Word);
+    ImageFile File;
+    File.instructions({Word, 0x35000000, 0x35000000});
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Decoder D;
+    ASSERT_TRUE(D.init(*Image));
+    const std::set<va_t> Entries{0, 8};
+    CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    const auto F = Builder.build(*Image, D, 0, "forward");
+    ASSERT_TRUE(F.hasCompleteLiftCoverage());
+    ASSERT_EQ(F.Blocks.size(), 1u);
+    bool Transfer = false;
+    unsigned Mode = 0, Writes = 0;
+    for (const auto &Op : F.Blocks.front().Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::INDIR_BR) {
+        Transfer = true;
+        break;
+      }
+      if (Op.Opcode == NdOp::INTRINSIC) {
+        ASSERT_EQ(Op.NumInputs, 2u);
+        EXPECT_EQ(Mode, 0u);
+        Mode = Op.Inputs[1].Offset;
+      }
+      if (Op.Opcode == NdOp::COPY && Op.Output.isReg() && Reg) {
+        ASSERT_LT(Writes, 4u);
+        EXPECT_EQ(Op.Output.Offset, spu::word(Reg, Writes));
+        EXPECT_TRUE(Op.Inputs[0].isConst());
+        EXPECT_EQ(Op.Inputs[0].Offset, Writes ? 0u : 4u);
+        ++Writes;
+      }
+    }
+    EXPECT_TRUE(Transfer);
+    EXPECT_EQ(Mode, Interrupt);
+    EXPECT_EQ(Writes, Reg ? 4u : 0u);
+  }
+}
+
+TEST(SPUImage, InterruptReturnDelegatesTheTransferAndModeTogether) {
+  ImageFile File;
+  File.instructions({0x35400200, 0x35440380, 0x35480300, 0x01a04000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 4, "resume");
+  addFunction(*Image, 4, 4, "enable_then_resume");
+  addFunction(*Image, 8, 8, "disable_then_resume");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+static jmp_buf target;
+static unsigned trace = 1;
+_Noreturn void neverd_spu_iret(unsigned mode) {
+    trace = trace * 10 + mode;
+    longjmp(target, 1);
+}
+int main(void) {
+    if (!setjmp(target))
+        resume();
+    if (!setjmp(target))
+        enable_then_resume();
+    if (!setjmp(target))
+        disable_then_resume();
+    return trace == 1012 ? 0 : 1;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, InterruptStateFollowsOnlyTheSelectedReturn) {
+  ImageFile File;
+  // bize $3,$0; ai $3,$4,9; bid $0
+  File.instructions({0x25040003, 0x1c024203, 0x35080000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "choose");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned trace;
+void neverd_spu_set_interrupts(unsigned mode) { trace = trace * 10 + mode; }
+int main(void) {
+  if (choose(0, 55) != 0 || trace != 1)
+    return 1;
+  if (choose(0x10000, 5) != 14 || trace != 12)
+    return 2;
+  return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, ConditionalHaltsKeepTheFallthroughAndTheOldTarget) {
+  ImageFile File;
+  File.instructions({// heq $3,$3,$4; ai $3,$3,9; bi $0
+                     0x7b010183, 0x1c024183, 0x35000000,
+                     // hgti $3,$3,0; ai $3,$3,9; bi $0
+                     0x4f000183, 0x1c024183, 0x35000000,
+                     // hlgti $3,$3,-2; ai $3,$3,9; bi $0
+                     0x5fff8183, 0x1c024183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "on_equal");
+  addFunction(*Image, 12, 12, "on_positive");
+  addFunction(*Image, 24, 12, "on_max");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+static jmp_buf stopped;
+static unsigned halts;
+void neverd_spu_halt_if(unsigned condition) {
+    if (condition) {
+        ++halts;
+        longjmp(stopped, 1);
+    }
+}
+int main(void) {
+    if (on_equal(1, 2) != 10 || on_positive(-1) != 8 ||
+        on_max(-2) != 7 || halts)
+        return 1;
+    if (!setjmp(stopped)) {
+        on_equal(5, 5);
+        return 2;
+    }
+    if (!setjmp(stopped)) {
+        on_positive(4);
+        return 3;
+    }
+    if (!setjmp(stopped)) {
+        on_max(-1);
+        return 4;
+    }
+    return halts == 3 ? 0 : 5;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, CellMailboxesTransferOnlyThePreferredWord) {
+  ImageFile File;
+  File.instructions({// wrch $ch28,$3; wrch $ch30,$4; il $3,42; bi $0
+                     0x21a00e03, 0x21a00f04, 0x40801503, 0x35000000,
+                     // rdch $3,$ch29; orx $3,$3; bi $0
+                     0x01a00e83, 0x3e000183, 0x35000000,
+                     // rdch $3,$ch127; orx $3,$3; bi $0
+                     0x01a03f83, 0x3e000183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "send_mail");
+  addFunction(*Image, 16, 12, "read_mail");
+  addFunction(*Image, 28, 12, "read_other");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), F.Name == "send_mail" ? 2u : 0u) << F.Name;
+      for (const auto &P : F.Params)
+        EXPECT_EQ(P.Size, spu::kWordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned path;
+static quad first, second;
+void neverd_spu_wrch(unsigned channel, quad value) {
+    path = path * 10 + (channel == 28 ? 1 : channel == 30 ? 2 : 9);
+    if (channel == 28) first = value;
+    if (channel == 30) second = value;
+}
+quad neverd_spu_rdch(unsigned channel) {
+    path = path * 10 + (channel == 29 ? 3 : channel == 127 ? 4 : 9);
+    return (quad)0x81234560u << 96 | (quad)1 << 64 | (quad)2 << 32 | 4;
+}
+int main(void) {
+    if (send_mail(0x80000001u, 0xabcdu) != 42 || path != 12 ||
+        first != (quad)0x80000001u << 96 || second != (quad)0xabcdu << 96)
+        return 1;
+    if (read_mail() != 0x81234560u || path != 123)
+        return 2;
+    if (read_other() != 0x81234567u || path != 1234)
+        return 3;
     return 0;
 }
 )c");

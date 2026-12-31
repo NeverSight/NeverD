@@ -413,7 +413,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       return false;
     for (auto &Arg : Fn.args()) {
       unsigned I = Arg.getArgNo();
-      if (debugParamIndexOf(I, -1) != I ||
+      const auto Binding = debugParamBindingOf(I);
+      if (!Binding || Binding->Index != I ||
           !Integer(D.Params[I].second, Arg.getType()))
         return false;
     }

@@ -1369,8 +1369,10 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
   med_calling_conv_detail::settleI386OnexitInputs(Image, Result.MedFuncs);
   if (Image.Arch == Arch::X64 && Image.X86LinuxSites &&
       !Image.X86LinuxSites->Loggers.empty())
-    for (auto &F : Result.MedFuncs)
+    for (auto &F : Result.MedFuncs) {
+      pipeline_detail::projectSelectedLogFormats(Image, F);
       recoverX64LinuxVaList(F, Image);
+    }
   if (!HasCallerBatch) {
     settleObjectRegions(Image, Result, OriginalBlocks);
     return;
@@ -1930,7 +1932,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   const size_t Total = Result.LowFuncs.size();
   std::vector<DebugVirtualCallArguments> VirtualArguments(Total);
-  if (Dbg && Opts.usesSourceDeclarations() && !Opts.usesMachineMedIR()) {
+  if (Dbg && Opts.usesSourceDeclarations())
+    parallelForEach(Total, [&](auto Claim, size_t N) {
+      for (size_t I; (I = Claim()) < N;)
+        VirtualArguments[I] =
+            debugCallSiteArguments(Img, Result.LowFuncs[I], *Dbg);
+    });
+  if (Dbg && !Opts.usesMachineMedIR()) {
     std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
     std::optional<ItaniumVTableIndex> OwnTables;
     const auto Tables = [&]() -> const ItaniumVTableIndex & {
@@ -1943,9 +1951,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         OwnTables.emplace(Img);
       return *OwnTables;
     };
-    for (size_t I = 0; I < Total; ++I)
-      VirtualArguments[I] =
+    for (size_t I = 0; I < Total; ++I) {
+      DebugVirtualCallArguments Followed =
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
+      VirtualArguments[I].Integers.merge(Followed.Integers);
+      VirtualArguments[I].Floating.merge(Followed.Floating);
+    }
   }
   ARM64SourceFrames CxxFrames;
   std::map<va_t, ThumbCxxFrame> ThumbFrames;
@@ -2145,9 +2156,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
   std::map<va_t, Intrinsic> OwnRuntimeRoutines;
   const std::map<va_t, Intrinsic> *RuntimeRoutines = &OwnRuntimeRoutines;
+  const ExecutableCodeOwnerIndex *CodeOwners = nullptr;
   if (PipelineAnalysisCache *Shared = sharedAnalysisCache(Img, Opts)) {
     Inventory = PipelineAnalysisCache::SymbolInventory::of(Img, *Shared);
     RuntimeRoutines = &Inventory->runtimeRoutineCalls(Img);
+    CodeOwners = Inventory->existingCodeOwners(*Shared);
   } else {
     OwnRuntimeRoutines = runtimeRoutineCallsOf(Img, Img.Arch);
   }
@@ -2158,10 +2171,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // all vmlinux fixups for each such read dominates conversion. Share one
   // lazy range index across workers and reconversions; the byte reader
   // still validates every overlap, including partial and duplicate records.
-  const ReadOnlyBytesIndex Fixups(Img);
+  std::optional<ReadOnlyBytesIndex> LocalFixups;
+  const ReadOnlyBytesIndex &Fixups =
+      Inventory ? Inventory->Fixups : LocalFixups.emplace(Img);
   const bool SettlesRecords = settlesMixedRecords(Img);
   auto Configure = [&](LowToMedConverter &Local) {
-    Local.setBinaryImage(&Img, &IndexedData);
+    Local.setBinaryImage(&Img, &IndexedData, CodeOwners);
     Local.setX86LinuxCalls(LinuxCalls);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
     if (!Opts.StaticAllocatorSlots.empty())
@@ -2433,6 +2448,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     try {
       Local.setCallSiteIntegerArguments(&VirtualArguments[I].Integers);
       Local.setCallSiteFloatingArguments(&VirtualArguments[I].Floating);
+      Local.setCallSiteVariadicArguments(&VirtualArguments[I].Variadic);
       const auto ResultWords = RecordResults.find(Result.LowFuncs[I].Entry);
       Local.setMIPSRecordResult(ResultWords != RecordResults.end()
                                     ? llvm::ArrayRef(ResultWords->second)
@@ -2482,7 +2498,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (const auto Shared =
               Result.SharedFormattedCalls.find(Result.LowFuncs[I].Entry);
           Shared != Result.SharedFormattedCalls.end() && !Projected &&
-          !Opts.usesMachineMedIR() && Sites == SourceSites.end())
+          medStackProjection(Opts) == MedStackProjection::Source &&
+          Sites == SourceSites.end())
         if (auto Apart = pipeline_detail::projectSharedFormattedCalls(
                 Result.LowFuncs[I], Shared->second, OwnCalls)) {
           Projected = std::make_unique<LowFunc>(std::move(*Apart));

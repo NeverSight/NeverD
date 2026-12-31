@@ -1,0 +1,51 @@
+//===- Effects.def - Cell SPU state and channel operations -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Keep each device transaction and each access to floating-point state
+/// observable, including reads whose results the function discards.
+///
+//===----------------------------------------------------------------------===//
+
+// ID, stable value, source name, result bytes, selector, quadword inputs,
+// optional arithmetic lane bytes.
+NEVERD_SPU_EFFECT(SPUReadFPSCR, 18166, "neverd_spu_fscrrd", 16, false, 0)
+NEVERD_SPU_EFFECT(SPUWriteFPSCR, 18167, "neverd_spu_fscrwr", 0, false, 1)
+NEVERD_SPU_EFFECT(SPURaiseFPSCR, 18168, "neverd_spu_raise_fpscr", 0, false, 1)
+NEVERD_SPU_EFFECT(SPUReadChannel, 18169, "neverd_spu_rdch", 16, true, 0)
+NEVERD_SPU_EFFECT(SPUWriteChannel, 18170, "neverd_spu_wrch", 0, true, 1)
+NEVERD_SPU_EFFECT(SPUChannelCount, 18171, "neverd_spu_rchcnt", 4, true, 0)
+NEVERD_SPU_EFFECT(SPUReadSpecial, 18172, "neverd_spu_mfspr", 16, true, 0)
+NEVERD_SPU_EFFECT(SPUWriteSpecial, 18173, "neverd_spu_mtspr", 0, true, 1)
+NEVERD_SPU_EFFECT(SPUSync, 18174, "neverd_spu_sync", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUChannelSync, 18175, "neverd_spu_syncc", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUDataSync, 18176, "neverd_spu_dsync", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUStop, 18177, "neverd_spu_stop", 0, true, 0)
+NEVERD_SPU_EFFECT(SPUStopD, 18178, "neverd_spu_stopd", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUDoubleAdd, 18179, "neverd_spu_dfa", 16, false, 2, 8)
+NEVERD_SPU_EFFECT(SPUDoubleSubtract, 18180, "neverd_spu_dfs", 16, false, 2, 8)
+NEVERD_SPU_EFFECT(SPUDoubleMultiply, 18181, "neverd_spu_dfm", 16, false, 2, 8)
+NEVERD_SPU_EFFECT(SPUDoubleMultiplyAdd, 18182, "neverd_spu_dfma", 16, false, 3, 8)
+NEVERD_SPU_EFFECT(SPUDoubleMultiplySubtract, 18183, "neverd_spu_dfms", 16, false, 3, 8)
+NEVERD_SPU_EFFECT(SPUDoubleNegativeMultiplyAdd, 18184, "neverd_spu_dfnma", 16, false, 3, 8)
+NEVERD_SPU_EFFECT(SPUDoubleNegativeMultiplySubtract, 18185, "neverd_spu_dfnms", 16, false, 3, 8)
+NEVERD_SPU_EFFECT(SPUSingleAdd, 18186, "neverd_spu_fa", 16, false, 2, 4)
+NEVERD_SPU_EFFECT(SPUSingleSubtract, 18187, "neverd_spu_fs", 16, false, 2, 4)
+NEVERD_SPU_EFFECT(SPUSingleMultiply, 18188, "neverd_spu_fm", 16, false, 2, 4)
+NEVERD_SPU_EFFECT(SPUSingleMultiplyAdd, 18189, "neverd_spu_fma", 16, false, 3, 4)
+NEVERD_SPU_EFFECT(SPUSingleMultiplySubtract, 18190, "neverd_spu_fms", 16, false, 3, 4)
+NEVERD_SPU_EFFECT(SPUSingleNegativeMultiplySubtract, 18191, "neverd_spu_fnms", 16, false, 3, 4)
+NEVERD_SPU_EFFECT(SPUSingleInterpolate, 18192, "neverd_spu_fi", 16, false, 2, 4)
+NEVERD_SPU_EFFECT(SPUReciprocalEstimate, 18193, "neverd_spu_frest", 16, false, 1, 4)
+NEVERD_SPU_EFFECT(SPURootEstimate, 18194, "neverd_spu_frsqest", 16, false, 1, 4)
+NEVERD_SPU_EFFECT(SPUHaltIf, 18195, "neverd_spu_halt_if", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUExternalEvent, 18196, "neverd_spu_external_event", 4, false, 0)
+NEVERD_SPU_EFFECT(SPUInterruptReturn, 18197, "neverd_spu_iret", 0, true, 0)
+NEVERD_SPU_EFFECT(SPUSetInterrupts, 18198, "neverd_spu_set_interrupts", 0, true, 0)
+NEVERD_SPU_EFFECT(SPULoadQuadword, 18199, "neverd_spu_lq", 16, false, 0)
+NEVERD_SPU_EFFECT(SPUStoreQuadword, 18200, "neverd_spu_stq", 0, false, 1)
+NEVERD_SPU_EFFECT(SPUStackPointer, 18201, "neverd_spu_sp", 4, false, 0)
+#undef NEVERD_SPU_EFFECT

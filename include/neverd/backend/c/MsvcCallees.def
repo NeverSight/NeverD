@@ -5,7 +5,7 @@
 // This file intentionally has no include guard.
 //
 // MSVC_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND, MAX_ARGS,
-//             RETURN_KIND, CLASS_STEM, FASTCALL)
+//             RETURN_KIND, FASTCALL)
 //
 // Display-only MSVC members that HighC and LLVMC share. Constructors,
 // destructors, and assignment operators are common C++ rules, including
@@ -13,9 +13,13 @@
 // definition files; ATL/MFC string members are in MsvcAtlCallees.def.
 //
 // MATCH_KIND:
-//   Exact              Identifier == MATCH
 //   Suffix             Identifier ends with "_" MATCH
 //   SuffixOrDtorAlias  Suffix, or a demangled `::~` destructor
+//   StringMember       Identifier == MATCH, or the member MATCH of a class
+//                      template that MsvcAtlCallees.def names
+//
+// An identifier only looks like a member: `Text_assign` is operator= and a
+// method assign alike. isMsvcCallee asks the symbol where it says which.
 //
 // DECORATION: MSVC `??X` member code, or 0 for an ordinary name.
 //
@@ -27,22 +31,23 @@
 // A constructor and an assignment return the object they are called on,
 // though C++ declares the constructor without a result.
 //
-// RETURN_KIND / CLASS_STEM drive the synthetic prototype when TPI has no
-// usable FunctionSym. CLASS_STEM FromMatch peels "_" MATCH; CStringT is
-// the default ATL/MFC string class for exact method names.
+// RETURN_KIND drives the synthetic prototype when TPI has no usable
+// FunctionSym. Its `this` points to the class the identifier names before
+// "_" MATCH, and to CStringT where a method's name stands alone.
 //
 //===----------------------------------------------------------------------===//
 
 #ifndef MSVC_CALLEE
 #define MSVC_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND, MAX_ARGS,   \
-                    RETURN_KIND, CLASS_STEM, FASTCALL)
+                    RETURN_KIND, FASTCALL)
 #endif
 
 MSVC_CALLEE(Dtor, "dtor", MsvcDestructorDecoration, SuffixOrDtorAlias, Fixed, 1,
-            Void, FromMatch, 1)
+            Void, 1)
 MSVC_CALLEE(Ctor, "ctor", MsvcConstructorDecoration, Suffix, CtorDrop, 1,
-            VoidPtr, FromMatch, 1)
-MSVC_CALLEE(Assign, "assign", '4', Suffix, Fixed, 2, VoidPtr, FromMatch, 1)
+            VoidPtr, 1)
+MSVC_CALLEE(Assign, "assign", MsvcAssignmentDecoration, Suffix, Fixed, 2,
+            VoidPtr, 1)
 
 #define MSVC_ATL_CALLEE MSVC_CALLEE
 #include "neverd/backend/c/MsvcAtlCallees.def"

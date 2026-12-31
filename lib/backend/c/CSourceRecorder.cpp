@@ -369,7 +369,7 @@ std::optional<size_t> CSourceRecorder::frameZero(va_t Function,
                                                  uint64_t RecordBytes,
                                                  uint64_t Offset,
                                                  uint64_t Bytes) {
-  if (Mode != Recording::Instructions)
+  if (!recordsInstructions() || recordsPositions())
     return std::nullopt;
   const auto Index = event(std::nullopt, {});
   FrameZeros.emplace(
