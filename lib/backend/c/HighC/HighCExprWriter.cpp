@@ -8503,7 +8503,7 @@ HighCWriter::typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize,
       auto Path = canonicalizeDisplayPath(*Member);
       if (!Path)
         return std::nullopt;
-      Result.Member = std::move(*Path);
+      Result.Member = "." + *Path;
       Result.ElemType =
           Element->displayFieldTypeAt(MemberOffset, AccessSize, true, Class);
     } else if (!MemberOffset && Element->Kind == NdTypeKind::Int &&
