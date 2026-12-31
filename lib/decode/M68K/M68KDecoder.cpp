@@ -1,0 +1,726 @@
+//===- M68KDecoder.cpp - Base 68000 instruction decoder -------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Decode the M68000 integer formats and their effective addresses. A source
+/// and a destination may each consume extension words. Only a complete shape
+/// can reach the physical instruction stream.
+//===----------------------------------------------------------------------===//
+
+#include "M68KDecoder.h"
+
+#include "llvm/ADT/SmallString.h"
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/Format.h"
+#include "llvm/Support/MathExtras.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+
+namespace neverd::m68k {
+namespace {
+
+using Operand = cs_m68k_op;
+constexpr auto Byte = M68K_CPU_SIZE_BYTE;
+constexpr auto Word = M68K_CPU_SIZE_WORD;
+constexpr auto Long = M68K_CPU_SIZE_LONG;
+constexpr auto Unsized = M68K_CPU_SIZE_NONE;
+
+struct Opcode {
+  m68k_insn Id;
+  const char *Name;
+};
+
+constexpr Opcode Branches[] = {
+    {M68K_INS_BRA, "bra"}, {M68K_INS_BSR, "bsr"}, {M68K_INS_BHI, "bhi"},
+    {M68K_INS_BLS, "bls"}, {M68K_INS_BCC, "bcc"}, {M68K_INS_BCS, "bcs"},
+    {M68K_INS_BNE, "bne"}, {M68K_INS_BEQ, "beq"}, {M68K_INS_BVC, "bvc"},
+    {M68K_INS_BVS, "bvs"}, {M68K_INS_BPL, "bpl"}, {M68K_INS_BMI, "bmi"},
+    {M68K_INS_BGE, "bge"}, {M68K_INS_BLT, "blt"}, {M68K_INS_BGT, "bgt"},
+    {M68K_INS_BLE, "ble"}};
+
+constexpr Opcode Counters[] = {
+    {M68K_INS_DBT, "dbt"},   {M68K_INS_DBF, "dbf"},   {M68K_INS_DBHI, "dbhi"},
+    {M68K_INS_DBLS, "dbls"}, {M68K_INS_DBCC, "dbcc"}, {M68K_INS_DBCS, "dbcs"},
+    {M68K_INS_DBNE, "dbne"}, {M68K_INS_DBEQ, "dbeq"}, {M68K_INS_DBVC, "dbvc"},
+    {M68K_INS_DBVS, "dbvs"}, {M68K_INS_DBPL, "dbpl"}, {M68K_INS_DBMI, "dbmi"},
+    {M68K_INS_DBGE, "dbge"}, {M68K_INS_DBLT, "dblt"}, {M68K_INS_DBGT, "dbgt"},
+    {M68K_INS_DBLE, "dble"}};
+
+constexpr Opcode SetConditions[] = {
+    {M68K_INS_ST, "st"},   {M68K_INS_SF, "sf"},   {M68K_INS_SHI, "shi"},
+    {M68K_INS_SLS, "sls"}, {M68K_INS_SCC, "scc"}, {M68K_INS_SCS, "scs"},
+    {M68K_INS_SNE, "sne"}, {M68K_INS_SEQ, "seq"}, {M68K_INS_SVC, "svc"},
+    {M68K_INS_SVS, "svs"}, {M68K_INS_SPL, "spl"}, {M68K_INS_SMI, "smi"},
+    {M68K_INS_SGE, "sge"}, {M68K_INS_SLT, "slt"}, {M68K_INS_SGT, "sgt"},
+    {M68K_INS_SLE, "sle"}};
+
+// Bits 0..6 denote the first seven mode fields. Mode 7 has a separate
+// bit for each legal selector, starting at bit 7 for absolute short.
+enum EASet : unsigned {
+  DataReg = 1 << 0,
+  AddrReg = 1 << 1,
+  Indirect = 1 << 2,
+  PostInc = 1 << 3,
+  PreDec = 1 << 4,
+  Displaced = 1 << 5,
+  Indexed = 1 << 6,
+  Absolute = (1 << 7) | (1 << 8),
+  PCRelative = (1 << 9) | (1 << 10),
+  Immediate = 1 << 11,
+  ControlAlterable = Indirect | Displaced | Indexed | Absolute,
+  Control = ControlAlterable | PCRelative,
+  MemoryAlterable = ControlAlterable | PostInc | PreDec,
+  DataAlterable = DataReg | MemoryAlterable,
+  Data = DataAlterable | PCRelative | Immediate,
+  All = Data | AddrReg,
+};
+
+constexpr m68k_reg dataReg(unsigned Index) {
+  return m68k_reg(M68K_REG_D0 + Index);
+}
+
+constexpr m68k_reg addressReg(unsigned Index) {
+  return m68k_reg(M68K_REG_A0 + Index);
+}
+
+constexpr m68k_cpu_size sizeField(unsigned Field) {
+  constexpr m68k_cpu_size Sizes[] = {Byte, Word, Long, Unsized};
+  return Sizes[Field & 3];
+}
+
+void reg(Operand &O, m68k_reg R) {
+  O.type = M68K_OP_REG;
+  O.reg = R;
+  if (R >= M68K_REG_D0 && R <= M68K_REG_D7)
+    O.address_mode = M68K_AM_REG_DIRECT_DATA;
+  else if (R >= M68K_REG_A0 && R <= M68K_REG_A7)
+    O.address_mode = M68K_AM_REG_DIRECT_ADDR;
+}
+
+void immediate(Operand &O, uint32_t Value) {
+  O.type = M68K_OP_IMM;
+  O.address_mode = M68K_AM_IMMEDIATE;
+  O.imm = Value;
+}
+
+void branch(Operand &O, int32_t Disp, m68k_op_br_disp_size Size) {
+  O.type = M68K_OP_BR_DISP;
+  O.address_mode = M68K_AM_BRANCH_DISPLACEMENT;
+  O.br_disp = {Disp, uint8_t(Size)};
+}
+
+// MC68000 only. X and Y name the high and low three-bit register
+// fields. OpMode can also carry a destination mode or direction and size.
+struct Reader {
+  llvm::ArrayRef<uint8_t> Code;
+  cs_m68k &D;
+  Operand &A = D.operands[0];
+  Operand &B = D.operands[1];
+  const uint16_t Bits = llvm::support::endian::read16be(Code.data());
+  const unsigned X = (Bits >> 9) & 7;
+  const unsigned Y = Bits & 7;
+  const unsigned Mode = (Bits >> 3) & 7;
+  const unsigned OpMode = (Bits >> 6) & 7;
+  const m68k_cpu_size Size = sizeField(OpMode);
+  size_t Cursor = sizeof(uint16_t);
+  Opcode Op{};
+  bool Suffix = false;
+
+  bool word(uint16_t &Value) {
+    if (Code.size() - Cursor < sizeof(Value))
+      return false;
+    Value = llvm::support::endian::read16be(Code.data() + Cursor);
+    Cursor += sizeof(Value);
+    return true;
+  }
+
+  bool literal(Operand &O, m68k_cpu_size Width) {
+    uint16_t First, Second;
+    if (!word(First))
+      return false;
+    if (Width == Long) {
+      if (!word(Second))
+        return false;
+      immediate(O, (uint32_t(First) << 16) | Second);
+    } else {
+      immediate(O, Width == Byte ? uint8_t(First) : First);
+    }
+    return true;
+  }
+
+  bool indexed(Operand &O, bool PC) {
+    uint16_t Ext;
+    // A scaled index or a full extension belongs to a later core.
+    if (!word(Ext) || (Ext & 0x0700))
+      return false;
+    O.address_mode =
+        PC ? M68K_AM_PCI_INDEX_8_BIT_DISP : M68K_AM_AREGI_INDEX_8_BIT_DISP;
+    O.mem.index_reg = m68k_reg(M68K_REG_D0 + (Ext >> 12));
+    O.mem.index_size = (Ext >> 11) & 1;
+    O.mem.scale = 1;
+    O.mem.disp = int8_t(Ext);
+    return true;
+  }
+
+  bool ea(Operand &O, unsigned Field, unsigned Allowed, m68k_cpu_size Width) {
+    const unsigned M = (Field >> 3) & 7, R = Field & 7;
+    const unsigned Selector = M == 7 ? M + R : M;
+    if (!(Allowed & (1u << Selector)) || (M == 1 && Width == Byte))
+      return false;
+    if (M < 2) {
+      reg(O, M == 0 ? dataReg(R) : addressReg(R));
+      return true;
+    }
+    if (M == 7 && R == 4)
+      return literal(O, Width);
+    O.type = M68K_OP_MEM;
+    if (M != 7)
+      O.mem.base_reg = addressReg(R);
+    else if (R == 2 || R == 3)
+      O.mem.base_reg = M68K_REG_PC;
+    uint16_t First, Second;
+    switch (Selector) {
+    case 2:
+      O.address_mode = M68K_AM_REGI_ADDR;
+      return true;
+    case 3:
+      O.address_mode = M68K_AM_REGI_ADDR_POST_INC;
+      return true;
+    case 4:
+      O.address_mode = M68K_AM_REGI_ADDR_PRE_DEC;
+      return true;
+    case 5:
+    case 9:
+      if (!word(First))
+        return false;
+      O.address_mode = M == 7 ? M68K_AM_PCI_DISP : M68K_AM_REGI_ADDR_DISP;
+      O.mem.disp = int16_t(First);
+      O.mem.disp_size = 1;
+      return true;
+    case 6:
+    case 10:
+      return indexed(O, M == 7);
+    case 7:
+      if (!word(First))
+        return false;
+      O.address_mode = M68K_AM_ABSOLUTE_DATA_SHORT;
+      O.mem.address = First;
+      return true;
+    case 8:
+      if (!word(First) || !word(Second))
+        return false;
+      O.address_mode = M68K_AM_ABSOLUTE_DATA_LONG;
+      O.mem.address = (uint32_t(First) << 16) | Second;
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  bool finish(Opcode Name, unsigned Count, m68k_cpu_size Width = Unsized,
+              bool ShowSize = true) {
+    Op = Name;
+    D.op_count = Count;
+    D.op_size.type = M68K_SIZE_TYPE_CPU;
+    D.op_size.cpu_size = Width;
+    Suffix = ShowSize && Width != Unsized;
+    return true;
+  }
+
+  bool move() {
+    constexpr m68k_cpu_size Widths[] = {Unsized, Byte, Long, Word};
+    const auto Width = Widths[Bits >> 12];
+    const bool Address = OpMode == 1;
+    if (!ea(A, Bits, All, Width) ||
+        !ea(B, (OpMode << 3) | X, DataAlterable | AddrReg, Width))
+      return false;
+    return finish(Address ? Opcode{M68K_INS_MOVEA, "movea"}
+                          : Opcode{M68K_INS_MOVE, "move"},
+                  2, Width);
+  }
+
+  bool bitsOrImmediate() {
+    const bool Dynamic = Bits & 0x0100;
+    if (Dynamic && Mode == 1) {
+      // MOVEP occupies the address-register holes in dynamic bit operations.
+      const bool Store = Bits & 0x0080;
+      const auto Width = Bits & 0x0040 ? Long : Word;
+      reg(Store ? A : B, dataReg(X));
+      return ea(Store ? B : A, (5 << 3) | Y, Displaced, Width) &&
+             finish({M68K_INS_MOVEP, "movep"}, 2, Width);
+    }
+    if (Dynamic || X == 4) {
+      constexpr Opcode BitOps[] = {{M68K_INS_BTST, "btst"},
+                                   {M68K_INS_BCHG, "bchg"},
+                                   {M68K_INS_BCLR, "bclr"},
+                                   {M68K_INS_BSET, "bset"}};
+      const unsigned Kind = OpMode & 3;
+      if (Dynamic)
+        reg(A, dataReg(X));
+      else if (!literal(A, Byte))
+        return false;
+      unsigned Allowed = DataAlterable;
+      if (!Kind)
+        Allowed |= PCRelative | (Dynamic ? Immediate : 0u);
+      const auto Width = Mode ? Byte : Long;
+      return ea(B, Bits, Allowed, Width) && finish(BitOps[Kind], 2, Width);
+    }
+
+    Opcode Operation;
+    switch (X) {
+    case 0:
+      Operation = {M68K_INS_ORI, "ori"};
+      break;
+    case 1:
+      Operation = {M68K_INS_ANDI, "andi"};
+      break;
+    case 2:
+      Operation = {M68K_INS_SUBI, "subi"};
+      break;
+    case 3:
+      Operation = {M68K_INS_ADDI, "addi"};
+      break;
+    case 5:
+      Operation = {M68K_INS_EORI, "eori"};
+      break;
+    case 6:
+      Operation = {M68K_INS_CMPI, "cmpi"};
+      break;
+    default:
+      return false;
+    }
+    if (!Size || !literal(A, Size))
+      return false;
+    if ((Bits & 0x3f) == 0x3c && (X == 0 || X == 1 || X == 5) && Size != Long)
+      reg(B, Size == Byte ? M68K_REG_CCR : M68K_REG_SR);
+    else if (!ea(B, Bits, DataAlterable, Size))
+      return false;
+    return finish(Operation, 2, Size);
+  }
+
+  bool system() {
+    if ((Bits & 0xfff0) == 0x4e40) {
+      immediate(A, Bits & 15);
+      return finish({M68K_INS_TRAP, "trap"}, 1);
+    }
+    if ((Bits & 0xfff8) == 0x4e50) {
+      reg(A, addressReg(Y));
+      return literal(B, Word) && finish({M68K_INS_LINK, "link"}, 2, Word);
+    }
+    if ((Bits & 0xfff8) == 0x4e58) {
+      reg(A, addressReg(Y));
+      return finish({M68K_INS_UNLK, "unlk"}, 1);
+    }
+    if ((Bits & 0xfff0) == 0x4e60) {
+      const bool Read = Bits & 8;
+      reg(Read ? B : A, addressReg(Y));
+      reg(Read ? A : B, M68K_REG_USP);
+      return finish({M68K_INS_MOVE, "move"}, 2, Long);
+    }
+    switch (Bits) {
+    case 0x4e70:
+      return finish({M68K_INS_RESET, "reset"}, 0);
+    case 0x4e71:
+      return finish({M68K_INS_NOP, "nop"}, 0);
+    case 0x4e72:
+      return literal(A, Word) && finish({M68K_INS_STOP, "stop"}, 1);
+    case 0x4e73:
+      return finish({M68K_INS_RTE, "rte"}, 0);
+    case 0x4e75:
+      return finish({M68K_INS_RTS, "rts"}, 0);
+    case 0x4e76:
+      return finish({M68K_INS_TRAPV, "trapv"}, 0);
+    case 0x4e77:
+      return finish({M68K_INS_RTR, "rtr"}, 0);
+    }
+    if (OpMode < 2 || !ea(A, Bits, Control, Long))
+      return false;
+    return finish(OpMode == 2 ? Opcode{M68K_INS_JSR, "jsr"}
+                              : Opcode{M68K_INS_JMP, "jmp"},
+                  1);
+  }
+
+  bool multiple() {
+    const bool Load = Bits & 0x0400;
+    const auto Width = Bits & 0x0040 ? Long : Word;
+    unsigned Allowed = Load ? Control | PostInc : ControlAlterable | PreDec;
+    uint16_t Mask;
+    if (!word(Mask) || !ea(Load ? A : B, Bits, Allowed, Width))
+      return false;
+    auto &List = Load ? B : A;
+    List.type = M68K_OP_REG_BITS;
+    List.register_bits = Mode == 4 ? llvm::reverseBits(Mask) : Mask;
+    return finish({M68K_INS_MOVEM, "movem"}, 2, Width);
+  }
+
+  bool miscellaneous() {
+    if (Bits & 0x0100) {
+      if (OpMode == 7) {
+        reg(B, addressReg(X));
+        return ea(A, Bits, Control, Long) &&
+               finish({M68K_INS_LEA, "lea"}, 2, Long, false);
+      }
+      if (OpMode != 6)
+        return false;
+      reg(B, dataReg(X));
+      return ea(A, Bits, Data, Word) && finish({M68K_INS_CHK, "chk"}, 2, Word);
+    }
+    if (X == 7)
+      return system();
+    if (Bits == 0x4afc)
+      return finish({M68K_INS_ILLEGAL, "illegal"}, 0);
+    if (X == 4 && !OpMode)
+      return ea(A, Bits, DataAlterable, Byte) &&
+             finish({M68K_INS_NBCD, "nbcd"}, 1, Byte, false);
+    if (X == 4 && OpMode == 1) {
+      if (!Mode) {
+        reg(A, dataReg(Y));
+        return finish({M68K_INS_SWAP, "swap"}, 1, Long, false);
+      }
+      return ea(A, Bits, Control, Long) &&
+             finish({M68K_INS_PEA, "pea"}, 1, Long, false);
+    }
+    if (X == 4 && !Mode) {
+      reg(A, dataReg(Y));
+      return finish({M68K_INS_EXT, "ext"}, 1, OpMode == 2 ? Word : Long);
+    }
+    if ((X == 4 || X == 6) && OpMode >= 2)
+      return multiple();
+    if (!Size) {
+      switch (X) {
+      case 0:
+        reg(A, M68K_REG_SR);
+        return ea(B, Bits, DataAlterable, Word) &&
+               finish({M68K_INS_MOVE, "move"}, 2, Word);
+      case 2:
+      case 3:
+        reg(B, X == 2 ? M68K_REG_CCR : M68K_REG_SR);
+        return ea(A, Bits, Data, Word) &&
+               finish({M68K_INS_MOVE, "move"}, 2, Word);
+      case 5:
+        return ea(A, Bits, DataAlterable, Byte) &&
+               finish({M68K_INS_TAS, "tas"}, 1, Byte, false);
+      default:
+        return false;
+      }
+    }
+    if (!ea(A, Bits, DataAlterable, Size))
+      return false;
+    switch (X) {
+    case 0:
+      return finish({M68K_INS_NEGX, "negx"}, 1, Size);
+    case 1:
+      return finish({M68K_INS_CLR, "clr"}, 1, Size);
+    case 2:
+      return finish({M68K_INS_NEG, "neg"}, 1, Size);
+    case 3:
+      return finish({M68K_INS_NOT, "not"}, 1, Size);
+    case 5:
+      return finish({M68K_INS_TST, "tst"}, 1, Size);
+    default:
+      return false;
+    }
+  }
+
+  bool quickOrConditional() {
+    if (Size) {
+      immediate(A, X ? X : 8);
+      return ea(B, Bits, DataAlterable | AddrReg, Size) &&
+             finish(Bits & 0x0100 ? Opcode{M68K_INS_SUBQ, "subq"}
+                                  : Opcode{M68K_INS_ADDQ, "addq"},
+                    2, Size);
+    }
+    const unsigned CC = (Bits >> 8) & 15;
+    if (Mode != 1)
+      return ea(A, Bits, DataAlterable, Byte) &&
+             finish(SetConditions[CC], 1, Byte, false);
+    uint16_t Disp;
+    if (!word(Disp))
+      return false;
+    reg(A, dataReg(Y));
+    branch(B, int16_t(Disp), M68K_OP_BR_DISP_SIZE_WORD);
+    return finish(Counters[CC], 2, Word, false);
+  }
+
+  bool relative() {
+    const Opcode Operation = Branches[(Bits >> 8) & 15];
+    // On the 68000, $ff is a byte displacement of -1. It does not
+    // introduce the 68020 long branch format.
+    if (Bits & 255) {
+      branch(A, int8_t(Bits), M68K_OP_BR_DISP_SIZE_BYTE);
+      return finish(Operation, 1, Byte);
+    }
+    uint16_t Disp;
+    if (!word(Disp))
+      return false;
+    branch(A, int16_t(Disp), M68K_OP_BR_DISP_SIZE_WORD);
+    return finish(Operation, 1, Word);
+  }
+
+  bool paired(Opcode Operation, m68k_cpu_size Width, bool Compare = false) {
+    if (Mode == 0) {
+      reg(A, dataReg(Y));
+      reg(B, dataReg(X));
+    } else {
+      const unsigned M = (Compare ? 3 : 4) << 3;
+      if (!ea(A, M | Y, PostInc | PreDec, Width) ||
+          !ea(B, M | X, PostInc | PreDec, Width))
+        return false;
+    }
+    return finish(Operation, 2, Width);
+  }
+
+  bool binary(Opcode Operation, unsigned Sources, unsigned Destinations) {
+    const bool ToEA = Bits & 0x0100;
+    reg(ToEA ? A : B, dataReg(X));
+    return ea(ToEA ? B : A, Bits, ToEA ? Destinations : Sources, Size) &&
+           finish(Operation, 2, Size);
+  }
+
+  bool addSubtractCompare(unsigned Major) {
+    const bool Compare = Major == 11;
+    if (!Size) {
+      const auto Width = OpMode == 3 ? Word : Long;
+      reg(B, addressReg(X));
+      if (!ea(A, Bits, All, Width))
+        return false;
+      if (Compare)
+        return finish({M68K_INS_CMPA, "cmpa"}, 2, Width);
+      return finish(Major == 9 ? Opcode{M68K_INS_SUBA, "suba"}
+                               : Opcode{M68K_INS_ADDA, "adda"},
+                    2, Width);
+    }
+    if (Compare) {
+      if (OpMode >= 4 && Mode == 1)
+        return paired({M68K_INS_CMPM, "cmpm"}, Size, true);
+      return binary(OpMode >= 4 ? Opcode{M68K_INS_EOR, "eor"}
+                                : Opcode{M68K_INS_CMP, "cmp"},
+                    All, DataAlterable);
+    }
+    if (OpMode >= 4 && Mode < 2)
+      return paired(Major == 9 ? Opcode{M68K_INS_SUBX, "subx"}
+                               : Opcode{M68K_INS_ADDX, "addx"},
+                    Size);
+    return binary(Major == 9 ? Opcode{M68K_INS_SUB, "sub"}
+                             : Opcode{M68K_INS_ADD, "add"},
+                  All, MemoryAlterable);
+  }
+
+  bool logical(bool GroupC) {
+    if (!Size) {
+      constexpr Opcode MulDiv[] = {{M68K_INS_DIVU, "divu"},
+                                   {M68K_INS_DIVS, "divs"},
+                                   {M68K_INS_MULU, "mulu"},
+                                   {M68K_INS_MULS, "muls"}};
+      reg(B, dataReg(X));
+      return ea(A, Bits, Data, Word) &&
+             finish(MulDiv[(GroupC ? 2 : 0) + (OpMode >> 2)], 2, Word);
+    }
+    if (OpMode == 4 && Mode < 2)
+      return paired(GroupC ? Opcode{M68K_INS_ABCD, "abcd"}
+                           : Opcode{M68K_INS_SBCD, "sbcd"},
+                    Byte);
+    if (GroupC && ((OpMode == 5 && Mode < 2) || (OpMode == 6 && Mode == 1))) {
+      reg(A, OpMode == 5 && Mode == 1 ? addressReg(X) : dataReg(X));
+      reg(B, Mode == 1 ? addressReg(Y) : dataReg(Y));
+      return finish({M68K_INS_EXG, "exg"}, 2, Long, false);
+    }
+    return binary(GroupC ? Opcode{M68K_INS_AND, "and"}
+                         : Opcode{M68K_INS_OR, "or"},
+                  Data, MemoryAlterable);
+  }
+
+  bool shift() {
+    constexpr Opcode Shifts[] = {
+        {M68K_INS_ASR, "asr"}, {M68K_INS_ASL, "asl"},   {M68K_INS_LSR, "lsr"},
+        {M68K_INS_LSL, "lsl"}, {M68K_INS_ROXR, "roxr"}, {M68K_INS_ROXL, "roxl"},
+        {M68K_INS_ROR, "ror"}, {M68K_INS_ROL, "rol"}};
+    if (!Size) {
+      if (Bits & 0x0800)
+        return false;
+      return ea(A, Bits, MemoryAlterable, Word) &&
+             finish(Shifts[(Bits >> 8) & 7], 1, Word);
+    }
+    if (Bits & 0x0020)
+      reg(A, dataReg(X));
+    else
+      immediate(A, X ? X : 8);
+    reg(B, dataReg(Y));
+    return finish(Shifts[((Mode & 3) << 1) | ((Bits >> 8) & 1)], 2, Size);
+  }
+
+  bool parse() {
+    const unsigned Major = Bits >> 12;
+    switch (Major) {
+    case 0:
+      return bitsOrImmediate();
+    case 1:
+    case 2:
+    case 3:
+      return move();
+    case 4:
+      return miscellaneous();
+    case 5:
+      return quickOrConditional();
+    case 6:
+      return relative();
+    case 7:
+      if (Bits & 0x0100)
+        return false;
+      immediate(A, uint8_t(Bits));
+      reg(B, dataReg(X));
+      return finish({M68K_INS_MOVEQ, "moveq"}, 2, Long, false);
+    case 8:
+    case 12:
+      return logical(Major == 12);
+    case 9:
+    case 11:
+    case 13:
+      return addSubtractCompare(Major);
+    case 14:
+      return shift();
+    default:
+      return false;
+    }
+  }
+};
+
+const char *regName(m68k_reg R) {
+  constexpr const char *Registers[] = {"d0", "d1", "d2", "d3", "d4", "d5",
+                                       "d6", "d7", "a0", "a1", "a2", "a3",
+                                       "a4", "a5", "a6", "a7"};
+  if (R >= M68K_REG_D0 && R <= M68K_REG_A7)
+    return Registers[R - M68K_REG_D0];
+  switch (R) {
+  case M68K_REG_PC:
+    return "pc";
+  case M68K_REG_USP:
+    return "usp";
+  case M68K_REG_SR:
+    return "sr";
+  case M68K_REG_CCR:
+    return "ccr";
+  default:
+    return "";
+  }
+}
+
+void printOperand(llvm::raw_ostream &OS, const Operand &O, uint32_t Address) {
+  switch (O.type) {
+  case M68K_OP_REG:
+    OS << regName(O.reg);
+    return;
+  case M68K_OP_IMM:
+    OS << "#$" << llvm::format_hex_no_prefix(O.imm, 1);
+    return;
+  case M68K_OP_BR_DISP:
+    OS << '$'
+       << llvm::format_hex_no_prefix(uint32_t(Address + 2 + O.br_disp.disp), 1);
+    return;
+  case M68K_OP_REG_BITS: {
+    if (!O.register_bits) {
+      OS << "#0";
+      return;
+    }
+    bool First = true;
+    for (unsigned K = 0; K < 16; ++K) {
+      if (!(O.register_bits & (1u << K)))
+        continue;
+      if (!First)
+        OS << '/';
+      OS << regName(m68k_reg(M68K_REG_D0 + K));
+      First = false;
+    }
+    return;
+  }
+  case M68K_OP_MEM:
+    break;
+  default:
+    return;
+  }
+  const auto &M = O.mem;
+  switch (O.address_mode) {
+  case M68K_AM_ABSOLUTE_DATA_SHORT:
+  case M68K_AM_ABSOLUTE_DATA_LONG:
+    OS << '$' << llvm::format_hex_no_prefix(M.address, 1)
+       << (O.address_mode == M68K_AM_ABSOLUTE_DATA_SHORT ? ".w" : ".l");
+    return;
+  case M68K_AM_REGI_ADDR_PRE_DEC:
+    OS << '-';
+    break;
+  case M68K_AM_REGI_ADDR_DISP:
+  case M68K_AM_PCI_DISP:
+  case M68K_AM_AREGI_INDEX_8_BIT_DISP:
+  case M68K_AM_PCI_INDEX_8_BIT_DISP:
+    OS << M.disp;
+    break;
+  default:
+    break;
+  }
+  OS << '(' << regName(M.base_reg);
+  if (M.index_reg != M68K_REG_INVALID)
+    OS << ',' << regName(M.index_reg) << (M.index_size ? ".l" : ".w");
+  OS << ')';
+  if (O.address_mode == M68K_AM_REGI_ADDR_POST_INC)
+    OS << '+';
+}
+
+void print(const Reader &R, cs_insn &Insn) {
+  const auto Width = R.D.op_size.cpu_size;
+  const char *Suffix = !R.Suffix       ? ""
+                       : Width == Byte ? ".b"
+                       : Width == Word ? ".w"
+                                       : ".l";
+  std::snprintf(Insn.mnemonic, sizeof(Insn.mnemonic), "%s%s", R.Op.Name,
+                Suffix);
+  llvm::SmallString<sizeof(Insn.op_str)> Text;
+  llvm::raw_svector_ostream OS(Text);
+  for (unsigned I = 0; I < R.D.op_count; ++I) {
+    if (I)
+      OS << ", ";
+    printOperand(OS, R.D.operands[I], Insn.address);
+  }
+  const size_t Size = std::min(Text.size(), sizeof(Insn.op_str) - 1);
+  std::memcpy(Insn.op_str, Text.data(), Size);
+  Insn.op_str[Size] = 0;
+}
+
+} // namespace
+
+bool decode(llvm::ArrayRef<uint8_t> Code, uint32_t Address, cs_insn &Insn,
+            bool Text) {
+  Insn.size = 0;
+  Insn.id = M68K_INS_INVALID;
+  if (!Insn.detail || (Address & 1) || Code.size() < sizeof(uint16_t))
+    return false;
+  auto &D = Insn.detail->m68k;
+  D = {};
+  Reader R{Code, D};
+  if (!R.parse() || R.Cursor - 1 > UINT32_MAX - Address)
+    return false;
+  Insn.alias_id = 0;
+  Insn.is_alias = Insn.usesAliasDetails = false;
+  Insn.detail->regs_read_count = Insn.detail->regs_write_count = 0;
+  Insn.detail->groups_count = 0;
+  Insn.detail->writeback = false;
+  Insn.address = Address;
+  Insn.size = R.Cursor;
+  Insn.id = R.Op.Id;
+  Insn.illegal = false;
+  std::memcpy(Insn.bytes, Code.data(), R.Cursor);
+  if (Text)
+    print(R, Insn);
+  else {
+    Insn.mnemonic[0] = 0;
+    Insn.op_str[0] = 0;
+  }
+  return true;
+}
+
+} // namespace neverd::m68k

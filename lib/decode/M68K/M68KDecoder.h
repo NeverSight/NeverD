@@ -1,0 +1,28 @@
+//===- M68KDecoder.h - Base 68000 instruction decoder ------------*- C++
+//-*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Decode complete 68000 instructions into NeverD's physical operand records.
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_DECODE_M68K_M68KDECODER_H
+#define NEVERD_LIB_DECODE_M68K_M68KDECODER_H
+
+#include "capstone/capstone.h"
+#include "llvm/ADT/ArrayRef.h"
+
+#include <cstdint>
+
+namespace neverd::m68k {
+
+/// The caller owns the instruction and its detail buffer. A failed decode
+/// publishes no size and must not be used for control flow or lifting.
+bool decode(llvm::ArrayRef<uint8_t> Code, uint32_t Address, cs_insn &Insn,
+            bool Text);
+
+} // namespace neverd::m68k
+
+#endif // NEVERD_LIB_DECODE_M68K_M68KDECODER_H

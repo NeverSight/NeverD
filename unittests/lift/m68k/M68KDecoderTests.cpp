@@ -1,0 +1,151 @@
+//===- M68KDecoderTests.cpp - 68000 physical instruction records ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Exercise the base 68000 formats without requiring a Capstone backend.
+//===----------------------------------------------------------------------===//
+
+#include "../../../lib/decode/M68K/M68KDecoder.h"
+#include "gtest/gtest.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Endian.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace {
+using namespace neverd;
+
+class M68KDecoder : public testing::Test {
+protected:
+  cs_insn I{};
+  cs_detail Detail{};
+
+  void SetUp() override { I.detail = &Detail; }
+
+  bool decode(llvm::ArrayRef<uint8_t> Bytes, uint32_t Address = 0x1000,
+              bool Text = true) {
+    return m68k::decode(Bytes, Address, I, Text);
+  }
+};
+
+TEST_F(M68KDecoder, ChecksBothOperandsBeforePublishing) {
+  const uint8_t Bytes[] = {0x23, 0xfc, 0x12, 0x34, 0x56,
+                           0x78, 0x98, 0x76, 0x54, 0x32};
+  ASSERT_TRUE(decode(Bytes));
+  EXPECT_EQ(I.id, M68K_INS_MOVE);
+  EXPECT_EQ(I.size, sizeof(Bytes));
+  EXPECT_STREQ(I.mnemonic, "move.l");
+  EXPECT_STREQ(I.op_str, "#$12345678, $98765432.l");
+  const auto &D = Detail.m68k;
+  ASSERT_EQ(D.op_count, 2);
+  EXPECT_EQ(D.operands[0].imm, 0x12345678u);
+  EXPECT_EQ(D.operands[1].mem.address, 0x98765432u);
+  for (size_t N = 0; N < sizeof(Bytes); ++N) {
+    EXPECT_FALSE(decode({Bytes, N})) << N;
+    EXPECT_EQ(I.size, 0);
+    EXPECT_EQ(I.id, M68K_INS_INVALID);
+  }
+  EXPECT_FALSE(decode(Bytes, 1));
+  EXPECT_FALSE(decode(Bytes, UINT32_MAX - 7));
+  EXPECT_TRUE(decode(Bytes, UINT32_MAX - 9));
+  I.detail = nullptr;
+  EXPECT_FALSE(decode(Bytes));
+}
+
+TEST_F(M68KDecoder, KeepsBaseCoreDisplacementsAndRejectsLaterExtensions) {
+  ASSERT_TRUE(decode({0x60, 0xff, 0, 0, 0, 2}));
+  EXPECT_EQ(I.size, 2);
+  EXPECT_EQ(Detail.m68k.operands[0].br_disp.disp, -1);
+  EXPECT_STREQ(I.op_str, "$1001");
+
+  ASSERT_TRUE(decode({0x4e, 0xfb, 0x98, 0x80}));
+  const auto &Indexed = Detail.m68k.operands[0];
+  EXPECT_EQ(Indexed.address_mode, M68K_AM_PCI_INDEX_8_BIT_DISP);
+  EXPECT_EQ(Indexed.mem.base_reg, M68K_REG_PC);
+  EXPECT_EQ(Indexed.mem.index_reg, M68K_REG_A1);
+  EXPECT_EQ(Indexed.mem.index_size, 1);
+  EXPECT_EQ(Indexed.mem.disp, -128);
+  EXPECT_STREQ(I.op_str, "-128(pc,a1.l)");
+  EXPECT_FALSE(decode({0x4e, 0xfb, 0x9a, 0x80})); // scaled
+  EXPECT_FALSE(decode({0x4e, 0xfb, 0x99, 0x10})); // full extension
+  EXPECT_FALSE(decode({0x4e, 0x74, 0, 2}));       // RTD
+}
+
+TEST_F(M68KDecoder, RejectsImpossibleAddressesBeforeLifting) {
+  EXPECT_FALSE(decode({0x10, 0x08}));             // MOVE.B A0,D0
+  EXPECT_FALSE(decode({0x51, 0x08}));             // SUBQ.B #8,A0
+  EXPECT_FALSE(decode({0x50, 0x08}));             // ADDQ.B #8,A0
+  EXPECT_FALSE(decode({0x4e, 0x9f}));             // JSR (SP)+
+  EXPECT_FALSE(decode({0x08, 0x3c, 0, 1, 0, 1})); // static BTST of immediate
+  EXPECT_FALSE(decode({0x4c, 0xe0, 0, 1})); // MOVEM load with predecrement
+  EXPECT_FALSE(decode({0x48, 0xd8, 0, 1})); // MOVEM store with postincrement
+  EXPECT_TRUE(decode({0x51, 0x48}));        // SUBQ.W #8,A0
+  EXPECT_TRUE(decode({0x01, 0x3c, 0, 1}));  // dynamic BTST of immediate
+  EXPECT_TRUE(decode({0x4e, 0x90}));        // JSR (A0)
+}
+
+TEST_F(M68KDecoder, NormalizesMasksAndPreservesAddressSideEffects) {
+  ASSERT_TRUE(decode({0x48, 0xe7, 0xc0, 0x40}));
+  EXPECT_STREQ(I.op_str, "d0/d1/a1, -(a7)");
+  const auto &D = Detail.m68k;
+  EXPECT_EQ(D.operands[0].register_bits, 0x203u);
+  ASSERT_TRUE(decode({0x4c, 0xdf, 0x02, 0x03}));
+  EXPECT_EQ(D.operands[1].register_bits, 0x203u);
+  EXPECT_STREQ(I.op_str, "(a7)+, d0/d1/a1");
+  ASSERT_TRUE(decode({0xdf, 0x0f}));
+  EXPECT_EQ(I.id, M68K_INS_ADDX);
+  for (const auto &O : llvm::ArrayRef(D.operands).take_front(2)) {
+    EXPECT_EQ(O.type, M68K_OP_MEM);
+    EXPECT_EQ(O.mem.base_reg, M68K_REG_A7);
+    EXPECT_EQ(O.address_mode, M68K_AM_REGI_ADDR_PRE_DEC);
+  }
+  ASSERT_TRUE(decode({0x08, 0x00, 0, 31}));
+  EXPECT_EQ(D.op_size.cpu_size, M68K_CPU_SIZE_LONG);
+  ASSERT_TRUE(decode({0x08, 0x10, 0, 31}));
+  EXPECT_EQ(D.op_size.cpu_size, M68K_CPU_SIZE_BYTE);
+}
+
+TEST_F(M68KDecoder, ReuseDoesNotLeakPrintedOrImplicitOperands) {
+  ASSERT_TRUE(decode({0x4e, 0xfb, 0x98, 0x80}));
+  I.alias_id = 1;
+  I.usesAliasDetails = I.is_alias = I.illegal = true;
+  Detail.writeback = true;
+  Detail.groups_count = Detail.regs_read_count = Detail.regs_write_count = 1;
+  ASSERT_TRUE(decode({0x70, 0xff}, 0x1002, false));
+  EXPECT_EQ(I.id, M68K_INS_MOVEQ);
+  EXPECT_EQ(I.address, 0x1002u);
+  EXPECT_EQ(I.alias_id, 0u);
+  EXPECT_FALSE(I.usesAliasDetails || I.is_alias || I.illegal);
+  EXPECT_STREQ(I.mnemonic, "");
+  EXPECT_STREQ(I.op_str, "");
+  EXPECT_FALSE(Detail.writeback);
+  EXPECT_EQ(Detail.groups_count, 0);
+  EXPECT_EQ(Detail.regs_read_count, 0);
+  EXPECT_EQ(Detail.regs_write_count, 0);
+  EXPECT_EQ(Detail.m68k.operands[0].imm, 0xffu);
+  EXPECT_EQ(Detail.m68k.operands[1].reg, M68K_REG_D0);
+}
+
+TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
+  // $0012 is a legal brief extension, nonempty mask and immediate. For each
+  // primary word, truncation by even a single byte must invalidate the result.
+  std::array<uint8_t, 10> Code = {0, 0, 0, 18, 0, 18, 0, 18, 0, 18};
+  for (unsigned Word = 0; Word <= UINT16_MAX; ++Word) {
+    llvm::support::endian::write16be(Code.data(), Word);
+    if (!decode(Code, 0, false))
+      continue;
+    const unsigned Width = I.size;
+    ASSERT_GE(Width, 2u) << Word;
+    ASSERT_LE(Width, Code.size()) << Word;
+    ASSERT_EQ(Width & 1, 0u) << Word;
+    EXPECT_FALSE(decode({Code.data(), Width - 1}, 0, false)) << Word;
+    EXPECT_TRUE(decode({Code.data(), Width}, 0, false)) << Word;
+  }
+}
+
+} // namespace
