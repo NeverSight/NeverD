@@ -15,6 +15,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MemoryBufferRef.h"
@@ -421,16 +422,18 @@ IndexedARMCode indexedARMCode(bool Branches) {
           0xe12fff1e}; // callee: mov r0, #42; bx lr
 }
 
-BinaryImage indexedARMImage(const IndexedARMCode &Code) {
+BinaryImage indexedARMImage(llvm::ArrayRef<uint32_t> Code) {
   BinaryImage Img;
   Img.Arch = Arch::ARM;
   Img.Bits = Bitness::Bits32;
   Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
   Img.Entry = Img.Base = 0x1000;
   std::vector<uint8_t> Bytes(Code.size() * sizeof(uint32_t));
   for (size_t I = 0; I < Code.size(); ++I)
     writeLE<uint32_t>(&Bytes[I * sizeof(uint32_t)], Code[I]);
   Img.Segments.push_back(makeExecutableSegment(Img.Base, Bytes));
+  Img.Segments.back().FileSz = Bytes.size();
   Img.ARMCodeModeEntries.emplace(Img.Base, InstructionMode::ARM);
   return Img;
 }
@@ -651,6 +654,144 @@ TEST(FunctionDiscoveryARM, IndexedARMTransfersRejectOverlappingRelocations) {
       EXPECT_TRUE(F.ValueDispatches.empty());
     }
   }
+}
+
+// A byte at the index counts A32 instructions from the PC of the ADD.
+// The table base can be formed on either side of the range check.
+using ByteARMCode = std::array<uint32_t, 17>;
+
+ByteARMCode byteARMCode(bool Before, bool Literal) {
+  ByteARMCode Code = {0xe1a01000, // mov r1, r0
+                      0xe3510002, // cmp r1, #2
+                      0x8a000008, // bhi default
+                      Literal ? 0xe59f202cu
+                              : 0xe28f2004u, // ldr r2, pointer or adr r2, table
+                      0xe7d21001,            // ldrb r1, [r2, r1]
+                      0xe08ff101,            // add pc, pc, r1, lsl #2
+                      0x00030300,            // 0, 3, 3, padding
+                      0xe92d4010,            // push {r4, lr}
+                      0xeb000004,            // bl 0x1038
+                      0xe8bd8010,            // pop {r4, pc}
+                      0xe2800014,            // add r0, r0, #20
+                      0xe12fff1e,            // bx lr
+                      0xe3a00003,            // default
+                      0xe12fff1e,
+                      0xe3a0002a, // hidden
+                      0xe12fff1e,
+                      0x1018}; // pointer
+  if (Before) {
+    Code[1] = Literal ? 0xe59f2034 : 0xe28f200c;
+    Code[2] = 0xe3510002;
+    Code[3] = 0x8a000007;
+  }
+  return Code;
+}
+
+TEST(FunctionDiscoveryARM, WordScaledByteTablesExposeTheCaseOnlyCall) {
+  for (bool Before : {false, true}) {
+    SCOPED_TRACE(Before);
+    for (bool Literal : {false, true}) {
+      SCOPED_TRACE(Literal);
+      auto Img = indexedARMImage(byteARMCode(Before, Literal));
+      ARMModeDiscovery Discovery(Img);
+      if (llvm::Error Err = Discovery.discover())
+        FAIL() << llvm::toString(std::move(Err));
+      EXPECT_FALSE(Img.instructionModeAt(0x1018));
+      for (va_t At : {0x101c, 0x1028, 0x1030, 0x1038})
+        EXPECT_EQ(Img.instructionModeAt(At), InstructionMode::ARM) << At;
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto Functions = FuncDetector().detect(Img, Dec);
+      EXPECT_EQ(std::count_if(Functions.begin(), Functions.end(),
+                              [](const auto &F) { return F.first == 0x1038; }),
+                1);
+    }
+  }
+}
+
+TEST(FunctionDiscoveryARM, SlidingImagesKeepOnlyRelativeInlineTables) {
+  auto Check = [](BinaryImage Img, va_t Case, bool Relative) {
+    Img.LoadsAtLinkAddress = false;
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_EQ(Img.instructionModeAt(Case).has_value(), Relative);
+  };
+  for (bool Relative : {false, true}) {
+    SCOPED_TRACE(Relative);
+    Check(indexedARMImage(indexedARMCode(Relative)), 0x1018, Relative);
+    for (bool Before : {false, true})
+      Check(indexedARMImage(byteARMCode(Before, !Relative)), 0x101c, Relative);
+  }
+}
+
+TEST(FunctionDiscoveryARM, WordScaledByteTablesRequireUnchangedOperands) {
+  auto Check = [](BinaryImage Img) {
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_FALSE(Img.instructionModeAt(0x101c));
+    EXPECT_FALSE(Img.instructionModeAt(0x1038));
+  };
+  auto Change = [&](unsigned Index, uint32_t Word) {
+    SCOPED_TRACE(Word);
+    auto Code = byteARMCode(false, false);
+    Code[Index] = Word;
+    Check(indexedARMImage(Code));
+  };
+  Change(1, 0xe3500002); // compare a different register
+  Change(2, 0x1a000008); // bne does not bound the index
+  Change(3, 0xe28f1004); // overwrite the index
+  Change(3, 0xe28e2004); // LR is not a known address
+  Change(4, 0xe7d21000); // unchecked index
+  Change(4, 0xe7d31001); // unknown base
+  Change(4, 0xe7d21081); // scaled load
+  Change(4, 0x17d21001); // conditional load
+  Change(5, 0xe08ff081); // wrong scale
+  Change(5, 0xe08ff102); // add the base instead of the byte
+  Change(6, 0x00ff0300); // last slot is outside the image
+  for (va_t At : {0x1004, 0x1010, 0x1018, 0x101a, 0x103f, 0x1040}) {
+    SCOPED_TRACE(At);
+    auto Img = indexedARMImage(byteARMCode(false, true));
+    Img.Relocations.emplace_back().Address = At;
+    Check(std::move(Img));
+  }
+  auto Short = indexedARMImage(byteARMCode(false, true));
+  Short.Segments.front().FileSz -= 1;
+  Check(std::move(Short));
+  auto Header = indexedARMImage(byteARMCode(false, false));
+  auto &ELF = Header.ELFMetadata.emplace();
+  ELF.ProgramHeaderFileOffset = 0x1a;
+  ELF.ProgramHeaderEntrySize = 32;
+  ELF.ProgramHeaders.emplace_back();
+  Check(std::move(Header));
+  auto Overlap = indexedARMImage(byteARMCode(false, false));
+  const uint8_t Other[] = {7};
+  Overlap.Segments.push_back(makeExecutableSegment(0x101a, Other));
+  Check(std::move(Overlap));
+  auto Aliased = byteARMCode(false, false);
+  Aliased[6] = 0xea030300; // the word at the byte table also spells a B
+  auto Entry = indexedARMImage(Aliased);
+  Entry.ARMCodeModeEntries.emplace(0x1018, InstructionMode::ARM);
+  Check(std::move(Entry));
+  auto Writable = indexedARMImage(byteARMCode(false, false));
+  Writable.Segments.front().Flags = SegmentFlags::Readable |
+                                    SegmentFlags::Writable |
+                                    SegmentFlags::Executable;
+  Check(std::move(Writable));
+  auto Moved = indexedARMImage(byteARMCode(false, true));
+  Moved.CodePtrRelocSlots.insert(0x1040);
+  Check(std::move(Moved));
+  auto Runtime = indexedARMImage(byteARMCode(true, false));
+  Runtime.RuntimeCallablePointerSlots.push_back(
+      {0x1018, RuntimeCallablePointerSlotKind::ELFLazyResolver});
+  Check(std::move(Runtime));
+  auto Unlinked = indexedARMImage(byteARMCode(false, false));
+  Unlinked.IsRelocatable = true;
+  Check(std::move(Unlinked));
+  auto Thumb = indexedARMImage(byteARMCode(true, true));
+  Thumb.ARMCodeModeEntries.emplace(0x1028, InstructionMode::Thumb);
+  Check(std::move(Thumb));
 }
 
 TEST(FunctionDiscoveryThumb, UndefinedAliasesStopReachableModeDiscovery) {
