@@ -1022,6 +1022,34 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       std::set<va_t> DeclaredPairs, ExternalPairs;
       if (LinuxCalls && StackProjection == MedStackProjection::Source) {
         const bool Embedded = Img.hasSection(".debug_aranges");
+        auto Omitted = [&](va_t Target) {
+          return !ByEntry.contains(Target) &&
+                 !Result.CallUserPrototypes.count(Target);
+        };
+        auto FixedNullaryPair = [&](va_t Target) {
+          const auto It = LinuxCalls->Direct.find(Target);
+          return It != LinuxCalls->Direct.end() &&
+                 LinuxCalls->Pairs.contains(Target) &&
+                 It->second.Arguments.Parameters.empty() &&
+                 It->second.Result == TRI.IntReturnReg;
+        };
+        // A selected slot has no C definition. Require its own lift to
+        // carry the fixed provider's pair on the tagged tail transfer.
+        // The all-exit proof still has to find the high word below.
+        auto FixedSlot = [&](const MedFunc &F) {
+          if (F.Blocks.size() != 1 || LinuxCalls->Direct.contains(F.Entry))
+            return false;
+          const auto Initial = x86LinuxStaticCallTarget(Img, F.Entry);
+          if (!Initial || !Omitted(*Initial) || !FixedNullaryPair(*Initial))
+            return false;
+          return llvm::any_of(F.Blocks.front().Ops, [&](const MedOp &Op) {
+            return Op.Addr == F.Entry && Op.Opcode == NdOp::CALL &&
+                   Op.IsTailCall && !Op.SourceCallHint && Op.NumInputs == 1 &&
+                   Op.Inputs[0].isConst() &&
+                   Op.Inputs[0].ConstVal == *Initial &&
+                   Op.Output.Size == 2 * TRI.integerReturnWordBytes();
+          });
+        };
         std::vector<va_t> Candidates;
         for (const auto &[Entry, F] : ByEntry) {
           if (!F->CompleteLiftCoverage || !canInferPair(*F) ||
@@ -1029,7 +1057,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             continue;
           // A known scalar pair need not have a fixed parameter list.
           // It supplies demand only; every exit still needs a producer.
-          if (LinuxCalls->Pairs.contains(Entry))
+          if (LinuxCalls->Pairs.contains(Entry) || FixedSlot(*F))
             DeclaredPairs.insert(Entry);
           else if (Embedded)
             Candidates.push_back(Entry);
@@ -1046,10 +1074,6 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         if (!DeclaredPairs.empty()) {
           Candidates.clear();
           std::vector<std::pair<va_t, va_t>> StaticCalls;
-          auto Omitted = [&](va_t Target) {
-            return !ByEntry.contains(Target) &&
-                   !Result.CallUserPrototypes.count(Target);
-          };
           for (va_t Entry : DeclaredPairs)
             for (const auto &Block : ByEntry.at(Entry)->Blocks)
               for (const auto &Op : Block.Ops) {
@@ -1082,11 +1106,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           std::erase_if(StaticCalls, [&](const auto &Call) {
             // A fixed nullary clock ABI already describes the initial
             // provider. Do not look past an incompatible fixed contract.
-            if (const auto It = LinuxCalls->Direct.find(Call.second);
-                It != LinuxCalls->Direct.end())
-              return !LinuxCalls->Pairs.contains(Call.second) ||
-                     !It->second.Arguments.Parameters.empty() ||
-                     It->second.Result != TRI.IntReturnReg;
+            if (LinuxCalls->Direct.contains(Call.second))
+              return !FixedNullaryPair(Call.second);
             return !ExternalPairs.contains(Call.second);
           });
           for (const auto &Call : StaticCalls)

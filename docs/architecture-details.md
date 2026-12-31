@@ -24599,9 +24599,12 @@ buffers return a 64-bit timestamp both with and without a CPU argument.
 
 For an argument-free i386 static call, an indexed, unmodified jump slot
 and an independent declaration for the linked target can corroborate a
-declared two-word wrapper. Do not chase additional slots or replace the
-dynamic dispatch. If a later void call intervenes, require preservation
-of both words and the same SSA result at the return.
+declared two-word wrapper. When projecting the slot itself, require its
+own tail call to carry both words from a fixed, argument-free provider
+outside the selection. Check both result registers at every exit, even
+when the caller is also selected. Do not chase additional slots or
+replace the dynamic dispatch. If a later void call intervenes, require
+preservation of both words and the same SSA result at the return.
 
 Reading EDX to *preserve* bytes while updating DL does not prove a
 second return word. Trace demand through masks, slices and constant

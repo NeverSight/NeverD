@@ -7717,6 +7717,28 @@ TEST(X86LinuxKernelSource, I386FixedClockThroughStaticCall) {
       EXPECT_FALSE(C.contains("native_sched_clock(")) << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
     });
+    // The slot itself has no C definition. Selecting it must not lose
+    // the high half, with or without its caller in the same unit.
+    if (Wide)
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_TRUE(F.ReturnType);
+            EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+            EXPECT_TRUE(C.contains("int64_t __SCT__pv_sched_clock("))
+                << C.str();
+            EXPECT_TRUE(C.contains("__attribute__((noinline))")) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Entry + 10);
+    I.Entry = Entry + 10;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.Entry, Entry + 10);
+      ASSERT_TRUE(F.ReturnType);
+      EXPECT_EQ(F.ReturnType->Size, Wide ? 8u : 4u) << C.str();
+      EXPECT_TRUE(C.contains(Provider)) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
   };
   Check("native_sched_clock", true, true);
   Check("native_sched_clock", false, false);
