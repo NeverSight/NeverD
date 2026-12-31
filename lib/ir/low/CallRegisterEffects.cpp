@@ -9,6 +9,7 @@
 #include "../CallbackReturnPath.h"
 #include "ArgumentRegisterOrigins.h"
 #include "BodyBlockIndex.h"
+#include "CallArgumentSlots.h"
 #include "NumberResult.h"
 #include "StackAddressFlow.h"
 #include "X86/X64ArgumentBytes.h"
@@ -1875,73 +1876,80 @@ bool loadsStackPointerBefore(const BinaryImage &Img, const LowBlock &Block,
   return false;
 }
 
-/// The integer argument registers the unknown call at op \p Call of \p Block
-/// passes on as they reached its setup: those below the highest one the
-/// setup writes and does not read again itself, where the setup leaves them
-/// alone.  A compiler sets a call's arguments before it; one it leaves in
-/// place below one it sets is the caller's own, as `sqlite3AuthCheck` loads
-/// the authorizer's context into RDI and RCX's successor R9 and leaves the
-/// four between as it got them.  A register the setup writes and then reads
-/// holds the function's own value, a base the target is loaded through or
-/// the target itself, and proves nothing below it.  On Windows x64 the two
-/// banks share their positions: one whose vector register the setup writes
-/// passes that, and no integer register the caller was entered with.
-std::vector<uint64_t> forwardedArgumentRegisters(const BinaryImage &Img,
-                                                 const LowBlock &Block,
-                                                 size_t Call) {
-  const llvm::ArrayRef<uint64_t> Arguments =
-      getTargetRegInfo(Img.Arch)
-          .integerArgumentLayout(Img.abiFormat())
-          .Registers;
-  size_t Begin = 0;
-  for (size_t I = Call; I-- > 0;)
-    if (Block.Ops[I].Opcode == NdOp::CALL ||
-        Block.Ops[I].Opcode == NdOp::INDIR_CALL) {
-      Begin = I + 1;
-      break;
+/// Record the registers the call at op \p Call forwards unchanged. A
+/// register the setup writes and then reads, e.g. to load the target, does
+/// not establish an earlier position. Win64 shares integer and vector
+/// positions, so a scalar written only for this call can establish one too.
+void readForwardedArguments(const BinaryImage &Img, const LowBlock &Block,
+                            size_t Call, GPRReadWidths &Reads) {
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Format = Img.abiFormat();
+  const auto Arguments = TRI.integerArgumentLayout(Format).Registers;
+  const auto Vectors = Img.Arch == Arch::X64 && Format == BinaryFormat::COFF
+                           ? TRI.floatingParamRegs(Format)
+                           : llvm::ArrayRef<uint64_t>();
+  const auto &Target = Block.Ops[Call];
+  const bool Shared = !Vectors.empty() && Block.ExceptionalPreds.empty() &&
+                      Target.NumInputs == 1 && !Target.Inputs[0].isConst();
+
+  // The first write encountered walking backwards is the reaching one.
+  // Inputs of that same operation read the old value, so process them last.
+  GPRFamilyMask Written = 0, Read = 0, Set = 0;
+  uint8_t VectorWritten = 0, VectorRead = 0;
+  int LastScalar = -1;
+  for (size_t I = Call + 1; I-- > 0;) {
+    const auto &Op = Block.Ops[I];
+    if (I != Call) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        break;
+      if (Op.Output.isReg()) {
+        if (const auto Family = gprFamilyOf(Img.Arch, Op.Output.Offset)) {
+          const auto Bit = GPRFamilyMask{1} << *Family;
+          if (!((Written | Read) & Bit))
+            Set |= Bit;
+          Written |= Bit;
+        } else if (!Vectors.empty()) {
+          const auto It = llvm::find(Vectors, Op.Output.Offset);
+          if (It != Vectors.end()) {
+            const auto Slot = static_cast<int>(It - Vectors.begin());
+            const auto Bit = 1u << Slot;
+            if (Shared && Slot > LastScalar && Slot > 0 &&
+                !((VectorWritten | VectorRead) & Bit)) {
+              const auto Bytes =
+                  call_argument_detail::scalarBytes(Block.Ops, I);
+              if (Bytes == sizeof(float) || Bytes == sizeof(double))
+                LastScalar = Slot;
+            }
+            VectorWritten |= Bit;
+          }
+        }
+      }
     }
-  const auto Position = [&](const NdVar &V) -> int {
-    if (!V.isReg())
-      return -1;
-    const std::optional<unsigned> Family = gprFamilyOf(Img.Arch, V.Offset);
-    if (!Family)
-      return -1;
-    for (size_t K = 0; K < Arguments.size(); ++K)
-      if (Arguments[K] / 8 == *Family)
-        return static_cast<int>(K);
-    return -1;
-  };
-  const llvm::ArrayRef<uint64_t> SharedVectors =
-      Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF
-          ? getTargetRegInfo(Img.Arch).floatingParamRegs(Img.abiFormat())
-          : llvm::ArrayRef<uint64_t>();
-  std::vector<bool> Written(Arguments.size()), ReadAgain(Arguments.size()),
-      VectorWritten(Arguments.size());
-  for (size_t I = Begin; I <= Call && I < Block.Ops.size(); ++I) {
-    const LowOp &Op = Block.Ops[I];
-    for (unsigned In = 0; In < Op.NumInputs; ++In)
-      if (const int K = Position(Op.Inputs[In]); K >= 0 && Written[K])
-        ReadAgain[K] = true;
-    if (I == Call)
-      break;
-    if (const int K = Position(Op.Output); K >= 0) {
-      Written[K] = true;
-      ReadAgain[K] = false;
+    for (unsigned In = 0; In < Op.NumInputs; ++In) {
+      const NdVar &V = Op.Inputs[In];
+      if (!V.isReg())
+        continue;
+      if (const auto Family = gprFamilyOf(Img.Arch, V.Offset))
+        Read |= GPRFamilyMask{1} << *Family;
+      else if (Shared && V.Offset >= Vectors.front())
+        if (const auto Slot =
+                call_argument_detail::registerOf(Vectors, TRI.VecRegStride, V))
+          VectorRead |= 1u << *Slot;
     }
-    if (Op.Output.isReg())
-      if (const auto *At = llvm::find(SharedVectors, Op.Output.Offset);
-          At != SharedVectors.end())
-        VectorWritten[At - SharedVectors.begin()] = true;
   }
-  int Highest = -1;
-  for (size_t K = 0; K < Arguments.size(); ++K)
-    if (Written[K] && !ReadAgain[K])
-      Highest = static_cast<int>(K);
-  std::vector<uint64_t> Forwarded;
-  for (int K = 0; K < Highest; ++K)
-    if (!Written[K] && !VectorWritten[K])
-      Forwarded.push_back(Arguments[K]);
-  return Forwarded;
+  // An untouched lower slot carries an incoming word only when a later
+  // position is established. A vector write occupies its entire slot.
+  bool Later = false;
+  for (size_t K = Arguments.size(); K-- > 0;) {
+    const auto Family = gprFamilyOf(Img.Arch, Arguments[K]);
+    if (!Family)
+      continue;
+    const auto Bit = GPRFamilyMask{1} << *Family;
+    if (Later && !(Written & Bit) &&
+        (K >= Vectors.size() || !((VectorWritten >> K) & 1)))
+      addRead(Img.Arch, Reads, Arguments[K], familyBytes(*Family));
+    Later |= (Set & Bit) || static_cast<int>(K) == LastScalar;
+  }
 }
 
 /// otherwise take to change them.
@@ -3460,9 +3468,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         // A call that returns passes on the argument registers its setup
         // leaves alone below one it sets; Go code sets Go's.
         if (!TailCall && !Img.ExceptionMetadata.GoModule)
-          for (const uint64_t Register :
-               forwardedArgumentRegisters(Img, Block, I))
-            addRead(Img.Arch, Step.Reads, Register, 8);
+          readForwardedArguments(Img, Block, I, Step.Reads);
         if (DirectTarget &&
             !importCalleeName(Img, Op.Inputs[0].Offset).empty() &&
             !importOwnRoutine(Img, ArgumentSources, Op.Inputs[0].Offset))

@@ -31,6 +31,7 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
+#include "neverd/ir/intrinsics/X86/X86RegisterShuffle.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/LowArchitecturalValue.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
@@ -722,6 +723,23 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // These register-only executors validate their operands and memory tags.
   if (Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto Shuffle = x86RegisterShuffle(Id)) {
+      const auto Vector = [](const NdVar &V) {
+        return V.isReg() || V.isTemp();
+      };
+      if (Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
+          !Shuffle->matches(Op, Img.Arch, Vector,
+                            [](const NdVar &V) { return V.Offset; }) ||
+          !knownOperandBytes(Op.Inputs[1], 0, Op.Output.Size) ||
+          !knownOperandBytes(Op.Inputs[2], 0, Op.Output.Size))
+        return false;
+      writeOutputBytes(
+          Op.Output,
+          shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
+                          readOperandBytes(Op.Inputs[2]),
+                          Shuffle->Immediate ? Op.Inputs[3].Offset : 0));
+      return true;
+    }
     switch (Id) {
     case Intrinsic::X86_SaddSat:
     case Intrinsic::X86_UaddSat:
@@ -749,42 +767,6 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       const auto Result = Add ? (Signed ? A.sadd_sat(B) : A.uadd_sat(B))
                               : (Signed ? A.ssub_sat(B) : A.usub_sat(B));
       writeOutput(Op.Output, Result.getZExtValue());
-      return true;
-    }
-    case Intrinsic::Unpcklps:
-    case Intrinsic::Unpckhps:
-    case Intrinsic::Unpcklpd:
-    case Intrinsic::Unpckhpd:
-    case Intrinsic::Pshufb:
-    case Intrinsic::Palignr:
-    case Intrinsic::Permd:
-    case Intrinsic::Perm2f128:
-    case Intrinsic::Shufps: {
-      const bool HasImmediate = Id == Intrinsic::Palignr ||
-                                Id == Intrinsic::Shufps ||
-                                Id == Intrinsic::Perm2f128;
-      const unsigned Width = Op.Output.Size;
-      if ((Id == Intrinsic::Permd && Width == 16) ||
-          (Id == Intrinsic::Perm2f128 && Width != 32))
-        return false;
-      if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
-          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-          Op.MemoryOrdering != NdMemoryOrdering::None ||
-          (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-          (Width != 16 && Width != 32 && Width != 64) ||
-          Op.NumInputs != (HasImmediate ? 4 : 3) || Op.Inputs[0].Size != 2 ||
-          Op.Inputs[0].Offset != static_cast<uint64_t>(Id) ||
-          (HasImmediate && (!Op.Inputs[3].isConst() || Op.Inputs[3].Size != 1 ||
-                            Op.Inputs[3].Offset > UINT8_MAX)))
-        return false;
-      for (const auto &V : {Op.Inputs[1], Op.Inputs[2]})
-        if (V.Size != Width || (!V.isReg() && !V.isTemp()) ||
-            !knownOperandBytes(V, 0, Width))
-          return false;
-      writeOutputBytes(Op.Output,
-                       shuffleX86Lanes(Id, readOperandBytes(Op.Inputs[1]),
-                                       readOperandBytes(Op.Inputs[2]),
-                                       HasImmediate ? Op.Inputs[3].Offset : 0));
       return true;
     }
     case Intrinsic::RISCVHPMRead:

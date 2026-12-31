@@ -406,6 +406,17 @@ struct MedOp {
   /// path to an untyped indirect call. Zero if no such suffix is proven.
   uint8_t IndirectArgumentGap = 0;
 
+  /// Local setup of the four shared Win64 slots, in the same four-byte
+  /// units as CalleeVectorArgWidths. This only selects a carrier. It
+  /// establishes neither an argument count nor a callee signature.
+  uint16_t IndirectVectorSetup = 0;
+
+  uint16_t indirectVectorBytes(unsigned Slot) const {
+    if (Slot >= sizeof(IndirectVectorSetup) * 2)
+      return 0;
+    return ((IndirectVectorSetup >> (4 * Slot)) & 0xF) * sizeof(float);
+  }
+
   void addInput(MedVar V) {
     if (NumInputs < 65) {
       if (NumInputs == Inputs.size())

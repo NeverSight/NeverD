@@ -11679,7 +11679,25 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
   // while R9 still holds the list node and R8 what an earlier call left. A
   // later position is set up only where the call's block writes it;
   // otherwise the first leftover ends the register arguments.
-  for (bool WrittenForCall : {false, true}) {
+  // A value in R8 on only one edge cannot establish position three.
+  // A scalar written to XMM2 at the call does establish that position.
+  // Keep the integer when both incoming edges provide it.
+  enum FloatSetup { None, AtCall, Copied, OneEdge, BothEdges, Wide };
+  struct Case {
+    unsigned IntegerEdges;
+    FloatSetup Float;
+    bool WriteFourth;
+    size_t Expected;
+  };
+  const Case Cases[] = {
+      {0, None, false, 2},  {0, None, true, 4},     {1, None, false, 2},
+      {1, None, true, 4},   {1, AtCall, true, 4},   {2, AtCall, true, 4},
+      {1, Wide, false, 2},  {0, OneEdge, false, 2}, {0, BothEdges, true, 4},
+      {1, Copied, true, 4},
+  };
+  for (auto [Edges, Float, WrittenForCall, Expected] : Cases) {
+    SCOPED_TRACE(Edges);
+    SCOPED_TRACE(Float);
     SCOPED_TRACE(WrittenForCall);
     BinaryImage Image;
     Image.Arch = Arch::X64;
@@ -11720,6 +11738,11 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
       Block.Ops.push_back(Op);
       return Block.Ops.back();
     };
+    const auto Xmm = [&](int Version) {
+      MedVar V = Register(70, Version, x86reg::XMM2);
+      V.Size = 16;
+      return V;
+    };
     // Each predecessor calls, then holds a real value in R9.
     for (int Pred : {0, 1}) {
       auto &Call = Add(Pred, NdOp::CALL, Register(10, 1 + Pred, x86reg::RAX),
@@ -11730,23 +11753,52 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
           {Register(30, 1 + Pred, x86reg::R8), Call.CallSiteId});
       Function.CallClobbers.push_back(
           {Register(40, 1 + Pred, x86reg::R9), Call.CallSiteId});
+      if (Float == OneEdge || Float == BothEdges) {
+        Function.CallClobbers.push_back({Xmm(1 + Pred), Call.CallSiteId});
+        if (Pred == 0 || Float == BothEdges)
+          Add(Pred, NdOp::INT_ZEXT, Xmm(3 + Pred),
+              {MedVar::makeConst(0x40000000 + Pred, 4)});
+      }
+      if (static_cast<unsigned>(Pred) < Edges)
+        Add(Pred, NdOp::COPY, Register(30, 4 + Pred, x86reg::R8),
+            {MedVar::makeConst(23 + Pred, 8)});
       Add(Pred, NdOp::COPY, Register(40, 3 + Pred, x86reg::R9),
           {MedVar::makeConst(0x5000 + Pred, 8)});
     }
     auto &Join = Function.Blocks[2];
     PhiNode Leftover;
     Leftover.Output = Register(30, 3, x86reg::R8);
-    Leftover.Args = {{0, Register(30, 1, x86reg::R8)},
-                     {1, Register(30, 2, x86reg::R8)}};
+    Leftover.Args = {{0, Register(30, Edges > 0 ? 4 : 1, x86reg::R8)},
+                     {1, Register(30, Edges > 1 ? 5 : 2, x86reg::R8)}};
     PhiNode Node;
     Node.Output = Register(40, 5, x86reg::R9);
     Node.Args = {{0, Register(40, 3, x86reg::R9)},
                  {1, Register(40, 4, x86reg::R9)}};
     Join.Phis = {Leftover, Node};
+    if (Float == OneEdge || Float == BothEdges) {
+      PhiNode Scalar;
+      Scalar.Output = Xmm(5);
+      Scalar.Args = {{0, Xmm(3)}, {1, Xmm(Float == BothEdges ? 4 : 2)}};
+      Join.Phis.push_back(Scalar);
+    }
     Add(2, NdOp::COPY, Register(50, 1, x86reg::RCX),
         {MedVar::makeConst(17, 8)});
     Add(2, NdOp::COPY, Register(60, 1, x86reg::RDX),
         {MedVar::makeConst(29, 8)});
+    if (Float == AtCall)
+      Add(2, NdOp::INT_ZEXT, Xmm(1), {MedVar::makeConst(0x40000000, 4)});
+    if (Float == Copied || Float == Wide) {
+      MedVar Temp;
+      Temp.Kind = MedVar::Temp;
+      Temp.Id = 80;
+      Temp.Size = 16;
+      Temp.TheArch = Arch::X64;
+      if (Float == Copied)
+        Add(2, NdOp::INT_ZEXT, Temp, {MedVar::makeConst(0x40000000, 4)});
+      else
+        Add(2, NdOp::LOAD, Temp, {MedVar::makeConst(0x6000, 8)});
+      Add(2, NdOp::COPY, Xmm(1), {Temp});
+    }
     if (WrittenForCall)
       Add(2, NdOp::COPY, Register(40, 6, x86reg::R9),
           {MedVar::makeConst(31, 8)});
@@ -11757,8 +11809,10 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
     Add(2, NdOp::RETURN, {}, {Returned});
     recoverCallAbi(Function, Arch::X64, {}, &Image);
     ASSERT_EQ(Function.CallInfos.size(), 3u);
-    const size_t Expected = WrittenForCall ? 4u : 2u;
     ASSERT_EQ(Function.CallInfos.back().Args.size(), Expected);
+    if (Float == AtCall || Float == BothEdges || Float == Copied)
+      EXPECT_EQ(Function.CallInfos.back().Args[2].RegOff,
+                Edges == 2 ? x86reg::R8 : x86reg::XMM2);
     MedToHighConverter Converter;
     Converter.setBinaryImage(&Image);
     const auto High = Converter.convert(Function, Arch::X64);
@@ -13840,6 +13894,129 @@ int main(void) {
   }
 }
 
+TEST(Win64CallContract, ScalarArgumentsSharePositionsWithAddressRegisters) {
+  // RDX locates all three fields. Its position holds the float in XMM1.
+  // In the second routine the same XMM1 load only copies a field. RDX
+  // passes the address, even though the routine has read through it.
+  constexpr va_t Mix = Text, Copy = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Mix, {0x48, 0x83, 0xEC, 0x28,       // sub rsp,28h
+                  0x48, 0x8B, 0x12,             // mov rdx,[rdx]
+                  0x48, 0x8B, 0x01,             // mov rax,[rcx]
+                  0xF3, 0x0F, 0x10, 0x0A,       // movss xmm1,[rdx]
+                  0xF2, 0x0F, 0x10, 0x52, 0x08, // movsd xmm2,[rdx+8]
+                  0x44, 0x8B, 0x4A, 0x10,       // mov r9d,[rdx+16]
+                  0xFF, 0x50, 0x08,             // call [rax+8]
+                  0x48, 0x83, 0xC0, 0x07,       // add rax,7
+                  0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Copy, {0x48, 0x83, 0xEC, 0x28,       // sub rsp,28h
+                   0x48, 0x8B, 0x12,             // mov rdx,[rdx]
+                   0x48, 0x8B, 0x01,             // mov rax,[rcx]
+                   0xF3, 0x0F, 0x10, 0x0A,       // movss xmm1,[rdx]
+                   0xF3, 0x0F, 0x11, 0x4A, 0x04, // movss [rdx+4],xmm1
+                   0xFF, 0x10,                   // call [rax]
+                   0x48, 0x83, 0xC4, 0x28, 0xC3});
+  const auto Img =
+      makeImage(Code, {{Mix, "pass_fields"}, {Copy, "copy_field"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Mix, Copy})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "pass_fields")), 4) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "copy_field")), 2) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+struct fields { float first, saved; double next; unsigned count; };
+static struct fields sample = { 1.75f, 0, -3.5, 23 };
+static uint64_t check_fields(uint64_t self, float x, double y, uint64_t n) {
+    return self && x == sample.first && y == sample.next && n == sample.count;
+}
+static uint64_t check_copy(uint64_t self, struct fields *p) {
+    return self && p == &sample && p->saved == p->first;
+}
+int main(void) {
+    void *table[] = {(void *)check_copy, (void *)check_fields};
+    void **receiver = table;
+    struct fields *p = &sample;
+    if (((uint64_t (*)(void *,void *))(void *)pass_fields)(&receiver,&p) != 8)
+        return 1;
+    return ((uint64_t (*)(void *,void *))(void *)copy_field)(&receiver,&p) != 1;
+}
+)",
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
+TEST(Win64CallContract, AFourthScalarFollowsAnUntouchedThirdWord) {
+  // Only the callback consumes R8. The fourth slot holds a float loaded
+  // through the second argument, so the third word cannot be skipped.
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, Text, {0x48, 0x83, 0xEC, 0x28,       // sub rsp,28h
+                   0x48, 0x8B, 0x01,             // mov rax,[rcx]
+                   0xF3, 0x0F, 0x10, 0x5A, 0x04, // movss xmm3,[rdx+4]
+                   0xFF, 0x50, 0x08,             // call [rax+8]
+                   0x48, 0x83, 0xC0, 0x07,       // add rax,7
+                   0x48, 0x83, 0xC4, 0x28, 0xC3});
+  const auto Img = makeImage(Code, {{Text, "pass_weight"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Text})) {
+    SCOPED_TRACE(View);
+    ASSERT_EQ(pointerCallArguments(body(Source, "pass_weight")), 4) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t check_weight(uint64_t self, uint64_t data, uint64_t tag,
+                             float weight) {
+    return self && data && tag == 0x1234567887654321ULL && weight == -2.5f;
+}
+int main(void) {
+    float pair[] = { 4.5f, -2.5f };
+    void *table[] = {0, (void *)check_weight};
+    void **receiver = table;
+    return ((uint64_t (*)(void *,void *,uint64_t))(void *)pass_weight)(
+               &receiver, pair, 0x1234567887654321ULL) != 8;
+}
+)",
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
+TEST(Win64CallContract, ScalarUnpackPreservesPreparedIntegerAndStackArguments) {
+  // The upper double is moved into place after all the integer arguments,
+  // including the fifth one on the stack. XMM0 holds only an intermediate.
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, Text,
+      {0x48, 0x83, 0xEC, 0x28,                    // sub rsp,28h
+       0x48, 0x8B, 0x01,                          // mov rax,[rcx]
+       0x41, 0xB8, 9,    0,    0,    0,           // mov r8d,9
+       0x41, 0xB9, 10,   0,    0,    0,           // mov r9d,10
+       0x48, 0xC7, 0x44, 0x24, 0x20, 11, 0, 0, 0, // mov [rsp+20h],11
+       0x66, 0x0F, 0x10, 0x02,                    // movupd xmm0,[rdx]
+       0x66, 0x0F, 0x28, 0xC8,                    // movapd xmm1,xmm0
+       0x66, 0x0F, 0x15, 0xC8,                    // unpckhpd xmm1,xmm0
+       0xF2, 0x0F, 0x59, 0xC8,                    // mulsd xmm1,xmm0
+       0xFF, 0x50, 0x08,                          // call [rax+8]
+       0x48, 0x83, 0xC4, 0x28, 0xC3});
+  const auto Img = makeImage(Code, {{Text, "pass_product"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Text})) {
+    SCOPED_TRACE(View);
+    ASSERT_EQ(pointerCallArguments(body(Source, "pass_product")), 5) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t check_product(uint64_t self, double product, uint64_t a,
+                              uint64_t b, uint64_t c) {
+    return self && product == -6.5 && a == 9 && b == 10 && c == 11;
+}
+int main(void) {
+    double pair[] = { 2.0, -3.25 };
+    void *table[] = {0, (void *)check_product};
+    void **receiver = table;
+    return ((uint64_t (*)(void *,void *))(void *)pass_product)(&receiver,pair) != 1;
+}
+)",
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}
+
 TEST(Win64CallContract, ADispatchersCallPassesNumbersInTheirPositions) {
   // Control Flow Guard's dispatcher jumps to what RAX names with every other
   // register as it is, those of floating arguments too.  Each number holds one
@@ -13945,10 +14122,6 @@ TEST(Win64CallContract, ADispatchersCallPassesNumbersInTheirPositions) {
           std::pair("copies", 0), std::pair("result", 2), std::pair("kept", 2)})
       EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
           << Name << Source;
-    // HighC's pointer has no prototype, so its calls pass a floating argument
-    // as the integer its register holds.
-    if (View != std::string("LLVM-C"))
-      continue;
     for (llvm::StringRef Level : {"-O0", "-O2"})
       source_call_execution_test::compileAndRun(
           Source + R"(

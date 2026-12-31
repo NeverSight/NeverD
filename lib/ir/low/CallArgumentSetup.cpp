@@ -6,6 +6,8 @@
 
 #include "neverd/ir/low/CallArgumentSetup.h"
 
+#include "CallArgumentSlots.h"
+
 #include "neverd/ir/low/LowMaskedMerges.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 
@@ -52,16 +54,8 @@ struct Open {
   }
 };
 
-/// The register of \p Bank, each \p Stride bytes long, that \p V lies in.
-std::optional<unsigned> registerOf(llvm::ArrayRef<uint64_t> Bank,
-                                   uint64_t Stride, const NdVar &V) {
-  if (!V.isReg())
-    return std::nullopt;
-  for (size_t K = 0; K < Bank.size() && K < kRegisters; ++K)
-    if (V.Offset >= Bank[K] && V.Offset - Bank[K] < Stride)
-      return static_cast<unsigned>(K);
-  return std::nullopt;
-}
+using call_argument_detail::registerOf;
+using call_argument_detail::scalarBytes;
 
 /// How many low bytes of integer register \p Register the op \p Write, which
 /// defines all of it, computes.
@@ -70,28 +64,6 @@ uint16_t valueBytes(const LowOp &Write, uint64_t Register) {
                       Write.Inputs[0].isReg() &&
                       Write.Inputs[0].Offset == Register;
   return Widens ? Write.Inputs[0].Size : Write.Output.Size;
-}
-
-/// How many bytes of a vector register the op at \p Index of \p Ops gives a
-/// scalar: the low part it joins with the old upper one, or what it widens
-/// with zeros, itself or ahead of a copy in the same block.  All it writes
-/// where it moves a whole vector.
-uint16_t scalarBytes(llvm::ArrayRef<LowOp> Ops, size_t Index) {
-  const uint16_t Whole = Ops[Index].Output.Size;
-  NdVar Value = Ops[Index].Output;
-  for (size_t I = Index + 1; I-- > 0;) {
-    const LowOp &Op = Ops[I];
-    if (Op.Output != Value)
-      continue;
-    if (Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1)
-      return std::min(Whole, Op.Inputs[0].Size);
-    if (Op.Opcode == NdOp::CONCAT && Op.NumInputs == 2)
-      return std::min(Whole, Op.Inputs[1].Size);
-    if (Op.Opcode != NdOp::COPY)
-      break;
-    Value = Op.Inputs[0];
-  }
-  return Whole;
 }
 
 bool overlap(const NdVar &A, const NdVar &B) {
@@ -153,6 +125,17 @@ uint8_t CallArgumentSetups::mergedBytes(const LowBlock &Block, size_t Index) {
 }
 
 CallArgumentSetup CallArgumentSetups::at(const LowBlock &Block, size_t Call) {
+  return collect(Block, Call, true);
+}
+
+CallArgumentSetup CallArgumentSetups::inBlock(const LowBlock &Block,
+                                              size_t Call) {
+  return collect(Block, Call, false);
+}
+
+CallArgumentSetup CallArgumentSetups::collect(const LowBlock &Block,
+                                              size_t Call,
+                                              bool FollowPredecessors) {
   const auto Every = [](llvm::ArrayRef<uint64_t> Bank) {
     return static_cast<uint8_t>((1u << std::min(Bank.size(), kRegisters)) - 1);
   };
@@ -272,11 +255,16 @@ CallArgumentSetup CallArgumentSetups::at(const LowBlock &Block, size_t Call) {
       if (const auto K = registerOf(Vectors, VectorBytes, Op.Output);
           K && Op.Output.Offset == Vectors[*K]) {
         const auto Bit = static_cast<uint8_t>(1u << *K);
-        const uint16_t Scalar = scalarBytes(B.Ops, I);
-        if ((Now.Read & Bit) && Scalar > kScalarBytes)
-          Denied.Vector |= Bit;
-        else if ((Now.Read | Now.Vector) & Bit)
-          Bytes[*K] = std::min(Bytes[*K], Scalar);
+        // Resolving a copy can walk back to the start of the block. Once
+        // the reaching write is known, older writes cannot change its
+        // width. Still account for their input registers below.
+        if ((Now.Read | Now.Vector) & Bit) {
+          const uint16_t Scalar = scalarBytes(B.Ops, I);
+          if ((Now.Read & Bit) && Scalar > kScalarBytes)
+            Denied.Vector |= Bit;
+          else
+            Bytes[*K] = std::min(Bytes[*K], Scalar);
+        }
         Now.Vector &= ~Bit;
         Now.Read &= ~Bit;
         if (*K == 0)
@@ -350,7 +338,11 @@ CallArgumentSetup CallArgumentSetups::at(const LowBlock &Block, size_t Call) {
   Asked.Held = Asked.Set = Asked.Entered = Every(Integers);
   Asked.Vector = Every(Vectors);
   Asked.Result = ResultFirst;
-  Leave(Block, Follow(Block, std::min(Call, Block.Ops.size()), Asked));
+  const auto Incoming = Follow(Block, std::min(Call, Block.Ops.size()), Asked);
+  if (FollowPredecessors)
+    Leave(Block, Incoming);
+  else
+    Unseen(Incoming);
   while (!Work.empty()) {
     auto [B, Now] = Work.back();
     Work.pop_back();

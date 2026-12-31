@@ -1780,6 +1780,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         FromABI.reserve(Recovered);
         const auto FloatingSignature =
             recoveredFloatingCallArguments(Call, *CI, TargetArch, Format);
+        const bool PositionalScalars =
+            hasPositionalScalarProjection(*CI, TargetArch, Format);
         // n32 passes a sign-extended pointer in a full-width GPR. Convert
         // proven pointer operands using the same frame coordinates as
         // loads and stores. Do not project arbitrary 64-bit arguments.
@@ -1805,9 +1807,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
               K - CI->IntegerRegisterArgCount <
                   static_cast<size_t>(
                       std::max(0, CI->FloatingRegisterArgCount));
-          if (Read && FloatingLane &&
-              (Call.CalleeFloatReturnBytes || FloatingSignature) && Arg &&
-              Arg->Type && Arg->Type->Kind == NdTypeKind::Int &&
+          if (Read &&
+              (PositionalScalars ||
+               (FloatingLane &&
+                (Call.CalleeFloatReturnBytes || FloatingSignature))) &&
+              Arg && Arg->Type && Arg->Type->Kind == NdTypeKind::Int &&
               Arg->Type->Size == Read)
             Arg =
                 HighExpr::makeBitCast(std::move(Arg), NdType::makeFloat(Read));

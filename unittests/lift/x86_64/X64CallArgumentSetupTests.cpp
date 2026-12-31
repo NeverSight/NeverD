@@ -16,6 +16,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallArgumentSetup.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -56,7 +57,8 @@ Bytes callsOther(const Bytes &Before) {
 std::optional<CallArgumentSetup> setupOf(
     const Bytes &Body,
     llvm::function_ref<void(LowFunc &)> Change = [](LowFunc &) {},
-    std::function<bool(const LowOp &)> ReturnsNoFloat = {}) {
+    std::function<bool(const LowOp &)> ReturnsNoFloat = {},
+    CallArgumentSetup *Local = nullptr) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -81,8 +83,11 @@ std::optional<CallArgumentSetup> setupOf(
                             Image.Format, std::move(ReturnsNoFloat));
   for (const LowBlock &Block : F.Blocks)
     for (size_t I = 0; I < Block.Ops.size(); ++I)
-      if (Block.Ops[I].Opcode == NdOp::INDIR_CALL)
+      if (Block.Ops[I].Opcode == NdOp::INDIR_CALL) {
+        if (Local)
+          *Local = Setups.inBlock(Block, I);
         return Setups.at(Block, I);
+      }
   return std::nullopt;
 }
 
@@ -472,6 +477,77 @@ TEST(CallArgumentSetups, VectorRegistersSetForTheCall) {
     EXPECT_EQ(Setup->VectorsForCall, S.ForCall);
     EXPECT_EQ(Setup->FirstVectorMayBeResult, S.FirstMayBeResult);
   }
+}
+
+TEST(CallArgumentSetups, AWin64ScalarForwardsLowerIntegerSlots) {
+  const Bytes LoadFloat = {0xF3, 0x0F, 0x10, 0x1A};  // movss xmm3,[rdx]
+  const Bytes LoadDouble = {0xF2, 0x0F, 0x10, 0x1A}; // movsd xmm3,[rdx]
+  const Bytes LoadVector = {0x0F, 0x10, 0x1A};       // movups xmm3,[rdx]
+  const Bytes StoreFloat = {0xF3, 0x0F, 0x11, 0x19}; // movss [rcx],xmm3
+  const Bytes SetThird = {0x41, 0xB8, 1, 0, 0, 0};   // mov r8d,1
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Slots = TRI.integerArgumentLayout(Image.Format).Registers;
+  const auto Family = gprFamilyOf(Image.Arch, Slots[2]);
+  ASSERT_TRUE(Family);
+  const GPRFamilyMask Third = GPRFamilyMask{1} << *Family;
+  const auto Check = [&](const Bytes &Before, bool Forwarded) {
+    SCOPED_TRACE(::testing::PrintToString(Before));
+    auto Setup = setupOf(Before + CallAndLeave, [&](LowFunc &F) {
+      const auto Effect = localRegisterEffect(Image, F);
+      const auto Summary =
+          solveCallRegisterEffects({{F.Entry, Effect}}, Third, Third);
+      ASSERT_TRUE(Summary.EntryReads.count(F.Entry));
+      EXPECT_EQ(Summary.EntryReads.at(F.Entry)[*Family],
+                Forwarded ? TRI.PointerSize : 0);
+    });
+    ASSERT_TRUE(Setup);
+  };
+  Check(Frame + LoadFloat, true);
+  Check(Frame + LoadDouble, true);
+  Check(Frame + LoadFloat + StoreFloat, false);
+  Check(Frame + LoadVector, false);
+  Check(Frame + SetThird + LoadDouble, false);
+  Check(callsOther(Frame) + LoadFloat, false);
+}
+
+TEST(CallArgumentSetups, AResultCopyCannotBorrowAPreCallWidth) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const Bytes Load = {0xF2, 0x0F, 0x10, 0x02}; // movsd xmm0,[rdx]
+  const Bytes Copy = {0x0F, 0x28, 0xD8};       // movaps xmm3,xmm0
+  for (bool AcrossCall : {false, true}) {
+    SCOPED_TRACE(AcrossCall);
+    const auto Before = AcrossCall ? callsOther(Frame + Load) : Frame + Load;
+    CallArgumentSetup Local;
+    const auto Setup =
+        setupOf(Before + Copy + CallAndLeave, [](LowFunc &) {}, {}, &Local);
+    ASSERT_TRUE(Setup);
+    const auto Expected = AcrossCall ? TRI.FPABIRegWidth : sizeof(double);
+    EXPECT_EQ(Setup->Vectors[3], Expected);
+    EXPECT_EQ(Local.Vectors[3], Expected);
+  }
+}
+
+TEST(CallArgumentSetups, LocalVectorSetupStopsAtTheJoin) {
+  // Both arms prepare XMM1. Only XMM2 is written in the call block.
+  const Bytes Both = {0x85, 0xC9, 0x74, 0x06,  // test ecx,ecx / je second
+                      0xF2, 0x0F, 0x10, 0x0A,  // movsd xmm1,[rdx]
+                      0xEB, 0x04,              // jmp join
+                      0xF2, 0x0F, 0x10, 0x09,  // movsd xmm1,[rcx]
+                      0xF3, 0x0F, 0x10, 0x12}; // movss xmm2,[rdx]
+  CallArgumentSetup Local;
+  const auto All =
+      setupOf(Frame + Both + CallAndLeave, [](LowFunc &) {}, {}, &Local);
+  ASSERT_TRUE(All);
+  EXPECT_EQ(All->Vectors[1], 8u);
+  EXPECT_EQ(All->Vectors[2], 4u);
+  EXPECT_EQ(Local.Vectors[1], 0u);
+  EXPECT_EQ(Local.Vectors[2], 4u);
+  EXPECT_EQ(Local.VectorsForCall, 1u << 2);
+  EXPECT_FALSE(Local.FirstVectorMayBeResult);
 }
 
 TEST(CallArgumentSetups, OnlyACalleeThatWritesItReturnsAFloat) {

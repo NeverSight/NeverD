@@ -76,7 +76,14 @@ public:
   /// That of the call at op \p Call of \p Block, one of the blocks.
   CallArgumentSetup at(const LowBlock &Block, size_t Call);
 
+  /// Only writes reaching the call from within its block. Leave incoming
+  /// registers unresolved without following edges or indexing other blocks.
+  CallArgumentSetup inBlock(const LowBlock &Block, size_t Call);
+
 private:
+  CallArgumentSetup collect(const LowBlock &Block, size_t Call,
+                            bool FollowPredecessors);
+
   /// How many low bytes the op at \p Index of \p Block merges into a register,
   /// 0 where it is no masked merge (findMaskedMerges).
   uint8_t mergedBytes(const LowBlock &Block, size_t Index);

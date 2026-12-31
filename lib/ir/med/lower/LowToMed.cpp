@@ -3173,7 +3173,7 @@ MedFunc LowToMedConverter::convertFunction(
   // What is set for a call through a variable that may change, or through a
   // dispatcher, for the few functions that make one.
   std::optional<CallArgumentSetups> ArgumentSetups;
-  const auto SetupAt = [&](const LowBlock &Block, size_t Index) {
+  const auto Setups = [&]() -> CallArgumentSetups & {
     if (!ArgumentSetups)
       ArgumentSetups.emplace(
           Low.Blocks, ConventionRegs, Fmt, [&](const LowOp &Call) {
@@ -3183,7 +3183,7 @@ MedFunc LowToMedConverter::convertFunction(
             return Writes != CallMayWriteGPRs->end() &&
                    !(Writes->second & kNumberResultBit);
           });
-    return ArgumentSetups->at(Block, Index);
+    return *ArgumentSetups;
   };
   // Whether the function writes a vector register that can hold an argument.
   std::optional<bool> WritesNumbers;
@@ -3234,7 +3234,7 @@ MedFunc LowToMedConverter::convertFunction(
           Reads != CallEntryReadGPRs->end())
         while (Parameters && !Reads->second[ArgRegs[Parameters - 1] / 8])
           --Parameters;
-    CallArgumentSetup Setup = SetupAt(Block, Index);
+    CallArgumentSetup Setup = Setups().at(Block, Index);
     CountPartlySet(Setup, State);
     if (passesResult(Setup, Positional))
       Setup.Vectors[0] = ConventionRegs.FPABIRegWidth;
@@ -4066,7 +4066,7 @@ MedFunc LowToMedConverter::convertFunction(
               !Image->readOnlyAfterRelocations(Variable->first,
                                                ConventionRegs.PointerSize);
           if (MayCallAnotherRoutine) {
-            VariableCallSetup = SetupAt(LB, LowOpIndex);
+            VariableCallSetup = Setups().at(LB, LowOpIndex);
             CountPartlySet(VariableCallSetup, CallSetup);
           }
         }
@@ -4113,6 +4113,28 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.SourceCallHint = std::make_shared<const SourceCallTypeHint>(*Site);
       } else if (!bindFormattedCall(MB, MOp, LOp))
         applyCallRegisterEffect(MB, MOp, LOp, TailCall);
+      // An ordinary Win64 callback can load a scalar through the integer
+      // register of the same position. Keep which vector the call alone
+      // reads before SSA hides the address calculation. No search into
+      // predecessors is needed to distinguish these local writes.
+      if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && Convention &&
+          Convention->PositionalArgumentSlots &&
+          LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs == 1 &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          !LOp.Inputs[0].isConst() && !RegisterCallSlot && !CallArgumentsFrom &&
+          MOp.CalleeRegisterArgs < 0 && MOp.CalleeVectorArgs < 0 &&
+          !MOp.ExactArguments && LB.ExceptionalPreds.empty() &&
+          MayPassNumbers()) {
+        const auto Setup = Setups().inBlock(LB, LowOpIndex);
+        for (size_t I = 0;
+             I < ArgSlots && I < sizeof(MOp.IndirectVectorSetup) * 2; ++I) {
+          const auto Bytes = numberInSlot(Setup, I, /*IntegerSet=*/true);
+          if (Bytes == sizeof(float) || Bytes == sizeof(double) ||
+              Bytes == ConventionRegs.FPABIRegWidth)
+            MOp.IndirectVectorSetup |= uint16_t(Bytes / sizeof(float))
+                                       << (4 * I);
+        }
+      }
       // Across a join the call's own block may set only the first few
       // arguments. Preserve which later registers the caller updated
       // before SSA, while reads of a loop counter or a scratch pointer
@@ -4123,7 +4145,7 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.CalleeRegisterArgs < 0 && !MOp.ExactArguments && Convention &&
           Convention->IndirectCallsTakePrecedingSetup && !LB.Preds.empty() &&
           LB.ExceptionalPreds.empty()) {
-        const auto Setup = SetupAt(LB, LowOpIndex);
+        const auto Setup = Setups().at(LB, LowOpIndex);
         for (size_t I = 0; I < ArgSlots; ++I) {
           if (!((Setup.Held >> I) & 1)) {
             // A call on one edge may have clobbered this slot. Keep a

@@ -50,6 +50,23 @@ bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   return It != Proof.end() && (It->second & ScratchBit);
 }
 
+TEST(CallRegisterUnread, AFullOverwriteStopsReadsAcrossEmptySteps) {
+  RegisterStep First, Overwrite, Last;
+  First.Reads[Scratch] = 1;
+  First.LowWrites[Scratch] = 2;
+  Overwrite.Kills = ScratchBit;
+  Last.Reads[Scratch] = 8;
+  Last.Reads[Scratch + 1] = 4;
+  auto Effect = body({First, {}, Overwrite, {}, Last});
+  joinPlainSteps(Effect);
+  const auto &Steps = Effect.Blocks.front().Steps;
+  ASSERT_EQ(Steps.size(), 1u);
+  EXPECT_EQ(Steps.front().Reads[Scratch], 1);
+  EXPECT_EQ(Steps.front().LowWrites[Scratch], 2);
+  EXPECT_EQ(Steps.front().Kills, ScratchBit);
+  EXPECT_EQ(Steps.front().Reads[Scratch + 1], 4);
+}
+
 TEST(CallRegisterUnread, OnlyAnOverwrittenByteFeedsTheLowResult) {
   Decoder Dec;
   ASSERT_TRUE(Dec.init(Arch::X64));
