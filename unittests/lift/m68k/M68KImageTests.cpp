@@ -711,6 +711,64 @@ TEST(M68KObject, AStackArgumentDoesNotGuaranteeAnAlignedPointee) {
   verifySource(*Img, Options.Base, 1, "arg0", true, GuardCheck::Pointer);
 }
 
+TEST(M68KRaw, ExplicitCoreSelectsItsSystemExceptionSlots) {
+  constexpr va_t Base = 0x400000;
+  std::vector<uint8_t> Bytes(0x110);
+  const auto Put = [&](unsigned Slot, uint32_t Value) {
+    llvm::support::endian::write32be(Bytes.data() + Slot * 4, Value);
+  };
+  Put(0, 0xfffe00);
+  Put(1, Base + 0x100);
+  Put(12, Base + 0x102);
+  Put(13, Base + 0x104);
+  Put(14, Base + 0x106);
+  Put(15, Base + 0x108);
+  Put(24, Base + 0x106);
+  for (size_t At = 0x100; At < Bytes.size(); At += 2)
+    llvm::support::endian::write16be(Bytes.data() + At, 0x4e75);
+  for (llvm::StringRef Name : {"m68k", "m68010", "m68020"}) {
+    const auto Processor = parseRawProcessor(Name);
+    ASSERT_TRUE(Processor) << Name.str();
+    EXPECT_EQ(Processor->first, Arch::M68K);
+    EXPECT_TRUE(kRawProcessorHelp.contains(Name));
+    RawLoadOptions Options;
+    Options.TheArch = Processor->first;
+    Options.Mode = Processor->second;
+    Options.Base = Base;
+    Options.Vectors = true;
+    auto Image = RawLoader(Options).loadBuffer(buffer(Bytes));
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(getRawProcessorName(Image->Arch, Image->Mode), Name);
+    EXPECT_EQ(Image->Entry, Base + 0x100);
+    EXPECT_FALSE(Image->findSymbolAt(Base + 0x102));
+    EXPECT_EQ(bool(Image->findSymbolAt(Base + 0x104)), Name == "m68020");
+    const auto *Handler = Image->findSymbolAt(Base + 0x106);
+    ASSERT_NE(Handler, nullptr);
+    EXPECT_EQ(Handler->Name,
+              Name == "m68k" ? "Vector_24_Handler" : "Vector_14_Handler");
+    EXPECT_TRUE(Image->findSymbolAt(Base + 0x108));
+    EXPECT_EQ(Image->ConventionFormat, BinaryFormat::Unknown);
+  }
+}
+
+TEST(M68KRaw, LaterProcessorSelectionDoesNotClaimACartridge) {
+  const auto Bytes = cartridge("SEGA GENESIS");
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Mode = InstructionMode::M68020;
+  auto Raw = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(bool(Raw)) << llvm::toString(Raw.takeError());
+  EXPECT_EQ(Raw->Mode, InstructionMode::M68020);
+  EXPECT_EQ(Raw->Entry, 0u);
+  EXPECT_TRUE(Raw->isCodeAddress(0));
+  auto Auto = RawLoader::detect(Bytes);
+  ASSERT_TRUE(Auto);
+  auto Cart = Auto->loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(bool(Cart)) << llvm::toString(Cart.takeError());
+  EXPECT_EQ(Cart->Mode, InstructionMode::Default);
+  EXPECT_EQ(Cart->Entry, 0x200u);
+}
+
 TEST(M68KRaw, ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots) {
   constexpr va_t Base = 0x400000;
   constexpr size_t Prefix = 5;

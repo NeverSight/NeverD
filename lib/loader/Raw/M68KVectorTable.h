@@ -1,11 +1,11 @@
-//===- M68KVectorTable.h - MC68000 system exception vectors ----*- C++ -*-===//
+//===- M68KVectorTable.h - M68K system exception vectors -------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
 /// Read the initial stack pointer, reset PC and assigned handler slots of
-/// an explicitly mapped 68000 vector table or a linear cartridge.
+/// an explicitly mapped M68K vector table or a linear cartridge.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_LOADER_RAW_M68KVECTORTABLE_H
@@ -35,7 +35,8 @@ std::optional<va_t> readReset(llvm::ArrayRef<uint8_t> Bytes, va_t Base,
 
 /// Keep the first assigned slot for each unique aligned instruction address.
 std::map<va_t, unsigned> readHandlers(llvm::ArrayRef<uint8_t> Bytes, va_t Base,
-                                      uint64_t CodeOffset);
+                                      uint64_t CodeOffset,
+                                      InstructionMode Mode);
 
 } // namespace neverd::m68k::vectors
 

@@ -1,5 +1,4 @@
-//===- M68KVectorTable.cpp - MC68000 system exception vectors
-//--------------===//
+//===- M68KVectorTable.cpp - M68K system exception vectors ---------------===//
 //
 // NeverD Decompiler
 //
@@ -32,11 +31,17 @@ std::optional<va_t> readReset(llvm::ArrayRef<uint8_t> Bytes, va_t Base,
 }
 
 std::map<va_t, unsigned> readHandlers(llvm::ArrayRef<uint8_t> Bytes, va_t Base,
-                                      uint64_t CodeOffset) {
+                                      uint64_t CodeOffset,
+                                      InstructionMode Mode) {
   std::map<va_t, unsigned> Handlers;
   if (CodeOffset < kTableSize || Bytes.size() < CodeOffset)
     return Handlers;
-  const auto Collect = [&](unsigned First, unsigned Last) {
+  const auto Collect = [&](unsigned First, unsigned Last,
+                           InstructionMode Minimum) {
+    if (Minimum != InstructionMode::Default && Mode != Minimum &&
+        !(Minimum == InstructionMode::M68010 &&
+          Mode == InstructionMode::M68020))
+      return;
     for (unsigned V = First; V <= Last; ++V) {
       const auto Address =
           llvm::support::endian::read32be(Bytes.data() + V * sizeof(uint32_t));
@@ -44,9 +49,9 @@ std::map<va_t, unsigned> readHandlers(llvm::ArrayRef<uint8_t> Bytes, va_t Base,
         Handlers.try_emplace(Address, V);
     }
   };
-#define NEVERD_M68K_VECTOR_RANGE(First, Last)                                  \
+#define NEVERD_M68K_VECTOR_RANGE(First, Last, Minimum)                         \
   static_assert(((Last) + 1) * sizeof(uint32_t) <= kTableSize);                \
-  Collect(First, Last);
+  Collect(First, Last, InstructionMode::Minimum);
 #include "neverd/loader/Raw/RawFingerprints.def"
   return Handlers;
 }

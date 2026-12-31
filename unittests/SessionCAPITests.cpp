@@ -7840,6 +7840,38 @@ TEST_F(SessionCAPITest, BinaryFilesReadTheirProcessorFromTheirBytes) {
             std::string::npos);
 }
 
+TEST_F(SessionCAPITest, M68KProcessorChoiceSurvivesReopeningTheSameBytes) {
+  const std::string Bytes("\x4e\x74\0\4\x49\xc0\x4e\x75", 8);
+  const auto Path = write("later-cores.bin", Bytes);
+  for (const auto *Name : {"m68010", "m68020", "m68010"}) {
+    SCOPED_TRACE(Name);
+    const std::string Options =
+        std::string(R"({"loader":"binary","processor":")") + Name +
+        R"(","base":"400000"})";
+    ASSERT_EQ(neverd_session_set_load_options(Session, Options.c_str()), 0);
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+        << takeString(neverd_last_error(Session));
+    const auto Saved = takeString(neverd_session_load_options_json(Session));
+    auto Load = llvm::json::parse(Saved);
+    ASSERT_TRUE(bool(Load) && Load->getAsObject());
+    EXPECT_EQ(Load->getAsObject()->getString("processor").value_or(""), Name);
+    ASSERT_EQ(neverd_session_set_load_options(Session, Saved.c_str()), 0);
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+        << takeString(neverd_last_error(Session));
+    const bool Is020 = llvm::StringRef(Name) == "m68020";
+    const auto Text =
+        takeString(neverd_disasm_json(Session, Is020 ? 0x400004 : 0x400000, 1));
+    auto Parsed = llvm::json::parse(Text);
+    ASSERT_TRUE(bool(Parsed)) << Text;
+    const auto *Rows = Parsed->getAsArray();
+    ASSERT_TRUE(Rows && Rows->size() == 1) << Text;
+    const auto *Row = (*Rows)[0].getAsObject();
+    ASSERT_TRUE(Row);
+    EXPECT_EQ(Row->getString("mnemonic").value_or(""),
+              Is020 ? "extb.l" : "rtd");
+  }
+}
+
 TEST_F(SessionCAPITest, M68KVectorsAndAdditionalEntriesSurviveReopening) {
   for (
       const auto *Invalid :

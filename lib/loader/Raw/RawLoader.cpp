@@ -174,7 +174,9 @@ llvm::StringRef getRawPlatformText(BinaryFormat Format) {
 llvm::Error RawLoadOptions::validateProcessorOptions() const {
   if ((Vectors || !AdditionalEntries.empty()) && TheArch != Arch::M68K)
     return rawError("vectors and additional entries require a 68000 image");
-  if (TheArch == Arch::M68K && (Mode != InstructionMode::Default ||
+  if (isLaterM68KMode(Mode) && TheArch != Arch::M68K)
+    return rawError("68010 and 68020 modes require an M68K image");
+  if (TheArch == Arch::M68K && (getRawProcessorName(TheArch, Mode).empty() ||
                                 (Platform && *Platform != BinaryFormat::ELF)))
     return rawError("unsupported 68000 processor mode or platform");
   return llvm::Error::success();
@@ -230,7 +232,9 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
   if (!Mapping || Options.TheArch != Arch::M68K)
     return Mapping;
   const auto Bytes = File.slice(Options.Offset, Mapping->Size);
-  const auto ROM = Options.Base ? std::nullopt : mega_drive::readHeader(Bytes);
+  const auto ROM = Options.Base || Options.Mode != InstructionMode::Default
+                       ? std::nullopt
+                       : mega_drive::readHeader(Bytes);
   if (ROM) {
     if (!ROM->Diagnostic.empty())
       return rawError(ROM->Diagnostic);
@@ -400,8 +404,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
   }
   if (Mapping->Header != RawHeader::None)
-    Handlers =
-        m68k::vectors::readHandlers(Bytes, Img.Base, Mapping->CodeOffset);
+    Handlers = m68k::vectors::readHandlers(Bytes, Img.Base, Mapping->CodeOffset,
+                                           Img.Mode);
   const auto HandlerName = [&](unsigned Vector) {
     if (CortexM)
       return cortexMHandlerName(Vector);
