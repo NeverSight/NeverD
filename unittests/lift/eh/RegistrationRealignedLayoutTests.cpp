@@ -200,6 +200,47 @@ TEST(RegistrationRealignedLayout, EH3OwnsItsRecordAfterASeparateCleanup) {
     }
 }
 
+TEST(RegistrationRealignedLayout, EH3MayPrecedeEveryKnownFunction) {
+  enum class Case { Complete, WrongNode, InternalThunk, UnknownHandler };
+  for (Case Input : {Case::Complete, Case::WrongNode, Case::InternalThunk,
+                     Case::UnknownHandler}) {
+    SCOPED_TRACE(static_cast<int>(Input));
+    auto Image = realignedEH3(false, false);
+    Image.Symbols.erase(Image.Symbols.begin());
+    Image.Entry = 0x401080;
+    auto &Text = Image.Segments.front().Data;
+    if (Input == Case::WrongNode)
+      Text[4 + 59] = 0x0d; // publish ECX instead of EDX
+    if (Input == Case::InternalThunk) {
+      Text[4 + 43] = 0x60;
+      Text[4 + 44] = 0x10;
+      // jmp 0x401100 from inside the recovered body
+      Text[0x60] = 0xe9;
+      Text[0x61] = 0x9b;
+      Text[0x62] = Text[0x63] = Text[0x64] = 0;
+      ASSERT_EQ(identifyHandler(Image, 0x401060).Personality,
+                ExceptionPersonality::ExceptHandler3);
+    }
+    if (Input == Case::UnknownHandler)
+      Image.Symbols.clear();
+    const FunctionRangeMap Ranges(Image);
+    ASSERT_FALSE(Ranges.find(Image, 0x401033));
+    const auto Sites = findInstallSites(Image, Ranges, SafeSEHTable(Image));
+    if (Input != Case::Complete) {
+      EXPECT_TRUE(Sites.empty());
+      continue;
+    }
+    ASSERT_EQ(Sites.size(), 1u);
+    EXPECT_TRUE(Sites.front().HasPhysicalEntry);
+    EXPECT_EQ(Sites.front().Range.Begin, 0x401004u);
+    parseX86RegistrationExceptions(Image);
+    ASSERT_EQ(Image.ExceptionMetadata.Functions.size(), 1u);
+    const auto &Chain = Image.ExceptionMetadata.Functions.front().Registration;
+    ASSERT_TRUE(Chain);
+    EXPECT_TRUE(Chain->RealignedFrame);
+  }
+}
+
 TEST(RegistrationRealignedLayout, EH3NeedsTheSameBaseAndPublishedRecord) {
   const auto Reject = [](unsigned At, uint8_t Byte, bool Scratch = false) {
     SCOPED_TRACE(At);

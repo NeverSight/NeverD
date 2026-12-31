@@ -31558,6 +31558,10 @@ fields, the previous chain head and publication of the same node. An
 earlier cleanup can end before that prologue without a symbol separating
 the two. The loader records the local base relative to the runtime frame.
 The distance from entry EBP still depends on the incoming stack alignment.
+If the prologue precedes every known function entry, the loader first
+requires an independently identified `_except_handler3`. It then checks the
+whole registration sequence and excludes handler addresses inside the
+recovered body before accepting a new boundary.
 
 Whole-image PE32 discovery also reuses that pointer-role owner for the exact
 handler operand of a C++ registration prefix. Fixed and realigned frame decoders

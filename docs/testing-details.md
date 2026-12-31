@@ -21225,6 +21225,11 @@ the PE32 entry after a separate routine for both allocation widths and
 both ways of saving ESP. Run the other `RegistrationRealignedLayout.EH3*`
 cases to check the saved words, operands, chain publication and immutable
 ownership of the entire prologue.
+`RegistrationRealignedLayout.EH3MayPrecedeEveryKnownFunction` moves the
+image entry past the installation, removes the earlier symbol and checks
+that a wrong published node, an internal thunk or an unknown handler
+cannot establish that boundary.
+
 `RegistrationRealignedLayout.ProvesStackBasedMSVCNodeIndependentlyOfEBP`
 covers alignment, allocation encoding, preserved-register pushes, optional
 cookies and both chain-publication encodings. Changed nodes, coordinates and

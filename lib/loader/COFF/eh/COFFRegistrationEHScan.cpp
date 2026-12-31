@@ -283,6 +283,8 @@ checkedSlotRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
     InstallSite Candidate = Site;
     Candidate.Range = *Body;
     if (!Cxx) {
+      if (Body->contains(Site.HandlerVA))
+        continue;
       const auto Layout =
           decodeRealignedEH3RegistrationLayout(Img, Candidate, Work);
       if (Layout && Layout->ChainReadVA == Site.InstallVA)
@@ -511,9 +513,14 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
         // the wrapper's whole body does `_except_handler4`'s, which the CRT
         // links next to the shared prologue. An in-range generic/Delphi target
         // cannot inherit that exception.
-        if ((!Range || Range->contains(Candidate.Value)) &&
-            !Probe.CxxFuncInfoVA && !IsWrapper)
-          continue;
+        if (!Probe.CxxFuncInfoVA && !IsWrapper) {
+          // A stripped EH3 routine can precede every known entry.
+          // Require an independent handler identity until checkedSlotRecord
+          // can verify both the prologue and the handler's exclusion.
+          if (Range ? Range->contains(Candidate.Value)
+                    : Probe.Personality != ExceptionPersonality::ExceptHandler3)
+            continue;
+        }
         const bool Classified =
             Probe.Personality != ExceptionPersonality::Unknown &&
             Probe.Personality != ExceptionPersonality::None;
