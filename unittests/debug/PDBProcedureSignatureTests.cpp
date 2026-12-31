@@ -12,6 +12,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/debug/PDBTypeStream.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -52,6 +53,7 @@
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -247,9 +249,12 @@ public:
   void read(llvm::function_ref<void(const PDBDebugContext &)> Use,
             bool Unindexed = false);
 
-private:
   llvm::Error write(const std::filesystem::path &Path, const GUID &Guid);
+  llvm::ArrayRef<uint8_t> bytes(TypeIndex T) const {
+    return Types.records()[T.toArrayIndex()];
+  }
 
+private:
   llvm::BumpPtrAllocator Storage;
   AppendingTypeTableBuilder Types;
 };
@@ -1710,6 +1715,68 @@ TEST(PDBProcedureSignatures, CallsAndEntriesShareTypesButKeepTheirPlaces) {
     EXPECT_EQ(Last.Type, Shared.getIndex());
     EXPECT_EQ(Last.Signature, Read.Procedures.front().Signature);
     EXPECT_EQ(Last.Signature, Read.Procedures.back().Signature);
+  }
+}
+
+TEST(PDBTypes, AReaderCanSeekAfterASplitRecordAndAFailedWalk) {
+  using pdb_loader_detail::PDBTypeStream;
+  Program P;
+  P.add({});
+  const auto First = P.list({Int32});
+  const auto Second = P.list({Int64, Float64});
+  // Larger than a file block. Reading it again rewrites the reader's copy.
+  const auto Split = P.list(std::vector<TypeIndex>(1500, Bool8));
+  const auto Next = P.list({Float32});
+  for (unsigned I = 0; I != 64; ++I)
+    P.record(std::string(256, 't') + std::to_string(I), I + 1);
+  const auto Last = P.list({Int32, Float32});
+
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("type-reader", "pdb", Path));
+  llvm::FileRemover Remove(Path);
+  ASSERT_FALSE(llvm::errorToBool(P.write(Path.str().str(), GUID{})));
+  for (const bool Damaged : {false, true}) {
+    std::unique_ptr<llvm::pdb::IPDBSession> Session;
+    ASSERT_FALSE(llvm::errorToBool(llvm::pdb::loadDataForPDB(
+        llvm::pdb::PDB_ReaderType::Native, Path, Session)));
+    const auto &File =
+        static_cast<llvm::pdb::NativeSession &>(*Session).getPDBFile();
+    const uint64_t Start =
+        uint64_t(File.getStreamBlockList(llvm::pdb::StreamTPI)[0]) *
+        File.getBlockSize();
+    {
+      PDBTypeStream Stream(File, llvm::pdb::StreamTPI);
+      PDBTypeStream::Reader Read(Stream);
+      const auto Check = [&](TypeIndex T) {
+        const auto Record = Read.find(T);
+        ASSERT_TRUE(Record);
+        EXPECT_EQ(Record->data(), P.bytes(T));
+      };
+      Check(First);
+      if (Damaged) {
+        EXPECT_FALSE(Read.find(Split));
+        Check(First);
+        EXPECT_FALSE(Read.find(Second));
+      } else {
+        for (auto T : {Split, Split, Next, Second, First, Second, Split, Next})
+          Check(T);
+      }
+      // Its run starts beyond the damage. The run index still locates it.
+      Check(Last);
+      EXPECT_FALSE(Read.find(Int32));
+      Check(First);
+    }
+    if (Damaged)
+      break;
+    Session.reset();
+    // Leave the run index intact but give the second record no payload.
+    std::fstream Out(Path.str().str(),
+                     std::ios::binary | std::ios::in | std::ios::out);
+    Out.seekp(static_cast<std::streamoff>(
+        Start + sizeof(llvm::pdb::TpiStreamHeader) + P.bytes(First).size()));
+    Out.write("\0\0", 2);
+    Out.close();
+    ASSERT_TRUE(Out.good());
   }
 }
 
