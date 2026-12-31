@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Lower SPU transfers, quadword memory, SIMD integers and comparisons.
+/// Lower SPU transfers, memory, integer and floating-point instructions.
 /// Operand numbers and byte order follow SPU ISA v1.2.
 ///
 //===----------------------------------------------------------------------===//
@@ -639,10 +639,43 @@ struct State : IntegerLiftState {
                 Width);
   }
 
+  // CFLTS and CFLTU do not set FPSCR flags. Place the implicit leading
+  // one at bit 31, then align the magnitude with a single logical shift.
+  // An exponent of zero stays zero even at the largest scale.
+  NdVar toInteger(NdVar A) {
+    constexpr unsigned Bias = 127;
+    const unsigned Scale = D.scale();
+    const bool Signed = D.opcode() == Opcode::CFLTS;
+    auto Exponent =
+        op(NdOp::INT_AND, op(NdOp::INT_RIGHT, A, imm(23)), imm(0xff));
+    auto Significand =
+        op(NdOp::INT_OR, op(NdOp::INT_LEFT, A, imm(8)), imm(0x80000000u));
+    // Keep the shift defined even for values discarded by the selects.
+    auto Shift = op(NdOp::INT_SUB, imm(Bias + 31 - Scale), Exponent);
+    auto Magnitude =
+        op(NdOp::INT_RIGHT, Significand, op(NdOp::INT_AND, Shift, imm(31)));
+    auto Small =
+        op(NdOp::INT_LESS, Exponent, imm(Scale == Bias ? 1 : Bias - Scale), 1);
+    auto Fits =
+        op(NdOp::INT_LESS, Exponent, imm(Bias + (Signed ? 31 : 32) - Scale), 1);
+    auto Negative = op(NdOp::INT_SLESS, A, imm(0), 1);
+    Magnitude = select(Small, imm(0), Magnitude);
+    if (!Signed)
+      return select(Negative, imm(0),
+                    select(Fits, Magnitude, imm(0xffffffffu)));
+    auto Value =
+        select(Negative, op(NdOp::INT_SUB, imm(0), Magnitude), Magnitude);
+    auto Limit = select(Negative, imm(0x80000000u), imm(0x7fffffffu));
+    return select(Fits, Value, Limit);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
     switch (D.opcode()) {
+    case Opcode::CFLTS:
+    case Opcode::CFLTU:
+      return toInteger(A);
     case Opcode::FCEQ:
     case Opcode::FCMEQ:
     case Opcode::FCGT:

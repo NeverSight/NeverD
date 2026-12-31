@@ -371,6 +371,35 @@ TEST_F(SPUInstruction,
   expect(4, {~0u, ~0u, 0, ~0u});
 }
 
+TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
+  set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
+  execute(0x762b4203); // cflts $3,$4,0
+  expect(3, {1, ~0u, 0, 0});
+  execute(0x766b4203); // cfltu $3,$4,0
+  expect(3, {1, 0, 0, 0});
+  execute(0x762a4204); // cflts $4,$4,4
+  expect(4, {31, 0u - 31, 15, 0u - 15});
+
+  set(4, {0x007fffffu, 0x807fffffu, 0x00800000u, 0x80ffffffu});
+  execute(0x760b8203); // cflts $3,$4,127
+  expect(3, {0, 0, 2, 0u - 3});
+  execute(0x764b8204); // cfltu $4,$4,127
+  expect(4, {0, 0, 2, 0});
+}
+
+TEST_F(SPUInstruction, ScaledConversionsSaturateAcrossTheExtendedRange) {
+  set(4, {0x4effffffu, 0xceffffffu, 0x4f000000u, 0xcf000000u});
+  execute(0x762b4203); // cflts $3,$4,0
+  expect(3, {0x7fffff80u, 0x80000080u, 0x7fffffffu, 0x80000000u});
+  execute(0x766b4203); // cfltu $3,$4,0
+  expect(3, {0x7fffff80u, 0, 0x80000000u, 0});
+  set(4, {0x4f7fffffu, 0x4f800000u, 0x7f800000u, 0xffffffffu});
+  execute(0x766b4203); // cfltu $3,$4,0
+  expect(3, {0xffffff00u, ~0u, ~0u, 0});
+  execute(0x762b4204); // cflts $4,$4,0
+  expect(4, {0x7fffffffu, 0x7fffffffu, 0x7fffffffu, 0x80000000u});
+}
+
 TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
   for (uint32_t Word : {0x35900000u, 0x3580c1feu, 0x10002002u, 0x127fff83u}) {
     SCOPED_TRACE(Word);
