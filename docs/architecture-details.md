@@ -33027,12 +33027,12 @@ leaf in consecutive whole words at the top of its stack. The final ESP
 determines each argument's position for both pushes and stores to
 reserved slots. The caller must reclaim exactly those words immediately
 after the call. The leaf may read only those argument slots, follow fixed
-displacements inside the private area and return a scalar. The protected
-body can pass one such address to a leaf too. A push must be balanced
-immediately after the call and
-the cleanup flags must be dead. When the caller uses a reserved word
-instead, no frame access outside that transfer may read the word and
-the register carrying the address must be overwritten before reuse.
+displacements inside the private area and return a scalar. The same bounds apply when the
+protected body passes several local addresses to a leaf. Its pushes need
+an immediate cleanup of the entire argument list with no live flags.
+A reserved outgoing area must remain disjoint from reads in the body,
+filters, handlers and borrowed accesses. ECX cannot carry a pointer
+into a later use.
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

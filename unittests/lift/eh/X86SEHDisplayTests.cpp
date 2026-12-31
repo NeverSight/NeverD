@@ -1062,6 +1062,119 @@ TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
   }
 }
 
+/// Load a byte through the second pointer and update the first word.
+void copyParentByte(Frame &F, uint8_t Slot, uint8_t Offset) {
+  F.bytes({0x8b, 0x44, 0x24, Slot});   // mov eax,[esp+Slot]
+  F.bytes({0x0f, 0xb6, 0x48, Offset}); // movzx ecx,byte [eax+Offset]
+  F.bytes({0x8b, 0x44, 0x24, 4, 0x88, 0x48, 6, 0xb8, 1, 0, 0, 0, 0xc3});
+}
+
+/// Check access positions in EBP coordinates. The aligned area begins
+/// below three saved registers and 56 bytes of local storage.
+void expectBorrowedWords(const BinaryImage &Image, va_t Call, bool Safe,
+                         int Destination, int Source) {
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Image));
+  CFGBuilder Builder;
+  Builder.setAnalysisRecoveryEnabled(true);
+  const auto Low = Builder.build(Image, Dec, kText);
+  ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
+  ASSERT_TRUE(Low.RegistrationStates);
+  const auto &View = Low.RegistrationStates->Display;
+  EXPECT_EQ(View.has_value(), Safe);
+  EXPECT_EQ(Low.ExceptionMetadata->Registration->RealignedFrame.has_value(),
+            !Safe);
+  if (!View)
+    return;
+  const int Dst = Destination - 68;
+  const int Src = Source - 68;
+  EXPECT_TRUE(View->FrameAddressesTaken.count(Dst));
+  EXPECT_TRUE(View->FrameAddressesTaken.count(Src));
+  ASSERT_TRUE(View->FrameReads.count(Src + 4));
+  ASSERT_TRUE(View->FrameWrites.count(Dst + 6));
+  EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Src + 4), Call));
+  EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Dst + 6), Call));
+}
+
+TEST(X86SEHDisplay, AProtectedCallKeepsTheOrderOfBorrowedWords) {
+  enum Change {
+    Push,
+    Reserve,
+    Reverse,
+    StoreLowFirst,
+    Same,
+    FromBase,
+    AliasUpper,
+    RepeatSlot,
+    ReadSlot,
+    ReloadCX,
+    Partial,
+    Missing,
+    Gap,
+    ShortCleanup,
+    TooFar,
+    ThirdWord,
+    LateFlags,
+    Count
+  };
+  for (int I = Push; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const bool Reserved = Edit == Reserve || Edit == StoreLowFirst ||
+                          Edit == AliasUpper || Edit == ReadSlot ||
+                          Edit == Partial || Edit == Missing || Edit == Gap ||
+                          Edit == RepeatSlot;
+    const uint8_t Second = Edit == Same ? 8 : Edit == AliasUpper ? 4 : 16;
+    const uint8_t First = Edit == FromBase ? 0 : 8;
+    if (Reserved) {
+      F.bytes({0x89, 0xe0}); // mov eax,esp
+      const auto Put = [&](uint8_t At, uint8_t Target, bool Byte) {
+        F.bytes({0x8d, 0x4e, Target}); // lea ecx,[esi+Target]
+        F.bytes({uint8_t(Byte ? 0x88 : 0x89), 0x48, At});
+      };
+      if (Edit == StoreLowFirst)
+        Put(0, First, false);
+      Put(Edit == Gap ? 8 : 4, Second, Edit == Partial);
+      if (Edit == RepeatSlot)
+        Put(4, First, false);
+      if (Edit != StoreLowFirst && Edit != Missing)
+        Put(0, First, false);
+    } else {
+      F.bytes({0x8d, 0x46, Second}); // lea eax,[esi+Second]
+      if (Edit == FromBase)
+        F.bytes({0x89, 0xf1}); // mov ecx,esi
+      else
+        F.bytes({0x8d, 0x4e, First});
+      if (Edit == Reverse)
+        F.bytes({0x51, 0x50}); // push ecx; push eax
+      else
+        F.bytes({0x50, 0x51});
+    }
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    if (!Reserved)
+      F.bytes({0x83, 0xc4, uint8_t(Edit == ShortCleanup ? 4 : 8)});
+    if (Edit == ReadSlot)
+      F.bytes({0x0f, 0xb6, 0x56, 7}); // movzx edx,byte [esi+7]
+    if (Edit == ReloadCX)
+      F.bytes({0x89, 0x4e, 16}); // mov [esi+16],ecx
+    if (Edit == LateFlags)
+      F.bytes({0x0f, 0x94, 0xc2}); // sete dl
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    copyParentByte(F, Edit == ThirdWord ? 12 : 8, Edit == TooFar ? 8 : 4);
+    F.scope(-1, Filter, Handler);
+    expectBorrowedWords(F.build(), Call, Edit < AliasUpper,
+                        Edit == Reverse ? Second : First,
+                        Edit == Reverse ? First : Second);
+  }
+}
+
 TEST(X86SEHDisplay, AFilterKeepsTheOrderOfBorrowedWords) {
   enum Change {
     Push,
@@ -1121,34 +1234,11 @@ TEST(X86SEHDisplay, AFilterKeepsTheOrderOfBorrowedWords) {
       F.bytes({0x8b, 0x54, 0x24, 0xf8}); // mov edx,[esp-8]
     F.bytes({0x5d, 0xc3});
     F.landCall(Leaf);
-    // Read through the second pointer and write through the first one.
-    F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == ThirdWord ? 12 : 8)});
-    F.bytes({0x0f, 0xb6, 0x48, uint8_t(Edit == CrossesGuard ? 8 : 4)});
-    F.bytes({0x8b, 0x44, 0x24, 4, 0x88, 0x48, 6, 0xb8, 1, 0, 0, 0, 0xc3});
+    copyParentByte(F, Edit == ThirdWord ? 12 : 8, Edit == CrossesGuard ? 8 : 4);
     F.scope(-1, Filter, Handler);
-    const auto Image = F.build();
-    Decoder Dec;
-    ASSERT_TRUE(Dec.init(Image));
-    CFGBuilder Builder;
-    Builder.setAnalysisRecoveryEnabled(true);
-    const auto Low = Builder.build(Image, Dec, kText);
-    ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
-    ASSERT_TRUE(Low.RegistrationStates);
-    const bool Safe = Edit <= Reverse;
-    const auto &View = Low.RegistrationStates->Display;
-    EXPECT_EQ(View.has_value(), Safe);
-    EXPECT_EQ(Low.ExceptionMetadata->Registration->RealignedFrame.has_value(),
-              !Safe);
-    if (!View)
-      continue;
-    const int Dst = Edit == Reverse ? -52 : -60;
-    const int Src = Edit == Reverse || Edit == Same ? -60 : -52;
-    EXPECT_TRUE(View->FrameAddressesTaken.count(Dst));
-    EXPECT_TRUE(View->FrameAddressesTaken.count(Src));
-    ASSERT_TRUE(View->FrameReads.count(Src + 4));
-    ASSERT_TRUE(View->FrameWrites.count(Dst + 6));
-    EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Src + 4), Call));
-    EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Dst + 6), Call));
+    expectBorrowedWords(F.build(), Call, Edit <= Reverse,
+                        Edit == Reverse ? Source : 8,
+                        Edit == Reverse ? 8 : Source);
   }
 }
 

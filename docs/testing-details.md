@@ -27466,9 +27466,11 @@ Win32 local of eight bytes through a filter. A second path hands it to
 a leaf inside the protected body first. The filter computes a new byte
 from the byte that leaf wrote and the handler changes a third. Another
 filter takes two addresses and copies a modified byte from one local
-into the other. Compare the whole result after normal returns and
-faults at all three levels.
-`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` checks pushes,
+into the other. A call in the protected body copies the same byte before
+an operation that can fault. Compare the whole result after normal
+returns and faults at all three levels.
+`X86SEHDisplay.AProtectedCallKeepsTheOrderOfBorrowedWords` and
+`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` check pushes,
 reserved slots, reversed pointers and aliases. A gap, a partial write,
 an out-of-bounds access, an unmatched cleanup or a pointer reload
 prevents the frame change.

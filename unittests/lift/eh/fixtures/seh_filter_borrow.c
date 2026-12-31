@@ -1,4 +1,4 @@
-/* A protected call and its filter each borrow the same aligned word. */
+/* A protected call and its filter can borrow one or two aligned words. */
 extern int printf(const char *Format, ...);
 extern void exit(int);
 
@@ -57,6 +57,19 @@ __declspec(noinline) Word observe_pair(volatile unsigned *P) {
   return First;
 }
 
+__declspec(noinline) Word borrow_pair(volatile unsigned *P) {
+  volatile Word First = 0x1122334455667788ULL;
+  volatile Word Second = 0x99aabbccddeeff00ULL;
+  __try {
+    patch_pair((volatile unsigned char *)&First,
+               (const volatile unsigned char *)&Second);
+    ((volatile unsigned char *)&First)[4] = (unsigned char)read_word(P);
+  } __except (1) {
+    ((volatile unsigned char *)&First)[2] = 0xa5;
+  }
+  return First;
+}
+
 int main(void) {
   unsigned Value = 11;
   printf("normal %llx\n", observe(&Value));
@@ -65,6 +78,8 @@ int main(void) {
   printf("both %llx\n", borrow((volatile unsigned *)16));
   printf("two %llx\n", observe_pair(&Value));
   printf("pair %llx\n", observe_pair((volatile unsigned *)16));
+  printf("copy %llx\n", borrow_pair(&Value));
+  printf("before %llx\n", borrow_pair((volatile unsigned *)16));
   return 0;
 }
 
