@@ -2946,6 +2946,15 @@ std::string llvmViewPage(std::uint64_t address, std::size_t offset,
 int neverd_prepare_fast_view(neverd_session_t s) {
   auto &state = *session(s);
   state.error.clear();
+  if (state.path.ends_with("fast-preview.bin") ||
+      state.path.ends_with("fast-preview-late.bin")) {
+    std::puts("fixture fast view preparing");
+    std::fflush(stdout);
+    if (!discovery_fixture::waitFor(state.path + ".release-fast")) {
+      state.error = "fast preview gate timed out";
+      return 0;
+    }
+  }
   if (state.path.ends_with("fast-slow-ahead.bin")) {
     std::puts("fixture fast view preparing");
     std::fflush(stdout);
@@ -2968,7 +2977,33 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
   // the return anchored to an instruction. "fast-unread.bin" is a program
   // the route does not read, and "fast-left-out.bin" leaves its second
   // function out.
-  if (std::string_view(representation) == "fast") {
+  const auto &input = session(s)->path;
+  if (std::string_view(representation) == "fast-bounded" &&
+      input.ends_with("fast-page-limit.bin")) {
+    session(s)->error = "FAST page exceeds its byte budget";
+    return nullptr;
+  }
+  const bool late = input.ends_with("fast-preview-late.bin");
+  const bool preview = std::string_view(representation) == "fast-preview" &&
+                       (input.ends_with("fast-preview.bin") || late);
+  if (preview && late && address == Base) {
+    std::puts("fixture preview waiting");
+    std::fflush(stdout);
+    if (!discovery_fixture::waitFor(input + ".release-preview")) {
+      session(s)->error = "preview gate timed out";
+      return nullptr;
+    }
+    std::puts("fixture preview released");
+    std::fflush(stdout);
+  }
+  if (preview && !late && address == Base + 16) {
+    std::puts("fixture preview unavailable");
+    std::fflush(stdout);
+    return copy(Json{{"mapping_status", "needs_full_fast_analysis"},
+                     {"rows", Json::array()}}
+                    .dump());
+  }
+  if (std::string_view(representation) == "fast" || preview) {
     const auto &path = session(s)->path;
     if (path.ends_with("fast-unread.bin"))
       return copy(Json{{"schema_version", 1},
@@ -2987,9 +3022,9 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                                            hexAddress(address) +
                                            " is left out: it uses the x87 "
                                            "register stack\n"}
-                : std::vector<std::string>{"// " + hexAddress(address) + "\n",
-                                           name + "()\n", "{\n",
-                                           "    return 7;\n", "}\n"};
+                : std::vector<std::string>{
+                      "// " + hexAddress(address) + "\n", name + "()\n", "{\n",
+                      preview ? "    return 5;\n" : "    return 7;\n", "}\n"};
     const auto first = std::min(offset, lines.size());
     const auto end = first + std::min(limit, lines.size() - first);
     std::string text;
@@ -3017,6 +3052,8 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
               {"total_lines", lines.size()},
               {"complete", end == lines.size()},
               {"next_offset", end == lines.size() ? Json(nullptr) : Json(end)}};
+    if (preview)
+      page["function_only"] = true;
     if (leftOut)
       page["left_out"] = "it uses the x87 register stack";
     return copy(page.dump());

@@ -9222,6 +9222,23 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         representation != "high" && representation != "llvm" &&
         representation != "fast" && !spelled)
       throw Error("unsupported", "Unknown code representation");
+    const auto fastFlag = [&](const char *key) {
+      const auto it = p.find(key);
+      if (it == p.end())
+        return false;
+      if (!it->is_boolean())
+        throw Error("invalid_request",
+                    std::string(key) + " must be true or false");
+      return it->get<bool>();
+    };
+    const bool preview = fastFlag("fast_preview");
+    const bool fastLocal =
+        representation == "fast" && fastFlag("function_only");
+    const bool boundedFast =
+        representation == "fast" && fastFlag("bounded_fast");
+    if (preview && (representation != "fast" || boundedFast || fastLocal))
+      throw Error("invalid_request",
+                  "fast_preview requires a separate fast read");
     const auto options = p.value("source_options", Json::object());
     if (!options.is_object() ||
         options.dump().size() >
@@ -9319,20 +9336,21 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     error().empty() ? "Source transformation failed" : error());
       prepareFunction(entry, representation);
       if (const auto view = irViewFunction()) {
-        const bool fastLocal =
-            representation == "fast" && p.value("function_only", false);
-        const bool boundedFast =
-            representation == "fast" && p.value("bounded_fast", false);
-        const char *stage = boundedFast ? "fast-bounded"
-                            : fastLocal ? "fast-local"
-                                        : representation.c_str();
+        const char *stage = preview       ? "fast-preview"
+                            : boundedFast ? "fast-bounded"
+                            : fastLocal   ? "fast-local"
+                                          : representation.c_str();
         const char *raw = view(session_, entry, stage, offset, limit);
-        if (!raw && boundedFast)
+        if (!raw && boundedFast && error().empty())
           throw Error("needs_full_fast_analysis",
                       "This engine needs its ordinary FAST reader");
         auto result = backendJson(raw, true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
+        // An older engine may not recognize this optional request. No
+        // ordinary FAST read, even a cached one, is a local preview.
+        if (preview && !result.value("function_only", false))
+          throw Error("unavailable", "No bounded function preview available");
         if (boundedFast && (mappingStatus == "needs_full_fast_analysis" ||
                             mappingStatus == "unsupported_representation"))
           throw Error("needs_full_fast_analysis",

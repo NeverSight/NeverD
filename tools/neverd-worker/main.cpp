@@ -328,6 +328,7 @@ Json hello() {
                 "kept_renders",
                 "listed_source_prefetch",
                 "bounded_fast_view",
+                "fast_preview",
                 "page_delta",
                 "prepare_function",
                 "functions",

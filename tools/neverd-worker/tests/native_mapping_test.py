@@ -124,6 +124,32 @@ def fast_display_alias(executable, directory, legacy):
                                    for address in row["addresses"]}, page
 
 
+def fast_preview(executable, directory):
+    data, entry = native_elf(False, 0x400000)
+    binary = Path(directory) / "fast-preview.elf"
+    binary.write_bytes(data)
+    with Client(executable) as client:
+        assert "fast_preview" in client.hello["capabilities"], client.hello
+        opened = client.call("open", {"path": str(binary), "read_only": True,
+                                      "analysis": False, "warm": False})
+        assert opened["status"] == "ok", opened
+        request = {"address": hex(entry), "representation": "fast", "limit": 20}
+        for invalid in ({"bounded_fast": True}, {"function_only": True},
+                        {"representation": "source"}, {"fast_preview": 1},
+                        {"bounded_fast": "false"}, {"function_only": None}):
+            reply = client.call("decompile", {**request, "fast_preview": True, **invalid})
+            assert reply["error"]["code"] == "invalid_request", reply
+        preview = client.call("decompile", {**request, "fast_preview": True})
+        assert preview["status"] == "ok", preview
+        page = preview["payload"]
+        assert page["function_only"] is True and "return 7;" in page["text"], page
+        miss = client.call("decompile", {**request, "bounded_fast": True})
+        assert miss["error"]["code"] == "needs_full_fast_analysis", miss
+        ordinary = client.call("decompile", request)
+        assert ordinary["status"] == "ok", ordinary
+        assert "function_only" not in ordinary["payload"], ordinary
+
+
 def fast_view_read_ahead(executable, directory, legacy):
     data, entry = native_elf(True, 0x400000)
     binary = Path(directory) / "fast-read-ahead.elf"
@@ -259,6 +285,8 @@ def run(executable, legacy=False):
         discovered_entry(executable, directory)
         fast_display_alias(executable, directory, legacy)
         fast_view_read_ahead(executable, directory, legacy)
+        if not legacy:
+            fast_preview(executable, directory)
         print("real native x86/AArch64: recovered function navigation, high-VA Low/Med/High instruction anchors, stable paged rows and explicit C/High/LLVM mapping status passed")
         return 0
 

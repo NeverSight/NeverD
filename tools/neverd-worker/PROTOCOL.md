@@ -1326,6 +1326,14 @@ sends it to a replica while the user makes an edit that replica will render, so 
 after the edit finds the function's analysis and its callees' ready; a `decompile` would
 answer from what is kept and prepare nothing.
 
+On a worker advertising `fast_preview`, a `decompile` request for `fast` with
+`fast_preview:true` tries only the current native body under an instruction
+limit. The reply marks the page `function_only:true`. Its call facts may differ
+from those of the program. It cannot be combined with `function_only` or
+`bounded_fast`. An unavailable preview is an error and never starts analysis
+of the program. A separate read with `bounded_fast:true` requests only an exact
+page and reports `needs_full_fast_analysis` when the page requires a whole read.
+
 `prepare_fast_view {}` reads the whole program's fast pseudocode into what the engine
 keeps for the `fast` representation of `decompile`, and replies `{prepared:true}`, at once
 where that is read already; an engine without fast pseudocode, or a program the route does

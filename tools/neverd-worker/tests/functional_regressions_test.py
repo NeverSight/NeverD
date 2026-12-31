@@ -24,6 +24,22 @@ def addresses(page):
 def run(executable):
     base = int(BASE, 16)
     with tempfile.TemporaryDirectory(prefix="neverd-functional-") as folder:
+        binary = Path(folder) / "fast-page-limit.bin"
+        binary.write_bytes(b"fixture")
+        with Client(executable) as client:
+            ok(client, "open", {"path": str(binary)})
+            request = {"address": BASE, "representation": "fast", "limit": 16}
+            # A reader failure must not send the client off to read the whole program.
+            failure = client.call("decompile", {**request, "bounded_fast": True})
+            assert failure["error"]["code"] == "budget_exceeded", failure
+            assert "byte budget" in failure["error"]["message"], failure
+            # The old engine here has no preview. The worker must not supply its
+            # ordinary FAST page for that request.
+            absent = client.call("decompile", {**request, "fast_preview": True})
+            assert absent["error"]["code"] == "unavailable", absent
+            page = ok(client, "decompile", request)
+            assert "return 7;" in page["text"] and "function_only" not in page, page
+
         binary = Path(folder) / "many-functions.bin"
         binary.write_bytes(b"fixture")
         with Client(executable) as client:
