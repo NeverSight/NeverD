@@ -348,6 +348,62 @@ TEST_F(M68KInstruction, AmbiguousProductDestinationLeavesNoPartialEffects) {
   EXPECT_TRUE(Ops.empty());
 }
 
+TEST_F(M68KInstruction, LongDivideSeparatesTheDividendFromTheRemainder) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const auto D2 = m68k::data(2);
+  CPU.setRegister(D0, 19);
+  CPU.setRegister(D1, 4);
+  CPU.setRegister(D2, 0x12345678);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0x4c, 0x41, 0, 2})); // DIVUL.L D1,D2:D0
+  EXPECT_EQ(CPU.getRegister(D0), 4u);
+  EXPECT_EQ(CPU.getRegister(D2), 3u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  CPU.setRegister(D0, 3);
+  CPU.setRegister(D2, 1);
+  ASSERT_TRUE(execute({0x4c, 0x41, 4, 2})); // DIVU.L D1,D2:D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x40000000u);
+  EXPECT_EQ(CPU.getRegister(D2), 3u);
+  CPU.setRegister(D0, 0xffffffed);
+  ASSERT_TRUE(execute({0x4c, 0x41, 8, 2})); // DIVSL.L D1,D2:D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfffffffcu);
+  EXPECT_EQ(CPU.getRegister(D2), 0xfffffffdu);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  CPU.setRegister(D0, 2);
+  ASSERT_TRUE(execute({0x4c, 0x41, 4, 0})); // DIVU.L D1,D0:D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  CPU.setRegister(D1, 0);
+  EXPECT_FALSE(execute({0x4c, 0x41, 0, 0}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+}
+
+TEST_F(M68KInstruction, LongDivisionOverflowPreservesBothDestinationWords) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const auto D2 = m68k::data(2);
+  CPU.setRegister(m68k::X, 1);
+  CPU.setRegister(m68k::C, 1);
+  CPU.setRegister(D0, 0);
+  CPU.setRegister(D1, 0xffffffff);
+  CPU.setRegister(D2, 0x80000000);
+  // The mathematical quotient of INT64_MIN / -1 exceeds even int64_t.
+  ASSERT_TRUE(execute({0x4c, 0x41, 0x0c, 2}));
+  EXPECT_EQ(CPU.getRegister(D0), 0u);
+  EXPECT_EQ(CPU.getRegister(D2), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  CPU.setRegister(D0, 0x80000000);
+  ASSERT_TRUE(execute({0x4c, 0x41, 8, 0}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  CPU.setRegister(D1, 3);
+  CPU.setRegister(D2, 4);
+  ASSERT_TRUE(execute({0x4c, 0x41, 4, 2}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(D2), 4u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.

@@ -680,25 +680,55 @@ struct State : IntegerLiftState {
     Audited = true;
   }
 
-  void divideWord(const Operand &A, m68k_reg Register, bool Signed) {
-    const auto Divisor = source(A, Word);
-    const auto Dest = full(Register);
-    const auto Zero = op(NdOp::INT_EQUAL, Divisor, literal(0, Word), 1);
+  void divide(const Operand &A, const Operand &B, uint16_t Bytes) {
+    const bool Signed = I.id == M68K_INS_DIVS || I.id == M68K_INS_DIVSL;
+    const bool NarrowPair = I.id == M68K_INS_DIVSL || I.id == M68K_INS_DIVUL;
+    if ((Bytes != Long && Bytes != Word) ||
+        (Bytes == Word &&
+         (B.type != M68K_OP_REG || !isData(B.reg) || NarrowPair)) ||
+        (A.type == M68K_OP_REG && !isData(A.reg)))
+      refuse();
+    const auto Dest = Bytes == Long
+                          ? longRegisters(B)
+                          : LongRegisters{full(B.reg), full(B.reg), false};
+    if (NarrowPair && (!Dest.Pair || Dest.High == Dest.Low))
+      refuse();
+
+    const auto Divisor = source(A, Bytes);
+    const auto Zero = op(NdOp::INT_EQUAL, Divisor, literal(0, Bytes), 1);
     emitIntrinsic(Intrinsic::M68KDivideByZero, {}, {Zero});
 
-    // Evaluate even INT32_MIN / -1 without host overflow. Keep the division
-    // defined if it is speculated above the guard by a later pass.
+    // A pair names both dividend halves except for DIVSL and DIVUL, where
+    // the first register is only a remainder destination.
     constexpr uint16_t Wide = sizeof(uint64_t);
-    const auto L = resize(Dest, Wide, Signed);
-    const auto R =
-        resize(select(Zero, literal(1, Word), Divisor), Wide, Signed);
+    const bool WideDividend = Dest.Pair && !NarrowPair;
+    const auto L = WideDividend ? op(NdOp::CONCAT, Dest.High, Dest.Low, Wide)
+                                : resize(Dest.Low, Wide, Signed);
+    auto R = resize(select(Zero, literal(1, Bytes), Divisor), Wide, Signed);
+    if (Signed && WideDividend) {
+      // Guard signed host overflow in INT64_MIN / -1. Dividing by +1
+      // in this case also overflows the 32-bit quotient, so neither
+      // destination is written and the same flag rule applies.
+      const auto Min =
+          op(NdOp::INT_EQUAL, L, literal(uint64_t(INT64_MIN), Wide), 1);
+      const auto MinusOne =
+          op(NdOp::INT_EQUAL, R, literal(UINT64_MAX, Wide), 1);
+      R = select(op(NdOp::BOOL_AND, Min, MinusOne, 1), literal(1, Wide), R);
+    }
     const auto Quotient = op(Signed ? NdOp::INT_SDIV : NdOp::INT_DIV, L, R);
-    const auto Remainder = op(Signed ? NdOp::INT_SREM : NdOp::INT_REM, L, R);
-    const auto Low = resize(Quotient, Word);
+    const auto Low = resize(Quotient, Bytes);
     const auto Overflow =
         op(NdOp::INT_NOTEQUAL, Quotient, resize(Low, Wide, Signed), 1);
-    const auto Packed = op(NdOp::CONCAT, resize(Remainder, Word), Low, Long);
-    assign(Dest, select(Overflow, Dest, Packed));
+    NdVar Result = Low;
+    if (Bytes == Word || Dest.High != Dest.Low) {
+      const auto Remainder =
+          resize(op(Signed ? NdOp::INT_SREM : NdOp::INT_REM, L, R), Bytes);
+      if (Bytes == Word)
+        Result = op(NdOp::CONCAT, Remainder, Low, Long);
+      else
+        assign(Dest.High, select(Overflow, Dest.High, Remainder));
+    }
+    assign(Dest.Low, select(Overflow, Dest.Low, Result));
     assign(flag(V), Overflow);
     assign(flag(C), literal(0, 1));
 
@@ -822,15 +852,14 @@ struct State : IntegerLiftState {
     if (Bytes != Long && Bytes != Word && Bytes != 1)
       refuse();
     if (I.id == M68K_INS_DIVS || I.id == M68K_INS_DIVU ||
-        I.id == M68K_INS_CHK) {
-      const bool LongCheck =
-          CPU == Core::M68020 && Bytes == Long && I.id == M68K_INS_CHK;
-      if ((!LongCheck && Bytes != Word) || B.type != M68K_OP_REG ||
-          !isData(B.reg) || (A.type == M68K_OP_REG && !isData(A.reg)))
+        I.id == M68K_INS_DIVSL || I.id == M68K_INS_DIVUL)
+      return divide(A, B, Bytes);
+    if (I.id == M68K_INS_CHK) {
+      if ((Bytes != Word && !(CPU == Core::M68020 && Bytes == Long)) ||
+          B.type != M68K_OP_REG || !isData(B.reg) ||
+          (A.type == M68K_OP_REG && !isData(A.reg)))
         refuse();
-      if (I.id == M68K_INS_CHK)
-        return checkBounds(A, B.reg, Bytes);
-      return divideWord(A, B.reg, I.id == M68K_INS_DIVS);
+      return checkBounds(A, B.reg, Bytes);
     }
     if (I.id == M68K_INS_MULS || I.id == M68K_INS_MULU) {
       const bool Signed = I.id == M68K_INS_MULS;
