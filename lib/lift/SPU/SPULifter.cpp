@@ -776,6 +776,80 @@ struct State : IntegerLiftState {
                 Width);
   }
 
+  struct DoubleInput {
+    NdVar Raw, Magnitude, NaN, Denormal;
+  };
+
+  static NdVar doubleBits(uint64_t Value) {
+    return NdVar::scalar(Value, 2 * kWordBytes);
+  }
+
+  DoubleInput classifyDouble(unsigned R, unsigned L) {
+    auto Raw = join(lane(R, L), lane(R, L + 1));
+    auto Bits = op(NdOp::INT_AND, Raw, doubleBits(0x7fffffffffffffffULL));
+    auto NaN = op(NdOp::INT_LESS, doubleBits(0x7ff0000000000000ULL), Bits, 1);
+    auto Tiny = op(NdOp::INT_LESS, Bits, doubleBits(0x0010000000000000ULL), 1);
+    auto Nonzero = op(NdOp::INT_NOTEQUAL, Bits, doubleBits(0), 1);
+    return {Raw, Bits, NaN, op(NdOp::BOOL_AND, Tiny, Nonzero)};
+  }
+
+  // DFTSV inspects the original encoding, including signed zeros and
+  // denormals. In each pair of I7 bits the lower bit selects a negative.
+  NdVar testDouble(DoubleInput A) {
+    const unsigned Checks = D.rb();
+    auto Negative = op(NdOp::INT_SLESS, A.Raw, doubleBits(0), 1);
+    auto enabled = [&](unsigned Bit) {
+      return select(Negative, imm((Checks & Bit) != 0),
+                    imm((Checks & (2 * Bit)) != 0));
+    };
+    auto Infinity =
+        op(NdOp::INT_EQUAL, A.Magnitude, doubleBits(0x7ff0000000000000ULL), 1);
+    auto Zero = op(NdOp::INT_EQUAL, A.Magnitude, doubleBits(0), 1);
+    auto Match = select(A.Denormal, enabled(1), imm(0));
+    Match = select(Zero, enabled(4), Match);
+    Match = select(Infinity, enabled(16), Match);
+    return mask(select(A.NaN, imm((Checks & 64) != 0), Match), Width);
+  }
+
+  NdVar compareDouble(DoubleInput A, DoubleInput B, NdVar &Flags) {
+    const auto Code = D.opcode();
+    const bool Equal = Code == Opcode::DFCEQ || Code == Opcode::DFCMEQ;
+    const bool Absolute = Code == Opcode::DFCMEQ || Code == Opcode::DFCMGT;
+    auto key = [&](DoubleInput X) {
+      // Treat denormal inputs like the other Cell arithmetic operations.
+      // Signed magnitude converted to two's complement also joins both zeros.
+      auto V = select(X.Denormal, doubleBits(0), X.Magnitude);
+      if (Absolute)
+        return V;
+      auto Sign = op(NdOp::INT_ASHR, X.Raw, imm(63));
+      return op(NdOp::INT_SUB, op(NdOp::INT_XOR, V, Sign), Sign);
+    };
+    const auto Left = key(A), Right = key(B);
+    const auto Match =
+        op(Equal ? NdOp::INT_EQUAL : NdOp::INT_SLESS, Right, Left, 1);
+    // Both quiet and signaling NaNs raise INV. No NaN result is produced.
+    auto Unordered = op(NdOp::BOOL_OR, A.NaN, B.NaN);
+    auto Flushed = op(NdOp::BOOL_OR, A.Denormal, B.Denormal);
+    Flags = op(NdOp::INT_OR, select(Unordered, imm(0x400), imm(0)),
+               select(Flushed, imm(0x100), imm(0)));
+    return select(Unordered, imm(0), mask(Match, Width));
+  }
+
+  void doublePredicate() {
+    const bool Test = D.opcode() == Opcode::DFTSV;
+    Words Result, Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto A = classifyDouble(D.ra(), 2 * I);
+      auto Word =
+          Test ? testDouble(A)
+               : compareDouble(A, classifyDouble(D.rb(), 2 * I), Flags[I + 1]);
+      Result[2 * I] = Result[2 * I + 1] = Word;
+    }
+    if (!Test)
+      emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
   // CFLTS and CFLTU do not set FPSCR flags. Place the implicit leading
   // one at bit 31, then align the magnitude with a single logical shift.
   // An exponent of zero stays zero even at the largest scale.
@@ -1114,6 +1188,12 @@ struct State : IntegerLiftState {
     }
     if (D.opcode() == Opcode::SHUFB) {
       write(D.rt(), shuffle());
+      return true;
+    }
+    if (D.opcode() == Opcode::DFCEQ || D.opcode() == Opcode::DFCMEQ ||
+        D.opcode() == Opcode::DFCGT || D.opcode() == Opcode::DFCMGT ||
+        D.opcode() == Opcode::DFTSV) {
+      doublePredicate();
       return true;
     }
     if (D.opcode() == Opcode::FRDS) {

@@ -497,6 +497,76 @@ TEST_F(SPUInstruction, RoundDoubleDistinguishesSpecialInputs) {
   expect(5, {0, 0x300, 0x700, 0});
 }
 
+TEST_F(SPUInstruction, DoubleComparisonsProduceWholeDoublewordMasks) {
+  set(5, {0xc00, 0x1000, 2, 7});
+  execute(0x77400280); // fscrwr $0,$5
+  // -2 vs +2 and -1 vs -2. The result replaces the first operand.
+  for (const auto Word : {0x78610183u, 0x79610183u, 0x58610183u, 0x59610183u}) {
+    SCOPED_TRACE(Word);
+    set(3, {0xc0000000, 0, 0xbff00000, 0});
+    set(4, {0x40000000, 0, 0xc0000000, 0});
+    execute(Word); // dfceq, dfcmeq, dfcgt, dfcmgt
+    const uint32_t First = Word == 0x79610183u ? ~0u : 0;
+    const uint32_t Second = Word == 0x58610183u ? ~0u : 0;
+    expect(3, {First, First, Second, Second});
+  }
+  set(3, {0x80000000, 0, 0x7ff00000, 0});
+  set(4, {0, 0, 0xfff00000, 0});
+  execute(0x78610184); // dfceq $4,$3,$4
+  expect(4, {~0u, ~0u, 0, 0});
+  set(3, {0x3ff00000, 5, 0x80000000, 0});
+  set(4, {0x3ff00000, 4, 0, 0});
+  execute(0x59610183); // dfcmgt $3,$3,$4
+  expect(3, {~0u, ~0u, 0, 0});
+  execute(0x73000006);
+  expect(6, {0xc00, 0x1000, 2, 7});
+}
+
+TEST_F(SPUInstruction, UnorderedDoubleComparisonsAccumulateEachSlicesFlags) {
+  for (const auto Word : {0x78610183u, 0x79610183u, 0x58610183u, 0x59610183u}) {
+    SCOPED_TRACE(Word);
+    set(5, {0x300, 2, 0x800, 7});
+    execute(0x77400280);
+    set(3, {0xfff80000, 1, 0x80000000, 1});
+    set(4, {0xfff80000, 1, 0, 0});
+    execute(Word);
+    const uint32_t Equal = Word == 0x78610183u || Word == 0x79610183u ? ~0u : 0;
+    expect(3, {0, 0, Equal, Equal});
+    execute(0x73000006);
+    expect(6, {0x300, 0x402, 0x900, 7});
+    set(3, {0x7ff00000, 0, 0x7ff00000, 1});
+    set(4, {0x7ff00000, 1, 0, 3});
+    execute(Word);
+    expect(3, {0, 0, 0, 0});
+    execute(0x73000006);
+    expect(6, {0x300, 0x402, 0xd00, 7});
+  }
+}
+
+TEST_F(SPUInstruction, DoubleSpecialTestsSeeOriginalBitsWithoutRaisingFlags) {
+  set(5, {0xc00, 1, 0x200, 7});
+  execute(0x77400280);
+  // Positive and negative infinity, zero, and subnormal. Two NaNs.
+  constexpr Words Pairs[] = {{0x7ff00000, 0, 0xfff00000, 0},
+                             {0, 0, 0x80000000, 0},
+                             {0, 1, 0x800fffff, 0xffffffff},
+                             {0x7ff00000, 1, 0xfff80000, 0},
+                             {0x00100000, 0, 0xffefffff, 0xffffffff}};
+  constexpr unsigned Bits[][2] = {{32, 16}, {8, 4}, {2, 1}, {64, 64}, {0, 0}};
+  for (unsigned I = 0; I < std::size(Pairs); ++I)
+    for (unsigned Checks = 0; Checks < 128; ++Checks) {
+      SCOPED_TRACE(I);
+      SCOPED_TRACE(Checks);
+      set(3, Pairs[I]);
+      execute(0x77e00183 | (Checks << 14)); // dftsv $3,$3,Checks
+      const uint32_t A = Checks & Bits[I][0] ? ~0u : 0;
+      const uint32_t B = Checks & Bits[I][1] ? ~0u : 0;
+      expect(3, {A, A, B, B});
+    }
+  execute(0x73000006);
+  expect(6, {0xc00, 1, 0x200, 7});
+}
+
 TEST_F(SPUInstruction, DoubleArithmeticUsesTheOldOperandsAndAccumulatesFlags) {
   set(4, {0x800, 0x100, 7, 3});
   execute(0x77400200); // Up in slice 0, nearest in slice 1.
