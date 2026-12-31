@@ -6757,7 +6757,7 @@ TEST(FastDecompile, AValueIsCountedAfterTheOperandsItsBlockMarked) {
                       "    uint32_t v2 = *(uint8_t *)v1 | "
                       "*(uint8_t *)(v1 + 1) << 8 | "
                       "*(uint8_t *)(v1 + 2) << 0x10 | "
-                      "*(uint8_t *)(v1 + 3) << 0x18;\n"
+                      "(uint32_t)*(uint8_t *)(v1 + 3) << 0x18;\n"
                       "    return v2;\n"),
             std::string::npos)
       << Text;

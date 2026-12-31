@@ -1063,6 +1063,34 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
 
 namespace {
 
+/// A count or a mask can bound an unsigned operand even when the
+/// operation that uses it is wider.
+uint64_t unsignedBound(const ValueGraph &Values, Value V) {
+  // A shift count may be a small literal in an operation as wide as
+  // the two halves of a dividend together.
+  if (Values.isConstant(V))
+    return Values.constantBits(V);
+  if (Values.isOperation(V, NdOp::INT_AND)) {
+    const ValueNode &Mask = Values.node(V);
+    for (Value Side : {Mask.A, Mask.B})
+      if (Values.isConstant(Side))
+        return Values.constantBits(Side);
+  }
+  return UINT64_MAX;
+}
+
+/// Width of the input before promotion, including any sign bit. A
+/// word can still have type int after its extension disappears in C.
+unsigned promotedBits(const ValueGraph &Values, Value V, bool Signed) {
+  if (Values.isOperation(V, Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT))
+    V = Values.node(V).A;
+  const unsigned Bits = Values.node(V).Size * 8u;
+  if (!Signed)
+    if (const auto Bound = unsignedBound(Values, V); Bound != UINT64_MAX)
+      return std::min<unsigned>(Bits, llvm::bit_width(Bound));
+  return Bits;
+}
+
 /// The type C computes in for operands of these two types.
 template <typename ShownT> ShownT usual(const ShownT &L, const ShownT &R) {
   ShownT T;
@@ -1107,11 +1135,27 @@ FunctionPrinter::Shown FunctionPrinter::arithmetic(
   // the value, one takes the value's type: not a literal, when the other
   // can.
   const unsigned Natural = naturalBytes(Size);
-  if (TL.Bytes < Natural && TR.Bytes < Natural) {
+  const auto Widen = [&](unsigned Bytes) {
     if (TL.Literal && !TR.Literal)
-      TR = cast(AtR, Out->size(), Size, false, TR);
+      TR = cast(AtR, Out->size(), Bytes, false, TR);
     else
-      TL = cast(AtL, EndL, Size, false, TL);
+      TL = cast(AtL, EndL, Bytes, false, TL);
+  };
+  if (TL.Bytes < Natural && TR.Bytes < Natural) {
+    Widen(Size);
+  } else if (Opcode == NdOp::INT_MULT && usual(TL, TR).Signed) {
+    // Two unsigned words promote to int but their product may not fit
+    // in it. When either factor includes a sign bit the product can
+    // use all the bits counted below, including the sign.
+    const bool LeftSigned = TL.Ext == Extension::Sign;
+    const bool RightSigned = TR.Ext == Extension::Sign;
+    const unsigned Bytes = std::max(TL.Bytes, TR.Bytes);
+    const unsigned Bits = promotedBits(Values, L, LeftSigned) +
+                          promotedBits(Values, R, RightSigned);
+    if (TL.Ext == Extension::Dirty || TR.Ext == Extension::Dirty ||
+        Bits > Bytes * 8u ||
+        (Bits == Bytes * 8u && !LeftSigned && !RightSigned))
+      Widen(Bytes);
   }
   Shown T = usual(TL, TR);
   const bool LeftZero = TL.Ext == Extension::Zero;
@@ -1854,28 +1898,13 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   // where the operation leaves nothing of the value, or only its sign.
   // Below that width the two agree, also for a value narrower than C
   // computes in. A count that is not known to be smaller is tested first:
-  // the text says "count < width ? " before the shift, and this says
-  // whether it did.
+  // the text says "count < width ? " before the shift.
   const unsigned Width = Natural * 8u;
-  const auto CountBelowWidth = [&] {
-    if (Values.isConstant(N.B))
-      return Values.constantBits(N.B) < Width;
-    const ValueNode &Count = Values.node(N.B);
-    if (Count.Kind != ValueKind::Operation || Count.Opcode != NdOp::INT_AND)
-      return false;
-    for (Value Side : {Count.A, Count.B})
-      if (Values.isConstant(Side) && Values.constantBits(Side) < Width)
-        return true;
-    return false;
-  };
-  const auto Tested = [&] {
-    if (CountBelowWidth())
-      return false;
+  const auto TestCount = [&] {
     operand(N.B, PrecRelational + 1, Need::Zero);
     Out->append(" < ");
     decimal(Width);
     Out->append(" ? ");
-    return true;
   };
   switch (N.Opcode) {
   case NdOp::INT_ADD: {
@@ -1948,14 +1977,22 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     return Close(Wrapped, PrecMultiplicative, T);
   }
   case NdOp::INT_LEFT: {
-    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const uint64_t CountLimit = unsignedBound(Values, N.B);
+    const bool Guarded = CountLimit >= Width;
+    const unsigned Prec = Guarded ? PrecTernary : PrecShift;
     const bool Wrapped = Open(Prec);
-    const bool Guarded = Tested();
+    if (Guarded)
+      TestCount();
     const size_t At = Out->size();
     Shown T = numberOperand(N.A, PrecShift, Cut ? Size : 0);
-    // C shifts in the left operand's type alone.
+    // C shifts in the left operand's type alone. Even a positive int
+    // such as 1 cannot be shifted into its sign bit.
     if (T.Bytes < Natural)
       T = cast(At, Out->size(), Size, false, T);
+    else if (T.Signed &&
+             (T.Ext != Extension::Zero || Guarded ||
+              promotedBits(Values, N.A, false) >= T.Bytes * 8u - CountLimit))
+      T = cast(At, Out->size(), T.Bytes, false, T);
     Out->append(" << ");
     operand(N.B, PrecShift + 1, Need::Zero);
     if (Guarded)
@@ -1963,9 +2000,12 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     return Close(Wrapped, Prec, Computed(T));
   }
   case NdOp::INT_RIGHT: {
-    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const uint64_t CountLimit = unsignedBound(Values, N.B);
+    const bool Guarded = CountLimit >= Width;
+    const unsigned Prec = Guarded ? PrecTernary : PrecShift;
     const bool Wrapped = Open(Prec);
-    const bool Guarded = Tested();
+    if (Guarded)
+      TestCount();
     const size_t At = Out->size();
     Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
                                : operand(N.A, PrecShift, Need::Zero);
@@ -1986,7 +2026,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
                                : operand(N.A, PrecShift, Need::SignedWide);
     Out->append(" >> ");
-    if (CountBelowWidth()) {
+    if (unsignedBound(Values, N.B) < Width) {
       operand(N.B, PrecShift + 1, Need::Zero);
     } else {
       // Past the width nothing is left but the sign, as after a shift by

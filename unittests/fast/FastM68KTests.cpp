@@ -203,4 +203,31 @@ TEST(FastM68K, TruncatedExtensionIsNotLiftedAsACompleteInstruction) {
   EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
 }
 
+TEST(FastM68K, UnsignedProductsAndHighBitMasksUseUnsignedArithmetic) {
+  // Read the two stack words into d0 and d1, then mulu.w, muls.w,
+  // bset, bclr or bchg d1,d0 before returning.
+  const auto Image =
+      image({0x20, 0x2f, 0, 4, 0x22, 0x2f, 0, 8, 0xc0, 0xc1, 0x4e, 0x75,
+             0x20, 0x2f, 0, 4, 0x22, 0x2f, 0, 8, 0xc1, 0xc1, 0x4e, 0x75,
+             0x20, 0x2f, 0, 4, 0x22, 0x2f, 0, 8, 0x03, 0xc0, 0x4e, 0x75,
+             0x20, 0x2f, 0, 4, 0x22, 0x2f, 0, 8, 0x03, 0x80, 0x4e, 0x75,
+             0x20, 0x2f, 0, 4, 0x22, 0x2f, 0, 8, 0x03, 0x40, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "multiply_u"},
+                                               {Image.Entry + 12, "multiply_s"},
+                                               {Image.Entry + 24, "set_bit"},
+                                               {Image.Entry + 36, "clear_bit"},
+                                               {Image.Entry + 48, "flip_bit"}});
+  const auto Product = fasttest::functionText(Out, "multiply_u");
+  EXPECT_NE(Product.find("(uint32_t)(uint16_t)"), std::string::npos) << Product;
+  EXPECT_NE(Product.find(" * (uint16_t)"), std::string::npos) << Product;
+  const auto Signed = fasttest::functionText(Out, "multiply_s");
+  EXPECT_NE(Signed.find("return (int16_t)"), std::string::npos) << Signed;
+  EXPECT_NE(Signed.find(" * (int16_t)"), std::string::npos) << Signed;
+  for (const char *Name : {"set_bit", "clear_bit", "flip_bit"}) {
+    const auto Bit = fasttest::functionText(Out, Name);
+    EXPECT_NE(Bit.find("(uint32_t)1 << (stack_8 & 0x1f)"), std::string::npos)
+        << Bit;
+  }
+}
+
 } // namespace
