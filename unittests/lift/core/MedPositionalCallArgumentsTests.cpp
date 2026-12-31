@@ -240,14 +240,17 @@ MedVar startFrame(MedFunc &F, const TargetRegInfo &TRI) {
   return Adjust.Output;
 }
 
-MedVar storeStackArgument(MedBlock &B, const MedVar &SP, unsigned K) {
+MedVar storeStackArgument(MedBlock &B, const MedVar &SP, unsigned K,
+                          bool Tail = false) {
   auto Address = reg(200 + K, 0, 8);
   Address.Kind = MedVar::Temp;
   MedOp Add;
   Add.Opcode = NdOp::INT_ADD;
   Add.Output = Address;
   Add.addInput(SP);
-  Add.addInput(MedVar::makeConst(0x20 + 8 * K, 8));
+  // A tail transfer keeps the return address below the four home slots.
+  const unsigned Base = Tail ? 0x28 : 0x20;
+  Add.addInput(MedVar::makeConst(Base + 8 * K, 8));
   B.Ops.push_back(Add);
   MedOp Store;
   Store.Opcode = NdOp::STORE;
@@ -437,15 +440,16 @@ TEST(MedPositionalCallArguments, RestoreOnlyThePreparedIntegerPrefix) {
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto GPR = TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
   const auto Image = image(BinaryFormat::COFF);
-  enum Contract { Open, Declared, Forwarder, Tail, Stack };
+  enum Contract { Open, Declared, Forwarder, Tail, Stack, TailHome, TailStack };
   struct Case {
     unsigned Prepared;
     Contract Kind;
     unsigned Expected;
   };
-  const Case Cases[] = {{0, Open, 4},      {1, Open, 1}, {2, Open, 2},
-                        {3, Open, 3},      {4, Open, 4}, {1, Declared, 4},
-                        {1, Forwarder, 4}, {1, Tail, 4}, {1, Stack, 5}};
+  const Case Cases[] = {{0, Open, 4},      {1, Open, 1},     {2, Open, 2},
+                        {3, Open, 3},      {4, Open, 4},     {1, Declared, 4},
+                        {1, Forwarder, 4}, {1, Tail, 4},     {1, Stack, 5},
+                        {1, TailHome, 4},  {1, TailStack, 5}};
   for (auto [Prepared, C, Expected] : Cases) {
     SCOPED_TRACE(C);
     SCOPED_TRACE(Prepared);
@@ -466,12 +470,30 @@ TEST(MedPositionalCallArguments, RestoreOnlyThePreparedIntegerPrefix) {
     auto Call = call(true);
     if (C == Declared)
       Call.CalleeRegisterArgs = 4;
-    Call.IsTailCall = C == Tail;
+    Call.IsTailCall = C == Tail || C == TailHome || C == TailStack;
+    MedVar Fifth;
+    if (Call.IsTailCall) {
+      // Return to the entry SP before jumping. Otherwise the spills in
+      // this frame occupy the tail callee's incoming argument slots.
+      MedOp Restore;
+      Restore.Opcode = NdOp::INT_ADD;
+      Restore.Output = SP;
+      ++Restore.Output.SSAVer;
+      Restore.addInput(SP);
+      Restore.addInput(MedVar::makeConst(F.FrameSize, SP.Size));
+      B.Ops.push_back(Restore);
+      if (C == TailHome)
+        storeStackArgument(B, Restore.Output, 0); // Last home at RSP + 32.
+      if (C == TailStack)
+        Fifth = storeStackArgument(B, Restore.Output, 0, /*Tail=*/true);
+    }
     B.Ops.push_back(Call);
     recoverCallAbi(F, Arch::X64, {}, &Image);
     ASSERT_EQ(F.CallInfos.size(), 1u);
     const auto &Args = F.CallInfos.front().Args;
     ASSERT_EQ(Args.size(), Expected);
+    if (C == TailStack)
+      EXPECT_EQ(Args[GPR.size()], Fifth);
     for (unsigned I = 0; I < Expected && I < GPR.size(); ++I)
       EXPECT_EQ(Args[I].RegOff, GPR[I]);
   }
