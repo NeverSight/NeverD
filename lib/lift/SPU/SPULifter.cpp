@@ -51,6 +51,7 @@ std::optional<Instruction> checked(const cs_insn &I) {
 
 IntegerControl transfer(Instruction D, uint32_t PC) {
   switch (D.opcode()) {
+  case Opcode::IRET:
   case Opcode::STOP:
   case Opcode::STOPD:
     return {NdOp::INTRINSIC};
@@ -68,6 +69,10 @@ IntegerControl transfer(Instruction D, uint32_t PC) {
   case Opcode::BRHZ:
   case Opcode::BRHNZ:
     return {NdOp::COND_BR, D.target(PC)};
+  case Opcode::BISLED:
+    if (D.rt() != kLinkRegister)
+      return {NdOp::INDIR_BR, nextPC(PC)};
+    [[fallthrough]];
   case Opcode::BISL:
     return {D.rt() == kLinkRegister ? NdOp::INDIR_CALL : NdOp::INDIR_BR};
   case Opcode::BI:
@@ -134,20 +139,29 @@ struct State : IntegerLiftState {
     const Opcode Code = D.opcode();
     const bool Indirect =
         D.format() == Format::Indirect || D.format() == Format::IndirectPair;
-    // BISL $r,$r branches to the old $r.
+    // Capture the old preferred word before a possible link write
+    // to the same register, including on a conditional BISLED.
     const NdVar Dest =
         Indirect ? op(NdOp::INT_AND, lane(D.ra()), imm(kInstructionMask))
                  : NdVar::codeAddress(Flow.Target, Width);
-    const bool Link =
-        Code == Opcode::BRSL || Code == Opcode::BRASL || Code == Opcode::BISL;
+    const bool Event = Code == Opcode::BISLED;
+    const bool Link = Code == Opcode::BRSL || Code == Opcode::BRASL ||
+                      Code == Opcode::BISL || Event;
     if (Link) {
       write(D.rt(),
             {NdVar::codeAddress(nextPC(Addr), Width), imm(0), imm(0), imm(0)});
       if (Flow.Opcode == NdOp::COPY)
         return true;
     }
-    if (Flow.Opcode == NdOp::COND_BR ||
-        (Indirect && Flow.Target != InvalidVA)) {
+    if (Event) {
+      // BISLED sets RT on either path. Skip both the state change
+      // and the transfer when there is no external event.
+      auto Pending = makeTemp(kWordBytes);
+      emitIntrinsic(Intrinsic::SPUExternalEvent, Pending);
+      const auto Skip = op(NdOp::INT_EQUAL, Pending, imm(0), 1);
+      emit(NdOp::COND_BR, {}, {NdVar::codeAddress(nextPC(Addr), Width), Skip});
+    } else if (Flow.Opcode == NdOp::COND_BR ||
+               (Indirect && Flow.Target != InvalidVA)) {
       const bool Half = Code == Opcode::BRHZ || Code == Opcode::BRHNZ ||
                         Code == Opcode::BIHZ || Code == Opcode::BIHNZ;
       const bool Zero = Code == Opcode::BRZ || Code == Opcode::BRHZ ||
@@ -162,6 +176,8 @@ struct State : IntegerLiftState {
       if (!Indirect)
         return true;
     }
+    if (const unsigned Mode = D.interruptBits())
+      emitVoidIntrinsic(Intrinsic::SPUSetInterrupts, {imm(Mode)});
     const bool Call =
         Flow.Opcode == NdOp::CALL || Flow.Opcode == NdOp::INDIR_CALL;
     emit(Flow.Opcode, Call ? lane(kFirstArgument) : NdVar{}, {Dest});
@@ -208,6 +224,13 @@ struct State : IntegerLiftState {
 
   bool stateAccess() {
     switch (D.opcode()) {
+    case Opcode::IRET:
+      // ISA sections 7 and 12. The device resumes at synchronized
+      // SRR0 with the requested interrupt state. RA is ignored. No
+      // source-level function is called and there is no fallthrough.
+      emitVoidIntrinsic(Intrinsic::SPUInterruptReturn,
+                        {imm(D.interruptBits())});
+      return true;
     case Opcode::STOP:
       emitVoidIntrinsic(Intrinsic::SPUStop, {imm(D.signal())});
       return true;
@@ -1194,10 +1217,6 @@ struct State : IntegerLiftState {
   }
 
   bool run() {
-    // A taken branch may also change the interrupt-enable state. Refuse
-    // the whole operation until both effects can be represented together.
-    if (D.interruptBits())
-      return false;
     if (branch() || memory() || stateAccess() || rearrange())
       return true;
     // ISA section 8. Branch hints affect prediction only, never the PC

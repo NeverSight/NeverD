@@ -649,6 +649,76 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, InterruptReturnDelegatesTheTransferAndModeTogether) {
+  ImageFile File;
+  File.instructions({0x35400200, 0x35440380, 0x35480300, 0x01a04000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 4, "resume");
+  addFunction(*Image, 4, 4, "enable_then_resume");
+  addFunction(*Image, 8, 8, "disable_then_resume");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    checkSource(*Image, R, LLVM, R"c(
+#include <setjmp.h>
+static jmp_buf target;
+static unsigned trace = 1;
+_Noreturn void neverd_spu_iret(unsigned mode) {
+    trace = trace * 10 + mode;
+    longjmp(target, 1);
+}
+int main(void) {
+    if (!setjmp(target))
+        resume();
+    if (!setjmp(target))
+        enable_then_resume();
+    if (!setjmp(target))
+        disable_then_resume();
+    return trace == 1012 ? 0 : 1;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, InterruptStateFollowsOnlyTheSelectedReturn) {
+  ImageFile File;
+  // bize $3,$0; ai $3,$4,9; bid $0
+  File.instructions({0x25040003, 0x1c024203, 0x35080000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "choose");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned trace;
+void neverd_spu_set_interrupts(unsigned mode) { trace = trace * 10 + mode; }
+int main(void) {
+  if (choose(0, 55) != 0 || trace != 1)
+    return 1;
+  if (choose(0x10000, 5) != 14 || trace != 12)
+    return 2;
+  return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, ConditionalHaltsKeepTheFallthroughAndTheOldTarget) {
   ImageFile File;
   File.instructions({// heq $3,$3,$4; ai $3,$3,9; bi $0

@@ -14,6 +14,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/SPU/SPUInsertion.h"
@@ -966,22 +967,116 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
   }
 }
 
-TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
-  translate(0x18014203);
-  const auto Count = Ops.size();
-  for (uint32_t Word : {0x35080000u, 0x35640182u, 0x35400200u}) {
+TEST_F(SPUInstruction, InterruptReturnUsesSavedStateAndIgnoresRA) {
+  // iret $4, irete $7, iretd $6. The transfer through saved state is
+  // an exit into the environment, never a call to the address in RA.
+  for (uint32_t Word : {0x35400200u, 0x35440380u, 0x35480300u}) {
+    SCOPED_TRACE(Word);
+    translate(Word);
+    EXPECT_EQ(spu::control(I).Opcode, NdOp::INTRINSIC);
+    EXPECT_TRUE(spu::control(I).terminates());
+    ASSERT_EQ(Ops.size(), 1u);
+    auto &Op = Ops.front();
+    ASSERT_EQ(Op.Opcode, NdOp::INTRINSIC);
+    ASSERT_EQ(Op.NumInputs, 2u);
+    EXPECT_STREQ(intrinsicCName(static_cast<Intrinsic>(Op.Inputs[0].Offset)),
+                 "neverd_spu_iret");
+    EXPECT_TRUE(Op.Inputs[1].isConst());
+    EXPECT_EQ(Op.Inputs[1].Offset, (Word >> 18) & 3);
+    EXPECT_TRUE(isArchitecturalNoReturn(Op));
+    EXPECT_FALSE(CPU.step(Op));
+    Op.Inputs[1].Offset = 3;
+    EXPECT_FALSE(isArchitecturalNoReturn(Op));
+  }
+}
+
+TEST_F(SPUInstruction, InterruptEventLinksEvenWhenTheBranchFallsThrough) {
+  // bislede $3,$3; bisledd $0,$0. The old destination must survive
+  // the link write. Only a taken branch changes interrupt state.
+  for (uint32_t Word : {0x35640183u, 0x35680000u}) {
+    SCOPED_TRACE(Word);
+    const auto R = Word & 127;
+    const auto End = R ? NdOp::INDIR_BR : NdOp::INDIR_CALL;
+    for (unsigned Pending : {0u, 1u, 0x80000000u}) {
+      SCOPED_TRACE(Pending);
+      set(R, {0x40043, 7, 11, 15});
+      translate(Word, 0x3fffc);
+      EXPECT_EQ(spu::control(I).Opcode, End);
+      EXPECT_FALSE(spu::control(I).terminates());
+      EXPECT_EQ(Ops.back().Opcode, End);
+      bool Checked = false, Guarded = false, Changed = false, Taken = false;
+      for (const auto &Op : Ops) {
+        if (Op.Opcode == NdOp::INTRINSIC) {
+          EXPECT_FALSE(CPU.step(Op));
+          const auto *Name =
+              intrinsicCName(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+          if (!Checked) {
+            EXPECT_STREQ(Name, "neverd_spu_external_event");
+            ASSERT_EQ(Op.NumInputs, 1u);
+            EXPECT_EQ(Op.Output.Size, 4u);
+            CPU.setRegister(Op.Output.Offset, Pending);
+            Checked = true;
+          } else {
+            EXPECT_TRUE(Guarded);
+            EXPECT_FALSE(Changed);
+            EXPECT_STREQ(Name, "neverd_spu_set_interrupts");
+            ASSERT_EQ(Op.NumInputs, 2u);
+            EXPECT_EQ(Op.Inputs[1].Offset, R ? 1u : 2u);
+            Changed = true;
+          }
+        } else if (Op.Opcode == NdOp::COND_BR) {
+          EXPECT_TRUE(Checked);
+          EXPECT_EQ(Op.Inputs[0].Offset, 0u);
+          const auto Skip = CPU.getRegister(Op.Inputs[1].Offset);
+          ASSERT_TRUE(Skip);
+          Guarded = true;
+          if (*Skip)
+            break;
+        } else if (Op.Opcode == End) {
+          EXPECT_EQ(CPU.getRegister(Op.Inputs[0].Offset), 0x40u);
+          Taken = true;
+        } else {
+          ASSERT_TRUE(CPU.step(Op));
+        }
+      }
+      EXPECT_TRUE(Guarded);
+      EXPECT_EQ(Changed, Pending != 0);
+      EXPECT_EQ(Taken, Pending != 0);
+      expect(R, {0, 0, 0, 0});
+    }
+  }
+}
+
+TEST_F(SPUInstruction, InterruptModifiersDoNotAdmitReservedPairs) {
+  for (uint32_t Word : {0x35000000u, 0x35200200u, 0x35400200u, 0x35600180u,
+                        0x25000003u, 0x25200284u, 0x25400203u, 0x25600203u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
-    llvm::support::endian::write32be(Code.data(), Word);
-    ASSERT_TRUE(spu::decode(Code, 0, I, false));
-    try {
-      spu::lift(I, Ops);
-      FAIL() << "Missing SPU effects";
-    } catch (const UnliftedInstruction &Error) {
-      ASSERT_TRUE(spu::decode(Code, 0, I, true));
-      EXPECT_EQ(Error.getMnemonic(), I.mnemonic);
-    }
-    EXPECT_EQ(Ops.size(), Count);
+    llvm::support::endian::write32be(Code.data(), Word | 0xc0000);
+    EXPECT_FALSE(spu::decode(Code, 0, I, false));
+  }
+}
+
+TEST_F(SPUInstruction, EveryDeclaredOpcodeHasAnExplicitTranslation) {
+  // Use one legal encoding per opcode without requesting text. The four
+  // scaled conversions require a nonzero encoded scale for this sample.
+  for (unsigned ID = 1; ID < std::size(spu::detail::Encodings); ++ID) {
+    const auto &Encoding = spu::detail::Encodings[ID];
+    SCOPED_TRACE(Encoding.Name);
+    const auto Shift = 32 - spu::detail::opcodeWidth(Encoding.Form);
+    uint32_t Word = static_cast<uint32_t>(Encoding.Code) << Shift;
+    if (Encoding.Form == spu::Format::Scale)
+      Word |= 128u << 14;
+    ASSERT_NO_FATAL_FAILURE(translate(Word));
+    ASSERT_EQ(I.id, ID);
+    const auto Code = static_cast<spu::Opcode>(ID);
+    const bool Hint = Code == spu::Opcode::HBR || Code == spu::Opcode::HBRA ||
+                      Code == spu::Opcode::HBRR;
+    const bool NoOp = Code == spu::Opcode::NOP || Code == spu::Opcode::LNOP;
+    bool HasEffect = false;
+    for (const auto &Op : Ops)
+      HasEffect |= Op.Opcode != NdOp::NOP;
+    EXPECT_EQ(HasEffect, !Hint && !NoOp);
   }
 }
 

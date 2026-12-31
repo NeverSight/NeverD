@@ -66,6 +66,7 @@ inline bool intrinsicNeverReturns(Intrinsic Id,
   case Intrinsic::X86SmmReturnContext:
   case Intrinsic::X86SgxTransferAtContext:
     return true;
+  case Intrinsic::SPUInterruptReturn:
   case Intrinsic::SPUStop:
     return Operand && spu::effect(Id)->acceptsSelector(*Operand);
   case Intrinsic::SPUStopD:

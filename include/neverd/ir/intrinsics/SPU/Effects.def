@@ -42,4 +42,7 @@ NEVERD_SPU_EFFECT(SPUSingleInterpolate, 18192, "neverd_spu_fi", 16, false, 2, 4)
 NEVERD_SPU_EFFECT(SPUReciprocalEstimate, 18193, "neverd_spu_frest", 16, false, 1, 4)
 NEVERD_SPU_EFFECT(SPURootEstimate, 18194, "neverd_spu_frsqest", 16, false, 1, 4)
 NEVERD_SPU_EFFECT(SPUHaltIf, 18195, "neverd_spu_halt_if", 0, false, 0)
+NEVERD_SPU_EFFECT(SPUExternalEvent, 18196, "neverd_spu_external_event", 4, false, 0)
+NEVERD_SPU_EFFECT(SPUInterruptReturn, 18197, "neverd_spu_iret", 0, true, 0)
+NEVERD_SPU_EFFECT(SPUSetInterrupts, 18198, "neverd_spu_set_interrupts", 0, true, 0)
 #undef NEVERD_SPU_EFFECT

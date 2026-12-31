@@ -30,7 +30,8 @@ struct Effect {
   unsigned LaneBytes = 0;
 
   constexpr bool terminates() const {
-    return Id == Intrinsic::SPUStop || Id == Intrinsic::SPUStopD;
+    return Id == Intrinsic::SPUInterruptReturn || Id == Intrinsic::SPUStop ||
+           Id == Intrinsic::SPUStopD;
   }
 
   // A halt predicate is a computed word. Unlike a channel number or
@@ -42,6 +43,12 @@ struct Effect {
   // STOP has a 14-bit signal. Channel and special register numbers
   // occupy the 7-bit RA field instead.
   constexpr bool acceptsSelector(uint64_t Value) const {
+    // The D:E field is applied only on a taken branch. Zero leaves
+    // the state unchanged and setting both bits is reserved.
+    if (Id == Intrinsic::SPUInterruptReturn)
+      return Value <= 2;
+    if (Id == Intrinsic::SPUSetInterrupts)
+      return Value == 1 || Value == 2;
     return Selector && Value <= (Id == Intrinsic::SPUStop ? 0x3fff : 0x7f);
   }
 

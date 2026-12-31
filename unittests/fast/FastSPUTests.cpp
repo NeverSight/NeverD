@@ -402,6 +402,34 @@ TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
   EXPECT_EQ(Out.find("r74"), std::string::npos) << Out;
 }
 
+TEST(FastSPU, InterruptReturnRequiresNoCallerSignature) {
+  // iretd $6; invalid word
+  const auto Image = spuWords({0x35480300, 0x01a04000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "resume"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 1u) << Out;
+  EXPECT_NE(Out.find("neverd_spu_iret(2)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return (*"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("r6"), std::string::npos) << Out;
+}
+
+TEST(FastSPU, InterruptStateChangesOnTheTakenPathOnly) {
+  // bize $3,$0; ai $3,$4,9; bid $0
+  const auto Image = spuWords({0x25040003, 0x1c024203, 0x35080000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "choose"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 3u) << Out;
+  const auto Guard = Out.find("if (");
+  const auto First = Out.find("neverd_spu_set_interrupts(");
+  ASSERT_NE(First, std::string::npos) << Out;
+  const auto Second = Out.find("neverd_spu_set_interrupts(", First + 1);
+  EXPECT_NE(Second, std::string::npos) << Out;
+  EXPECT_LT(Guard, First) << Out;
+  EXPECT_NE(Out.find("r4 + 9"), std::string::npos) << Out;
+}
+
 TEST(FastSPU, ConditionalLinkReturnKeepsItsFallthrough) {
   // biz $3,$0; ai $3,$4,9; bi $0
   const uint8_t Code[] = {0x25, 0, 0, 3, 0x1c, 0x02, 0x42, 0x03, 0x35, 0, 0, 0};
