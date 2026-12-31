@@ -600,6 +600,36 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, ALocalLinkUsedAsDataIsAnOffset) {
+  ImageFile File;
+  // BRSL to the following instruction materializes its local-store PC.
+  // Copying it through OR must not turn it into a native code pointer.
+  File.instructions(
+      {0x33000083, 0x0820c183, 0x1c01c183, 0x35000000, 0x33000083, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "device_link");
+  addFunction(*Image, 16, 8, "echo_link");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    if (device_link() != 4 + 7) return 1;
+    if (echo_link() != 20) return 2;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, SkippingAnEventCallKeepsTheIncomingResultWord) {
   ImageFile File;
   // Save link and stack. bisled $0,$4 can leave $3 unchanged.
