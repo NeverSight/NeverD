@@ -724,34 +724,39 @@ static bool forwardsRegisters(const LocalRegisterEffect &Effect, va_t Target,
   return Tail;
 }
 
-std::map<va_t, va_t>
+std::vector<std::pair<va_t, va_t>>
 x64VariadicTails(const LocalRegisterEffectRefs &Effects,
                  const X64ArgumentReads::BodyVisitor &Visit) {
-  std::map<va_t, va_t> Tails;
+  detail::VariadicTailPaths Paths;
+  for (const auto &[Entry, E] : Effects) {
+    if (E->Incomplete)
+      continue;
+    if (E->VariadicFrom >= 0)
+      Paths.addPrologue(Entry, E->VariadicFrom);
+    else if (E->StackTailCallees.size() == 1 && !E->UnknownEntryReads &&
+             !E->CallsFixedContract)
+      Paths.addJump(Entry, *E->StackTailCallees.begin());
+  }
+  std::vector<std::pair<va_t, va_t>> Tails;
   const auto &TRI = getTargetRegInfo(Arch::X64);
   const auto Registers =
       TRI.integerArgumentLayout(BinaryFormat::COFF).Registers;
-  for (const auto &[Entry, E] : Effects) {
-    if (E->StackTailCallees.size() != 1 || E->Incomplete ||
-        E->UnknownEntryReads || E->VariadicFrom >= 0 || E->CallsFixedContract)
-      continue;
-    const va_t Target = *E->StackTailCallees.begin();
-    const auto It = Effects.find(Target);
-    if (It == Effects.end() || It->second->Incomplete ||
-        It->second->VariadicFrom <= 0)
-      continue;
-    const size_t First = It->second->VariadicFrom;
+  Paths.visit([&](va_t Entry, va_t Target, size_t First) {
+    const auto &E = *Effects.at(Entry);
     if (First >= Registers.size() ||
-        !forwardsRegisters(*E, Target, Registers.drop_front(First)))
-      continue;
+        !forwardsRegisters(E, Target, Registers.drop_front(First)))
+      return false;
     // StackTailCallees proves entry SP reaches the destination. Also
     // require the incoming stack words themselves to be untouched.
+    bool Unchanged = false;
     Visit(Entry, [&](CallRegisterBodyView Body) {
-      if (Body.Blocks.size() == E->Blocks.size() &&
-          x64VariadicTailTarget(Body, Entry) == Target)
-        Tails.emplace(Entry, Target);
+      Unchanged = Body.Blocks.size() == E.Blocks.size() &&
+                  x64VariadicTailTarget(Body, Entry) == Target;
     });
-  }
+    if (Unchanged)
+      Tails.emplace_back(Entry, Target);
+    return Unchanged;
+  });
   return Tails;
 }
 

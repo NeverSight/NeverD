@@ -17612,7 +17612,11 @@ Only a target with a recovered local prologue supplies its
 open suffix. Fixed declarations take precedence. `finalizeVariadicCallees`
 checks each unnamed argument against its parameter and the entry copy
 when SSA still refers to a register. It sizes each such entry from its
-own callers before sizing the target.
+own callers before sizing the target. For several jumps in succession,
+the prologue supplies the suffix one hop at a time. A fixed declaration
+or a changed word stops the proof there. A cycle cannot supply its own
+suffix. Stack word counts flow in the opposite direction, from outer
+callers towards the prologue, before shorter calls receive padding.
 A jump passes the extra parameters directly, with no spill area of its
 own. The function that walks the list owns the spills. A longer call of
 that function can pad a shorter jump with zeros without adding parameters

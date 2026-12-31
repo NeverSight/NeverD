@@ -392,6 +392,19 @@ private:
   va_t At = 0;
 };
 
+void addWin64VariadicRegisters(MedFunc &F) {
+  F.IsVariadic = true;
+  F.VariadicFirstRegister = 1;
+  int Id = 0;
+  for (uint64_t R : getTargetRegInfo(Arch::X64)
+                        .integerArgumentLayout(BinaryFormat::COFF)
+                        .Registers) {
+    MedVar P = reg(++Id, R, 0);
+    P.Kind = MedVar::Param;
+    F.Params.push_back(P);
+  }
+}
+
 TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
   enum class Shape {
     Jump,
@@ -413,17 +426,33 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
     Narrow,
     OtherRegister,
     OtherTarget,
+    DifferentSuffix,
+    Cycle,
     Indirect
   };
   for (bool TargetFirst : {false, true})
-    for (Shape S :
-         {Shape::Jump,        Shape::Across,       Shape::StoreBeforeJump,
-          Shape::WrongEdge,   Shape::WrongAddress, Shape::DuplicateAddress,
-          Shape::Exceptional, Shape::Disconnected, Shape::Alone,
-          Shape::EntryCopies, Shape::NoEntryCopy,  Shape::OtherVersion,
-          Shape::Constant,    Shape::Call,         Shape::Store,
-          Shape::OtherParam,  Shape::Narrow,       Shape::OtherRegister,
-          Shape::OtherTarget, Shape::Indirect}) {
+    for (Shape S : {Shape::Jump,
+                    Shape::Across,
+                    Shape::StoreBeforeJump,
+                    Shape::WrongEdge,
+                    Shape::WrongAddress,
+                    Shape::DuplicateAddress,
+                    Shape::Exceptional,
+                    Shape::Disconnected,
+                    Shape::Alone,
+                    Shape::EntryCopies,
+                    Shape::NoEntryCopy,
+                    Shape::OtherVersion,
+                    Shape::Constant,
+                    Shape::Call,
+                    Shape::Store,
+                    Shape::OtherParam,
+                    Shape::Narrow,
+                    Shape::OtherRegister,
+                    Shape::OtherTarget,
+                    Shape::DifferentSuffix,
+                    Shape::Cycle,
+                    Shape::Indirect}) {
       SCOPED_TRACE(TargetFirst);
       SCOPED_TRACE(static_cast<int>(S));
       std::vector<MedFunc> Funcs(3);
@@ -434,17 +463,21 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
       Through.Entry = 0x2000;
       Caller.Entry = 0x3000;
       const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 8); };
-      for (MedFunc *F : {&Target, &Through}) {
-        F->IsVariadic = true;
-        F->VariadicFirstRegister = 1;
-        int Id = 0;
-        for (uint64_t R : getTargetRegInfo(Arch::X64)
-                              .integerArgumentLayout(BinaryFormat::COFF)
-                              .Registers) {
-          MedVar P = reg(++Id, R, 0);
-          P.Kind = MedVar::Param;
-          F->Params.push_back(P);
-        }
+      addWin64VariadicRegisters(Target);
+      addWin64VariadicRegisters(Through);
+      if (S == Shape::DifferentSuffix)
+        Target.VariadicFirstRegister = 2;
+      if (S == Shape::Cycle) {
+        // Two jumps without a prologue cannot prove each other's suffix.
+        auto &Back = Target.Blocks.emplace_back();
+        Back.Id = 0;
+        Back.Ops.push_back(op(NdOp::CALL, none(), {Word(Through.Entry)}));
+        Back.Ops.back().IsTailCall = true;
+        auto &Again = Target.CallInfos.emplace_back();
+        Again.BlockId = Back.Id;
+        Again.OpIdx = 0;
+        Again.TargetAddr = Through.Entry;
+        Again.Args.assign(Target.Params.begin(), Target.Params.end());
       }
       const bool Split = S == Shape::Across || S == Shape::StoreBeforeJump ||
                          S == Shape::WrongEdge || S == Shape::WrongAddress ||
@@ -523,6 +556,12 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
       const unsigned Overflow = S == Shape::Alone ? 2 : 3;
       ASSERT_EQ(Target.Params.size(), 4u + Overflow);
       EXPECT_EQ(Target.VariadicOverflowCount, static_cast<int>(Overflow));
+      if (S == Shape::Cycle) {
+        const auto &Args = Target.CallInfos.front().Args;
+        ASSERT_EQ(Args.size(), 6u);
+        EXPECT_EQ(Args[4], Word(0));
+        EXPECT_EQ(Args[5], Word(0));
+      }
       if (Jump.IsIndirect) {
         EXPECT_EQ(Jump.Args.size(), 4u);
         continue;
@@ -541,6 +580,67 @@ TEST(Win64VariadicCalls, EachJumpTakesOnlyItsOwnOverflowWords) {
         EXPECT_EQ(Jump.Args[5], Word(0));
       }
     }
+}
+
+TEST(Win64VariadicCalls, TwoJumpsPassTheOuterCallsWordsInAnyFunctionOrder) {
+  // The outer call is the only source of the middle entry's last two
+  // words. A wider call of the prologue does not enlarge either jump.
+  std::vector<unsigned> Order = {0, 1, 2};
+  do {
+    SCOPED_TRACE(::testing::PrintToString(Order));
+    std::vector<MedFunc> Funcs(4);
+    auto &Outer = Funcs[Order[0]];
+    auto &Middle = Funcs[Order[1]];
+    auto &Target = Funcs[Order[2]];
+    auto &Caller = Funcs.back();
+    Target.Entry = 0x1000;
+    Middle.Entry = 0x2000;
+    Outer.Entry = 0x3000;
+    Caller.Entry = 0x4000;
+    for (auto *F : {&Target, &Middle, &Outer})
+      addWin64VariadicRegisters(*F);
+    const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+    const auto Jump = [&](MedFunc &From, const MedFunc &To) {
+      auto &B = From.Blocks.emplace_back();
+      B.Id = 0;
+      B.Ops.push_back(op(NdOp::CALL, none(), {Word(To.Entry)}));
+      B.Ops.back().IsTailCall = true;
+      auto &CI = From.CallInfos.emplace_back();
+      CI.BlockId = B.Id;
+      CI.OpIdx = 0;
+      CI.TargetAddr = To.Entry;
+      CI.Args.assign(From.Params.begin(), From.Params.end());
+    };
+    Jump(Outer, Middle);
+    Jump(Middle, Target);
+    const auto Call = [&](const MedFunc &F, unsigned N) {
+      auto &CI = Caller.CallInfos.emplace_back();
+      CI.TargetAddr = F.Entry;
+      CI.Args.push_back(Word(N));
+      for (unsigned I = 1; I <= N; ++I)
+        CI.Args.push_back(Word(I));
+    };
+    Call(Outer, 6);
+    Call(Middle, 4);
+    Call(Target, 7);
+    finalizeVariadicCallees(Funcs, Arch::X64, BinaryFormat::COFF, {});
+    ASSERT_EQ(Target.Params.size(), 8u);
+    EXPECT_EQ(Target.VariadicOverflowCount, 4);
+    for (const auto *F : {&Outer, &Middle}) {
+      ASSERT_EQ(F->Params.size(), 7u);
+      EXPECT_EQ(F->VariadicOverflowCount, 0);
+      const auto &Args = F->CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), F == &Outer ? 7u : 8u);
+      for (unsigned I = 4; I < 7; ++I)
+        EXPECT_EQ(Args[I], F->Params[I]);
+    }
+    EXPECT_EQ(Middle.CallInfos.front().Args.back(), Word(0));
+    const auto &Short = Caller.CallInfos[1].Args;
+    ASSERT_EQ(Short.size(), 7u);
+    EXPECT_EQ(Short[4], Word(4));
+    EXPECT_EQ(Short[5], Word(0));
+    EXPECT_EQ(Short[6], Word(0));
+  } while (std::next_permutation(Order.begin(), Order.end()));
 }
 
 TEST(Win64PrintCalls, AWordItsLiteralFormatReadsIsUnknown) {

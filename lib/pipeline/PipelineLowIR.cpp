@@ -6106,7 +6106,7 @@ bool computeCallRegisterEffects(
         ListedGoStubs.emplace(Entry, std::move(*Stub));
     }
   }
-  std::map<va_t, va_t> VariadicTails;
+  std::vector<std::pair<va_t, va_t>> VariadicTails;
   if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF) {
     std::map<va_t, const LowFunc *> OwnBodies;
     std::optional<Decoder> ReaderDec;
@@ -6465,7 +6465,8 @@ bool computeCallRegisterEffects(
       FixedEntryStackArgs, VariadicStackArgs, Stated);
   // A transparent tail takes the same open suffix. Only publish it after
   // resolving the target's actual contract. In particular, keep a fixed
-  // declaration on either end of the jump.
+  // declaration on either end of the jump. The nearest jump comes first,
+  // so a rejected entry cannot pass the suffix on to an outer jump.
   for (const auto &[Entry, Target] : VariadicTails)
     if (!Stated.count(Entry) && !FixedEntryReads.count(Entry) &&
         !FixedEntryStackArgs.count(Entry) && !Stated.count(Target) &&

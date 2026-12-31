@@ -496,10 +496,11 @@ TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
 
 /// The ordinary call and the handler leave three words in place. Two
 /// direct jumps and two paths through a shared block pass different
-/// numbers of words to the same prologue.
+/// numbers of words to the same prologue. A separate entry takes one
+/// stack word from its direct caller and three from a tail jump.
 TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
   expectExportsRunAsOriginal({{"seh_variadic_words.c", "seh_variadic_jumps.s"},
-                              "111 484 3306 17\n476 239 23"});
+                              "111 484 3306 17\n476 239 23\n149 1916 734"});
 }
 
 TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {

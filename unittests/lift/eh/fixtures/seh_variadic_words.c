@@ -11,6 +11,9 @@ extern Word five(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word one(unsigned Unused, Word A);
 extern Word long_chain(unsigned Unused, Word A, Word B, Word C, Word D, Word E);
 extern Word short_chain(unsigned Unused, Word A);
+extern Word relay_words(unsigned Count, ...);
+extern Word six(unsigned Unused, Word A, Word B, Word C, Word D, Word E,
+                Word F);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -56,6 +59,10 @@ int main(void) {
                          0x700000011ULL, 0xb0000001dULL);
   unsigned Few = (unsigned)short_chain(0, 23);
   printf("%u %u %u\n", (unsigned)Many, (unsigned)(Many >> 32), Few);
+  unsigned Direct = (unsigned)relay_words(4, 2ULL, 5ULL, 11ULL, 17ULL);
+  Word Deep = six(0, 0x100000003ULL, 0x300000007ULL, 0x50000000dULL,
+                  0x700000013ULL, 0xb00000017ULL, 0x110000001dULL);
+  printf("%u %u %u\n", Direct, (unsigned)Deep, (unsigned)(Deep >> 32));
   return 0;
 }
 

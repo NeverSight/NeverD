@@ -175,9 +175,10 @@ settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
 std::optional<va_t> x64VariadicTailTarget(CallRegisterBodyView Body,
                                           va_t Entry);
 
-/// Direct jumps to a local variadic prologue that leave the unnamed
-/// arguments in place. Each entry maps to the routine that homes them.
-std::map<va_t, va_t>
+/// Jumps that leave the unnamed arguments in place. Report each entry
+/// with its immediate destination, starting at the local variadic
+/// prologue, so a fixed declaration can stop the chain at any hop.
+std::vector<std::pair<va_t, va_t>>
 x64VariadicTails(const LocalRegisterEffectRefs &Effects,
                  const X64ArgumentReads::BodyVisitor &Visit);
 

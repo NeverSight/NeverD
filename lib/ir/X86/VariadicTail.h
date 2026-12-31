@@ -15,8 +15,39 @@
 #include <cstddef>
 #include <map>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace neverd::detail {
+
+/// Each forwarding entry has a single destination. Work outwards from
+/// actual prologues so a cycle cannot establish its own variadic suffix.
+/// A rejected jump also stops the proof for the entries that jump to it.
+class VariadicTailPaths {
+  std::map<va_t, std::vector<va_t>> Callers;
+  std::vector<std::pair<va_t, int>> Known;
+
+public:
+  void addPrologue(va_t Entry, int First) {
+    if (First > 0)
+      Known.emplace_back(Entry, First);
+  }
+
+  void addJump(va_t Entry, va_t Target) { Callers[Target].push_back(Entry); }
+
+  template <class Check> void visit(const Check &Accept) {
+    for (size_t I = 0; I < Known.size(); ++I) {
+      const auto [Target, First] = Known[I];
+      const auto It = Callers.find(Target);
+      if (It == Callers.end())
+        continue;
+      for (va_t Entry : It->second)
+        if (Accept(Entry, Target, First))
+          Known.emplace_back(Entry, First);
+      Callers.erase(It);
+    }
+  }
+};
 
 inline bool isVariadicTailSetup(NdOp Op) {
   return Op == NdOp::COPY || Op == NdOp::INT_ZEXT || Op == NdOp::INT_SEXT ||

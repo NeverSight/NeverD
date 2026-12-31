@@ -8378,14 +8378,41 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
     }
     return &CI;
   };
-  std::vector<std::pair<MedFunc *, MedCallInfo *>> Ordered;
-  for (auto &F : Funcs)
-    if (const auto It = Calls.find(F.Entry);
-        It != Calls.end() && !It->second.empty())
-      Ordered.emplace_back(&F, Forward(F));
-  if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF)
-    std::stable_partition(Ordered.begin(), Ordered.end(),
-                          [](const auto &Pair) { return Pair.second; });
+  using EntryCall = std::pair<MedFunc *, MedCallInfo *>;
+  std::vector<EntryCall> Ordered;
+  std::map<va_t, EntryCall> Pending;
+  detail::VariadicTailPaths Paths;
+  for (auto &F : Funcs) {
+    const auto It = Calls.find(F.Entry);
+    if (It == Calls.end() || It->second.empty())
+      continue;
+    if (auto *Jump = Forward(F)) {
+      Pending.try_emplace(F.Entry, &F, Jump);
+      Paths.addJump(F.Entry, Jump->TargetAddr);
+    } else {
+      Ordered.emplace_back(&F, nullptr);
+      if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF)
+        Paths.addPrologue(F.Entry, F.VariadicFirstRegister);
+    }
+  }
+  // Resolve the suffix outwards but size each entry from its callers
+  // inwards. Otherwise padding can precede the words of an outer jump.
+  if (!Pending.empty()) {
+    std::vector<EntryCall> Jumps;
+    Paths.visit([&](va_t Entry, va_t, int First) {
+      const auto It = Pending.find(Entry);
+      if (It == Pending.end() ||
+          It->second.first->VariadicFirstRegister != First)
+        return false;
+      Jumps.push_back(It->second);
+      Pending.erase(It);
+      return true;
+    });
+    Ordered.insert(Ordered.begin(), Jumps.rbegin(), Jumps.rend());
+    // Cycles and inconsistent register suffixes have no forwarding proof.
+    for (const auto &[Entry, Call] : Pending)
+      Ordered.emplace_back(Call.first, nullptr);
+  }
   for (auto [Function, Tail] : Ordered) {
     auto &Callee = *Function;
     const auto It = Calls.find(Callee.Entry);

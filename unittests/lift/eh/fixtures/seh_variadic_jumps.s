@@ -32,3 +32,17 @@ bridge:
 short_chain:
 	movl	$1, %ecx
 	jmp	bridge
+
+# relay_words is itself called. Its direct caller passes fewer words
+# than six does, and the target precedes the outer jump in the image.
+	.globl	relay_words
+	.p2align	4
+relay_words:
+	movl	%ecx, %ecx
+	jmp	collect
+
+	.globl	six
+	.p2align	4
+six:
+	movl	$6, %ecx
+	jmp	relay_words

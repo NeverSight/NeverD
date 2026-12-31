@@ -9935,7 +9935,9 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   constexpr va_t Pass = Text + 0x1D0, Through = Text + 0x200;
   constexpr va_t Across = Text + 0x240, Partial = Text + 0x260;
   constexpr va_t HighByte = Text + 0x270, Spill = Text + 0x280;
-  std::vector<uint8_t> Code(0x2A0, 0xCC);
+  constexpr va_t Outer = Text + 0x2A0, Middle = Text + 0x2C0;
+  constexpr va_t ToPartial = Text + 0x2E0, ToSpill = Text + 0x300;
+  std::vector<uint8_t> Code(0x320, 0xCC);
   const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
                          std::vector<uint8_t> Rest) {
     F.push_back(0xE8);
@@ -9993,24 +9995,30 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
         Pass, {0x48, 0x83, 0xC4, 0x38, 0xC3});
   // Change the named word and jump. The jump has no parameter stores.
   // The callers alone tell how many words lie behind the home slots.
-  const auto JumpToAdd = [&](va_t At, std::vector<uint8_t> CodeBytes) {
+  const auto JumpTo = [&](va_t At, va_t To, std::vector<uint8_t> CodeBytes) {
     CodeBytes.push_back(0xE9);
-    for (uint8_t B : rel32(At + CodeBytes.size() + 4, Add))
+    for (uint8_t B : rel32(At + CodeBytes.size() + 4, To))
       CodeBytes.push_back(B);
     put(Code, At, CodeBytes);
   };
-  JumpToAdd(Jump, {0xB9, 5, 0, 0, 0});
-  JumpToAdd(Short, {0xB9, 1, 0, 0, 0});
-  JumpToAdd(Changed, {0xBA, 7, 0, 0, 0, 0xB9, 1, 0, 0, 0});
-  JumpToAdd(Stored, {0x48, 0x89, 0x44, 0x24, 0x28, 0xB9, 1, 0, 0, 0});
+  JumpTo(Jump, Add, {0xB9, 5, 0, 0, 0});
+  JumpTo(Short, Add, {0xB9, 1, 0, 0, 0});
+  JumpTo(Changed, Add, {0xBA, 7, 0, 0, 0, 0xB9, 1, 0, 0, 0});
+  JumpTo(Stored, Add, {0x48, 0x89, 0x44, 0x24, 0x28, 0xB9, 1, 0, 0, 0});
   // Jump over padding to the last block. A write to DL or to a stack
   // word before that jump still breaks the forwarding contract.
-  JumpToAdd(Across, {0xB9, 1, 0, 0, 0, 0xEB, 1, 0xCC, 0x89, 0xC9});
-  JumpToAdd(Partial, {0xB2, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  JumpTo(Across, Add, {0xB9, 1, 0, 0, 0, 0xEB, 1, 0xCC, 0x89, 0xC9});
+  JumpTo(Partial, Add, {0xB2, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
   // A write of DH is neither a low-byte write nor a kill of RDX.
-  JumpToAdd(HighByte, {0xB6, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
-  JumpToAdd(Spill,
-            {0x48, 0x89, 0x44, 0x24, 0x28, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  JumpTo(HighByte, Add, {0xB6, 7, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  JumpTo(Spill, Add,
+         {0x48, 0x89, 0x44, 0x24, 0x28, 0xEB, 1, 0xCC, 0xB9, 1, 0, 0, 0});
+  // The middle jump is last in address order. A clobber at an
+  // intermediate entry rules out forwarding through it.
+  JumpTo(Outer, Middle, {0xB9, 1, 0, 0, 0});
+  JumpTo(Middle, Across, {0x89, 0xC9});
+  JumpTo(ToPartial, Partial, {0x89, 0xC9});
+  JumpTo(ToSpill, Spill, {0x89, 0xC9});
   Calls(Tail,
         {0x48, 0x83, 0xEC, 0x38,                   // sub rsp, 38h
          0x48, 0x8D, 0x04, 0x09,                   // lea rax, [rcx+rcx]
@@ -10042,7 +10050,11 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
                                      {Across, "across"},
                                      {Partial, "partial"},
                                      {HighByte, "high_byte"},
-                                     {Spill, "spill"}},
+                                     {Spill, "spill"},
+                                     {Outer, "outer"},
+                                     {Middle, "middle"},
+                                     {ToPartial, "to_partial"},
+                                     {ToSpill, "to_spill"}},
                                     {"rand"});
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
@@ -10058,12 +10070,13 @@ TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
     for (const auto Reg : {x86reg::RDX, x86reg::R8, x86reg::R9})
       EXPECT_EQ(Reads[Reg / 8], 8);
     EXPECT_EQ(Reads[x86reg::RCX / 8], 0);
-    for (va_t Entry : {Add, Jump, Short, Across}) {
+    for (va_t Entry : {Add, Jump, Short, Across, Middle, Outer}) {
       EXPECT_TRUE(Result.CallVariadicFrom.count(Entry)) << Entry;
       if (Result.CallVariadicFrom.count(Entry))
         EXPECT_EQ(Result.CallVariadicFrom.at(Entry), 1);
     }
-    for (va_t Entry : {Changed, Stored, Partial, HighByte, Spill})
+    for (va_t Entry :
+         {Changed, Stored, Partial, HighByte, Spill, ToPartial, ToSpill})
       EXPECT_FALSE(Result.CallVariadicFrom.count(Entry)) << Entry;
     CEmitterOptions COptions;
     COptions.TheArch = Img.Arch;
