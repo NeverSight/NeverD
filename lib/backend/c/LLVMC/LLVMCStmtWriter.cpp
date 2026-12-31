@@ -9367,10 +9367,9 @@ bool storesFormatArgument(const llvm::StoreInst &Push,
 // address on its incoming edge. %p observes the address; a scanner
 // writes through its conversion operands.
 std::optional<std::string> mergedStringLiteral(
-    const BinaryImage &Img, const llvm::Instruction &Merge,
-    const llvm::ConstantInt &Incoming, const LLVMCAnalysisState &Analysis,
-    FrameOffset Offset, const RelocationProvenanceIndex *Relocations,
-    CDataSymbolSizes &Sizes,
+    const BinaryImage &Img, const llvm::Instruction &Merge, va_t Incoming,
+    const LLVMCAnalysisState &Analysis, FrameOffset Offset,
+    const RelocationProvenanceIndex *Relocations, CDataSymbolSizes &Sizes,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
   // A loop-carried PHI can feed itself on the edge that skips the
   // logger. Require a single observable consumer of the merged value.
@@ -9423,7 +9422,7 @@ std::optional<std::string> mergedStringLiteral(
                !storesFormatArgument(*Push, *Call, Index, Offset)))
     return std::nullopt;
   if (Index == Log->formatIndex())
-    return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations, Sizes);
+    return kernelLogLiteral(Img, Incoming, Relocations, Sizes);
   if (Log->Scan || Index < Log->FixedCount)
     return std::nullopt;
   const auto Format = AddressOf(Call->getArgOperand(Log->formatIndex()));
@@ -9439,7 +9438,7 @@ std::optional<std::string> mergedStringLiteral(
   if (Type->Kind != NdTypeKind::Ptr || !Type->Pointee ||
       Type->Pointee->Kind != NdTypeKind::Int || Type->Pointee->Size != 1)
     return std::nullopt;
-  return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations, Sizes);
+  return kernelLogLiteral(Img, Incoming, Relocations, Sizes);
 }
 
 // A full-width integer merge may select the table installed into an
@@ -9535,21 +9534,30 @@ std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
           return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" +
                  *Literal + ")";
   const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand);
-  if (Img && Img->X86LinuxSites && Number &&
-      Number->getBitWidth() == Img->getPointerSize() * 8) {
-    if (auto Literal = mergedStringLiteral(
-            *Img, Merge, *Number, Analysis,
-            [&](const llvm::Value *V) -> std::optional<uint64_t> {
-              if (auto Slot = peelPointerOffset(V);
-                  Slot && Slot->first == SyntheticFrame)
-                return Slot->second;
-              return std::nullopt;
-            },
-            Relocations, SymbolSizes,
-            [&](const llvm::Value *V) { return imageDataVA(V); }))
-      return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
-             ")";
-    if (!Img->IsRelocatable && storedDispatchTable(Merge)) {
+  if (Img && Img->X86LinuxSites &&
+      Operand->getType()->isIntegerTy(Img->getPointerSize() * 8)) {
+    // The same literal can arrive as a link-time word or as the address
+    // of bytes in the lifted image. Keep the single-consumer check for both.
+    const auto *Expr = llvm::dyn_cast<llvm::ConstantExpr>(Operand);
+    std::optional<va_t> Incoming;
+    if (Number)
+      Incoming = Number->getZExtValue();
+    else if (Expr && Expr->getOpcode() == llvm::Instruction::PtrToInt)
+      Incoming = imageDataVA(Expr);
+    if (Incoming)
+      if (auto Literal = mergedStringLiteral(
+              *Img, Merge, *Incoming, Analysis,
+              [&](const llvm::Value *V) -> std::optional<uint64_t> {
+                if (auto Slot = peelPointerOffset(V);
+                    Slot && Slot->first == SyntheticFrame)
+                  return Slot->second;
+                return std::nullopt;
+              },
+              Relocations, SymbolSizes,
+              [&](const llvm::Value *V) { return imageDataVA(V); }))
+        return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
+               ")";
+    if (Number && !Img->IsRelocatable && storedDispatchTable(Merge)) {
       const auto *S = Img->findSymbolAt(Number->getZExtValue());
       if (S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
           S->Origin == NameOrigin::Stated && S->Size >= Img->getPointerSize() &&

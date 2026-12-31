@@ -4662,6 +4662,7 @@ void recoverCallAbi(
       // joins. The declaration's fixed prefix does not change. Only use
       // a full, unchanged word reaching the call on every incoming path.
       std::optional<size_t> LoggerWords;
+      std::optional<size_t> FormatJoin;
       MedOp *FormatChoice = nullptr;
       uint64_t LoggerPointers = UINT64_MAX;
       if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
@@ -4720,6 +4721,8 @@ void recoverCallAbi(
               LoggerWords = Count;
             }
           }
+          if (LoggerWords)
+            FormatJoin = Join->second;
         }
       }
       int RequiredWords =
@@ -5912,7 +5915,8 @@ void recoverCallAbi(
         FromStackScan[Slot] = true;
       }
       std::vector<std::optional<MedVar>> JoinedValues(StackJoins.Nodes.size());
-      const auto Materialize = [&](auto &&Self, size_t Index) -> MedVar {
+      const auto Materialize = [&](auto &&Self, size_t Index,
+                                   bool Format) -> MedVar {
         if (JoinedValues[Index])
           return *JoinedValues[Index];
         const auto &Node = StackJoins.Nodes[Index];
@@ -5924,9 +5928,16 @@ void recoverCallAbi(
         Join.Output.TheArch = TheArch;
         for (const auto &[Predecessor, Value] : Node.Args) {
           const auto *Scalar = std::get_if<MedVar>(&Value);
-          Join.Args.emplace_back(Predecessor,
-                                 Scalar ? *Scalar
-                                        : Self(Self, std::get<size_t>(Value)));
+          MedVar Arg =
+              Scalar ? *Scalar : Self(Self, std::get<size_t>(Value), Format);
+          // All leaves of this format slot proved the same arity. Mark
+          // only the PHI inputs created for this call, never the stores.
+          if (Format && Arg.isConst() &&
+              Arg.Provenance == ConstantAddressProvenance::Unknown)
+            Arg.Provenance = Arg.ConstVal
+                                 ? ConstantAddressProvenance::DataAddress
+                                 : ConstantAddressProvenance::Scalar;
+          Join.Args.emplace_back(Predecessor, Arg);
         }
         const MedVar Output = Join.Output;
         // The proof's block index remains valid: ABI recovery changes only
@@ -5935,6 +5946,11 @@ void recoverCallAbi(
         Func.Blocks[Owner].Phis.push_back(std::move(Join));
         JoinedValues[Index] = Output;
         return Output;
+      };
+      // Both the ordinary stack search and the pushed-word search can
+      // find a join. Only the proved format root can label its inputs.
+      const auto MaterializeSlot = [&](size_t Index) {
+        return Materialize(Materialize, Index, FormatJoin == Index);
       };
       bool MaterializedJoin = false;
       for (const auto &[Offset, Index] : StackJoins.Slots) {
@@ -5945,7 +5961,7 @@ void recoverCallAbi(
             InsideWholeValue(static_cast<int>(Slot)) ||
             (FoundMask[Slot] && !NeedsStackBoundary))
           continue;
-        Found[Slot] = Materialize(Materialize, Index);
+        Found[Slot] = MaterializeSlot(Index);
         FoundMask[Slot] = true;
         FromStackScan[Slot] = true;
         MaterializedJoin = true;
@@ -6018,7 +6034,7 @@ void recoverCallAbi(
           }
           if (Reaching->Join) {
             JoinedValues.resize(StackJoins.Nodes.size());
-            Found[K] = Materialize(Materialize, *Reaching->Join);
+            Found[K] = MaterializeSlot(*Reaching->Join);
             Joined = true;
           } else if (Whole || Value.Size == SlotBytes) {
             Found[K] = Value;

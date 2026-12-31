@@ -212,6 +212,7 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls,
                            std::vector<SharedFormattedCall> *Shared = nullptr);
+
 /// The same for \p Blocks, which other roots than the first block enter
 /// where \p HasIndependentRoots: where \p Roots gives the addresses they
 /// begin at, a block one begins begins with nothing known, as the first does
@@ -236,6 +237,10 @@ projectSharedFormattedCalls(const LowFunc &Source,
 /// the front finds: each of a whole image's functions looks up its own.
 std::unordered_map<va_t, size_t>
 firstFunctionAudits(const std::vector<PipelineFunctionAudit> &Audits);
+
+/// Give a checked format its own address operands in source MedIR. A
+/// conversion reading the same machine word can still require the integer.
+void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F);
 
 } // namespace neverd::pipeline_detail
 
