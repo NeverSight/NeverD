@@ -7977,13 +7977,17 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
                  ? c_detail::recordCallType(Type, Opts) + " " + Name
                  : declarationToC(Type, Name);
     };
+    CProjectionIdentifierAllocator Names;
+    for (const auto &Param : FS.Params)
+      reservePrototypeTypeNames(Names, Declare(Param.second, {}));
     std::string Signature = Identifier + "(";
     for (size_t I = 0; I < FS.Params.size(); ++I) {
       if (I)
         Signature += ", ";
       const auto &[Name, Type] = FS.Params[I];
-      Signature +=
-          Declare(Type, Name.empty() ? "arg" + std::to_string(I) : Name);
+      const auto Parameter =
+          Name.empty() ? "arg" + std::to_string(I) : cVariableName(Name);
+      Signature += Declare(Type, Names.allocateVerbatim(Parameter));
     }
     Signature += FS.Params.empty() ? "void)" : ")";
     return HeaderPrefix + Declare(FS.ReturnType, Signature);
@@ -8018,6 +8022,13 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
         NdType::makeNamedRecord(Spell, Record->Size ? Record->Size : 8));
     ReturnType = SretPtr;
   }
+  CProjectionIdentifierAllocator Names;
+  if (SretPtr)
+    reservePrototypeTypeNames(Names, typeToC(SretPtr));
+  for (const auto &Param : FS.Params)
+    reservePrototypeTypeNames(
+        Names, typeToC(debugParameterCarrier(Param.second, Opts.TheArch,
+                                             Opts.Format)));
   std::string Declarator = Identifier + "(";
   size_t Emitted = 0;
   const MsvcCallee *Msvc = msvcMember(Identifier);
@@ -8030,7 +8041,8 @@ std::string HighCWriter::debugExternPrototype(const FunctionSym &FS,
       Name = "arg" + std::to_string(Emitted);
     if (Emitted++)
       Declarator += ", ";
-    Declarator += declarationToC(Ty, Name);
+    Declarator +=
+        declarationToC(Ty, Names.allocateVerbatim(cVariableName(Name)));
   };
   if (Member) {
     if (!FS.Params.empty())

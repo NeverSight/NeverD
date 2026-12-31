@@ -18,6 +18,7 @@
 #include "../CCompilerRuntime.h"
 #include "../CExceptionSupport.h"
 #include "../CRecordCall.h"
+#include "../CVariableName.h"
 #include "../FloatConversion.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
@@ -3347,6 +3348,8 @@ std::string LLVMCWriter::sourceImportDeclaration(const FunctionSym &Function,
                                                  llvm::StringRef Name) {
   std::string Params;
   CProjectionIdentifierAllocator Names;
+  for (const auto &Param : Function.Params)
+    reservePrototypeTypeNames(Names, typeToC(Param.second));
   for (const auto &[ParamName, Type] : Function.Params) {
     if (!Params.empty())
       Params += ", ";

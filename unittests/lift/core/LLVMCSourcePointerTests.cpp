@@ -490,6 +490,63 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, APrototypeParameterCannotHideALaterTypeName) {
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PointerContext Debug;
+    auto &Signature = Debug.Functions[0x2000];
+    auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Tile", 8));
+    auto Word = NdType::makeInt(8, false);
+    Signature.Name = "join_tiles";
+    Signature.Params = {{"Tile", Pointer}, {"Tile_2", Pointer}};
+    Signature.ReturnType = Word;
+    Signature.PrototypeLibrary = "fixture-api";
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    if (LLVM) {
+      llvm::LLVMContext Context;
+      llvm::SMDiagnostic Error;
+      auto Module = llvm::parseAssemblyString(R"(
+        target datalayout = "e-p:64:64"
+        declare i64 @join_tiles(i64, i64)
+        define i64 @try_tiles() {
+          %r = call i64 @join_tiles(i64 0, i64 0)
+          ret i64 %r
+        }
+      )",
+                                              Error, Context);
+      ASSERT_TRUE(Module) << Error.getMessage().str();
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    } else {
+      Signature.Addr = 0x2000;
+      HighFunc Function;
+      Function.Name = "try_tiles";
+      Function.Entry = 0x1000;
+      Function.ReturnType = Word;
+      HighStmt Return;
+      Return.Kind = StmtKind::Return;
+      Return.RetVal = HighExpr::makeCall(
+          Signature.Name, Signature.Addr,
+          {HighExpr::makeConst(0, 8), HighExpr::makeConst(0, 8)});
+      Return.RetVal->Type = Word;
+      Function.Body.push_back(std::move(Return));
+      ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+    }
+    EXPECT_NE(Source.find("join_tiles(Tile*"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("Tile* Tile,"), std::string::npos) << Source;
+    const std::string Program = Source + R"c(
+uint64_t join_tiles(Tile *left, Tile *right) {
+  return left == 0 && right == 0 ? UINT64_C(0x100000005) : 0;
+}
+int main(void) { return try_tiles() != UINT64_C(0x100000005); }
+)c";
+    source_call_execution_test::compileAndRun(Program, {"-O2"});
+  }
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
