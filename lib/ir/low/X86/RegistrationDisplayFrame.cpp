@@ -591,12 +591,12 @@ private:
   }
 
   struct BorrowedLocal {
-    int32_t FromFrame;
+    llvm::ArrayRef<int32_t> Offsets;
     int64_t Bias;
     std::vector<OutlinedFilterUse> &Uses;
   };
 
-  /// A filter or the protected body passed a local address on the stack.
+  /// A filter or the protected body passed local addresses on the stack.
   /// Distinguish the stack slot from the pointer it holds. Allow only
   /// constant displacements into the private part of the parent and
   /// scalar data in the opposite direction. An unbound register could
@@ -658,10 +658,12 @@ private:
           return false;
         const auto Bytes = Store ? Op.Inputs[1].Size : Out.Size;
         if (V->Base == Stack) {
-          if (Store || V->Offset != (Framed ? 2 * Word : Word) || Bytes != Word)
+          const int64_t At = V->Offset - (Framed ? 2 * Word : Word);
+          if (Store || Bytes != Word || At < 0 || At % Word ||
+              static_cast<uint64_t>(At / Word) >= Local.Offsets.size())
             return false;
           Next.Base = Parent;
-          Next.Offset = Local.FromFrame;
+          Next.Offset = Local.Offsets[At / Word];
         } else {
           if (V->Base != Parent ||
               !privateBytes(V->Offset + Local.Bias, Bytes) ||
@@ -715,7 +717,8 @@ private:
 
   /// A scratch register can hold an address into the installation even
   /// at a call. Check the leaf's reads independently of its stack balance.
-  /// It can take ECX or the outgoing word, or the filter's two words.
+  /// A borrowed pointer needs its own slot and bounds proof. Otherwise
+  /// check ECX, the outgoing word or the filter's two scalar words.
   bool ignoresLocalBase(const LowOp &Call, LeafInput Input, size_t &Work,
                         const BorrowedLocal *Local = nullptr) const {
     if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
@@ -903,9 +906,10 @@ private:
         Store.Inputs[1] != (Reserved ? CX : AX) || Next >= Ops.size())
       return false;
     const LowOp &Call = Ops[Next++];
-    BorrowedLocal Local{int32_t(Offset - Calls.Bias), Calls.Bias, Calls.Uses};
+    const int32_t FromFrame = Offset - Calls.Bias;
+    BorrowedLocal Local{FromFrame, Calls.Bias, Calls.Uses};
     Calls.Uses.push_back(
-        {OutlinedFilterUse::Kind::Address, Local.FromFrame, Ops[Index].Addr});
+        {OutlinedFilterUse::Kind::Address, FromFrame, Ops[Index].Addr});
     if (!ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local))
       return false;
     if (Reserved) {
@@ -1082,7 +1086,7 @@ private:
   }
 
   bool onlyPrivateLocals(int64_t Bias) {
-    std::map<va_t, int32_t> Arguments;
+    std::map<va_t, std::vector<int32_t>> Arguments;
     std::vector<OutlinedFilterUse> Borrowed;
     LocalCalls Calls{Bias, Borrowed};
     std::set<va_t> Arms;
@@ -1095,9 +1099,11 @@ private:
           Use.Size == sizeof(uint32_t))
         continue;
       if (Use.What == OutlinedFilterUse::Kind::Address) {
-        if (!Use.FirstArgument || !privateBytes(At, 1) ||
-            !Arguments.emplace(Use.Addr, Use.FromFrame).second)
+        auto &Slots = Arguments[Use.Addr];
+        if (!Use.StackArgument || *Use.StackArgument != Slots.size() ||
+            !privateBytes(At, 1))
           return false;
+        Slots.push_back(Use.FromFrame);
       } else if (!privateBytes(At, Use.Size))
         return false;
     }

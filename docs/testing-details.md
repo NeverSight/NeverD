@@ -27461,11 +27461,17 @@ Check the address and the bytes touched by the leaf. A pointer returned
 or stored, a missing word, an incoming register, an indexed access or a
 byte reaching the saved parent must leave the original layout intact.
 
-`SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes an
+`SEHSourceRuns.AFilterCanBorrowBytesInAnAlignedParent` passes a
 Win32 local of eight bytes through a filter. A second path hands it to
 a leaf inside the protected body first. The filter computes a new byte
-from the byte that leaf wrote and the handler changes a third. Compare
-the whole word after normal returns and faults at all three levels.
+from the byte that leaf wrote and the handler changes a third. Another
+filter takes two addresses and copies a modified byte from one local
+into the other. Compare the whole result after normal returns and
+faults at all three levels.
+`X86SEHDisplay.AFilterKeepsTheOrderOfBorrowedWords` checks pushes,
+reserved slots, reversed pointers and aliases. A gap, a partial write,
+an out-of-bounds access, an unmatched cleanup or a pointer reload
+prevents the frame change.
 `X86SEHDisplay.OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame`
 checks both a push and a reserved slot. A short address, a mismatched
 cleanup, a live flag or a later read of a saved pointer prevents the

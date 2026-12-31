@@ -393,7 +393,8 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
     expectExportsRunAsOriginal(
         {{"seh_filter_borrow.c"},
          "normal 1122330b55667788\nfilter 117a334455a57788\n"
-         "touch 1122330b55668b88\nboth 118e334455a58b88",
+         "touch 1122330b55668b88\nboth 118e334455a58b88\n"
+         "two 1122330b55667788\npair 11cf334455a57788",
          Level,
          Machine::X86});
   }

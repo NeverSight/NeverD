@@ -33022,11 +33022,14 @@ supplies a third coordinate, sixteen bytes above the registration record.
 The display pass can remove the alignment padding from its copy of the
 function when the installer, saved parent EBP, saved ESP and handler reloads
 agree. It proves that accesses stay within private locals or the disjoint
-incoming argument area. A filter may hand a single parent address to a
-direct leaf on top of its own stack. Check that the leaf takes exactly
-that slot, follows only fixed displacements inside the private area
-and returns a scalar. The protected body can pass one such address
-to a leaf too. A push must be balanced immediately after the call and
+incoming argument area. A filter may pass parent addresses to a direct
+leaf in consecutive whole words at the top of its stack. The final ESP
+determines each argument's position for both pushes and stores to
+reserved slots. The caller must reclaim exactly those words immediately
+after the call. The leaf may read only those argument slots, follow fixed
+displacements inside the private area and return a scalar. The protected
+body can pass one such address to a leaf too. A push must be balanced
+immediately after the call and
 the cleanup flags must be dead. When the caller uses a reserved word
 instead, no frame access outside that transfer may read the word and
 the register carrying the address must be overwritten before reuse.
