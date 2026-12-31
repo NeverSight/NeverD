@@ -84,39 +84,54 @@ void MedLLVMEmitter::markCxxContinuationReturn(const MedOp &Op, int BlockId,
 
 void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                   int BlockId) {
+  auto *RetTy = CurFunc->getReturnType();
+  // An immutable table can share a run with unrelated arrays. Its
+  // original addresses survive until a consumer proves which storage
+  // they name. A return can be that consumer, even behind a copy.
+  const auto ReadOnlyReturn = [&](const MedVar &Returned) -> llvm::Value * {
+    if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
+        usesOriginalImageStorage() || Returned.Size != Img->getPointerSize() ||
+        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()) ||
+        summarizeConstantProvenance(Returned).Model !=
+            ConstantProvenanceSummary::ValueModel::Address)
+      return nullptr;
+    MedVar V = Returned;
+    std::set<const MedOp *> Seen;
+    while (!V.isConst()) {
+      const auto *Def = lookupDef(V);
+      if (!Def || Def->Opcode == NdOp::SELECT) {
+        if (Def ? selectPreservesPointerValues(*Def) : lookupPhi(V) != nullptr)
+          return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
+                                            /*FailClosed=*/false, Builder);
+        return nullptr;
+      }
+      const auto From = pointerPreservingInput(*Def);
+      if (!From ||
+          addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(V) ||
+          !Seen.insert(Def).second)
+        return nullptr;
+      V = *From;
+    }
+    if (V.Provenance != ConstantAddressProvenance::Address ||
+        V.Size != Returned.Size || Img->isCodeAddress(V.ConstVal) ||
+        !addrInCodePtrMirrorRun(V.ConstVal))
+      return nullptr;
+    return tryResolveReadOnlyDataOccurrence(Returned, V.ConstVal,
+                                            /*SizeHint=*/0);
+  };
   auto GetReturnValue = [&](const MedVar &V) -> llvm::Value * {
     if (llvm::Value *Code =
             tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder))
       return Code;
+    if (llvm::Value *Sym = ReadOnlyReturn(V))
+      return RetTy->isPointerTy() ? Sym : Builder.CreatePtrToInt(Sym, RetTy);
     return getVar(V, Builder);
-  };
-  // An immutable table can share a run with unrelated arrays. Its
-  // original addresses survive until a consumer proves which storage
-  // they name. A return can be that consumer, even behind a copy.
-  const auto ReturnsChoice = [&](MedVar V) {
-    if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
-        usesOriginalImageStorage() || V.Size != Img->getPointerSize())
-      return false;
-    std::set<const MedOp *> Seen;
-    while (!V.isConst()) {
-      const auto *Def = lookupDef(V);
-      if (!Def)
-        return lookupPhi(V) != nullptr;
-      if (Def->Opcode == NdOp::SELECT)
-        return selectPreservesPointerValues(*Def);
-      const auto From = pointerPreservingInput(*Def);
-      if (!From || !Seen.insert(Def).second)
-        return false;
-      V = *From;
-    }
-    return false;
   };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
     if (Idx >= Op.NumInputs)
       return llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), 0);
     return GetReturnValue(Op.Inputs[Idx]);
   };
-  auto *RetTy = CurFunc->getReturnType();
   // A scalar floating return carried in a vector register is the register's
   // low lane.  A scalar operation merges its result into the register it
   // found (`cvtsi2sd`, `movsd xmm, xmm`), so the bytes above the lane can be
@@ -694,8 +709,6 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         RetVal = ReturnRegisterValue(*RetVar);
         const ConstantProvenanceSummary ReturnOccurrence =
             summarizeConstantProvenance(*RetVar);
-        // A computed integer may depend on read-only data. Only a choice
-        // with address provenance on every path can use the table resolver.
         const bool ReturnAddressRelation =
             ReturnOccurrence.Model ==
             ConstantProvenanceSummary::ValueModel::Address;
@@ -705,9 +718,6 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
              ReturnAddressRelation)) {
           llvm::Value *Sym = tryResolveWritableData(
               *RetVar, RetVar->Size, Builder, /*IsValueOperand=*/true);
-          if (!Sym && ReturnAddressRelation && ReturnsChoice(*RetVar))
-            Sym = tryResolveSelectMergeTable(*RetVar, /*SizeHint=*/0,
-                                             /*FailClosed=*/false, Builder);
           if (Sym)
             RetVal = Builder.CreatePtrToInt(Sym, RetTy);
         }

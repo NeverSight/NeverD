@@ -203,6 +203,7 @@ void expectExportsRunAsOriginal(const Program &P,
                  Level.str(), "-c", In, "-o", Object});
     return run(Tools->Clang, Args, Dir, Output);
   };
+  const std::string Original = Dir.file("original.exe");
   const auto Link = [&](const std::vector<std::string> &Objects,
                         const std::string &Entry, const std::string &Image) {
     std::vector<std::string> Args{"-nologo", "-nodefaultlib", "-entry:" + Entry,
@@ -210,6 +211,11 @@ void expectExportsRunAsOriginal(const Program &P,
     // The table of x86 handlers needs a note clang gives no assembler text.
     if (X86)
       Args.push_back("-safeseh:no");
+    // Wine can map both programs at their preferred base. Give the new
+    // program a different one so that a stale PE address cannot work by
+    // landing on the same data by accident.
+    else if (Image != Original)
+      Args.push_back("-base:0x160000000");
     Args.insert(Args.end(), Objects.begin(), Objects.end());
     Args.insert(Args.end(), Libraries.begin(), Libraries.end());
     return run(Tools->Link, Args, Dir, Output);
@@ -228,7 +234,6 @@ void expectExportsRunAsOriginal(const Program &P,
               0)
         << Output;
   }
-  const std::string Original = Dir.file("original.exe");
   ASSERT_EQ(Link(Objects, "mainCRTStartup", Original), 0) << Output;
   std::string Want, Errors;
   ASSERT_EQ(runUnderWine(*Tools, Original, Dir, Want, Errors), 0)
@@ -484,8 +489,9 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal(
-        {{"image_text_tables.c"},
-         "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo",
+        {{"image_text_tables.c", "image_address_roots.c"},
+         "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo\n"
+         "roots kept 863 16 13",
          Level});
   }
 }

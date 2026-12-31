@@ -27107,6 +27107,20 @@ the call. For the variadic jumps, a correct register prefix can still
 hide a missing stack word. The longer calls include distinct values in
 the upper and lower halves of each stack word.
 
+## Returning addresses into a linked image
+
+Run `SEHSourceRuns.DataTablesKeepTheBytesAfterTheirFirstText` in
+`NeverDSEHSourceRunTests`. The Win64 rebuilds use a different preferred
+image base so a literal address from the input cannot accidentally read
+the same bytes under Wine. A second translation unit returns a string
+and interior pointers into read-only and writable arrays. The caller
+reads three words, updates one through a returned pointer and checks
+the update and its neighbor through fresh calls.
+
+`MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
+`NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects
+and PHIs against integers with the same bits on x64 and AArch64.
+
 ## Linking named Win64 import thunks
 
 When a whole HighC unit defines a named import thunk, the ordinary SDK

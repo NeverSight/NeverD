@@ -765,16 +765,29 @@ TEST(MedLLVMDirectData, DeferredMirrorAddressNeedsCompleteMutableStorage) {
         }
 }
 
-/// The same read-only run holds two arrays and function pointers. A
-/// conditional return must carry the selected array into the new image.
+/// Inspect the value that reaches a return through the register allocas.
+void promoteRegisters(llvm::Function &Function) {
+  llvm::SmallVector<llvm::AllocaInst *> Allocas;
+  for (auto &I : Function.getEntryBlock())
+    if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&I);
+        Alloca && llvm::isAllocaPromotable(Alloca))
+      Allocas.push_back(Alloca);
+  llvm::DominatorTree Dominators(Function);
+  llvm::PromoteMemToReg(Allocas, Dominators);
+}
+
+/// The same read-only run holds two arrays and function pointers.
+/// A direct or conditional return must carry the array into the new image.
 /// Neither the segment nor the bits make a numeric choice an address.
 TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
-  enum class Choice { Select, Copies, Phi };
+  enum class Choice { Select, Copies, Phi, Direct, CopiedAddress, Predecessor };
   for (Arch A : {Arch::X64, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
       for (bool Numeric : {false, true})
-        for (Choice Form : {Choice::Select, Choice::Copies, Choice::Phi}) {
+        for (Choice Form :
+             {Choice::Select, Choice::Copies, Choice::Phi, Choice::Direct,
+              Choice::CopiedAddress, Choice::Predecessor}) {
           SCOPED_TRACE(static_cast<int>(A));
           SCOPED_TRACE(static_cast<int>(Format));
           SCOPED_TRACE(Numeric);
@@ -824,8 +837,13 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           MedVar Result = Value(4);
           Result.Kind = MedVar::Reg;
           Result.RegOff = TRI.IntReturnReg;
-          if (Form == Choice::Phi) {
-            F.Blocks.resize(4);
+          if (Form == Choice::Direct)
+            Add(NdOp::RETURN, {}, {Left});
+          else if (Form == Choice::CopiedAddress) {
+            Add(NdOp::COPY, Result, {Left});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (Form == Choice::Predecessor || Form == Choice::Phi) {
+            F.Blocks.resize(Form == Choice::Predecessor ? 2 : 4);
             for (unsigned I = 1; I != F.Blocks.size(); ++I) {
               F.Blocks[I].Id = I;
               F.Blocks[I].StartAddr = F.Blocks[I - 1].EndAddr;
@@ -835,17 +853,25 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
               return MedVar::makeConst(F.Blocks[Id].StartAddr, Size,
                                        ConstantAddressProvenance::Scalar);
             };
-            F.Blocks[0].Succs = {1, 2};
-            Add(NdOp::COND_BR, {}, {Label(2), Arg});
-            for (unsigned I : {1u, 2u}) {
-              F.Blocks[I].Preds = {0};
-              F.Blocks[I].Succs = {3};
-              Add(NdOp::BRANCH, {}, {Label(3)}, I);
+            if (Form == Choice::Predecessor) {
+              F.Blocks[0].Succs = {1};
+              F.Blocks[1].Preds = {0};
+              Add(NdOp::COPY, Result, {Left});
+              Add(NdOp::BRANCH, {}, {Label(1)});
+              Add(NdOp::RETURN, {}, {}, 1);
+            } else {
+              F.Blocks[0].Succs = {1, 2};
+              Add(NdOp::COND_BR, {}, {Label(2), Arg});
+              for (unsigned I : {1u, 2u}) {
+                F.Blocks[I].Preds = {0};
+                F.Blocks[I].Succs = {3};
+                Add(NdOp::BRANCH, {}, {Label(3)}, I);
+              }
+              F.Blocks[3].Preds = {1, 2};
+              F.Blocks[3].Phis.push_back({Value(3), {{1, Left}, {2, Right}}});
+              Add(NdOp::COPY, Result, {Value(3)}, 3);
+              Add(NdOp::RETURN, {}, {Result}, 3);
             }
-            F.Blocks[3].Preds = {1, 2};
-            F.Blocks[3].Phis.push_back({Value(3), {{1, Left}, {2, Right}}});
-            Add(NdOp::COPY, Result, {Value(3)}, 3);
-            Add(NdOp::RETURN, {}, {Result}, 3);
           } else {
             const auto Selected = Add(NdOp::SELECT, Copies ? Value(3) : Result,
                                       {Arg, Left, Right});
@@ -857,8 +883,9 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
           llvm::LLVMContext Context;
           auto Module = emit(Image, {F}, Context);
           ASSERT_TRUE(Module);
-          const auto *Probe = Module->getFunction("probe");
+          auto *Probe = Module->getFunction("probe");
           ASSERT_NE(Probe, nullptr);
+          promoteRegisters(*Probe);
           bool SawReturn = false;
           for (const auto &BB : *Probe) {
             const auto *Return =
@@ -883,7 +910,19 @@ TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
                 for (const auto &Operand : U->operands())
                   Work.push_back(Operand.get());
             }
-            EXPECT_EQ(FoundStorage, !Numeric);
+            // A link-register RETURN names its destination. Only a physical
+            // result register can supply the data address in that case.
+            const bool HasValue =
+                Form != Choice::Direct || TRI.ReturnOperandIsValue;
+            EXPECT_EQ(FoundStorage, !Numeric && HasValue);
+            if (Numeric && HasValue &&
+                (Form == Choice::Direct || Form == Choice::CopiedAddress ||
+                 Form == Choice::Predecessor)) {
+              const auto *Number =
+                  llvm::dyn_cast<llvm::ConstantInt>(Return->getReturnValue());
+              ASSERT_NE(Number, nullptr);
+              EXPECT_EQ(Number->getZExtValue(), Left.ConstVal);
+            }
           }
           EXPECT_TRUE(SawReturn);
         }
@@ -2502,16 +2541,7 @@ TEST(MedLLVMDirectData, LinkedDataRegionMirrorsMixedRecordsAndInteriorAliases) {
           for (const auto &[Name, Expected] :
                {std::pair{"probe", 0}, std::pair{"target", 4}}) {
             auto *Function = Module->getFunction(Name);
-            // Eliminate the emitter's register allocas before checking the
-            // returned storage identity. This transforms IR; it executes no
-            // generated instructions.
-            llvm::SmallVector<llvm::AllocaInst *> Allocas;
-            for (auto &I : Function->getEntryBlock())
-              if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&I);
-                  Alloca && llvm::isAllocaPromotable(Alloca))
-                Allocas.push_back(Alloca);
-            llvm::DominatorTree Dominators(*Function);
-            llvm::PromoteMemToReg(Allocas, Dominators);
+            promoteRegisters(*Function);
             auto *Return =
                 llvm::cast<llvm::ReturnInst>(Function->back().getTerminator());
             auto *Cast =

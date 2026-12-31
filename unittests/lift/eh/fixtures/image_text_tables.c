@@ -68,6 +68,17 @@ APART void show_choice(unsigned Index) {
   printf("pick %d %s %s\n", Selected == Held, Selected, Held);
 }
 
+extern const char *label(void);
+extern const unsigned *values(void);
+extern unsigned *current(void);
+
+APART void show_returns(void) {
+  unsigned *Stored = current();
+  *Stored += 5;
+  printf("roots %s %u %u %u\n", label(), sum(values(), 3), *current(),
+         current()[1]);
+}
+
 int main(void) {
   for (int N = 1; N <= 3; ++N)
     show(N);
@@ -75,6 +86,7 @@ int main(void) {
   show_address(address());
   show_choice(0);
   show_choice(1);
+  show_returns();
   return 0;
 }
 
