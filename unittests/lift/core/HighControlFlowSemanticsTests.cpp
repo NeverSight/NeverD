@@ -7379,6 +7379,57 @@ TEST(HighControlFlowSemantics, CopyStabilityFollowsEverySharedDefinition) {
   EXPECT_EQ(Body[1].Val, Shared);
 }
 
+TEST(HighControlFlowSemantics, CopyStabilityKeepsTheAddressOfALocal) {
+  auto Input = assign(0x1000, 1, 7);
+  auto Saved = assign(0x1004, 2, 0);
+  Saved.Val = local(1);
+  auto Address = std::make_shared<HighExpr>();
+  Address->Kind = ExprKind::Addr;
+  Address->Operands = {local(1)};
+  HighStmt Write;
+  Write.Kind = StmtKind::Call;
+  Write.CallExpr = HighExpr::makeCall("update", 0x2000, {Address});
+  std::vector<HighStmt> Body{Input, Saved, Write, result(0x100c, local(2))};
+  VarKeyMap<ExprPtr> Candidates = {{varKey(Input.Dst->Var), Input.Val},
+                                   {varKey(Saved.Dst->Var), Saved.Val}};
+
+  // The call takes &input and may overwrite it. Saved still holds 7.
+  EXPECT_FALSE(inlineSingleDefs(Body, Candidates));
+  EXPECT_EQ(Address->Operands[0]->Kind, ExprKind::Var);
+  EXPECT_EQ(Body.back().RetVal->Var.Id, 2);
+}
+
+TEST(HighControlFlowSemantics, CopyStabilityFollowsAdditionalWrites) {
+  auto Input = assign(0x1000, 1, 7);
+  auto Saved = assign(0x1004, 2, 0);
+  Saved.Val = local(1);
+  auto Independent = assign(0x1008, 3, 8);
+  auto Check = [&](HighStmt Write) {
+    VarKeyMap<ExprPtr> Candidates = {
+        {varKey(Input.Dst->Var), Input.Val},
+        {varKey(Saved.Dst->Var), Saved.Val},
+        {varKey(Independent.Dst->Var), Independent.Val}};
+    filterStableCopyCandidates({Input, Saved, Independent, Write}, Candidates);
+    EXPECT_EQ(Candidates.size(), 1u);
+    EXPECT_TRUE(Candidates.count(varKey(Independent.Dst->Var)));
+  };
+
+  auto Edge = assign(0x100c, 1, 9);
+  Edge.Dst->Kind = ExprKind::Phi;
+  Check(Edge);
+
+  HighStmt Update;
+  Update.Kind = StmtKind::Call;
+  Update.CallExpr = HighExpr::makeCall("produce", 0x2000, {});
+  Update.CallExpr->IntrinsicOutputs = {Input.Dst->Var};
+  Check(Update);
+
+  auto Expression = assign(0x100c, 4, 0);
+  Expression.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, Update.CallExpr, local(3));
+  Check(Expression);
+}
+
 TEST(HighControlFlowSemantics, CopyStabilityPropagatesALateSelfRead) {
   auto Dependent = assign(0x1000, 1, 0);
   Dependent.Val = local(2);
