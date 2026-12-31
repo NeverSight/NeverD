@@ -790,6 +790,8 @@ bool liftCoreArith(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     if (InsnId == X86_INS_XOR && SameRegister(0, 1)) {
       NdVar DstW = L.operandWrite(X86.operands[0]);
       S.emit(NdOp::COPY, DstW, {NdVar::scalar(0, DstW.Size)});
+      if (S.ControlFlowOnly)
+        break;
       S.emit(NdOp::COPY, NdVar::reg(x86reg::ZF, 1), {NdVar::scalar(1, 1)});
       S.emit(NdOp::COPY, NdVar::reg(x86reg::SF, 1), {NdVar::scalar(0, 1)});
       S.emit(NdOp::COPY, NdVar::reg(x86reg::PF, 1), {NdVar::scalar(1, 1)});

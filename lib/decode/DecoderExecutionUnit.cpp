@@ -13,6 +13,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/SPARC/SPARCLifter.h"
+#include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/X86/X86PadLock.h"
 
 #include "llvm/Support/Endian.h"
@@ -126,6 +127,12 @@ void Decoder::liftForControlFlow(const DecodedExecutionUnit &Unit,
     return;
   }
   try {
+    const auto &Head = Unit.Head;
+    if (X86 && !Unit.HasDelaySlot && !Head.AArch64Occurrence) {
+      const auto &L = inX86Code32(Head.Addr) ? X86Code32->X86 : X86;
+      L->liftForControlFlow(Head.Raw, Ops, Head.UD0Tail);
+      return;
+    }
     liftUnitToLow(Unit, Ops);
   } catch (const UnliftedPadLock &) {
     // A transfer-only probe can follow the decoded fallthrough. The

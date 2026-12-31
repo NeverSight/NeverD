@@ -381,6 +381,20 @@ NdVar X86Lifter::operandWrite(const cs_x86_op &Op) {
 // Flag emission helpers
 // ===----------------------------------------------------------------------===//
 
+static bool isUnmappedRegister(const NdVar &Var) {
+  return Var.isReg() && (Var.Offset == UINT64_C(0xffff) || Var.Size == 0);
+}
+
+// A probe never reads computed flag values. Keep the first operation
+// and any flag calculation that could expose an unmapped register to
+// the instruction's final validation.
+template <typename... Inputs>
+static bool canOmitFlags(const X86Lifter::LiftState &S,
+                         const Inputs &...Values) {
+  return S.ControlFlowOnly && S.OpsStart < S.Ops.size() &&
+         (!isUnmappedRegister(Values) && ...);
+}
+
 void X86Lifter::emitPF(LiftState &S, NdVar Result) {
   NdVar LoByte = S.makeTemp(1);
   S.emit(NdOp::SUBBYTES, LoByte, {Result, NdVar::scalar(0, 4)});
@@ -393,6 +407,8 @@ void X86Lifter::emitPF(LiftState &S, NdVar Result) {
 }
 
 void X86Lifter::emitZSPF(LiftState &S, NdVar Result) {
+  if (canOmitFlags(S, Result))
+    return;
   S.emit(NdOp::INT_EQUAL, NdVar::reg(x86reg::ZF, 1),
          {Result, NdVar::scalar(0, Result.Size)});
   S.emit(NdOp::INT_SLESS, NdVar::reg(x86reg::SF, 1),
@@ -401,6 +417,8 @@ void X86Lifter::emitZSPF(LiftState &S, NdVar Result) {
 }
 
 void X86Lifter::emitFlagsLogic(LiftState &S, NdVar Result) {
+  if (canOmitFlags(S, Result))
+    return;
   emitZSPF(S, Result);
   S.emit(NdOp::COPY, NdVar::reg(x86reg::CF, 1), {NdVar::scalar(0, 1)});
   S.emit(NdOp::COPY, NdVar::reg(x86reg::OF, 1), {NdVar::scalar(0, 1)});
@@ -411,6 +429,8 @@ void X86Lifter::emitFlagsLogic(LiftState &S, NdVar Result) {
 // add and subtract: AF = bit 4 of (A ^ B ^ Result).  Previously unmodeled, so
 // LAHF/PUSHF read a stale 0 for it.
 void X86Lifter::emitAF(LiftState &S, NdVar Result, NdVar A, NdVar B) {
+  if (canOmitFlags(S, Result, A, B))
+    return;
   uint16_t Sz = Result.Size;
   NdVar AxB = S.makeTemp(Sz);
   S.emit(NdOp::INT_XOR, AxB, {A, B});
@@ -424,6 +444,8 @@ void X86Lifter::emitAF(LiftState &S, NdVar Result, NdVar A, NdVar B) {
 
 void X86Lifter::emitFlagsArith(LiftState &S, NdVar Result, NdVar A, NdVar B,
                                bool IsSub) {
+  if (canOmitFlags(S, Result, A, B))
+    return;
   emitZSPF(S, Result);
   emitAF(S, Result, A, B);
   if (IsSub) {
@@ -814,8 +836,14 @@ void X86Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                      LowInstructionUndefinedEffects *UndefinedEffects,
                      LowInstructionPreservedState *PreservedState,
                      X86UD0FetchTail UD0Tail) {
-  liftImpl(Insn, Ops, Relocs, ScalarRelocs, false, UndefinedEffects,
+  liftImpl(Insn, Ops, Relocs, ScalarRelocs, LiftMode::Full, UndefinedEffects,
            PreservedState, nullptr, UD0Tail);
+}
+
+void X86Lifter::liftForControlFlow(const cs_insn *Insn, std::vector<LowOp> &Ops,
+                                   X86UD0FetchTail UD0Tail) {
+  liftImpl(Insn, Ops, {}, {}, LiftMode::ControlFlow, nullptr, nullptr, nullptr,
+           UD0Tail);
 }
 
 void X86Lifter::liftWithUndefinedTransfer(
@@ -823,8 +851,8 @@ void X86Lifter::liftWithUndefinedTransfer(
     llvm::ArrayRef<RelocatedAddressOperand> Relocs,
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
     LowUndefinedTransfer &Transfer, X86UD0FetchTail UD0Tail) {
-  liftImpl(Insn, Ops, Relocs, ScalarRelocs, false, nullptr, nullptr, &Transfer,
-           UD0Tail);
+  liftImpl(Insn, Ops, Relocs, ScalarRelocs, LiftMode::Full, nullptr, nullptr,
+           &Transfer, UD0Tail);
 }
 
 namespace {
@@ -870,7 +898,8 @@ bool X86Lifter::liftX64MemoryCall(
   if (TargetArch != Arch::X64 ||
       !isX64MemoryNearTransfer(Insn, X86_INS_CALL, 0x10))
     return false;
-  liftImpl(Insn, Ops, {}, {}, true, UndefinedEffects, PreservedState);
+  liftImpl(Insn, Ops, {}, {}, LiftMode::MemoryControlTarget, UndefinedEffects,
+           PreservedState);
   return true;
 }
 
@@ -888,14 +917,15 @@ bool X86Lifter::liftX64MemoryJump(
   if (TargetArch != Arch::X64 ||
       !isX64MemoryNearTransfer(Insn, X86_INS_JMP, 0x20))
     return false;
-  liftImpl(Insn, Ops, {}, {}, true, UndefinedEffects, PreservedState);
+  liftImpl(Insn, Ops, {}, {}, LiftMode::MemoryControlTarget, UndefinedEffects,
+           PreservedState);
   return true;
 }
 
 void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
                          llvm::ArrayRef<RelocatedAddressOperand> Relocs,
                          llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
-                         bool LoadMemoryControlTarget,
+                         LiftMode Mode,
                          LowInstructionUndefinedEffects *UndefinedEffects,
                          LowInstructionPreservedState *PreservedState,
                          LowUndefinedTransfer *Transfer,
@@ -961,7 +991,8 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
   LowInstructionUndefinedEffects EffectsDraft;
   S.UndefinedEffects = (UndefinedEffects || Transfer) ? &EffectsDraft : nullptr;
-  S.LoadMemoryControlTarget = LoadMemoryControlTarget;
+  S.LoadMemoryControlTarget = Mode == LiftMode::MemoryControlTarget;
+  S.ControlFlowOnly = Mode == LiftMode::ControlFlow;
   S.AddressSize = X86.addr_size != 0
                       ? static_cast<uint16_t>(X86.addr_size)
                       : static_cast<uint16_t>(TargetArch == Arch::X64 ? 8 : 4);
@@ -1123,10 +1154,6 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   // learned yet.  Never let its invalid sentinel become a real LowIR location:
   // erase the entire instruction transaction and use the same fail-closed
   // contract as an instruction with no semantic handler.
-  auto IsUnmappedRegister = [](const NdVar &Var) {
-    return Var.Space == VnodeSpace::REG &&
-           (Var.Offset == UINT64_C(0xffff) || Var.Size == 0);
-  };
   // Collect candidates for the architectural zero extensions below while
   // validating the emitted registers. None of those extensions produces a
   // narrow destination of its own.
@@ -1138,11 +1165,11 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
     if (Out.Space == VnodeSpace::REG) {
       HighestRegister = std::max(HighestRegister, Out.Offset);
       WritesDword |= Out.Size == 4;
-      HasUnmappedRegister = IsUnmappedRegister(Out);
+      HasUnmappedRegister = isUnmappedRegister(Out);
     }
     for (uint8_t Input = 0; Input < Ops[I].NumInputs && !HasUnmappedRegister;
          ++Input)
-      HasUnmappedRegister = IsUnmappedRegister(Ops[I].Inputs[Input]);
+      HasUnmappedRegister = isUnmappedRegister(Ops[I].Inputs[Input]);
   }
   if (HasUnmappedRegister) {
     if (UndefinedEffects) {
@@ -1150,6 +1177,13 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
       UndefinedEffects->Diagnostic = "instruction uses an unmapped register";
     }
     throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
+  }
+
+  // A probe has no relocations or state audits. The destination
+  // extensions below cannot change a transfer or any of its inputs.
+  if (S.ControlFlowOnly) {
+    Rollback.release();
+    return;
   }
 
   if (ExactGOTPC) {
