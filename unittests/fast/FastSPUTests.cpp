@@ -208,6 +208,46 @@ BinaryImage callFromSPUFrame(uint32_t First) {
                    0x337ffd80, 0x1c004183, 0x3400c080, 0x1c080081, 0x35000000});
 }
 
+TEST(FastSPU, LocalCallsDistinguishUnknownArgumentsFromStatedCounts) {
+  const std::vector<std::pair<va_t, std::string>> Names = {{0, "callee"},
+                                                           {8, "caller"}};
+  for (bool Tail : {false, true}) {
+    SCOPED_TRACE(Tail);
+    const auto Image =
+        Tail ? spuWords({0x18010183, 0x35000000, 0x1c00c183, 0x327ffe80})
+             : callFromSPUFrame(0x18010183);
+    auto Read = [&](const fast::StatedFunctions *Stated) {
+      fast::FastViewReader Reader(Image, Names, Stated);
+      fast::FastDecompileOutput Output;
+      llvm::cantFail(Reader.readLocal(8, Output));
+      return Output.Functions.front().Text;
+    };
+    const auto Unknown = Read(nullptr);
+    EXPECT_NE(Unknown.find(Tail ? "callee(r3 + 3 /* argument count unknown */)"
+                                : "callee(/* argument count unknown */)"),
+              std::string::npos)
+        << Unknown;
+    fast::StatedFunctions Stated;
+    fast::StatedFunction Signature;
+    Signature.Returns = fast::StatedFunction::Result::Integer;
+    Signature.ResultBytes = spu::kWordBytes;
+    Stated.add(0, Signature);
+    const auto Empty = Read(&Stated);
+    EXPECT_NE(Empty.find("callee()"), std::string::npos) << Empty;
+    for (unsigned I = 0; I < 2; ++I) {
+      fast::StatedArgument Arg;
+      Arg.At = spu::word(spu::kFirstArgument + I);
+      Arg.Bytes = spu::kWordBytes;
+      Signature.Arguments.push_back(Arg);
+    }
+    Stated.add(0, Signature);
+    const auto Known = Read(&Stated);
+    EXPECT_NE(Known.find(Tail ? "callee(r3 + 3, r4)" : "callee(r3, r4)"),
+              std::string::npos)
+        << Known;
+  }
+}
+
 TEST(FastSPU, ACallerKeepsTheScalarContract) {
   for (uint32_t First : {0x3e000183u, 0x18128183u}) {
     const auto Image = callFromSPUFrame(First);

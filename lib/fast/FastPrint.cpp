@@ -3891,6 +3891,19 @@ void FunctionPrinter::arguments(const Statement &S) {
     }
     Argument(V);
   }
+  // A local SPU read sees the values prepared by this caller but
+  // cannot count registers passed through unchanged.
+  if (Image.Arch == Arch::SPU) {
+    const CalleeFacts *Known =
+        Flow->facts() && S.A == NoValue
+            ? Flow->facts()->find(S.Target, S.ThroughSlot)
+            : nullptr;
+    if (!Known || !Known->ArgumentsKnown) {
+      if (!First)
+        Out->push_back(' ');
+      Out->append("/* argument count unknown */");
+    }
+  }
   Out->push_back(')');
 }
 
