@@ -2507,6 +2507,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
           "#endif\n";
   IncludedHeaders = Headers;
   OS << c_library::messageLookupDirectives(Headers, Opts.libcVariant());
+  OS << c_library::signalSetDirectives(Headers);
   if (NeedsFEnvAccess)
     OS << "#pragma STDC FENV_ACCESS ON\n";
   OS << "\n";

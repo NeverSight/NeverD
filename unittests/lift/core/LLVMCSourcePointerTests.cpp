@@ -675,6 +675,8 @@ TEST(LLVMCSourcePointers, PassFrameBytesToAHeaderObjectPointer) {
   llvm::raw_string_ostream Stream(Source);
   ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
   ASSERT_NE(Source.find("#include <signal.h>"), std::string::npos) << Source;
+  EXPECT_LT(Source.find("#undef sigemptyset\n"), Source.find("sigemptyset("))
+      << Source;
   EXPECT_NE(Source.find("sigemptyset((void *)"), std::string::npos) << Source;
   source_call_execution_test::checkSyntax(
       Source, {"-std=gnu11", "-Werror=incompatible-pointer-types"});

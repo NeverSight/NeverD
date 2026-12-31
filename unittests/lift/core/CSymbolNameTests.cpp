@@ -95,6 +95,28 @@ std::vector<HighFunc> cxxCaller(const char *Prefix) {
        callStatement(P + "__nd_probe_hook", 0x2030)})};
 }
 
+TEST(CSymbolNames, SignalSetCallsKeepTheirFunctionIdentity) {
+  MedVar Set;
+  Set.Kind = MedVar::Param;
+  Set.TheArch = Arch::X64;
+  Set.Id = 0;
+  Set.Size = 8;
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Caller = function("add_signal", 0x1000,
+                         {callStatement("sigaddset", 0x2000,
+                                        {HighExpr::makeVar(Set, Pointer),
+                                         HighExpr::makeConst(2, 4)})});
+  Caller.Params = {{"arg0", Pointer}};
+  const auto Source = emitHighC({Caller}, BinaryFormat::ELF, Arch::X64);
+  const auto Header = Source.find("#include <signal.h>");
+  const auto Undef = Source.find("#undef sigaddset\n");
+  const auto Call = Source.find("sigaddset(");
+  ASSERT_NE(Call, NotFound) << Source;
+  EXPECT_LT(Header, Undef) << Source;
+  EXPECT_LT(Undef, Call) << Source;
+  source_call_execution_test::checkSyntax(Source, {"-std=gnu11"});
+}
+
 TEST(CSymbolNames, EveryMsvcInstanceKeepsItsOwnName) {
   // Math::Clamp<float> and Math::Clamp<double> share the stem `Clamp`, as
   // every instance of one template does.  One declaration types all calls to

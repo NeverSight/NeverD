@@ -11423,7 +11423,10 @@ void *, as it takes a pointer to a record of its header's. In LLVM C, an
 object pointer parameter its header declares takes a frame member's address
 the same way where the member has another type (`frameAddressOfOtherType`):
 the start of a stack buffer `snprintf` formats into is a `uint64_t` member of
-the frame record, whose address C converts to no `char *`. An indirect call
+the frame record, whose address C converts to no `char *`. After including
+`signal.h`, both writers undefine the five signal-set function macros. The
+declared functions accept a converted object pointer; a macro that directly
+dereferences a recovered `void *` would not. An indirect call
 whose callee is unknown names its own instruction (`lowerCallInd`), where
 debug information finds its caller: it takes no signature from there
 (`debugFunctionCalled`), so the caller's `void *` result is not the call's. A function the image defines under the name of a routine

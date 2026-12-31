@@ -1895,6 +1895,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     for (auto &H : Headers)
       OS << "#include <" << H << ">\n";
     OS << c_library::messageLookupDirectives(Headers, libcVariant());
+    OS << c_library::signalSetDirectives(Headers);
     OS << "\n";
     IncludedHeaders.insert(Headers.begin(), Headers.end());
     for (const auto *Prototype : HeaderPrototypes)
