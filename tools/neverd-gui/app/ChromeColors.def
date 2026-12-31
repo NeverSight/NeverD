@@ -184,17 +184,19 @@ NEVERD_CHROME_COLOR(WindowShadow, "#30000000", "#66000000", "#00000000",
                     "#00000000")
 // Current tabs join their pages. Only the focused pane's title has full
 // emphasis. High contrast needs a line where the page and strip match.
-NEVERD_CHROME_COLOR(TabBar, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
+// The strip steps down to the page through the document heading. Keep
+// the unused part and the space between tabs the same color as the strip.
+NEVERD_CHROME_COLOR(TabBar, "#ECEEF0", "#292A2C", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 // Hover moves away from the page color so it never resembles selection.
-NEVERD_CHROME_COLOR(TabHover, "#E2E9EF", "#30363B", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TabHoverText, "#475664", "#B7C4D0", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabHover, "#DEE6EE", "#323A40", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TabHoverText, "#435665", "#B7C4D0", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveText, "#242424", "#FFFFFF", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(TabInactiveText, "#606B76", "#A3ACB6", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(TabInactiveText, "#5B6670", "#A3ACB6", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabActiveBorder, "#587F9F", "#6487A7", "#006BBD", "#F38518")
-NEVERD_CHROME_COLOR(TabSeparator, "#F3F3F3", "#252526", "#0F4A85", "#6FC3DF")
+NEVERD_CHROME_COLOR(TabSeparator, "#ECEEF0", "#292A2C", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(DockTitle, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(DockTitleText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(DockSeparator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
@@ -260,7 +262,7 @@ NEVERD_CHROME_COLOR(CheckboxBorder, "#858B91", "#777E85", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(CheckboxChecked, "#496F8C", "#365873", "#0F4A85", "#000000")
 NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#496F8C", "#719AB9", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(HeaderBackground, "#F3F3F3", "#252526", "#FFFFFF",
+NEVERD_CHROME_COLOR(HeaderBackground, "#F9FAFB", "#222325", "#FFFFFF",
                     "#000000")
 NEVERD_CHROME_COLOR(HeaderText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")
 // Clickable columns echo the cool hover in the tab strip. The sorted

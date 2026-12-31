@@ -466,6 +466,14 @@ private slots:
     const auto field = theme.chrome("CommandCenter");
     const auto hover = theme.chrome("CommandCenterHover");
     const auto held = theme.chrome("TitleBarPressed");
+    const auto key = theme.chrome("KeyHint");
+    const qreal minimum = theme.highContrast() ? 7.0 : 4.5;
+    QVERIFY(contrast(theme.chrome("TitleBarText"), over(key, field)) >=
+            minimum);
+    for (const auto &surface : {hover, held})
+      QVERIFY(contrast(theme.chrome("MenuSelectionText"), over(key, surface)) >=
+              minimum);
+    QVERIFY(contrast(theme.chrome("QuietFocus"), hover) >= 3.0);
     QVERIFY(contrast(theme.chrome("CommandCenterHint"), field) >= 4.5);
     QVERIFY(contrast(theme.chrome("TitleBarText"), hover) >= 4.5);
     QVERIFY(contrast(theme.chrome("MenuSelectionText"), held) >= 4.5);
@@ -477,6 +485,41 @@ private slots:
       QVERIFY(contrast(held, field) > contrast(hover, field));
       QVERIFY(contrast(theme.chrome("RowIconNavigation"),
                        theme.chrome("ListSelection")) >= 3.0);
+    }
+
+    // The filename and binding stay put when the field reacts. Even on
+    // high contrast paper the lens distinguishes a hover from idle.
+    QWidget window;
+    TitleBar title(window, new QMenuBar);
+    QAction command;
+    command.setShortcut(QKeySequence("Ctrl+Shift+P"));
+    title.setCommandCenterAction(&command);
+    title.setCommandCenterText(QStringLiteral("Canvas & Studio.bin"), {});
+    window.resize(1240, 90);
+    title.resize(window.width(), title.sizeHint().height());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *center = title.findChild<QAbstractButton *>("commandCenter");
+    QVERIFY(center && center->isVisible());
+    window.setAttribute(Qt::WA_KeyboardFocusChange, false);
+    center->setAttribute(Qt::WA_UnderMouse, false);
+    const auto rest = center->grab().toImage();
+    center->setAttribute(Qt::WA_UnderMouse);
+    const auto pointing = center->grab().toImage();
+    center->setDown(true);
+    const auto opened = center->grab().toImage();
+    center->setDown(false);
+    QCOMPARE(pointing.size(), rest.size());
+    QCOMPARE(opened.size(), rest.size());
+    QVERIFY(pointing != rest);
+    QVERIFY(opened != pointing);
+    QCOMPARE(center->grab().toImage(), pointing);
+    if (const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+        !folder.isEmpty()) {
+      const auto stem = folder + "/center-" + QTest::currentDataTag();
+      QVERIFY(rest.save(stem + ".png"));
+      QVERIFY(pointing.save(stem + "-hover.png"));
+      QVERIFY(opened.save(stem + "-open.png"));
     }
 
     // A popup deactivates its window on some desktops. The open menu
@@ -6091,7 +6134,17 @@ private slots:
     QCOMPARE(jumps.at(1), jumps.at(2));
   }
 
+  void navigationHoverPreviewsWithoutMovingTheCursor_data() {
+    addThemeChoices();
+  }
+
   void navigationHoverPreviewsWithoutMovingTheCursor() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     space.reset({QJsonObject{
@@ -6124,6 +6177,53 @@ private slots:
       const QRect current(0, 0, w / 5, y);
       QCOMPARE(preview.copy(current), before.copy(current));
       QCOMPARE(jumps.size(), 0);
+      if (!captures.isEmpty()) {
+        const auto prefix = captures + "/nav-" + QTest::currentDataTag() +
+                            (direction == Qt::LeftToRight ? "-ltr" : "-rtl");
+        QVERIFY(before.save(prefix + ".png"));
+        QVERIFY(preview.save(prefix + "-hover.png"));
+      }
+
+      // A scrub keeps its preview even in the gutters. Only pressing or
+      // dragging navigates; an idle move never jumps.
+      const auto ratio = preview.devicePixelRatio();
+      const auto tick = [&](QPointF p) {
+        return QPoint(qRound((p.x() - 1) * ratio), qRound(20 * ratio));
+      };
+      const auto ink = Theme::instance().chrome("Text");
+      QCOMPARE(preview.pixelColor(tick(at)), ink);
+      QMouseEvent press(QEvent::MouseButtonPress, at, band.mapToGlobal(at),
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &press);
+      QCOMPARE(jumps.size(), 1);
+      QCOMPARE(band.grab().toImage(), preview);
+      const QPointF to(at.x() + 100, 23);
+      QMouseEvent drag(QEvent::MouseMove, to, band.mapToGlobal(to),
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &drag);
+      const auto scrub = band.grab().toImage();
+      QCOMPARE(scrub.pixelColor(tick(to)), ink);
+      QCOMPARE(scrub.pixelColor(tick(at)), before.pixelColor(tick(at)));
+      QVERIFY(scrub.copy(readout) != preview.copy(readout));
+      QMouseEvent release(QEvent::MouseButtonRelease, to, band.mapToGlobal(to),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &release);
+      QCOMPARE(jumps.size(), 2);
+      QVERIFY(jumps.at(0) != jumps.at(1));
+      jumps.clear();
+
+      // Drop an overlong prefix, not the digits; compare with the same
+      // location in a nameless region in both reading directions.
+      const auto region = [&](const QString &name) {
+        space.reset({QJsonObject{
+            {"start", "0x1000"}, {"end", "0x2000"}, {"name", name}}});
+        return band.grab().toImage().copy(readout);
+      };
+      const auto longName = region(QString(400, 'x'));
+      QVERIFY(longName != before.copy(readout));
+      QCOMPARE(longName, region(QString()));
+      QCOMPARE(scrub.copy(readout), region(QStringLiteral(".text")));
+
       QEvent leave(QEvent::Leave);
       QApplication::sendEvent(&band, &leave);
       QCOMPARE(band.grab().toImage(), before);
@@ -6200,6 +6300,8 @@ private slots:
         if (width == 900)
           QTRY_VERIFY(assembly->y() <= selector->geometry().bottom());
         QTRY_VERIFY(row->rect().contains(lock->geometry()));
+        QCOMPARE(row->grab().toImage().pixelColor(0, 0),
+                 theme.chrome("HeaderBackground"));
         QList<QRect> occupied{selector->geometry()};
         for (auto *mode : {fast, assembly, stack, fold, optimize, lock}) {
           QVERIFY(mode->isVisible());
@@ -6349,6 +6451,16 @@ private slots:
       QVERIFY(contrast(theme.chrome("TabHoverText"), wash) >= 4.5);
     }
     QCOMPARE(theme.chrome("MenuBarSelection"), theme.chrome("ToolBarHover"));
+    // The tab strip, heading and page read as three related planes.
+    // A flat high contrast theme uses its existing lines instead.
+    if (!theme.highContrast()) {
+      const auto page = theme.chrome("TabActive");
+      const auto heading = theme.chrome("HeaderBackground");
+      const auto strip = theme.chrome("TabBar");
+      QVERIFY(contrast(heading, page) > 1.0);
+      QVERIFY(contrast(heading, page) < contrast(strip, page));
+      QCOMPARE(strip, theme.chrome("TabSeparator"));
+    }
   }
 
   void hoveringATabDoesNotMakeItLookCurrent() {
@@ -6420,12 +6532,31 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     const auto bars = window.findChildren<QTabBar *>();
     QCOMPARE(bars.size(), 2);
+    QHash<QTabBar *, QImage> previous;
+    // A grab of the tab alone misses the unused part of a dock's strip.
+    const auto desktop = window.grab().toImage();
+    for (auto *bar : bars) {
+      const auto *stack = bar->parentWidget();
+      const QPoint edge(stack->width() - 8, bar->geometry().center().y());
+      const QPoint point =
+          stack->mapTo(&window, QStyle::visualPos(stack->layoutDirection(),
+                                                  stack->rect(), edge));
+      QCOMPARE(desktop.pixelColor(point * desktop.devicePixelRatio()),
+               theme.chrome("TabBar"));
+    }
     for (auto *dock : {&right, &left}) {
       dock->widget()->setFocus(Qt::MouseFocusReason);
       QTRY_VERIFY(dock->widget()->hasFocus());
       qreal focused = 1, other = 1;
       for (auto *bar : bars) {
         const QImage image = bar->grab(bar->tabRect(0)).toImage();
+        // In high contrast both selected tabs have identical ink and
+        // paper. The title itself must still tell us which pane is active.
+        if (previous.contains(bar)) {
+          QCOMPARE(image.size(), previous[bar].size());
+          QVERIFY(image != previous[bar]);
+        }
+        previous.insert(bar, image);
         const auto fill = theme.chrome("TabActive");
         auto &strength = bar->tabText(0) == dock->title() ? focused : other;
         QRect ink;

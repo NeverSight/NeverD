@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.164"
+  version: "1.165"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep popups anchored, make F5 modes distinct by shape before color, and keep independent follow-ups with the quoted answer version."
+  changelog: "Distinguish a focused pane from a selected page, check F5 during language changes, and keep navigation feedback clear while dragging."
 ---
 # Qt UI Design
 
@@ -30,6 +30,10 @@ field behind it, not the window. In narrow panes,
 compare two long titles that differ only at the end. After browsing a
 preview and backing out, check the original cursor and selection, not
 just the text.
+With two panes open, move focus without changing tabs. Can you see
+which pane will receive a key, even in high contrast? Watch for title
+and close-button movement. Change the language without closing F5 and
+check the controls and folded heading together, not just the tab.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Find the main command in each group without reading the tooltip. Compare
 the same tool in the menu, normal and focus toolbars, then disable it,

@@ -53,11 +53,15 @@ void addTool(QToolBar &bar, const ActionRegistry &registry, ActionId id,
              IconUse ink) {
   auto *action = registry.action(id);
   bar.addAction(action);
+  // Give each command the same reach as a row tool. The compact hover
+  // face remains smaller than the hit target in both toolbars.
+  auto *button = qobject_cast<QToolButton *>(bar.widgetForAction(action));
+  constexpr int target = ::neverd::limits::gui_config::kRowToolTarget;
+  button->setMinimumSize(target, target);
   if (ink == IconUse::Command)
     return;
   // Keep the shared action (including its menu icon and shortcuts). Qt copies
   // its icon back to the button on any change, including enable and translate.
-  auto *button = qobject_cast<QToolButton *>(bar.widgetForAction(action));
   const auto symbol = icon(QString::fromLatin1(Specs[int(id)].icon), ink);
   const auto display = [button, symbol] { button->setIcon(symbol); };
   QObject::connect(action, &QAction::changed, button, display);
@@ -151,7 +155,9 @@ QList<QToolBar *> ActionRegistry::buildToolbars(QMainWindow *window) {
   const auto makeToolbar = [&](const char *id, const char *title) {
     auto *toolbar = new QToolBar(window);
     toolbar->setObjectName(QStringLiteral("toolbar") + QString::fromLatin1(id));
-    toolbar->setIconSize(QSize(16, 16));
+    constexpr int side =
+        ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+    toolbar->setIconSize(QSize(side, side));
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->setMovable(true);
     window->addToolBar(Qt::TopToolBarArea, toolbar);

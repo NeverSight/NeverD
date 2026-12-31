@@ -8251,11 +8251,29 @@ private slots:
     QTRY_VERIFY(!disk->text().isEmpty());
     QTRY_VERIFY(!file->text().isEmpty());
     const auto summary = file->text();
-    checkOpenTypeView(*bench.window, "workbench", [&](const Theme &) {
+    checkOpenTypeView(*bench.window, "workbench", [&](const Theme &theme) {
       QCOMPARE(file->text(), summary);
       QVERIFY(file->toolTip().contains("status-labels.bin"));
       QVERIFY(
           disk->toolTip().contains(QDir::toNativeSeparators(directory.path())));
+      QCOMPARE(direction->palette().color(QPalette::WindowText),
+               theme.chrome("StatusBarText"));
+      QCOMPARE(disk->palette().color(QPalette::WindowText),
+               theme.chrome("SecondaryText"));
+      QVERIFY(direction->font().weight() >= QFont::Medium);
+      QCOMPARE(direction->font().pointSizeF(), disk->font().pointSizeF());
+
+      // The short rule belongs to the capacity text, never a loose item
+      // that can outlive it while the bar displays a message.
+      for (auto layout : {Qt::LeftToRight, Qt::RightToLeft}) {
+        disk->setLayoutDirection(layout);
+        const auto pixels = disk->grab().toImage();
+        const int leading = disk->isRightToLeft() ? disk->width() - 1 : 0;
+        const int x = qRound(leading * pixels.devicePixelRatio());
+        QCOMPARE(pixels.pixelColor(x, pixels.height() / 2),
+                 theme.chrome("Separator"));
+      }
+      disk->unsetLayoutDirection();
     });
     bar->showMessage("Saving");
     QTRY_VERIFY(!direction->isVisible() && !disk->isVisible());
@@ -22329,6 +22347,26 @@ private slots:
         QCOMPARE(band.size(), size);
         QTest::mouseClick(&band, Qt::LeftButton, {}, swatch);
         QCOMPARE(jumps.size(), 0);
+        // A position preview identifies a class under the pointer, not a
+        // second selection. Even directly over the current position it
+        // has room for feedback in the lower gutter.
+        move({kNavigationBandMargin, kNavigationBandRowHeight / 2});
+        const auto cursor = band.grab().toImage();
+        const int tick = qRound(kNavigationBandMargin * ratio);
+        QCOMPARE(cursor.pixelColor(tick, gutter), theme.chrome("Text"));
+        QCOMPARE(cursor.pixelColor(tick, middle),
+                 before.pixelColor(tick, middle));
+        QCOMPARE(jumps.size(), 0);
+        if (const auto captures =
+                qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+            !captures.isEmpty()) {
+          const auto stem = captures + "/track-" + Theme::choiceName(choice) +
+                            (band.isRightToLeft() ? "-rtl" : "-ltr");
+          QVERIFY(before.save(stem + ".png"));
+          QVERIFY(preview.save(stem + "-legend.png"));
+          move({band.width() / 2, kNavigationBandRowHeight / 2});
+          QVERIFY(band.grab().save(stem + "-preview.png"));
+        }
         move(swatch);
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(&band, &leave);

@@ -37,7 +37,8 @@ For the standalone app, also see [Standalone Harness backgrounds](#standalone-ha
 
 | Role | Dark+ | Light+ | Used for |
 | --- | --- | --- | --- |
-| `Window` | `#252526` | `#F3F3F3` | Dialogs and panes; the status bar and headings take the same value |
+| `Window` | `#252526` | `#F3F3F3` | Dialogs, panes and the status bar |
+| `TabBar`, `HeaderBackground` | `#292A2C`, `#222325` | `#ECEEF0`, `#F9FAFB` | Tab strip, then table headings and document controls above the page |
 | `Base` | `#1E1E1E` | `#FFFFFF` | Lists and read-only text; code views and listings fill with the same value from `CodeBackground` and `ListingBackground` in `ThemeColors.def` |
 | `TitleBar`, `MenuBar`, `ToolBar` | `#2D2D2D` | `#F3F3F3` | The one band above the windows |
 | `Separator`, `Border` | `#3C3C3C` | `#E5E5E5` | Hairlines between regions |
@@ -55,7 +56,7 @@ For the standalone app, also see [Standalone Harness backgrounds](#standalone-ha
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
 | `ButtonSecondaryText`, `ButtonBorder` | `#E4E4E5`, `#49494B` | `#3B3B3B`, `#C8CED3` | Standalone secondary button label and hairline; no fill at rest |
 | `ButtonHover`, `ButtonPressed` | `#39393A`, `#303031` | `#E5E5E7`, `#D8D8DB` | Feedback on a secondary button; a checked command keeps the pressed fill |
-| `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
+| `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#394045`; `#45494E`, `#FFFFFF` | `#DDE3E8`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
 | `Input` | `#303031` | `#FFFFFF` | Resting Output command line and progress track |
 | `CommandInputActive` | `#363638` | `#FFFFFF` | Focused Output command line and search fields; use `InputBorder` for the edge |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
@@ -87,6 +88,10 @@ literal.
   chosen regional face supply its own shapes without changing the process
   locale. In appearance tests check resolved pixels as well as points;
   `QTEST_MAIN` forces 96 DPI for fonts even on a different logical screen.
+- Use the same reading size for an emphasized title. A focused pane has
+  the strongest weight. The filename in the command center and the current
+  search direction use a smaller change in weight. Keep the system's
+  heavier face when it already provides emphasis.
 - Quiet secondary text with color, not with a smaller size: `SecondaryText`,
   and a view's status line from `makeStatusLine()` ("Workbench chrome").
 
@@ -108,8 +113,9 @@ In logical pixels, which Qt scales for the screen.
 | Field | Padding 3 by 4; 8 on all sides for writable multiline dialog fields | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
-| Title bar | 36 high; window controls 36 wide; the command center 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
+| Title bar | At least 36 high; window controls 36 wide; the command center at least 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 80% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
+| Workbench and focus toolbars | A 16-pixel glyph on a 24-pixel face with a target at least 28 by 28; a split menu keeps its chevron room | `kWorkbenchStyleSmallIconSize`, `kIconButtonFaceSize`, `kRowToolTarget` |
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; dock filters below the list, jump filters above it | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
@@ -408,13 +414,25 @@ judge each change in the real window.
   margins and color match the other views.
 - Separate the selected page from the focused pane. Idle tabs share the bar;
   `TabHover` and `TabHoverText` sit between idle and current in emphasis.
-  The current tab joins its page. Emphasize the focused group's title rather
-  than drawing a line immediately above the controls. In high contrast,
-  where the fills match, keep the top line on every selected tab and use
-  only the bottom edge on a hovered, unselected tab. Keyboard focus is
-  an independent inset frame. Check that a pointer crossing the title
-  menus, tools, then tabs meets the same cool gray hover, not three
-  unrelated accents or a second selected page.
+  The current tab joins its page. Use weight for the focused group's title,
+  not an extra line above the controls. Measure the heavier width before
+  focus moves. Keep the same close target and both ends of an elided title.
+  Compare two single-tab panes in high contrast: the ink and paper match,
+  so the letterforms have to show which pane has focus. Keep the top line
+  on each selected tab in these themes. Use only the bottom edge on a
+  hovered, unselected tab. Keyboard focus is an independent inset frame.
+  As you move from title menus to tools to tabs, check for the same cool
+  gray hover, not three unrelated accents or a second selected page.
+- Look at the strip, column headings and page together. In standard themes
+  keep `HeaderBackground` between `TabBar` and `TabActive`. A heading is
+  closer to the content it describes than the tabs above it. Use the
+  same layer for the F5 and bytecode controls with `makeDocumentHeader`.
+  In a wide dock with one short title, check the empty stretch beyond
+  the last tab. It belongs to the stack, not the tab bar. Match the
+  strip there without expanding a tab's hit area.
+  Keep the outer status bar quiet: the direction is an active setting,
+  the disk is secondary, and any rule separating them must disappear with
+  the label during a temporary message.
 - Check the menu and toolbar again after narrowing the real window.
   Reserve a full icon face for the extension button. A quiet three-dot
   **More** fits either direction and cannot be confused with Forward.
@@ -687,9 +705,11 @@ judge each change in the real window.
   trailing space. Mirror the slot but not the modifier order (try ⇧⌘P
   in Arabic). Rebind the key, clear it and try a long filename. The hint
   must never cause an extra character to disappear.
-  Check `CommandCenterHint` against the field at rest. Light's ordinary
-  secondary text on this inset surface fell below 4.5:1. Give the lens
-  navigation ink on hover, not a permanent accent on the filename.
+  Check `CommandCenterHint` on the field and the shortcut on `KeyHint`
+  composited over the field, hover and open fills. Use title ink for a
+  shortcut, not the quieter lens ink. Tab to the title, press Return,
+  then click it with a caret in a pane. A click must leave the pane as
+  the command target. A literal `&` in a filename is not an access key.
 - Draw every glyph from `IconSet.def`. Arrows are its chevrons; message boxes,
   file dialogs and their tool buttons take its icons through
   `WorkbenchStyle::standardIcon` and `fileIcons()`, not the platform icon
@@ -713,9 +733,12 @@ judge each change in the real window.
   font; the same cells govern height, paint and hover. Only elide a key
   wider than a row, and reveal that name on hover. Mirror the legend in
   RTL without reversing address order or giving the keys drag targets.
-  Preview a location with a small tick and the matching swatch, not
-  another current-position arrow. Show an inline address only in unused
-  space. In the opposite direction, trace matching runs in the strip's
+  Preview a location with ticks in the margins and the matching swatch,
+  not a second position arrow. Check both ends of the strip, then scrub
+  directly over the current pointer. Its outline and the lower tick should
+  both survive. In spare room show the full address at the UI size in the
+  code face. Lose the segment before the digits. Never truncate an address
+  to fit the legend. In the other direction, trace matching runs in the strip's
   lower gutter on legend hover. Reuse the run rectangles, without dimming
   other classes, changing the cursor, resizing or requesting another map.
 - The workbench draws its own title bar, after Visual Studio Code's custom

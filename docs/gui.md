@@ -440,11 +440,13 @@ The workbench opens with the default desktop:
   close buttons; the workbench owns this chrome on macOS too;
 - the navigation band across the top: the whole address space colored by
   library functions, regular functions, instructions, data, unexplored bytes
-  and external symbols, with the current position in yellow. Hover to
-  preview an address and its legend key without moving the current position.
-  Hover over a legend key to underline the matching ranges in the strip.
-  Click or drag anywhere in the strip's row, including the space just above
-  and below it;
+  and external symbols. The yellow pointer marks the current position.
+  Hover to preview a location without moving there. Short marks above and
+  below the strip show the preview, and the matching legend key lights up.
+  With room beside the legend, the address stays visible as you drag. The
+  segment name gives way before the address does. Hover over a legend key
+  to underline the matching ranges. Click or drag anywhere in the strip's
+  row, including the space just above and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows. Ordinary functions use a quieter version of the
   tab's cube. A blue import arrow marks a thunk, and a recognized library
@@ -490,8 +492,9 @@ The workbench opens with the default desktop:
 - the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
   progress bar while busy), the search direction and free disk space. The
   file summary at the other end stays visible during temporary messages.
-  Hover over the summary for the full text and input path, even when the
-  label is shortened. Hover over free space to see which directory it refers to.
+  As the window narrows, the summary drops its icon first, then shortens
+  in the middle. Hover for the full text and input path. Hover over free
+  space to see which directory it refers to.
 
 In **Output**, click **NeverD** beside the command line to show command
 help. In a narrow pane only its terminal icon appears. Select lines in the
@@ -527,15 +530,14 @@ idle until a query builds the reference index.
 
 Every window is a dock: drag tabs to split, stack or float them. A short
 grip marks the middle of a divider on hover. Drag anywhere along the
-divider to resize the panes. Each group's
-current tab shares the page background. In light and dark themes, the focused
-pane's title has the strongest contrast, without a line under the tab. In
-high contrast, a line across the top identifies each group's current tab.
-A tab shows its close button while it is
-current or under the pointer. Docking tabs use the same workbench style and
-close-button dimensions on every desktop. When tabs get crowded, long
-titles keep both ends so you can still tell View-A from View-B. Hover
-over a shortened title to read it in full.
+divider to resize the panes. Each group's current tab shares the page
+background. The heavier title tells you which pane has focus, even in high
+contrast, where a line across the top marks each group's current tab.
+A tab shows its close button while it is current or under the pointer.
+Docking tabs use the same style and close-button dimensions on every
+desktop. When tabs get crowded, long titles keep both ends so you can
+still tell View-A from View-B. Hover over a shortened title to read it
+in full.
 Double-click a tab to float it. In **Strings**, double-click a row instead
 to jump to its address. Restoring a layout keeps floating sizes independent
 of the main window. If an old size exceeds the desktop, the pane opens at
@@ -1746,10 +1748,11 @@ tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
 The title-bar command center shows **Command palette** until you open a
 file, then shows the filename. The shortcut appears beside it when there
-is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
-Clicking the command center keeps it highlighted while the palette is
-open beneath it. The shortcut opens the palette over the focused pane
-instead. In the palette and shortcut list, use Up, Down, Page Up or Page Down
+is room. Click the command center or tab to it and press Return or Space
+to open the palette below it. The command center stays highlighted until
+you dismiss the palette. **Ctrl+Shift+P** opens the palette over the
+focused pane instead, even when the shortcut hint is hidden.
+In the palette and shortcut list, use Up, Down, Page Up or Page Down
 without leaving the search field. In the palette, a short line beside the
 selected command (an outline in high contrast) shows what Return will run,
 even with the pointer over a different command. Matching words stand out in

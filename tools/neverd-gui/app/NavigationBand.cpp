@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
+#include "DevicePixels.h"
 #include "Session.h"
 #include "Theme.h"
 #include "WorkerCodes.h"
@@ -16,8 +17,8 @@
 #include <QStyle>
 #include <QTextDocument>
 #include <QToolTip>
+#include <algorithm>
 #include <array>
-#include <cmath>
 #include <numeric>
 
 namespace neverd::gui {
@@ -89,6 +90,25 @@ auto legendCells(const QFontMetrics &metrics, const QRect &track) {
     x += widths[i % columns] + gap;
   }
   return cells;
+}
+
+// Keep the pointer centered on its address, even at the ends of the map.
+// The head fits the side margins. Outline the stem too: yellow alone can
+// disappear against the warmer address classes.
+void paintPosition(QPainter &painter, const QRect &band, int x) {
+  constexpr int half = ::neverd::limits::gui_config::kNavigationBandMargin;
+  const auto &theme = Theme::instance();
+  DevicePixels device(painter);
+  const auto head =
+      device.outline({x - half, band.top() - half, 2 * half, half}, 1);
+  const auto stem = device.outline({x - 2, band.top(), 4, band.height()}, 1);
+  const QPointF pin[] = {head.topLeft(),     head.topRight(),   stem.topRight(),
+                         stem.bottomRight(), stem.bottomLeft(), stem.topLeft()};
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(
+      QPen(theme.color(ColorRole::NavCursorOutline), device.width(1)));
+  painter.setBrush(theme.color(ColorRole::NavCursor));
+  painter.drawPolygon(pin, std::size(pin));
 }
 } // namespace
 
@@ -214,12 +234,14 @@ void NavigationBand::paintEvent(QPaintEvent *) {
       start = i;
     }
   }
-  // A quiet tick points to the tentative location. Draw the real cursor
-  // last so it stays unmistakable even when they coincide.
+  // Bracket the preview without covering a single bucket. The lower tick
+  // stays visible when the real cursor and the preview coincide.
   const auto hover = hoverX_ ? addressAtX(*hoverX_) : std::nullopt;
   const auto strong = theme.chrome("Text");
   if (hover) {
-    painter.fillRect(QRect(*hoverX_ - 1, band.top() - 4, 2, 4), strong);
+    for (int y : {band.top() - 4, band.bottom() + 1})
+      fillDeviceLine(painter, QRect(*hoverX_ - 1, y, 2, 4), Qt::Vertical,
+                     strong);
     if (!classes_.isEmpty()) {
       const auto bucket =
           (*hoverX_ - band.left()) * classes_.size() / band.width();
@@ -230,18 +252,8 @@ void NavigationBand::paintEvent(QPaintEvent *) {
     const long double fraction =
         static_cast<long double>(space_.linearOf(*current_)) /
         std::max<Address>(1, space_.total());
-    // On a whole pixel, so the two-pixel line keeps its full color instead
-    // of smearing across three pixels.
-    const qreal x = std::round(band.left() + double(fraction) * band.width());
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(theme.color(ColorRole::NavCursorOutline), 1));
-    painter.setBrush(theme.color(ColorRole::NavCursor));
-    const QPointF arrow[] = {{x, qreal(band.top()) + 6},
-                             {x - 5, qreal(band.top()) - 2},
-                             {x + 5, qreal(band.top()) - 2}};
-    painter.drawPolygon(arrow, 3);
-    painter.fillRect(QRectF(x - 1, band.top(), 2, band.height()),
-                     theme.color(ColorRole::NavCursor));
+    paintPosition(painter, band,
+                  qRound(band.left() + double(fraction) * band.width()));
   }
   // Mirror only the legend. Address order on the track does not change.
   painter.setRenderHint(QPainter::Antialiasing);
@@ -251,59 +263,73 @@ void NavigationBand::paintEvent(QPaintEvent *) {
   const auto ink = theme.chrome(QStringLiteral("SecondaryText"));
   for (int i = 0; i < LegendCount; ++i) {
     const auto &cell = cells[i];
-    const QRect swatch(cell.slot.left(),
-                       cell.slot.top() + (cell.slot.height() - side) / 2, side,
-                       side);
+    const QRect swatch = QStyle::visualRect(
+        layoutDirection(), rect(),
+        QRect(cell.slot.left(),
+              cell.slot.top() + (cell.slot.height() - side) / 2, side, side));
     const auto label = cell.slot.adjusted(CaptionInset, 0, 0, 0);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(
-        theme.navigationColor(static_cast<int>(Legend[i].addressClass)));
-    painter.drawRoundedRect(
-        QStyle::visualRect(layoutDirection(), rect(), swatch),
-        config::kNavigationBandSwatchRadius,
-        config::kNavigationBandSwatchRadius);
     const bool active = highlight == Legend[i].addressClass;
-    painter.setPen(active ? strong : ink);
-    if (active) {
-      painter.setBrush(Qt::NoBrush);
-      painter.drawRoundedRect(QStyle::visualRect(layoutDirection(), rect(),
-                                                 swatch.adjusted(-2, -2, 2, 2)),
-                              config::kNavigationBandSwatchRadius + 2,
-                              config::kNavigationBandSwatchRadius + 2);
+    {
+      DevicePixels device(painter);
+      const auto radius = device.length(config::kNavigationBandSwatchRadius);
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(
+          theme.navigationColor(static_cast<int>(Legend[i].addressClass)));
+      painter.drawRoundedRect(device.rect(swatch), radius, radius);
+      if (active) {
+        painter.setPen(QPen(strong, device.width(1)));
+        painter.setBrush(Qt::NoBrush);
+        const auto ring = device.outline(swatch.adjusted(-2, -2, 2, 2), 1);
+        painter.drawRoundedRect(ring, radius + device.length(2),
+                                radius + device.length(2));
+      }
     }
+    painter.setPen(active ? strong : ink);
     painter.drawText(
         QStyle::visualRect(layoutDirection(), rect(), label),
         QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft) |
             Qt::AlignVCenter,
         metrics.elidedText(cell.text, Qt::ElideRight, label.width()));
   }
-  // Only borrow genuinely spare room. Never displace a legend entry,
-  // elide address digits or mirror the byte order in a right-to-left UI.
+  // Borrow only the space left by a complete legend. Prefer the full address
+  // to a truncated region name. Use the code face, not the listing's zoom.
   const auto &last = cells.back().slot;
-  if (hover && cells.front().slot.top() == last.top()) {
-    auto room = track;
-    room.setTop(last.top());
-    room.setBottom(last.bottom());
-    room.setLeft(last.right() + 1 + config::kNavigationBandLegendEntryGap);
-    const auto text = location(*hover);
-    if (metrics.horizontalAdvance(text) <= room.width()) {
-      painter.setPen(strong);
-      painter.drawText(
-          QStyle::visualRect(layoutDirection(), rect(), room),
-          QStyle::visualAlignment(layoutDirection(), Qt::AlignRight) |
-              Qt::AlignVCenter | Qt::TextForceLeftToRight | Qt::TextSingleLine,
-          text);
-    }
+  if (!hover || cells.front().slot.top() != last.top())
+    return;
+  const int room =
+      track.right() - last.right() - config::kNavigationBandLegendEntryGap;
+  auto face = font();
+  face.setFamily(theme.codeFont().family());
+  painter.setFont(face);
+  const auto [prefix, digits] = location(*hover);
+  const auto code = painter.fontMetrics();
+  const int flags = Qt::AlignAbsolute | Qt::AlignLeft | Qt::AlignVCenter |
+                    Qt::TextForceLeftToRight | Qt::TextSingleLine;
+  const int digitWidth = code.size(flags, digits).width();
+  if (digitWidth > room)
+    return;
+  int prefixWidth = code.size(flags, prefix).width();
+  if (prefixWidth > room - digitWidth)
+    prefixWidth = 0;
+  // Mirror the readout as one unit; its segment:address order stays fixed.
+  const int total = prefixWidth + digitWidth;
+  const QRect readout = QStyle::visualRect(
+      layoutDirection(), rect(),
+      QRect(track.right() + 1 - total, last.top(), total, last.height()));
+  if (prefixWidth) {
+    painter.setPen(ink);
+    painter.drawText(readout.adjusted(0, 0, -digitWidth, 0), flags, prefix);
   }
+  painter.setPen(strong);
+  painter.drawText(readout.adjusted(prefixWidth, 0, 0, 0), flags, digits);
 }
 
-QString NavigationBand::location(Address address) const {
+NavigationBand::Location NavigationBand::location(Address address) const {
   const auto *region = space_.regionOf(address);
-  const auto digits =
-      displayAddress(address, session_.bitness() == 64 ? 16 : 8);
-  return region && !region->name.isEmpty()
-             ? region->name + QLatin1Char(':') + digits
-             : digits;
+  const auto prefix = region && !region->name.isEmpty()
+                          ? region->name + QLatin1Char(':')
+                          : QString();
+  return {prefix, displayAddress(address, session_.bitness() == 64 ? 16 : 8)};
 }
 
 void NavigationBand::setHover(std::optional<int> x,
@@ -316,10 +342,13 @@ void NavigationBand::setHover(std::optional<int> x,
 }
 
 void NavigationBand::mousePressEvent(QMouseEvent *event) {
-  setHover(std::nullopt);
   if (event->button() == Qt::LeftButton && trackRect().contains(event->pos()))
-    if (const auto address = addressAtX(event->pos().x()))
+    if (const auto address = addressAtX(event->pos().x())) {
+      setHover(event->pos().x());
       emit navigateRequested(*address);
+      return;
+    }
+  setHover(std::nullopt);
 }
 
 void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
@@ -336,8 +365,9 @@ void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
         break;
       }
   }
-  setHover(over && !event->buttons() ? std::optional(event->pos().x())
-                                     : std::nullopt,
+  setHover(over && (!event->buttons() || event->buttons() == Qt::LeftButton)
+               ? std::optional(event->pos().x())
+               : std::nullopt,
            legend);
   if (over && (event->buttons() & Qt::LeftButton))
     if (const auto address = addressAtX(event->pos().x()))
@@ -360,8 +390,9 @@ bool NavigationBand::event(QEvent *event) {
     auto *help = static_cast<QHelpEvent *>(event);
     if (trackRect().contains(help->pos()))
       if (const auto address = addressAtX(help->pos().x())) {
+        const auto [prefix, digits] = location(*address);
         QToolTip::showText(help->globalPos(),
-                           Qt::convertFromPlainText(location(*address)), this);
+                           Qt::convertFromPlainText(prefix + digits), this);
         return true;
       }
     if (help->pos().y() > trackRect().bottom()) {

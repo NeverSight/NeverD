@@ -125,7 +125,7 @@ QHBoxLayout *headerLayout(QWidget *header) {
   auto *row = new QHBoxLayout(header);
   row->setContentsMargins(6, 3, 6, 3);
   row->setSpacing(4);
-  makeRowShrinkable(*header);
+  makeDocumentHeader(*header);
   return row;
 }
 

@@ -775,6 +775,18 @@ QRect tabContents(const QRect &tab) {
                       -config::kWorkbenchStyleTabPadding.bottom());
 }
 
+/// Distinguish the focused pane even when high contrast uses the same
+/// ink on every selected page. Keep the platform's reading size and any
+/// heavier weight already chosen for accessibility.
+QFont activeTabFont(QFont font) {
+  if (font.weight() < QFont::Bold) {
+    font.setStyleName({});
+    font.setWeight(font.weight() < QFont::DemiBold ? QFont::DemiBold
+                                                   : QFont::Bold);
+  }
+  return font;
+}
+
 /// A hovered tab gains contrast without reading as the current page.
 QColor tabText(const QStyleOptionTab &tab) {
   if (!(tab.state & QStyle::State_Enabled))
@@ -1331,7 +1343,22 @@ void WorkbenchStyle::drawControl(ControlElement element,
                              tabText(*tab));
       // Qt's own label code would frame focus with the base style's frame.
       label.state &= ~State_HasFocus;
+      painter->save();
+      if (tab->state.testFlags(State_Enabled | State_Selected | State_Active) &&
+          !verticalTab(*tab)) {
+        painter->setFont(activeTabFont(painter->font()));
+        label.fontMetrics = painter->fontMetrics();
+        // A squeezed bar may have elided the title in the regular face.
+        // Fit the emphasized glyphs in the same slot, away from the cross.
+        if (const auto *bar = qobject_cast<const QTabBar *>(widget);
+            bar && bar->elideMode() != Qt::ElideNone) {
+          const int width = subElementRect(SE_TabBarTabText, tab, bar).width();
+          label.text = label.fontMetrics.elidedText(
+              label.text, bar->elideMode(), width, Qt::TextShowMnemonic);
+        }
+      }
       QProxyStyle::drawControl(element, &label, painter, widget);
+      painter->restore();
       if (tab->state & State_HasFocus) {
         QStyleOptionFocusRect focus;
         focus.QStyleOption::operator=(label);
@@ -1577,6 +1604,15 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
     if (!tab->icon.isNull())
       (verticalTab(*tab) ? size.rheight() : size.rwidth()) +=
           config::kWorkbenchStyleTabIconRoom;
+    // Reserve the wider title on every page. Selecting a tab or moving
+    // between panes must not move its neighbors or the close target.
+    if (widget && !verticalTab(*tab) && !tab->text.isEmpty()) {
+      const QFontMetrics active(activeTabFont(widget->font()), widget);
+      const auto title = [&](const QFontMetrics &font) {
+        return font.size(Qt::TextShowMnemonic, tab->text).width();
+      };
+      size.rwidth() += std::max(0, title(active) - title(tab->fontMetrics));
+    }
     const QMargins &padding = config::kWorkbenchStyleTabPadding;
     return size + QSize(padding.left() + padding.right() + 1,
                         padding.top() + padding.bottom() + 1);

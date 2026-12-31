@@ -10,6 +10,7 @@
 #include "CodeView.h"
 #include "CommandInput.h"
 #include "ConnectionsDialog.h"
+#include "DevicePixels.h"
 #include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
@@ -111,6 +112,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGridLayout>
@@ -2093,12 +2095,29 @@ void MainWindow::showOverview() {
 // label for accessibility, even when only the two ends fit on screen.
 class MainWindow::StatusLabel final : public QLabel {
 public:
-  StatusLabel(QStatusBar *bar, const QString &name, const QString &glyph,
-              bool summary = false)
-      : QLabel(bar), glyph_(rowIcon(glyph)), summary_(summary) {
-    setObjectName(name);
+  enum class Role { Direction, Disk, File };
+
+  StatusLabel(QStatusBar *bar, Role role) : QLabel(bar), role_(role) {
     setTextFormat(Qt::PlainText);
-    setProperty("statusLine", !summary);
+    switch (role_) {
+    case Role::Direction: {
+      setObjectName(QStringLiteral("searchDirectionStatus"));
+      // Emphasize the current mode without pinning the UI size or family.
+      QFont active;
+      active.setWeight(std::max(font().weight(), QFont::Medium));
+      setFont(active);
+      break;
+    }
+    case Role::Disk:
+      setObjectName(QStringLiteral("diskStatus"));
+      setProperty("statusLine", true);
+      glyph_ = rowIcon(QStringLiteral("drive"));
+      break;
+    case Role::File:
+      setObjectName(QStringLiteral("fileStatus"));
+      glyph_ = rowIcon(QStringLiteral("bytes"));
+      break;
+    }
   }
 
   void setFile(const QString &summary, const QString &path) {
@@ -2124,43 +2143,65 @@ public:
 
   QSize sizeHint() const override {
     auto size = QLabel::sizeHint();
-    size.setWidth(text().isEmpty() ? 0 : size.width() + IconRoom);
+    size.setWidth(text().isEmpty() ? 0
+                                   : size.width() + leadingInset() + IconRoom);
     return size;
   }
 
   QSize minimumSizeHint() const override {
     auto size = QLabel::minimumSizeHint();
-    size.setWidth(summary_ || text().isEmpty() ? 0 : size.width() + IconRoom);
+    size.setWidth(role_ == Role::File || text().isEmpty()
+                      ? 0
+                      : size.width() + leadingInset() + IconRoom);
     return size;
   }
 
 protected:
   void paintEvent(QPaintEvent *) override {
     auto room = contentsRect();
-    if (text().isEmpty() || room.width() <= IconRoom)
+    if (text().isEmpty() || room.isEmpty())
       return;
     QPainter painter(this);
-    auto symbol = room;
-    symbol.setWidth(IconSize);
-    glyph_.paint(&painter,
-                 QStyle::visualRect(layoutDirection(), contentsRect(), symbol));
-    room.setLeft(room.left() + IconRoom);
+    const auto visual = [this](const QRect &area) {
+      return QStyle::visualRect(layoutDirection(), rect(), area);
+    };
+    if (role_ == Role::Disk) {
+      // The divider leaves with the disk label during a temporary message.
+      const int inset = room.height() / 4;
+      const QRect rule(0, room.top() + inset, 1, room.height() - 2 * inset);
+      fillDeviceLine(painter, visual(rule), Qt::Vertical,
+                     Theme::instance().chrome("Separator"));
+    }
+    // Keep the summary against the trailing edge as it sheds its glyph,
+    // then its middle. At large type the glyphs stay square.
+    const bool showGlyph = role_ != Role::File || width() >= sizeHint().width();
+    if (showGlyph) {
+      const int side = std::min(IconSize, room.height());
+      const QRect symbol(room.left() + leadingInset() + (IconSize - side) / 2,
+                         room.top() + (room.height() - side) / 2, side, side);
+      glyph_.paint(&painter, visual(symbol));
+      room.setLeft(room.left() + leadingInset() + IconRoom);
+    }
     const auto caption =
         fontMetrics().elidedText(text(), Qt::ElideMiddle, room.width());
-    style()->drawItemText(
-        &painter, QStyle::visualRect(layoutDirection(), contentsRect(), room),
-        Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine, palette(),
-        isEnabled(), caption, foregroundRole());
+    const auto alignment = QStyle::visualAlignment(
+        layoutDirection(), showGlyph ? Qt::AlignLeading : Qt::AlignTrailing);
+    style()->drawItemText(&painter, visual(room),
+                          alignment | Qt::AlignVCenter | Qt::TextSingleLine,
+                          palette(), isEnabled(), caption, foregroundRole());
   }
 
 private:
+  // Balance the status bar's inter-item gap across the divider.
+  int leadingInset() const { return role_ == Role::Disk ? IconGap : 0; }
+
   static constexpr int IconSize =
       ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
-  static constexpr int IconRoom =
-      IconSize + ::neverd::limits::gui_config::kStatusGlyphGap;
+  static constexpr int IconGap = ::neverd::limits::gui_config::kStatusGlyphGap;
+  static constexpr int IconRoom = IconSize + IconGap;
   QIcon glyph_;
   QString file_;
-  bool summary_;
+  Role role_;
 };
 
 void MainWindow::buildStatusBar() {
@@ -2169,12 +2210,9 @@ void MainWindow::buildStatusBar() {
   bar->setSizeGripEnabled(false);
   progress_ = new AnalysisProgress(this);
   analysisIndicator_ = new AnalysisIndicator(*progress_, bar);
-  directionLabel_ = new StatusLabel(
-      bar, QStringLiteral("searchDirectionStatus"), QStringLiteral("down"));
-  diskLabel_ = new StatusLabel(bar, QStringLiteral("diskStatus"),
-                               QStringLiteral("drive"));
-  fileLabel_ = new StatusLabel(bar, QStringLiteral("fileStatus"),
-                               QStringLiteral("bytes"), true);
+  directionLabel_ = new StatusLabel(bar, StatusLabel::Role::Direction);
+  diskLabel_ = new StatusLabel(bar, StatusLabel::Role::Disk);
+  fileLabel_ = new StatusLabel(bar, StatusLabel::Role::File);
   // Unlike the adjacent status labels this is an action. Use a real button
   // so keyboard activation and cancelling a press behave like other tools.
   updateButton_ = new QToolButton(bar);

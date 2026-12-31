@@ -4434,7 +4434,7 @@ public:
       addTool(button);
     bar->addStretch(1);
     addTool(lock);
-    makeRowShrinkable(*this);
+    makeDocumentHeader(*this);
   }
 
 protected:
