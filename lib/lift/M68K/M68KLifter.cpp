@@ -324,7 +324,7 @@ struct State : IntegerLiftState {
   }
 
   NdVar addressOf(const Operand &O) {
-    if (O.type != M68K_OP_MEM || O.mem.bitfield)
+    if (O.type != M68K_OP_MEM)
       refuse();
     if (const auto A = staticAddress(I, O))
       return NdVar::dataAddress(*A, Long);
@@ -553,18 +553,67 @@ struct State : IntegerLiftState {
     return imm(Selector);
   }
 
+  struct FieldMemory {
+    NdVar Address;
+    NdVar Aligned;
+    NdVar Rotation;
+    uint16_t Head;
+    bool HasTail;
+  };
+
+  FieldMemory readMemoryField(const Operand &O) {
+    const auto &M = O.mem;
+    if (M68K_BF_IS_REG(M.offset) || M68K_BF_IS_REG(M.width))
+      refuse();
+    // A 32-bit field may touch five bytes. Read exactly the covered
+    // bytes, using one native width and at most one trailing byte.
+    constexpr uint16_t Wide = sizeof(uint64_t);
+    const unsigned First = M.offset % kBitsPerByte;
+    const unsigned Bytes = (First + M.width + kBitsPerByte - 1) / kBitsPerByte;
+    const uint16_t Head = std::bit_floor(Bytes);
+    const auto EA = add(addressOf(O), M.offset / kBitsPerByte);
+    auto Window = resize(load(EA, Head), Wide);
+    if (Bytes > Head) {
+      const auto Tail = resize(load(add(EA, Head), 1), Wide);
+      Window =
+          op(NdOp::INT_OR,
+             op(NdOp::INT_LEFT, Window, literal(kBitsPerByte, Wide)), Tail);
+    }
+    // Move the first field bit to the MSB. Keep the other half for the
+    // inverse rotation when the bit operation updates the original bytes.
+    const auto Rotation = literal((Wide - Bytes) * kBitsPerByte + First, Wide);
+    return {EA, rotate(Window, Rotation), Rotation, Head, Bytes > Head};
+  }
+
+  void writeMemoryField(const FieldMemory &M, NdVar Updated) {
+    constexpr uint16_t Wide = sizeof(uint64_t);
+    const auto Aligned =
+        op(NdOp::CONCAT, Updated, resize(M.Aligned, Long), Wide);
+    const auto Window = rotate(Aligned, M.Rotation, true);
+    const auto Head =
+        M.HasTail ? op(NdOp::INT_RIGHT, Window, literal(kBitsPerByte, Wide))
+                  : Window;
+    emit(NdOp::STORE, {}, {M.Address, resize(Head, M.Head)});
+    if (M.HasTail)
+      emit(NdOp::STORE, {}, {add(M.Address, M.Head), resize(Window, 1)});
+  }
+
   void bitField() {
     const bool Insert = I.id == M68K_INS_BFINS;
     const auto &Field = D.operands[Insert ? 1 : 0];
     const auto &Other = D.operands[Insert ? 0 : 1];
-    if (CPU != Core::M68020 || Field.type != M68K_OP_REG ||
-        !isData(Field.reg) || !Field.mem.bitfield ||
+    const bool Memory = Field.type == M68K_OP_MEM;
+    if (CPU != Core::M68020 || !Field.mem.bitfield ||
+        (!Memory && (Field.type != M68K_OP_REG || !isData(Field.reg))) ||
         (D.op_count == 2 && (Other.type != M68K_OP_REG || !isData(Other.reg))))
       refuse();
     const auto &M = Field.mem;
     constexpr unsigned Bits = Long * kBitsPerByte;
+    if ((!M68K_BF_IS_REG(M.width) && (!M.width || M.width > Bits)) ||
+        (!M68K_BF_IS_REG(M.offset) && M.offset >= Bits))
+      refuse();
     const auto RawOffset = bitSelector(M.offset);
-    const auto Offset = RawOffset.isConst()
+    const auto Offset = Memory || RawOffset.isConst()
                             ? RawOffset
                             : op(NdOp::INT_AND, RawOffset, imm(Bits - 1));
     const auto Width = bitSelector(M.width);
@@ -575,8 +624,14 @@ struct State : IntegerLiftState {
                            : op(NdOp::INT_AND, op(NdOp::INT_SUB, imm(0), Width),
                                 imm(Bits - 1));
     const auto Mask = op(NdOp::INT_LEFT, imm(UINT32_MAX), Shift);
-    const auto Dest = full(Field.reg);
-    const auto Rotated = rotate(Dest, Offset);
+    std::optional<FieldMemory> Window;
+    NdVar Rotated;
+    if (Memory) {
+      Window = readMemoryField(Field);
+      Rotated = op(NdOp::SUBBYTES, Window->Aligned, imm(Long), Long);
+    } else {
+      Rotated = rotate(full(Field.reg), Offset);
+    }
     const auto Value = Insert ? op(NdOp::INT_LEFT, full(Other.reg), Shift)
                               : op(NdOp::INT_AND, Rotated, Mask);
     logic(Value);
@@ -612,7 +667,13 @@ struct State : IntegerLiftState {
     default:
       refuse();
     }
-    assign(Dest, rotate(Updated, Offset, true));
+    if (Window) {
+      if (pcRelative(Field.address_mode))
+        refuse();
+      writeMemoryField(*Window, Updated);
+    } else {
+      assign(full(Field.reg), rotate(Updated, Offset, true));
+    }
   }
 
   void bitOperation() {

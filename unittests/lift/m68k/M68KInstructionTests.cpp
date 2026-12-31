@@ -455,6 +455,43 @@ TEST_F(M68KInstruction, BitSelectorsAreReadBeforeAliasedDestinations) {
   EXPECT_EQ(CPU.getRegister(D0), 0x23456781u);
 }
 
+TEST_F(M68KInstruction, MemoryFieldsTouchOnlyCoveredBytesInBigEndianOrder) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  const auto D2 = m68k::data(2);
+  auto &Data = Image.Segments.front().Data;
+  // Start at the low bit of the first byte. A 32-bit field spans exactly
+  // five bytes, ending one bit before the mapped data ends.
+  Data[59] = 0xab;
+  llvm::support::endian::write32be(Data.data() + 60, 0x2468acf1);
+  CPU.setRegister(A0, Base + 59);
+  ASSERT_TRUE(execute({0xe9, 0xd0, 0x21, 0xc0}));
+  EXPECT_EQ(CPU.getRegister(D2), 0x92345678u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  CPU.setRegister(D2, 0x01234567u);
+  ASSERT_TRUE(execute({0xef, 0xd0, 0x21, 0xc0}));
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  EXPECT_EQ(read(NdVar::cst(Base + 59, 4), 1), 0xaau);
+  EXPECT_EQ(read(NdVar::cst(Base + 60, 4), 4), 0x02468acfu);
+  CPU.setRegister(A0, Base + 63);
+  ASSERT_TRUE(execute({0xec, 0xd0, 1, 0xc1}));
+  EXPECT_EQ(read(NdVar::cst(Base + 63, 4), 1), 0xceu);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+}
+
+TEST_F(M68KInstruction, MemoryFieldsCountFromTheOriginalOperand) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  auto &Data = Image.Segments.front().Data;
+  Data[6] = 0x40;
+  // BFFFO 4096(PC){10:21},D2. The displacement follows its field word.
+  ASSERT_TRUE(execute({0xed, 0xfa, 0x22, 0x95, 0x10, 0}));
+  EXPECT_EQ(CPU.getRegister(m68k::data(2)), 17u);
+  CPU.setRegister(A0, Base + 4);
+  ASSERT_TRUE(execute({0xee, 0xd0, 2, 0x95}));
+  EXPECT_EQ(read(NdVar::cst(Base + 4, 4), 4), 0x003ffffeu);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
