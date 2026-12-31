@@ -4391,7 +4391,7 @@ void recoverCallAbi(
       int MaxArgs = limits::kMaxCallArgs;
       std::vector<MedVar> Found(MaxArgs);
       std::vector<bool> FoundMask(MaxArgs, false);
-      std::bitset<MaxArgs> EntryCopies;
+      std::bitset<limits::kMaxCallArgs> EntryCopies;
       // A callee-read summary publishes its register uses before SSA. Those
       // reaching operands survive propagation and call clobbers; scanning the
       // physical registers again cannot replace them by incoming parameters
@@ -6447,7 +6447,7 @@ void recoverCallAbi(
           if (auto J = StackJoins.Slots.find(Offset);
               J != StackJoins.Slots.end() &&
               StackJoins.Nodes[J->second].Bytes == StackSlotBytes) {
-            Materialize(Materialize, J->second);
+            MaterializeSlot(J->second);
             Carrier = &*JoinedValues[J->second];
             MaterializedJoin = true;
           } else if (auto V = ReachingStackStores.find(Offset);
