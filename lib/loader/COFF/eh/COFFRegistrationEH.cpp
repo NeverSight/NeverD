@@ -289,6 +289,12 @@ decodeDirectRegistrationLayout(const BinaryImage &Img,
     Site.Range.Begin += 2;
   }
   const bool IsCxx = Site.Identity.CxxFuncInfoVA != 0;
+  if (!IsCxx) {
+    size_t Work = 0;
+    if (auto Layout = registration_detail::decodeRealignedEH3RegistrationLayout(
+            Img, Site, Work))
+      return Layout;
+  }
   if (IsCxx)
     if (auto Layout =
             registration_detail::decodeFixedCxxRegistrationLayout(Img, Site))

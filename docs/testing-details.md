@@ -21220,6 +21220,11 @@ The distinct source call receipt alone does not grant native EH lowering.
 `CxxEAXHelperProjectsItsPhysicalFrameBeforeSSA` also checks all 24 helper forms
 through MedIR: the first stack argument, complete frame extent and ordered
 stack writes, including overlapping saves and both return-PC stores.
+`RegistrationRealignedLayout.EH3OwnsItsRecordAfterASeparateCleanup` checks
+the PE32 entry after a separate routine for both allocation widths and
+both ways of saving ESP. Run the other `RegistrationRealignedLayout.EH3*`
+cases to check the saved words, operands, chain publication and immutable
+ownership of the entire prologue.
 `RegistrationRealignedLayout.ProvesStackBasedMSVCNodeIndependentlyOfEBP`
 covers alignment, allocation encoding, preserved-register pushes, optional
 cookies and both chain-publication encodings. Changed nodes, coordinates and
@@ -27262,6 +27267,15 @@ another case the inner filter changes byte 5 of an eight-byte
 argument and continues the search. The outer filter sees the updated
 high word and the handler returns both halves. Each case runs with
 the argument unchanged and with a replacement before the fault.
+
+`SEHSourceRuns.OutOfLineFiltersReadOnlyTheirInstallersFrame` builds
+`seh_filter_entry.c` at the same three levels for Win32. The first pair of
+filters passes a parameter to a callee, increments it and selects the handler
+using the new value. In another frame, a filter writes one byte and resumes
+the search. The outer filter, cleanup and handler must see the same word.
+The program also calls that function without a fault. At O0 the entry code
+precedes filters of another frame. Folding them into the entry can turn a
+stack allocation into a read of an undefined register.
 
 ## Copying part of an incoming word
 

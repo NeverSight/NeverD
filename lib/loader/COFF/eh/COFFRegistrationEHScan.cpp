@@ -239,16 +239,19 @@ std::optional<va_t> slotRecordEntry(const BinaryImage &Img, const Segment &Seg,
   return std::nullopt;
 }
 
-/// A fixed clang-cl C++ frame has no scope-table word. Its two stores
-/// alone are insufficient to distinguish the frame from a preceding
-/// funclet. Check the complete installation, including the previous link
-/// and the publication of this node, before assigning the entry.
+/// A fixed clang-cl C++ frame has no scope-table word. A realigned EH3
+/// frame writes its record through ESI rather than EBP. Check the entire
+/// installation before separating either from a preceding funclet.
 std::optional<ExceptionAddressRange>
-fixedCxxRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
-               const FunctionRangeMap &Functions, const InstallSite &Site,
-               const std::optional<ExceptionAddressRange> &Range,
-               size_t &Work) {
-  if (!Site.Identity.CxxFuncInfoVA || Site.TryLevel != -1)
+checkedSlotRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
+                  const FunctionRangeMap &Functions, const InstallSite &Site,
+                  const std::optional<ExceptionAddressRange> &Range,
+                  size_t &Work) {
+  const bool Cxx = Site.Identity.CxxFuncInfoVA != 0;
+  if (Cxx && Site.TryLevel != -1)
+    return std::nullopt;
+  if (!Cxx && (!Site.TableVA || Site.Identity.Personality !=
+                                    ExceptionPersonality::ExceptHandler3))
     return std::nullopt;
   const size_t Start =
       Offset -
@@ -258,14 +261,34 @@ fixedCxxRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
   for (size_t I = Offset; I-- > Start;) {
     if (Seg.Data[I] != 0x55)
       continue;
+    if (Work >= limits::kMaxRegistrationEHStateWork)
+      return std::nullopt;
     const va_t Entry = Seg.VA + I;
     if (Range && Entry < Range->Begin)
       break;
+    if (!Cxx) {
+      // Limit the extra search to candidate clang-cl entries. Charge the
+      // span even when the candidate fails before the immutable byte check.
+      if (Offset - I < 3 || Seg.Data[I + 1] != 0x89 || Seg.Data[I + 2] != 0xe5)
+        continue;
+      if (Offset - I > limits::kMaxRegistrationEHStateWork - Work) {
+        Work = limits::kMaxRegistrationEHStateWork;
+        return std::nullopt;
+      }
+      Work += Offset - I;
+    }
     auto Body = Functions.findFrom(Img, Entry, Site.InstallVA);
     if (!Body)
       continue;
     InstallSite Candidate = Site;
     Candidate.Range = *Body;
+    if (!Cxx) {
+      const auto Layout =
+          decodeRealignedEH3RegistrationLayout(Img, Candidate, Work);
+      if (Layout && Layout->ChainReadVA == Site.InstallVA)
+        return Body;
+      continue;
+    }
     const auto Layout = decodeFixedCxxRegistrationLayout(Img, Candidate);
     if (!Layout || Layout->ChainReadVA != Site.InstallVA)
       continue;
@@ -504,15 +527,6 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
       if (Site.HandlerVA == 0)
         continue;
 
-      if (!SlotEntry)
-        if (auto Frame = fixedCxxRecord(Img, Seg, I, Functions, Site, Range,
-                                        PrologueWork)) {
-          Range = Frame;
-          SlotEntry = Frame->Begin;
-        }
-      if (!Range)
-        continue;
-
       // The scope table is the remaining constant that decodes as one.  A C++
       // frame has none here because its table travels inside the handler.
       if (Site.Identity.CxxFuncInfoVA == 0)
@@ -524,6 +538,15 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
             continue;
           Site.TableVA = Candidate.Value;
         }
+
+      if (!SlotEntry)
+        if (auto Frame = checkedSlotRecord(Img, Seg, I, Functions, Site, Range,
+                                           PrologueWork)) {
+          Range = Frame;
+          SlotEntry = Frame->Begin;
+        }
+      if (!Range)
+        continue;
 
       // A second complete direct prologue owns a separate frame even when
       // entry discovery placed both installs in one tentative range.

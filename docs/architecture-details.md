@@ -31545,6 +31545,15 @@ CFG discovery excludes those exact fields while retaining all raw relocation
 sources. An independent call, symbol, export or relocated pointer can still
 identify an out-of-line callback as callable. A scope label inside its
 installing range remains part of that frame.
+
+For clang-cl's realigned PE32 EH3 frame, EBP still addresses arguments.
+ESI addresses the allocation below the alignment adjustment. The loader
+checks both the saved EBP and saved ESP, the state, table and handler
+fields, the previous chain head and publication of the same node. An
+earlier cleanup can end before that prologue without a symbol separating
+the two. The loader records the local base relative to the runtime frame.
+The distance from entry EBP still depends on the incoming stack alignment.
+
 Whole-image PE32 discovery also reuses that pointer-role owner for the exact
 handler operand of a C++ registration prefix. Fixed and realigned frame decoders
 return the chain read, handler source and publication together; shared prologue

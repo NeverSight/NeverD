@@ -447,6 +447,11 @@ std::optional<RegistrationInstallation>
 decodeRealignedCxxRegistrationLayout(const BinaryImage &Img,
                                      const InstallSite &Site);
 
+/// Check the full clang-cl EH3 installation, including both image operands.
+std::optional<RegistrationInstallation>
+decodeRealignedEH3RegistrationLayout(const BinaryImage &Img,
+                                     const InstallSite &Site, size_t &Work);
+
 std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
                                           const FunctionRangeMap &Functions,
                                           const SafeSEHTable &SafeSEH);
