@@ -807,6 +807,22 @@ QString ChooserModel::display(const QJsonObject &row,
   return {};
 }
 
+QIcon symbolRowIcon(const QString &kind) {
+  if (kind == QLatin1String("library"))
+    return icon(QStringLiteral("function_library"));
+  if (kind == QLatin1String("thunk"))
+    return icon(QStringLiteral("function_thunk"));
+  if (kind == QLatin1String("import"))
+    return rowIcon(QStringLiteral("imports"));
+  if (kind == QLatin1String("function"))
+    return rowIcon(QStringLiteral("functions"));
+  if (kind == QLatin1String("string"))
+    return rowIcon(QStringLiteral("string_item"));
+  if (kind == QLatin1String("data"))
+    return rowIcon(QStringLiteral("data_item"));
+  return rowIcon(QStringLiteral("names"));
+}
+
 namespace {
 /// A recurring icon is quiet; a library function, thunk or entry point
 /// keeps its full tone among the ordinary rows.
@@ -821,22 +837,8 @@ QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
     break;
   }
   case ChooserKind::Functions:
-  case ChooserKind::Names: {
-    const QString what = symbolKind(list.kind(), row);
-    if (what == QLatin1String("library"))
-      return icon(QStringLiteral("function_library"));
-    if (what == QLatin1String("thunk"))
-      return icon(QStringLiteral("function_thunk"));
-    if (what == QLatin1String("import"))
-      return rowIcon(QStringLiteral("imports"));
-    if (what == QLatin1String("function"))
-      return rowIcon(QStringLiteral("functions"));
-    if (what == QLatin1String("string"))
-      return rowIcon(QStringLiteral("string_item"));
-    if (what == QLatin1String("data"))
-      return rowIcon(QStringLiteral("data_item"));
-    break;
-  }
+  case ChooserKind::Names:
+    return symbolRowIcon(symbolKind(list.kind(), row));
   case ChooserKind::Segments:
     return rowIcon(QStringLiteral("segment"));
   case ChooserKind::Strings:

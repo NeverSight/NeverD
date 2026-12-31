@@ -263,6 +263,11 @@ NEVERD_CHROME_COLOR(CheckboxCheckedBorder, "#496F8C", "#719AB9", "#0F4A85",
 NEVERD_CHROME_COLOR(HeaderBackground, "#F3F3F3", "#252526", "#FFFFFF",
                     "#000000")
 NEVERD_CHROME_COLOR(HeaderText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")
+// Clickable columns echo the cool hover in the tab strip. The sorted
+// title and its chevron stay distinct from a passing pointer.
+NEVERD_CHROME_COLOR(HeaderHover, "#E2E9EF", "#30363B", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(HeaderPressed, "#D9E3EB", "#39434B", "#DDE9F3", "#223440")
+NEVERD_CHROME_COLOR(HeaderSortedText, "#2B5676", "#ACCEE4", "#0C4072", "#BCDBFF")
 NEVERD_CHROME_COLOR(ScrollbarSlider, "#C1C1C1", "#424242", "#660F4A85",
                     "#996FC3DF")
 NEVERD_CHROME_COLOR(ScrollbarSliderHover, "#9A9A9A", "#4F4F4F", "#CC0F4A85",
@@ -320,11 +325,13 @@ NEVERD_CHROME_COLOR(QuickStartSecondaryText, "#515860", "#B4B8BF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartMetadataText, "#626870", "#9FA4AD", "#B2292929",
                     "#B2FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E9E9EB", "#2C2C2E", "#1A0F4A85",
+// The Return target stays neutral. Only hover picks up the same blue-gray
+// as tabs and interactive column headings.
+NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E8EAEC", "#2C2D2F", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartActionHover, "#E0E1E4", "#353537", "#1A0F4A85",
+NEVERD_CHROME_COLOR(QuickStartActionHover, "#E2E9EF", "#30363B", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartPressed, "#D6D7DA", "#303031", "#330F4A85",
+NEVERD_CHROME_COLOR(QuickStartPressed, "#D5DFE8", "#292F34", "#330F4A85",
                     "#33FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#C6C8CC", "#515155", "#0F4A85",
                     "#6FC3DF")

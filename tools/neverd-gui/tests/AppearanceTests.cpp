@@ -13,6 +13,7 @@
 #include "AddressSpace.h"
 #include "AnalysisPlugins.h"
 #include "ChooserView.h"
+#include "CodeTextTestAccess.h"
 #include "CodeView.h"
 #include "CommandInput.h"
 #include "ComparisonDialog.h"
@@ -61,6 +62,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QContextMenuEvent>
@@ -1250,6 +1252,45 @@ private slots:
     }
   }
 
+  void copyLogSelectionKeepsTheDraft() {
+    Session session(QStringLiteral("unused-worker"));
+    OutputWindow output(session);
+    auto *line = output.findChild<QLineEdit *>("outputCommand");
+    auto *log = output.findChild<QPlainTextEdit *>("outputLog");
+    auto *copy = output.findChild<QToolButton *>("outputCopyButton");
+    auto *clear = output.findChild<QToolButton *>("outputClearButton");
+    QVERIFY(line && log && copy && clear);
+    output.resize(600, 170);
+    output.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&output));
+    const auto draft = QStringLiteral("24 + 36");
+    line->setText(draft);
+    output.append("one");
+    output.append("two");
+    output.append("three");
+    QVERIFY(!copy->isEnabled());
+    auto selection = log->textCursor();
+    selection.setPosition(7);
+    selection.setPosition(0, QTextCursor::KeepAnchor);
+    log->setTextCursor(selection);
+    QVERIFY(copy->isEnabled());
+    line->setFocus();
+    const auto idle = copy->icon().cacheKey();
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(output.focusWidget(), line);
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("one\ntwo"));
+    QCOMPARE(copy->icon().cacheKey(), icon("copied").cacheKey());
+    log->selectAll();
+    QCOMPARE(copy->icon().cacheKey(), idle);
+    copy->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(copy, Qt::Key_Return);
+    QCOMPARE(QGuiApplication::clipboard()->text(), log->toPlainText());
+    clear->click();
+    QVERIFY(!copy->isEnabled());
+    QCOMPARE(copy->icon().cacheKey(), idle);
+    QCOMPARE(line->text(), draft);
+  }
+
   void outputHistoryIsOnlyAPreview_data() { addThemeChoices(); }
   void outputHistoryIsOnlyAPreview() {
     QFETCH(int, choice);
@@ -1328,16 +1369,41 @@ private slots:
     QVERIFY(!help->accessibleName().isEmpty());
     QTRY_VERIFY(line->textMargins().isNull());
     QCOMPARE(line->text(), history.back());
+    QCOMPARE(line->toolTip(), QStringLiteral("3/3"));
+    QCOMPARE(line->accessibleDescription(), line->toolTip());
     output.resize(640, 150);
     QTRY_COMPARE(help->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
     QTRY_VERIFY(!line->textMargins().isNull());
     QTest::keyClick(line, Qt::Key_Up);
+    QVERIFY(line->toolTip().isEmpty());
+    QCOMPARE(line->accessibleDescription(), QStringLiteral("2/3"));
     QTest::keyClick(line, Qt::Key_Up);
     QCOMPARE(line->text(), history.front());
     QTest::keyClick(line, Qt::Key_Return);
     QVERIFY(line->text().isEmpty() && line->textMargins().isNull());
+    QVERIFY(line->accessibleDescription().isEmpty());
     QVERIFY(log->toPlainText().startsWith("> help"));
     QCOMPARE(QSettings().value(key).toStringList().back(), history.front());
+
+    output.setLayoutDirection(Qt::LeftToRight);
+    QTRY_VERIFY(help->x() < line->x() && line->x() < clear->x());
+    QTest::keyClick(line, Qt::Key_Up);
+    auto inLog = log->textCursor();
+    inLog.movePosition(QTextCursor::Start);
+    inLog.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    log->setTextCursor(inLog);
+    auto *copy = output.findChild<QToolButton *>("outputCopyButton");
+    QVERIFY(copy && copy->isEnabled());
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(line->text(), history.front());
+    QCOMPARE(line->accessibleDescription(), QStringLiteral("3/3"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), inLog.selectedText());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(output.grab().save(captures + "/output-history-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
   }
 
   void outputMarkersFollowTheLog_data() {
@@ -1714,9 +1780,8 @@ private slots:
             std::max(x < split ? label : shortcut, columns[x]);
       return std::pair(label, shortcut);
     };
-    // Visual Studio Code dims a keybinding to 70% until its item is
-    // highlighted; a style sheet rule for menu items would paint it with
-    // the label's pen again.
+    // The resting shortcut is secondary but still legible. A style sheet
+    // rule for menu items would paint it with the label's pen again.
     const auto [label, shortcut] =
         contrasts(quiet, Theme::instance().chrome("Menu"));
     QVERIFY2(
@@ -1900,6 +1965,14 @@ private slots:
     QVERIFY(list->viewport()->grab(row).toImage() != before);
     first->setText(history[0]);
 
+    // Tab can park a current row without selecting it. The first Down
+    // still previews the first history entry, not the next one.
+    list->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(list->hasFocus());
+    input->setFocus(Qt::BacktabFocusReason);
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(list->selectedItems().value(0), first);
+    QTest::keyClick(input, Qt::Key_Up);
     QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
                       row.center());
     QCOMPARE(list->currentRow(), 0);
@@ -4810,6 +4883,79 @@ private slots:
     }
   }
 
+  void columnFeedbackFollowsOnlyClickableHeadings_data() { addThemeChoices(); }
+
+  void columnFeedbackFollowsOnlyClickableHeadings() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QStandardItemModel model;
+    model.setHorizontalHeaderLabels({"Function", "Start", "Size"});
+    for (auto surface : {"HeaderBackground", "HeaderHover", "HeaderPressed"})
+      for (auto ink : {"HeaderText", "HeaderSortedText"})
+        QVERIFY(contrast(theme.chrome(ink), theme.chrome(surface)) >=
+                (theme.highContrast() ? 7.0 : 4.5));
+    for (const auto &name : {"area", "perimeter", "tiles"}) {
+      model.appendRow(
+          {new QStandardItem(rowIcon("functions"), name),
+           new QStandardItem(QString::number(1000 + model.rowCount())),
+           new QStandardItem(QString::number(24 + model.rowCount()))});
+    }
+    QTreeView view;
+    view.setRootIsDecorated(false);
+    view.setModel(&model);
+    view.resize(410, 132);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *header = view.header();
+    auto *face = header->viewport();
+    header->resizeSection(0, 164);
+    header->setSortIndicatorShown(true);
+    header->setSortIndicator(0, Qt::AscendingOrder);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      view.setLayoutDirection(direction);
+      const auto middle = [&](int column) {
+        return QPoint(header->sectionViewportPosition(column) +
+                          header->sectionSize(column) / 2,
+                      face->height() / 2);
+      };
+      const auto section = [&] {
+        return face
+            ->grab(QRect(header->sectionViewportPosition(1), 0,
+                         header->sectionSize(1), face->height()))
+            .toImage();
+      };
+      header->setSectionsClickable(false);
+      QTest::mouseMove(face, middle(0));
+      const auto fixed = section();
+      QTest::mouseMove(face, middle(1));
+      QCOMPARE(section(), fixed);
+      header->setSectionsClickable(true);
+      QTest::mouseMove(face, middle(0));
+      const auto idle = section();
+      QTest::mouseMove(face, middle(1));
+      const auto hover = section();
+      QVERIFY(hover != idle);
+      QCOMPARE(header->sortIndicatorSection(), 0);
+      if (!captures.isEmpty() && direction == Qt::LeftToRight)
+        QVERIFY(view.grab().save(captures + "/headings-" +
+                                 QTest::currentDataTag() + ".png"));
+      QTest::mousePress(face, Qt::LeftButton, {}, middle(1));
+      const auto pressed = section();
+      QTest::mouseRelease(face, Qt::LeftButton, {}, middle(1));
+      QVERIFY(pressed != hover);
+      QCOMPARE(header->sortIndicatorSection(), 1);
+      QTest::mouseMove(face, middle(2));
+      QVERIFY(section() != idle);
+      header->setSortIndicator(0, Qt::AscendingOrder);
+      QCOMPARE(section(), idle);
+    }
+  }
+
   void columnHeadingsStartWithTheirColumnsAndKeepTheirWeight() {
     // Qt centers a table's headings over cells that start at the left and
     // draws them bold while a cell of their column is selected, where a
@@ -4921,6 +5067,15 @@ private slots:
     while (inside(x) && !inked(x))
       x += step;
     QVERIFY2(inside(x), "no chevron drawn");
+    // Even when the next column is hovered, the chevron belongs
+    // unambiguously to the sorted column on either side of the table.
+    const int inset =
+        mirrored ? x - qRound(start * scale)
+                 : qRound((start + header->sectionSize(1)) * scale) - 1 - x;
+    QVERIFY2(
+        inset >= qRound(4 * scale),
+        qPrintable(
+            QStringLiteral("%1 pixels between chevron and edge").arg(inset)));
     // The chevron's own columns, and a title's that touches them.
     while (inside(x) && inked(x))
       x += step;
@@ -5989,6 +6144,85 @@ private slots:
       QVERIFY(contrast(theme.color(ColorRole::CodeFoldMarker), fold) >= 4.5);
       QVERIFY(contrast(fold, page) <
               contrast(theme.color(ColorRole::CodeLinkedLine), page));
+    }
+  }
+
+  void codeModesFollowDockWidth_data() { addThemeChoices(); }
+
+  void codeModesFollowDockWidth() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    CodeTextTestAccess::showSourcePage(
+        *view.text(),
+        {{"text", "int area(int x, int y) { return x * y; }"},
+         {"byte_offset", 0},
+         {"library_regions",
+          QJsonArray{QJsonObject{
+              {"id", "area-op"},
+              {"display_name", "product"},
+              {"foldable", true},
+              {"mapping_status", "mapped"},
+              {"spans", QJsonArray{QJsonObject{{"begin_byte", 32},
+                                               {"end_byte", 37}}}}}}},
+         {"dialect", "c"}});
+    auto *selector = view.findChild<QComboBox *>();
+    auto *fast = view.findChild<QToolButton *>("codeFastMode");
+    auto *assembly = view.findChild<QToolButton *>("codeAssemblyMode");
+    auto *stack = view.findChild<QToolButton *>("codeStackLayout");
+    auto *optimize = view.findChild<QToolButton *>("sourceOptimization");
+    auto *lock = view.findChild<QToolButton *>("codeLock");
+    auto *fold = view.findChild<QToolButton *>("codeFoldLibrary");
+    QVERIFY(selector && fast && assembly && stack && fold && optimize && lock);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    auto *row = selector->parentWidget();
+    view.resize(900, 280);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    lock->setChecked(true);
+    const auto version = view.text()->documentVersion();
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      view.setLayoutDirection(direction);
+      for (int width : {240, 300, 900}) {
+        view.resize(width, view.height());
+        const bool compact = width != 900;
+        const auto style =
+            compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
+        QTRY_COMPARE(assembly->toolButtonStyle(), style);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        if (width == 240)
+          QTRY_VERIFY(assembly->y() > selector->geometry().bottom());
+        if (width == 900)
+          QTRY_VERIFY(assembly->y() <= selector->geometry().bottom());
+        QTRY_VERIFY(row->rect().contains(lock->geometry()));
+        QList<QRect> occupied{selector->geometry()};
+        for (auto *mode : {fast, assembly, stack, fold, optimize, lock}) {
+          QVERIFY(mode->isVisible());
+          if (mode != lock) {
+            QCOMPARE(mode->toolButtonStyle(), style);
+            QVERIFY(!mode->text().isEmpty());
+          }
+          QVERIFY(!mode->toolTip().isEmpty());
+          QVERIFY(row->rect().contains(mode->geometry()));
+          for (const auto &previous : std::as_const(occupied))
+            QVERIFY(!previous.intersects(mode->geometry()));
+          occupied.append(mode->geometry());
+        }
+        QVERIFY(view.locked());
+        QCOMPARE(view.text()->documentVersion(), version);
+        if (!captures.isEmpty() && direction == Qt::LeftToRight) {
+          const auto name = width == 240 ? "/code-stacked-"
+                            : compact    ? "/code-narrow-"
+                                         : "/code-wide-";
+          QVERIFY(row->grab().save(captures + name + QTest::currentDataTag() +
+                                   ".png"));
+        }
+      }
     }
   }
 

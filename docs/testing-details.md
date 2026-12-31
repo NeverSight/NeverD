@@ -8283,11 +8283,25 @@ Try a small offscreen desktop at 175% and 200% as well as a large one:
 the native frame margins must be zero even when Quick Start cannot move
 to the center. `quickStartTextContrast` checks the version and shortcut
 letters on their actual backgrounds in all four themes.
+Check `quickStartKeepsReturnDistinctFromHover` with no history and with
+a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
+multiline selection, not the command being typed. Run it offscreen or with
+an isolated clipboard. `columnFeedbackFollowsOnlyClickableHeadings` tests
+normal, hovered, pressed and inert headings in each theme.
 `quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
 a file, blank list space, the heading and Previous. Check that only a file
 offers file actions. The confirmation offers only Close in its title bar.
 Return and Escape retain the missing entry. Clearing the list leaves the file
 on disk and no menu on the empty list.
+In `neverd-gui-language-tests`, `pseudocodeToolbarFollowsLanguage` switches
+a populated F5 pane across the catalogs without changing selection or
+requesting another representation. `foldedPageFollowsLanguage` checks the
+visible status and both section captions, including a section expanded
+during the switch and folded again. `jumpDialogFollowsLanguage` keeps the
+typed expression. `codeModesFollowDockWidth` includes the conditional library
+button, checks for overlaps in both layout directions and shrinks the
+pane until the buttons move below the selector. `NEVERD_APPEARANCE_CAPTURES`
+saves the toolbar at each width.
 The shared frame tests separately exercise native edge gestures.
 `exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
 a long action at the minimum size in both reading directions. For

@@ -1367,9 +1367,33 @@ void WorkbenchStyle::drawControl(ControlElement element,
   if (element == CE_HeaderSection && option) {
     const auto end =
         option->direction == Qt::RightToLeft ? Qt::LeftEdge : Qt::RightEdge;
-    paintDeviceBox(*painter, option->rect,
-                   DeviceBox{chrome("HeaderBackground"), chrome("Border"), 1,
-                             end | Qt::BottomEdge});
+    const auto *header = qobject_cast<const QHeaderView *>(widget);
+    const bool column = header && header->orientation() == Qt::Horizontal;
+    const bool clickable = column && header->sectionsClickable() &&
+                           (option->state & State_Enabled);
+    const bool pressed = clickable && (option->state & State_Sunken);
+    const bool hover = clickable && (option->state & State_MouseOver);
+    const auto fill = chrome(pressed ? "HeaderPressed"
+                             : hover ? "HeaderHover"
+                                     : "HeaderBackground");
+    if (!column || Theme::instance().highContrast()) {
+      DeviceBox box{fill, chrome("Border"), 1, end | Qt::BottomEdge};
+      if (hover || pressed)
+        box = DeviceBox{fill, chrome("Focus")};
+      paintDeviceBox(*painter, option->rect, box);
+      return;
+    }
+    // A short divider marks the resize grip, without boxing in every label.
+    const auto bounds = option->rect;
+    const auto border = chrome("Border");
+    paintDeviceBox(*painter, bounds,
+                   DeviceBox{fill, border, 1, Qt::BottomEdge});
+    const int inset = bounds.height() / 4;
+    const int x = end == Qt::LeftEdge ? bounds.left() : bounds.right();
+    fillDeviceLine(
+        *painter,
+        QRect(x, bounds.top() + inset, 1, bounds.height() - 2 * inset),
+        Qt::Vertical, border);
     return;
   }
   // A sorted heading's title shares its section with the chevron of the sort.
@@ -1382,6 +1406,9 @@ void WorkbenchStyle::drawControl(ControlElement element,
     if (heading && heading->orientation == Qt::Horizontal &&
         heading->sortIndicator != QStyleOptionHeader::None) {
       const auto drawBesideChevron = [&](auto title) {
+        if (title.state & State_Enabled)
+          title.palette.setColor(QPalette::ButtonText,
+                                 chrome("HeaderSortedText"));
         const int room = config::kWorkbenchStyleHeaderChevronRoom;
         if (title.direction == Qt::RightToLeft)
           title.rect.adjust(room, 0, 0, 0);
@@ -1794,6 +1821,9 @@ void WorkbenchStyle::polish(QWidget *widget) {
   if (auto *header = qobject_cast<QHeaderView *>(widget)) {
     header->setTextElideMode(Qt::ElideRight);
     if (header->orientation() == Qt::Horizontal) {
+      // QHeaderView tracks the hovered section on the header itself, not
+      // just its viewport. Clickability still decides whether to paint it.
+      header->setAttribute(Qt::WA_Hover);
       // A heading starts where its column's text does and keeps its weight.
       // Qt centers a table's headings and draws them bold while a cell of
       // their column is selected, where a tree's stay left and plain, so one

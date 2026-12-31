@@ -109,7 +109,7 @@ In logical pixels, which Qt scales for the screen.
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
 | Title bar | 36 high; window controls 36 wide; the command center 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
-| Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
+| Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 80% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; dock filters below the list, jump filters above it | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
@@ -473,6 +473,9 @@ judge each change in the real window.
   A list view can default to larger icons even with the same SVG. Compare
   two recent addresses and two search rows at 1× and 2×. Change the local
   icon slot, not the shared history glyph, toolbar, or text size.
+  Leave the empty preview free of a code gutter. Down should preview the
+  first entry without taking the caret out of the expression. Test six
+  history rows in high contrast; borders must fit inside the same height.
   Judge the first screen beside Functions: two columns of quiet teal read
   as one. Keep that teal for ordinary function cubes. Use blue for imports
   and cross references, amber for exports, cyan for segments and data, and
@@ -518,7 +521,17 @@ judge each change in the real window.
   rows (`source_assembly`) from frame slots (`source_stack`). Hover gives
   a hint of the command hue. Only a checked mode or a button holding its
   menu open gets the full accent and the pressed fill. Keep the open padlock
-  (`codeLock`) neutral at the row's end, after the stretch. On 2026-12-01
+  (`codeLock`) neutral at the row's end, after the stretch.
+  Relabel open selectors by item data with signals blocked. Change button
+  text and hints together; do not reload the document to translate chrome.
+  Fit the group to the translated captions, not the English widths or the
+  previous icon-only size. At split widths keep every mode reachable and
+  drop peer captions together. If the icons alone still cannot fit, move
+  the intact group below the selector; test with the conditional library
+  button visible. Recheck narrow → wide, a long locale, RTL, high contrast
+  and a non-default checked mode with a selection intact. Check the status
+  line and local fold captions too, leaving source and prior logs alone.
+  On 2026-12-01
   the user asked for a button in the pseudocode window that starts the
   workbench in fast mode, with its design
   worked out, and then whether the mode belongs in a startup setting or in
@@ -919,6 +932,10 @@ against its actual paper on normal, hovered and selected rows. In high
 contrast keep the paper clear and use the selection text on a selected row.
 Keep New, Go and Previous in their action colors. A quiet change of fill
 indicates what Enter will do, independently of the keyboard focus frame.
+Keep a small leading mark on that target when a different action is hovered.
+An empty history takes neither a tab stop nor space for file actions. Do
+not display a version label without a version. A live language change
+updates key badges and relative dates without rebuilding the recent list.
 Keep the heading with its count. On a narrow window let Choose file give up
 its caption first. Use the same soft gold open folder (`open`,
 `RowIconFolder`) here and in the menu. Reserve the muted rose of `IconError`
@@ -1298,7 +1315,7 @@ rules below do, not from taste.
 - A button that opens a list shows the chevron a combo box draws, inside its
   own padding (`QPushButton::menu-indicator`), not Fusion's corner triangle,
   which Edit function's Color and Binary comparison's Regions showed.
-- Dim a menu item's shortcut and submenu chevron to 70% until the item is
+- Dim a menu item's shortcut and submenu chevron to 80% until the item is
   highlighted, as Visual Studio Code's `menu.ts` dims a keybinding; a disabled
   item's shortcut is already `DisabledText`. A menu the style sheet paints
   draws label and shortcut with one pen (`CE_MenuItem` in
@@ -1511,6 +1528,13 @@ One thing drawn two ways:
   start theirs at the left. `WorkbenchStyle::polish` now gives every
   horizontal header the left alignment and no highlighting. A model that
   returns an alignment for a heading still decides it.
+  A sortable heading can still respond to hover and press. Keep that wash
+  distinct from the sorted column's arrow and ink; use a high-contrast
+  edge where the two surfaces share a fill. A fixed heading stays still.
+  Check `WA_Hover` on `QHeaderView` itself, not just the viewport.
+  Keep the 10 px sort chevron 4 px inside its own heading. Reserve the
+  matching room at the end of the title, also in RTL. Inspect both a
+  right-aligned number column and the divider against a hovered neighbor.
 - The interface font. Offline package review set at least 12 points;
   `docs/gui.md` states that every window takes the desktop's size.
 - Panes of controls. MCP connections ("History" and "Result" read as two
@@ -1686,6 +1710,11 @@ headings and bare hairlines. What it found and how each was settled:
 | Binary comparison, sources | The two sources met on a bare hairline, one's Show instruction 1 pixel from the other's anchors; the View row stood on the page's tabs | `kPaneGutter` between the sources; `kTabPageControlsTop` above the row |
 | Binary comparison, Regions | Inspect primary function, Inspect secondary function and Call context… stood on the instructions' headings | `kPaneGutter` between spans and instructions |
 | Binary comparison, Call paths | Inspect original function stood on the call sites' kind, two grays on one hairline | `kPaneGutter` between functions and call sites |
+
+In Output keep log actions separate from the draft. Copy should act on
+the selected text only, confirm at the original button and reset when
+the selection changes. Reserve the history counter's width across digit
+changes and leave its position available to a screen reader when narrow.
 
 Set aside as designs, not defects: Output's command line spans its pane as
 IDA's does, a scrolled form's last field is clipped by its scroll area, and
@@ -4872,7 +4901,7 @@ then jump wider with each longer status text and never come back.
   [button.css](https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/button/button.css)
   (a disabled button at 40%),
   [menu.ts](https://github.com/microsoft/vscode/blob/main/src/vs/base/browser/ui/menu/menu.ts)
-  (shortcuts at 70%), and the
+  (the secondary treatment of shortcuts), and the
   [Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json)
   and [Light Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/light_modern.json)
   button colors.

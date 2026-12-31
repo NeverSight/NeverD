@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Address.h"
+#include "WrappingDialog.h"
 
-#include <QDialog>
 #include <QTimer>
 #include <optional>
 
@@ -30,7 +30,7 @@ private:
 
 /// "Jump anywhere": an address, expression or name with live name matches,
 /// the recent jump history and a preview of the place Enter goes to.
-class JumpDialog final : public QDialog {
+class JumpDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   /// \p here is the address `.` and `here` stand for.
@@ -41,9 +41,11 @@ public:
   static void remember(const QString &text);
 
 protected:
+  void changeEvent(QEvent *event) override;
   bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
+  void retranslate();
   void showRecent();
   void search();
   QString destination() const;
@@ -60,6 +62,8 @@ private:
   JumpTarget *target_;
   bool namesPending_ = false;
   bool unresolved_ = false;
+  int totalMatches_ = 0;
+  QString namesError_;
   std::optional<Address> here_;
   QTimer debounce_;
   QString result_;
