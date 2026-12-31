@@ -33,6 +33,7 @@
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 #include "SPU/Frame.h"
+#include "SPU/Insertions.h"
 #include "X64LinuxStackCall.h"
 
 #include "neverd/Limits.h"
@@ -2446,6 +2447,9 @@ MedFunc LowToMedConverter::convertFunction(
     if (!Physical)
       Physical = projectWindowsArm64Lse(*Image, SourceLow);
   }
+  if (Image && TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+      SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = spu::projectInsertions(*Image, SourceLow);
   const LowFunc &Low = Physical ? *Physical : SourceLow;
   // The unwind protocol counts the original BL and its implicit allocation.
   // Reusing the expanded SP arithmetic would count the cookie slot twice.

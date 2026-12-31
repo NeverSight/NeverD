@@ -105,6 +105,7 @@ add_neverd_component_library(NeverDIRMed
   flags/X86/MedFlagsX86.cpp
   lower/LowToMed.cpp
   lower/SPU/Frame.cpp
+  lower/SPU/Insertions.cpp
   lower/PowerPC/ELFCalls.cpp
   lower/PowerPC/ELF32Calls.cpp
   lower/IndexedMemory.cpp

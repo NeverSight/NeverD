@@ -363,6 +363,60 @@ int main(void) {
   }
 }
 
+TEST(SPUImage, InsertionsExposeOnlyTheWordsReadByTheSource) {
+  ImageFile File;
+  const uint32_t Code[] = {
+      // il $5,0; cwd $6,0($4); shufb $3,$3,$5,$6; bi $0
+      0x40800005, 0x3ec00206, 0xb0614186, 0x35000000,
+      // il $5,0; cdd $6,0($4); shufb $3,$3,$5,$6; orx $3,$3; bi $0
+      0x40800005, 0x3ee00206, 0xb0614186, 0x3e000183, 0x35000000};
+  File.Sections[1].sh_size = sizeof(Code);
+  File.Programs[0].p_filesz = File.Text.size();
+  File.Programs[0].p_memsz = File.Text.size();
+  auto *At = File.Text.data();
+  for (uint32_t Word : Code) {
+    llvm::support::endian::write32be(At, Word);
+    At += spu::kInstructionBytes;
+  }
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  auto First = Symbol::makeFunc(0, 16);
+  First.Name = "inserted";
+  Image->Symbols.push_back(std::move(First));
+  auto Second = Symbol::makeFunc(16, 20);
+  Second.Name = "two_words";
+  Image->Symbols.push_back(std::move(Second));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 2u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), 2u) << F.Name;
+      EXPECT_EQ(F.Params[0].Size,
+                F.Entry ? spu::kQuadwordBytes : spu::kWordBytes)
+          << F.Name;
+      EXPECT_EQ(F.Params[1].Size, spu::kWordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+int main(void) {
+    unsigned __int128 pair = ((unsigned __int128)0x10608420u << 96) |
+                             ((unsigned __int128)0x80010004u << 64) | 0xffffffffu;
+    for (unsigned i = 0; i < 32; ++i)
+        if ((uint32_t)inserted(0x82100408u, i) != ((i & 12) ? 0 : 0x82100408u) ||
+            (uint32_t)two_words(pair, i) != 0x90618424u)
+            return 1;
+    return 0;
+}
+)c");
+  }
+}
+
 TEST(SPUImage, MachineWordsAndKnownDirectCallsKeepTheirArgumentBindings) {
   for (bool Called : {false, true}) {
     SCOPED_TRACE(Called);
