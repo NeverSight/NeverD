@@ -314,6 +314,24 @@ From the new prefix, run
 `bin/neverd-harness --help` and `codesign --verify --deep --strict "NeverD Harness.app"`
 to check the CLI and its bundled runtime.
 
+To qualify a local macOS install, use an integrated Release build with
+`NEVERD_BUILD_GUI`, `NEVERD_ENABLE_PYTHON_PLUGINS`, `BUILD_TESTING` and
+`NEVERD_WORKER_REAL_ENGINE_TESTS` enabled. Run in a desktop session with
+Python 3.12 or newer:
+
+```sh
+python3 scripts/build.py build-release --target neverd-desktop neverd-gui-processor-tests --parallel 4
+python3 tools/neverd-worker/tests/installed_zenella.py build-release
+```
+
+This installs the `NeverDDesktop` component into a temporary prefix, moves
+it, verifies the ad-hoc signature, and launches the installed Cocoa app.
+It generates the synthetic sample with the installed Zenella example, checks
+CLI and worker detection without registration, and verifies the worker loads
+only the bundled Python framework even with a conflicting `PYTHONHOME`.
+The Qt test uses that worker for Open, disassembly, Space (CFG) and F5
+(pseudocode). This is a local check, not notarization or a release upload.
+
 The helper below produces the separate
 `NeverD.app` bundle. For an Harness-enabled build it includes the chat plugin and
 Harness CLI in the bundle. Place the separately deployed `NeverD Harness.app`
