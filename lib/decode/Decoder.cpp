@@ -984,6 +984,9 @@ bool Decoder::isAlignmentNop(const DecodedInsn &Insn) const {
 }
 
 bool Decoder::isTerminalStateTransfer(const DecodedInsn &Insn) const {
+  if (TargetArch == Arch::M68K && Insn.Raw)
+    return Insn.Raw->id == M68K_INS_RTE &&
+           m68k::control(*Insn.Raw).Opcode == NdOp::INDIR_BR;
   return X86 && Insn.Raw && X86Lifter::isTerminalStateTransfer(Insn.Raw);
 }
 

@@ -147,6 +147,27 @@ bool isInstructionException(const cs_insn &I) {
   return false;
 }
 
+bool validReturn(const cs_insn &I) {
+  const auto &D = I.detail->m68k;
+  if (I.size < Word || D.op_size.type != M68K_SIZE_TYPE_CPU)
+    return false;
+  const auto Bits = llvm::support::endian::read16be(I.bytes);
+  const auto &Field = D.operands[0];
+  if (I.id == M68K_INS_RTD)
+    return Bits == 0x4e74 && I.size == Word + Word &&
+           D.op_size.cpu_size == M68K_CPU_SIZE_WORD && D.op_count == 1 &&
+           Field.type == M68K_OP_IMM &&
+           Field.imm == llvm::support::endian::read16be(I.bytes + Word);
+  if (I.size != Word || D.op_size.cpu_size != M68K_CPU_SIZE_NONE)
+    return false;
+  if (I.id == M68K_INS_RTM)
+    return (Bits & 0xfff0) == 0x06c0 && D.op_count == 1 &&
+           Field.type == M68K_OP_REG && Field.reg == M68K_REG_D0 + (Bits & 15);
+  return !D.op_count && ((I.id == M68K_INS_RTS && Bits == 0x4e75) ||
+                         (I.id == M68K_INS_RTR && Bits == 0x4e77) ||
+                         (I.id == M68K_INS_RTE && Bits == 0x4e73));
+}
+
 } // namespace
 
 IntegerControl control(const cs_insn &I) {
@@ -156,8 +177,12 @@ IntegerControl control(const cs_insn &I) {
   if (isInstructionException(I) ||
       (I.id == M68K_INS_TRAPT && isConditionalTrap(I)))
     return {NdOp::INTRINSIC};
-  if (I.id == M68K_INS_RTS)
-    return {NdOp::RETURN};
+  if (I.id == M68K_INS_RTS || I.id == M68K_INS_RTR || I.id == M68K_INS_RTD ||
+      I.id == M68K_INS_RTE || I.id == M68K_INS_RTM) {
+    if (!validReturn(I))
+      return {};
+    return {I.id == M68K_INS_RTE ? NdOp::INDIR_BR : NdOp::RETURN};
+  }
   if ((I.bytes[0] & 0xf0) == 0x60 || isCountedBranch(I)) {
     const bool DB = isCountedBranch(I);
     if (D.op_count != (DB ? 2 : 1))
@@ -531,7 +556,18 @@ struct State : IntegerLiftState {
       Audited = true;
       return;
     }
+    // An exception frame, a module frame and callee stack cleanup each
+    // need more than the ABI return value and implicit PC pop.
+    if (I.id == M68K_INS_RTE || I.id == M68K_INS_RTM ||
+        (I.id == M68K_INS_RTD && (CPU == Core::M68000 || D.operands[0].imm)))
+      refuse();
     if (Flow.Opcode == NdOp::RETURN) {
+      if (I.id == M68K_INS_RTR) {
+        const auto Stack = full(M68K_REG_A7);
+        requireDataAlignment(Stack);
+        applyCCR(M68K_INS_MOVE, resize(load(Stack, Word), 1));
+        emit(NdOp::INT_ADD, Stack, {Stack, imm(Word)});
+      }
       emit(NdOp::RETURN, {}, {full(M68K_REG_D0)});
       return;
     }
@@ -816,14 +852,17 @@ struct State : IntegerLiftState {
     if (Move ? (Bytes != Word || (A.type == M68K_OP_REG && !isData(A.reg)))
              : (Bytes != 1 || A.type != M68K_OP_IMM))
       refuse();
-    const auto Value = resize(source(A, Bytes), 1);
+    applyCCR(I.id, resize(source(A, Bytes), 1));
+  }
+
+  void applyCCR(unsigned Id, NdVar Value) {
     unsigned Index = 0;
     for (const auto Offset : {C, V, Z, N, X}) {
       const auto Dest = flag(Offset);
       const auto Mask = literal(1u << Index++, 1);
       const auto Bit = op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, Value, Mask),
                           literal(0, 1), 1);
-      switch (I.id) {
+      switch (Id) {
       case M68K_INS_MOVE:
         assign(Dest, Bit);
         break;

@@ -852,6 +852,78 @@ TEST_F(M68KInstruction,
   EXPECT_EQ(Ops, Before);
 }
 
+TEST_F(M68KInstruction, ReturnRecordsStopDiscoveryBeforeTheFollowingWord) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68020));
+  for (const auto &Bytes :
+       std::vector<std::vector<uint8_t>>{{0x4e, 0x75},
+                                         {0x4e, 0x77},
+                                         {0x4e, 0x74, 0, 0},
+                                         {0x4e, 0x74, 0xff, 0xfc},
+                                         {0x4e, 0x73},
+                                         {6, 0xc0},
+                                         {6, 0xcf}}) {
+    auto ImageBytes = Bytes;
+    ImageBytes.insert(ImageBytes.end(), {0x70, 1});
+    DecodedInsn Insn;
+    ASSERT_EQ(
+        Dec.decodeOneForLift(ImageBytes.data(), ImageBytes.size(), PC, Insn),
+        Bytes.size());
+    const bool Special = Bytes[0] == 6 || Bytes[1] == 0x73;
+    EXPECT_TRUE(Dec.isFunctionTerminator(Insn)) << Insn.Raw->mnemonic;
+    EXPECT_EQ(Dec.returnsToCaller(Insn), Bytes[1] != 0x73);
+    EXPECT_EQ(Dec.isTerminalStateTransfer(Insn), Bytes[1] == 0x73);
+    const auto Before = Ops;
+    if (Special || (Bytes.size() == 4 && Bytes[3])) {
+      EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+      EXPECT_EQ(Ops, Before);
+    } else {
+      ASSERT_NO_THROW(Dec.liftToLow(Insn, Ops));
+      ASSERT_GT(Ops.size(), Before.size());
+      EXPECT_EQ(Ops.back().Opcode, NdOp::RETURN);
+    }
+  }
+}
+
+TEST_F(M68KInstruction, RestoreReturnReadsOneWordBeforeTheReturnAddress) {
+  auto &Data = Image.Segments.front().Data;
+  const uint64_t Flags[] = {m68k::C, m68k::V, m68k::Z, m68k::N, m68k::X};
+  for (unsigned CCR = 0; CCR < 32; ++CCR) {
+    llvm::support::endian::write16be(Data.data(), 0xffe0 | CCR);
+    CPU.setRegister(m68k::SP, Base);
+    CPU.setRegister(D0, 0xfedcba98);
+    ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0x77}));
+    ASSERT_EQ(Ops.back().Opcode, NdOp::RETURN);
+    ASSERT_EQ(Ops.back().Inputs[0], NdVar::reg(D0, 4));
+    unsigned Loads = 0;
+    for (const auto &Op : llvm::ArrayRef<LowOp>(Ops).drop_back()) {
+      if (Op.Opcode == NdOp::LOAD) {
+        ++Loads;
+        EXPECT_EQ(Op.Output.Size, 2u);
+      }
+      ASSERT_TRUE(CPU.step(Op));
+    }
+    EXPECT_EQ(Loads, 1u);
+    EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 2);
+    EXPECT_EQ(CPU.getRegister(D0), 0xfedcba98u);
+    for (unsigned I = 0; I < 5; ++I)
+      EXPECT_EQ(CPU.getRegister(Flags[I]), (CCR >> I) & 1);
+  }
+}
+
+TEST_F(M68KInstruction, AlteredReturnDetailCannotCloseAFunction) {
+  ASSERT_TRUE(Dec.init(Arch::M68K, InstructionMode::M68010));
+  const uint8_t Code[] = {0x4e, 0x74, 0, 4};
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+  Insn.Raw->detail->m68k.operands[0].imm = 0;
+  EXPECT_FALSE(Dec.isFunctionTerminator(Insn));
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  Insn.Raw->id = M68K_INS_RTS;
+  EXPECT_FALSE(Dec.isFunctionTerminator(Insn));
+  EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+  EXPECT_TRUE(Ops.empty());
+}
+
 TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
   DecodedInsn Insn;
   // MOVE.L #$12345678,$123456.l has two long extension fields.
