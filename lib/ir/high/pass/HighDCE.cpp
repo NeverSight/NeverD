@@ -462,17 +462,21 @@ static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
                                  const LiveKeys &Refs,
                                  const std::unordered_set<va_t> &Entries,
                                  const AssignmentEffects &Effects) {
-  bool Changed = false;
   // A jump or exception dispatch directly to the write can bypass the
   // load. In that case the local can hold a different value on entry.
-  for (size_t I = 1; I < Stmts.size(); ++I) {
-    if (!restoresLoadedBytes(Stmts[I - 1], Stmts[I]))
+  // Compact in place so a run of redundant stores compares against the
+  // last surviving load without shifting the suffix after every store.
+  size_t Kept = 0;
+  for (auto &S : Stmts) {
+    if (Kept && restoresLoadedBytes(Stmts[Kept - 1], S) &&
+        (S.Addr == Stmts[Kept - 1].Addr || !Entries.count(S.Addr)))
       continue;
-    if (Stmts[I].Addr != Stmts[I - 1].Addr && Entries.count(Stmts[I].Addr))
-      continue;
-    Stmts.erase(Stmts.begin() + I--);
-    Changed = true;
+    if (&S != &Stmts[Kept])
+      Stmts[Kept] = std::move(S);
+    ++Kept;
   }
+  bool Changed = Kept != Stmts.size();
+  Stmts.resize(Kept);
   if (!Entries.empty()) {
     for (size_t I = 0; I < Stmts.size();) {
       const size_t First = I++;
