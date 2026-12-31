@@ -3718,6 +3718,11 @@ llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
 }
 
 void FunctionPrinter::callee(const Statement &S) {
+  if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
+      S.A != NoValue) {
+    Out->append(spelledIntrinsic(intrinsicName(Intrinsic::SPUCallIndirect)));
+    return;
+  }
   if (S.A != NoValue) {
     // Without a mask the machine applies to the address anyway.
     Out->append("(*");
@@ -3773,6 +3778,13 @@ llvm::StringRef FunctionPrinter::jumpNote(va_t Target) const {
 }
 
 void FunctionPrinter::arguments(const Statement &S) {
+  if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
+      S.A != NoValue) {
+    Out->push_back('(');
+    value(S.A, PrecLowest);
+    Out->push_back(')');
+    return;
+  }
   const llvm::ArrayRef<Value> Operands = Body->operands(S);
   const ArgumentShape Shape = Flow->arguments(S);
   Out->push_back('(');
@@ -4208,9 +4220,14 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     break;
   case StatementKind::Intrinsic: {
     NameResults();
+    const auto Which = static_cast<Intrinsic>(S.Target);
+    // An entry register is a snapshot. A copy to the link can feed
+    // only the preferred word to a call, leaving no device lanes live.
+    if (Image.Arch == Arch::SPU && Which == Intrinsic::SPUEntryRegister &&
+        Results.empty())
+      break;
     indent();
     Assign(S.Size);
-    const auto Which = static_cast<Intrinsic>(S.Target);
     // A status register instruction keeps the register and the fields it
     // names as a number: it is written as the instruction itself, with the
     // word an MSR writes after it.
@@ -4293,10 +4310,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       // A mapped address can also be a device offset or the next SPU
       // PC. Keep this use numeric without changing other uses of the
       // same constant, such as a pointer passed to a function.
-      if (I == 0 && Image.Arch == Arch::SPU &&
+      if (Image.Arch == Arch::SPU &&
           Values.node(Operands[I]).Kind == ValueKind::Constant) {
         if (const auto Effect = spu::effect(Which);
-            Effect && Effect->takesWord()) {
+            Effect && I < Effect->wordInputs()) {
           literal(Values.constantBits(Operands[I]));
           continue;
         }
