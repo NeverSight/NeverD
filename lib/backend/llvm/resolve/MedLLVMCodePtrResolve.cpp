@@ -4485,7 +4485,7 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
       // A walk bounded only by storage may include adjacent data. When
       // the index itself bounds the walk, every selected slot must support
       // a call, even if a register holds the address.
-      if (SlotRoles.UsedStorageBounds && SlotRoles.SawCode &&
+      if (SlotRoles.MayUseStorageBounds && SlotRoles.SawCode &&
           !SlotRoles.SawConflict && SlotRoles.ValueAdjustment == 0 &&
           SlotRoles.Load && SlotRoles.Load->NumInputs >= 1 &&
           SlotRoles.Load->Inputs[0].Kind == MedVar::Reg)
@@ -4556,7 +4556,7 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
       // address of nothing in the image.  A jump table's words are rebuilt
       // empty (their switch reads none of them), so they show no function.
       const auto IsFixedByTheLoader = [&]() {
-        if (!SlotRoles.UsedStorageBounds || !SlotRoles.Complete ||
+        if (!SlotRoles.MayUseStorageBounds || !SlotRoles.Complete ||
             SlotRoles.SawConflict || SlotRoles.ValueAdjustment != 0 ||
             !SlotRoles.Load || SlotRoles.Load->Output.Size != Width ||
             !imageNamesObjectsOnlyByProvenance())

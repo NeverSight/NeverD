@@ -1528,9 +1528,10 @@ private:
     /// The LOAD sits in a loop that walks [begin, end) of a table and the
     /// table is empty: it never runs.
     bool NeverLoaded = false;
-    /// Only the extent of the storage bounded the walk. Its other fields
-    /// can share the index's residue without being selected by the program.
-    bool UsedStorageBounds = false;
+    /// An unbounded runtime index can share a residue with unrelated fields
+    /// in storage. An index bound or a loop counter requires the selected
+    /// slots themselves to support the call.
+    bool MayUseStorageBounds = false;
 
     bool isCallableOnly() const {
       return Complete && (SawCode || SawImport || SawRuntimeCallable) &&

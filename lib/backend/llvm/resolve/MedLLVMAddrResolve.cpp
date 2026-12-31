@@ -31,6 +31,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -113,7 +114,7 @@ struct IndexedPointerLaneSummary {
   std::vector<MedVar> IndexTerms;
   bool Recognized = false;
   bool Complete = false;
-  bool UsedStorageBounds = false;
+  bool MayUseStorageBounds = false;
 };
 
 template <typename LookupDefFn, typename TraceConstFn, typename FrameSourcesFn>
@@ -1163,7 +1164,7 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
     }
     uint64_t Slot = Origin;
     if (!LastBoundedSlot) {
-      Result.UsedStorageBounds = true;
+      Result.MayUseStorageBounds = true;
       const uint64_t Residue = (Origin - OriginSection->VA) % Combined.Modulus;
       Slot = OriginSection->VA + Residue;
     } else if (*LastBoundedSlot < Origin || *LastBoundedSlot >= BoundEnd ||
@@ -6682,9 +6683,25 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
   auto pointerLanes = [&](const std::set<uint64_t> *KnownBases,
                           const std::vector<MedVar> *KnownTerms,
                           bool SubtractKnownTerms) {
-    return analyzeIndexedPointerLane(
-        LoadAddress, Img, PtrSize,
-        [&](const MedVar &Value) { return lookupDef(Value); },
+    bool LoopIndex = false;
+    const auto IndexDefinition = [&](const MedVar &Value) {
+      const MedOp *Def = lookupDef(Value);
+      if (Def || LoopIndex)
+        return Def;
+      if (const PhiNode *Phi = lookupPhi(Value)) {
+        // A missing incoming value must not turn a loop counter into a
+        // free input. The header still has a backedge in that case.
+        const MedBlock *Header = lookupPhiBlock(Phi);
+        LoopIndex =
+            !Header || llvm::is_contained(Header->Preds, Header->Id) ||
+            llvm::any_of(Phi->Args, [&](const auto &Arg) {
+              return phiIncomingIsRecurrent(*Phi, Arg.first, Arg.second);
+            });
+      }
+      return Def;
+    };
+    auto Lane = analyzeIndexedPointerLane(
+        LoadAddress, Img, PtrSize, IndexDefinition,
         [&](const MedVar &Value) {
           return traceIndexedLaneConstant(
               Value, [&](const MedVar &V) { return lookupDef(V); },
@@ -6716,6 +6733,10 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
             [&](const MedVar &V) { return lookupDef(V); },
             [&](const MedVar &V) { return isStableNumericOffset(V); },
             AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()));
+    // Storage bounds alone say nothing about the iterations of a loop
+    // counter. Keep the actual slot roles and require the full call proof.
+    Lane.MayUseStorageBounds &= !LoopIndex;
+    return Lane;
   };
   if (!Domain.Complete || Domain.Seeds.empty()) {
     IndexedPointerLaneSummary Lane;
@@ -6750,7 +6771,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
     if (StableTerms) {
       Domain.Seeds = Lane.Slots;
       Domain.Complete = true;
-      Result.UsedStorageBounds = Lane.UsedStorageBounds;
+      Result.MayUseStorageBounds = Lane.MayUseStorageBounds;
     }
   }
   if (!Domain.Complete || Domain.Seeds.empty()) {
@@ -6795,7 +6816,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
   if (!Domain.Step) {
     Result.Slots = Domain.Seeds;
   } else {
-    Result.UsedStorageBounds = !GuardedIterations;
+    Result.MayUseStorageBounds = !GuardedIterations;
     uint64_t BoundStart = RunStart;
     uint64_t BoundEnd = RunEnd;
     if (OwnerSection) {

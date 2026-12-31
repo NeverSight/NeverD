@@ -25408,17 +25408,22 @@ TEST(LLVMCodePointerInvariantBoundary,
     Bypass,
     Exceptional,
     Independent,
-    ImageRoot
+    ImageRoot,
+    IndependentIndex
   };
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
-      for (unsigned Count : {1u, 4u})
+      for (const auto &[Count, InRegister] :
+           {std::pair{1u, false}, std::pair{4u, false}, std::pair{1u, true},
+            std::pair{4u, true}})
         for (Case C :
              {Case::Valid, Case::UpdatedGuard, Case::EqualExit, Case::BadStep,
               Case::BadGuard, Case::WrongSSA, Case::Narrow, Case::Zero,
               Case::AddressCount, Case::MissingArm, Case::Bypass,
-              Case::Exceptional, Case::Independent, Case::ImageRoot}) {
+              Case::Exceptional, Case::Independent, Case::ImageRoot,
+              Case::IndependentIndex}) {
+          SCOPED_TRACE(InRegister);
           SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                        formatTraceName(Format) + "/" + std::to_string(Count) +
                        "/" + std::to_string(static_cast<int>(C)));
@@ -25498,12 +25503,27 @@ TEST(LLVMCodePointerInvariantBoundary,
             F.Blocks[B].Ops.push_back(O);
           };
           op(0, NdOp::BRANCH, {}, {n(0x140)});
-          op(1, NdOp::INT_MULT, v(2), {v(0), n(Width)});
-          op(1, NdOp::INT_ADD, v(3),
+          MedVar Index = v(0);
+          if (C == Case::IndependentIndex) {
+            // The loop count does not constrain a separate caller-supplied
+            // index. The loader still fixes the words of that table.
+            Index = v(8);
+            Index.Kind = MedVar::Param;
+            Index.SSAVer = 0;
+            Index.RegOff = kNoParamReg;
+            F.Params.push_back(Index);
+          }
+          MedVar Address = v(3);
+          if (InRegister) {
+            Address.Kind = MedVar::Reg;
+            Address.RegOff = getTargetRegInfo(A).IntReturnReg;
+          }
+          op(1, NdOp::INT_MULT, v(2), {Index, n(Width)});
+          op(1, NdOp::INT_ADD, Address,
              {MedVar::makeConst(Data.VA, Width,
                                 ConstantAddressProvenance::DataAddress),
               v(2)});
-          op(1, NdOp::LOAD, v(4), {v(3)});
+          op(1, NdOp::LOAD, v(4), {Address});
           op(1, NdOp::INDIR_CALL, {}, {v(4)});
           op(1, NdOp::INT_SUB, v(1), {v(0), n(C == Case::BadStep ? 2 : 1)});
           MedVar Compared = C == Case::UpdatedGuard ? v(1) : v(0);
@@ -25542,7 +25562,8 @@ TEST(LLVMCodePointerInvariantBoundary,
               {F, Callee}, Context, "countdown-table", A, {}, &Image, Format);
           const std::string Diagnostic = testing::internal::GetCapturedStderr();
           const bool Expected = C == Case::Valid || C == Case::UpdatedGuard ||
-                                C == Case::EqualExit;
+                                C == Case::EqualExit ||
+                                C == Case::IndependentIndex;
           EXPECT_EQ(M != nullptr, Expected) << Diagnostic;
           if (M)
             expectValidModule(*M);
