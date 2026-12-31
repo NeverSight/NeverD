@@ -72,7 +72,7 @@ struct Fixture {
 // Each operation below is a separate original instruction. A shared suffix
 // must receive each predecessor's physical registers, never a merged value.
 void directEdge(LowBlock &From, LowBlock &To) {
-  const va_t At = From.Ops.back().Addr + 4;
+  const va_t At = From.Ops.empty() ? From.StartAddr : From.Ops.back().Addr + 4;
   From.Ops.push_back(
       operation(NdOp::BRANCH, {}, {NdVar::cst(To.StartAddr, 8)}, At));
   From.EndAddr = At + 4;
@@ -861,6 +861,122 @@ TEST(SourceImageBytes, ContinuationChainsKeepLocalObservations) {
   ASSERT_EQ(Result.Values.size(), 1u);
   EXPECT_EQ(Result.Values.front().Bytes,
             (std::vector<uint8_t>{'f', 'o', 'o', 0}));
+}
+
+TEST(SourceImageBytes, DirectJumpPrefixesKeepEveryObservationOrigin) {
+  Fixture F(Arch::X64);
+  constexpr size_t Count = 2048;
+  auto &Blocks = F.Function.Blocks;
+  Blocks.resize(Count + 2);
+  for (size_t I = 2; I < Blocks.size(); ++I) {
+    Blocks[I].Id = I;
+    Blocks[I].StartAddr = 0x8000 + 4 * I;
+  }
+  for (size_t I = 2; I < Blocks.size(); ++I)
+    directEdge(Blocks[I], Blocks[I + 1 == Blocks.size() ? 1 : I + 1]);
+
+  const auto Result = F.observe();
+  ASSERT_TRUE(Result.Complete);
+  ASSERT_EQ(Result.Values.size(), Count + 1);
+  auto Expected = Result.Values.front();
+  ASSERT_EQ(Expected.Block, Blocks[1].StartAddr);
+  EXPECT_EQ(Expected.Instruction, 0x1108u);
+  EXPECT_EQ(Expected.Address, 0x4020u);
+  ASSERT_EQ(Expected.Bytes, (std::vector<uint8_t>{'f', 'o', 'o', 0}));
+  ASSERT_EQ(Expected.Inputs.size(), 4u);
+  for (const auto &Input : Expected.Inputs)
+    EXPECT_EQ(Input.Initializer, 0x1000u);
+  EXPECT_TRUE(Expected.EntryRegisters.empty());
+  for (size_t I = 2; I < Blocks.size(); ++I) {
+    Expected.Block = Blocks[I].StartAddr;
+    EXPECT_EQ(Result.Values[I - 1], Expected);
+  }
+  // The same prefixes now lead to an all-jump cycle, not the transform.
+  auto &Last = Blocks.back();
+  Last.Ops.clear();
+  Blocks[1].Preds.clear();
+  directEdge(Last, Blocks[2]);
+  const auto Cyclic = F.observe();
+  ASSERT_TRUE(Cyclic.Complete);
+  ASSERT_EQ(Cyclic.Values.size(), 1u);
+  EXPECT_EQ(Cyclic.Values.front(), Result.Values.front());
+}
+
+TEST(SourceImageBytes, DirectJumpPrefixesCannotBypassUnmodelledEffects) {
+  for (unsigned Mode = 0; Mode < 4; ++Mode) {
+    SCOPED_TRACE(Mode);
+    Fixture F;
+    auto &Blocks = F.Function.Blocks;
+    Blocks.resize(4);
+    Blocks[2].Id = 2;
+    Blocks[2].StartAddr = 0x1200;
+    auto &Hop = Blocks[3];
+    Hop.Id = 3;
+    Hop.StartAddr = 0x1300;
+    directEdge(Blocks[2], Hop);
+    directEdge(Hop, Blocks[1]);
+    switch (Mode) {
+    case 0:
+      Hop.Ops.front().MemoryOrdering = NdMemoryOrdering::Release;
+      break;
+    case 1:
+      Hop.InstructionBoundaries.front().ControlFlags =
+          LowInstructionControlFlag::Conditional;
+      break;
+    case 2:
+      Hop.InstructionBoundaries.front().ControlFlags =
+          LowInstructionControlFlag::Indirect;
+      break;
+    case 3:
+      Hop.ExceptionalSuccs.emplace_back().BlockId = 0;
+      break;
+    }
+    const auto Result = F.observe();
+    ASSERT_TRUE(Result.Complete);
+    ASSERT_EQ(Result.Values.size(), 1u);
+    EXPECT_EQ(Result.Values.front().Block, Blocks[1].StartAddr);
+  }
+}
+
+TEST(SourceImageBytes, SharedJumpKeepsBothIncomingStatesInEitherOrder) {
+  for (auto Architecture : {Arch::X64, Arch::AArch64}) {
+    auto F = sharedTail(Architecture, BinaryFormat::ELF);
+    const auto Direct = F.observe();
+    ASSERT_EQ(Direct.Values.size(), 2u);
+    auto &Blocks = F.Function.Blocks;
+    auto &Hop = Blocks.emplace_back();
+    Hop.Id = 5;
+    Hop.StartAddr = 0x1180;
+    Blocks[3].Preds.clear();
+    for (unsigned I : {1, 2}) {
+      Blocks[I].Ops.pop_back();
+      directEdge(Blocks[I], Hop);
+    }
+    directEdge(Hop, Blocks[3]);
+    EXPECT_EQ(F.observe().Values, Direct.Values);
+    std::reverse(Blocks.begin(), Blocks.end());
+    auto Reversed = F.observe();
+    std::reverse(Reversed.Values.begin(), Reversed.Values.end());
+    EXPECT_EQ(Reversed.Values, Direct.Values);
+  }
+}
+
+TEST(SourceImageBytes, CycleThroughAStoreObservesItOncePerOrigin) {
+  Fixture F;
+  auto &Blocks = F.Function.Blocks;
+  auto &Hop = Blocks.emplace_back();
+  Hop.Id = 2;
+  Hop.StartAddr = 0x1200;
+  directEdge(Blocks[1], Hop);
+  directEdge(Hop, Blocks[1]);
+  const auto Result = F.observe();
+  ASSERT_TRUE(Result.Complete);
+  ASSERT_EQ(Result.Values.size(), 2u);
+  EXPECT_EQ(Result.Values[0].Block, Blocks[1].StartAddr);
+  EXPECT_EQ(Result.Values[0].Bytes, (std::vector<uint8_t>{'f', 'o', 'o', 0}));
+  auto Expected = Result.Values[0];
+  Expected.Block = Hop.StartAddr;
+  EXPECT_EQ(Result.Values[1], Expected);
 }
 
 TEST(SourceImageBytes, ContinuedInitializersInvalidateConflictingProposals) {
