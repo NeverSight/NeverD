@@ -10,11 +10,15 @@
 #define NEVERD_IR_LOW_JUMPTABLE_GUARDEXPRESSION_H
 
 #include "neverd/ir/NdOps.h"
+#include "neverd/symbolic/SymExpr.h"
+
+#include "llvm/Support/MathExtras.h"
 
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace neverd::guard_detail {
@@ -148,6 +152,52 @@ inline bool guardChangePoints(const GuardExprPtr &Expr, uint64_t LastSample,
     return true;
   }
   return false;
+}
+
+// Unsigned CMP can reach the table on !(no borrow && nonzero).
+// Match both flags against the same full-width selector and limit:
+// !(x >= k && x - k != 0) iff x < k + 1. Modular subtraction is
+// zero precisely at k. The successor must fit the selector as well.
+// This inspects a fixed number of nodes and retains no solver state.
+inline bool matchesUnsignedPrefix(const symbolic::SymContext &Ctx,
+                                  symbolic::SymRef Index,
+                                  symbolic::SymRef Predicate, uint32_t Prefix) {
+  using symbolic::SymOp;
+  if (!Index || !Predicate || !Prefix || !Ctx.isVar(Index) ||
+      Ctx.width(Index) > std::numeric_limits<uint64_t>::digits ||
+      !llvm::isUIntN(Ctx.width(Index), Prefix) ||
+      Ctx.op(Predicate) != SymOp::Not)
+    return false;
+  const auto Both = Ctx.operand(Predicate, 0);
+  if (Ctx.op(Both) != SymOp::And || Ctx.numOperands(Both) != 2)
+    return false;
+  const auto A = Ctx.operand(Both, 0);
+  const auto B = Ctx.operand(Both, 1);
+  if (Ctx.op(A) != SymOp::Not || Ctx.op(B) != SymOp::Not)
+    return false;
+  auto Less = Ctx.operand(A, 0);
+  auto Equal = Ctx.operand(B, 0);
+  if (Ctx.op(Less) == SymOp::Eq)
+    std::swap(Less, Equal);
+  if (Ctx.op(Less) != SymOp::Ult || Ctx.operand(Less, 0) != Index ||
+      Ctx.op(Equal) != SymOp::Eq)
+    return false;
+  const auto Limit = Ctx.operand(Less, 1);
+  if (!Ctx.isConst(Limit) || Ctx.constValue(Limit) != Prefix - 1)
+    return false;
+  auto Sum = Ctx.operand(Equal, 0);
+  auto Zero = Ctx.operand(Equal, 1);
+  if (Ctx.isConst(Sum))
+    std::swap(Sum, Zero);
+  if (!Ctx.isConstZero(Zero) || Ctx.op(Sum) != SymOp::Add ||
+      Ctx.numOperands(Sum) != 2)
+    return false;
+  auto Delta = Ctx.operand(Sum, 0);
+  auto Value = Ctx.operand(Sum, 1);
+  if (Value != Index)
+    std::swap(Delta, Value);
+  return Value == Index && Ctx.isConst(Delta) &&
+         Ctx.constValue(Delta) == -Ctx.constValue(Limit);
 }
 
 } // namespace neverd::guard_detail

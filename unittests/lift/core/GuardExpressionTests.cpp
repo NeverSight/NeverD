@@ -7,6 +7,8 @@
 #include "gtest/gtest.h"
 #include "jumptable/GuardExpression.h"
 
+#include "neverd/solver/BitVectorSolver.h"
+
 #include <algorithm>
 #include <random>
 
@@ -146,5 +148,47 @@ TEST(GuardExpression, PeriodicAndWidthChangingFormsRequireFullReplay) {
   EXPECT_FALSE(guardChangePoints(
       operation(NdOp::INT_LESS, 1, {leaf(true, 1), leaf(false, 1, 3)}), 4096,
       Points));
+}
+
+TEST(GuardExpression, ExactUnsignedBoundRecognizesCompareAndZeroFlags) {
+  using namespace neverd::symbolic;
+  for (unsigned Width : {8u, 16u, 32u, 64u}) {
+    SCOPED_TRACE(Width);
+    SymContext Ctx;
+    const auto X = Ctx.mkVar("index", Width);
+    const auto Y = Ctx.mkVar("other", Width);
+    const auto Zero = Ctx.mkZero(Width);
+    for (uint32_t Prefix : {2u, 3u, 8u, 127u, 128u, 129u, 255u}) {
+      SCOPED_TRACE(Prefix);
+      const auto Bound = Ctx.mkConst(Width, Prefix - 1);
+      const auto Less = Ctx.mkUlt(X, Bound);
+      const auto Different = Ctx.mkNe(Ctx.mkSub(X, Bound), Zero);
+      const auto Reaches = Ctx.mkNot(Ctx.mkAnd(Ctx.mkNot(Less), Different));
+      EXPECT_TRUE(matchesUnsignedPrefix(Ctx, X, Reaches, Prefix));
+      const auto Expected = Ctx.mkUlt(X, Ctx.mkConst(Width, Prefix));
+      EXPECT_EQ(solver::checkEqual(Ctx, Expected, Reaches),
+                solver::EquivResult::Equal);
+      // Different comparisons, values, signs or polarity cannot borrow
+      // the identity. A further predicate can remove a single slot.
+      for (const auto Other :
+           {Ctx.mkNot(Reaches), Less,
+            Ctx.mkNot(Ctx.mkAnd(Ctx.mkNot(Ctx.mkSlt(X, Bound)), Different)),
+            Ctx.mkNot(Ctx.mkAnd(Ctx.mkNot(Ctx.mkUlt(Y, Bound)), Different)),
+            Ctx.mkNot(Ctx.mkAnd(Ctx.mkNot(Less),
+                                Ctx.mkNe(Ctx.mkSub(Y, Bound), Zero))),
+            Ctx.mkNot(Ctx.mkAnd(
+                Ctx.mkNot(Less),
+                Ctx.mkNe(Ctx.mkSub(X, Ctx.mkConst(Width, Prefix)), Zero))),
+            Ctx.mkNot(Ctx.mkAnd(Ctx.mkNot(Less), Ctx.mkNe(Ctx.mkSub(X, Bound),
+                                                          Ctx.mkOne(Width)))),
+            Ctx.mkAnd(Reaches, Ctx.mkNe(X, Ctx.mkOne(Width)))})
+        EXPECT_FALSE(matchesUnsignedPrefix(Ctx, X, Other, Prefix));
+      EXPECT_FALSE(matchesUnsignedPrefix(Ctx, X, Reaches, 0));
+      EXPECT_FALSE(matchesUnsignedPrefix(Ctx, Y, Reaches, Prefix));
+      EXPECT_FALSE(matchesUnsignedPrefix(Ctx, X, Reaches, Prefix + 1));
+      if (Width == 8)
+        EXPECT_FALSE(matchesUnsignedPrefix(Ctx, X, Reaches, 256u + Prefix));
+    }
+  }
 }
 } // namespace

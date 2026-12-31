@@ -269,6 +269,11 @@ DenseGuardPrefixProof proveDenseGuardPrefix(GuardSymbolization &State,
   const uint32_t IndexWidth = State.Ctx.width(State.Index);
   SymRef Expected = State.Ctx.mkUlt(
       State.Index, State.Ctx.mkConst(IndexWidth, uint64_t(Prefix)));
+  // Canonicalize the two flags before building the solver query. The
+  // full-domain check and its work reservation are the same either way.
+  if (guard_detail::matchesUnsignedPrefix(State.Ctx, State.Index, ReachesTable,
+                                          Prefix))
+    ReachesTable = Expected;
   // A sparse domain needs only the upper bound: no value at or past Prefix
   // reaches the table.  A dense one must also reach every value below it.
   SymRef Counterexample =
@@ -280,7 +285,7 @@ DenseGuardPrefixProof proveDenseGuardPrefix(GuardSymbolization &State,
   Options.Sat.MaxConflicts = limits::kMaxJumpTableGuardSolverConflicts;
   Options.Sat.MaxPropagations = limits::kMaxJumpTableGuardSolverPropagations;
   Options.Sat.MaxWatchVisits = limits::kMaxJumpTableGuardSolverWatchVisits;
-  Options.Blast.MaxWidth = 64;
+  Options.Blast.MaxWidth = std::numeric_limits<uint64_t>::digits;
   Options.Blast.MaxGates = limits::kMaxJumpTableGuardSolverGates;
   switch (solver::checkSat(State.Ctx, Counterexample, nullptr, Options)) {
   case solver::SatResult::Unsat:
