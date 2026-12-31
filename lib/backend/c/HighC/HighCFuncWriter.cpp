@@ -793,21 +793,23 @@ void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
       EH && EH->Personality == ExceptionPersonality::ExceptHandler4;
   const bool Registration =
       EH4 || (EH && EH->Personality == ExceptionPersonality::ExceptHandler3);
+  HighExprSet Seen;
+  auto Visit = [&](auto &&Self, const HighExpr &E) -> void {
+    if (!Seen.insert(&E).second)
+      return;
+    if (isNamedValueExpr(E) && E.Var.Kind == MedVar::SEHExceptionCode)
+      SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
+    if (Registration && E.Kind == ExprKind::Call &&
+        isRegistrationCapture(E, EH4))
+      RegistrationCaptures.insert(&E);
+    E.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
+  };
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
-      if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-          E.Var.Kind == MedVar::SEHExceptionCode)
-        SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
-      if (Registration && E.Kind == ExprKind::Call &&
-          isRegistrationCapture(E, EH4))
-        RegistrationCaptures.insert(&E);
-      E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
-    };
     for (const ExprPtr *E :
          {&Stmt.Cond, &Stmt.Dst, &Stmt.Val, &Stmt.CallExpr, &Stmt.RetVal,
           &Stmt.StoreAddr, &Stmt.StoreVal, &Stmt.SwitchExpr})
       if (*E)
-        Visit(**E);
+        Visit(Visit, **E);
   });
   collectLabelTargets(Func);
 
@@ -1047,12 +1049,18 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // A coalesced name of differing widths must retain its machine carrier.
   std::map<std::string, TypeRef> FloatingViews;
   std::map<std::string, uint16_t> CarrierWidths;
-  llvm::SmallPtrSet<const HighExpr *, 32> SeenFloatingViews;
-  std::function<void(const ExprPtr &)> CollectFloatingViews =
+  std::set<std::string> VisibleAssigned;
+  llvm::SmallPtrSet<const HighExpr *, 32> SeenLocalViews;
+  std::function<void(const ExprPtr &)> CollectLocalViews =
       [&](const ExprPtr &E) {
-        if (!E || !SeenFloatingViews.insert(E.get()).second)
+        if (!E || !SeenLocalViews.insert(E.get()).second)
           return;
-        if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+        if (isNamedValueExpr(*E)) {
+          // The unwinder supplies these landing-pad inputs without a C
+          // assignment. The declaration walk also sees hidden statements.
+          if (E->Var.Kind == MedVar::EHException ||
+              E->Var.Kind == MedVar::EHSelector)
+            VisibleAssigned.insert(varName(E->Var));
           const std::string Name = PrintedVarFn(E->Var);
           if (!Name.empty()) {
             const uint16_t Size = E->Type ? E->Type->Size : E->Var.Size;
@@ -1071,10 +1079,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
           if (!Name.empty())
             FloatingViews.emplace(Name, E->Type);
         }
-        E->forEachChildExpr(CollectFloatingViews);
+        E->forEachChildExpr(CollectLocalViews);
       };
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExprAndFilter(S, CollectFloatingViews);
+    forEachExprAndFilter(S, CollectLocalViews);
   });
   // Store forwarding has already rendered these integer carriers into text.
   // Changing their declarations to float would turn the cached integer casts
@@ -1156,7 +1164,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclareVector(copyForwardName(Name));
     DeclareVector(printedForwardedVar(Name, 0));
   }
-  std::set<std::string> VisibleAssigned;
+  HighExprSet PrintedUses;
   std::function<void(const std::vector<HighStmt> &, bool)> CollectPrinted;
   CollectPrinted = [&](const std::vector<HighStmt> &Stmts, bool InCleanup) {
     for (const HighStmt &S : Stmts) {
@@ -1200,7 +1208,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
             // slots.  Walking into them would collect the frame-pointer
             // temp (`v2`) that never appears in C.
             std::function<void(const HighExpr &)> Rec = [&](const HighExpr &N) {
-              if (namedFrameSlot(N))
+              if (!PrintedUses.insert(&N).second || namedFrameSlot(N))
                 return;
               if (N.Kind == ExprKind::Load && !N.Operands.empty() &&
                   N.Operands[0] && namedFrameSlot(*N.Operands[0]))
@@ -1293,28 +1301,6 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     UsedVars.try_emplace(Name, NdType::makeInt(4, false));
     VisibleAssigned.insert(Name);
   }
-  // A landing pad receives the exception object and its selector from the
-  // unwinder, which no C statement models: the names are declared wherever
-  // the pad's code reads them.
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExprAndFilter(S, [&](const ExprPtr &Root) {
-      std::vector<const HighExpr *> Work{Root.get()};
-      while (!Work.empty()) {
-        const HighExpr *E = Work.back();
-        Work.pop_back();
-        if (!E)
-          continue;
-        if ((E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) &&
-            (E->Var.Kind == MedVar::EHException ||
-             E->Var.Kind == MedVar::EHSelector))
-          VisibleAssigned.insert(varName(E->Var));
-        for (const ExprPtr &Operand : E->Operands)
-          Work.push_back(Operand.get());
-        Work.push_back(E->IndirectTarget.get());
-      }
-    });
-  });
-
   // Every variable the IR mentions, under its own and its forwarded name, is
   // a candidate for a late declaration if the rendered body names it.
   {
@@ -1324,7 +1310,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         if (!E)
           return;
         collectUsedVarsExpr(*E, AllVars, VarFn);
-        collectUsedVarsExpr(*E, AllVars, PrintedVarFn);
+        // Apart from forwarded and projected results, the printed view
+        // only filters names already seen under their original spelling.
+        if (!CopyForward.empty() || !ProjectedResultNames.empty())
+          collectUsedVarsExpr(*E, AllVars, PrintedVarFn);
       });
     });
     for (const auto &[Name, Ty] : AllVars)
