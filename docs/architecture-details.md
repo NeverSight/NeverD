@@ -18838,12 +18838,22 @@ that call, or a block an exception enters or leaves, are not copied, and
 machine views keep the function as it is.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
-Writable or unsupported formats supply no contract. Darwin and Windows retain
-their distinct variadic policies. On Win64 a read-only format also ends the
-arguments of a printf import: a register the call's setup leaves set past the
-last conversion is no argument. Register-only argument searches cross checked
-indexed memory operations without relaxing stack-slot alias barriers, and DCE
-keeps their reaching definitions through multiple predecessor blocks.
+Writable or unsupported formats supply no contract. Darwin retains its own
+variadic policy.
+
+On Win64 a wrapper may put the format in RCX and forward RDX, R8 and R9
+unchanged. Those incoming registers count as reads when the format uses
+them. For a Windows CRT import of `printf`, `fprintf`, `sprintf` or `snprintf`,
+the fixed parameters locate the format in RCX, RDX or R8. Its bytes through
+the terminator must occupy one immutable, unpatched file-backed range.
+The shared parser keeps Windows `long` at four bytes and `long long` at
+eight. Integer and pointer values use the ordinary positional slots from
+`placeSourceParameters`. The fifth argument begins 40 bytes above the
+callee's entry RSP. AL contributes no count. A floating conversion needs
+a second copy in an integer register, so it leaves the whole call to
+ordinary variadic recovery. Register-only argument searches cross checked
+indexed memory operations without relaxing stack-slot alias barriers, and
+DCE keeps their reaching definitions through multiple predecessor blocks.
 
 On x86-64 Mach-O, the loader's `sectionHoldsInstructions` distinguishes
 read-only data from instructions inside the executable `__TEXT` segment.

@@ -1408,6 +1408,12 @@ The latter does not execute privileged or tile-state instructions.
 transport and original-image byte-storage identity. The image test preserves
 mutable pointer slots and overlapping fields across COFF/ELF/Mach-O; native
 and relocatable output retain their stricter address rules.
+`Win64CallContract.AFormatReadsTheArgumentsTheCallerForwards` checks a
+wrapper that passes incoming registers straight to the Windows CRT.
+It checks the entry reads, the format register, the four-byte `long`,
+the width argument of a star conversion and the first stack slot. A
+foreign DLL, writable or incomplete bytes, an overlapping fixup, a patched
+terminator and unsupported conversions must leave the call unbound.
 `Win64CallContract.RelocatedCallbacksBindTheFinalExternalIdentifier` executes
 direct calls, relocated callback loads and address-taking through both C
 routes at O0/O2 with UBSan. An omitted provider and colliding data/function
@@ -27394,6 +27400,12 @@ the callback writes anything or after it changes a byte and replaces
 the slot. The filter records what it reads and changes another byte.
 The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
+
+`SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
+words from the caller on Win32 and Win64. The normal return and both
+fault points reach a separate reporter. It passes the status through R8
+on optimized Win64 builds. The test compares the status, selected word
+and every byte at all three optimization levels on both C routes.
 
 `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo` builds the
 same two-filter case for Win32 at all three levels. It checks a normal

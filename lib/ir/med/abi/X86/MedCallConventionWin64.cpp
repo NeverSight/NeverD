@@ -102,6 +102,7 @@ const CallArgumentConvention Win64CallArguments = {
     .ParametersFromIncomingReads = true,
     .PrototypeArgCount = wdkPrototypeArgCount,
     .PrototypeIntegerArguments = wdkPrototypeIntegerArguments,
+    .FormattedCallArguments = true,
     .SingleRegisterReturns = true,
     .ScalarPrototypeCall = win64ScalarPrototypeCall,
 };

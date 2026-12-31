@@ -30,6 +30,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -51,6 +52,10 @@ std::optional<unsigned> formatRegister(Arch A, uint64_t Register) {
   if (A == Arch::AArch64 && Register < a64reg::SP && Register % 8 == 0)
     return static_cast<unsigned>(Register / 8);
   return gprFamilyOf(A, Register);
+}
+
+bool isWin64(const BinaryImage &Img) {
+  return Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF;
 }
 
 /// The complete C string at \p Address in read-only data. Mach-O's
@@ -126,12 +131,24 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
                          cNameOfSymbol(Name, Img.Format, Img.Arch).str());
   if (!Routine || !Routine->ParamCount)
     return std::nullopt;
+  if (isWin64(Img)) {
+    // A same-named export in another DLL has no CRT contract. Neither
+    // do POSIX routines or fortified entry points in the printf table.
+    const Import *I = Img.findImportAt(Target);
+    if (!I || I->Name != Routine->Name ||
+        !(coff_loader::isX64CRTStdioProvider(I->Module) ||
+          llvm::StringRef(I->Module).equals_insensitive("msvcrt.dll")) ||
+        (Routine->Name != "printf" && Routine->Name != "fprintf" &&
+         Routine->Name != "sprintf" && Routine->Name != "snprintf"))
+      return std::nullopt;
+  }
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   const unsigned FormatParameter = Routine->ParamCount - 1;
-  if (FormatParameter >= TRI.IntParamRegs.size())
+  const auto Registers = TRI.integerParamRegs(Img.abiFormat());
+  if (FormatParameter >= Registers.size())
     return std::nullopt;
   const std::optional<unsigned> Family =
-      formatRegister(Img.Arch, TRI.IntParamRegs[FormatParameter]);
+      formatRegister(Img.Arch, Registers[FormatParameter]);
   if (!Family)
     return std::nullopt;
   return PrintfCallee{Routine, *Family};
@@ -144,6 +161,7 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
                                            uint64_t Format,
                                            std::optional<uint8_t> VectorCount) {
   const auto *KernelLog = Callee.KernelLog;
+  const bool Win64 = isWin64(Img);
   const unsigned Fixed =
       KernelLog ? KernelLog->FixedCount : Callee.Routine->ParamCount;
   SourceFunctionTypeHint Signature;
@@ -161,31 +179,36 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
       return std::nullopt;
     Signature.Parameters.push_back({"", std::move(Type)});
   }
-  // Each conversion names one promoted argument; a format the strict parser
-  // cannot read whole (%n, long double, a wide string) binds nothing.
-  const std::optional<std::vector<uint16_t>> Units =
-      x86LinuxNullMessage(KernelLog, Format)
-          ? std::vector<uint16_t>{}
-          : constantFormat(Img, Format, KernelLog);
-  const std::optional<std::vector<TypeRef>> Named =
-      !Units      ? std::nullopt
-      : KernelLog ? linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
-                                             KernelLog->Scan)
-                  : objcFormatArgumentTypes(
-                        *Units, SourceCallTypeHint::FormatSyntax::Printf);
+  // Bind only a complete format. Win64 requires the entire literal and
+  // its terminator to occupy a unique, unpatched file-backed range.
+  const auto Named = [&]() -> std::optional<std::vector<TypeRef>> {
+    if (Win64)
+      return win64PrintfArgumentTypes(Img, Format);
+    if (x86LinuxNullMessage(KernelLog, Format))
+      return std::vector<TypeRef>{};
+    const auto Units = constantFormat(Img, Format, KernelLog);
+    if (!Units)
+      return std::nullopt;
+    if (KernelLog)
+      return linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
+                                      KernelLog->Scan);
+    return objcFormatArgumentTypes(*Units,
+                                   SourceCallTypeHint::FormatSyntax::Printf);
+  }();
   if (!Named || Signature.Parameters.size() + Named->size() >
                     static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
     return std::nullopt;
   for (const TypeRef &Type : *Named)
     Signature.Parameters.push_back({"", Type});
-  if (Img.Arch == Arch::X64) {
+  if (Img.Arch == Arch::X64 && !Win64) {
     std::string Diagnostic;
     if (!assignSysVX64VariadicSourceABI(Signature, Fixed, Diagnostic))
       return std::nullopt;
   } else {
-    // AAPCS64's promoted scalar variadic values use the same independent
-    // integer/vector banks as fixed scalars. Darwin and Windows variadics
-    // have different rules and do not enable this convention policy.
+    // AAPCS64 uses the ordinary scalar banks. Win64 integer and pointer
+    // arguments use the ordinary positional slots, including the shadow
+    // space below the first stack argument. Floating arguments would
+    // also need a copy in the corresponding integer slot.
     std::vector<TypeRef> Types;
     for (const auto &Parameter : Signature.Parameters)
       Types.push_back(Parameter.Type);
@@ -226,11 +249,10 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
          Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
     Vectors += Vector;
   }
-  // The caller counts the vector arguments in AL; a format that disagrees
-  // with it is not the one the call passes.
-  // Kernel log calls have no FP arguments; AL is not an SSE count
-  // under the kernel's general-registers-only calling convention.
-  if (KernelLog ? Vectors != 0 : VectorCount && *VectorCount != Vectors)
+  // AL counts vector arguments on System V only. Kernel logging and
+  // the Win64 subset above both use integer carriers exclusively.
+  if ((KernelLog || Win64) ? Vectors != 0
+                           : VectorCount && *VectorCount != Vectors)
     return std::nullopt;
   return Result;
 }
@@ -296,6 +318,8 @@ bool familySurvivesCalls(const BinaryImage &Img, unsigned Family) {
 std::optional<std::set<uint64_t>>
 translatedMessages(const BinaryImage &Img, va_t Target,
                    const FamilyConstants &Constants) {
+  if (isWin64(Img))
+    return std::nullopt;
   const std::string Name = importCalleeName(Img, Target);
   const uint8_t Messages =
       Name.empty() ? 0
@@ -338,7 +362,9 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
                           const LowBlock &Block, FamilyConstants Constants,
                           PrintfCallVisitor OnCall = nullptr) {
   const std::optional<unsigned> VectorCountFamily =
-      Img.Arch == Arch::X64 ? gprFamilyOf(Img.Arch, x86reg::RAX) : std::nullopt;
+      Img.Arch == Arch::X64 && !isWin64(Img)
+          ? gprFamilyOf(Img.Arch, x86reg::RAX)
+          : std::nullopt;
   // The constant each temporary holds here, and the count AL holds.
   std::map<uint64_t, uint64_t> Temporaries;
   std::optional<uint8_t> VectorCount;

@@ -171,9 +171,9 @@ struct CallArgumentConvention {
   /// through that spill (findFrameLocalLeafCallees).
   bool TargetSpillsSurviveLeafCalls = false;
   /// A printf-family call whose format is a constant string passes the
-  /// arguments its conversions name, each class in its own register bank as
-  /// for any other call and, on x86-64, the rest in stack words: the call
-  /// reads exactly those, in the source's order (FormattedCall).
+  /// arguments its conversions name, in source order and in the carriers
+  /// of this convention (FormattedCall). Win64 binds integer and pointer
+  /// values only, using its shared positional slots.
   bool FormattedCallArguments = false;
   /// A call returns one register value at most (a scalar, a larger record
   /// through caller-owned memory): a volatile register read after a call is

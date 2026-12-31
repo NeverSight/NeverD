@@ -64,6 +64,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -7759,6 +7760,111 @@ TEST(Win64CallContract, OwnedX87ContextKeepsCallSetupAndTailArguments) {
   EXPECT_NE(ThunkBody.find("arg7)"), std::string::npos) << ThunkBody;
   for (const std::string &Text : {CallerBody, ThunkBody})
     EXPECT_EQ(Text.find("unknown value"), std::string::npos) << Text;
+}
+
+TEST(Win64CallContract, AFormatReadsTheArgumentsTheCallerForwards) {
+  // A wrapper replaces RCX with the format and passes the other three
+  // registers unchanged. The fifth argument goes above the shadow space.
+  // EAX holds that value, not a System V count of vector arguments.
+  constexpr va_t Format = Text + 0x1000, Call = Text + 21;
+  auto Wrapper = [&](std::string Message, const char *Name = "printf",
+                     std::vector<uint8_t> Load = {0x48, 0x8D, 0x0D}) {
+    BinaryImage Img =
+        makeImage(framed({{0xB8, 7, 0, 0, 0},             // mov eax, 7
+                          {0x48, 0x89, 0x44, 0x24, 0x20}, // mov [rsp+20h], rax
+                          Load,
+                          rel32(Call, Format), // lea reg, [fmt]
+                          throughSlot(Call, slot(0))}),
+                  {{Text, "report"}}, {Name});
+    Segment Data;
+    Data.Name = ".rdata";
+    Data.VA = Format;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.assign(Message.begin(), Message.end());
+    Data.Data.push_back(0);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Section Storage;
+    Storage.Name = Data.Name;
+    Storage.VA = Data.VA;
+    Storage.Flags = Data.Flags;
+    Storage.Size = Storage.FileSz = Data.FileSz;
+    Img.Sections.push_back(std::move(Storage));
+    Img.Segments.push_back(std::move(Data));
+    return Img;
+  };
+  const std::string Message = "%lu %lld %u %p";
+  for (const auto &Entries : {std::set<va_t>{}, std::set<va_t>{Text}}) {
+    llvm::LLVMContext Ctx;
+    const auto Result = run(Wrapper(Message), Ctx, Entries);
+    ASSERT_TRUE(Result.CallEntryReadGPRs.count(Text));
+    const auto &Reads = Result.CallEntryReadGPRs.at(Text);
+    EXPECT_EQ(Reads[family(x86reg::RDX)], 4u);
+    EXPECT_EQ(Reads[family(x86reg::R8)], 8u);
+    EXPECT_EQ(Reads[family(x86reg::R9)], 4u);
+    ASSERT_TRUE(Result.FormattedCalls.count(Call));
+    const auto &Args = Result.FormattedCalls.at(Call).Arguments;
+    ASSERT_EQ(Args.size(), 5u);
+    EXPECT_EQ(Args[0].Register, x86reg::RCX);
+    EXPECT_TRUE(Args[0].Pointer);
+    EXPECT_EQ(Args[1].Bytes, 4u);
+    EXPECT_EQ(Args[2].Bytes, 8u);
+    EXPECT_EQ(Args[3].Bytes, 4u);
+    EXPECT_EQ(Args[4].EntryStackOffset, 40u);
+    EXPECT_EQ(Args[4].Bytes, 8u);
+    EXPECT_TRUE(Args[4].Pointer);
+  }
+  // A stream or destination precedes the format in RDX. snprintf also
+  // has a size, moving the format to R8. A star consumes an int.
+  for (const char *Name : {"fprintf", "sprintf", "snprintf"}) {
+    SCOPED_TRACE(Name);
+    const bool Sized = std::string_view(Name) == "snprintf";
+    auto Image = Sized ? Wrapper("%*lld", Name, {0x4c, 0x8d, 0x05})
+                       : Wrapper("%u %*lld", Name, {0x48, 0x8d, 0x15});
+    Image.Imports.front().Module = "UCRTBASE.dll";
+    llvm::LLVMContext Ctx;
+    const auto Result = run(Image, Ctx, {Text});
+    ASSERT_TRUE(Result.FormattedCalls.count(Call));
+    const auto &Args = Result.FormattedCalls.at(Call).Arguments;
+    ASSERT_EQ(Args.size(), 5u);
+    EXPECT_EQ(Args[Sized ? 2 : 1].Register, Sized ? x86reg::R8 : x86reg::RDX);
+    EXPECT_TRUE(Args[Sized ? 2 : 1].Pointer);
+    EXPECT_EQ(Args[3].Register, x86reg::R9);
+    EXPECT_EQ(Args[3].Bytes, 4u);
+    EXPECT_EQ(Args[4].EntryStackOffset, 40u);
+    EXPECT_EQ(Args[4].Bytes, 8u);
+  }
+  auto Unbound = [&](const BinaryImage &Image) {
+    llvm::LLVMContext Ctx;
+    EXPECT_TRUE(run(Image, Ctx, {Text}).FormattedCalls.empty());
+  };
+  for (const char *Unsupported :
+       {"%d %f", "%d %n", "%ls", "%3$d", "%1$d", "%qd", "%d %", "%'i"}) {
+    SCOPED_TRACE(Unsupported);
+    Unbound(Wrapper(Unsupported));
+  }
+  BinaryImage Unmapped = Wrapper(Message);
+  Unmapped.Sections.clear();
+  Unbound(Unmapped);
+  BinaryImage Header = Wrapper(Message);
+  Header.Sections.back().IsImageHeader = true;
+  Unbound(Header);
+  BinaryImage Foreign = Wrapper(Message);
+  Foreign.Imports.front().Module = "example.dll";
+  Unbound(Foreign);
+  Unbound(Wrapper(Message, "warnx"));
+  BinaryImage Writable = Wrapper(Message);
+  Writable.Segments.back().Flags =
+      SegmentFlags::Readable | SegmentFlags::Writable;
+  Unbound(Writable);
+  BinaryImage Truncated = Wrapper(Message);
+  Truncated.Segments.back().Data.back() = 'x';
+  Unbound(Truncated);
+  BinaryImage Patched = Wrapper(Message);
+  Patched.BytePatchRanges.emplace_back(Format + Message.size(), 1);
+  Unbound(Patched);
+  BinaryImage Relocated = Wrapper(Message);
+  Relocated.BaseRelocations.push_back({Format - 1, 10}); // DIR64
+  Unbound(Relocated);
 }
 
 TEST(Win64CallContract, TheRuntimesOwnPrototypeFixesWhatItsSlotReads) {
