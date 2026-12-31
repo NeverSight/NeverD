@@ -601,6 +601,62 @@ int main(void) {
         Program, {Level, "-Werror=int-conversion"});
 }
 
+TEST(LLVMCSourcePointers, AFieldAddressPassedToASyntheticConstructor) {
+  auto Word = NdType::makeInt(8, false);
+  auto Crate = NdType::makeNamedRecord("Crate", 16);
+  Crate->FieldDisplayNames = {"serial", "stock"};
+  Crate->FieldDisplayOffsets = {0, 8};
+  Crate->FieldDisplayTypes = {Word, Word};
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Name = "fill_crate";
+  Signature.Addr = 0x1000;
+  Signature.Params = {{"crate", NdType::makePtr(Crate)}};
+  Signature.ReturnType = Word;
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Crate_ctor(ptr)
+    define i64 @fill_crate(ptr %crate) {
+      %first = getelementptr i8, ptr %crate, i64 0
+      %object = call i64 @Crate_ctor(ptr %first)
+      %serial = load i64, ptr %crate
+      ret i64 %serial
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("fill_crate"), 0x1000);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Crate { uint64_t serial, stock; };\n";
+    Definitions.Records = Definitions.Tags = {{"Crate", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_NE(Source.find("void* Crate_ctor("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void *Crate_ctor(struct Crate *p, ...) {
+  p->serial = 42;
+  return p;
+}
+int main(void) {
+  struct Crate crate = {7, 9};
+  return fill_crate(&crate) != 42 || crate.stock != 9;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=incompatible-pointer-types"});
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

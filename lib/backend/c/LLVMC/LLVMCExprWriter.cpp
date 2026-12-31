@@ -2965,6 +2965,15 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 }
 
 std::optional<LLVMCWriter::TypedAccess>
+LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
+  // Match the wider view first, keeping a nested record at its own start.
+  if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
+                                      /*EnterNestedAtZero=*/false))
+    return Member;
+  return typedRecordAccess(Ptr, sizeof(uint32_t), /*EnterNestedAtZero=*/false);
+}
+
+std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
                                bool EnterNestedAtZero, NdAccessClass Class,
                                bool Store) const {
@@ -3076,8 +3085,9 @@ LLVMCWriter::typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     return std::nullopt;
   TypedAccess Out;
   Out.Text = BaseName + "->" + *Path;
-  Out.Type = Rec->displayFieldTypeAt(Peeled->second, AccessSize,
-                                     /*ArrayElements=*/true, Class);
+  Out.Type =
+      Rec->displayFieldTypeAt(Peeled->second, AccessSize,
+                              /*ArrayElements=*/true, Class, EnterNestedAtZero);
   // A value of a size is no whole record no member of which holds it, as a
   // union whose alternatives are all that wide is; the address of one is.
   if (EnterNestedAtZero && AccessSize && Out.Type &&
@@ -4238,9 +4248,7 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       return AddressText(Acc->Text);
     if (auto Acc = frameSlotAccess(V, 8, /*AddressOf=*/true))
       return AddressText(Acc->Text);
-    if (auto Acc = typedRecordAccess(V, 8, /*EnterNestedAtZero=*/false))
-      return AddressText("&" + Acc->Text);
-    if (auto Acc = typedRecordAccess(V, 4, /*EnterNestedAtZero=*/false))
+    if (auto Acc = addressedRecordMember(V))
       return AddressText("&" + Acc->Text);
   }
   if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {

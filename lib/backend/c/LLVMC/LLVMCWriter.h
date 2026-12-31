@@ -433,6 +433,9 @@ public:
                     bool EnterNestedAtZero = true,
                     NdAccessClass Class = NdAccessClass::Unknown,
                     bool Store = false) const;
+  /// The member whose address valueStr spells as &object->field.
+  std::optional<TypedAccess>
+  addressedRecordMember(const llvm::Value *Ptr) const;
   /// The member \p LI reads, and the member \p SI writes, as wide as the
   /// value and of its class.
   std::optional<TypedAccess> typedLoadAccess(const llvm::LoadInst &LI) const;
@@ -953,11 +956,11 @@ public:
   /// Whether \p Text is how valueStr spells \p Address as one of the frame's
   /// bytes: a pointer to the frame's array, or to a `char` in it.
   bool spellsFrameBytes(const llvm::Value &Address, llvm::StringRef Text);
-  /// Convert a frame address for an object-pointer parameter. A checked
+  /// Convert an object address for an object-pointer parameter. A checked
   /// header must also see the full extent of a synthesized buffer.
-  std::string frameObjectArgument(const llvm::Value &Pointer, std::string Text,
-                                  const TypeRef &Declared,
-                                  bool Header = true) const;
+  std::string objectAddressArgument(const llvm::Value &Pointer,
+                                    std::string Text, const TypeRef &Declared,
+                                    bool Header = true) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;

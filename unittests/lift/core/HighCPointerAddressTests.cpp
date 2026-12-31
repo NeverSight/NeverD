@@ -891,6 +891,11 @@ TEST(NdTypeDisplayPaths, ArrayMembersNameTheirElements) {
   EXPECT_EQ(path(48, 0), "Items[1].a");
   EXPECT_EQ(Record->displayFieldPathAt(48, 0, /*EnterNestedAtZero=*/false),
             "Items[1]");
+  EXPECT_EQ(Record->displayFieldTypeAt(48, 0), Pair->FieldDisplayTypes[0]);
+  EXPECT_EQ(Record->displayFieldTypeAt(48, 0, /*ArrayElements=*/true,
+                                       NdAccessClass::Unknown,
+                                       /*EnterNestedAtZero=*/false),
+            Pair);
   // A writer that names no elements keeps the array one member.
   EXPECT_EQ(Record->displayFieldPathAt(24, 8, true, /*ArrayElements=*/false),
             std::nullopt);

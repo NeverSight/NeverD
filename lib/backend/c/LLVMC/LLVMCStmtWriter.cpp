@@ -8384,9 +8384,9 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
         Argument = "(void *)" + Argument;
       else if (llvm::StringRef(Argument).starts_with("&"))
         Argument =
-            frameObjectArgument(*Operand, std::move(Argument),
-                                msvcSyntheticThis(CalleeName, *Synthetic),
-                                /*Header=*/false);
+            objectAddressArgument(*Operand, std::move(Argument),
+                                  msvcSyntheticThis(CalleeName, *Synthetic),
+                                  /*Header=*/false);
     }
     // An address, such as a string literal, passed where the callee is
     // declared to take an integer converts to it.
@@ -8402,8 +8402,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       if (spellsFrameBytes(*Operand, Argument))
         Argument = "(void *)" + Argument;
       else
-        Argument = frameObjectArgument(*Operand, std::move(Argument),
-                                       DeclaredParameter);
+        Argument = objectAddressArgument(*Operand, std::move(Argument),
+                                         DeclaredParameter);
     }
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)
@@ -9746,10 +9746,10 @@ bool LLVMCWriter::spellsFrameBytes(const llvm::Value &Address,
   return Text == Name || Text.starts_with("((char*)" + Name + " ");
 }
 
-std::string LLVMCWriter::frameObjectArgument(const llvm::Value &Pointer,
-                                             std::string Text,
-                                             const TypeRef &Declared,
-                                             bool Header) const {
+std::string LLVMCWriter::objectAddressArgument(const llvm::Value &Pointer,
+                                               std::string Text,
+                                               const TypeRef &Declared,
+                                               bool Header) const {
   if (Header && !Pointer.getType()->isPointerTy())
     return Text;
   // The address of a frame slot, as valueStr spells it.
@@ -9757,6 +9757,16 @@ std::string LLVMCWriter::frameObjectArgument(const llvm::Value &Pointer,
       frameSlotAccess(&Pointer, 0, /*AddressOf=*/true);
   if (!Address)
     Address = frameSlotAccess(&Pointer, 8, /*AddressOf=*/true);
+  const bool InFrame = Address.has_value();
+  // The first member has the address of the enclosing record but its
+  // pointer type can be different. Check the exact spelling valueStr chose.
+  if (!InFrame && llvm::StringRef(Text).starts_with("&") &&
+      !llvm::isa<llvm::LoadInst>(Pointer)) {
+    if (auto Member = addressedRecordMember(&Pointer);
+        Member && Member->Type &&
+        llvm::StringRef(Text).drop_front() == Member->Text)
+      Address = TypedAccess{Text, NdType::makePtr(Member->Type), {}};
+  }
   if (!Address || Address->Text != Text || !Address->Type ||
       Address->Type->Kind != NdTypeKind::Ptr || !Address->Type->Pointee ||
       Address->Type->Pointee->Kind == NdTypeKind::Void)
@@ -9765,7 +9775,7 @@ std::string LLVMCWriter::frameObjectArgument(const llvm::Value &Pointer,
   // buffer. Even through void *, a checked header sees only the word's
   // size. Take the address in the actual backing record instead. Keep
   // declared objects and analyst-provided views at their stated bounds.
-  if (Header && FrameRecord && !FrameRecordBounds &&
+  if (InFrame && Header && FrameRecord && !FrameRecordBounds &&
       (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
     const auto Location = peelPointerOffset(&Pointer);
     const auto Slot = FrameSlots.find(Location->second);
