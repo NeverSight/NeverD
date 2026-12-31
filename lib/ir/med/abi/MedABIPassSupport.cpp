@@ -445,7 +445,7 @@ bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
 /// from each arm. Its value need not say how many arguments follow.
 static bool separateVariadicLists(const AbiCallContext &C) {
   const auto &B = C.Blk;
-  if (C.CallIdx || B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
+  if (B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
       !B.ExceptionalSuccs.empty() || B.Preds[0] == B.Preds[1] ||
       B.isFunctionEntry(C.Func.Entry) || !C.Blocks || !C.Blocks->unique() ||
       C.Layout.Registers.empty() ||
@@ -469,6 +469,28 @@ static bool separateVariadicLists(const AbiCallContext &C) {
            Left.Kind != MedVar::Unspecified &&
            Right.Kind != MedVar::Unspecified && Left != Right;
   });
+}
+
+/// Between the join and the call, allow the address of a stack word
+/// and writes to later argument registers. A new value of the first
+/// register would hide the distinction between the two lists.
+static bool preparesVariadicArgument(const AbiCallContext &C, const MedOp &Op) {
+  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  if (Op.Output.Kind == MedVar::Temp)
+    return Op.Output.Size == C.Layout.SlotBytes && Op.NumInputs == 2 &&
+           (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+           Op.Inputs[0].Size == Op.Output.Size && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Size == Op.Output.Size &&
+           !isAddressProvenance(Op.Inputs[1].Provenance);
+  if (Op.Output.Kind != MedVar::Reg ||
+      C.Layout.registerIndex(Op.Output.RegOff) <= 0 || Op.NumInputs != 1 ||
+      !Op.Inputs[0].Size || Op.Inputs[0].Kind == MedVar::Unspecified ||
+      (Op.Output.Size != sizeof(uint32_t) &&
+       Op.Output.Size != C.Layout.SlotBytes))
+    return false;
+  return (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Op.Output.Size) ||
+         (Op.Opcode == NdOp::INT_ZEXT && Op.Inputs[0].Size < Op.Output.Size);
 }
 
 std::map<int64_t, MedVar>
@@ -525,10 +547,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
   // A shorter call receives the same trailing padding as it would at
   // a separate call site (finalizeVariadicCallees). A gap or partial
   // store anywhere in either list prevents this proof.
-  const auto PadShorter = [&](const Stores &First, Stores &Second,
-                              Arms &Inputs) {
-    const auto Full = [&](const Stores &List) {
-      int64_t Next = Base;
+  const auto PadShorter = [&](const Stores &Prefix, const Stores &First,
+                              Stores &Second, Arms &Inputs) {
+    // The join can supply the same leading words to both calls. Count
+    // those words once. Neither arm may leave a gap or overlap them.
+    const auto Full = [&](const Stores &List, int64_t Next) {
       for (const auto &[Offset, Value] : List) {
         const auto *V = std::get_if<MedVar>(&Value);
         if (Offset != Next || !V || V->Size != Word ||
@@ -536,9 +559,12 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
           return false;
         Next += Word;
       }
-      return !List.empty();
+      return true;
     };
-    if (First.size() == Second.size() || !Full(First) || !Full(Second))
+    const int64_t Start = Base + int64_t(Prefix.size()) * Word;
+    if (First.size() == Second.size() ||
+        (Prefix.empty() && (First.empty() || Second.empty())) ||
+        !Full(Prefix, Base) || !Full(First, Start) || !Full(Second, Start))
       return;
     const size_t Longer = std::max(First.size(), Second.size());
     const size_t Shorter = std::min(First.size(), Second.size());
@@ -548,7 +574,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     const auto Padding = MedVar::makeConst(0, C.Layout.SlotBytes,
                                            ConstantAddressProvenance::Scalar);
     for (size_t K = Shorter; K < Longer; ++K) {
-      const int64_t Offset = Base + int64_t(K) * Word;
+      const int64_t Offset = Start + int64_t(K) * Word;
       if (K >= First.size())
         Inputs[Offset].emplace_back(C.Blk.Preds.front(), Padding);
       else
@@ -648,6 +674,9 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       }
       --Remaining;
       const MedOp &Op = B.Ops[I - 1];
+      if (VariableLists && !Depth && Op.Opcode != NdOp::STORE &&
+          !preparesVariadicArgument(C, Op))
+        markIncomplete();
       if (FrameImage && Depth == 0 && Op.Opcode == NdOp::INDIR_CALL &&
           Op.MemoryOrdering == NdMemoryOrdering::None && Local.size() == 1 &&
           Local.begin()->first == Base &&
@@ -700,6 +729,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         break;
       }
       const int64_t StoreEnd = *Offset + Op.Inputs[1].Size;
+      if (VariableLists && !Depth &&
+          (Op.Output.Size || *Offset < Base || *Offset >= Limit ||
+           (*Offset - Base) % Word || Op.Inputs[1].Size != Word ||
+           Overwritten.count(*Offset)))
+        markIncomplete();
       // CALL's return PC below the arguments and spills above them do
       // not hide earlier pushes. A local still kills each byte it covers.
       if (StoreEnd <= Base || *Offset >= Limit)
@@ -776,7 +810,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
           First = false;
         } else {
           if (!Depth && VariableLists && !Partial)
-            PadShorter(Common, Incoming, IncomingJoins);
+            PadShorter(Local, Common, Incoming, IncomingJoins);
           if (Incomplete && (Common.size() != Incoming.size() ||
                              llvm::any_of(Common, [&](const auto &Item) {
                                const auto Other = Incoming.find(Item.first);

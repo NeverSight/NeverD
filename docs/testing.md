@@ -27166,7 +27166,9 @@ For the variadic jumps, a correct register prefix can still hide a
 missing stack word. The longer calls include distinct values in
 the upper and lower halves of each stack word. One pair of paths
 sets the last word before the branch. Only the path with a later
-store may replace it. `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
+store may replace it. Another pair sets the last register and the first stack
+word at the join. Only the longer path supplies the second stack word.
+`MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
 also checks the effect of a narrow overwrite and an intervening call.
 `ALocalVariadicCallCanJoinDifferentLengthLists` checks both orders of
 an unequal pair. `PassingWordsToALocalVariadicRoutine` calls the same

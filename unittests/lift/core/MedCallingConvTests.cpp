@@ -5905,6 +5905,19 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     Left,
     Right,
     TwoTrailing,
+    JoinedFirst,
+    JoinedSecond,
+    JoinedPartial,
+    JoinedOverlap,
+    JoinedOverwrite,
+    JoinedRegister,
+    JoinedDword,
+    JoinedBoth,
+    ReplacedNamed,
+    JoinedLoad,
+    JoinedUnknown,
+    JoinedNarrow,
+    JoinedScratch,
     Empty,
     SameNamed,
     UnknownNamed,
@@ -5922,10 +5935,15 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     Gap,
     Unspecified
   };
-  for (Setup Mode : {Left, Right, TwoTrailing, Empty, SameNamed, UnknownNamed,
-                     OtherSuccessor, OtherEntry, OutOfWork, Narrow, EarlierCall,
-                     UnknownStore, Independent, Exceptional, Scratch, Reused,
-                     SameFirst, Gap, Unspecified}) {
+  for (Setup Mode :
+       {Left,           Right,         TwoTrailing,    Empty,
+        SameNamed,      UnknownNamed,  OtherSuccessor, OtherEntry,
+        OutOfWork,      Narrow,        EarlierCall,    UnknownStore,
+        Independent,    Exceptional,   Scratch,        Reused,
+        SameFirst,      Gap,           Unspecified,    JoinedFirst,
+        JoinedSecond,   JoinedPartial, JoinedOverlap,  JoinedOverwrite,
+        JoinedRegister, JoinedDword,   JoinedBoth,     ReplacedNamed,
+        JoinedLoad,     JoinedUnknown, JoinedNarrow,   JoinedScratch}) {
     SCOPED_TRACE(Mode);
     CallStackProofCase C(Arch::X64);
     const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
@@ -5956,7 +5974,11 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     }
     if (Mode == Exceptional)
       C.F.Blocks[2].ExceptionalPreds.emplace_back();
-    const int Long = Mode == Right || Mode == TwoTrailing ? 2 : 1;
+    const int Long =
+        Mode == Right || Mode == TwoTrailing || Mode == JoinedSecond ? 2 : 1;
+    const bool Common = Mode == JoinedFirst || Mode == JoinedSecond ||
+                        Mode == JoinedPartial || Mode == JoinedOverlap ||
+                        Mode == JoinedOverwrite || Mode == JoinedBoth;
     for (size_t K = 0; K < Layout.Registers.size(); ++K) {
       PhiNode Phi;
       Phi.Output = reg(30 + K, 3, 8, Layout.Registers[K], C.A);
@@ -5987,7 +6009,7 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
       };
       if (Mode == UnknownStore && I != Long)
         Store(reg(20, 0, 8, x86reg::RAX, C.A), C.constant(7));
-      if (Mode != Empty || I == Long)
+      if ((!Common && (Mode != Empty || I == Long)) || Mode == JoinedOverlap)
         Store(First, C.constant(Mode == SameFirst ? 11 : 10 + I));
       if (I == Long) {
         auto Value = C.constant(29);
@@ -6005,6 +6027,38 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
       } else if (Mode == Gap)
         Store(Third, C.constant(17));
     }
+    const auto Last = reg(33, 4, 8, Layout.Registers.back(), C.A);
+    if (Mode == JoinedRegister || Mode == JoinedBoth)
+      C.block().Ops.push_back(unary(NdOp::COPY, Last, C.constant(11)));
+    if (Mode == JoinedDword) {
+      const auto Dword = reg(33, 5, 4, Layout.Registers.back(), C.A);
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, Dword, MedVar::makeConst(11, 4)));
+      C.block().Ops.push_back(unary(NdOp::INT_ZEXT, Last, Dword));
+    }
+    if (Mode == ReplacedNamed)
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, reg(30, 4, 8, Layout.Registers.front(), C.A),
+                C.constant(4)));
+    if (Mode == JoinedLoad)
+      C.block().Ops.push_back(unary(NdOp::LOAD, Last, First));
+    if (Mode == JoinedUnknown)
+      C.block().Ops.push_back(unary(NdOp::COPY, Last, MedVar{}));
+    if (Mode == JoinedNarrow)
+      C.block().Ops.push_back(unary(NdOp::COPY,
+                                    reg(33, 4, 2, Layout.Registers.back(), C.A),
+                                    MedVar::makeConst(11, 2)));
+    if (Mode == JoinedScratch)
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, reg(34, 4, 8, x86reg::RAX, C.A), C.constant(11)));
+    if (Common) {
+      if (Mode == JoinedOverwrite)
+        C.store(First, 9);
+      C.store(First, 17);
+      if (Mode == JoinedPartial)
+        C.block().Ops.back().Inputs[1].Size = 4;
+    }
+    const auto Index = C.block().Ops.size();
     C.call();
     if (Mode == Reused)
       C.block().Ops.push_back(
@@ -6021,14 +6075,19 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     std::map<va_t, bool> Variadic{{C.Callee, true}};
     recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
                    &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
-    const auto *Info = C.F.findCall(C.block().Id, 0);
+    const auto *Info = C.F.findCall(C.block().Id, Index);
     ASSERT_NE(Info, nullptr);
     if (Mode != Left && Mode != Right && Mode != SameFirst &&
-        Mode != TwoTrailing) {
+        Mode != JoinedFirst && Mode != JoinedSecond && Mode != JoinedRegister &&
+        Mode != JoinedDword && Mode != JoinedBoth && Mode != TwoTrailing) {
       EXPECT_LE(Info->Args.size(), 5u);
       continue;
     }
     ASSERT_EQ(Info->Args.size(), Mode == TwoTrailing ? 7u : 6u);
+    if (Common) {
+      ASSERT_TRUE(Info->Args[4].isConst());
+      EXPECT_EQ(Info->Args[4].ConstVal, 17u);
+    }
     for (size_t K = 5; K < Info->Args.size(); ++K) {
       const auto &Phis = C.block().Phis;
       const auto Joined = llvm::find_if(Phis, [&](const PhiNode &Phi) {

@@ -17685,11 +17685,14 @@ on every incoming edge. The open arity is only a search bound. Call
 recovery joins the values of whole words in order above the home area
 and below the entry stack pointer. A gap, a narrow write, an undefined
 scratch register or a slot the caller uses itself stops these joins.
-When two arms prepare distinct values of the first named argument
-and call immediately at the join, their lists can also differ in
-length. Each must have a consecutive stack prefix. The same scan must
-prove that the shorter arm never set the remaining slots, all the way
-back to entry. Only that arm takes the usual trailing zero padding.
+When two arms prepare distinct values of the first named argument,
+their lists can also differ in length. Each must have a consecutive
+stack prefix. The join may set later argument registers and write
+leading stack words common to both lists. Each such word must be
+written once in full and precede every word supplied on either arm.
+The same scan must prove that the shorter arm never set the remaining
+slots, all the way back to entry. Only that arm takes the usual trailing
+zero padding.
 No value in the named argument is assumed to be a count.
 The existing fixed-argument rules still own declared calls.
 

@@ -228,3 +228,29 @@ varying:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+	.globl	joined_word
+	.p2align	4
+joined_word:
+	.seh_proc joined_word
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lshort_common
+	movl	$5, %ecx
+	movl	$2, %edx
+	movabsq	$0x300000005, %r8
+	movq	$29, 40(%rsp)
+	jmp	.Lsend_common
+.Lshort_common:
+	movl	$4, %ecx
+	movl	$13, %edx
+	movabsq	$0x700000007, %r8
+.Lsend_common:
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

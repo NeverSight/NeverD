@@ -543,7 +543,8 @@ TEST(SEHSourceRuns, PassingWordsToALocalVariadicRoutine) {
          "10661156 239\n"
          "16595 81 31402 189\n"
          "476 81 1513 189\n"
-         "476 81 494 63",
+         "476 81 494 63\n"
+         "476 81 464 63",
          Level});
   }
 }
