@@ -44446,12 +44446,17 @@ TEST(LLVMCPointerAddresses, WideFrameCopyPrintsSyntheticSlot) {
       LLVMCEmitter().emit(Module, OS, Options, nullptr, nullptr, Function));
   OS.flush();
   // The copy reads eight bytes past the string: no local holds what it reads.
-  EXPECT_NE(Source.find("CStringT_ctor(&frame0.var_m8, "), std::string::npos)
+  EXPECT_NE(Source.find("CStringT_ctor((void *)&frame0.var_m8, "),
+            std::string::npos)
       << Source;
   EXPECT_NE(Source.find("(&frame0.var_m8), 16);"), std::string::npos) << Source;
   EXPECT_NE(Source.find("frame0.var_m18 = wide0;"), std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("(char*)&frame"), std::string::npos) << Source;
+  // The address is still that of the field. Its synthesized integer type
+  // cannot stand in for the constructor's record pointer.
+  source_call_execution_test::checkSyntax(
+      "#include <stdint.h>\n" + Source, {"-Werror=incompatible-pointer-types"});
 }
 
 TEST(LLVMCPointerAddresses, TypedMapCursorPrintsHashNextValue) {

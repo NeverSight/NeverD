@@ -940,10 +940,11 @@ public:
   /// Whether \p Text is how valueStr spells \p Address as one of the frame's
   /// bytes: a pointer to the frame's array, or to a `char` in it.
   bool spellsFrameBytes(const llvm::Value &Address, llvm::StringRef Text);
-  /// Pass an address to a header's object-pointer parameter without
-  /// narrowing a buffer to a synthetic member or changing its address.
-  std::string headerFrameArgument(const llvm::Value &Pointer, std::string Text,
-                                  const TypeRef &Declared) const;
+  /// Convert a frame address for an object-pointer parameter. A checked
+  /// header must also see the full extent of a synthesized buffer.
+  std::string frameObjectArgument(const llvm::Value &Pointer, std::string Text,
+                                  const TypeRef &Declared,
+                                  bool Header = true) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;

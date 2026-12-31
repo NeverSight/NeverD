@@ -8362,15 +8362,21 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       Argument = Null && Integer
                      ? "0"
                      : "(" + Param + ")(uintptr_t)(" + Argument + ")";
-    // A synthetic member declaration takes an object pointer even if the
-    // address came from integer arithmetic on an establisher frame, or is
-    // that of bytes of the frame, whose own pointer type C converts to no
-    // other.
+    // A synthetic member's fixed object parameters name the class.
+    // A frame address can travel in an integer register yet print as
+    // &record.field. Convert the address the text actually names.
     else if (Synthetic && msvcTypesCallArgAsPointer(*Synthetic, ArgIdx) &&
-             (PointerSpelling ? spellsFrameBytes(*Operand, Argument) : Integer))
-      Argument = Null              ? "0"
-                 : PointerSpelling ? "(void *)" + Argument
-                                   : "(void *)(uintptr_t)(" + Argument + ")";
+             (PointerSpelling || Integer)) {
+      if (!PointerSpelling)
+        Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
+      else if (spellsFrameBytes(*Operand, Argument))
+        Argument = "(void *)" + Argument;
+      else if (llvm::StringRef(Argument).starts_with("&"))
+        Argument =
+            frameObjectArgument(*Operand, std::move(Argument),
+                                msvcSyntheticThis(CalleeName, *Synthetic),
+                                /*Header=*/false);
+    }
     // An address, such as a string literal, passed where the callee is
     // declared to take an integer converts to it.
     else if (PointerSpelling &&
@@ -8385,7 +8391,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       if (spellsFrameBytes(*Operand, Argument))
         Argument = "(void *)" + Argument;
       else
-        Argument = headerFrameArgument(*Operand, std::move(Argument),
+        Argument = frameObjectArgument(*Operand, std::move(Argument),
                                        DeclaredParameter);
     }
     const bool PointerArgument =
@@ -9720,10 +9726,11 @@ bool LLVMCWriter::spellsFrameBytes(const llvm::Value &Address,
   return Text == Name || Text.starts_with("((char*)" + Name + " ");
 }
 
-std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
+std::string LLVMCWriter::frameObjectArgument(const llvm::Value &Pointer,
                                              std::string Text,
-                                             const TypeRef &Declared) const {
-  if (!Pointer.getType()->isPointerTy())
+                                             const TypeRef &Declared,
+                                             bool Header) const {
+  if (Header && !Pointer.getType()->isPointerTy())
     return Text;
   // The address of a frame slot, as valueStr spells it.
   std::optional<TypedAccess> Address =
@@ -9738,7 +9745,7 @@ std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
   // buffer. Even through void *, a checked header sees only the word's
   // size. Take the address in the actual backing record instead. Keep
   // declared objects and analyst-provided views at their stated bounds.
-  if (FrameRecord && !FrameRecordBounds &&
+  if (Header && FrameRecord && !FrameRecordBounds &&
       (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
     const auto Location = peelPointerOffset(&Pointer);
     const auto Slot = FrameSlots.find(Location->second);

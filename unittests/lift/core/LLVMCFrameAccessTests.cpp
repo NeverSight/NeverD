@@ -596,6 +596,90 @@ int main(void) {
                   "-Werror=incompatible-pointer-types"});
 }
 
+TEST(LLVMCFrameAccess, SpecialMembersReceiveTheDeclaredFrameAddress) {
+  // The same object address reaches a differently typed base and its
+  // matching owner, in either an integer or an LLVM pointer carrier.
+  for (bool Integer : {false, true}) {
+    SCOPED_TRACE(Integer);
+    FrameRecordDebug Debug;
+    llvm::LLVMContext Context;
+    llvm::Module Module("member-receiver", Context);
+    auto *I8 = llvm::Type::getInt8Ty(Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Pointer = llvm::PointerType::getUnqual(Context);
+    auto *Unary = llvm::FunctionType::get(llvm::Type::getVoidTy(Context),
+                                          {Pointer}, false);
+    auto *Fill = llvm::Function::Create(
+        Unary, llvm::GlobalValue::ExternalLinkage, "fill", Module);
+    auto *Receiver = Integer ? llvm::FunctionType::get(
+                                   llvm::Type::getVoidTy(Context), {I64}, false)
+                             : Unary;
+    auto *Drop = llvm::Function::Create(
+        Receiver, llvm::GlobalValue::ExternalLinkage, "Meter_dtor", Module);
+    auto *Finish = llvm::Function::Create(
+        Receiver, llvm::GlobalValue::ExternalLinkage, "Readback_dtor", Module);
+    auto *Function = llvm::Function::Create(llvm::FunctionType::get(I64, false),
+                                            llvm::GlobalValue::ExternalLinkage,
+                                            "release_meter", Module);
+    rewrite_source::setOriginalVA(*Function, 0x140001000);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Function));
+    auto *Frame =
+        Builder.CreateAlloca(llvm::ArrayType::get(I8, 64), nullptr, "frame");
+    auto *End = Builder.CreateInBoundsGEP(
+        I8, Frame, llvm::ConstantInt::get(I64, 40), "frame_end");
+    auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
+    auto *Home = Builder.CreateIntToPtr(
+        Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 16)), Pointer,
+        "home");
+    Builder.CreateCall(Fill, {Home});
+    auto *Member = Builder.CreateGEP(I8, Home, llvm::ConstantInt::get(I64, 8));
+    auto *Before = Builder.CreateLoad(I64, Member, "before");
+    auto *Address = Integer ? Builder.CreatePtrToInt(Home, I64) : Home;
+    Builder.CreateCall(Drop, {Address});
+    auto *After = Builder.CreateLoad(I64, Member, "after");
+    Builder.CreateCall(Finish, {Address});
+    Builder.CreateRet(Builder.CreateSub(After, Before));
+
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Readback { void *pointer; uint64_t bits; };\n";
+      Definitions.Records = {{"Readback", false}};
+      Definitions.Tags = {{"Readback", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream Stream(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, &Debug, nullptr,
+                                    Function));
+    Stream.flush();
+    EXPECT_NE(Source.find("Readback_dtor(&record)"), std::string::npos)
+        << Source;
+    const std::string Program = R"c(
+#include <stdint.h>
+struct Readback { void *pointer; uint64_t bits; };
+)c" + Source + R"c(
+static Readback *outer;
+static int seen;
+void fill(void *p) { outer = p; outer->bits = 42; }
+void Meter_dtor(Meter *p) {
+  if (seen == 0 && (void *)p == outer) { seen = 1; outer->bits = 49; }
+}
+void Readback_dtor(Readback *p) {
+  if (seen == 1 && p == outer) seen = 2;
+}
+int main(void) { return release_meter() != 7 || seen != 2; }
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-Werror=incompatible-pointer-types"});
+  }
+}
+
 TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {
   // A whole unit given no record definitions declares a record a callee's
   // parameter types a local as (Go's addrRanges.cloneInto) as its bytes,
