@@ -35,6 +35,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/NativeFormatting.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -285,16 +286,24 @@ emptyFastPage(va_t Entry, llvm::StringRef Status,
 
 void writeFastRow(llvm::json::OStream &J, size_t Line,
                   llvm::ArrayRef<va_t> Addresses) {
-  J.object([&] {
-    J.attributeArray("addresses", [&] {
-      for (va_t Address : Addresses)
-        J.value(vaHex(Address));
-    });
-    J.attribute("kind", Addresses.empty() ? "text" : "statement");
-    J.attribute("line", static_cast<int64_t>(Line));
-    J.attribute("mapping_status",
-                Addresses.empty() ? "unmapped" : "instruction_anchor");
-    J.attribute("object_id", static_cast<int64_t>(Line));
+  // Rows contain only fixed schema strings and numbers. Keep the source
+  // text and all other strings on the normal JSON escaping path.
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << R"({"addresses":[)";
+    for (auto [I, Address] : llvm::enumerate(Addresses)) {
+      if (I)
+        OS << ',';
+      OS << '"';
+      llvm::write_hex(OS, Address, llvm::HexPrintStyle::PrefixUpper);
+      OS << '"';
+    }
+    OS << (Addresses.empty() ? R"(],"kind":"text","line":)"
+                             : R"(],"kind":"statement","line":)")
+       << Line
+       << (Addresses.empty()
+               ? R"(,"mapping_status":"unmapped","object_id":)"
+               : R"(,"mapping_status":"instruction_anchor","object_id":)")
+       << Line << '}';
   });
 }
 

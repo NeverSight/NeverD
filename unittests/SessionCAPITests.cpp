@@ -4014,6 +4014,59 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
             "does not write");
 }
 
+TEST_F(SessionCAPITest, FastPageRowsKeepTheStatementAddressFirst) {
+  const auto Input = write("row-order.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](size_t Offset) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-local", Offset, 2));
+  };
+  ASSERT_FALSE(Page(0).empty());
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  ASSERT_EQ(View.Local.Output.Functions.size(), 1u);
+  auto &Function = View.Local.Output.Functions.front();
+  // Statement order can differ from address order. A line with no statement
+  // has no anchor, even if an instruction was placed there for navigation.
+  constexpr uint64_t High = 0xfedcba9876543210ULL;
+  Function.Text = "start\n\"quoted\"\\end\nlast\n\n";
+  Function.Lines = {{0, High}, {2, 0xab}};
+  Function.Instructions = {{0, 0}, {0xa, 2}, {0xab, 2}, {0xcc, 1}, {High, 0}};
+  View.LocalLineStarts.clear();
+
+  auto First = llvm::json::parse(Page(0));
+  ASSERT_TRUE(bool(First));
+  const auto *Head = First->getAsObject();
+  ASSERT_TRUE(Head);
+  EXPECT_EQ(Head->getString("text"), "start\n\"quoted\"\\end\n");
+  const auto *Rows = Head->getArray("rows");
+  ASSERT_TRUE(Rows);
+  ASSERT_EQ(Rows->size(), 2u);
+  const auto &Start = *Rows->front().getAsObject();
+  const auto &Text = *Rows->back().getAsObject();
+  EXPECT_EQ(Start.getString("kind"), "statement");
+  EXPECT_EQ(Start.getString("mapping_status"), "instruction_anchor");
+  const auto &A = *Start.getArray("addresses");
+  ASSERT_EQ(A.size(), 2u);
+  EXPECT_EQ(A[0].getAsString(), "0xFEDCBA9876543210");
+  EXPECT_EQ(A[1].getAsString(), "0x0");
+  EXPECT_EQ(Text.getString("kind"), "text");
+  EXPECT_EQ(Text.getString("mapping_status"), "unmapped");
+  EXPECT_TRUE(Text.getArray("addresses")->empty());
+
+  auto Last = llvm::json::parse(Page(2));
+  ASSERT_TRUE(bool(Last));
+  const auto &Tail = *Last->getAsObject()->getArray("rows");
+  ASSERT_EQ(Tail.size(), 1u);
+  const auto &End = *Tail.front().getAsObject();
+  EXPECT_EQ(End.getInteger("line"), 2);
+  EXPECT_EQ(End.getInteger("object_id"), 2);
+  const auto &B = *End.getArray("addresses");
+  ASSERT_EQ(B.size(), 2u);
+  EXPECT_EQ(B[0].getAsString(), "0xAB");
+  EXPECT_EQ(B[1].getAsString(), "0xA");
+}
+
 TEST_F(SessionCAPITest, FastPageAdvancesOrRejectsAnOversizedLine) {
   const auto Input = write("page-limit.elf", makeNativeELF(false));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
