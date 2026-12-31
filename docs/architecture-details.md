@@ -17850,8 +17850,14 @@ A write strictly inside a word can update an existing argument. If the
 same full store reaches every path before those updates, its address
 is available at the call. Read the word there after the updates. A PHI
 of the earlier values would miss the changed bytes. Distinct initial
-stores, even of the same value, do not prove a common address. A write
-crossing a slot boundary or a missing initial word stops this proof.
+stores, even of the same value, do not prove a common address.
+
+If every predecessor initializes the whole word and the call block
+updates its interior, the update itself supplies an address available
+at the call. Subtract its byte offset within the slot and read the word
+once. Keep a later aligned scalar and any remaining local bytes in the
+ordinary packing pass. A write crossing a slot boundary or a missing
+initial word stops the reload proof.
 
 When two arms prepare distinct values of the first named argument,
 their lists can also differ in length. Each must have a consecutive

@@ -5952,6 +5952,145 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
   }
 }
 
+TEST(MedABIPass, AStoreAtTheJoinCanPatchDistinctStackWords) {
+  enum Setup {
+    Distinct,
+    Equal,
+    Twice,
+    Replaced,
+    Overlap,
+    Missing,
+    Short,
+    Unknown,
+    Crosses,
+    Reused
+  };
+  for (Setup Mode : {Distinct, Equal, Twice, Replaced, Overlap, Missing, Short,
+                     Unknown, Crosses, Reused}) {
+    SCOPED_TRACE(Mode);
+    CallStackProofCase C(Arch::X64);
+    const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
+    auto Frame = C.setSP(NdOp::INT_SUB, C.EntrySP, C.constant(56));
+    const auto Second = Layout.CallStackBase + Layout.SlotBytes;
+    C.F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      C.F.Blocks[I].Id = I;
+      C.F.Blocks[I].StartAddr = C.F.Entry + I * 16;
+    }
+    C.F.Blocks[0].Succs = {1, 2};
+    C.block().Preds = {1, 2};
+    for (int I : {1, 2}) {
+      auto &Path = C.F.Blocks[I];
+      Path.Preds = {0};
+      Path.Succs = {3};
+      if (Mode == Missing && I == 2)
+        continue;
+      // These two addresses are available only on their respective edges.
+      const auto Address = temp(C.NextId++, 0, Layout.SlotBytes, C.A);
+      Path.Ops.push_back(
+          binary(NdOp::INT_ADD, Address, Frame, C.constant(Second)));
+      auto Value = C.constant(Mode == Equal ? 31 : 20 + I);
+      if (Mode == Short && I == 1)
+        Value.Size = 4;
+      if (Mode == Unknown && I == 2)
+        Value = MedVar::makeUnspecified(Layout.SlotBytes, C.A);
+      MedOp Save;
+      Save.Opcode = NdOp::STORE;
+      Save.addInput(Address);
+      Save.addInput(Value);
+      Path.Ops.push_back(Save);
+    }
+    if (Mode == Twice) {
+      C.store(C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second + 2)),
+              0xb5c6);
+      C.block().Ops.back().Inputs[1].Size = 2;
+    }
+    const auto Inside =
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second + 3));
+    C.store(Inside, Mode == Replaced ? 0xb2 : 0xa1b2);
+    C.block().Ops.back().Inputs[1].Size = Mode == Crosses    ? 8
+                                          : Mode == Replaced ? 1
+                                                             : 2;
+    if (Mode == Replaced || Mode == Overlap) {
+      C.store(C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second)), 41);
+      C.block().Ops.back().Inputs[1].Size = 4;
+    }
+    C.store(
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase)),
+        17);
+    for (int I = 0; I < int(Layout.Registers.size()); ++I)
+      C.block().Ops.push_back(unary(NdOp::COPY,
+                                    reg(30 + I, 1, 8, Layout.Registers[I], C.A),
+                                    C.constant(100 + I)));
+    const auto Site = C.block().Ops.size();
+    C.call();
+    if (Mode == Reused) {
+      const auto Address =
+          C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second));
+      C.block().Ops.push_back(
+          unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A), Address));
+    }
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = C.Callee;
+    Text.Size = 0x100;
+    Text.Flags = SegmentFlags::Executable | SegmentFlags::Readable;
+    std::map<va_t, int> Registers{{C.Callee, 1}}, Total{{C.Callee, 10}};
+    std::map<va_t, bool> Variadic{{C.Callee, true}};
+    recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
+                   &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
+    // A PHI of the two initial values would lose the write at the join.
+    EXPECT_TRUE(C.block().Phis.empty());
+    const bool Reload = Mode == Distinct || Mode == Equal || Mode == Twice;
+    if (Mode == Overlap) {
+      // The later scalar covers only one byte of the pair. The other
+      // still contributes byte four through the ordinary local packing.
+      const auto &Ops = C.block().Ops;
+      const auto *Call = C.F.findCall(C.block().Id, Ops.size() - 1);
+      ASSERT_NE(Call, nullptr);
+      ASSERT_EQ(Call->Args.size(), 6u);
+      ASSERT_GE(Ops.size(), Site + 3);
+      const auto &Merge = Ops[Ops.size() - 2];
+      const auto &Shift = Ops[Ops.size() - 3];
+      ASSERT_EQ(Merge.Opcode, NdOp::INT_OR);
+      EXPECT_EQ(Call->Args.back(), Merge.Output);
+      ASSERT_EQ(Shift.Opcode, NdOp::INT_LEFT);
+      EXPECT_EQ(Shift.Inputs[1], MedVar::makeConst(32, 4));
+      EXPECT_EQ(Merge.Inputs[1], Shift.Output);
+      EXPECT_TRUE(llvm::none_of(
+          Ops, [](const MedOp &O) { return O.Opcode == NdOp::LOAD; }));
+      continue;
+    }
+    const auto *Info = C.F.findCall(C.block().Id, Site + (Reload ? 2 : 0));
+    ASSERT_NE(Info, nullptr);
+    ASSERT_EQ(Info->Args.size(), Reload || Mode == Replaced ? 6u : 5u);
+    EXPECT_EQ(Info->Args[4], C.constant(17));
+    if (Mode == Replaced) {
+      auto Word = C.constant(41);
+      Word.Size = 4;
+      EXPECT_EQ(Info->Args[5], Word);
+    }
+    if (!Reload)
+      continue;
+    const auto &Base = C.block().Ops[Site];
+    const auto &Read = C.block().Ops[Site + 1];
+    ASSERT_EQ(Base.Opcode, NdOp::INT_SUB);
+    ASSERT_EQ(Base.NumInputs, 2);
+    EXPECT_EQ(Base.Inputs[0], Inside);
+    EXPECT_EQ(Base.Inputs[1],
+              MedVar::makeConst(3, Layout.SlotBytes,
+                                ConstantAddressProvenance::Scalar));
+    ASSERT_EQ(Read.Opcode, NdOp::LOAD);
+    ASSERT_EQ(Read.NumInputs, 1);
+    EXPECT_EQ(Read.Inputs[0], Base.Output);
+    EXPECT_EQ(Read.Output.Size, Layout.SlotBytes);
+    EXPECT_EQ(Info->Args[5], Read.Output);
+  }
+}
+
 TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
   enum Setup {
     Left,

@@ -507,6 +507,13 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     bool Patched = false;
   };
   using Stores = std::map<int64_t, StoredWord>;
+  const auto FullStore = [&](const MedOp *Store) {
+    return Store && !Store->Output.Size &&
+           Store->Inputs[1].Size == C.Layout.SlotBytes &&
+           Store->Inputs[1].Kind != MedVar::Unspecified &&
+           !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
+                                          Store->Inputs[1]);
+  };
   if (Joins)
     *Joins = {};
   const bool VariableLists =
@@ -663,7 +670,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     }
     --Remaining;
     Stores Local;
-    std::set<int64_t> Overwritten, Patched;
+    std::set<int64_t> Overwritten;
+    std::map<int64_t, CallSetupStackReload> Patched;
     bool Inherit = true;
     const MedVar *Cursor = Depth == 1 ? EdgeSP.lookup(B.Id) : nullptr;
     int64_t CursorOffset = JoinOffset;
@@ -758,7 +766,9 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
             !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func) &&
             !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
                                            Op.Inputs[1])) {
-          Patched.insert(Slot);
+          Patched.try_emplace(
+              Slot, CallSetupStackReload{
+                        Op.Inputs[0], static_cast<uint16_t>(*Offset - Slot)});
           markIncomplete();
           continue;
         }
@@ -795,6 +805,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     Stores Common;
     Arms IncomingJoins;
     const bool JoinHere = Joins && B.Preds.size() > 1;
+    const auto CanJoin = [&](int64_t Offset, const StoredWord &Value) {
+      // A patch at the call needs a complete initializer on every edge.
+      return !Value.Patched &&
+             (Depth || !Patched.count(Offset) || FullStore(Value.Origin));
+    };
     if (Incomplete && Inherit &&
         ((!B.isFunctionEntry(C.Func.Entry) &&
           (Independent || !B.ExceptionalPreds.empty() || B.Preds.empty())) ||
@@ -824,7 +839,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                 return {};
               }
               --Remaining;
-              if (!Value.Patched)
+              if (CanJoin(Offset, Value))
                 IncomingJoins[Offset].emplace_back(Id, Value.Value);
             }
           Common = std::move(Incoming);
@@ -862,7 +877,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
             --Remaining;
             const auto Other = Incoming.find(It->first);
             const auto &FirstValue = It->second.front().second;
-            if (Other == Incoming.end() || Other->second.Patched ||
+            if (Other == Incoming.end() || !CanJoin(It->first, Other->second) ||
                 bytes(FirstValue) != bytes(Other->second.Value)) {
               It = IncomingJoins.erase(It);
             } else {
@@ -881,9 +896,19 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       IncomingJoins.erase(Slot);
     }
     Common.insert(Local.begin(), Local.end());
-    for (int64_t Slot : Patched) {
-      IncomingJoins.erase(Slot);
-      if (auto It = Common.find(Slot); It != Common.end())
+    for (const auto &[Slot, Patch] : Patched) {
+      const auto It = Common.find(Slot);
+      // When different stores supply the word, neither address needs to
+      // dominate the call. The patch in the call block reaches it, and
+      // the aligned slot is a known distance back from that write.
+      const bool Complete = IncomingJoins.erase(Slot) != 0;
+      if (!Depth && Complete && (It == Common.end() || !It->second.Origin) &&
+          Patch.Address.Size == Word &&
+          (Patch.Address.Kind == MedVar::Temp ||
+           Patch.Address.Kind == MedVar::Reg)) {
+        Joins->Reloads.emplace(Slot, Patch);
+        Common.erase(Slot);
+      } else if (It != Common.end())
         It->second.Patched = true;
     }
     if (JoinHere) {
@@ -917,11 +942,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
   for (const auto &[Offset, Value] : Reaching) {
     if (Value.Patched) {
       const MedOp *Store = Value.Origin;
-      if (Store && !Store->Output.Size && Store->Inputs[1].Size == Word &&
-          Store->Inputs[1].Kind != MedVar::Unspecified &&
-          !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
-                                         Store->Inputs[1]))
-        Joins->Reloads.emplace(Offset, Store->Inputs[0]);
+      if (FullStore(Store))
+        Joins->Reloads.emplace(Offset, CallSetupStackReload{Store->Inputs[0]});
       continue;
     }
     if (const auto *Scalar = std::get_if<MedVar>(&Value.Value))

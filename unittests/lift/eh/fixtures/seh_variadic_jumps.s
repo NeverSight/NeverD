@@ -278,3 +278,32 @@ patch_word:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+# Each edge initializes the last unnamed word. After the join DX
+# replaces its middle two bytes, one on each side of the dword boundary.
+	.globl	merge_patch
+	.p2align	4
+merge_patch:
+	.seh_proc merge_patch
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lright_word
+	movabsq	$0x123456781122331d, %rax
+	movq	%rax, 40(%rsp)
+	jmp	.Lpatch_both
+.Lright_word:
+	movabsq	$0x04556677ff00ee1f, %rax
+	movq	%rax, 40(%rsp)
+.Lpatch_both:
+	movw	%dx, 43(%rsp)
+	movl	$5, %ecx
+	movl	$2, %edx
+	movl	$5, %r8d
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

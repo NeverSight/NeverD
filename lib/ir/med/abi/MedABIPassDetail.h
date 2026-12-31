@@ -192,11 +192,16 @@ struct CallSetupStackJoin {
   uint16_t Bytes;
   std::vector<std::pair<int, CallSetupStackValue>> Args;
 };
+/// A write whose address is available at the call. Its first byte may
+/// lie inside a word initialized on each incoming path.
+struct CallSetupStackReload {
+  MedVar Address;
+  uint16_t ByteOffset = 0;
+};
 struct CallSetupStackJoins {
   std::vector<CallSetupStackJoin> Nodes;
   std::map<int64_t, size_t> Slots;
-  // Address of a common full store whose bytes were subsequently patched.
-  std::map<int64_t, MedVar> Reloads;
+  std::map<int64_t, CallSetupStackReload> Reloads;
 };
 
 /// One complete slot from the closest wide store in the call's own block.

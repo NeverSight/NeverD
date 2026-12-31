@@ -4565,9 +4565,26 @@ void recoverCallAbi(
           if (Store != ReachingStackStores.end() && WholeWord(Store->second))
             continue;
           // Read the actual word after the last byte update on each path.
-          // The full store supplying its address dominates the call.
+          // The address comes from a common initializer or a later patch.
           if (auto Read = StackJoins.Reloads.find(Offset);
               Read != StackJoins.Reloads.end()) {
+            auto [Address, Inside] = Read->second;
+            if (Inside) {
+              MedOp Base;
+              Base.Opcode = NdOp::INT_SUB;
+              Base.Addr = Op.Addr;
+              Base.OriginSeq = Op.OriginSeq;
+              Base.Output.Kind = MedVar::Temp;
+              Base.Output.Id = FreshId++;
+              Base.Output.TheArch = TheArch;
+              Base.Output.Size = CallLayout.SlotBytes;
+              Base.addInput(Address);
+              Base.addInput(
+                  MedVar::makeConst(Inside, CallLayout.SlotBytes,
+                                    ConstantAddressProvenance::Scalar));
+              Address = Base.Output;
+              CallLaneOps.push_back(std::move(Base));
+            }
             MedOp Load;
             Load.Opcode = NdOp::LOAD;
             Load.Addr = Op.Addr;
@@ -4576,7 +4593,7 @@ void recoverCallAbi(
             Load.Output.Id = FreshId++;
             Load.Output.TheArch = TheArch;
             Load.Output.Size = CallLayout.SlotBytes;
-            Load.addInput(Read->second);
+            Load.addInput(Address);
             ReachingStackStores.emplace(Offset, Load.Output);
             CallLaneOps.push_back(std::move(Load));
             continue;
@@ -4587,6 +4604,8 @@ void recoverCallAbi(
         }
         StackJoins.Slots.erase(StackJoins.Slots.lower_bound(Offset),
                                StackJoins.Slots.end());
+        StackJoins.Reloads.erase(StackJoins.Reloads.lower_bound(Offset),
+                                 StackJoins.Reloads.end());
       }
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
@@ -5481,6 +5500,11 @@ void recoverCallAbi(
 
         if (SlotIdx >= 0 && SlotIdx < MaxArgs) {
           const MedVar &SV = Prev.Inputs[1];
+          // The reload accounts for every write to this word. A narrow
+          // store must not replace it during the local scan.
+          if (JoinVariadicWords &&
+              StackJoins.Reloads.count(StackOff - SlotOff % StackSlotBytes))
+            continue;
           // Walk backwards: the first writer of each byte wins. Do not
           // reopen a slot already covered by a later whole-word store.
           // Whole stores normally require no byte map at all.
@@ -5504,6 +5528,10 @@ void recoverCallAbi(
               InSlot = 0;
             }
           }
+          // A store inside a slot can supply bytes for a complete value
+          // but cannot establish a separate scalar argument.
+          if (JoinVariadicWords && SlotOff % StackSlotBytes)
+            continue;
           int Lanes = StackSlotBytes > 0 && SV.Size > StackSlotBytes
                           ? (SV.Size + StackSlotBytes - 1) / StackSlotBytes
                           : 1;

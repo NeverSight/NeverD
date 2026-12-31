@@ -27432,6 +27432,11 @@ initialized word at the call. A missing or replaced initial store, an
 unspecified byte, a write spanning two words or a later local use
 prevents the read. The PE runs check both the changed byte and the
 unchanged bytes of that argument on both paths.
+`AStoreAtTheJoinCanPatchDistinctStackWords` also covers a two-byte
+update at the join. Check equal and different initial words, two
+overlapping updates, and a later scalar that covers one or both bytes.
+The PE fixture passes one of two full words with bytes three and four
+replaced. Compare the complete sums from the original and both C outputs.
 `ALocalVariadicCallCanJoinDifferentLengthLists` checks both orders of
 an unequal pair. `PassingWordsToALocalVariadicRoutine` calls the same
 instruction with one and two stack words. The longer path has to pass
