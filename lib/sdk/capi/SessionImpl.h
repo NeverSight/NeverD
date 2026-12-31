@@ -639,6 +639,9 @@ struct Session {
   std::optional<FunctionEntryIndex> EntryIndex;
   /// The first function listed at \p Entry.
   std::optional<size_t> functionIndexAt(va_t Entry);
+  /// The first exact match for a listing or annotation. A sorted list
+  /// answers these sparse queries without an image-wide hash table.
+  const FuncInfo *listedFunctionAt(va_t Entry);
   /// Address order for exact lookups without indexing the whole image.
   bool functionsInAddressOrder();
   struct FunctionOrderCheck {

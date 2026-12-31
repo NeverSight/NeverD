@@ -12868,6 +12868,31 @@ TEST_F(SessionCAPITest, NativeAnalysisPublishesRecoveredFunctions) {
   }
 }
 
+TEST_F(SessionCAPITest, ListingAndLLVMNotesChooseTheFirstExactAlias) {
+#if !defined(__linux__)
+  GTEST_SKIP() << "reads the engine's internal function list";
+#else
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Functions = {
+      {0x2000, 0, "first"}, {0x2000, 8, "second"}, {0x2010, 8, "third"}};
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions.front());
+  EXPECT_EQ(State.listedFunctionAt(0x2001), nullptr);
+  EXPECT_EQ(State.listedFunctionAt(0x2011), nullptr);
+  EXPECT_FALSE(State.EntryIndex);
+
+  // An edit can change the order and alias preference in place.
+  std::swap(State.Functions.front(), State.Functions.back());
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions[1]);
+  EXPECT_EQ(State.listedFunctionAt(0x2010), &State.Functions.front());
+  EXPECT_EQ(State.listedFunctionAt(0x2001), nullptr);
+  std::swap(State.Functions.front(), State.Functions.back());
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions.front());
+#endif
+}
+
 TEST_F(SessionCAPITest, MachOFunctionLookupAcceptsOneABIDecoration) {
   for (bool AArch64 : {false, true}) {
     for (const std::string Name : {"_entry", "__entry"}) {
@@ -15891,6 +15916,59 @@ TEST_F(SessionCAPITest, LLVMViewShowsTheFunctionInAModuleOfItsOwn) {
       << MainIR;
   EXPECT_NE(MainIR.find(" \"%d\\n\""), std::string::npos) << MainIR;
   EXPECT_NE(MainIR.find(" \"after printf\""), std::string::npos) << MainIR;
+#endif
+}
+
+TEST_F(SessionCAPITest, LLVMViewCanSeekAcrossAMultilineInstruction) {
+#if !defined(__linux__)
+  GTEST_SKIP() << "reads the engine's internal view of an LLVM function";
+#else
+  // A single switch spans several blocks of the line index. Its successor
+  // uses a mirror whose comment moved the whole definition down.
+  std::string IR = R"(@__nd_data_4000 = external global i64
+define i64 @choose(i32 %key) !neverd.rewrite.source-identity !0 {
+  switch i32 %key, label %skip [
+)";
+  for (size_t I = 0; I < 2 * neverd::sdk::kLLVMViewLineStride; ++I)
+    IR += "    i32 " + std::to_string(I) + ", label %read\n";
+  IR += R"(  ]
+read:
+  %v = load i64, ptr @__nd_data_4000
+  ret i64 %v
+skip:
+  ret i64 0
+}
+!0 = !{i32 1, i64 4096}
+)";
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  const auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  ASSERT_NE(Module, nullptr) << Diagnostic.getMessage().str();
+  const auto NoNote = [](neverd::va_t) { return std::string(); };
+  const auto View = neverd::sdk::renderLLVMFunctionView(
+      *Module->getFunction("choose"), neverd::BinaryImage(), NoNote, NoNote);
+  const llvm::StringRef Text(View.Text);
+  ASSERT_TRUE(Text.contains("switch i32"));
+  ASSERT_GT(View.DefinitionBegin, 0u);
+  EXPECT_EQ(View.PreludeLines,
+            Text.take_front(View.DefinitionBegin).count('\n'));
+  EXPECT_EQ(View.EpilogueLines,
+            Text.drop_front(View.DefinitionEnd).count('\n'));
+  std::vector<size_t> Starts;
+  for (size_t I = 0; I < Text.size(); ++I)
+    if (I == 0 || Text[I - 1] == '\n')
+      Starts.push_back(I);
+  ASSERT_EQ(View.LineCount, Starts.size());
+  EXPECT_EQ(View.lineOffset(Starts.size()), Text.size());
+  EXPECT_EQ(View.lineOffset(std::numeric_limits<size_t>::max()), Text.size());
+  for (size_t I = Starts.size(); I; --I)
+    EXPECT_EQ(View.lineOffset(I - 1), Starts[I - 1]);
+  ASSERT_FALSE(View.References.empty());
+  const auto &Load = View.References.back();
+  ASSERT_LT(Load.Line, Starts.size());
+  EXPECT_EQ(Load.Address, 0x4000u);
+  EXPECT_TRUE(
+      Text.drop_front(Starts[Load.Line]).trim().starts_with("%v = load"));
 #endif
 }
 

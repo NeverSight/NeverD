@@ -9106,6 +9106,9 @@ the GOT's mirror before the definition under a comment saying what it stands
 for, and name the `__libc_start_main` slot as the listing does; pages keep the prelude, epilogue and by-line references
 through small pages, a rename of the slot reaches the comment, and `main`'s
 strings read beside their references.
+`LLVMViewCanSeekAcrossAMultilineInstruction` reads the lines of a long
+switch in reverse order. It checks the physical positions, the prelude
+and epilogue counts and a reference after the switch.
 `LLVMViewMapsEachSpellingOfAMirrorToItsOwnOffset` renders a hand-written
 module: a mirror spelled at two offsets on one line, and on a call whose
 callee prints before its arguments, maps each spelling to its own address, and

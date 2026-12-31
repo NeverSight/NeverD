@@ -11307,10 +11307,13 @@ source identity. Data is named as the listing names it (user names, import
 slots with the suffix `DataNames.def` shares with the listing, debug and image
 symbols, strings). Each mirror's declaration goes under a comment that says
 which image bytes it stands for and which addresses the body reaches through
-it, from a walk of the body before printing; the annotation writer offers no
-hook before a global, so these comments go in after printing and every later
-offset moves by their length. Pages publish where the prelude ends and the epilogue
-begins, and, line by line, the image address each spelled global stands for.
+it, from a walk of the body before printing. The annotation writer has no
+hook before a global. The view assembles the annotated declarations in print
+order and adjusts the body offsets once. As it records references, it counts
+physical lines and saves an offset every `kLLVMViewLineStride` lines. A page
+seeks from the nearest preceding offset and reads the references on its
+lines in order. It publishes where the prelude ends and the epilogue begins
+and the image address each spelled global stands for.
 A mirror an instruction reaches at several offsets maps its spellings in
 printing order only when the counts agree, otherwise to its first byte. The
 rendered view is kept with the inspection module and dropped with the user's
