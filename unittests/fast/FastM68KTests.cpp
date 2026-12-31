@@ -1,0 +1,206 @@
+//===- FastM68KTests.cpp - Fast decompile on the 68000 --------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Check big-endian stack arguments and the integer result on the fast route.
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include "llvm/ADT/ArrayRef.h"
+
+#include <cstdint>
+#include <string>
+
+using namespace neverd;
+
+namespace {
+
+BinaryImage image(llvm::ArrayRef<uint8_t> Code) {
+  BinaryImage Image;
+  Image.Arch = Arch::M68K;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = 0x400000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.begin(), Code.end());
+  return Image;
+}
+
+TEST(FastM68K, ReturnsAnIntegerAndReadsStackWordsAboveTheReturnAddress) {
+  // moveq #-19,d0; rts
+  // move.l 4(sp),d0; addq.l #7,d0; rts
+  // move.l 4(sp),d0; move.l 8(sp),d1; add.l d1,d0; rts
+  const uint8_t Code[] = {0x70, 0xed, 0x4e, 0x75, 0x20, 0x2f, 0,    4,
+                          0x5e, 0x80, 0x4e, 0x75, 0x20, 0x2f, 0,    4,
+                          0x22, 0x2f, 0,    8,    0xd0, 0x81, 0x4e, 0x75};
+  const BinaryImage Image = image(Code);
+  const auto Refusal = fast::fastDecompileRefusal(Image);
+  ASSERT_FALSE(Refusal) << *Refusal;
+  fast::FastDecompileStats Stats;
+  const std::string Out = fasttest::decompile(Image,
+                                              {{Image.Entry, "constant"},
+                                               {Image.Entry + 4, "increment"},
+                                               {Image.Entry + 12, "sum"}},
+                                              &Stats);
+  EXPECT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_EQ(Stats.Instructions, 9u) << Out;
+  EXPECT_NE(Out.find("uint32_t constant()"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("uint32_t increment(uint32_t stack_4)"), std::string::npos)
+      << Out;
+  EXPECT_NE(Out.find("uint32_t sum(uint32_t stack_4, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Out)) << Out;
+  EXPECT_NE(Out.find("return stack_4 + stack_8;"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("__neverd_require_aligned"), std::string::npos) << Out;
+}
+
+TEST(FastM68K, ALoadedAddressStillNeedsTheWordAlignmentCheck) {
+  // movea.l 4(sp),a0; move.l (a0),d0; rts
+  const auto Image = image({0x20, 0x6f, 0, 4, 0x20, 0x10, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "through"}});
+  const std::string Check = "__neverd_require_aligned";
+  const auto First = Out.find(Check);
+  ASSERT_NE(First, std::string::npos) << Out;
+  EXPECT_EQ(Out.find(Check, First + 1), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("&stack_4"), std::string::npos) << Out;
+}
+
+TEST(FastM68K, ByteAndWordReadsNameTheirBigEndianArgument) {
+  // move.b 7(sp),d0; ext.w d0; ext.l d0; rts
+  // move.w 6(sp),d0; ext.l d0; rts
+  // movea.l sp,a0; movep.l 4(a0),d0; rts
+  const auto Image =
+      image({0x10, 0x2f, 0,    7,    0x48, 0x80, 0x48, 0xc0, 0x4e,
+             0x75, 0x30, 0x2f, 0,    6,    0x48, 0xc0, 0x4e, 0x75,
+             0x20, 0x4f, 1,    0x48, 0,    4,    0x4e, 0x75});
+  const auto Out =
+      fasttest::decompile(Image, {{Image.Entry, "byte_in"},
+                                  {Image.Entry + 10, "word_in"},
+                                  {Image.Entry + 18, "alternate"}});
+  EXPECT_EQ(Out.find("stack_7"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("stack_6"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("stack_a"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("alternate(uint32_t stack_4, uint32_t stack_8)"),
+            std::string::npos)
+      << Out;
+}
+
+TEST(FastM68K, APartialReplacementKeepsTheRestOfTheResult) {
+  // move.l 4(sp),d0; move.b 11(sp),d0; rts
+  // move.l 4(sp),d0; move.w 10(sp),d0; rts
+  const auto Image = image({0x20, 0x2f, 0, 4, 0x10, 0x2f, 0, 11, 0x4e, 0x75,
+                            0x20, 0x2f, 0, 4, 0x30, 0x2f, 0, 10, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(
+      Image, {{Image.Entry, "low_byte"}, {Image.Entry + 10, "low_word"}});
+  EXPECT_NE(Out.find("uint32_t low_byte("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("uint32_t low_word("), std::string::npos) << Out;
+}
+
+TEST(FastM68K, ABoundsCheckReadsTheResultWithoutReplacingIt) {
+  // move.l 4(sp),d0; andi.l #255,d0; chk.w #255,d0; rts
+  const auto Image =
+      image({0x70, 1, 0x4e, 0x75, 0x20, 0x2f, 0, 4,    0x02, 0x80,
+             0,    0, 0,    0xff, 0x41, 0xbc, 0, 0xff, 0x4e, 0x75});
+  const auto Text = fasttest::decompile(
+      Image, {{Image.Entry, "one"}, {Image.Entry + 4, "checked"}});
+  const auto Out = fasttest::functionText(Text, "checked");
+  EXPECT_NE(Out.find("uint32_t checked("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("return "), std::string::npos) << Out;
+}
+
+TEST(FastM68K, AByteWithoutAnEarlierDefinitionDoesNotReadTheEntryD0) {
+  // move.b 7(sp),d0; rts
+  const auto Image = image({0x10, 0x2f, 0, 7, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "low"}});
+  EXPECT_NE(Out.find("uint8_t low("), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("d0"), std::string::npos) << Out;
+}
+
+TEST(FastM68K, CallsUseTheStackBeforeTheSavedPC) {
+  // plus_one: move.l 4(sp),d0; addq.l #1,d0; rts
+  // frame: link.w a6,#-8; move.l 8(a6),-(sp); bsr.w plus_one
+  //        addq.l #4,sp; add.l 12(a6),d0; unlk a6; rts
+  // caller: move.l 4(sp),-(sp); bsr.w plus_one; addq.l #4,sp
+  //         addq.l #1,d0; rts
+  // again: bra.w plus_one
+  auto Image = image(
+      {0x20, 0x2f, 0,    4,    0x52, 0x80, 0x4e, 0x75, 0x4e, 0x56, 0xff, 0xf8,
+       0x2f, 0x2e, 0,    8,    0x61, 0,    0xff, 0xee, 0x58, 0x8f, 0xd0, 0xae,
+       0,    12,   0x4e, 0x5e, 0x4e, 0x75, 0x2f, 0x2f, 0,    4,    0x61, 0,
+       0xff, 0xdc, 0x58, 0x8f, 0x52, 0x80, 0x4e, 0x75, 0x60, 0,    0xff, 0xd2});
+  const auto Run = [&]() {
+    return fasttest::decompile(Image, {{Image.Entry, "plus_one"},
+                                       {Image.Entry + 8, "frame"},
+                                       {Image.Entry + 30, "caller"},
+                                       {Image.Entry + 44, "again"}});
+  };
+  const auto Out = Run();
+  const auto Frame = fasttest::functionText(Out, "frame");
+  EXPECT_NE(Frame.find("frame(uint32_t stack_4, uint32_t stack_8)"),
+            std::string::npos)
+      << Frame;
+  EXPECT_NE(Frame.find("plus_one(stack_4)"), std::string::npos) << Frame;
+  EXPECT_NE(Frame.find("+ stack_8;"), std::string::npos) << Frame;
+  EXPECT_NE(Out.find("return plus_one(stack_4) + 1;"), std::string::npos)
+      << Out;
+  EXPECT_NE(
+      fasttest::functionText(Out, "again").find("return plus_one(stack_4);"),
+      std::string::npos)
+      << Out;
+  Image.Format = BinaryFormat::Raw;
+  Image.ConventionFormat = BinaryFormat::ELF;
+  EXPECT_EQ(Run(), Out);
+}
+
+TEST(FastM68K, AHighByteAtTheSlotBaseIsNotALowByteParameter) {
+  // move.b 4(sp),d0; ext.w d0; ext.l d0; rts
+  const auto Image =
+      image({0x10, 0x2f, 0, 4, 0x48, 0x80, 0x48, 0xc0, 0x4e, 0x75});
+  const auto Out = fasttest::decompile(Image, {{Image.Entry, "high"}});
+  EXPECT_NE(Out.find("high(uint32_t stack_4)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("*(uint8_t *)&stack_4"), std::string::npos) << Out;
+}
+
+TEST(FastM68K, OddStackAccessKeepsTheCheckOnTheOriginalCore) {
+  // move.w 5(sp),d0; ext.l d0; rts
+  auto Image = image({0x30, 0x2f, 0, 5, 0x48, 0xc0, 0x4e, 0x75});
+  const auto Run = [&]() {
+    return fasttest::decompile(Image, {{Image.Entry, "unaligned"}});
+  };
+  const std::string Check = "__neverd_require_aligned";
+  const auto Early = Run();
+  EXPECT_NE(Early.find(Check), std::string::npos) << Early;
+  Image.Mode = InstructionMode::M68020;
+  const auto Later = Run();
+  EXPECT_EQ(Later.find(Check), std::string::npos) << Later;
+  EXPECT_NE(Later.find("(uint8_t *)&stack_4 + 1"), std::string::npos) << Later;
+}
+
+TEST(FastM68K, RawCodeHasNoImplicitSystemVArgumentLayout) {
+  // move.l 4(sp),d0; rts
+  auto Image = image({0x20, 0x2f, 0, 4, 0x4e, 0x75});
+  Image.Format = BinaryFormat::Raw;
+  Image.ConventionFormat = BinaryFormat::Unknown;
+  const auto Why = fast::fastDecompileRefusal(Image);
+  ASSERT_TRUE(Why);
+  EXPECT_NE(Why->find("--platform=sysv"), std::string::npos) << *Why;
+  Image.ConventionFormat = BinaryFormat::ELF;
+  EXPECT_FALSE(fast::fastDecompileRefusal(Image));
+}
+
+TEST(FastM68K, TruncatedExtensionIsNotLiftedAsACompleteInstruction) {
+  // move.l #imm,d0 with only the high word.
+  auto Image = image({0x20, 0x3c, 0x12, 0x34});
+  fast::FastDecompileStats Stats;
+  const auto Out =
+      fasttest::decompile(Image, {{Image.Entry, "short_move"}}, &Stats);
+  EXPECT_EQ(Stats.LeftOut, 1u) << Out;
+  EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+}
+
+} // namespace

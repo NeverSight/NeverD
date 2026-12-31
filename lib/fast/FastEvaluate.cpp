@@ -20,6 +20,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/LowIR.h"
@@ -3437,11 +3438,32 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         Read.push_back(V);
       }
+      // A check such as CHK can examine a computed result before the
+      // return. If the instruction only tests that value and updates
+      // flags, its one read does not make the result a scratch value.
+      // Keep the check itself, including its dependency on the value.
+      if (BeforeRead.Instruction == Instruction && BeforeRead.Reads == 1 &&
+          BeforeRead.Place == 0 && (BeforeRead.Uses & ResultWritten) &&
+          onlyChecksForAFault(Which) &&
+          llvm::all_of(Ops, [&](const WalkOp &Step) {
+            if (&Step == &Op)
+              return true;
+            if (!isPure(Step.Opcode))
+              return false;
+            if (Step.Output.isTemp())
+              return true;
+            uint32_t Cell = 0;
+            unsigned Within = 0;
+            return Step.Output.isReg() &&
+                   Registers.locate(Step.Output.Offset, Cell, Within) &&
+                   Registers.TruthValued[Cell];
+          }))
+        forgetResultRead(0);
       if (Which == Intrinsic::RequireAligned && Read.size() == 2 &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (const std::optional<uint64_t> Alignment =
                 Values.asConstant(Read[1]);
-            Alignment && knownAligned(Read[0], *Alignment))
+            Alignment && knownAligned(address(Read[0]), *Alignment))
           continue;
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {

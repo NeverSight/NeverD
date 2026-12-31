@@ -38,6 +38,7 @@ add_neverd_component_library(NeverDFast
   ARM/FastARMRegisters.cpp
   MIPS/FastMIPSIntrinsics.cpp
   MIPS/FastMIPSJumpTables.cpp
+  M68K/FastM68KRegisters.cpp
   MIPS/FastMIPSRegisters.cpp
   PowerPC/FastPowerPCJumpTables.cpp
   PowerPC/FastPowerPCRegisters.cpp

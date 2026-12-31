@@ -8760,6 +8760,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         if (const auto Use = SlotBytes.find(At); Use != SlotBytes.end())
           Bytes = std::max<unsigned>(
               Bytes, std::min<unsigned>(Use->second.Widest, Word));
+      // An argument has the width named here, even when the body
+      // only reads a byte of it. A byte at the high address of a
+      // big-endian word is its low byte, not another stack argument.
+      if (!Registers.LittleEndian && Bytes > 1)
+        for (unsigned Byte = 0; Byte < Bytes; ++Byte) {
+          auto Part = SlotBytes.find(At + Byte);
+          if (Part == SlotBytes.end())
+            continue;
+          auto &Use = Part->second;
+          if (!Byte) {
+            if (Use.Bytes != Bytes)
+              Use.Bytes = 0;
+          } else if (Use.Widest <= Bytes - Byte && !Use.Span) {
+            Use.Container = At;
+            Use.Inside = true;
+          }
+        }
       type(Bytes);
       Text.push_back(' ');
       slot(At);

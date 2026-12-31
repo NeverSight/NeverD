@@ -29025,6 +29025,7 @@
         "Linked ELF, PE and Mach-O images for x86, x86-64, ARM, Thumb and AArch64",
         "Raw x86 and ARM code with a loader-selected platform",
         "Relocatable native objects with mapped sections and loader relocation evidence",
+        "Linked M68K ELF images and raw M68K code with an explicit System V calling convention",
         "Linked MIPS ELF images in either byte order, including n32 and classic MIPS III o32 with wide registers",
         "Linked 32-bit and 64-bit PowerPC ELF images in either byte order",
         "Linked 32-bit and 64-bit RISC-V ELF images",
@@ -29720,6 +29721,127 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastARMTests.cpp",
           "filter": "FastARM.ReadsARMAndThumbInEachLinkedImageFormat",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReturnsAnIntegerAndReadsStackWordsAboveTheReturnAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ALoadedAddressStillNeedsTheWordAlignmentCheck",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ByteAndWordReadsNameTheirBigEndianArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.APartialReplacementKeepsTheRestOfTheResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ABoundsCheckReadsTheResultWithoutReplacingIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AByteWithoutAnEarlierDefinitionDoesNotReadTheEntryD0",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.CallsUseTheStackBeforeTheSavedPC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AHighByteAtTheSlotBaseIsNotALowByteParameter",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.OddStackAccessKeepsTheCheckOnTheOriginalCore",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.RawCodeHasNoImplicitSystemVArgumentLayout",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.TruncatedExtensionIsNotLiftedAsACompleteInstruction",
           "platforms": [
             "darwin",
             "linux",

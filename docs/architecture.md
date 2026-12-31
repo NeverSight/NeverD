@@ -19324,9 +19324,13 @@ state transport.
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
 linked ELF, PE or Mach-O image for x86, x86-64, ARM (including Thumb) and
-AArch64. They also read linked MIPS, PowerPC, RISC-V, SPARC, Xtensa and AVR
-ELF images. Mapped
-raw x86 and ARM code uses the platform identified or selected at load time.
+AArch64. They also read linked M68K, MIPS, PowerPC, RISC-V, SPARC, Xtensa
+and AVR ELF images. Mapped raw x86 and ARM code uses the platform
+identified or selected at load time. Raw M68K code needs an explicit
+`--platform=sysv` when it follows the System V convention. On M68K the
+first integer argument starts four bytes above the entry stack pointer.
+A byte read at the start of that argument takes its most significant byte.
+The route keeps the enclosing word and the byte offset in the expression.
 For a relocatable object, the loader supplies the mapped sections and
 relocation evidence. An unresolved instruction operand affects its own
 function. EVM and Solana SBF use their VM instruction semantics and C

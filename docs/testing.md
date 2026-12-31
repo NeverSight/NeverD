@@ -18423,8 +18423,14 @@ calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
+
+`FastM68K` compares ELF with raw System V code. Check both ends of a
+big-endian stack argument, a partial result write, a direct call with a
+frame and a tail jump. A word read at an odd stack offset keeps its
+alignment check on the 68000. A pointer loaded from an aligned stack
+slot still needs its own check.
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the

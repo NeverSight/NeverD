@@ -3026,7 +3026,10 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
     const uint64_t Start =
         Offset > First ? static_cast<uint64_t>(Offset - First) : 0;
     const uint64_t Low = Start / Word;
-    if (Offset >= First && Start % Word == 0 && Size < Word && Low < Count)
+    // A narrow argument must occupy the low bytes of its slot. On a
+    // big-endian machine a read at the slot base takes its high bytes.
+    if (Registers.LittleEndian && Offset >= First && Start % Word == 0 &&
+        Size < Word && Low < Count)
       Widest[Low] = std::max<uint8_t>(Widest[Low], static_cast<uint8_t>(Size));
     else
       for (uint64_t K = Low; K < Count; ++K)
@@ -3527,7 +3530,19 @@ void Worker::resultShape(fast::Value V, Summary &Out) const {
                       Values.signedConstant(L.B) < 0
                 : Values.knownTrailingZeros(
                       Old, fast::limits::kMaxAlignmentDepth) >= L.Size * 8u;
-    if (L.Size < Int && !Part) {
+    // A whole argument loaded into the result register and then
+    // patched in its low bytes supplies the high bytes too. Values
+    // that only preserve an old destination were handled by lowOnly.
+    const ValueNode &Base = Values.node(Old);
+    const bool StackWord =
+        Registers.ListsStackArguments && Base.Kind == ValueKind::Load &&
+        Base.Aux == 0 && Base.Size == Cell &&
+        Base.Size == Registers.stackWord() && Values.isStack(Base.A) &&
+        Values.stackOffset(Base.A) >= Registers.StackArgumentsAtEntry &&
+        (Values.stackOffset(Base.A) - Registers.StackArgumentsAtEntry) %
+                Base.Size ==
+            0;
+    if (L.Size < Int && !Part && !StackWord) {
       Shape.leaves(L.Size);
       return;
     }
@@ -4369,6 +4384,10 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
 
 std::optional<std::string>
 neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
+  if (Image.Arch == Arch::M68K && Image.Format == BinaryFormat::Raw &&
+      Image.abiFormat() != BinaryFormat::ELF)
+    return std::string("fast decompile needs a calling convention for raw "
+                       "M68K code. Use --platform=sysv for System V code");
   switch (Image.Arch) {
 #define NEVERD_FAST_TARGET(Id, Model) case Arch::Id:
 #include "FastTargets.def"

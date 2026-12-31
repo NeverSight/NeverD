@@ -874,6 +874,7 @@ bool x64WindowsUserImportPositions(const BinaryImage &Image,
                                    RegisterModel::DeclaredPositions &Positions);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
+RegisterModel m68kRegisterModel(const BinaryImage &Image);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
 RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
