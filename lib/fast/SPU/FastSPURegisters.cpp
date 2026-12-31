@@ -50,6 +50,9 @@ namespace {
 constexpr unsigned kMaxSaves = fast::limits::kMaxHeldSlots;
 constexpr uint64_t kSaved = spu::kFPSCR + spu::kQuadwordBytes;
 constexpr unsigned kSavedCell = (kSaved - spu::word(0)) / spu::kWordBytes;
+// One value may have to cross the split inside an event branch. It is
+// only read within the same instruction and is never a physical input.
+constexpr uint64_t kBranchTarget = kSaved + kMaxSaves * spu::kQuadwordBytes;
 
 bool independentLeaf(const BinaryImage &Image, va_t At, size_t &Budget) {
   Decoder Dec;
@@ -282,18 +285,48 @@ bool settleSPU(ExploredFunction &Function, const FunctionGraph &Graph,
 
 } // namespace
 
+void neverd::fast::holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp> Ops) {
+  if (Ops.size() < 3)
+    return;
+  auto &Address = Ops.front();
+  auto &Transfer = Ops.back();
+  if ((Transfer.Opcode != NdOp::INDIR_BR &&
+       Transfer.Opcode != NdOp::INDIR_CALL) ||
+      Transfer.NumInputs != 1 || Address.Opcode != NdOp::INT_AND ||
+      !Address.Output.isTemp() || Address.Output.Size != spu::kWordBytes ||
+      Transfer.Inputs[0] != Address.Output || Address.NumInputs != 2 ||
+      !Address.Inputs[0].isReg() || Ops[1].Opcode != NdOp::COPY ||
+      Ops[1].Output != Address.Inputs[0])
+    return;
+  // BISLED can overwrite the target register with its link on both
+  // paths. Repeating the mask in the taken part would use the new PC.
+  // Give the old masked target its own cell across the guard.
+  for (const auto &Op : Ops.drop_front().drop_back()) {
+    if (Op.Output == Address.Output)
+      return;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I] == Address.Output)
+        return;
+  }
+  Address.Output = NdVar::reg(kBranchTarget, spu::kWordBytes);
+  Transfer.Inputs[0] = Address.Output;
+}
+
 RegisterModel neverd::fast::spuRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Image.Arch);
   Model.Convention = Image.abiFormat();
-  Model.Ranges.push_back({spu::word(0),
-                          kSaved + kMaxSaves * spu::kQuadwordBytes, 0,
-                          spu::kWordBytes});
+  Model.Ranges.push_back(
+      {spu::word(0), kBranchTarget + spu::kWordBytes, 0, spu::kWordBytes});
   // A conditional indirect transfer jumps over its own return or branch
   // when the test fails.
   Model.GuardsInstructions = true;
   Model.SettleGraph = settleSPU;
   Model.bindConvention();
+  uint32_t Target;
+  unsigned Within;
+  if (Model.locate(kBranchTarget, Target, Within))
+    Model.CellNames.emplace_back(Target, "branch_target");
   for (unsigned L = 0; L < kMaxSaves * spu::kWordsPerRegister; ++L)
     Model.CallPreserved[kSavedCell + L] = 1;
   // A signature can name fewer arguments than the SPU can pass. Keep the

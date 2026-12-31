@@ -1951,6 +1951,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // Anything else under a condition is two parts: the jump over
           // it, one byte long, and the rest, which is what runs. Nothing
           // the rest reads may come from before the jump but registers.
+          if (Image.Arch == Arch::SPU)
+            holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp>(Ops).slice(
+                Insn.First, Insn.Count));
           llvm::SmallVector<NdVar, 8> Written;
           bool Changes = false;
           // A value the rest reads that was made before the jump, as the

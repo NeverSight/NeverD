@@ -402,6 +402,33 @@ TEST(FastSPU, LastArgumentRegisterCanBeALocal) {
   EXPECT_EQ(Out.find("r74"), std::string::npos) << Out;
 }
 
+TEST(FastSPU, InterruptEventUsesTheTargetFromBeforeTheLink) {
+  for (uint32_t Word : {0x35600183u, 0x35640183u, 0x35680183u}) {
+    SCOPED_TRACE(Word);
+    // bisled $3,$3; bi $0. An open target is a runtime jump. The
+    // other path returns the newly written link.
+    const auto Image = spuWords({Word, 0x35000000});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "resume"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    const auto Test = Out.find("neverd_spu_external_event()");
+    const auto Branch = Out.find("goto *branch_target;");
+    ASSERT_NE(Branch, std::string::npos) << Out;
+    EXPECT_LT(Test, Branch) << Out;
+    const auto Capture = Out.find("branch_target = r3 & 0x3fffc");
+    ASSERT_LT(Capture, Branch) << Out;
+    EXPECT_LT(Out.find("r3 = ", Capture), Branch) << Out;
+    EXPECT_NE(Out.find("return "), std::string::npos) << Out;
+    const auto Change = Out.find("neverd_spu_set_interrupts(");
+    if (Word == 0x35600183)
+      EXPECT_EQ(Change, std::string::npos) << Out;
+    else {
+      EXPECT_LT(Test, Change) << Out;
+      EXPECT_LT(Change, Branch) << Out;
+    }
+  }
+}
+
 TEST(FastSPU, InterruptReturnRequiresNoCallerSignature) {
   // iretd $6; invalid word
   const auto Image = spuWords({0x35480300, 0x01a04000});

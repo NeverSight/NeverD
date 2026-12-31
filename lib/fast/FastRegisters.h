@@ -881,6 +881,9 @@ RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel m68kRegisterModel(const BinaryImage &Image);
 RegisterModel spuRegisterModel(const BinaryImage &Image);
+/// Keep an indirect target live when a guarded SPU instruction
+/// overwrites its source with the link before taking either path.
+void holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp> Ops);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
 RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
