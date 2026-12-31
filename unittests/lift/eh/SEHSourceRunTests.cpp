@@ -573,6 +573,22 @@ TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
     }
 }
 
+/// A Win64 callback faults either before or after it replaces a stack
+/// argument's pointee. The filter and handler must see the same slot.
+TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"callback_filter.c", "callback_slot.c"},
+                                "0 3 1 1122184455617783 99b8bbccddee3300\n"
+                                "0 15 0 1130184455613383 99aabbccddeeff00\n"
+                                "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
+                                "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
+                                "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
 /// A byte result can follow a call that did not define RAX. The same byte
 /// write on a word result must preserve everything above it.
 TEST(SEHSourceRuns, AByteWriteKeepsExactlyTheResultItsCallerReads) {

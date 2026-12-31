@@ -27388,6 +27388,13 @@ pointer and the reloaded slot, then check all bytes of both objects.
 checks the forwarded stack suffix and rejects an overwritten source,
 a changed first register, a gap or an incomplete restore.
 
+`SEHSourceRuns.AWin64FilterSeesTheSlotAtTheFaultingLoad` exercises
+the same transfer inside a protected call. A load can fault before
+the callback writes anything or after it changes a byte and replaces
+the slot. The filter records what it reads and changes another byte.
+The handler writes through the same slot. Check both complete words
+and the pointer identity after recovery and after a normal return.
+
 `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo` builds the
 same two-filter case for Win32 at all three levels. It checks a normal
 return and both choices of the eight-byte value on a fault. The inner
