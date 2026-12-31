@@ -96,6 +96,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86PlainFloating.h"
@@ -6402,6 +6403,12 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
               Op.Inputs[0].isConst() &&
               Image->PPC32PLTGOTDisplacements.contains(Op.Inputs[0].ConstVal))
             throw LowToMedConversionError("PPC32 PIC PLT call requires SSA");
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      for (const auto &B : Func.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INDIR_CALL)
+            throw LowToMedConversionError("SPU source callback requires SSA");
     Func.SkippedSSA = true;
     if (isPowerPC(TheArch) || TheArch == Arch::AArch64 || TheArch == Arch::SPU)
       materializePredicatedEffects(Func, Low);
@@ -6671,9 +6678,11 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
     modelArmDivModCalls(Func);
     debugVerifyMedFunc(Func, "modelArmDivModCalls");
 
+    spu::CallbackEntries SPUCallbacks;
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
         SourceReturnProjectionEnabled)
       spu::prepareFrameCalls(Func, SourceCalleeFunctions, NextVarId,
+                             SPUCallbacks,
                              [&](const NdVar &V) { return ndVarToMedVar(V); });
 
     splitEntryLoopHeader(Func);
@@ -7087,6 +7096,8 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
+    if (!SPUCallbacks.empty())
+      spu::bindCallbackInputs(Func);
     detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry,
              Bindings.ForCallSignature);
     if (XenBridge)
@@ -7316,10 +7327,13 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
         SourceReturnProjectionEnabled && !Func.SkippedSSA)
       preserveAArch64KernelStores(Func);
     if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
-        SourceReturnProjectionEnabled &&
-        spu::projectMemory(Func, SourceCalleeFunctions)) {
-      runDce(Func);
-      debugVerifyMedFunc(Func, "projectSPUMemory");
+        SourceReturnProjectionEnabled) {
+      bool Changed = spu::projectMemory(Func, SourceCalleeFunctions);
+      Changed |= spu::dispatchCallbacks(Func, SPUCallbacks);
+      if (Changed) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "projectSPUMemory");
+      }
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

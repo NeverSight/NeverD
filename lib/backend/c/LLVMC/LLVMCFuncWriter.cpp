@@ -11515,14 +11515,15 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
 }
 
 namespace {
+bool isCallIdentifierByte(char C) { return llvm::isAlnum(C) || C == '_'; }
+
 /// Whether \p Text prints \p Call just once. A longer name that ends in
 /// the same spelling is another call.
 bool printedOnce(llvm::StringRef Text, llvm::StringRef Call) {
-  const auto Identifier = [](char C) { return llvm::isAlnum(C) || C == '_'; };
   bool Seen = false;
   for (size_t At = Text.find(Call); At != llvm::StringRef::npos;
        At = Text.find(Call, At + 1)) {
-    if (At && Identifier(Text[At - 1]))
+    if (At && isCallIdentifierByte(Text[At - 1]))
       continue;
     if (Seen)
       return false;
@@ -11530,6 +11531,65 @@ bool printedOnce(llvm::StringRef Text, llvm::StringRef Call) {
   }
   return Seen;
 }
+
+/// A simple call starts with an identifier and contains just the pair
+/// of parentheses around its arguments. Index these raw byte ranges
+/// lazily, preserving the spelling test even in comments or literals.
+class PrintedCalls {
+public:
+  explicit PrintedCalls(llvm::StringRef Text) : Text(Text) {}
+
+  bool once(llvm::StringRef Call) {
+    if (!simple(Call))
+      return printedOnce(Text, Call);
+    if (Lookups++ == ::neverd::limits::backend::kLLVMCIndexSimpleCallsAfter)
+      index();
+    if (!Repeated)
+      return printedOnce(Text, Call);
+    const auto It = Repeated->find(Call);
+    return It != Repeated->end() && !It->second;
+  }
+
+private:
+  static bool simple(llvm::StringRef Call) {
+    const size_t Open = Call.find('(');
+    return Open != llvm::StringRef::npos && Open != 0 && Call.ends_with(")") &&
+           llvm::all_of(Call.take_front(Open), isCallIdentifierByte) &&
+           Call.drop_front(Open + 1).drop_back().find_first_of("()") ==
+               llvm::StringRef::npos;
+  }
+
+  void index() {
+    auto &Seen = Repeated.emplace();
+    size_t Open = llvm::StringRef::npos;
+    for (size_t I = 0; I != Text.size(); ++I) {
+      if (Text[I] == '(') {
+        Open = I;
+      } else if (Text[I] == ')' && Open != llvm::StringRef::npos) {
+        size_t Start = Open;
+        while (Start && isCallIdentifierByte(Text[Start - 1]))
+          --Start;
+        if (Start != Open) {
+          auto [At, Added] = Seen.try_emplace(Text.slice(Start, I + 1), false);
+          if (!Added)
+            At->second = true;
+          if (Seen.size() >
+              ::neverd::limits::backend::kMaxLLVMCIndexedCallSpellings) {
+            // An incomplete index cannot prove uniqueness. Use the exact
+            // text search for the rest of this rendering.
+            Repeated.reset();
+            return;
+          }
+        }
+        Open = llvm::StringRef::npos;
+      }
+    }
+  }
+
+  llvm::StringRef Text;
+  size_t Lookups = 0;
+  std::optional<llvm::DenseMap<llvm::StringRef, bool>> Repeated;
+};
 
 // Optimization can append a split precondition block containing try.begin
 // after its protected body. Restore that entry's lexical position only when
@@ -12176,7 +12236,7 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
     bool Misprinted = false;
     if (Render < limits::kMaxLLVMCFunctionRenders) {
       std::string Storage;
-      std::optional<llvm::StringRef> Plain;
+      std::optional<PrintedCalls> Plain;
       for (const llvm::Value *Value : Analysis.Inlinable) {
         const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value);
         if (!Call || llvm::isa<llvm::IntrinsicInst>(Call) ||
@@ -12192,9 +12252,9 @@ void LLVMCWriter::writeFunctionProjection(llvm::Function &Fn) {
         // Most statements need no occurrence check. Strip navigation
         // markers only when a printed call needs the plain body.
         if (!CallText.empty() && !Plain)
-          Plain = SourceRecorder ? SourceRecorder->plain(Text, Storage)
-                                 : llvm::StringRef(Text);
-        if (CallText.empty() || !printedOnce(*Plain, CallText))
+          Plain.emplace(SourceRecorder ? SourceRecorder->plain(Text, Storage)
+                                       : llvm::StringRef(Text));
+        if (CallText.empty() || !Plain->once(CallText))
           Misprinted |= StatementCalls.insert(Call).second;
       }
     }

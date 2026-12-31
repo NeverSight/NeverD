@@ -14,8 +14,11 @@
 #define NEVERD_LIFT_SPU_SPUFRAME_H
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/lift/SPU/SPURegisters.h"
+
+#include <utility>
 
 namespace neverd::spu {
 
@@ -103,6 +106,37 @@ void enterFrame(Sequence &Ops, va_t Address, Bind Register, Temp MakeTemp,
                           sizeof(Intrinsic)));
   Enter.addInput(Constant(nextPC(Address), kWordBytes));
   Enter.addInput(Stack);
+}
+
+// A staged value overrides one word of the new device frame. Words
+// without a definition at this call are supplied by that frame.
+template <class Sequence, class Word, class Scalar>
+void stageCallWord(Sequence &Ops, va_t Address, unsigned Index, Word Value,
+                   Scalar Constant) {
+  auto &Stage = Ops.emplace_back();
+  Stage.Opcode = NdOp::INTRINSIC;
+  Stage.Addr = Address;
+  Stage.addInput(Constant(static_cast<uint64_t>(Intrinsic::SPUCallWord),
+                          sizeof(Intrinsic)));
+  Stage.addInput(Constant(kFirstArgumentWord + Index, kWordBytes));
+  Stage.addInput(Value);
+}
+
+// A local-store PC has no native function pointer representation.
+// Keep the ordinary scalar r3 result and the original call identity.
+template <class Operation, class ReadConstant, class Scalar>
+bool projectCallback(Operation &Op, ReadConstant Bits, Scalar Constant) {
+  if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1)
+    return false;
+  auto Callback = Op;
+  Callback.Opcode = NdOp::INTRINSIC;
+  Callback.addInput(Op.Inputs[0]);
+  Callback.Inputs[0] = Constant(
+      static_cast<uint64_t>(Intrinsic::SPUCallIndirect), sizeof(Intrinsic));
+  if (!effect(Intrinsic::SPUCallIndirect)->matches(Arch::SPU, Callback, Bits))
+    return false;
+  Op = std::move(Callback);
+  return true;
 }
 
 template <class Sequence, class Scalar>

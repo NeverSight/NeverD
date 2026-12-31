@@ -13,9 +13,12 @@
 #define NEVERD_LIB_IR_MED_LOWER_SPU_FRAME_H
 
 #include "neverd/Common.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <bitset>
+#include <cstdint>
 #include <map>
 
 namespace neverd {
@@ -25,10 +28,16 @@ struct NdVar;
 struct LowFunc;
 
 namespace spu {
+struct CallbackInputs {
+  std::bitset<kArgumentWords> Written;
+  bool FromEntry = true;
+};
+using CallbackEntries = std::map<uint32_t, CallbackInputs>;
 void prepareFrameCalls(MedFunc &Func,
                        const std::map<va_t, const LowFunc *> *Callees,
-                       int &Next,
+                       int &Next, CallbackEntries &Callbacks,
                        llvm::function_ref<MedVar(const NdVar &)> Bind);
+bool dispatchCallbacks(MedFunc &Func, const CallbackEntries &Callbacks);
 bool projectMemory(MedFunc &Func,
                    const std::map<va_t, const LowFunc *> *Callees);
 }

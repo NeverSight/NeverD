@@ -148,8 +148,9 @@ struct State : IntegerLiftState {
     const bool Link = Code == Opcode::BRSL || Code == Opcode::BRASL ||
                       Code == Opcode::BISL || Event;
     if (Link) {
-      write(D.rt(),
-            {NdVar::codeAddress(nextPC(Addr), Width), imm(0), imm(0), imm(0)});
+      // The register receives a local-store byte offset. Its use as
+      // data, including BRSL to the next instruction, is numerical.
+      write(D.rt(), {imm(nextPC(Addr)), imm(0), imm(0), imm(0)});
       if (Flow.Opcode == NdOp::COPY)
         return true;
     }
