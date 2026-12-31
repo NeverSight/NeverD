@@ -3755,7 +3755,9 @@ TEST(HighControlFlowSemantics, SharedOrderedComparisonsRemainObservable) {
     HighFunc F;
     auto Memory = HighExpr::makeLoad(local(0), NdType::makeInt(8),
                                      NdMemoryOrdering::Acquire);
-    auto Shared = Memory;
+    auto Identity =
+        HighExpr::makeBinop(NdOp::INT_ADD, Memory, HighExpr::makeConst(0, 8));
+    auto Shared = Identity;
     for (unsigned I = 0; I < 512; ++I) {
       Shared = HighExpr::makeBinop(NdOp::INT_ADD, Shared, local(1));
       auto Compare = HighExpr::makeBinop(NdOp::INT_LESS, Shared,
@@ -3769,10 +3771,23 @@ TEST(HighControlFlowSemantics, SharedOrderedComparisonsRemainObservable) {
       EXPECT_EQ(Statement.RetVal->Op, NdOp::INT_LESS);
       EXPECT_TRUE(Statement.RetVal->hasOrderedMemoryAccess());
     }
-    // Effect facts are specific to this invocation, not persistent node
-    // annotations. Removing the ordering permits the next pass to fold.
+    const auto &First = Reverse ? F.Body.back() : F.Body.front();
+    ASSERT_EQ(First.RetVal->Operands.size(), 2u);
+    auto Sum = First.RetVal->Operands.front();
+    ASSERT_EQ(Sum->Operands.size(), 2u);
+    EXPECT_EQ(Sum->Operands.front(), Identity);
+    // Each pass recomputes ordering. An ordinary load allows x + 0 to
+    // simplify to x, but evaluating x is still required even for x <u 0.
     Memory->MemoryOrdering = NdMemoryOrdering::None;
-    simplifyAllExprs(F.Body);
+    EXPECT_TRUE(simplifyAllExprs(F.Body));
+    EXPECT_EQ(Sum->Operands.front(), Memory);
+    for (const auto &Statement : F.Body) {
+      EXPECT_EQ(Statement.RetVal->Op, NdOp::INT_LESS);
+      EXPECT_FALSE(Statement.RetVal->hasOrderedMemoryAccess());
+    }
+    // Only the all-local tree permits dropping the entire operand.
+    Sum->Operands.front() = local(0);
+    EXPECT_TRUE(simplifyAllExprs(F.Body));
     for (const auto &Statement : F.Body) {
       EXPECT_EQ(Statement.RetVal->Kind, ExprKind::Const);
       EXPECT_EQ(Statement.RetVal->ConstVal, 0U);
