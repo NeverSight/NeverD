@@ -5247,13 +5247,16 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   if (!Inner)
     return {};
   std::optional<va_t> Target;
+  bool HeldNarrowLiteral = false;
   if (Inner->Kind == ExprKind::Const) {
     // A number is no address, and a literal shows its text itself.
     if (isPlainNumber(*Inner))
       return {};
-    if (auto Text = stringLiteral(Inner->ConstVal);
-        Text && !objectOutgrowsLiteral(Inner->ConstVal, *Text))
-      return {};
+    if (auto Text = stringLiteral(Inner->ConstVal)) {
+      if (!objectOutgrowsLiteral(Inner->ConstVal, *Text))
+        return {};
+      HeldNarrowLiteral = !Text->empty() && Text->front() == '"';
+    }
     Target = Inner->ConstVal;
     if (Inner->Type && Inner->Type->Size == Opts.Image->getPointerSize())
       if (auto Text =
@@ -5274,6 +5277,16 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
   if (auto Text = Count ? imageCountedStringComment(Opts.Image, *Target, *Count)
                         : imageStringComment(Opts.Image, *Target))
     return " /* " + *Text + " */";
+  // The complete object still owns the address. Its known first string
+  // may be too short for discovery ("%d\n"). Quote only the stored text,
+  // keeping comment delimiters escaped and explicit counts authoritative.
+  if (HeldNarrowLiteral && !Count)
+    if (const auto Stored =
+            imageCString(Opts.Image, *Target, SharedRelocations);
+        Stored && Stored->UnitBytes == 1 && Stored->Bytes > 1)
+      if (auto Text =
+              imageCountedStringComment(Opts.Image, *Target, Stored->Bytes - 1))
+        return " /* " + *Text + " */";
   return {};
 }
 

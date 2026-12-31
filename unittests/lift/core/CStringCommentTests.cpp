@@ -137,6 +137,42 @@ TEST(CStringComments, CommentsStayInsideTheirDelimiters) {
   EXPECT_FALSE(imageStringComment(&Img, TextVA));
 }
 
+TEST(CStringComments, ShortTextCanAnnotateAnEscapingAddress) {
+  auto Img = stringImage();
+  auto &Bytes = Img.Segments.front().Data;
+  put(Bytes, 0, {'%', 'd', '\n', 0, '*', '/', 0, 0xB4});
+  // A blind scan should still ignore these short prefixes.
+  EXPECT_FALSE(imageStringComment(&Img, RodataVA));
+  EXPECT_FALSE(imageStringComment(&Img, RodataVA + 4));
+  HighFunc F;
+  F.Name = "show";
+  F.Entry = TextVA;
+  F.ReturnType = NdType::makeVoid();
+  for (va_t At : {RodataVA, RodataVA + 4}) {
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "inspect", 0x1100,
+        {HighExpr::makeConst(At, 8, ConstantAddressProvenance::DataAddress)});
+    F.Body.push_back(std::move(Call));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  for (bool Comments : {true, false}) {
+    Options.EmitComments = Comments;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(Source.find("inspect(\""), NotFound) << Source;
+    EXPECT_NE(Source.find("_bytes[4]"), NotFound) << Source;
+    EXPECT_EQ(Source.find(" /* \"%d\\n\" */") != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find(" /* \"* /\" */") != NotFound, Comments) << Source;
+    EXPECT_EQ(Source.find("/* \"*/"), NotFound) << Source;
+  }
+}
+
 TEST(CStringComments, ANumberArgumentReadsNoString) {
   // In an image loaded at zero a count such as 0x1000 lies among the image's
   // sections. An argument that prints as a number names no string, whatever
