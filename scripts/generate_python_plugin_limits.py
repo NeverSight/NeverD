@@ -16,6 +16,7 @@ OUTPUT = Path("pluginsdk/python/neverd_plugin/_limits.py")
 # Native definitions remain the authority. Bind only contracts Python checks;
 # equal numeric values do not make independent request limits interchangeable.
 BINDINGS = (
+    ("include/neverd/sdk/Limits.h", "kMaxCodeViewPageLines", "MAX_CODE_VIEW_PAGE_LINES"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchInputBytes", "MAX_SOURCE_PATCH_INPUT_BYTES"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchMappings", "MAX_SOURCE_PATCH_MAPPINGS"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchCompilerArguments", "MAX_SOURCE_PATCH_COMPILER_ARGUMENTS"),

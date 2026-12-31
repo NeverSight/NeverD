@@ -833,6 +833,47 @@ class SessionTests(unittest.TestCase):
         with self.assertRaisesRegex(NeverDError, "unsupported execution profile"):
             session.cpu_capabilities()
 
+    def test_function_pages_keep_native_json_and_report_errors(self) -> None:
+        from neverd_plugin import NeverDError, Session
+
+        host = mock.Mock()
+        session = Session(object(), _native=_FakeNativeBridge(), _host=host)
+        entry = (1 << 64) - 8
+        page = {"instructions": [], "next_address": None, "lift_complete": False}
+        view = {"partial": True, "text": "x", "complete": True, "rows": []}
+        host.owned_string.side_effect = [json.dumps(page), json.dumps(view)]
+        self.assertEqual(session.function_disasm(entry, 0, 4, options=1), page)
+        self.assertEqual(session.ir_view(entry, "llvmc", 3, 7), view)
+        self.assertEqual(host.owned_string.call_args_list, [
+            mock.call("neverd_function_disasm_json", mock.ANY, entry, 0, 4, 1),
+            mock.call("neverd_ir_view_json", mock.ANY, entry, b"llvmc", 3, 7),
+        ])
+        for read in (lambda: session.function_disasm(entry, 0, 1),
+                     lambda: session.ir_view(entry, "low", 0, 1)):
+            host.owned_string.side_effect = [None, "not available", "{"]
+            with self.assertRaisesRegex(NeverDError, "not available"):
+                read()
+            with self.assertRaisesRegex(NeverDError, "invalid"):
+                read()
+
+    def test_function_pages_reject_invalid_abi_arguments_before_dispatch(self) -> None:
+        from neverd_plugin import Session
+
+        host = mock.Mock()
+        session = Session(object(), _native=_FakeNativeBridge(), _host=host)
+        for args in ((-1, 0, 1), (0, 1 << 64, 1), (0, 0, 1 << 31)):
+            with self.assertRaises(ValueError):
+                session.function_disasm(*args)
+        with self.assertRaises(ValueError):
+            session.function_disasm(0, 0, 1, options=-1)
+        for args in ((0, "", 0, 1), (0, "low\0", 0, 1), (-1, "med", 0, 1),
+                     (0, "high", -1, 1), (0, "c", 0, 1 << 64)):
+            with self.assertRaises(ValueError):
+                session.ir_view(*args)
+        with self.assertRaises(TypeError):
+            session.ir_view(0, "fast", False, 1)
+        host.owned_string.assert_not_called()
+
     def test_decompile_and_ir_surface_empty_native_failures(self) -> None:
         from neverd_plugin import NeverDError, Session
 

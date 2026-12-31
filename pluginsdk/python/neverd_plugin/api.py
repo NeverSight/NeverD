@@ -919,6 +919,40 @@ class Session:
         )
         return _decode_json("disassembly", value)
 
+    def function_disasm(
+        self, function: int, first_address: int, max_insns: int, *, options: int = 0
+    ) -> object:
+        """Page recovered instructions by address, not a linear decode.
+
+        Start at zero. Continue at the returned next_address until it is null.
+        lift_complete describes reachable lifting, not indirect target coverage.
+        """
+        return self._json(
+            "neverd_function_disasm_json",
+            "function disassembly",
+            _unsigned("function", function, 64),
+            _unsigned("first_address", first_address, 64),
+            _c_int("max_insns", max_insns, minimum=0),
+            _unsigned("options", options, 32),
+        )
+
+    def ir_view(
+        self, function: int, representation: str, offset: int, limit: int
+    ) -> object:
+        """Read a native IR or source page at a zero-based rendered line.
+
+        Follow next_offset. A complete final page can still be partial or
+        left_out. Representation support and page limits belong to the SDK.
+        """
+        return self._json(
+            "neverd_ir_view_json",
+            "IR view",
+            _unsigned("function", function, 64),
+            _utf8_argument("representation", representation, allow_empty=False),
+            _size_t("offset", offset),
+            _size_t("limit", limit),
+        )
+
     def instruction_ir(self, function: int, address: int) -> object:
         """Return the recovered LowIR execution unit at a physical instruction start."""
         return self._json(

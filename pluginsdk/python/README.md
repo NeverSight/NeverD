@@ -48,6 +48,21 @@ Complete session operations before leaving the block. Exiting destroys this
 session even if loading fails. Decoded JSON remains ordinary Python data.
 Borrowed views that need the session expire with it.
 
+For a recovered native function, call
+`session.function_disasm(entry, 0, count, options=1)` for the first page
+with control-flow facts. Continue at `int(page["next_address"], 16)` until
+`next_address` is null. Unlike `disassemble`, these pages skip unreached
+bytes. `lift_complete` does not guarantee every indirect target is resolved.
+
+Use `session.ir_view(entry, representation, 0, limit)` to page rendered
+lines, for example `low`, `med`, `high`, `c`, `llvmc` or `fast`. Continue at
+`next_offset` and concatenate `text` without separators. Both methods
+return the decoded native JSON. Check the mapping status before reading
+rows: unsupported views can lack text. A final page (`complete`) can still
+report a `partial` listing or a Fast `left_out` reason. Row addresses are
+navigation anchors, not complete expression provenance. For an end-to-end
+example, see the [offline function corpus](../../docs/function-corpus.md).
+
 `Execution` manages a persistent guest independently of an analysis session.
 Supply the same configuration and module catalogue as the execution CLI.
 An embedded plugin can use the current host. A standalone caller must pass
