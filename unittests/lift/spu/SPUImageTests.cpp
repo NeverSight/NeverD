@@ -568,8 +568,8 @@ TEST(SPUImage, SourceKeepsChannelOrderStatusAndStopBoundaries) {
                      0x76870183, 0x73000003, 0x3e000183, 0x35000000,
                      // rchcnt $4,$ch24; rchcnt $3,$ch24; a $3,$3,$4; bi $0
                      0x01e00c04, 0x01e00c03, 0x18010183, 0x35000000,
-                     // wrch $ch28,$3; stop 0x102; invalid encoding
-                     0x21a00e03, 0x00000102, 0x01a04000});
+                     // wrch $ch126,$3; stop 0x102; invalid encoding
+                     0x21a03f03, 0x00000102, 0x01a04000});
   auto Image = ELFLoader().loadBuffer(File.buffer());
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   addFunction(*Image, 0, 16, "forward_event");
@@ -607,7 +607,7 @@ quad neverd_spu_rdch(unsigned channel) {
     return event;
 }
 void neverd_spu_wrch(unsigned channel, quad value) {
-    path = path * 10 + (channel == 28 ? 2 : 9);
+    path = path * 10 + (channel == 28 ? 2 : channel == 126 ? 4 : 9);
     saved = value;
 }
 unsigned neverd_spu_rchcnt(unsigned channel) {
@@ -623,7 +623,8 @@ _Noreturn void neverd_spu_stop(unsigned code) {
 }
 int main(void) {
     event = (quad)0xf1234567u << 96 | (quad)0x33333333u << 32 | 5;
-    if (forward_event() != 1 || path != 123 || saved != event)
+    if (forward_event() != 1 || path != 123 ||
+        saved != (quad)0xf1234567u << 96)
         return 1;
     if (discard_event() != 37 || path != 1231)
         return 2;
@@ -640,8 +641,63 @@ int main(void) {
         send_and_stop(event);
         return 6;
     }
-    if (signal_code != 0x102 || saved != event || path != 1231332)
+    if (signal_code != 0x102 || saved != event || path != 1231334)
         return 7;
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, CellMailboxesTransferOnlyThePreferredWord) {
+  ImageFile File;
+  File.instructions({// wrch $ch28,$3; wrch $ch30,$4; il $3,42; bi $0
+                     0x21a00e03, 0x21a00f04, 0x40801503, 0x35000000,
+                     // rdch $3,$ch29; orx $3,$3; bi $0
+                     0x01a00e83, 0x3e000183, 0x35000000,
+                     // rdch $3,$ch127; orx $3,$3; bi $0
+                     0x01a03f83, 0x3e000183, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 16, "send_mail");
+  addFunction(*Image, 16, 12, "read_mail");
+  addFunction(*Image, 28, 12, "read_other");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 3u);
+    for (const auto &F : R.MedFuncs) {
+      ASSERT_EQ(F.Params.size(), F.Name == "send_mail" ? 2u : 0u) << F.Name;
+      for (const auto &P : F.Params)
+        EXPECT_EQ(P.Size, spu::kWordBytes) << F.Name;
+    }
+    checkSource(*Image, R, LLVM, R"c(
+typedef unsigned __int128 quad;
+static unsigned path;
+static quad first, second;
+void neverd_spu_wrch(unsigned channel, quad value) {
+    path = path * 10 + (channel == 28 ? 1 : channel == 30 ? 2 : 9);
+    if (channel == 28) first = value;
+    if (channel == 30) second = value;
+}
+quad neverd_spu_rdch(unsigned channel) {
+    path = path * 10 + (channel == 29 ? 3 : channel == 127 ? 4 : 9);
+    return (quad)0x81234560u << 96 | (quad)1 << 64 | (quad)2 << 32 | 4;
+}
+int main(void) {
+    if (send_mail(0x80000001u, 0xabcdu) != 42 || path != 12 ||
+        first != (quad)0x80000001u << 96 || second != (quad)0xabcdu << 96)
+        return 1;
+    if (read_mail() != 0x81234560u || path != 123)
+        return 2;
+    if (read_other() != 0x81234567u || path != 1234)
+        return 3;
     return 0;
 }
 )c");

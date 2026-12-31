@@ -165,9 +165,9 @@ TEST(FastSPU, ControlEffectsStopBeforeAnUnreachableInstruction) {
   }
 }
 
-TEST(FastSPU, AChannelWriteBeforeAStopConsumesTheWholeRegister) {
-  // wrch $ch28,$3; stop 0x102; invalid encoding
-  const auto Image = spuWords({0x21a00e03, 0x00000102, 0x01a04000});
+TEST(FastSPU, AnUnspecifiedChannelWidthKeepsTheWholeRegister) {
+  // wrch $ch126,$3; stop 0x102; invalid encoding
+  const auto Image = spuWords({0x21a03f03, 0x00000102, 0x01a04000});
   fast::FastDecompileStats Stats;
   const std::string Out = fasttest::decompile(Image, {{0, "finish"}}, &Stats);
   ASSERT_EQ(Stats.LeftOut, 0u) << Out;
@@ -178,6 +178,19 @@ TEST(FastSPU, AChannelWriteBeforeAStopConsumesTheWholeRegister) {
   ASSERT_NE(End, std::string::npos) << Out;
   EXPECT_LT(Out.find("neverd_spu_wrch("), End) << Out;
   EXPECT_EQ(Out.find("return "), std::string::npos) << Out;
+}
+
+TEST(FastSPU, BothOutboundMailboxesTakeOnlyThePreferredWord) {
+  // wrch $ch28,$3 or wrch $ch30,$3; stop 0x102
+  for (uint32_t Word : {0x21a00e03u, 0x21a00f03u}) {
+    SCOPED_TRACE(Word);
+    const auto Image = spuWords({Word, 0x00000102});
+    fast::FastDecompileStats Stats;
+    const auto Out = fasttest::decompile(Image, {{0, "finish"}}, &Stats);
+    ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+    EXPECT_NE(Out.find("finish(uint32_t r3)"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("neverd_spu_wrch("), std::string::npos) << Out;
+  }
 }
 
 TEST(FastSPU, ReturnCarryIsAnUnsignedWordComparison) {

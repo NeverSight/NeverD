@@ -33,6 +33,12 @@ namespace {
 
 using Words = std::array<NdVar, kWordsPerRegister>;
 
+// Cell Broadband Engine Architecture v1.02, pp. 139-141. These channels
+// transfer 32 bits. Keep all four slots for unspecified channel widths.
+constexpr unsigned kOutboundMailbox = 28;
+constexpr unsigned kInboundMailbox = 29;
+constexpr unsigned kOutboundInterruptMailbox = 30;
+
 std::optional<Instruction> checked(const cs_insn &I) {
   if (I.illegal || !validPC(I.address) || I.size != kInstructionBytes)
     return std::nullopt;
@@ -265,19 +271,29 @@ struct State : IntegerLiftState {
       return true;
     }
     case Opcode::MTSPR:
-    case Opcode::WRCH:
-      emitVoidIntrinsic(D.opcode() == Opcode::MTSPR
-                            ? Intrinsic::SPUWriteSpecial
-                            : Intrinsic::SPUWriteChannel,
+      emitVoidIntrinsic(Intrinsic::SPUWriteSpecial,
                         {imm(D.ra()), quadword(D.rt())});
       return true;
+    case Opcode::WRCH: {
+      const bool Mailbox =
+          D.ra() == kOutboundMailbox || D.ra() == kOutboundInterruptMailbox;
+      const auto Value = Mailbox ? pack({lane(D.rt()), imm(0), imm(0), imm(0)})
+                                 : quadword(D.rt());
+      emitVoidIntrinsic(Intrinsic::SPUWriteChannel, {imm(D.ra()), Value});
+      return true;
+    }
     case Opcode::MFSPR:
     case Opcode::RDCH: {
       NdVar V = makeTemp(kQuadwordBytes);
       emitIntrinsic(D.opcode() == Opcode::MFSPR ? Intrinsic::SPUReadSpecial
                                                 : Intrinsic::SPUReadChannel,
                     V, {imm(D.ra())});
-      write(D.rt(), unpack(V));
+      if (D.opcode() == Opcode::RDCH && D.ra() == kInboundMailbox) {
+        const auto First = slice(V, kQuadwordBytes - kWordBytes, kWordBytes);
+        write(D.rt(), {First, imm(0), imm(0), imm(0)});
+      } else {
+        write(D.rt(), unpack(V));
+      }
       return true;
     }
     case Opcode::RCHCNT: {
