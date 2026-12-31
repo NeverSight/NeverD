@@ -85,8 +85,14 @@ public:
   private:
     const PDBTypeStream &Types;
     PDBStreamBytes::Room Copy;
-    /// The cursor can walk forward without a run lookup in [At, NextRun).
-    uint32_t At = 0, Offset = 0, NextRun = 0;
+    /// Last record returned. A seek resets Length before walking a run.
+    uint32_t At = 0, Offset = 0, Length = 0;
+    /// Index of the first run after At in Types.Runs. Zero before a read
+    /// and after a failed walk.
+    uint32_t NextRun = 0;
+    /// The rest of the file block after the last record. Never points
+    /// into Copy, which a split prefix or record can overwrite.
+    llvm::ArrayRef<uint8_t> Tail;
   };
 
 private:

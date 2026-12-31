@@ -24,7 +24,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <iterator>
 #include <utility>
 
 using namespace neverd;
@@ -161,27 +160,51 @@ std::optional<CVType> PDBTypeStream::Reader::find(TypeIndex Type) {
   const uint32_t Index = Type.getIndex();
   if (Index < Types.First || Index >= Types.Past)
     return std::nullopt;
-  if (Index < At || Index >= NextRun) {
-    const auto Next =
-        llvm::upper_bound(Types.Runs, Index, [](uint32_t I, const RunStart &R) {
-          return I < R.Type;
-        });
-    const RunStart &Run = *std::prev(Next);
+  const auto &Runs = Types.Runs;
+  if (Index < At || (NextRun < Runs.size() && Index >= Runs[NextRun].Type)) {
+    // Sorted signature requests usually cross a single run. Read its
+    // recorded offset directly, even if the last record was in another block.
+    if (Index >= At &&
+        (NextRun + 1 == Runs.size() || Index < Runs[NextRun + 1].Type)) {
+      ++NextRun;
+    } else {
+      const auto Next =
+          llvm::upper_bound(Runs, Index, [](uint32_t I, const RunStart &R) {
+            return I < R.Type;
+          });
+      NextRun = static_cast<uint32_t>(Next - Runs.begin());
+    }
+    const RunStart &Run = Runs[NextRun - 1];
     At = Run.Type;
     Offset = Run.Offset;
-    NextRun = Next == Types.Runs.end() ? Types.Past : Next->Type;
+    Length = 0;
+    Tail = {};
   }
-  llvm::ArrayRef<uint8_t> Block;
-  for (;;) {
-    const uint32_t Bytes = Types.recordBytes(Offset, Copy, Block);
+  if (Index == At && Length)
+    return CVType(Types.read(Offset, Length, Copy));
+
+  // An in-order query can start after the last record, in the same
+  // mapped block. A seek starts at the run's first prefix.
+  auto Block = Tail;
+  uint32_t Pos = Offset + Length;
+  const uint32_t Start = Length ? At + 1 : At;
+  for (uint32_t Current = Start;; ++Current) {
+    const auto Before = Block;
+    const uint32_t Bytes = Types.recordBytes(Pos, Copy, Block);
     if (Bytes == 0) {
       NextRun = 0;
       return std::nullopt;
     }
-    if (At == Index)
-      return CVType(Types.read(Offset, Bytes, Copy));
-    Offset += Bytes;
-    ++At;
+    if (Current == Index) {
+      At = Index;
+      Offset = Pos;
+      Length = Bytes;
+      Tail = Block;
+      if (Bytes <= Before.size())
+        return CVType(Before.take_front(Bytes));
+      return CVType(Types.read(Pos, Bytes, Copy));
+    }
+    Pos += Bytes;
   }
 }
 
@@ -208,10 +231,14 @@ uint32_t PDBTypeStream::recordBytes(uint32_t Offset, PDBStreamBytes::Room &Copy,
   if (Prefix.empty())
     return 0;
   const uint32_t Bytes = read16le(Prefix.data()) + sizeof(uint16_t);
-  if (Bytes < sizeof(RecordPrefix) || Bytes > RecordBytes - Offset)
+  if (Bytes < sizeof(RecordPrefix))
     return 0;
-  Block = Block.drop_front(std::min<size_t>(Block.size(), Bytes));
-  return Bytes;
+  if (Bytes <= Block.size()) {
+    Block = Block.drop_front(Bytes);
+    return Bytes;
+  }
+  Block = {};
+  return Bytes <= RecordBytes - Offset ? Bytes : 0;
 }
 
 void PDBTypeStream::readRuns(const llvm::pdb::PDBFile &File,
