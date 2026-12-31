@@ -9365,9 +9365,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               result["rows"].size() > limit)
             throw Error("invalid_engine_result",
                         "Invalid bounded IR view page");
-          if (representation == "fast") {
-            // The listing gives display aliases to dummy engine names. Load
-            // the aliases only when one of those identifiers occurs here.
+          // Keep the SDK spelling on a preview. Building the listing just
+          // to look up a display alias can delay the analysis snapshot.
+          if (representation == "fast" && !preview) {
+            // Load the aliases only for a dummy identifier in the text.
             const CodeEdits::FunctionAliases *aliases = nullptr;
             std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
             auto renamed = renameIdentifiers(

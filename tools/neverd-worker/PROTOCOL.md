@@ -1328,7 +1328,8 @@ answer from what is kept and prepare nothing.
 
 On a worker advertising `fast_preview`, a `decompile` request for `fast` with
 `fast_preview:true` tries only the current native body under an instruction
-limit. The reply marks the page `function_only:true`. Its call facts may differ
+limit. The reply marks the page `function_only:true`. A preview keeps SDK names
+without loading the listing for display aliases. Its call facts may differ
 from those of the program. It cannot be combined with `function_only` or
 `bounded_fast`. An unavailable preview is an error and never starts analysis
 of the program. A separate read with `bounded_fast:true` requests only an exact

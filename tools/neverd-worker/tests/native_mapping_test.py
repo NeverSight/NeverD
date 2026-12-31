@@ -148,6 +148,19 @@ def fast_preview(executable, directory):
         ordinary = client.call("decompile", request)
         assert ordinary["status"] == "ok", ordinary
         assert "function_only" not in ordinary["payload"], ordinary
+        # The preview uses SDK names even when a listing already exists.
+        # The program page still supplies its display alias and the same map.
+        function = client.call("functions")["payload"]["items"][0]
+        assert function["address"] == hex(entry), function
+        assert function["engine_name"].startswith("sub_"), function
+        assert function["name"] == "start", function
+        assert function["engine_name"] + "()" in page["text"], page
+        assert "start()" in ordinary["payload"]["text"], ordinary
+        assert page["rows"] == ordinary["payload"]["rows"], page
+        warm = client.call("decompile", {**request, "fast_preview": True})
+        assert warm["status"] == "ok", warm
+        assert warm["payload"]["text"] == page["text"], warm
+        assert warm["payload"]["rows"] == page["rows"], warm
 
 
 def fast_view_read_ahead(executable, directory, legacy):

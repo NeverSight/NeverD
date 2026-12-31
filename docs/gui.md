@@ -1074,7 +1074,8 @@ when it can establish the same text and instruction map independently.
 
 While that read is pending, a blank window may first show **Fast preview ·
 current function only**. This is one page from the selected native function.
-Its call and return information may change when the program's text arrives.
+A preview uses the engine's names. The program page applies display aliases
+and may revise call and return information.
 The preview stops at its instruction limit. The window keeps waiting for
 the program page if the preview is unavailable. Changing functions drops
 the old request. The program page replaces the preview and follows any
