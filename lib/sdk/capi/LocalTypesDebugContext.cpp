@@ -7,6 +7,7 @@
 #include "LocalTypesDebugContext.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -1385,9 +1386,12 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
     // spell uintptr_t, is the header's: a local type of the name, as a
     // system's header library gives, would define it again, as another
     // type where the header's is long and the local type's int64_t.
-    if (fromCHeader(Record->SourceName))
-      continue;
+    // A record of a vector type's name is the program's: its tag is no
+    // header's name.
     const types::LocalType *Local = Types->find(Record->SourceName);
+    if (fromCHeader(Record->SourceName) &&
+        !(Local && Local->Record && isIntrinsicVectorName(Record->SourceName)))
+      continue;
     // A name the unit only spells.
     const bool Spelled =
         !Record->IsEnum && !Record->Size && Record->FieldDisplayNames.empty();
@@ -1786,6 +1790,12 @@ LocalTypesDebugContext::resolveFunction(va_t Addr) const {
 }
 
 std::optional<FunctionSym>
+LocalTypesDebugContext::resolveCallee(va_t Entry) const {
+  return declared(Entry) ? resolveFunction(Entry)
+                         : undeclared(Entry, /*Called=*/true);
+}
+
+std::optional<FunctionSym>
 LocalTypesDebugContext::resolveCallSignature(va_t Entry) const {
   if (DeclarationReads)
     DeclarationReads->note(Entry);
@@ -1799,8 +1809,10 @@ bool LocalTypesDebugContext::hidesPrototype(va_t Entry) const {
   return Function && !Function->PrototypeLibrary.empty();
 }
 
-std::optional<FunctionSym> LocalTypesDebugContext::undeclared(va_t Addr) const {
-  std::optional<FunctionSym> Function = Inner.resolveFunction(Addr);
+std::optional<FunctionSym>
+LocalTypesDebugContext::undeclared(va_t Addr, bool Called) const {
+  std::optional<FunctionSym> Function =
+      Called ? Inner.resolveCallee(Addr) : Inner.resolveFunction(Addr);
   const bool AtEntry = Function && Function->Addr == Addr;
   // A declaration of the program's own describes its build.
   if (AtEntry && (Function->ReturnType || !Function->Params.empty()))

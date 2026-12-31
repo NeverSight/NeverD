@@ -100,6 +100,7 @@
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
 #include "neverd/ir/med/X86/X86ReturnSlot.h"
+#include "neverd/ir/med/X86/X86ScalarSigns.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -1858,6 +1859,31 @@ void LowToMedConverter::bindIntegerCall(
   }
 }
 
+void LowToMedConverter::bindVariadicCall(MedOp &MOp,
+                                         llvm::ArrayRef<uint16_t> Named) {
+  const CallArgumentConvention *Convention =
+      callArgumentConvention(TargetArch, TargetFormat);
+  const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+  const llvm::ArrayRef<uint64_t> Registers = TRI.integerParamRegs(TargetFormat);
+  const size_t Slots =
+      Convention && Convention->RegparmOnlyForInternalCalls
+          ? 0
+          : std::min<size_t>(Registers.size(), kTrackedArgSlots);
+  size_t Count = std::min(Named.size(), Slots);
+  for (size_t I = Count; I < Slots; ++I)
+    if (DispatchCallSetup[I])
+      Count = I + 1;
+  for (size_t I = 0; I < Count; ++I)
+    MOp.addInput(ndVarToMedVar(NdVar::reg(
+        Registers[I], I < Named.size() ? Named[I] : TRI.PointerSize)));
+  MOp.CalleeVariadicFrom = static_cast<int8_t>(Named.size());
+  MOp.CalleeRegisterArgs = static_cast<int8_t>(Count);
+  // The fixed stack prefix is a minimum, including untouched tail-call
+  // inputs; the rest is recovered from setup without an upper bound.
+  MOp.CalleeStackArgs =
+      Named.size() > Slots ? static_cast<int8_t>(Named.size()) : 0;
+}
+
 void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
                                                 const LowOp &LOp,
                                                 bool TailCall) {
@@ -1865,7 +1891,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       LOp.NumInputs == 0)
     return;
   if (MOp.NumInputs == 1 &&
-      (CallSiteIntegerArguments || CallSiteFloatingArguments)) {
+      (CallSiteIntegerArguments || CallSiteFloatingArguments ||
+       CallSiteVariadicArguments)) {
     const SourceCallOccurrenceKey Site{
         LOp.Addr, LOp.Seq, LOp.Opcode,
         LOp.Inputs[0].isConst() ? std::optional<va_t>(LOp.Inputs[0].Offset)
@@ -1882,6 +1909,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       if (const auto I = CallSiteFloatingArguments->find(Site);
           I != CallSiteFloatingArguments->end()) {
         bindScalarCall(Block, MOp, LOp, I->second, TailCall);
+        return;
+      }
+    if (!Explicit && CallSiteVariadicArguments)
+      if (const auto I = CallSiteVariadicArguments->find(Site);
+          I != CallSiteVariadicArguments->end()) {
+        bindVariadicCall(MOp, I->second);
         return;
       }
   }
@@ -2005,23 +2038,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
   if (Convention && Convention->ImportArgumentsFromPrototype &&
       CallEntryVariadicArguments && MOp.NumInputs == 1)
     if (const auto V = CallEntryVariadicArguments->find(ArgumentsKey);
-        V != CallEntryVariadicArguments->end()) {
-      const auto &Prefix = V->second;
-      MOp.CalleeVariadicFrom = static_cast<int8_t>(Prefix.size());
-      const int8_t RegisterSlots =
-          Convention->RegparmOnlyForInternalCalls ? 0 : Slots;
-      int8_t Count = std::min<int>(Prefix.size(), RegisterSlots);
-      for (int8_t I = Count; I < RegisterSlots; ++I)
-        if (DispatchCallSetup[I])
-          Count = I + 1;
-      for (int8_t I = 0; I < Count; ++I)
-        MOp.addInput(ndVarToMedVar(NdVar::reg(
-            ArgRegs[I], I < Prefix.size() ? Prefix[I] : TRI.PointerSize)));
-      MOp.CalleeRegisterArgs = Count;
-      // The fixed stack prefix is a minimum, including untouched tail-call
-      // inputs; the rest is recovered from setup without an upper bound.
-      MOp.CalleeStackArgs = Prefix.size() > RegisterSlots ? Prefix.size() : 0;
-    }
+        V != CallEntryVariadicArguments->end())
+      bindVariadicCall(MOp, V->second);
   if (((Convention && Convention->ImportArgumentsFromPrototype) ||
        TargetArch == Arch::PPC32 || TargetArch == Arch::PPC32LE) &&
       CallEntryFloatingArguments && MOp.NumInputs == 1)
@@ -3028,6 +3046,7 @@ MedFunc LowToMedConverter::convertFunction(
         !CallVariadicFrom->empty()) ||
        (Convention->VariadicImportArgumentsInRegisters && Image) ||
        (CallEntryVariadicArguments && !CallEntryVariadicArguments->empty()) ||
+       (CallSiteVariadicArguments && !CallSiteVariadicArguments->empty()) ||
        // A call through a function-pointer variable passes what its caller
        // set in a slot the variable's first routine ignores (bindCall).
        (CallArgumentSources && !CallArgumentSources->empty()));
@@ -5314,6 +5333,12 @@ MedFunc LowToMedConverter::convertFunction(
         x86::bindI386GotData(Func, Low, *Image, *GOT);
         Func.I386GetPcModels.clear();
       }
+
+    // A mask that changes a scalar's sign says how wide the scalar is, which
+    // ABI discovery then finds for the parameter it arrived in.
+    if (Image && readX86SignMasks(Func, TheArch, Fmt, *Image,
+                                  [this] { return allocVarId(); }))
+      debugVerifyMedFunc(Func, "readX86SignMasks");
 
     // A selection a dominating branch decides takes its arm before ABI
     // discovery, so the arm it never takes reads no register: `bsf` keeps

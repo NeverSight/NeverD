@@ -371,6 +371,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
   FunctionIdentifiers.clear();
   FunctionIdentifierNames.clear();
+  OrdinaryFunctions.clear();
   FunctionSymbolNames.clear();
   HeaderRoutineCopies.clear();
   FunctionSources.clear();
@@ -577,6 +578,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                      GlobalIdentifierAllocator.allocate(CName, "nd_function"))
             .first;
     FunctionIdentifierNames.insert(Entry->second);
+    noteFunctionSymbol(Entry->second, FunctionSymbolNames.at(&Fn));
   }
   for (const auto &Function : Mod)
     for (const auto &Block : Function)
@@ -595,6 +597,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           GlobalIdentifierAllocator.allocate(CName, "nd_import");
       CallableImportIdentifiers.emplace(&Global, Identifier);
       CallableImportSymbols.emplace(Identifier, CName.str());
+      noteFunctionSymbol(Identifier, CName);
     } else if (Global.isDeclaration() && !Global.getName().empty() &&
                data_symbol::isMarked(Global) &&
                !CallableGlobalDeclarations.count(&Global) &&
@@ -616,6 +619,19 @@ void LLVMCWriter::requireCSpelling(const llvm::Function &Callee) const {
     return;
   throw std::runtime_error("LLVM intrinsic has no C spelling: " +
                            Callee.getName().str());
+}
+
+const MsvcCallee *LLVMCWriter::msvcMember(llvm::StringRef Identifier) const {
+  if (OrdinaryFunctions.contains(Identifier))
+    return nullptr;
+  return msvcCallee(Identifier, Opts.Format, Opts.ItaniumCxxABI);
+}
+
+void LLVMCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
+                                     llvm::StringRef Symbol) const {
+  if (const MsvcCallee *Member = msvcMember(Identifier);
+      Member && !isMsvcCallee(*Member, Symbol))
+    OrdinaryFunctions.insert(Identifier);
 }
 
 std::string LLVMCWriter::functionIdentifier(const llvm::Function &Fn) const {
@@ -851,6 +867,11 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     return GlobalIdentifierAllocator.holds(Name) ||
            EmittedGlobalNames.count(Name) || DeclaredCalleeNames.count(Name);
   };
+  // A name that a header the unit includes may give another meaning too.
+  const auto SpelledByTag = [&](const std::string &Name) {
+    return Held(Name) || libc::isKnownFunction(Name) ||
+           libc::headerOfDataObject(Name) || isIntrinsicVectorName(Name);
+  };
   // A record only pointers name, which no definition below completes, is
   // declared incomplete, as HighC declares it, unless a function of the
   // unit or of a C library has its name: it is spelled by its tag
@@ -863,8 +884,7 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       const auto Known = Definitions.Tags.find(Tag);
       const char *Keyword =
           Known != Definitions.Tags.end() && Known->second ? "union" : "struct";
-      if (Held(Tag) || libc::isKnownFunction(Tag) ||
-          libc::headerOfDataObject(Tag)) {
+      if (SpelledByTag(Tag)) {
         // A pointer in a prototype and a cast in its caller need the same
         // tag at file scope.
         OS << Keyword << " " << Tag << ";\n";
@@ -911,8 +931,10 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     throw std::runtime_error(llvm::toString(std::move(Error)));
   // Whole-parameter typedefs can survive even when no library call
   // remains to request their header. Reuse the identifier inventory.
-  if (Words.count("size_t") || Words.count("ptrdiff_t"))
+  if (Words.count("size_t") || Words.count("ptrdiff_t") ||
+      Words.count("wchar_t"))
     OS << "#include <stddef.h>\n";
+  OS << characterTypeAliases(Words.count("char16_t"), Words.count("char32_t"));
   std::vector<TypeRef> Named;
   // Both record callbacks observe the original lexicographic order.
   llvm::sort(Ordered);
@@ -996,8 +1018,7 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
                   Definitions.Enumerations.end());
   DeclareIncomplete(Typedefs);
   for (const std::string &Name : Spelled)
-    if (Held(Name) || libc::isKnownFunction(Name) ||
-        libc::headerOfDataObject(Name)) {
+    if (SpelledByTag(Name)) {
       const char *Keyword = Definitions.Tags[Name] ? "union" : "struct";
       OS << Keyword << " " << Name << ";\n";
       spellTagUses(Text, Name, Keyword);
@@ -3824,13 +3845,22 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
                                Fn.hasExternalWeakLinkage());
         continue;
       }
-    if (const MsvcCallee *Msvc =
-            msvcCallee(Name, Opts.Format, Opts.ItaniumCxxABI)) {
+    if (const MsvcCallee *Msvc = msvcMember(Name)) {
       // Its `this` names its class record, which the unit declares
-      // incomplete first, as HighC does.  A name the unit gives a function
-      // or an object of its own is that, not a type.
+      // incomplete first, as HighC does: the class the debug information
+      // names, else the one its own name spells.  A name the unit gives a
+      // function or an object of its own is that, not a type.
+      std::string Stem = Name;
+      if (const auto Stated = debugFunction(Fn);
+          Stated && !Stated->Params.empty() &&
+          Stated->Params[0].first == "this")
+        if (const TypeRef &This = Stated->Params[0].second;
+            This && This->Kind == NdTypeKind::Ptr && This->Pointee &&
+            This->Pointee->Kind == NdTypeKind::Struct &&
+            !This->Pointee->SourceName.empty())
+          Stem = This->Pointee->SourceName + "_" + Msvc->Match.str();
       if (const std::string Record =
-              cNamedTypeSpelling(msvcSyntheticRecord(Name, *Msvc));
+              cNamedTypeSpelling(msvcSyntheticRecord(Stem, *Msvc));
           !Record.empty() && !GlobalIdentifierAllocator.holds(Record) &&
           !EmittedGlobalNames.count(Record) &&
           SyntheticRecords.insert(Record).second)
@@ -3840,7 +3870,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
             return Type->isFloatingPointTy() || Type->isVectorTy();
           })) {
         OS << msvcSyntheticPrototype(
-            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall);
+            Name, *Msvc, Opts.TheArch == Arch::X64 && Msvc->FastCall, Stem);
         const auto [Label, Comment] = LinkLabel(Fn, Name);
         OS << Label << ";" << Comment << "\n";
         continue;

@@ -38,6 +38,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -95,6 +96,15 @@ static uint16_t floatProducerBytes(const MedOp &Op) {
   return 0;
 }
 
+static bool isBitwise(NdOp Opc) {
+  return Opc == NdOp::INT_AND || Opc == NdOp::INT_OR || Opc == NdOp::INT_XOR ||
+         Opc == NdOp::INT_NOT;
+}
+
+static uint16_t
+maskedFloatSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
+                const MedOp &Bitwise, int Depth);
+
 // The byte size of the scalar floating-point value a write to the FP return
 // register carries, or 0 if the value is not floating-point.  The lifter
 // materializes an XMM write as `CONCAT(preserved-high, fp-low)` (the scalar
@@ -102,7 +112,7 @@ static uint16_t floatProducerBytes(const MedOp &Op) {
 // the CONCAT / COPY / SUBBYTES chain, not just a bare FLOAT_* opcode.
 static uint16_t
 fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
-                 const MedVar &V, int Depth) {
+                 const MedVar &V, int Depth, bool ThroughMasks = true) {
   if (Depth > ::neverd::limits::ir::kMedTypePassFpReturnElemSizeDepthLimit ||
       V.Kind == MedVar::Const)
     return 0;
@@ -184,13 +194,16 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   if (const auto Bytes = floatProducerBytes(*Def))
     return Bytes <= 4 ? 4 : 8;
   if (Def->Opcode == NdOp::CONCAT && Def->NumInputs >= 2)
-    return fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1); // low lane
+    return fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1,
+                            ThroughMasks); // low lane
+  if (isBitwise(Def->Opcode))
+    return ThroughMasks ? maskedFloatSize(Defs, *Def, Depth) : 0;
   // A choice between floating-point values: minsd/maxsd select one of the
   // two operands a floating-point compare ordered.
   if (Def->Opcode == NdOp::SELECT && Def->NumInputs == 3) {
-    const uint16_t Chosen =
-        std::max(fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1),
-                 fpReturnElemSize(Defs, Def->Inputs[2], Depth + 1));
+    const uint16_t Chosen = std::max(
+        fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1, ThroughMasks),
+        fpReturnElemSize(Defs, Def->Inputs[2], Depth + 1, ThroughMasks));
     if (Chosen)
       return Chosen;
     const MedVar &Cond = Def->Inputs[0];
@@ -203,7 +216,7 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   }
   if ((Def->Opcode == NdOp::COPY || Def->Opcode == NdOp::SUBBYTES) &&
       Def->NumInputs >= 1)
-    return fpReturnElemSize(Defs, Def->Inputs[0], Depth + 1);
+    return fpReturnElemSize(Defs, Def->Inputs[0], Depth + 1, ThroughMasks);
   // A floating-point shuffle/pack intrinsic assembling the FP return register
   // from scalar FP values — e.g. x86 `unpcklps` packing two floats into XMM0
   // for a `struct{float,float}` returned in one SSE register.  It is FP iff a
@@ -212,13 +225,44 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   if (Def->Opcode == NdOp::INTRINSIC) {
     uint16_t Best = 0;
     for (uint8_t I = 0; I < Def->NumInputs; ++I) {
-      uint16_t E = fpReturnElemSize(Defs, Def->Inputs[I], Depth + 1);
+      uint16_t E =
+          fpReturnElemSize(Defs, Def->Inputs[I], Depth + 1, ThroughMasks);
       if (E > Best)
         Best = E;
     }
     return Best;
   }
   return 0;
+}
+
+// Each byte of a bitwise result comes from those at its own place: where a
+// comparison's mask selects one of two scalars (`andpd`, `andnpd`, `orpd`), or
+// a scalar takes another's sign, the result is as wide as those scalars are.
+static uint16_t
+maskedFloatSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
+                const MedOp &Bitwise, int Depth) {
+  llvm::SmallVector<const MedOp *, 8> Pending{&Bitwise};
+  llvm::SmallPtrSet<const MedOp *, 8> Seen{&Bitwise};
+  uint16_t Widest = 0;
+  while (!Pending.empty()) {
+    const MedOp &Op = *Pending.pop_back_val();
+    for (uint8_t I = 0; I < Op.NumInputs; ++I) {
+      const MedVar &Input = Op.Inputs[I];
+      const auto Def =
+          Input.isConst() ? Defs.end() : Defs.find({Input.Id, Input.SSAVer});
+      if (Def == Defs.end())
+        continue;
+      const MedOp *From = Def->second;
+      if (!isBitwise(From->Opcode) && From->Opcode != NdOp::COPY)
+        Widest = std::max(Widest, fpReturnElemSize(Defs, Input, Depth + 1,
+                                                   /*ThroughMasks=*/false));
+      else if (Seen.size() <
+                   ::neverd::limits::ir::kMedTypePassMaskedFloatOperands &&
+               Seen.insert(From).second)
+        Pending.push_back(From);
+    }
+  }
+  return Widest;
 }
 
 // A scalar floating-point value loaded straight into the FP return register

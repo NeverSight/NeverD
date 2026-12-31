@@ -37,6 +37,8 @@ struct ParameterRecord {
   /// It is given in a place no record names: one whose address is taken is
   /// in memory throughout, and one of several members is split up first.
   bool Given = false;
+  /// That register has its address, as of a record that passes by reference.
+  bool Pointed = false;
 
   /// Whether the code is given it. One that has no place, or is first in a
   /// register later on, holds nothing at the entry.

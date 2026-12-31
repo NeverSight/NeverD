@@ -261,6 +261,13 @@ public:
   virtual ~DebugContext() = default;
 
   virtual std::optional<FunctionSym> resolveFunction(va_t Addr) const = 0;
+  /// The declaration of the function at \p Entry as a call of it knows it.
+  /// Where a linker gave several functions that compile alike one entry,
+  /// resolveFunction() describes the one of them the code is shown as; a call
+  /// may be of any, and has the types that all of them name.
+  virtual std::optional<FunctionSym> resolveCallee(va_t Entry) const {
+    return resolveFunction(Entry);
+  }
   /// The prototype of the routine named \p Name, by its C name, as the
   /// program's types declare it: a header library's for a routine another
   /// module exports, as the Windows kernel's headers declare what drivers
@@ -451,6 +458,15 @@ public:
   /// place, and for an entry of functions that take different arguments.
   virtual std::optional<FunctionSym> resolveCallSignature(va_t Entry) const {
     (void)Entry;
+    return std::nullopt;
+  }
+
+  /// How the function is called that the instruction at \p Call reaches
+  /// through a pointer, where the debug information of this image states the
+  /// pointer's type for the call itself, in the form of resolveCallSignature.
+  /// It names no function.
+  virtual std::optional<FunctionSym> resolveCallSite(va_t Call) const {
+    (void)Call;
     return std::nullopt;
   }
 

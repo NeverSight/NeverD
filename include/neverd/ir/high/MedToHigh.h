@@ -382,6 +382,9 @@ public:
   void setSymbolicSimplification(bool Enabled) {
     SymbolicSimplification = Enabled;
   }
+  /// How many low bytes of the integer result register the declaration of the
+  /// function converted next makes its result, or 0 where the body decides.
+  void setDeclaredResultBytes(uint16_t Bytes) { DeclaredResultBytes = Bytes; }
 
   /// The caller proves the original full-width register occurrence and the
   /// debug location's scope. Attach its declaration only to a surviving use
@@ -793,6 +796,7 @@ private:
   unsigned SemanticThreadLimit =
       ::neverd::limits::ir::kMedToHighSemanticThreadLimit;
   bool SymbolicSimplification = false;
+  uint16_t DeclaredResultBytes = 0;
 };
 
 } // namespace neverd

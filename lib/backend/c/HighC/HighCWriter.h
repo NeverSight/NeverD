@@ -37,6 +37,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/high/HighPointerTypeInference.h"
@@ -236,10 +237,12 @@ public:
   /// stat is a function beside its struct stat.  A routine a header the
   /// unit includes declares (calleeHeaders) leaves its records to the
   /// header, whose names for them the unit does not know: bionic's
-  /// pthread_mutex_t is a typedef of an unnamed record.
+  /// pthread_mutex_t is a typedef of an unnamed record.  \p Scalars takes the
+  /// names of the scalar types that the unit's declarations spell.
   void writeSourceRecordDeclarations(const std::vector<HighFunc> &Funcs,
                                      const std::set<std::string> &CallTargets,
-                                     llvm::ArrayRef<TypeRef> FramePointers);
+                                     llvm::ArrayRef<TypeRef> FramePointers,
+                                     std::set<std::string> &Scalars);
   /// The records the unit declares a typedef of their own name for, which
   /// it can spell by that name alone.
   std::set<std::string> RecordTypedefs;
@@ -309,6 +312,10 @@ public:
   llvm::StringRef msvcMemberStem(llvm::StringRef Identifier) const;
   /// The Microsoft special member \p Identifier names, or null.
   const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
+  /// Keep msvcMember from taking \p Identifier, made from \p Symbol, for a
+  /// member that \p Symbol is not.
+  void noteFunctionSymbol(llvm::StringRef Identifier,
+                          llvm::StringRef Symbol) const;
   /// Also return the pointer types of memory slots the preamble must name.
   std::vector<TypeRef> collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
@@ -1293,6 +1300,8 @@ public:
   };
   std::map<const HighExpr *, VirtualCallee> VirtualCallees;
   TypeRef fixedCalleeFunctionType(const FunctionSym &Callee) const;
+  /// The same of a variadic one too, whose ellipsis it keeps.
+  TypeRef scalarCalleeFunctionType(const FunctionSym &Callee) const;
   std::string authenticatedCalleeStr(const HighExpr &E,
                                      llvm::StringRef FunctionPointerType);
   /// The Go interface method a call through \p SlotAddr calls, as
@@ -1392,6 +1401,9 @@ public:
   std::string conventionPrefix(const HighFunc &Func,
                                const std::optional<FunctionSym> &DebugFn) const;
   std::optional<FunctionSym> debugCallee(const HighExpr &E) const;
+  /// How what \p E calls through a pointer is declared, where the debug
+  /// information states it of the call and the call is bound to it; else null.
+  const FunctionSym *statedCallSite(const HighExpr &E) const;
   /// The native debug declaration of \p Function, resolved once per
   /// output: the statement tests ask for the current function's on every
   /// line, and resolving it reads names, declarations and prototypes.
@@ -1785,6 +1797,10 @@ public:
   /// \p ParentPrec.  Conversions that keep the bytes \p To holds are left
   /// out, and so is the cast when the text already has that type.
   std::string integerView(const HighExpr &E, const TypeRef &To, int ParentPrec);
+  /// \p E, whose low byte is a boolean, as a value C's conversion to a
+  /// boolean reads as that one.  The conversion asks whether the whole value
+  /// is zero, and a register holds what an earlier value left above the byte.
+  std::string booleanText(const HighExpr &E, int ParentPrec = 0);
   /// \p E as the value assigned or returned to the integer type \p To, without
   /// the conversions that C's implicit conversion performs; nullopt when the
   /// text could not be shown to be an integer.
@@ -2120,6 +2136,9 @@ public:
   /// The identifiers that number a function among others of its name, and
   /// that name (msvcMemberStem).
   std::map<std::string, std::string, std::less<>> NumberedStems;
+  /// The identifiers of functions that are not the Microsoft member they look
+  /// like (noteFunctionSymbol).
+  mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifiers functionIdentifier() spelled for functions no map
   /// names, and the symbols they stand for (recordSourceNames()).
   mutable std::map<std::string, std::string> ReferencedFunctionSymbols;
@@ -2129,6 +2148,14 @@ public:
   mutable llvm::StringMap<std::string> ReferenceIdentifiers;
   /// resolvedFunction()'s answers.
   mutable std::map<va_t, std::optional<FunctionSym>> ResolvedFunctions;
+  /// What the debug information states of a call through a pointer, and the
+  /// scalars that places where one of them is floating.
+  struct StatedCallSite {
+    std::optional<FunctionSym> Callee;
+    std::optional<FloatingCallArguments> Floating;
+  };
+  /// statedCallSite()'s answers, by the address of the call.
+  mutable std::map<va_t, StatedCallSite> StatedCallSites;
   std::set<va_t> GotoTargets;
   /// How many gotos target each address in the current function.
   std::map<va_t, unsigned> GotoTargetUses;
@@ -2393,6 +2420,8 @@ public:
   mutable std::vector<DebugParamBinding> ParamBindings;
   mutable std::vector<TypeRef> EmittedParamTypes;
   mutable std::vector<std::string> ParamDebugNames;
+  /// The debug type of what each parameter holds whole (boundParamType).
+  mutable std::vector<TypeRef> BoundParamTypes;
   /// Whether an original or debug parameter can supply a record declaration.
   /// Completion fills record fields, so unnamed/incomplete records count too.
   mutable bool HasRecordParamTypes = false;

@@ -275,13 +275,14 @@ struct NdType {
     return std::nullopt;
   }
 
-  /// \p ArrayElements false keeps an array a single member, as a writer that
-  /// names no elements reads it.
+  /// The type of the member displayFieldPathAt names, none of an
+  /// enumeration, whose names are its values'.  \p ArrayElements false keeps
+  /// an array a single member, as a writer that names no elements reads it.
   std::shared_ptr<NdType>
   displayFieldTypeAt(uint64_t Offset, uint16_t AccessSize = 0,
                      bool ArrayElements = true,
                      NdAccessClass Class = NdAccessClass::Unknown) const {
-    if (Kind != NdTypeKind::Struct ||
+    if (Kind != NdTypeKind::Struct || IsEnum ||
         FieldDisplayNames.size() != FieldDisplayOffsets.size() ||
         FieldDisplayTypes.size() != FieldDisplayOffsets.size())
       return nullptr;
@@ -320,10 +321,13 @@ struct NdType {
   /// (`holder.p`, `record.id`).  No exact slot and no unique
   /// containing record field stay raw. A nonzero \p AccessSize may
   /// pick one overlay at a shared offset; same-width overlays stay raw.
+  /// An enumeration's names are its values', not members.
   std::optional<std::string>
   displayFieldPathAt(uint64_t Offset, uint16_t AccessSize = 0,
                      bool EnterNestedAtZero = true, bool ArrayElements = true,
                      NdAccessClass Class = NdAccessClass::Unknown) const {
+    if (IsEnum)
+      return std::nullopt;
     if (auto Exact = displayFieldNameAt(Offset, AccessSize, Class)) {
       if (EnterNestedAtZero &&
           FieldDisplayTypes.size() == FieldDisplayOffsets.size()) {

@@ -842,13 +842,19 @@ public:
     // transfers, they may enter a symbol initially found after padding.
     // Such guesses still never delimit ordinary fallthrough or become roots
     // merely because they occur in the symbol inventory.
-    return Img.isFunctionEntryCandidateAt(Target) &&
-           !Img.findImportAt(Target) && !Img.isImportStubAt(Target) &&
+    return entersOwnCode(Target) &&
            (Entries->count(Target) || Img.hasKnownFunctionEntryAt(Target) ||
             (Img.AArch64LinuxKernel &&
              Img.AArch64LinuxKernel->hasEmbeddedTextStart(Target)) ||
             Img.hasFunctionSymbolAt(Target,
-                                    Memo ? &Memo->codeOwners() : nullptr)) &&
+                                    Memo ? &Memo->codeOwners() : nullptr));
+  }
+  /// Whether a call of \p Target enters code of this image.  The call itself
+  /// makes that a function: a run that loads the functions it shows alone
+  /// lists no leaf without an unwind record.
+  bool entersOwnCode(va_t Target) const {
+    return Img.isFunctionEntryCandidateAt(Target) &&
+           !Img.findImportAt(Target) && !Img.isImportStubAt(Target) &&
            Img.hasExecutableCodeOwnerAt(Target);
   }
   /// Where \p Target's reading is kept: the memo's, or \p Local where the
@@ -1312,6 +1318,7 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
+    llvm::ArrayRef<va_t> Floating,
     std::map<va_t, std::shared_ptr<const std::vector<LowBlock>>>
         &SourceBlocks) {
   const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
@@ -1458,6 +1465,10 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
               // signature demands above still read it when needed.
               !Img.ExceptionMetadata.findFunction(Op.Inputs[0].ConstVal))
             enqueue(Op.Inputs[0].ConstVal);
+  for (const va_t Target : Floating)
+    if (!Present.count(Target) && Reader.entersOwnCode(Target) &&
+        Queued.insert(Target).second)
+      Pending.push_back(Target);
   std::vector<std::shared_ptr<const MedFunc>> Signatures;
   if (Pending.empty())
     return Signatures;
@@ -1773,9 +1784,11 @@ void bindWindowsArm64WordReads(const BinaryImage &Image,
 /// Keep the typed spelling of an unchanged scalar C projection. FP inputs
 /// require the callee's complete low-lane proof. This is not a native source
 /// ABI: the hidden result buffer stays an explicit trailing C parameter.
-std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
-                                               const MedFunc &Body,
-                                               bool StackWords) {
+/// \p FloatResult, where the calls to the callee settled it, is the bytes of
+/// the scalar float it returns, 0 for an integer or nothing.
+std::optional<MedFunc>
+scalarCalleeDeclaration(const BinaryImage &Image, const MedFunc &Body,
+                        bool StackWords, std::optional<uint16_t> FloatResult) {
   const size_t ParameterCount = Body.Params.size();
   if ((Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64 &&
        !(StackWords && (Image.Arch == Arch::ARM || Image.Arch == Arch::X86))) ||
@@ -1791,10 +1804,16 @@ std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
     return Type && Type->Size == Registers.PointerSize &&
            (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr);
   };
-  const bool FloatingResult =
-      Body.ReturnType && Body.ReturnType->Kind == NdTypeKind::Float &&
-      (Body.ReturnType->Size == 4 || Body.ReturnType->Size == 8);
-  if (!Word(Body.ReturnType) && !FloatingResult)
+  TypeRef ReturnType = Body.ReturnType;
+  // What the callers of one that returns no float read of the return register,
+  // they read of a word.
+  if (FloatResult && !(*FloatResult == 0 && Word(ReturnType)))
+    ReturnType = *FloatResult ? NdType::makeFloat(*FloatResult)
+                              : NdType::makeInt(Registers.PointerSize, true);
+  const bool FloatingResult = ReturnType &&
+                              ReturnType->Kind == NdTypeKind::Float &&
+                              (ReturnType->Size == 4 || ReturnType->Size == 8);
+  if (!Word(ReturnType) && !FloatingResult)
     return std::nullopt;
   const bool FloatingInterface =
       FloatingResult || !Body.FPParamScalarBytes.empty();
@@ -1820,10 +1839,12 @@ std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
     }
   }
   // An ordinary stack-word projection has already excluded language handlers.
-  // AArch64's floating declarations retain their existing admission boundary.
-  // This declaration supplies neither a body nor EH semantics.
+  // A declaration of floating values needs no such bound: C passes them as
+  // words without one. This declaration supplies neither a body nor EH
+  // semantics.
   if (Body.ExceptionMetadata && !StackWords &&
-      (!(HasFloating || FloatingResult) || Image.Arch != Arch::AArch64))
+      (!(HasFloating || FloatingResult) ||
+       (Image.Arch != Arch::AArch64 && Image.Arch != Arch::X64)))
     return std::nullopt;
   MedFunc Declaration;
   Declaration.Entry = Body.Entry;
@@ -1831,7 +1852,7 @@ std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
   Declaration.CC = Body.CC;
   Declaration.Params = Body.Params;
   Declaration.TypedParams = Body.TypedParams;
-  Declaration.ReturnType = Body.ReturnType;
+  Declaration.ReturnType = ReturnType;
   Declaration.FPParamScalarBytes = Body.FPParamScalarBytes;
   return Declaration;
 }
@@ -2288,27 +2309,34 @@ bool raiseForwarderSummaries(
   return Grew;
 }
 
-/// Whether the recovery of a kept body, leaving \p Body, left its
-/// declaration as \p KeptBody had it. Recovery can recreate equal types;
-/// allocation identity is not a declaration change. SSA identity alone does
-/// not compare a parameter carrier's width or physical register.
-bool preservesDeclaration(const MedFunc &Body, const MedFunc &KeptBody) {
-  return Body.Params == KeptBody.Params && Body.CC == KeptBody.CC &&
-         Body.IntegerArgumentRegisters == KeptBody.IntegerArgumentRegisters &&
-         equalSourceTypes(Body.ReturnType, KeptBody.ReturnType) &&
-         llvm::all_of(llvm::zip(Body.Params, KeptBody.Params),
-                      [](const auto &Pair) {
-                        const auto &[Left, Right] = Pair;
-                        return Left.Size == Right.Size &&
-                               Left.RegOff == Right.RegOff &&
-                               Left.TheArch == Right.TheArch;
-                      }) &&
-         Body.TypedParams.size() == KeptBody.TypedParams.size() &&
-         llvm::all_of(llvm::zip(Body.TypedParams, KeptBody.TypedParams),
-                      [](const auto &Pair) {
-                        return equalSourceTypes(std::get<0>(Pair).Type,
-                                                std::get<1>(Pair).Type);
-                      });
+using SignatureChange = OmittedCalleeMemo::SignatureChange;
+
+/// What the recovery of a kept body, leaving \p Body, changed of the
+/// signature \p KeptBody had. Recovery can recreate equal types; allocation
+/// identity is not a declaration change. SSA identity alone does not compare a
+/// parameter carrier's width or physical register.
+SignatureChange signatureChange(const MedFunc &Body, const MedFunc &KeptBody) {
+  const bool SameParameters =
+      Body.Params == KeptBody.Params && Body.CC == KeptBody.CC &&
+      Body.IntegerArgumentRegisters == KeptBody.IntegerArgumentRegisters &&
+      llvm::all_of(llvm::zip(Body.Params, KeptBody.Params),
+                   [](const auto &Pair) {
+                     const auto &[Left, Right] = Pair;
+                     return Left.Size == Right.Size &&
+                            Left.RegOff == Right.RegOff &&
+                            Left.TheArch == Right.TheArch;
+                   }) &&
+      Body.TypedParams.size() == KeptBody.TypedParams.size() &&
+      llvm::all_of(llvm::zip(Body.TypedParams, KeptBody.TypedParams),
+                   [](const auto &Pair) {
+                     return equalSourceTypes(std::get<0>(Pair).Type,
+                                             std::get<1>(Pair).Type);
+                   });
+  if (!SameParameters)
+    return SignatureChange::Parameters;
+  return equalSourceTypes(Body.ReturnType, KeptBody.ReturnType)
+             ? SignatureChange::None
+             : SignatureChange::Result;
 }
 
 /// Reach a fixed point for parameters forwarded only through direct calls.
@@ -2743,7 +2771,7 @@ void recoverOmittedCallee(
   Into.Parameters = Recovered.Params.size();
   Into.RecoveredVariadic = Recovered.IsVariadic;
   Into.SourceParametersBound = Recovered.SourceParametersBound;
-  Into.PreservesDeclaration = preservesDeclaration(Recovered, Body);
+  Into.Changed = signatureChange(Recovered, Body);
   Into.EntryRegArity = valueAt(RegArity, Body.Entry);
   Into.EntryTotalArity = valueAt(TotalArity, Body.Entry);
   Into.EntryIsVariadic = valueAt(IsVariadic, Body.Entry);
@@ -2869,20 +2897,33 @@ AnalysisCacheWarmup prefillOmittedCallees(const BinaryImage &Img,
 const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
                                                PipelineResult &Result,
                                                bool SourceDeclarations,
-                                               bool SourceParameterReads) {
+                                               bool SourceParameterReads,
+                                               llvm::ArrayRef<va_t> Floating) {
   std::vector<va_t> Functions;
   for (const MedFunc &F : Result.MedFuncs)
     Functions.push_back(F.Entry);
-  if (!Result.OmittedCallees || Result.OmittedCallees->Functions != Functions ||
-      Result.OmittedCallees->IncludesSourceDeclarations != SourceDeclarations ||
-      Result.OmittedCallees->IncludesSourceParameterReads !=
-          SourceParameterReads) {
+  const OmittedCalleeBodies *Held = Result.OmittedCallees.get();
+  if (!Held || Held->Functions != Functions ||
+      Held->IncludesSourceDeclarations != SourceDeclarations ||
+      Held->IncludesSourceParameterReads != SourceParameterReads ||
+      !llvm::all_of(Floating, [&](va_t Callee) {
+        return Held->FloatResults.count(Callee);
+      })) {
     OmittedCalleeBodies Omitted;
+    // What the functions' calls settled of a callee's result holds however
+    // its body is read again.
+    if (Held && Held->Functions == Functions)
+      Omitted.FloatResults = Held->FloatResults;
+    for (const va_t Callee : Floating)
+      Omitted.FloatResults.emplace(Callee, 0);
+    std::vector<va_t> Settled;
+    for (const auto &[Callee, Bytes] : Omitted.FloatResults)
+      Settled.push_back(Callee);
     Omitted.Functions = std::move(Functions);
     Omitted.IncludesSourceDeclarations = SourceDeclarations;
     Omitted.IncludesSourceParameterReads = SourceParameterReads;
     Omitted.Bodies = omittedDirectCalleeSignatures(
-        Img, Result, SourceDeclarations, SourceParameterReads,
+        Img, Result, SourceDeclarations, SourceParameterReads, Settled,
         Omitted.SourceOriginalBlocks);
     Result.OmittedCallees =
         std::make_shared<const OmittedCalleeBodies>(std::move(Omitted));
@@ -3236,9 +3277,10 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   if (Memo)
     Memo->adopt(Img, Result);
   // The passes before recovery read the kept bodies in place.
+  const OmittedCalleeBodies &OmittedBodies = omittedCalleeBodies(
+      Img, Result, SourceDeclarations, SourceParameterReads);
   const std::vector<std::shared_ptr<const MedFunc>> &OmittedCallees =
-      omittedCalleeBodies(Img, Result, SourceDeclarations, SourceParameterReads)
-          .Bodies;
+      OmittedBodies.Bodies;
   // What a call through each function-pointer variable passes on.
   std::map<va_t, PointerVariableCallee> OwnPointerCallees;
   if (!Memo)
@@ -3296,6 +3338,13 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
           llvm::any_of(directCallTargets(*SignatureBodies[I]),
                        [&](va_t K) { return EntryReads.contains(K); }))
         KeptBodies[I] = nullptr;
+  // What the calls to a callee showed of its result outranks what its body
+  // shows alone, or passes on.
+  const auto SettleFloatResults = [&] {
+    for (const auto &[Entry, Bytes] : OmittedBodies.FloatResults)
+      CalleeFPReturnSize[Entry] = Bytes;
+  };
+  SettleFloatResults();
 
   // A pure tail-call forwarder `T f(args){return g(args);}` lowers at -O2 to a
   // lone `b g`.  It carries its incoming arguments straight into the call, so
@@ -3475,6 +3524,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       CalleeConsumesVaList, CalleeIntRegs, VectorArgumentCallees,
       PointerCallees, Result.CallPrototypeArguments, RelocationSymbols,
       EntryEvidence);
+  SettleFloatResults();
 
   // Unused incoming registers still precede the stack suffix. The
   // locations proved at entry outrank a partial body in both passes.
@@ -3582,7 +3632,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     /// What bounds the run's calls to the body.
     size_t Parameters = 0;
     bool Bounds = false;
-    bool PreservesDeclaration = false;
+    SignatureChange Changed = SignatureChange::Parameters;
   };
   // The recoveries of kept bodies that hold no recovery these summaries read
   // the same as, computed together on the pipeline workers under the
@@ -3672,8 +3722,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                 Kept.Parameters = Body.Params.size();
                 Kept.IsVariadic = Body.IsVariadic;
                 Kept.SourceParametersBound = Body.SourceParametersBound;
-                Kept.PreservesDeclaration =
-                    preservesDeclaration(Body, KeptBody);
+                Kept.Changed = signatureChange(Body, KeptBody);
                 if (Regparm) {
                   std::tie(Kept.RegisterArity, Kept.TotalArity) =
                       secondPassArities(Body);
@@ -3712,7 +3761,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       Callee.Parameters = Global->Parameters;
       Callee.Bounds =
           !Global->RecoveredVariadic && !Global->SourceParametersBound;
-      Callee.PreservesDeclaration = Global->PreservesDeclaration;
+      Callee.Changed = Global->Changed;
       continue;
     }
     // The cached recovery retains ordinary arity, not the final binary80
@@ -3737,7 +3786,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         Callee.Parameters = Callee.Kept->Parameters;
         Callee.Bounds =
             !Callee.Kept->IsVariadic && !Callee.Kept->SourceParametersBound;
-        Callee.PreservesDeclaration = Callee.Kept->PreservesDeclaration;
+        Callee.Changed = Callee.Kept->Changed;
         break;
       }
     if (Callee.Kept)
@@ -3751,7 +3800,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     recover(Body, Callee.Holder ? &Keys : nullptr);
     Callee.Parameters = Body.Params.size();
     Callee.Bounds = !Body.IsVariadic && !Body.SourceParametersBound;
-    Callee.PreservesDeclaration = preservesDeclaration(Body, KeptBody);
+    Callee.Changed = signatureChange(Body, KeptBody);
     if (!Callee.Holder)
       continue;
     OmittedCalleeMemo::Recovery Kept;
@@ -3762,7 +3811,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     Kept.Parameters = Body.Params.size();
     Kept.IsVariadic = Body.IsVariadic;
     Kept.SourceParametersBound = Body.SourceParametersBound;
-    Kept.PreservesDeclaration = Callee.PreservesDeclaration;
+    Kept.Changed = Callee.Changed;
     if (Regparm) {
       std::tie(Kept.RegisterArity, Kept.TotalArity) = secondPassArities(Body);
       Kept.IntegerArgumentRegisters = Body.IntegerArgumentRegisters;
@@ -3987,12 +4036,18 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       }
   for (size_t I = 0; I < OmittedCallees.size(); ++I) {
     const MedFunc &F = *OmittedCallees[I];
+    std::optional<uint16_t> FloatResult;
+    if (const auto Settled = OmittedBodies.FloatResults.find(F.Entry);
+        Settled != OmittedBodies.FloatResults.end())
+      FloatResult = Settled->second;
     // A memo hit retains the final arity. Only publish types when recovery
     // kept the original complete carrier list; inserted forwarder operands
     // or a changed order cannot borrow the conversion's old typed prefix.
     const bool Stable =
         (SourceDeclarations || SourceParameterReads) && I < Recovered &&
-        Omitted[I].Bounds && Omitted[I].PreservesDeclaration &&
+        Omitted[I].Bounds &&
+        (Omitted[I].Changed == SignatureChange::None ||
+         (FloatResult && Omitted[I].Changed == SignatureChange::Result)) &&
         Omitted[I].Parameters == F.Params.size() &&
         DirectTargets.count(F.Entry) && !DeclaredTargets.count(F.Entry) &&
         !(KernelRegparm && Result.CallEntryArgumentCounts.contains(F.Entry)) &&
@@ -4003,7 +4058,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       if (auto It = UnreadStack.find(F.Entry); It != UnreadStack.end())
         It->second = unreadLeafStackWords(F, Img, Words);
     if (Stable && (!Regparm || Words.any()))
-      if (auto Declaration = scalarCalleeDeclaration(Img, F, Words.any()))
+      if (auto Declaration =
+              scalarCalleeDeclaration(Img, F, Words.any(), FloatResult))
         // A cached scalar body cannot narrow a caller-proven register pair.
         // Leave the wider declaration to the ordinary call-result emitter.
         if (ReturnBytes[F.Entry] <= Declaration->ReturnType->Size &&

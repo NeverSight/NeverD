@@ -200,9 +200,18 @@ struct RegisterStep {
   /// that state's stack, and reads no register as this function was entered
   /// with it.
   bool ResumesContext = false;
-  /// A copy of a whole vector register into another (destination, source
-  /// family): the source is read as wide as the destination is live.
-  std::optional<std::pair<uint8_t, uint8_t>> VectorCopy;
+  /// A copy of a vector register into another: the source is read as wide as
+  /// the output is live.  A scalar operation that takes the rest of its result
+  /// from another register (`vaddsd xmm2, xmm1, xmm0` keeps the upper half of
+  /// XMM1) copies all but the low bytes, which it computes: it reads nothing
+  /// of that register where only those are live.
+  struct RegisterCopy {
+    uint8_t Output = 0;
+    uint8_t Source = 0;
+    /// The low bytes of the output the step computes, 0 where it copies them.
+    uint8_t Computed = 0;
+  };
+  std::optional<RegisterCopy> VectorCopy;
   /// An indirect or import call that returns.
   bool UnknownCall = false;
   /// A bitwise operation on a whole vector register: the family written and

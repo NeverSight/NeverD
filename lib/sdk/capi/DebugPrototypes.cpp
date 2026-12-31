@@ -42,12 +42,17 @@ neverd::sdk::debugInfoPrototypes(const BinaryImage &Img, DebugInfoKind Kind,
   Table->reserve(Procedures.size());
   for (size_t I = 0; I < Procedures.size();) {
     // One entry has the signature of each procedure the linker found alike.
-    const va_t Entry = Procedures[I].first;
+    const va_t Entry = Procedures[I].Address;
     std::optional<fast::StatedFunction> Function;
-    for (; I < Procedures.size() && Procedures[I].first == Entry; ++I)
-      if (const auto &One = Placed[Procedures[I].second])
+    for (const size_t First = I;
+         I < Procedures.size() && Procedures[I].Address == Entry; ++I) {
+      // Types that differ in what they name only have one signature.
+      if (I != First && Procedures[I].Signature == Procedures[I - 1].Signature)
+        continue;
+      if (const auto &One = Placed[Procedures[I].Signature])
         Function =
             Function ? fast::statedOfBoth(std::move(*Function), *One) : *One;
+    }
     if (Function)
       Table->add(Entry, std::move(*Function));
   }

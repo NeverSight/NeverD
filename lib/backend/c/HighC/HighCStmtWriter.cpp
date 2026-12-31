@@ -938,9 +938,13 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
     // Availability changes when the value may be read, not its C carrier.
     // A typed call result still needs the destination's normal conversion.
     const TypeRef Declared = declaredTypeNamed(Name);
-    Payload =
-        assignedText(Declared ? Declared : Stmt.Dst->Type,
-                     SelectedAs ? *SelectedAs : *Stmt.Val, std::move(Payload));
+    const HighExpr &Given = SelectedAs ? *SelectedAs : *Stmt.Val;
+    // A carrier that is declared as the number it holds takes its bits.
+    if (auto Bits = reinterpretedBits(Declared, Given.Type, Payload))
+      Payload = std::move(*Bits);
+    else
+      Payload = assignedText(Declared ? Declared : Stmt.Dst->Type, Given,
+                             std::move(Payload));
   }
   // The zero is only an unavailable payload. It cannot become a recovered
   // machine value: every observation checks the accompanying availability.
@@ -1713,14 +1717,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (!DeclaredType)
         DeclaredType = Stmt.Dst->Type;
       // The local's declaration owns its C type: a call's pointer parameter
-      // types its assignments only as emitLocalDecls declared it.
+      // types its assignments only as emitLocalDecls declared it.  A name that
+      // a stack slot shares is declared as the slot, maybe an integer.
       const auto Declared = DeclaredCTypes.find(DestName);
       const bool DeclaredPointer = Declared != DeclaredCTypes.end() &&
                                    Declared->second &&
                                    Declared->second->Kind == NdTypeKind::Ptr;
+      const bool DeclaredInteger = Declared != DeclaredCTypes.end() &&
+                                   Declared->second &&
+                                   Declared->second->Kind == NdTypeKind::Int;
+      if (DeclaredInteger && DeclaredType &&
+          DeclaredType->Kind == NdTypeKind::Ptr)
+        DeclaredType = Declared->second;
       bool PointerTypeFromCall = false;
       if (auto It = PointerArgDestTypes.find(varName(Stmt.Dst->Var));
-          It != PointerArgDestTypes.end() && It->second &&
+          It != PointerArgDestTypes.end() && It->second && !DeclaredInteger &&
           (!DeclaredPointer ||
            typeToC(Declared->second) == typeToC(It->second)) &&
           (!DeclaredType || DeclaredType->Kind == NdTypeKind::Int ||
@@ -1738,7 +1749,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // assignments give as that pointer.
       bool PointerFromCallResult = false;
       if (const TypeRef Pointer = callResultPointerTypeNamed(DestName);
-          Pointer && (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
+          Pointer && !DeclaredInteger &&
+          (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
         DeclaredType = Pointer;
         PointerFromCallResult = true;
       }
@@ -1767,7 +1779,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
         ProjectedValueType = Pointer;
       // So does an element of a typed pointer that is a pointer itself, as
-      // `((void**)v)[i]` is.
+      // `((void**)v)[i]` is, or whose member at its start is one, as
+      // `map->buckets[i].items` is.
       if ((!ProjectedValueType ||
            ProjectedValueType->Kind != NdTypeKind::Ptr) &&
           Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
@@ -1776,7 +1789,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 typedIndexAccess(*Stmt.Val->Operands[0],
                                  Stmt.Val->Type ? Stmt.Val->Type->Size : 0,
                                  accessClassOf(Stmt.Val.get()));
-            Element && Element->Member.empty() && Element->ElemType &&
+            Element && Element->ElemType &&
             Element->ElemType->Kind == NdTypeKind::Ptr)
           ProjectedValueType = Element->ElemType;
       const std::string AddressText =

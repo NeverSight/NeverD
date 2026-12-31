@@ -79,10 +79,12 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -1080,6 +1082,27 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   for (const auto &[Address, Names] : Analysis.StoreFwdDeps)
     for (const std::string &Name : Names)
       FloatingViews.erase(Name);
+  // An enumeration that a call returns types the local of its result
+  // (CallResultTypes), but not one that another assignment gives more bytes
+  // than the enumeration has.
+  std::set<std::string> WiderThanResult;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
+        !isNamedValueExpr(*S.Dst))
+      return;
+    const std::string Name = printedForwardedVar(varName(S.Dst->Var), 0);
+    const auto Result = CallResultTypes.find(Name);
+    if (Result == CallResultTypes.end() || !Result->second ||
+        !Result->second->IsEnum)
+      return;
+    const uint16_t Bytes = Result->second->Size;
+    const TypeRef Given =
+        S.Val->Kind == ExprKind::Call ? callResultType(*S.Val) : S.Val->Type;
+    if (!Given || (Given->Size > Bytes &&
+                   (S.Val->Kind != ExprKind::Const ||
+                    !llvm::isUIntN(Bytes * CHAR_BIT, S.Val->ConstVal))))
+      WiderThanResult.insert(Name);
+  });
   // A type's C spelling, empty where C has none.
   const auto Spelling = [this](const TypeRef &Type) {
     const TypeRef Display = Type;
@@ -1366,8 +1389,13 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
            Spelling(Argument->second) == Transported))
         Ty = Found->second;
     }
+    // The assignments of a pointer write one (writeStmtImpl), also of a call
+    // that is declared to return the address as a number.
     if (auto It = CallResultTypes.find(Name);
-        It != CallResultTypes.end() && It->second)
+        It != CallResultTypes.end() && It->second &&
+        !WiderThanResult.contains(Name) &&
+        !(Ty && Ty->Kind == NdTypeKind::Ptr &&
+          It->second->Kind == NdTypeKind::Int && It->second->Size == Ty->Size))
       Ty = It->second;
     const auto Argument = ArgumentLocals.find(Name);
     if (Argument != ArgumentLocals.end() && Argument->second.View && Ty &&
@@ -6238,6 +6266,7 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   ParamCacheEntry = Func.Entry;
   ParamBindings.assign(Func.Params.size(), {});
   ParamDebugNames.assign(Func.Params.size(), {});
+  BoundParamTypes.assign(Func.Params.size(), nullptr);
   ParamsPlaced = false;
   IndirectReturnPlaced = false;
   EmittedParamTypes.clear();
@@ -6265,7 +6294,9 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {
-    ParamBindings[PI] = {static_cast<int>(DI), 0, true, false};
+    const bool Address = passesAddressOfCopy(Opts.TheArch, Opts.Format,
+                                             DebugFn->Params[DI].second);
+    ParamBindings[PI] = {static_cast<int>(DI), 0, !Address, Address};
   };
   if (isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format) &&
       bindIndirectReturnByLocation(Func, *DebugFn)) {
@@ -6333,7 +6364,8 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     const auto Member =
         Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
     ParamDebugNames[PI] = debugPieceName(Name, B, Member);
-    if (!B.Whole) {
+    BoundParamTypes[PI] = boundParamType(*DebugFn, B);
+    if (Member || !BoundParamTypes[PI]) {
       if (Member && hasCValueLayout(Member->Type) && Func.Params[PI].Type &&
           Func.Params[PI].Type->Size == B.Bytes)
         EmittedParamTypes[PI] = Member->Type;
@@ -6342,9 +6374,8 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     // A debug record's byte size alone does not describe a C type: a type C
     // cannot spell, such as a pointer to a record without a printable name or
     // validated fields, keeps the recovered machine parameter.
-    if (const TypeRef DebugType = (DebugFn->Params[B.Index].second);
-        DebugType && hasCValueLayout(DebugType))
-      EmittedParamTypes[PI] = DebugType;
+    if (hasCValueLayout(BoundParamTypes[PI]))
+      EmittedParamTypes[PI] = BoundParamTypes[PI];
   }
   // A piece's name, `result` or a source name such as `arg1` can meet another
   // parameter's name; every parameter keeps its machine name then.
@@ -6561,8 +6592,14 @@ TypeRef HighCWriter::unreadDeclaredParamType(const HighFunc &Func,
   if (!DebugFn || Index >= DebugFn->Params.size())
     return nullptr;
   const TypeRef &Declared = DebugFn->Params[Index].second;
+  if (Declared)
+    Dbg->completeType(Declared);
   // A record's position holds its bytes, or the address of its copy.
   if (Declared && Declared->Kind == NdTypeKind::Struct && !Declared->IsEnum) {
+    if (passesAddressOfCopy(Opts.TheArch, Opts.Format, Declared))
+      if (const TypeRef Address = NdType::makePtr(Declared);
+          hasCValueLayout(Address))
+        return Address;
     const uint16_t Word = pointerBytes(Opts.TheArch);
     return NdType::makeInt(Declared->Size < Word &&
                                    llvm::isPowerOf2_32(Declared->Size)
@@ -6570,8 +6607,6 @@ TypeRef HighCWriter::unreadDeclaredParamType(const HighFunc &Func,
                                : Word,
                            false);
   }
-  if (Declared)
-    Dbg->completeType(Declared);
   if (TypeRef Display = Declared; Display && hasCValueLayout(Display))
     return Display;
   return NdType::makeInt(Declared ? Declared->Size : pointerBytes(Opts.TheArch),
@@ -8569,8 +8604,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       Decl.Type = Slot.Type;
     // A slot's name has its declared type, as a local's has, whether it is
     // declared here or after the body: `var_m24 < 0` is no signed test of a
-    // uint32_t slot.
-    if (Decl.Type && Decl.Type->Kind == NdTypeKind::Int && !Decl.Type->IsEnum)
+    // uint32_t slot, nor one of the bits of a float.
+    if (Decl.Type &&
+        (Decl.Type->Kind == NdTypeKind::Float ||
+         (Decl.Type->Kind == NdTypeKind::Int && !Decl.Type->IsEnum)))
       DeclaredCTypes.emplace(Slot.Name, Decl.Type);
     const bool Printed = PrintedAddrSlots.count(Slot.Name) ||
                          PrintedSlotStores.count(Slot.Name) ||

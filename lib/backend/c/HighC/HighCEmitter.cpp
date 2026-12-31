@@ -488,6 +488,7 @@ void HighCWriter::prepareFunctionIdentifiers(
   FunctionIdentifiers.clear();
   FunctionSymbolNames.clear();
   FunctionIdentifiersBySourceName.clear();
+  OrdinaryFunctions.clear();
   ExternalFunctionIdentifiers.clear();
   ExternalCallSources.clear();
   RegisterPairCallees.clear();
@@ -619,6 +620,7 @@ void HighCWriter::prepareFunctionIdentifiers(
     else if (namesWin32Import(Opts, Func, Stem, Dbg))
       Stem += "_" + llvm::utohexstr(Func.Entry);
     std::string Identifier = GlobalIdentifierAllocator.allocateVerbatim(Stem);
+    noteFunctionSymbol(Identifier, SymbolName);
     FunctionIdentifiers.emplace(&Func, Identifier);
     DefinedFunctionsByIdentifier.emplace(Identifier, &Func);
     FunctionIdentifiersBySourceName.try_emplace(SourceName, Identifier);
@@ -710,6 +712,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
       ExternalFunctionIdentifiers.emplace(Identifier, Identifier);
       if (Identifier != Stem)
         NumberedStems.emplace(Identifier, Stem);
+      noteFunctionSymbol(Identifier, Symbol);
       for (const std::string &SourceName : SourcesBySymbol[Symbol])
         ExternalSourceIdentifiers[SourceName] = Identifier;
     }
@@ -733,8 +736,17 @@ llvm::StringRef HighCWriter::msvcMemberStem(llvm::StringRef Identifier) const {
 }
 
 const MsvcCallee *HighCWriter::msvcMember(llvm::StringRef Identifier) const {
+  if (OrdinaryFunctions.contains(Identifier))
+    return nullptr;
   return msvcCallee(msvcMemberStem(Identifier), Opts.Format,
                     Opts.ItaniumCxxABI);
+}
+
+void HighCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
+                                     llvm::StringRef Symbol) const {
+  if (const MsvcCallee *Member = msvcMember(Identifier);
+      Member && !isMsvcCallee(*Member, Symbol))
+    OrdinaryFunctions.insert(Identifier);
 }
 
 std::string HighCWriter::functionIdentifier(const HighFunc &Func) const {
@@ -767,6 +779,7 @@ std::string HighCWriter::functionIdentifier(llvm::StringRef SourceName) const {
     Spelled->second = canonicalizeCProjectionIdentifier(
         cNameOfSymbol(SourceName, Opts.Format, Opts.TheArch), "nd_function");
     ReferencedFunctionSymbols.try_emplace(Spelled->second, SourceName.str());
+    noteFunctionSymbol(Spelled->second, SourceName);
   }
   return Spelled->second;
 }
@@ -2271,9 +2284,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
         if (Statement.Kind == StmtKind::SEHTry)
           Headers.insert("excpt.h");
       });
-  // C++ has character-type keywords; C needs aliases for the same stored
-  // code units. macOS does not supply uchar.h, so declare only the aliases
-  // used by image strings, as the local-type renderer does.
+  // The character types image strings are made of (characterTypeAliases).
   bool NeedsChar16 = false, NeedsChar32 = false;
   for (const auto &[Addr, Obj] : ImageObjects)
     for (const auto &String : {Obj.String, Obj.PointsTo})
@@ -2281,8 +2292,6 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
         NeedsChar16 |= String->UnitBytes == 2;
         NeedsChar32 |= String->UnitBytes == 4;
       }
-  if (NeedsBool)
-    Headers.insert("stdbool.h");
   // Only the helpers of a value narrower than its storage call memcpy; every
   // other access is spelled in place, a copy through __builtin_memcpy.
   if (llvm::any_of(MemoryTypes, [&](const std::string &Type) {
@@ -2298,7 +2307,15 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     if (Backing.Header)
       Headers.insert(ImageObjects.at(Backing.Base).Header);
 
-  writeSourceRecordDeclarations(Funcs, Called, FramePointers);
+  // And the names C++ has of its own that C takes from a header.
+  std::set<std::string> Scalars;
+  writeSourceRecordDeclarations(Funcs, Called, FramePointers, Scalars);
+  if (NeedsBool || Scalars.count("bool"))
+    Headers.insert("stdbool.h");
+  if (Scalars.count("wchar_t"))
+    Headers.insert("stddef.h");
+  NeedsChar16 |= Scalars.count("char16_t") != 0;
+  NeedsChar32 |= Scalars.count("char32_t") != 0;
   // Header selection also sees functions used only as addresses. Keep
   // their names separate until the prototype pass can choose an alias.
   auto CallTargets = Called;
@@ -2380,14 +2397,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << "#define _GNU_SOURCE 1\n";
   for (auto &H : Headers)
     OS << "#include <" << H << ">\n";
-  if (NeedsChar16 || NeedsChar32) {
-    OS << "#ifndef __cplusplus\n";
-    if (NeedsChar16)
-      OS << "typedef uint16_t char16_t;\n";
-    if (NeedsChar32)
-      OS << "typedef uint32_t char32_t;\n";
-    OS << "#endif\n";
-  }
+  OS << characterTypeAliases(NeedsChar16, NeedsChar32);
   // MinGW omits this declaration when Clang supplies the builtin, while
   // Clang's intrin.h declares it only for _MSC_VER. A builtin still needs its
   // prototype in C. Match the intrinsic's exact interface on either compiler.
@@ -2443,7 +2453,8 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
       continue;
     }
     if (GlobalIdentifierAllocator.holds(Name) || CallTargets.count(Name) ||
-        libc::headerOfDataObject(Name) || libc::isKnownFunction(Name)) {
+        libc::headerOfDataObject(Name) || libc::isKnownFunction(Name) ||
+        isIntrinsicVectorName(Name)) {
       TagRecords.emplace(Name, Union);
       continue;
     }
@@ -6101,11 +6112,12 @@ void HighCWriter::noteFunctionAddress(va_t Addr,
       AddressTakenDefinitions.insert(&Func);
       return;
     }
-  // A function the image names; this output declares it.
+  // A function the image names; this output declares it, by the name it is
+  // listed under where several functions share the symbol's.
   const HighCImageFunctionSymbols &Symbols = imageFunctionSymbols();
   std::string Name;
   if (const auto Found = Symbols.find(Addr); Found != Symbols.end())
-    Name = Found->second->Name;
+    Name = Opts.Image->functionListName(Addr, Found->second->Name);
   if (ProvenCodeAddress && Dbg &&
       !Opts.Image->LoadOnlyFunctionEntries.empty() &&
       isSynthesizedFuncName(Name))

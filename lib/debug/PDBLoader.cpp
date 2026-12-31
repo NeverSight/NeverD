@@ -35,6 +35,7 @@
 
 #define DEBUG_TYPE "neverd-pdb-loader"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
 #include "llvm/DebugInfo/CodeView/CodeView.h"
@@ -548,12 +549,37 @@ bool isIntegerArgumentRegister(llvm::codeview::RegisterId Reg) {
          Reg == RegisterId::ECX || Reg == RegisterId::EDX;
 }
 
+bool isRecord(const TypeRef &Type) {
+  return Type && Type->Kind == NdTypeKind::Struct && !Type->IsEnum;
+}
+
 /// Whether a call passes the address of room for a result of type \p Result,
 /// which no declaration lists: a method's returns every record so.
 bool takesResultAddress(const TypeRef &Result, bool Method) {
-  return Result && Result->Kind == NdTypeKind::Struct && !Result->IsEnum &&
+  return isRecord(Result) &&
          (Method || Result->Passing == NdRecordPassing::ByReference ||
           !pdb_loader_detail::fitsRegister(Result->Size));
+}
+
+/// How \p Declared, a small record of a class that its type does not say how
+/// calls pass, arrives by \p Param, a procedure's own record of it: \p Held
+/// is the type that has, and \p Source the procedure's.
+NdRecordPassing recordedPassing(const NdType &Declared, const TypeRef &Held,
+                                const pdb_loader_detail::ParameterRecord &Param,
+                                const pdb_loader_detail::ModuleSource &Source) {
+  const auto Names = [&](const TypeRef &Type) {
+    return isRecord(Type) && Type->SourceName == Declared.SourceName &&
+           Type->Size == Declared.Size;
+  };
+  if (Held && Held->Kind == NdTypeKind::Ptr && Names(Held->Pointee))
+    return NdRecordPassing::ByReference;
+  if (!Names(Held))
+    return Declared.Passing;
+  if (Param.Pointed)
+    return NdRecordPassing::ByReference;
+  return Source.PointsToParameters || (Param.Position && !Param.Given)
+             ? NdRecordPassing::ByValue
+             : Declared.Passing;
 }
 
 /// Whether a value of type \p A passes in the bytes one of type \p B does.
@@ -568,6 +594,19 @@ bool isNamedRecord(llvm::codeview::TypeLeafKind Kind) {
   return Kind == LK::LF_CLASS || Kind == LK::LF_STRUCTURE ||
          Kind == LK::LF_INTERFACE || Kind == LK::LF_UNION ||
          Kind == LK::LF_ENUM;
+}
+
+/// \p Declared where a value of it passes as the scalar \p Passed, the address
+/// of one where that is what passes of a record, and \p Passed otherwise.
+TypeRef namedScalar(const TypeRef &Passed, const TypeRef &Declared) {
+  if (!Declared)
+    return Passed;
+  if (Passed->Kind == NdTypeKind::Ptr && isRecord(Declared))
+    return NdType::makePtr(Declared);
+  const bool Alike = passAlike(Passed, Declared) ||
+                     (Passed->Kind == NdTypeKind::Int && Declared->IsEnum &&
+                      Declared->Size == Passed->Size);
+  return Alike ? Declared : Passed;
 }
 
 bool isStackPointerRegister(llvm::codeview::RegisterId Reg) {
@@ -799,14 +838,34 @@ struct PDBDebugContext::Impl {
     return After == Module->second.begin() ? pdb_loader_detail::ModuleSource()
                                            : std::prev(After)->second;
   }
-  /// \p Record as a function returns it that \p Passing describes.
-  TypeRef returnedAs(const TypeRef &Record, NdRecordPassing Passing) const;
+  /// \p Record as a function takes or returns it that \p Passing describes.
+  TypeRef passedAs(const TypeRef &Record, NdRecordPassing Passing) const;
+  /// Its results.  Guarded by TypeMutex.
+  mutable std::map<std::pair<const NdType *, NdRecordPassing>, TypeRef>
+      PassedRecords;
   /// What the modules state of their procedures, and how one of each distinct
   /// signature is called, both read when first asked for.
   mutable std::once_flag SignaturesRead;
   mutable ProcedureSignatures Signatures;
   mutable std::once_flag CallsRead;
   mutable std::vector<std::optional<FunctionSym>> Calls;
+  /// How code is called of which \p Alike states every type, by the scalars
+  /// that pass.
+  std::optional<FunctionSym>
+  statedCall(llvm::ArrayRef<ProcedureSignatures::Place> Alike) const;
+  /// The same with the types that the source names in place of the scalars,
+  /// where every type names the same one.
+  std::optional<FunctionSym>
+  namedCall(llvm::ArrayRef<ProcedureSignatures::Place> Alike) const;
+  /// namedCall() of a call through a pointer whose type is stated once, by
+  /// that type, and of an entry several procedures share.
+  mutable std::mutex NamedCallsMutex;
+  mutable std::map<uint32_t, std::optional<FunctionSym>> CallSiteTypes;
+  mutable std::map<va_t, std::optional<FunctionSym>> SharedEntries;
+  /// Gives \p Function, how code of the type \p Type is called, the types the
+  /// source names in place of the scalars that pass.
+  void nameCallTypes(FunctionSym &Function,
+                     llvm::codeview::TypeIndex Type) const;
   mutable std::mutex RecordParameterMutex;
   mutable std::set<uint32_t> RecordParameterModules;
   mutable std::map<va_t, std::vector<AuthenticatedRecordParameter>>
@@ -1261,25 +1320,31 @@ void PDBDebugContext::Impl::ensureValueFields(const TypeRef &Ty) const {
   }
 }
 
-TypeRef PDBDebugContext::Impl::returnedAs(const TypeRef &Record,
-                                          NdRecordPassing Passing) const {
+TypeRef PDBDebugContext::Impl::passedAs(const TypeRef &Record,
+                                        NdRecordPassing Passing) const {
   // Every use of the type shares Record, and others may be attaching its
   // members, so this is a record of its own that lists the same ones.
-  const TypeRef Returned =
-      NdType::makeNamedRecord(Record->SourceName, Record->Size);
-  Returned->Passing = Passing;
+  std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
   std::optional<RecordMeta> Fields;
   {
     std::lock_guard<std::mutex> Guard(TypeMutex);
+    if (const auto It = PassedRecords.find({Record.get(), Passing});
+        It != PassedRecords.end())
+      return It->second;
     if (const auto It = RecordFields.find(Record.get());
         It != RecordFields.end())
       Fields = It->second;
   }
+  const TypeRef Passed =
+      NdType::makeNamedRecord(Record->SourceName, Record->Size);
+  Passed->Passing = Passing;
   if (Fields) {
-    noteRecordFields(Returned, Fields->FieldList, Fields->UseIpi);
-    ensureRecordFields(Returned);
+    noteRecordFields(Passed, Fields->FieldList, Fields->UseIpi);
+    ensureRecordFields(Passed);
   }
-  return Returned;
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  return PassedRecords.try_emplace({Record.get(), Passing}, Passed)
+      .first->second;
 }
 
 void PDBDebugContext::Impl::materializeVariableType(VariableSym &VS) const {
@@ -2503,7 +2568,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
                             Proc.Source, /*Instance=*/false, Options,
                             Record->Size);
                     Passing != Record->Passing)
-                  Function.ReturnType = PImpl->returnedAs(Record, Passing);
+                  Function.ReturnType = PImpl->passedAs(Record, Passing);
             }
             TakesFlag = (Options & llvm::codeview::FunctionOptions::
                                        ConstructorWithVirtualBases) !=
@@ -2536,8 +2601,27 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     const auto IsObject = [&](const pdb_loader_detail::ParameterRecord &P) {
       return ThisType && P.Name == "this";
     };
+    const auto StatePassing =
+        [&](TypeRef &Type, const pdb_loader_detail::ParameterRecord &Param) {
+          if (!isRecord(Type) || Type->Passing != NdRecordPassing::Microsoft ||
+              !pdb_loader_detail::fitsRegister(Type->Size))
+            return;
+          const NdRecordPassing Passing = recordedPassing(
+              *Type, PImpl->resolveTpi(Param.Type), Param, Proc.Source);
+          if (Passing != Type->Passing)
+            Type = PImpl->passedAs(Type, Passing);
+        };
     const size_t Listed = Signature ? Signature->ParamTypes.size() : 0;
     const bool HasPositions = PImpl->CPU == llvm::codeview::CPUType::X64;
+    // A handler of a function's exceptions is a procedure without a type
+    // where the runtime calls it. Its records name the function's variables,
+    // in the function's frame, and not what the runtime passes.
+    if (Proc.FunctionType.isNoneType() &&
+        (HasPositions || PImpl->CPU == llvm::codeview::CPUType::ARM64) &&
+        !(HasPositions && llvm::any_of(Recorded, [](const auto &Param) {
+            return Param.Position.has_value();
+          })))
+      return;
     const bool ResultRoom =
         takesResultAddress(Function.ReturnType, ThisType != nullptr);
     const bool MayLack =
@@ -2558,8 +2642,10 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       AllPassed = InOrder && !Flag.Recorded &&
                   Passed.size() == Listed + (ThisType ? 1 : 0);
       if (InOrder && !AllPassed) {
-        for (const pdb_loader_detail::ParameterRecord &Param : Passed)
+        for (const pdb_loader_detail::ParameterRecord &Param : Passed) {
           Params.emplace_back(Param.Name, PImpl->resolveTpi(Param.Type));
+          StatePassing(Params.back().second, Param);
+        }
         namePackParameters(Params);
         Function.Params = std::move(Params);
         return;
@@ -2596,6 +2682,10 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       if (Id < Recorded.size())
         Param.second = PImpl->resolveTpi(Recorded[Id++].Type);
     }
+    for (size_t I = 0; I < Declared.size(); ++I)
+      if (const size_t At = I + (ThisType ? 1 : 0);
+          Declared[I] && At < Params.size())
+        StatePassing(Params[At].second, *Declared[I]);
     if (!AllPassed) {
       // Code that is called through a pointer keeps the parameters nothing
       // reads, and the others are where the declaration has them. A register
@@ -3378,37 +3468,177 @@ const ProcedureSignatures &PDBDebugContext::procedureSignatures() const {
   return PImpl->Signatures;
 }
 
-std::optional<FunctionSym>
-PDBDebugContext::resolveCallSignature(va_t Entry) const {
-  if (!PImpl || PImpl->CPU != llvm::codeview::CPUType::X64)
-    return std::nullopt;
-  const ProcedureSignatures &Stated = procedureSignatures();
-  auto At = llvm::lower_bound(
-      Stated.Procedures, Entry,
-      [](const auto &Procedure, va_t E) { return Procedure.first < E; });
-  if (At == Stated.Procedures.end() || At->first != Entry)
-    return std::nullopt;
-  std::call_once(PImpl->CallsRead, [&] {
-    PImpl->Calls.reserve(Stated.Distinct.size());
-    for (const ProcedureSignature &Signature : Stated.Distinct)
-      PImpl->Calls.push_back(microsoftCallScalars(Signature));
+/// The places of \p All at \p Address.
+static llvm::ArrayRef<ProcedureSignatures::Place>
+placesAt(llvm::ArrayRef<ProcedureSignatures::Place> All, va_t Address) {
+  const auto *const First =
+      llvm::lower_bound(All, Address, [](const auto &Place, va_t Sought) {
+        return Place.Address < Sought;
+      });
+  const auto *Last = First;
+  while (Last != All.end() && Last->Address == Address)
+    ++Last;
+  return {First, Last};
+}
+
+std::optional<FunctionSym> PDBDebugContext::Impl::statedCall(
+    llvm::ArrayRef<ProcedureSignatures::Place> Alike) const {
+  std::call_once(CallsRead, [&] {
+    Calls.reserve(Signatures.Distinct.size());
+    for (const ProcedureSignature &Signature : Signatures.Distinct)
+      Calls.push_back(microsoftCallScalars(Signature));
   });
-  // One entry has the signature of each procedure the linker found alike. One
+  // The code has the signature of each procedure the linker found alike. One
   // that its compiler may have changed says nothing of their code.
   std::optional<FunctionSym> Function;
-  for (; At != Stated.Procedures.end() && At->first == Entry; ++At) {
-    if (Stated.Distinct[At->second].MayLackParameters)
+  std::optional<uint32_t> Last;
+  for (const ProcedureSignatures::Place &Place : Alike) {
+    if (Last == Place.Signature ||
+        Signatures.Distinct[Place.Signature].MayLackParameters)
       continue;
-    const std::optional<FunctionSym> &One = PImpl->Calls[At->second];
+    Last = Place.Signature;
+    const std::optional<FunctionSym> &One = Calls[Place.Signature];
     if (!One)
       return std::nullopt;
     Function = Function ? callScalarsOfBoth(std::move(*Function), *One) : One;
     if (!Function)
       return std::nullopt;
   }
+  return Function;
+}
+
+std::optional<FunctionSym> PDBDebugContext::Impl::namedCall(
+    llvm::ArrayRef<ProcedureSignatures::Place> Alike) const {
+  std::optional<FunctionSym> Function;
+  for (const ProcedureSignatures::Place &Place : Alike) {
+    if (Signatures.Distinct[Place.Signature].MayLackParameters)
+      continue;
+    std::optional<FunctionSym> One = statedCall(Place);
+    if (!One)
+      return std::nullopt;
+    nameCallTypes(*One, llvm::codeview::TypeIndex(Place.Type));
+    Function = Function ? callScalarsOfBoth(std::move(*Function), *One)
+                        : std::move(One);
+    if (!Function)
+      return std::nullopt;
+  }
+  return Function;
+}
+
+std::optional<FunctionSym>
+PDBDebugContext::resolveCallSignature(va_t Entry) const {
+  if (!PImpl || PImpl->CPU != llvm::codeview::CPUType::X64)
+    return std::nullopt;
+  std::optional<FunctionSym> Function =
+      PImpl->statedCall(placesAt(procedureSignatures().Procedures, Entry));
   if (Function)
     Function->Addr = Entry;
   return Function;
+}
+
+std::optional<FunctionSym> PDBDebugContext::resolveCallSite(va_t Call) const {
+  if (!PImpl || PImpl->CPU != llvm::codeview::CPUType::X64)
+    return std::nullopt;
+  const auto Alike = placesAt(procedureSignatures().CallSites, Call);
+  if (Alike.size() != 1)
+    return PImpl->namedCall(Alike);
+  std::lock_guard<std::mutex> Guard(PImpl->NamedCallsMutex);
+  const auto [Known, Fresh] =
+      PImpl->CallSiteTypes.try_emplace(Alike.front().Type);
+  if (Fresh)
+    Known->second = PImpl->namedCall(Alike);
+  return Known->second;
+}
+
+std::optional<FunctionSym> PDBDebugContext::resolveCallee(va_t Entry) const {
+  std::optional<FunctionSym> Function = resolveFunction(Entry);
+  if (!Function || Function->Addr != Entry || !Function->ReturnType ||
+      PImpl->CPU != llvm::codeview::CPUType::X64)
+    return Function;
+  const auto Alike = placesAt(procedureSignatures().Procedures, Entry);
+  if (Alike.size() < 2)
+    return Function;
+  std::optional<FunctionSym> Shared;
+  {
+    std::lock_guard<std::mutex> Guard(PImpl->NamedCallsMutex);
+    const auto [Known, Fresh] = PImpl->SharedEntries.try_emplace(Entry);
+    if (Fresh)
+      Known->second = PImpl->namedCall(Alike);
+    Shared = Known->second;
+  }
+  if (!Shared)
+    return Function;
+  // What passes alike has the type every one of them names, a number where
+  // one names a pointer or an enumeration and another does not.
+  const auto Share = [](TypeRef &Own, const TypeRef &Common) {
+    if (!Own || !Common || Own->Size != Common->Size)
+      return;
+    if (Own->Kind == Common->Kind ||
+        (Common->Kind == NdTypeKind::Int &&
+         (Own->IsEnum || Own->Kind == NdTypeKind::Ptr)))
+      Own = Common;
+  };
+  // The declaration does not list the address of room for its result, which
+  // is the first argument, or the second after a method's object.
+  const bool Method =
+      !Function->Params.empty() && Function->Params.front().first == "this";
+  const std::optional<size_t> Room =
+      takesResultAddress(Function->ReturnType, Method)
+          ? std::optional<size_t>(Method ? 1 : 0)
+          : std::nullopt;
+  for (size_t I = 0; I < Function->Params.size(); ++I) {
+    const size_t Passed = Room && I >= *Room ? I + 1 : I;
+    if (Passed < Shared->Params.size())
+      Share(Function->Params[I].second, Shared->Params[Passed].second);
+  }
+  if (!Room) {
+    Share(Function->ReturnType, Shared->ReturnType);
+    return Function;
+  }
+  // Functions that return different records alike write them where the call
+  // says: that address is what they have in common.
+  if (*Room >= Shared->Params.size())
+    return Function;
+  const TypeRef &Object = Shared->Params[*Room].second;
+  if (Object->Pointee &&
+      Object->Pointee->SourceName == Function->ReturnType->SourceName)
+    return Function;
+  Function->Params.insert(Function->Params.begin() + *Room, {"result", Object});
+  Function->ReturnType = Shared->ReturnType;
+  return Function;
+}
+
+void PDBDebugContext::Impl::nameCallTypes(
+    FunctionSym &Function, llvm::codeview::TypeIndex Type) const {
+  const TypeRef Declared = functionTypeFromType(Type, /*FromIpi=*/false);
+  if (!Declared || !Declared->RetType)
+    return;
+  // What a call passes, in its order: the object, room for the result, and
+  // the declared parameters.
+  std::vector<TypeRef> Passed;
+  visitProcedureType(
+      Type, /*FromIpi=*/false,
+      [&](llvm::codeview::TypeIndex, llvm::codeview::CallingConvention,
+          llvm::codeview::TypeIndex This, llvm::codeview::FunctionOptions) {
+        if (!This.isNoneType())
+          Passed.push_back(resolveTpi(This));
+      });
+  TypeRef Result = Declared->RetType;
+  if (Function.ReturnedParameter == Passed.size() && isRecord(Result)) {
+    Result = NdType::makePtr(Result);
+    Passed.push_back(Result);
+  }
+  llvm::append_range(Passed, Declared->ParamTypes);
+  // No declaration names the type of the flag among them.
+  if (Passed.size() + 1 == Function.Params.size() && !Passed.empty())
+    Passed.insert(Function.IsVariadic ? Passed.begin() + 1 : Passed.end(),
+                  nullptr);
+  if (Passed.size() != Function.Params.size())
+    return;
+  for (size_t I = 0; I < Passed.size(); ++I)
+    Function.Params[I].second =
+        namedScalar(Function.Params[I].second, Passed[I]);
+  Function.ReturnType = namedScalar(Function.ReturnType, Result);
 }
 
 void PDBDebugContext::keepSharedParameters(FunctionSym &Function) const {

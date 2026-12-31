@@ -369,6 +369,9 @@ add_neverd_unittest(NeverDMedDceTests
 add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
+add_neverd_unittest(NeverDX86ScalarSignsTests
+  x86_64/X86ScalarSignsTests.cpp
+  LINK_COMPONENTS IRMed)
 
 add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
@@ -574,6 +577,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_32/X86_32_DebugHighCTests.cpp
   x86_32/X86_32_DebugParamTests.cpp
   x86_32/X86_32_FunctionDiscoveryTests.cpp
+  x86_64/Win64FloatCallTests.cpp
   x86_64/X86_64_AdxMiscTests.cpp
   x86_64/X86_64_ArithTests.cpp
   x86_64/X86_64_BitOpsTests.cpp

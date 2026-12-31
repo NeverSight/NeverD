@@ -34,6 +34,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/ir/NdTypes.h"
@@ -3906,7 +3907,8 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
 
 std::optional<unsigned>
 LLVMCWriter::typedSlotParamCount(const llvm::CallBase &Call) const {
-  if (Call.getCalledFunction() || Opts.PreserveLLVMFunctionTypes)
+  if (Call.getCalledFunction() || Opts.PreserveLLVMFunctionTypes ||
+      Call.hasFnAttr(LLVMStatedArguments))
     return std::nullopt;
   const llvm::Value *Callee = Call.getCalledOperand();
   while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Callee))
@@ -5447,8 +5449,7 @@ std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
 }
 
 bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
-  const MsvcCallee *Msvc =
-      msvcCallee(printedCalleeName(Call), Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call));
   if (!Msvc || (Msvc->Kind != MsvcCalleeKind::Ctor &&
                 Msvc->Kind != MsvcCalleeKind::Dtor))
     return false;
@@ -5476,8 +5477,7 @@ bool LLVMCWriter::unreadMsvcThisReturn(const llvm::CallBase &Call) const {
 std::string LLVMCWriter::ctorThisAddress(const llvm::CallBase &Call) {
   if (Call.arg_empty())
     return {};
-  const MsvcCallee *Msvc =
-      msvcCallee(printedCalleeName(Call), Opts.Format, Opts.ItaniumCxxABI);
+  const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call));
   if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
     return {};
   const std::string Addr = valueStr(Call.getArgOperand(0));

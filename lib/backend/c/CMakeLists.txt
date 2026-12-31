@@ -2,6 +2,7 @@ add_neverd_component_library(NeverDBackendC
   CallArgumentConstants.cpp
   CSourceRecorder.cpp
   CSourceEvidence.cpp
+  CxxNameStem.cpp
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
   DebugParamBinding.cpp

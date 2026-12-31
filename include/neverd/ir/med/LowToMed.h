@@ -244,6 +244,10 @@ public:
       const std::map<SourceCallOccurrenceKey, FloatingCallArguments> *M) {
     CallSiteFloatingArguments = M;
   }
+  void setCallSiteVariadicArguments(
+      const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>> *M) {
+    CallSiteVariadicArguments = M;
+  }
   void setCallEntryVariadicArguments(
       const std::map<va_t, std::vector<uint16_t>> *M) {
     CallEntryVariadicArguments = M;
@@ -539,6 +543,9 @@ private:
   void bindIntegerCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                        const FixedIntegerCallArguments &Signature,
                        bool TailCall);
+  /// Bind the register arguments of a call to a variadic routine that names
+  /// parameters of the widths \p Named: these, and what the call sets behind.
+  void bindVariadicCall(MedOp &MOp, llvm::ArrayRef<uint16_t> Named);
   void applyCallRegisterEffect(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                                bool TailCall);
   /// The fixed parameters of the variadic C library routine the import a
@@ -682,6 +689,8 @@ private:
       *CallSiteIntegerArguments = nullptr;
   const std::map<SourceCallOccurrenceKey, FloatingCallArguments>
       *CallSiteFloatingArguments = nullptr;
+  const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>>
+      *CallSiteVariadicArguments = nullptr;
   const std::set<va_t> *UserPrototypeCallees = nullptr;
   const std::set<va_t> *CallDispatchThunks = nullptr;
   const std::set<va_t> *CallArgumentForwarders = nullptr;

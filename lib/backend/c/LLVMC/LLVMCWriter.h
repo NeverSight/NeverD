@@ -770,6 +770,12 @@ public:
   prototypeParameters(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
+  /// The Microsoft special member \p Identifier names, or null.
+  const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
+  /// Keep msvcMember from taking \p Identifier, made from \p Symbol, for a
+  /// member that \p Symbol is not.
+  void noteFunctionSymbol(llvm::StringRef Identifier,
+                          llvm::StringRef Symbol) const;
   /// Whether the local function passes its first argument to the UCRT
   /// narrow formatter without using it as a data address.
   bool forwardsPrintFormat(const llvm::CallBase &Call) const;
@@ -1262,6 +1268,9 @@ public:
   bool LeavesOutRefusedDefinitions = false;
   /// The identifiers FunctionIdentifiers gives the module's functions.
   std::set<std::string> FunctionIdentifierNames;
+  /// The identifiers of functions that are not the Microsoft member they look
+  /// like (noteFunctionSymbol).
+  mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifier each routine the user declares, called through its
   /// import, takes where a header the unit includes declares the C library's
   /// routine of its name, by that name (writeIncludes), and the name each
@@ -1534,10 +1543,14 @@ public:
   void bindDebugArguments(const llvm::Function &Fn);
   /// The name the debug signature gives \p Arg, or empty.
   std::string debugArgumentName(const llvm::Argument &Arg) const;
-  /// The debug parameter argument \p ArgNo holds whole, past an MSVC
-  /// indirect result at \p SretParamIdx; none when it holds none.
-  std::optional<size_t> debugParamIndexOf(unsigned ArgNo,
-                                          int SretParamIdx) const;
+  /// ArgDebugBindings, where the arguments are bound by where they arrive.
+  std::optional<llvm::ArrayRef<DebugParamBinding>> boundDebugArguments() const;
+  /// Which argument is the hidden pointer to an MSVC indirect result, and -1
+  /// for none.
+  int debugResultArgument() const;
+  /// The debug parameter argument \p ArgNo holds whole; none when it holds
+  /// none.
+  std::optional<DebugParamBinding> debugParamBindingOf(unsigned ArgNo) const;
   /// The function's address in the image, which a relocatable object's
   /// first function has as zero; none for a function of no address.
   std::optional<va_t> FunctionEntry;

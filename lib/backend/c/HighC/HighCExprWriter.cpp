@@ -100,6 +100,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
+#include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
@@ -649,6 +650,13 @@ bool HighCWriter::declaredLocalInteger(const HighExpr &E, uint16_t Width,
 }
 
 namespace {
+/// Whether \p T is C's boolean type: a value converts to it by whether it is
+/// zero, not by its low byte.
+bool isBooleanType(const TypeRef &T) {
+  return isSourceBooleanType(T) || (T && T->Kind == NdTypeKind::Int &&
+                                    T->Size == 1 && T->SourceName == "bool");
+}
+
 /// A one- to eight-byte integer that typeToC prints as an exact-width type.
 bool isPlainInteger(const TypeRef &T) {
   return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
@@ -1694,12 +1702,39 @@ std::string HighCWriter::integerReadText(const HighExpr &E, unsigned Bytes,
   return exprStr(E, ParentPrec);
 }
 
+std::string HighCWriter::booleanText(const HighExpr &E, int ParentPrec) {
+  const uint16_t Bytes =
+      E.Type && (isPlainInteger(E.Type) || E.Type->Kind == NdTypeKind::Ptr)
+          ? E.Type->Size
+          : 0;
+  if (Bytes <= 1)
+    return exprStr(E, ParentPrec);
+  ExprPtr Value = std::make_shared<HighExpr>(E);
+  if (Bytes <= sizeof(uint64_t) && isPlainInteger(E.Type))
+    Value = projectHighIntegerBits(Value, 0xFF);
+  if (!valueFitsInBytes(*Value, 1)) {
+    std::string Text = exprStr(*Value, ParentPrec);
+    // A call, or the local that took its result, is a boolean of C already.
+    if (const auto Printed = printedIntegerType(*Value);
+        Printed && Printed->first == 1)
+      return Text;
+    if (const auto *Result = declaredResultText(*Value);
+        Result && Result->second->Size == 1)
+      return Result->first;
+    Value = HighExpr::makeBinop(NdOp::SUBBYTES, Value,
+                                HighExpr::makeConst(0, E.Type->Size));
+    Value->Type = NdType::makeInt(1, false);
+  }
+  return exprStr(*Value, ParentPrec);
+}
+
 std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
                                      int ParentPrec) {
   const uint16_t Width = To->Size;
   const bool Signed = To->IsSigned;
-  if (isSourceBooleanType(To) || To->SourceName == "bool")
-    return "(" + typeToC(To) + ")" + castOperandText(exprStr(E, ParentPrec));
+  if (isBooleanType(To))
+    return "(" + typeToC(To) + ")" +
+           castOperandText(booleanText(E, ParentPrec));
   if (isPlainInteger(E.Type) && Width && Width < E.Type->Size && Width < 8) {
     auto Original = std::make_shared<HighExpr>(E);
     auto Projected =
@@ -1760,8 +1795,8 @@ std::optional<std::string>
 HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
   if (!isPlainInteger(To))
     return std::nullopt;
-  if (isSourceBooleanType(To) || To->SourceName == "bool")
-    return exprStr(E);
+  if (isBooleanType(To))
+    return booleanText(E);
   const uint16_t Width = To->Size;
   if (isPlainInteger(E.Type) && Width && Width < E.Type->Size && Width < 8) {
     auto Original = std::make_shared<HighExpr>(E);
@@ -1867,6 +1902,17 @@ std::string HighCWriter::storedValueText(const HighExpr &Value,
     if (const HighExpr *Inner = peelIntegerViewOps(&Value);
         Inner && Inner->Kind == ExprKind::BinOp && typedMemberAddress(*Inner))
       return "(" + typeToC(To) + ")(uintptr_t)(" + exprStr(Value) + ")";
+    // Or that address behind the name of a local that stands for it, or an
+    // element of an array of pointers.
+    if (const HighExpr *Shown = forwardedExpr(&Value);
+        Shown && Shown->Type &&
+        Shown->Type->Size == pointerBytes(Opts.TheArch) &&
+        (Shown->Kind == ExprKind::Load || Shown->Kind == ExprKind::BinOp))
+      if (const std::string Text = exprStr(Value);
+          Shown->Kind == ExprKind::Load
+              ? printsPointerElement(Value, Text)
+              : llvm::StringRef(Text).starts_with("&"))
+        return "(" + typeToC(To) + ")(uintptr_t)(" + Text + ")";
   }
   if (Ordering == NdMemoryOrdering::None && Value.Type &&
       Value.Type->Kind == NdTypeKind::Int)
@@ -2677,11 +2723,19 @@ std::string HighCWriter::resolveCallTarget(const HighExpr &E) const {
        symbolScheme(FromImage) == SymbolScheme::RustLegacy ||
        symbolScheme(FromImage) == SymbolScheme::RustV0))
     return FromImage;
+  // The debug information names static functions of several modules alike
+  // (`helper`), and the image lists each by its own name (`helper_0`): a view
+  // that defines none of them calls the one it is listed as.
+  auto Listed = [&](std::string Symbol) {
+    return Opts.Image && E.CallAddr
+               ? Opts.Image->functionListName(E.CallAddr, Symbol)
+               : Symbol;
+  };
   if (Name.empty() || llvm::StringRef(Name).starts_with(kAutoFuncPrefix) ||
       OrdinalName || llvm::StringRef(Name).starts_with("__imp_") ||
       llvm::StringRef(Name).starts_with("_imp_"))
-    return DebugName;
-  return Spelled(Name);
+    return Listed(std::move(DebugName));
+  return Listed(Spelled(Name));
 }
 
 bool HighCWriter::imageReconstructedStackMemory(const HighExpr &E) const {
@@ -4792,6 +4846,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       else if (E.Type->Size != First->Size)
         S = "(" + typeToC(E.Type) + ")" + S;
     }
+  // The unit declares code that several functions share as the one of them
+  // its definition is shown as. A call may be of any, and its result has the
+  // type that all of them name (resolveCallee).
+  if (Defined && StatementCall != &E && Callee && Callee->ReturnType &&
+      Callee->Origin == NameOrigin::Analysis) {
+    const TypeRef &Shared = Callee->ReturnType;
+    const TypeRef Returned = declaredFunctionReturnType(*Defined);
+    if (Returned && Shared->Kind != NdTypeKind::Struct &&
+        (Returned->Kind == NdTypeKind::Ptr ||
+         Shared->Kind == NdTypeKind::Ptr) &&
+        typeToC(Returned) != typeToC(Shared))
+      S = "(" + typeToC(Shared) + ")" + S;
+  }
   // A callee declared as the register pair it returns in gives this call
   // the record it reads of the two registers.
   if (!E.IsIndirectCall && readsRegisterPair(E.Type) &&
@@ -5439,7 +5506,7 @@ std::optional<FunctionSym>
 HighCWriter::debugFunctionCalled(const HighExpr &E) const {
   if (!Dbg || !E.CallAddr)
     return std::nullopt;
-  std::optional<FunctionSym> Function = Dbg->resolveFunction(E.CallAddr);
+  std::optional<FunctionSym> Function = Dbg->resolveCallee(E.CallAddr);
   // An indirect call whose callee is unknown names its own instruction
   // (lowerCallInd), which debug information reads as inside its caller: the
   // function it gives is the caller, not the callee.
@@ -5453,6 +5520,34 @@ HighCWriter::debugFunctionCalled(const HighExpr &E) const {
   return Function;
 }
 
+const FunctionSym *HighCWriter::statedCallSite(const HighExpr &E) const {
+  if (!Dbg || !E.IsIndirectCall || !E.CallSiteAddr || E.SourceCallHint ||
+      E.IntrinsicId != Intrinsic::None)
+    return nullptr;
+  const auto [At, Fresh] = StatedCallSites.try_emplace(E.CallSiteAddr);
+  auto &[Callee, Floating] = At->second;
+  if (Fresh) {
+    Callee = Dbg->resolveCallSite(E.CallSiteAddr);
+    if (Callee && Callee->IsVariadic &&
+        !libc::variadicCallArguments(*Callee, Opts.TheArch, Opts.Format))
+      Callee.reset();
+    if (Callee && !Callee->IsVariadic)
+      Floating =
+          libc::floatingCallArguments(*Callee, Opts.TheArch, Opts.Format, Dbg);
+  }
+  if (!Callee)
+    return nullptr;
+  const size_t Stated = Callee->Params.size(), Passed = E.Operands.size();
+  if (Callee->IsVariadic)
+    return Stated <= Passed ? &*Callee : nullptr;
+  // The arguments are those of the statement only where the call was bound to
+  // it, which shows where one of them or the result is floating.
+  const bool Bound = E.FloatingCallSignature
+                         ? Floating && *Floating == *E.FloatingCallSignature
+                         : !Floating || Floating->Scalars.empty();
+  return Bound && Stated == Passed ? &*Callee : nullptr;
+}
+
 std::optional<FunctionSym> HighCWriter::debugCallee(const HighExpr &E) const {
   // A PDB compiled with Rust line tables can give every routine void ().
   // The proven external call has its physical argument and result types.
@@ -5463,6 +5558,8 @@ std::optional<FunctionSym> HighCWriter::debugCallee(const HighExpr &E) const {
     return Found->second.Function;
   if (!Dbg)
     return std::nullopt;
+  if (const FunctionSym *Stated = statedCallSite(E))
+    return *Stated;
   if (Opts.Image && llvm::StringRef(E.CallTarget).starts_with(kOrdinalPrefix)) {
     va_t Slot = 0;
     if (E.CallAddr) {
@@ -6125,11 +6222,23 @@ bool HighCWriter::knownVoidCall(const HighExpr &E) const {
   // Other special-member rows are declared `void` too, but an MSVC
   // constructor or assignment returns `this`, and so does an ARM32 Itanium
   // destructor: a read of their result is real.
-  if (const MsvcCallee *Msvc = msvcMember(callIdentifier(E)))
-    return Msvc->Kind == MsvcCalleeKind::Dtor &&
-           isMsvcDestructorName(resolvedCallTarget(E));
-  if (const auto Callee = debugCallee(E))
-    return Callee->ReturnType && Callee->ReturnType->Kind == NdTypeKind::Void;
+  const auto StatedVoid = [&] {
+    const auto Callee = debugCallee(E);
+    return Callee && Callee->ReturnType &&
+           Callee->ReturnType->Kind == NdTypeKind::Void;
+  };
+  if (const MsvcCallee *Msvc = msvcMember(callIdentifier(E))) {
+    if (Msvc->Kind != MsvcCalleeKind::Dtor)
+      return false;
+    // Debug information names one without a public symbol as its source does,
+    // `A::~A`.
+    const std::string Target = resolvedCallTarget(E);
+    return isMsvcDestructorName(Target) ||
+           (Opts.Format == BinaryFormat::COFF &&
+            !llvm::StringRef(Target).starts_with("?") && StatedVoid());
+  }
+  if (debugCallee(E))
+    return StatedVoid();
   if (const libc::LibCPrototype *Prototype = calleePrototype(E))
     return Prototype->Return == "void";
   // A routine a C library header declares returns what the header says:
@@ -6570,8 +6679,11 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
   auto Clamp = [&](size_t Limit) { return std::min(Limit, Have); };
   // A call through a typed member that points to a function passes the
   // parameters its type declares, a UEFI protocol's OutputString(This,
-  // String): a word the caller pushed to make room on the stack is none.
-  if (E.IsIndirectCall && E.IndirectTarget)
+  // String): a word the caller pushed to make room on the stack is none. One
+  // bound to a signature of its own passes what that states: the source may
+  // convert a member of one function type for all its callees.
+  if (E.IsIndirectCall && E.IndirectTarget && !E.SourceCalleeType &&
+      !E.FloatingCallSignature && !statedCallSite(E))
     if (const TypeRef Function = typedSlotFunction(*E.IndirectTarget);
         Function && !Function->ParamTypes.empty())
       return Function->FunctionVariadic ? Have
@@ -6608,6 +6720,10 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
       return Msvc && Callee->Params.empty() && !Callee->IsVariadic && !Indirect
                  ? std::max(Have, msvcSyntheticFixedParameters(*Msvc))
                  : Have;
+    // What the debug information says the call passes is all passed, whatever
+    // it looks like.
+    if (passesStatedArguments(Dbg, *Callee, Have))
+      return Have;
     const bool Member = Indirect && isWin64MemberIndirectReturn(*Callee);
     size_t Limit = 0;
     if (Member)
@@ -7301,6 +7417,23 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
   if (Inner->Kind == ExprKind::Undef && Expected &&
       Expected->Kind == NdTypeKind::Ptr)
     return "(" + Parameter() + ")(uintptr_t)(" + exprStr(*Inner) + ")";
+  // A floating expression passes its bits to an integer or a pointer, as the
+  // views around it say: C would convert the value of the expression itself.
+  const bool TakesBits =
+      Expected &&
+      (Expected->Kind == NdTypeKind::Int || Expected->Kind == NdTypeKind::Ptr ||
+       (Expected->Kind == NdTypeKind::Struct && Expected->IsEnum));
+  if (TakesBits && Inner->Type && Inner->Type->Kind == NdTypeKind::Float &&
+      Inner->Kind != ExprKind::Var && Inner->Kind != ExprKind::Phi) {
+    std::string Bits = exprStr(E);
+    if (E.Type && E.Type->Kind == NdTypeKind::Float)
+      Bits =
+          reinterpretedBits(NdType::makeInt(E.Type->Size, false), E.Type, Bits)
+              .value_or(std::move(Bits));
+    return Expected->Kind == NdTypeKind::Ptr
+               ? "(" + Parameter() + ")" + uintptrOperand(Bits)
+               : Bits;
+  }
   if (Expected && Expected->Kind == NdTypeKind::Ptr) {
     unsigned PeelZero = 0;
     while (Inner && PeelZero++ < limits::kMaxIntegerViewUnwrapDepth &&
@@ -7381,7 +7514,7 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
     const std::string Name = copyForwardName(varName(Inner->Var));
     unsigned Bytes = 0;
     if (DeferredPartialWidths.count(Name) && isPlainInteger(Expected) &&
-        !isSourceBooleanType(Expected) && Expected->SourceName != "bool")
+        !isBooleanType(Expected))
       if (const auto Demand = deferredPrefixDemand(E, *Inner)) {
         // A wider parameter must receive the converted expression. Passing
         // its backing variable would expose bits removed by an inner cast.
@@ -7404,8 +7537,10 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
   }
   if (Inner->Kind == ExprKind::Load && !Inner->Operands.empty() &&
       Inner->Operands[0]) {
+    // A floating member that is read as an integer passes its bits.
     if (auto Member = loadedMemberAccess(*Inner))
-      return *Member;
+      return reinterpretedBits(Inner->Type, loadedMemberType(*Inner), *Member)
+          .value_or(*Member);
   }
   if (Expected && Expected->Kind == NdTypeKind::Struct && Expected->IsEnum) {
     const HighExpr *Const = Inner;
@@ -7461,7 +7596,9 @@ bool HighCWriter::printsAsInteger(const HighExpr &E,
   if (E.Kind == ExprKind::Load && !E.Operands.empty() && E.Operands[0] &&
       !Text.starts_with("*"))
     if (const TypeRef Member = typedMemberType(
-            *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E)))
+            *E.Operands[0], E.Type ? E.Type->Size : 0, accessClassOf(&E));
+        // An array is read by its bytes, as the machine's type.
+        Member && Member->Kind != NdTypeKind::Array)
       return Integer(Member);
   return Integer(E.Type);
 }
@@ -7788,18 +7925,15 @@ TypeRef HighCWriter::debugParamType(const MedVar &V) const {
   if (!Dbg || !CurrentFunc || V.Kind != MedVar::Param || V.RenameTag >= 0 ||
       V.Id < 0)
     return nullptr;
-  // The debug parameter whose whole value the parameter holds.
+  // The debug parameter whose whole value or address the parameter holds.
   const DebugParamBinding B =
       debugParamBinding(*CurrentFunc, static_cast<size_t>(V.Id));
-  if (B.Index < 0 || !B.Whole)
-    return nullptr;
-  const auto &FS = resolvedFunction(*CurrentFunc);
-  if (!FS || static_cast<size_t>(B.Index) >= FS->Params.size())
-    return nullptr;
-  TypeRef Ty = FS->Params[B.Index].second;
-  if (Ty)
-    Dbg->completeType(Ty);
-  return Ty;
+  const TypeRef Type = static_cast<size_t>(V.Id) < BoundParamTypes.size()
+                           ? BoundParamTypes[V.Id]
+                           : nullptr;
+  if (Type)
+    Dbg->completeType(B.Indirect ? Type->Pointee : Type);
+  return Type;
 }
 
 namespace {
@@ -7908,6 +8042,10 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
       return Ty;
     return nullptr;
   };
+  // A parameter that is a record holds its bytes, not its address.
+  auto PointedRecord = [&](const TypeRef &Ty) -> TypeRef {
+    return Ty && Ty->Kind == NdTypeKind::Ptr ? RecordFrom(Ty) : nullptr;
+  };
   auto RicherRecord = [&](const TypeRef &A, const TypeRef &B) -> TypeRef {
     TypeRef RA = RecordFrom(A);
     TypeRef RB = RecordFrom(B);
@@ -7939,9 +8077,9 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
     if (TypeRef Record = RecordFrom(Location->Type))
       return Record;
   if (IsParam) {
-    if (TypeRef Best =
-            RicherRecord(Base.Type, RicherRecord(declaredParamType(Base.Var),
-                                                 debugParamType(Base.Var))))
+    if (TypeRef Best = RicherRecord(
+            Base.Type, RicherRecord(PointedRecord(declaredParamType(Base.Var)),
+                                    PointedRecord(debugParamType(Base.Var)))))
       return Best;
   }
   if (TypeRef FromExpr = RecordFrom(Base.Type))
@@ -7984,9 +8122,9 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
       It != ValueForward.end() && It->second)
     if (TypeRef FromVal = declaredRecordPointee(*It->second))
       return FromVal;
-  if (TypeRef FromDecl = RecordFrom(declaredParamType(Base.Var)))
+  if (TypeRef FromDecl = PointedRecord(declaredParamType(Base.Var)))
     return FromDecl;
-  if (TypeRef FromDbg = RecordFrom(debugParamType(Base.Var)))
+  if (TypeRef FromDbg = PointedRecord(debugParamType(Base.Var)))
     return FromDbg;
   const std::string Printed = copyForwardName(varName(Base.Var));
   if (!Printed.empty() || !FwdName.empty()) {
@@ -8028,14 +8166,10 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
   bindParams(*CurrentFunc);
   if (!HasRecordParamTypes)
     return nullptr;
-  if (Dbg) {
-    if (const auto &FS = resolvedFunction(*CurrentFunc); FS) {
-      for (const auto &Param : FS->Params) {
-        if (Param.first == Printed)
-          return RecordFrom(Param.second);
-      }
-    }
-  }
+  // The heading says what the name of one of the debug parameters is.
+  for (size_t I = 0; I < CurrentFunc->Params.size(); ++I)
+    if (ParamDebugNames[I] == Printed)
+      return PointedRecord(EmittedParamTypes[I]);
   for (size_t I = 0; I < CurrentFunc->Params.size(); ++I) {
     if (CurrentFunc->Params[I].Name == Printed)
       return RecordFrom(CurrentFunc->Params[I].Type);
@@ -8044,7 +8178,7 @@ TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
     ParamVar.Id = static_cast<int>(I);
     ParamVar.TheArch = Opts.TheArch;
     if (copyForwardName(varName(ParamVar)) == Printed)
-      return RecordFrom(debugParamType(ParamVar));
+      return PointedRecord(debugParamType(ParamVar));
   }
   return nullptr;
 }
@@ -9422,7 +9556,14 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
         return It->second ? Name : unknownValueText(E, "value");
       if (deferredValueAvailable(Name))
         return Name;
-      return "(" + deferredReadTest(Name, Bytes) + " ? " + Name + " : " +
+      // A carrier that is declared as the number it holds gives its bits.
+      const auto Declared = DeclaredCTypes.find(Name);
+      const std::string Held =
+          Declared == DeclaredCTypes.end()
+              ? Name
+              : reinterpretedBits(E.Type, Declared->second, Name)
+                    .value_or(Name);
+      return "(" + deferredReadTest(Name, Bytes) + " ? " + Held + " : " +
              unknownValueText(E, "value") + ")";
     }
   // Definitions consisting only of unknown values are omitted from C.
@@ -9587,6 +9728,8 @@ TypeRef HighCWriter::indirectCallFunctionType(const HighExpr &Call) const {
     }
     return nullptr;
   }
+  if (Callee->IsVariadic && statedCallSite(Call))
+    return scalarCalleeFunctionType(*Callee);
   return checkedCalleeFunctionType(Call, *Callee);
 }
 
@@ -9670,14 +9813,18 @@ types::CallingConvention declaredConvention(DebugCallConv Convention) {
 } // namespace
 
 TypeRef HighCWriter::fixedCalleeFunctionType(const FunctionSym &Callee) const {
+  return Callee.IsVariadic ? nullptr : scalarCalleeFunctionType(Callee);
+}
+
+TypeRef HighCWriter::scalarCalleeFunctionType(const FunctionSym &Callee) const {
   // The convention decides which prototypes an indirect call is written
   // through; a recovered name alone does not justify one. A hidden result
   // would shift the carriers expectedDebugCallArgType gives.
   const CallArgumentConvention *Convention =
       callArgumentConvention(Opts.TheArch, Opts.Format);
   if (!Convention || !Convention->ScalarPrototypeCall ||
-      !Callee.PlatformConvention || Callee.IsVariadic ||
-      !positionalDebugSignature(Callee) || !Callee.ReturnType ||
+      !Callee.PlatformConvention || !positionalDebugSignature(Callee) ||
+      !Callee.ReturnType ||
       isMsvcIndirectReturn(Callee.ReturnType, Opts.TheArch, Opts.Format))
     return nullptr;
   // Reuse the same scalar ABI projection that owns argument rendering.
@@ -9704,8 +9851,8 @@ TypeRef HighCWriter::fixedCalleeFunctionType(const FunctionSym &Callee) const {
   const auto CC = Callee.CallConv == DebugCallConv::Stdcall
                       ? types::CallingConvention::Stdcall
                       : types::CallingConvention::Unspecified;
-  TypeRef Function =
-      NdType::makeFunc(Callee.ReturnType, std::move(Carriers), CC);
+  TypeRef Function = NdType::makeFunc(Callee.ReturnType, std::move(Carriers),
+                                      CC, Callee.IsVariadic);
   // Unsupported declarator graphs keep the unprototyped call. Opaque record
   // and enumeration pointers can be declared without borrowing their layout.
   return hasCSpelling(NdType::makePtr(Function)) ? Function : nullptr;
@@ -11992,6 +12139,8 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
 
   if (!FuncReturnType || FuncReturnType->Kind != NdTypeKind::Int)
     return exprStr(Expr);
+  if (isBooleanType(FuncReturnType))
+    return booleanText(Expr);
 
   // A string literal is an array: an integer return takes its address.
   if (const HighExpr *Inner = unwrapIntegerView(&Expr);

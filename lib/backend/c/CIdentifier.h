@@ -15,6 +15,8 @@
 #ifndef NEVERD_LIB_BACKEND_C_CIDENTIFIER_H
 #define NEVERD_LIB_BACKEND_C_CIDENTIFIER_H
 
+#include "CxxNameStem.h"
+
 #include "neverd/backend/c/MsvcCallee.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/libc/LibCNames.h"
@@ -130,54 +132,8 @@ inline llvm::StringRef stripImportSymbolPrefix(llvm::StringRef Raw) {
   return Raw;
 }
 
-/// `??0?$CStringT@...` / `??1?$Foo@H@@...` / `??4?$CStringT@...` /
-/// `??B?$CSimpleStringT@...` → `CStringT_ctor` / `Foo_dtor` /
-/// `CStringT_assign` / `CSimpleStringT_cstr`.
-/// Non-template `??1Widget@@` is `Widget_dtor` via \ref msvcDecorationStem.
-inline std::string msvcTemplateSpecialMemberStem(llvm::StringRef Raw) {
-  Raw = stripImportSymbolPrefix(Raw);
-  if (!Raw.consume_front("??") || Raw.empty())
-    return {};
-  const char *Suffix = msvcSpecialMemberStem(Raw.front());
-  if (!Suffix)
-    return {};
-  Raw = Raw.drop_front();
-  if (!Raw.consume_front("?$"))
-    return {};
-  const size_t At = Raw.find('@');
-  if (At == llvm::StringRef::npos || At == 0)
-    return {};
-  const llvm::StringRef Name = Raw.take_front(At);
-  if (Name.empty() ||
-      (!isCProjectionIdentifierByte(static_cast<unsigned char>(Name.front())) &&
-       Name.front() != '_'))
-    return {};
-  for (unsigned char Ch : Name.bytes())
-    if (!isCProjectionIdentifierByte(Ch))
-      return {};
-  return (Name + "_" + Suffix).str();
-}
-
-/// `??$LookupText@V?$CStringT@...` → `LookupText`.
-inline std::string msvcTemplateFunctionStem(llvm::StringRef Raw) {
-  Raw = stripImportSymbolPrefix(Raw);
-  if (!Raw.consume_front("??$"))
-    return {};
-  const size_t At = Raw.find('@');
-  if (At == llvm::StringRef::npos || At == 0)
-    return {};
-  const llvm::StringRef Name = Raw.take_front(At);
-  if (Name.empty() ||
-      (!isCProjectionIdentifierByte(static_cast<unsigned char>(Name.front())) &&
-       Name.front() != '_'))
-    return {};
-  for (unsigned char Ch : Name.bytes())
-    if (!isCProjectionIdentifierByte(Ch))
-      return {};
-  return Name.str();
-}
-
-/// MSVC `?Name@Class@Namespace@@...` → `Namespace_Class_Name`.  Hex-escaping
+/// MSVC `?Name@Class@Namespace@@...` → `Namespace_Class_Name`, as far as the
+/// plain names of \p Raw go, for one that does not demangle.  Hex-escaping
 /// `?` as `_x3F_` made every C++ callee look like a raw decoration next to
 /// Hex-Rays' demangled spelling.
 inline std::string msvcDecorationStem(llvm::StringRef Raw) {
@@ -260,66 +216,6 @@ inline std::string cxxDropAngleArgs(llvm::StringRef Raw) {
   return Out;
 }
 
-inline std::string cxxQualifiedStem(llvm::StringRef Raw) {
-  while (!Raw.empty()) {
-    if (Raw.consume_front("`anonymous namespace'::") ||
-        Raw.consume_front("<anonymous namespace>::") ||
-        Raw.consume_front("(anonymous namespace)::") ||
-        Raw.consume_front("`anonymous-namespace'::"))
-      continue;
-    break;
-  }
-  const bool IsDtor = Raw.contains("::~") || Raw.starts_with("~");
-  const std::string Stripped = cxxDropAngleArgs(Raw);
-  Raw = Stripped;
-  if (IsDtor && !Raw.contains("::")) {
-    if (Raw.consume_front("~") && !Raw.empty())
-      return (Raw + "_dtor").str();
-    return {};
-  }
-  if (!Raw.contains("::"))
-    return {};
-  std::vector<llvm::StringRef> Parts;
-  llvm::StringRef Rest = Raw;
-  while (!Rest.empty()) {
-    const size_t Sep = Rest.find("::");
-    llvm::StringRef Part =
-        Sep == llvm::StringRef::npos ? Rest : Rest.take_front(Sep);
-    if (Part.consume_front("~"))
-      ;
-    if (Part.empty() || (!isCProjectionIdentifierByte(
-                             static_cast<unsigned char>(Part.front())) &&
-                         Part.front() != '_'))
-      return {};
-    for (unsigned char Ch : Part.bytes()) {
-      if (!isCProjectionIdentifierByte(Ch))
-        return {};
-    }
-    Parts.push_back(Part);
-    if (Sep == llvm::StringRef::npos)
-      break;
-    Rest = Rest.drop_front(Sep + 2);
-  }
-  if (Parts.empty())
-    return {};
-  const bool IsCtor =
-      !IsDtor && Parts.size() >= 2 && Parts.back() == Parts[Parts.size() - 2];
-  if ((IsDtor || IsCtor) && Parts.size() >= 2 &&
-      Parts.back() == Parts[Parts.size() - 2])
-    Parts.pop_back();
-  std::string Out;
-  for (llvm::StringRef Part : Parts) {
-    if (!Out.empty())
-      Out += '_';
-    Out += Part;
-  }
-  if (IsDtor)
-    Out += "_dtor";
-  else if (IsCtor)
-    Out += "_ctor";
-  return Out;
-}
-
 /// The C identifier stem of C++ operator function \p Base: `operator==` is
 /// `equal` and `operator bool` is `to_bool` (CxxOperatorNames.def); empty
 /// for other names.
@@ -374,18 +270,14 @@ inline std::string itaniumStem(llvm::StringRef Raw) {
   const std::string Base = Take(Demangler.getFunctionBaseName(nullptr, &Size));
   if (Base.empty())
     return {};
+  if (!Context.empty())
+    return cxxNameStem(Context + "::" + Base).Text;
   std::string Name = cxxOperatorStem(Base);
-  if (!Name.empty() && Context.empty())
-    Name = "operator_" + Name;
-  else if (Name.empty())
-    Name = cxxDropAngleArgs(Base);
-  if (Context.empty()) {
-    for (unsigned char Ch : Name)
-      if (!isCProjectionIdentifierByte(Ch))
-        return {};
-    return Name;
-  }
-  return cxxQualifiedStem(Context + "::" + Name);
+  Name = Name.empty() ? cxxDropAngleArgs(Base) : "operator_" + Name;
+  for (unsigned char Ch : Name)
+    if (!isCProjectionIdentifierByte(Ch))
+      return {};
+  return Name;
 }
 
 /// \p Name without the parameter lists in it: a demangled function name ends
@@ -473,7 +365,7 @@ inline std::string itaniumObjectStem(llvm::StringRef Raw) {
   Rest = Unparameterized;
   if (Rest.empty())
     return {};
-  std::string Stem = cxxQualifiedStem(Rest);
+  std::string Stem = cxxNameStem(Rest).Text;
   if (Stem.empty())
     Stem = cxxDropAngleArgs(Rest);
   if (const auto Discriminator = itaniumLocalDiscriminator(Raw))
@@ -527,30 +419,17 @@ canonicalizeCProjectionIdentifier(llvm::StringRef Raw,
   // The first rule that reads the name gives its stem.  Rust, Swift, D and
   // Objective-C names are read by SymbolSpelling.h; legacy Rust is
   // Itanium-shaped, so that comes before the Itanium rules.
-  std::string Stem = msvcTemplateSpecialMemberStem(Raw);
+  std::string Stem = symbolIdentifierStem(Raw);
   if (Stem.empty())
-    Stem = msvcTemplateFunctionStem(Raw);
+    Stem = cxxNameStem(Raw).Text;
   if (Stem.empty())
     Stem = msvcDecorationStem(Raw);
-  if (Stem.empty())
-    Stem = symbolIdentifierStem(Raw);
-  if (Stem.empty())
-    Stem = cxxQualifiedStem(Raw);
   if (Stem.empty())
     Stem = itaniumStem(Raw);
   if (Stem.empty())
     Stem = itaniumObjectStem(Raw);
-  if (Stem.empty()) {
-    llvm::StringRef Rest = Raw;
-    while (Rest.consume_front("`anonymous namespace'::") ||
-           Rest.consume_front("<anonymous namespace>::") ||
-           Rest.consume_front("(anonymous namespace)::") ||
-           Rest.consume_front("`anonymous-namespace'::"))
-      ;
-    if (const size_t Lt = Rest.find('<'); Lt != llvm::StringRef::npos)
-      Rest = Rest.take_front(Lt);
-    Stem = Rest.str();
-  }
+  if (Stem.empty())
+    Stem = Raw.take_until([](char C) { return C == '<'; }).str();
   Raw = Stem;
   // ASCII punctuation separates words, as `.`, `(*` and `)` do in Go's
   // `fmt.(*pp).doPrintf` (`fmt_pp_doPrintf`) and `.` in GCC's
@@ -620,12 +499,15 @@ inline bool identifierSpelledFromSymbol(llvm::StringRef CName) {
          canonicalizeCProjectionIdentifier(CName) != CName;
 }
 
-/// Whether symbol \p CName has an MSVC stem, which all overloads of a family
-/// share.
-inline bool hasMsvcStem(llvm::StringRef CName) {
-  return !msvcTemplateSpecialMemberStem(CName).empty() ||
-         !msvcTemplateFunctionStem(CName).empty() ||
-         !msvcDecorationStem(CName).empty();
+/// Whether \p Row, whose pattern the identifier of the function \p Symbol has,
+/// describes that function: `Text_assign` is operator= or a method assign,
+/// which a C++ name tells.  Any other name is what it looks like.
+inline bool isMsvcCallee(const MsvcCallee &Row, llvm::StringRef Symbol) {
+  const CxxNameStem Stem = cxxNameStem(stripImportSymbolPrefix(Symbol));
+  if (Stem.Text.empty())
+    return true;
+  return Row.Decoration ? Stem.Member == Row.Decoration
+                        : Stem.Text != Row.Match;
 }
 
 /// Whether symbol \p Name can stand in a comment as the image spells it:

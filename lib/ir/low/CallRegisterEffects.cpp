@@ -631,10 +631,11 @@ unreadSyscallArguments(const BinaryImage &Img, const LowBlock &Block) {
 /// XMM0[127:64]), the CONCAT perhaps first into a temporary that is copied to
 /// X.  The kept lanes are no read of X, and the write defines only its low k
 /// bytes.  \p Writes maps the op writing X to k; \p Reads gets the
-/// SUBBYTES.
+/// SUBBYTES.  Where the lanes are another register's (`vaddsd xmm2, xmm1,
+/// xmm0` takes them from XMM1), \p Copies maps the op to that copy instead.
 void findLaneMerges(Arch A, const LowBlock &Block,
-                    std::map<size_t, uint8_t> &Writes,
-                    std::set<size_t> &Reads) {
+                    std::map<size_t, uint8_t> &Writes, std::set<size_t> &Reads,
+                    std::map<size_t, RegisterStep::RegisterCopy> &Copies) {
   auto Same = [](const NdVar &L, const NdVar &R) {
     return L.Space == R.Space && L.Offset == R.Offset && L.Size == R.Size;
   };
@@ -660,22 +661,32 @@ void findLaneMerges(Arch A, const LowBlock &Block,
     if (!Family || Low == 0 || Low >= 16)
       continue;
     const NdVar &Target = Block.Ops[Write].Output;
-    // The kept lanes: a slice of the same register at the low part's width,
-    // with no write to the register between it and the merge.
-    for (size_t S = C; S-- > 0;) {
-      const LowOp &Op = Block.Ops[S];
-      if (Op.Output.isReg() && Op.Output.Offset >= Target.Offset &&
-          Op.Output.Offset < Target.Offset + 16)
-        break;
-      if (Op.Opcode != NdOp::SUBBYTES || !Same(Op.Output, Concat.Inputs[0]))
-        continue;
-      if (Op.NumInputs == 2 && Same(Op.Inputs[0], Target) &&
-          Op.Inputs[1].isConst() && Op.Inputs[1].Offset == Low) {
-        Reads.insert(S);
-        Writes[Write] = static_cast<uint8_t>(Low);
-      }
-      break;
-    }
+    // The kept lanes: a slice of a register at the low part's width, with no
+    // write to that register between it and the merge.
+    size_t Slice = C;
+    while (Slice-- > 0 && !Same(Block.Ops[Slice].Output, Concat.Inputs[0]))
+      ;
+    if (Slice >= C)
+      continue;
+    const LowOp &Kept = Block.Ops[Slice];
+    if (Kept.Opcode != NdOp::SUBBYTES || Kept.NumInputs != 2 ||
+        !Kept.Inputs[1].isConst() || Kept.Inputs[1].Offset != Low)
+      continue;
+    const std::optional<unsigned> Source = wholeVectorFamily(A, Kept.Inputs[0]);
+    if (!Source ||
+        llvm::any_of(llvm::ArrayRef(Block.Ops).slice(Slice, Write - Slice),
+                     [&](const LowOp &Op) {
+                       return Op.Output.isReg() &&
+                              sharesBytes(Op.Output, Kept.Inputs[0]);
+                     }))
+      continue;
+    Reads.insert(Slice);
+    if (Same(Kept.Inputs[0], Target))
+      Writes[Write] = static_cast<uint8_t>(Low);
+    else
+      Copies[Write] = {static_cast<uint8_t>(*Family),
+                       static_cast<uint8_t>(*Source),
+                       static_cast<uint8_t>(Low)};
   }
 }
 
@@ -3229,8 +3240,9 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       }
     std::map<size_t, uint8_t> MergeWrites;
     std::set<size_t> MergeReads;
+    std::map<size_t, RegisterStep::RegisterCopy> LaneCopies;
     findMaskedMerges(Block, MergeWrites, MergeReads);
-    findLaneMerges(Img.Arch, Block, MergeWrites, MergeReads);
+    findLaneMerges(Img.Arch, Block, MergeWrites, MergeReads, LaneCopies);
     std::map<size_t, uint8_t> LocalBytes;
     auto MaskedInputs =
         maskedAndInputBytes(Img, Block, MergeWrites, LocalBytes);
@@ -3327,6 +3339,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       if (CopiedVector && CopyTarget && !MergeWrites.count(I))
         Step.VectorCopy = {static_cast<uint8_t>(*CopyTarget),
                            static_cast<uint8_t>(*CopiedVector)};
+      else if (const auto Lanes = LaneCopies.find(I); Lanes != LaneCopies.end())
+        Step.VectorCopy = Lanes->second;
       // A RETURN hands its caller the return register, which is no
       // argument: a function that leaves RAX alone does not read it.
       for (uint8_t In = 0; In < Op.NumInputs && Op.Opcode != NdOp::RETURN;
@@ -3386,9 +3400,12 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         } else if (Vector) {
           // A vector register is defined whole only by a write of all its
           // bytes; a narrower one at its start keeps the rest.
-          if (VectorOut->second == 0 && Op.Output.Size >= 16)
+          if (VectorOut->second == 0 && Op.Output.Size >= 16) {
             Step.Kills |= Bit;
-          else if (VectorOut->second == 0)
+            // Beside lanes of another register, the low bytes are a scalar's.
+            if (Step.VectorCopy)
+              Step.LowWrites[VectorOut->first] = Step.VectorCopy->Computed;
+          } else if (VectorOut->second == 0)
             Step.LowWrites[VectorOut->first] =
                 std::max(Step.LowWrites[VectorOut->first],
                          static_cast<uint8_t>(Op.Output.Size));
@@ -3638,8 +3655,7 @@ static uint8_t returnedScalarBytes(const LocalRegisterEffect &F) {
           continue;
         Reaches = false;
         const uint8_t Written = It->LowWrites[kX64VectorFamilyBase];
-        if (((It->Kills >> kX64VectorFamilyBase) & 1) ||
-            (Written != sizeof(float) && Written != sizeof(double)))
+        if (Written != sizeof(float) && Written != sizeof(double))
           continue;
         if (Width && Width != Written)
           return 0;
@@ -3677,7 +3693,8 @@ static GPRReadWidths returnedVectorCopies(const RegisterBlock &Block) {
       const GPRFamilyMask Bit = GPRFamilyMask(1) << Family;
       if (Settled & Bit)
         continue;
-      if (Step.VectorCopy && Step.VectorCopy->first == Family)
+      if (Step.VectorCopy && Step.VectorCopy->Output == Family &&
+          !Step.VectorCopy->Computed)
         Live[Family] = kX64VectorFamilyBytes;
       if ((Step.Kills & Bit) || Step.LowWrites[Family])
         Settled |= Bit;
@@ -3830,17 +3847,20 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       // The bytes of the copy, or of the bitwise result, that later reads
       // need, before the step's write ends their life.
-      uint8_t Copied = Step.VectorCopy ? Live[Step.VectorCopy->first]
-                       : Step.Bitwise  ? Live[Step.Bitwise->Output]
-                                       : 0;
+      const auto &Copy = Step.VectorCopy;
+      const bool CopiesLow = Copy && !Copy->Computed;
+      uint8_t Copied = Copy           ? Live[Copy->Output]
+                       : Step.Bitwise ? Live[Step.Bitwise->Output]
+                                      : 0;
+      if (Copy && Copied <= Copy->Computed)
+        Copied = 0;
       // A copy into XMM0 that nothing else reads and a later block returns is
       // the result there: `movaps xmm0, xmm1; cmp ecx, 4; jge done; ...;
       // done: ret`.
-      if (!Copied && State.ReturnsVector && Step.VectorCopy &&
-          Step.VectorCopy->first == kX64VectorFamilyBase)
+      if (!Copied && State.ReturnsVector && CopiesLow &&
+          Copy->Output == kX64VectorFamilyBase)
         Copied = ResultBytes();
-      const bool CopiedWhole =
-          Step.VectorCopy && ((State.Whole >> Step.VectorCopy->first) & 1);
+      const bool CopiedWhole = CopiesLow && ((State.Whole >> Copy->Output) & 1);
       if (!CallsFirst)
         EndLives(State, Step);
       const uint8_t Subleaf = Live[x86reg::RCX / 8];
@@ -3852,11 +3872,10 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       if (Step.CpuidIgnoresSubleaf)
         Live[x86reg::RCX / 8] = Subleaf;
-      if (Step.VectorCopy) {
-        const uint8_t Source = Step.VectorCopy->second;
-        Live[Source] = std::max(Live[Source], Copied);
+      if (Copy) {
+        Live[Copy->Source] = std::max(Live[Copy->Source], Copied);
         if (CopiedWhole)
-          State.Whole |= GPRFamilyMask(1) << Source;
+          State.Whole |= GPRFamilyMask(1) << Copy->Source;
       }
       if (Step.Bitwise)
         for (const uint8_t Operand :

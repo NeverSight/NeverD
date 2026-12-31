@@ -589,7 +589,8 @@ llvm::Function *MedLLVMEmitter::resolveImageFunctionEntry(va_t Address) {
   if (!Img->isFunctionEntryCandidateAt(Address))
     return nullptr;
   if (const Symbol *Exact = imageFunctionSymbolsAt(Address).first)
-    return materializeImageFunctionDeclaration(Address, Exact->Name);
+    return materializeImageFunctionDeclaration(
+        Address, Img->functionListName(Exact->Addr, Exact->Name));
   return (isImageFunctionEntry(*Img, Address) ||
           verifyRelocatedImageFunctionEntry(Address))
              ? materializeImageFunctionDeclaration(Address, {})
@@ -617,8 +618,8 @@ llvm::Constant *MedLLVMEmitter::resolveImageFunctionAddress(va_t Address) {
     return resolveDeclaredFunctionInterior(Address);
   }
   const va_t Entry = normalizeCodeAddress(Use->Addr, Img->Arch, Img->Mode);
-  llvm::Function *Function =
-      materializeImageFunctionDeclaration(Entry, Use->Name);
+  llvm::Function *Function = materializeImageFunctionDeclaration(
+      Entry, Img->functionListName(Use->Addr, Use->Name));
   if (!Function)
     return nullptr;
   if (Exact)
@@ -646,8 +647,8 @@ llvm::Constant *MedLLVMEmitter::resolveDeclaredFunctionInterior(va_t Address) {
     return nullptr;
   const Symbol *Named = imageFunctionSymbolsAt(Owner).first;
   llvm::Function *Function = materializeImageFunctionDeclaration(
-      Owner,
-      Named ? Named->Name : (kAutoFuncPrefix + llvm::utohexstr(Owner)).str());
+      Owner, Named ? Img->functionListName(Named->Addr, Named->Name)
+                   : (kAutoFuncPrefix + llvm::utohexstr(Owner)).str());
   if (!Function)
     return nullptr;
   return llvm::ConstantExpr::getGetElementPtr(

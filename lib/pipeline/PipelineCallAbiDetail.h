@@ -190,6 +190,9 @@ struct OmittedCalleeMemo {
     /// What the pass counts against the memo's bound.
     size_t Bytes = 0;
   };
+  /// What recovery changed of the signature the conversion of a body has:
+  /// nothing, only its result's type, or its parameters.
+  enum class SignatureChange : uint8_t { None, Result, Parameters };
   /// A run's recovery (recoverModuleCallAbi) of a conversion's body as an
   /// omitted callee: what it read under each key it read, the body's entry
   /// first, the summaries it left at the entry, what bounds the run's calls
@@ -205,9 +208,10 @@ struct OmittedCalleeMemo {
     size_t Parameters = 0;
     bool IsVariadic = false;
     bool SourceParametersBound = false;
-    /// Recovery retained every carrier and type of the conversion's signature.
-    /// A warm selection must not publish a declaration a cold one rejected.
-    bool PreservesDeclaration = false;
+    /// Whether recovery retained every carrier and type of the conversion's
+    /// signature.  A warm selection must not publish a declaration a cold one
+    /// rejected.
+    SignatureChange Changed = SignatureChange::Parameters;
     int RegisterArity = 0;
     int TotalArity = 0;
     std::vector<uint64_t> IntegerArgumentRegisters;
@@ -250,7 +254,7 @@ struct OmittedCalleeMemo {
     size_t Parameters = 0;
     bool RecoveredVariadic = false;
     bool SourceParametersBound = false;
-    bool PreservesDeclaration = false;
+    SignatureChange Changed = SignatureChange::Parameters;
     /// The summaries the omitted recovery leaves at the body's entry.
     std::optional<int> EntryRegArity;
     std::optional<int> EntryTotalArity;
@@ -510,11 +514,12 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them
 /// (PipelineResult::OmittedCallees), which keeps them for it: a pass before
-/// recovery that needs a callee's own facts reads the same bodies.
-const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
-                                               PipelineResult &Result,
-                                               bool SourceDeclarations,
-                                               bool SourceParameterReads);
+/// recovery that needs a callee's own facts reads the same bodies.  Those of
+/// \p Floating are read too (OmittedCalleeBodies::FloatResults).
+const OmittedCalleeBodies &
+omittedCalleeBodies(const BinaryImage &Img, PipelineResult &Result,
+                    bool SourceDeclarations, bool SourceParameterReads,
+                    llvm::ArrayRef<va_t> Floating = {});
 
 /// Confirm caller-observed return shapes in omitted local callees. Uses the
 /// signature reader's complete lifts, conversion memo and work bounds; support

@@ -2888,8 +2888,7 @@ void LLVMCWriter::writeInstructionImpl(
               ReturnType = FS->ReturnType;
             if (!ReturnType)
               if (const MsvcCallee *Msvc =
-                      msvcCallee(printedCalleeName(*Call), Opts.Format,
-                                 Opts.ItaniumCxxABI)) {
+                      msvcMember(printedCalleeName(*Call))) {
                 if (Msvc->ReturnKind == MsvcReturnKind::WCharPtr)
                   ReturnType = NdType::makePtr(NdType::makeInt(2, false));
                 else if (Msvc->ReturnKind == MsvcReturnKind::VoidPtr)
@@ -8070,7 +8069,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const MsvcCallee *Synthetic =
       !Opts.PreserveLLVMFunctionTypes && DirectCallee &&
               DirectCallee->isDeclaration() && !Library && !SourceImport
-          ? msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)
+          ? msvcMember(CalleeName)
           : nullptr;
   llvm::ArrayRef<SourcePointerType> SourceParameters;
   if (!Opts.PreserveLLVMFunctionTypes && DirectCallee &&
@@ -8422,8 +8421,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   // reads none of the others, and each takes zero, as HighC passes it. A
   // destructor whose code reads no `this` is called with none.
   if (!RecordCall && DirectCallee && DirectCallee->isDeclaration() && !Library)
-    if (const MsvcCallee *Msvc =
-            msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI))
+    if (const MsvcCallee *Msvc = msvcMember(CalleeName))
       for (size_t I = Printed; I < msvcSyntheticFixedParameters(*Msvc); ++I)
         Expr += I ? ", 0" : "0";
   Expr += ")";
@@ -9625,8 +9623,7 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
     if (Slot != PhiTailSlot)
       return getName(Slot);
   }
-  if (const MsvcCallee *Msvc = msvcCallee(printedCalleeName(Call), Opts.Format,
-                                          Opts.ItaniumCxxABI)) {
+  if (const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call))) {
     const TypeRef Expected = msvcExpectedCallArgType(*Msvc, ArgIdx);
     if (Expected && Expected->Kind == NdTypeKind::Int) {
       const llvm::Value *Inner = peelIntegerView(Arg);
@@ -9710,7 +9707,7 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
         !resolveImportCalleeName(Call.getCalledOperand()).empty())
       return false;
   } else if (Callee->isIntrinsic() || libc::isKnownFunction(CalleeName) ||
-             msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)) {
+             msvcMember(CalleeName)) {
     return false;
   } else if (!Callee->isDeclaration() && !OnlyFunction) {
     const auto &Source = definitionSourceTypes(*Callee).Parameters;
@@ -10885,6 +10882,12 @@ LLVMCWriter::n32ExtendedCalleeLoad(const llvm::Value *Callee) const {
 std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
   if (!Callee)
     return {};
+  const auto Spelled = [this](llvm::StringRef Symbol) {
+    std::string Identifier =
+        canonicalizeCProjectionIdentifier(Symbol, "nd_import");
+    noteFunctionSymbol(Identifier, Symbol);
+    return Identifier;
+  };
   const llvm::Value *Op = Callee->stripPointerCasts();
   if (const auto *Load = n32ExtendedCalleeLoad(Callee))
     Op = Load;
@@ -10895,8 +10898,7 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     if (const auto It = CallableImportIdentifiers.find(GV);
         It != CallableImportIdentifiers.end())
       return It->second;
-    return canonicalizeCProjectionIdentifier(cNameOfGlobal(GV->getName(), true),
-                                             "nd_import");
+    return Spelled(cNameOfGlobal(GV->getName(), true));
   }
   for (unsigned Depth = 0;
        Op && Depth < ::neverd::limits::backend::
@@ -10945,14 +10947,14 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     }
     if (Dbg) {
       if (auto Data = Dbg->resolveDataObject(Slot); Data && !Data->Name.empty())
-        return canonicalizeCProjectionIdentifier(Data->Name, "nd_import");
+        return Spelled(Data->Name);
       if (auto FS = Dbg->resolveFunction(Slot); FS && !FS->Name.empty())
-        return canonicalizeCProjectionIdentifier(FS->Name, "nd_import");
+        return Spelled(FS->Name);
     }
     if (!Img)
       return {};
     if (const Import *Imp = Img->findImportAt(Slot); Imp && !Imp->Name.empty())
-      return canonicalizeCProjectionIdentifier(Imp->Name, "nd_import");
+      return Spelled(Imp->Name);
     // A slot the loader binds to one import, such as an ELF GOT entry, names
     // it while the call still loads the slot.  An identifier spelled from
     // the symbol could merge two symbols, such as C++ overloads, so such an
@@ -10963,8 +10965,8 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
         Bound->second.Addend == 0 && !Bound->second.Name.empty()) {
       const llvm::StringRef Name =
           cNameOfSymbol(Bound->second.Name, Opts.Format, Opts.TheArch);
-      if (!identifierSpelledFromSymbol(Name) && !hasMsvcStem(Name))
-        return canonicalizeCProjectionIdentifier(Name, "nd_import");
+      if (!identifierSpelledFromSymbol(Name))
+        return Spelled(Name);
     }
     return {};
   };
@@ -10979,12 +10981,8 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     return {};
   const llvm::StringRef Raw = GV->getName();
   if (Raw.starts_with("__imp_") || Raw.starts_with("_imp_") ||
-      Raw.starts_with("??") || Raw.starts_with("ord_")) {
-    const std::string Canon =
-        canonicalizeCProjectionIdentifier(Raw, "nd_import");
-    if (!Canon.empty())
-      return Canon;
-  }
+      Raw.starts_with("??") || Raw.starts_with("ord_"))
+    return Spelled(Raw);
   if (auto Slot = parseNdCodePtrSymbol(Raw)) {
     if (std::string Name = nameFromSlot(*Slot); !Name.empty())
       return Name;

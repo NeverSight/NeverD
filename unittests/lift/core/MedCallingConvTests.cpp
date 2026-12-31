@@ -7737,6 +7737,56 @@ TEST(MedTypePass, MergedEpiloguesReturnTheRegisterWrittenLast) {
   }
 }
 
+TEST(MedTypePass, AResultAMaskSelectsIsAsWideAsItsNumbers) {
+  // `cmpltsd; andpd; andnpd; orpd` returns one of two numbers by a mask of
+  // their lane.  What the mask selects from tells the result, not the bitwise
+  // operations that put it together: the same over integers is no number.
+  constexpr Arch TheArch = Arch::X64;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  for (const uint16_t Bytes : {sizeof(float), sizeof(double)})
+    for (const bool Numbers : {true, false}) {
+      SCOPED_TRACE(testing::Message() << Bytes << " bytes, " << Numbers);
+      MedFunc Func;
+      Func.Entry = 0x1000;
+      Func.Name = "masked_result";
+      Func.Blocks.resize(1);
+      auto &Ops = Func.Blocks.front().Ops;
+      const auto Lane = [&](int Id, uint64_t Value) {
+        const MedVar Low = temp(Id, 1, Bytes, TheArch);
+        Ops.push_back(binary(Numbers ? NdOp::FLOAT_INT2FLOAT : NdOp::INT_ADD,
+                             Low, MedVar::makeConst(Value, Bytes),
+                             Numbers ? MedVar::makeConst(Bytes, 4)
+                                     : MedVar::makeConst(1, Bytes)));
+        const MedVar Wide = temp(Id + 1, 1, 16, TheArch);
+        Ops.push_back(
+            binary(NdOp::CONCAT, Wide, MedVar::makeConst(0, 16 - Bytes), Low));
+        return Wide;
+      };
+      const MedVar Less = Lane(10, 42), Greater = Lane(20, 7);
+      const MedVar Mask = temp(30, 1, 16, TheArch);
+      Ops.push_back(unary(NdOp::LOAD, Mask, MedVar::makeConst(0x140002000, 8)));
+      const MedVar Rest = temp(31, 1, 16, TheArch);
+      const MedVar Left = temp(32, 1, 16, TheArch);
+      const MedVar Right = temp(33, 1, 16, TheArch);
+      Ops.push_back(unary(NdOp::INT_NOT, Rest, Mask));
+      Ops.push_back(binary(NdOp::INT_AND, Left, Less, Mask));
+      Ops.push_back(binary(NdOp::INT_AND, Right, Rest, Greater));
+      Ops.push_back(binary(
+          NdOp::INT_OR, reg(40, 1, 16, TRI.FPReturnReg, TheArch), Left, Right));
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.addInput(reg(41, 0, 8, TRI.IntReturnReg, TheArch));
+      Ops.push_back(Return);
+
+      inferMedTypes(Func, TheArch);
+      const bool Number =
+          Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Float;
+      EXPECT_EQ(Number, Numbers);
+      if (Number)
+        EXPECT_EQ(Func.ReturnType->Size, Bytes);
+    }
+}
+
 TEST(MedDCE, X86KeepsTheStackPointerWriteThatCommitsARuntimeAllocation) {
   // `push ebp; mov ebp,esp; mov esi,esp; sub esi,edx; mov esp,esi; ...;
   // mov esp,ebp; pop ebp; ret`: an i386 VLA whose array is addressed through
@@ -12724,6 +12774,95 @@ TEST(LowToMedX86CallingConv, ScalarSSEMergeIsNotAParameterUntilALaneIsRead) {
   EXPECT_TRUE(hasParameterIn(Convert(true), x86reg::XMM2));
 }
 
+TEST(LowToMedCallingConv, TheLowHalfOfAWiderReadIsWhatTheCodeWroteThere) {
+  // `movq xmm0, rdx` leaves the upper half of YMM0 alone, and in a later block
+  // `vinsertf128 ymm0, ymm0, xmm0, 1` reads the low half through the whole
+  // register: the code's own value.  Only a read of the upper half asks for
+  // what the caller left there.
+  for (const bool Upper : {false, true}) {
+    SCOPED_TRACE(Upper);
+    const NdVar Pointer = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Value = NdVar::reg(x86reg::RDX, 8);
+    const NdVar Xmm0 = NdVar::reg(x86reg::VectorBase, 16);
+    const NdVar Ymm0 = NdVar::reg(x86reg::VectorBase, 32);
+    LowFunc Low = makeOneBlockLow(0x1000, "splat", [&](auto Push) {
+      Push(NdOp::INT_ZEXT, Xmm0, {Value});
+      Push(NdOp::INT_EQUAL, NdVar::tmp(1, 1), {Value, NdVar::cst(0, 8)});
+      Push(NdOp::COND_BR, NdVar(), {NdVar::cst(0x1020, 8), NdVar::tmp(1, 1)});
+    });
+    LowBlock &Head = Low.Blocks.front();
+    LowOp Return = Head.Ops.back();
+    Return.addInput(NdVar::reg(x86reg::RAX, 8));
+    Head.Ops.pop_back();
+    Head.Succs = {1, 2};
+    LowFunc Reader = makeOneBlockLow(0x1010, "splat", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 16),
+           {Ymm0, NdVar::cst(Upper ? 16 : 0, 4)});
+      Push(NdOp::STORE, NdVar(), {Pointer, NdVar::tmp(1, 16)});
+    });
+    Reader.Blocks.front().Ops.back() = Return;
+    LowBlock Leaves;
+    Leaves.StartAddr = 0x1020;
+    Leaves.EndAddr = 0x1030;
+    Leaves.Ops = {Return};
+    Low.Blocks.push_back(Reader.Blocks.front());
+    Low.Blocks.push_back(Leaves);
+    for (int I = 1; I < 3; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].Preds = {0};
+    }
+    const MedFunc Med =
+        LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(hasParameterIn(Med, x86reg::VectorBase), Upper);
+    EXPECT_TRUE(hasParameterIn(Med, x86reg::RDX));
+  }
+}
+
+TEST(LowToMedCallingConv, AScalarAboveNothingReadIsOneInEveryWidth) {
+  // `movss xmm1, xmm0` keeps what the caller left above the scalar, in XMM1
+  // and in the wider register, which another way through the code writes with
+  // AVX.  A return in XMM0 or RAX reads neither.
+  for (const bool Stored : {false, true}) {
+    SCOPED_TRACE(Stored);
+    const NdVar Pointer = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Value = NdVar::reg(x86reg::RDX, 8);
+    const NdVar Xmm0 = NdVar::reg(x86reg::vectorReg(0), 16);
+    const NdVar Xmm1 = NdVar::reg(x86reg::vectorReg(1), 16);
+    const NdVar Zmm1 = NdVar::reg(x86reg::vectorReg(1), 64);
+    LowFunc Low = makeOneBlockLow(0x1000, "leftover", [&](auto Push) {
+      Push(NdOp::INT_EQUAL, NdVar::tmp(1, 1), {Value, NdVar::cst(0, 8)});
+      Push(NdOp::COND_BR, NdVar(), {NdVar::cst(0x1020, 8), NdVar::tmp(1, 1)});
+    });
+    LowBlock &Head = Low.Blocks.front();
+    LowOp Return = Head.Ops.back();
+    Return.addInput(NdVar::reg(x86reg::RAX, 8));
+    Head.Ops.pop_back();
+    Head.Succs = {1, 2};
+    LowFunc Merges = makeOneBlockLow(0x1010, "leftover", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm0, NdVar::cst(0, 4)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(2, 12), {Xmm1, NdVar::cst(4, 4)});
+      Push(NdOp::CONCAT, Xmm1, {NdVar::tmp(2, 12), NdVar::tmp(1, 4)});
+      if (Stored)
+        Push(NdOp::STORE, NdVar(), {Pointer, Xmm1});
+    });
+    Merges.Blocks.front().Ops.back() = Return;
+    LowFunc Writes = makeOneBlockLow(0x1020, "leftover", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm0, NdVar::cst(0, 4)});
+      Push(NdOp::INT_ZEXT, Zmm1, {NdVar::tmp(1, 4)});
+    });
+    Writes.Blocks.front().Ops.back() = Return;
+    Low.Blocks.push_back(Merges.Blocks.front());
+    Low.Blocks.push_back(Writes.Blocks.front());
+    for (int I = 1; I < 3; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].Preds = {0};
+    }
+    const MedFunc Med =
+        LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(hasParameterIn(Med, x86reg::vectorReg(1)), Stored);
+  }
+}
+
 TEST(LowToMedCallingConv,
      LaneInsertIntoXMM0IsAParameterOnlyWhenItsLanesAreRead) {
   // A scalar write into an incoming xmm0 keeps its upper lanes.  i386
@@ -14558,6 +14697,55 @@ TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
     ASSERT_EQ(Func.Params.size(), 2u);
     EXPECT_EQ(Func.Params[0].RegOff, x86reg::RCX);
     EXPECT_EQ(Func.Params[1].RegOff, x86reg::VectorBase + 64);
+  }
+}
+
+TEST(CallRegisterEffects, LanesAboveAScalarAreReadAsWideAsItsRegisterIs) {
+  // `vaddsd xmm2, xmm1, xmm0` takes the upper half of XMM2 from XMM1, and
+  // `vaddss` all above the float.  What reads no more of XMM2 than the sum
+  // reads nothing of XMM1, which is no parameter then.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const auto Xmm = [](unsigned Index, uint16_t Size = 16) {
+    return NdVar::reg(x86reg::VectorBase + 64 * Index, Size);
+  };
+  constexpr GPRFamilyMask Arguments = GPRFamilyMask{0xf}
+                                      << kX64VectorFamilyBase;
+  struct Case {
+    uint8_t Scalar, Read;
+    bool Rewritten;
+    uint8_t Lanes;
+  };
+  const Case Cases[] = {{4, 4, false, 0},   {4, 8, false, 8},
+                        {4, 16, false, 16}, {8, 8, false, 0},
+                        {8, 16, false, 16}, {8, 16, true, 0}};
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(testing::Message() << unsigned(C.Scalar) << " of "
+                                    << unsigned(C.Read) << ' ' << C.Rewritten);
+    const uint16_t Above = 16 - C.Scalar;
+    const LowFunc Low = makeOneBlockLow(0x1000, "sum", [&](auto Push) {
+      if (C.Rewritten)
+        Push(NdOp::COPY, Xmm(1), {NdVar::cst(0, 16)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, Above),
+           {Xmm(1), NdVar::cst(C.Scalar, 4)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(2, C.Scalar), {Xmm(0), NdVar::cst(0, 4)});
+      Push(NdOp::FLOAT_ADD, NdVar::tmp(3, C.Scalar),
+           {NdVar::tmp(2, C.Scalar), NdVar::tmp(2, C.Scalar)});
+      Push(NdOp::CONCAT, Xmm(2),
+           {NdVar::tmp(1, Above), NdVar::tmp(3, C.Scalar)});
+      Push(NdOp::INT_ZEXT, Xmm(2, 64), {Xmm(2)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(4, C.Read), {Xmm(2), NdVar::cst(0, 4)});
+      Push(NdOp::STORE, NdVar(),
+           {NdVar::reg(x86reg::RCX, 8), NdVar::tmp(4, C.Read)});
+    });
+    const LocalRegisterEffect Effect = localRegisterEffect(Img, Low);
+    const GPRReadWidths Reads =
+        solveCallRegisterEffects({{0x1000, Effect}}, Arguments, Arguments)
+            .EntryReads.at(0x1000);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase], C.Scalar);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase + 1], C.Lanes);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase + 2], 0);
   }
 }
 

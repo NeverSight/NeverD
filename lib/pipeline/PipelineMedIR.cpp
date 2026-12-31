@@ -1930,7 +1930,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   const size_t Total = Result.LowFuncs.size();
   std::vector<DebugVirtualCallArguments> VirtualArguments(Total);
-  if (Dbg && Opts.usesSourceDeclarations() && !Opts.usesMachineMedIR()) {
+  if (Dbg && Opts.usesSourceDeclarations())
+    parallelForEach(Total, [&](auto Claim, size_t N) {
+      for (size_t I; (I = Claim()) < N;)
+        VirtualArguments[I] =
+            debugCallSiteArguments(Img, Result.LowFuncs[I], *Dbg);
+    });
+  if (Dbg && !Opts.usesMachineMedIR()) {
     std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
     std::optional<ItaniumVTableIndex> OwnTables;
     const auto Tables = [&]() -> const ItaniumVTableIndex & {
@@ -1943,9 +1949,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         OwnTables.emplace(Img);
       return *OwnTables;
     };
-    for (size_t I = 0; I < Total; ++I)
-      VirtualArguments[I] =
+    for (size_t I = 0; I < Total; ++I) {
+      DebugVirtualCallArguments Followed =
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
+      VirtualArguments[I].Integers.merge(Followed.Integers);
+      VirtualArguments[I].Floating.merge(Followed.Floating);
+    }
   }
   ARM64SourceFrames CxxFrames;
   std::map<va_t, ThumbCxxFrame> ThumbFrames;
@@ -2433,6 +2442,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     try {
       Local.setCallSiteIntegerArguments(&VirtualArguments[I].Integers);
       Local.setCallSiteFloatingArguments(&VirtualArguments[I].Floating);
+      Local.setCallSiteVariadicArguments(&VirtualArguments[I].Variadic);
       const auto ResultWords = RecordResults.find(Result.LowFuncs[I].Entry);
       Local.setMIPSRecordResult(ResultWords != RecordResults.end()
                                     ? llvm::ArrayRef(ResultWords->second)

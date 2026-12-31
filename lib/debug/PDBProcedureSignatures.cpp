@@ -268,7 +268,8 @@ private:
 // The procedures of the modules
 //===----------------------------------------------------------------------===//
 
-/// A procedure's type as its symbol names it.
+/// A procedure's type as a symbol names it: that of the procedure itself, or
+/// that of a call through a pointer for what it calls.
 struct TypeUse {
   uint32_t Type = 0;
   /// It names an identifier, which names the type.
@@ -287,9 +288,15 @@ struct TypeUse {
   auto operator<=>(const TypeUse &) const = default;
 };
 
-struct Procedure {
-  va_t Entry = 0;
+/// Where a type is used: at a procedure's entry, or at a call.
+struct TypedPlace {
+  va_t Address = 0;
   TypeUse Use;
+};
+
+/// What the symbols of a program state of its code.
+struct TypedPlaces {
+  std::vector<TypedPlace> Procedures, CallSites;
 };
 
 /// Whether the records from \p Offset to \p End of \p Stream, the inside of a
@@ -370,11 +377,43 @@ void notePlacedParameters(const PDBStreamBytes &Stream, uint32_t Offset,
                 arriveInOrder(Passed, 0) << 1 | arriveInOrder(Passed, 1) << 2;
 }
 
+/// Appends the calls through a pointer in the procedure of a module of
+/// \p Source whose inside the records from \p Begin to \p End of \p Stream
+/// describe, with the type each states of what it calls. Microsoft's compiler
+/// writes these records and those of the memory the procedure allocates last,
+/// all of one size, so that nothing else has to be read for them.
+void readCallSites(const PDBStreamBytes &Stream, uint32_t Begin, uint32_t End,
+                   llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf,
+                   const ModuleSource &Source, std::vector<TypedPlace> &Found) {
+  // From the prefix on: the offset of the call, its section, two bytes that
+  // say nothing of a call, and the type.
+  constexpr uint32_t SiteBytes = 16;
+  PDBStreamBytes::Room Copy;
+  for (; End >= Begin && End - Begin >= SiteBytes; End -= SiteBytes) {
+    const uint8_t *Record =
+        Stream.read(End - SiteBytes, SiteBytes, Copy).data();
+    if (!Record || read16le(Record) != SiteBytes - sizeof(uint16_t))
+      return;
+    const auto Kind =
+        static_cast<SymbolKind>(read16le(Record + sizeof(uint16_t)));
+    if (Kind == SymbolKind::S_HEAPALLOCSITE)
+      continue;
+    if (Kind != SymbolKind::S_CALLSITEINFO)
+      return;
+    TypedPlace Call;
+    Call.Address = AddressOf(read16le(Record + 8), read32le(Record + 4));
+    Call.Use.Type = read32le(Record + 12);
+    Call.Use.Source = Source;
+    if (Call.Address && Call.Use.Type)
+      Found.push_back(Call);
+  }
+}
+
 /// Appends the procedures the symbols in the first \p Bytes of \p Stream
-/// describe.
+/// describe, and the calls in them.
 void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
                 llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf,
-                std::vector<Procedure> &Found) {
+                TypedPlaces &Found) {
   // The fixed part of a procedure's record, from its prefix on.
   constexpr uint32_t ProcedureBytes = 39;
   PDBStreamBytes::Room Copy;
@@ -410,14 +449,14 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
         break;
       const uint8_t *Record = Stream.read(Offset, ProcedureBytes, Copy).data();
       const uint32_t End = read32le(Record + 8);
-      Procedure P;
-      P.Entry = AddressOf(read16le(Record + 36), read32le(Record + 32));
+      TypedPlace P;
+      P.Address = AddressOf(read16le(Record + 36), read32le(Record + 32));
       P.Use.Type = read32le(Record + 28);
       P.Use.Identifier = Kind == SymbolKind::S_LPROC32_ID ||
                          Kind == SymbolKind::S_GPROC32_ID ||
                          Kind == SymbolKind::S_LPROC32_DPC_ID;
       P.Use.MayLackParameters = mayLackParameters(Kind, Source);
-      const bool Described = P.Entry && P.Use.Type &&
+      const bool Described = P.Address && P.Use.Type &&
                              Source.DescribesProcedures &&
                              Source.PlatformConvention;
       const uint32_t Inside = std::min(End, Bytes);
@@ -429,7 +468,7 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
                              P.Use);
       if (Described) {
         P.Use.Source = Source;
-        Found.push_back(P);
+        Found.Procedures.push_back(P);
       }
       // What lies up to its end describes its inside.
       if (End > Offset && End < Bytes) {
@@ -439,8 +478,12 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
         const auto EndKind =
             static_cast<SymbolKind>(read16le(Last.data() + sizeof(uint16_t)));
         if (EndKind == SymbolKind::S_END ||
-            EndKind == SymbolKind::S_PROC_ID_END)
+            EndKind == SymbolKind::S_PROC_ID_END) {
+          if (Described)
+            readCallSites(Stream, Next, End, AddressOf, Source,
+                          Found.CallSites);
           Next = End;
+        }
       }
       break;
     }
@@ -451,7 +494,7 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
   }
 }
 
-std::vector<Procedure>
+TypedPlaces
 readProcedures(llvm::pdb::PDBFile &File,
                llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf) {
   auto Dbi = File.getPDBDbiStream();
@@ -471,15 +514,16 @@ readProcedures(llvm::pdb::PDBFile &File,
       Modules.push_back(
           {Module.getModuleStreamIndex(), Module.getSymbolDebugInfoByteSize()});
   }
-  std::vector<Procedure> All;
+  TypedPlaces All;
   std::mutex AllMutex;
   parallelForEach(Modules.size(), [&](auto Claim, size_t Total) {
-    std::vector<Procedure> Found;
+    TypedPlaces Found;
     for (size_t I = Claim(); I < Total; I = Claim())
       readModule(PDBStreamBytes(File, Modules[I].Stream), Modules[I].Bytes,
                  AddressOf, Found);
     std::lock_guard<std::mutex> Guard(AllMutex);
-    llvm::append_range(All, Found);
+    llvm::append_range(All.Procedures, Found.Procedures);
+    llvm::append_range(All.CallSites, Found.CallSites);
   });
   return All;
 }
@@ -1051,6 +1095,8 @@ private:
 /// A procedure type's record.
 struct SignatureRecord {
   bool Read = false;
+  /// The type itself, where a symbol names an identifier or a pointer.
+  TypeIndex Type;
   bool Instance = false;
   uint8_t Options = 0;
   CallingConvention Convention{};
@@ -1079,9 +1125,18 @@ SignatureRecord readSignature(TypeRecords::Reader &Types,
       Index = Method->getFunctionType();
     }
   }
-  const std::optional<CVType> Record = Types.find(Index);
+  std::optional<CVType> Record = Types.find(Index);
+  // A call may name the pointer it goes through rather than what it calls.
+  if (Record && Record->kind() == LF_POINTER) {
+    const auto Pointer = deserialized<PointerRecord>(*Record);
+    if (!Pointer)
+      return Result;
+    Index = Pointer->getReferentType();
+    Record = Types.find(Index);
+  }
   if (!Record)
     return Result;
+  Result.Type = Index;
   const auto Take = [&](const auto &Type) {
     Result.Read = true;
     Result.Options = static_cast<uint8_t>(Type.getOptions());
@@ -1249,6 +1304,7 @@ pdb_loader_detail::moduleSource(SymbolKind Kind,
   ModuleSource Source;
   Source.KeepsLocalParameters = Microsoft;
   Source.StatesFlags = Microsoft;
+  Source.PointsToParameters = Microsoft;
   switch (static_cast<SourceLanguage>(Flags & 0xff)) {
   case SourceLanguage::C:
     Source.StatesSmallResults = true;
@@ -1297,12 +1353,13 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
   if (Types.count() == 0)
     return Result;
   const TypeRecords Identifiers(File, llvm::pdb::StreamIPI);
-  std::vector<Procedure> Procedures = readProcedures(File, AddressOf);
+  const TypedPlaces Places = readProcedures(File, AddressOf);
 
   std::vector<TypeUse> Uses;
-  Uses.reserve(Procedures.size());
-  for (const Procedure &P : Procedures)
-    Uses.push_back(P.Use);
+  Uses.reserve(Places.Procedures.size() + Places.CallSites.size());
+  for (const auto *Kind : {&Places.Procedures, &Places.CallSites})
+    for (const TypedPlace &Place : *Kind)
+      Uses.push_back(Place.Use);
   sortUnique(Uses);
   std::vector<SignatureRecord> Records(Uses.size());
   forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
@@ -1366,14 +1423,24 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       Result.Distinct.push_back(signatureOf(Codes[I], Typed));
   }
 
-  Result.Procedures.reserve(Procedures.size());
-  for (const Procedure &P : Procedures) {
-    const uint32_t Index = SignatureOf[indexIn(Uses, P.Use)];
-    if (Index == Undescribed)
-      ++Result.Undescribed;
-    else
-      Result.Procedures.emplace_back(P.Entry, Index);
-  }
-  sortUnique(Result.Procedures);
+  // The places of a kind whose types are described, and the number of others.
+  const auto Describe =
+      [&](llvm::ArrayRef<TypedPlace> Found,
+          std::vector<ProcedureSignatures::Place> &Described) {
+        size_t Others = 0;
+        Described.reserve(Found.size());
+        for (const TypedPlace &Place : Found) {
+          const size_t Use = indexIn(Uses, Place.Use);
+          if (SignatureOf[Use] == Undescribed)
+            ++Others;
+          else
+            Described.push_back({Place.Address, SignatureOf[Use],
+                                 Records[Use].Type.getIndex()});
+        }
+        sortUnique(Described);
+        return Others;
+      };
+  Result.Undescribed = Describe(Places.Procedures, Result.Procedures);
+  Describe(Places.CallSites, Result.CallSites);
   return Result;
 }

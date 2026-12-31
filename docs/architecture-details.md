@@ -5386,6 +5386,13 @@ that address. An assembler gives every procedure of a module one placeholder
 type, so its modules state nothing. A procedure whose records leave a type of
 its signature undescribed is counted and left out. Procedures the linker
 found identical share one entry, which has the signature of each.
+A call of such code may be of any of them: `DebugContext::resolveCallee` gives
+it the types that all of them name, where `resolveFunction` keeps those of the
+one that the code is shown as.
+
+The table also lists each call through a pointer that the PDB records
+(`S_CALLSITEINFO`) with the type of what it calls. Both C routes pass and take
+what that type says (`resolveCallSite`), over anything the code suggests.
 
 ## IDA databases
 
@@ -6238,6 +6245,11 @@ records:
   standard spelling. When a local record tag shares a name with a system
   typedef or function, keep the local layout and use the tag in C.
   This avoids redeclaring the ordinary identifier from the header.
+- C asks whether a whole value is zero to make it a boolean, and Microsoft's
+  code sets the low byte of a register and leaves the rest. HighC reads that
+  byte wherever C converts (`booleanText`), and a function whose declaration
+  is narrower than its result register returns the declared bytes alone
+  (`setDeclaredResultBytes`).
 - A type the system's header library declares, and lays out as the program
   does, comes from its header: the unit includes the header and checks the
   layout with `static_assert` instead of defining the type (`systemsOwn`).
@@ -7195,7 +7207,11 @@ types:
   opaque pointers.
 
 Win64 placement then binds each parameter by its location, and the
-signature prints with the prototype's names. A declaration changes the
+signature prints with the prototype's names. A register that holds the address
+of a copy (`passesAddressOfCopy`) is a pointer to the record, in the heading
+and at calls. Whether a small Microsoft class passes so is stated by its
+procedures' own parameter records; where none says, the register is shown
+neither as the class nor as one of its members. A declaration changes the
 analysis only when it adds a prototype or changes a type a prototype names,
 through typedefs, pointers, arrays and members (`prototypeTypeNames`); such
 a declaration clears the pipeline. One that changes a record whose members
@@ -7491,7 +7507,15 @@ instruction then joins with the register's other lanes (`minss xmm0, [rsi];
 movss [rsi], xmm0`). Where something a direct caller does depends on the
 integer register after the call and nothing depends on the vector one, the
 integer is the result and the function is typed again without the float
-(`settleFloatReturnsByCallers`). A declaration settles
+(`settleFloatReturnsByCallers`). A float that only the callers show, as what a
+call through a pointer left, is as wide as they read it. It is the result only
+where the body sets no integer result and every way to a return may hold a
+float (`returnMayHoldNoFloat`). A view of one function reads the bodies of the
+direct callees it leaves out that take or return floats, and settles their
+results by its own calls (`floatingCalleesLeftOut`). A bitwise operation with
+a mask of the sign bit is the scalar's own absolute value, negation or copied
+sign where nothing reads the lanes beside it (`readX86SignMasks`). A result that
+masks select from two numbers is as wide as they are. A declaration settles
 it first (`settleFloatReturnsByDeclarations`): on an x64 COFF image, a
 function the debug information declares under the C convention returning an
 integer, a pointer, an enumeration or any record returns it in RAX. The
@@ -11370,7 +11394,12 @@ template arguments and explicit ABI arguments remain visible. DWARF record
 identities supply type spellings, not guessed layouts or implicit member-call
 conventions. Overloads that C numbers apart (`f` and `f_2`) read by their one
 C++ name, each linking its own symbol; two functions of one symbol, or a
-function and an object of one name, keep their C identifiers. The MSVC
+function and an object of one name, keep their C identifiers. A name that
+Microsoft decorated and the same name in words, as a PDB has it, give one
+identifier (`cxxNameStem`), and the symbol, not the identifier, tells a member
+of the library from a function that reads like one (`isMsvcCallee`). Static
+functions of one name have the names they are listed under
+(`functionListName`), in a view of one function too. The MSVC
 functions a unit calls under one C name merge into one declaration, unless
 their calls return floats of different widths, as the float and double
 instances of one template do: one declaration cannot return both, so each

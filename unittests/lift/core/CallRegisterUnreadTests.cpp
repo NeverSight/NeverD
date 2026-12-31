@@ -1525,6 +1525,14 @@ TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
     Step.LowWrites[Second] = Bytes;
     return Step;
   };
+  // `vaddsd xmm0, xmm1, xmm2` takes the bytes above its result from XMM1.
+  const auto Lanes = [&](uint8_t Above) {
+    RegisterStep Step;
+    Step.VectorCopy = {First, Second, Above};
+    Step.LowWrites[First] = Above;
+    Step.Kills = GPRFamilyMask{1} << First;
+    return Step;
+  };
   RegisterStep Overwrites, Copies, Combines, Calls;
   Overwrites.Kills = SecondBit;
   Copies.VectorCopy = {First, Second};
@@ -1548,6 +1556,8 @@ TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
       {"a double over it", {Writes(8), Reads(8)}, true, true},
       {"a byte over it", {Writes(1), Reads(4)}, false, false},
       {"a copy", {Copies}, false, false},
+      {"the bytes above a float", {Lanes(4)}, true, false},
+      {"the bytes above a double", {Lanes(8)}, true, true},
       {"an operand", {Combines}, false, false},
       {"an undescribed call", {Calls}, false, false},
   };
@@ -1652,6 +1662,14 @@ TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
     Step.LowWrites[Result] = Bytes;
     return Step;
   };
+  // `vcvtsd2ss xmm0, xmm3, xmm3`: a scalar beside another register's lanes.
+  const auto Computes = [&](unsigned Lanes, uint8_t Bytes) {
+    RegisterStep Step = Converts(Bytes);
+    Step.VectorCopy = {static_cast<uint8_t>(Result),
+                       static_cast<uint8_t>(Lanes), Bytes};
+    Step.Kills = Bit(Result);
+    return Step;
+  };
   RegisterStep Overwrites, ReadsFloat, Calls, Imports, Leaves;
   Overwrites.Kills = Bit(Result);
   ReadsFloat.Reads[Result] = 4;
@@ -1672,6 +1690,13 @@ TEST(CallRegisterUnread, AResultCopiedBeforeABranchIsReadFromItsRegister) {
       {"returned both ways", Copy, {}, {}, true, All},
       {"beside a float", Copy, {Converts(4)}, {}, true, 4},
       {"beside a double", Copy, {Converts(8)}, {}, true, 8},
+      {"beside a float over another register's lanes",
+       Copy,
+       {Computes(Argument + 1, 4)},
+       {},
+       true,
+       4},
+      {"only lanes above a result", {Computes(Argument, 8)}, {}, {}, true, 0},
       {"beside a float over another value",
        Copy,
        {Overwrites, Converts(4)},

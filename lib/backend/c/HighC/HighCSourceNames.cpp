@@ -16,6 +16,7 @@
 #include "HighCWriter.h"
 
 #include "neverd/backend/c/CSourceMap.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -268,7 +269,7 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
 void HighCWriter::writeSourceRecordDeclarations(
     const std::vector<HighFunc> &Funcs,
     const std::set<std::string> &CallTargets,
-    llvm::ArrayRef<TypeRef> FramePointers) {
+    llvm::ArrayRef<TypeRef> FramePointers, std::set<std::string> &Scalars) {
   std::set<std::string> Defined;
   for (const HighFunc &Function : Funcs)
     Defined.insert(Function.Name);
@@ -301,11 +302,13 @@ void HighCWriter::writeSourceRecordDeclarations(
             Tag != RecordDefinitions.Tags.end() ? Tag->second : Record->IsUnion;
         const char *Keyword = Union ? "union" : "struct";
         // So does a C library routine's name, which a header the unit
-        // includes may declare (`struct stat` beside <sys/stat.h>'s stat).
+        // includes may declare (`struct stat` beside <sys/stat.h>'s stat), and
+        // that of a vector type, which the intrinsic headers do.
         const bool Ordinary =
             CallTargets.count(Name) || AddressTakenFunctions.count(Name) ||
             Defined.count(Name) || GlobalIdentifierAllocator.holds(Name) ||
-            libc::headerOfDataObject(Name) || libc::isKnownFunction(Name);
+            libc::headerOfDataObject(Name) || libc::isKnownFunction(Name) ||
+            isIntrinsicVectorName(Name);
         if (Ordinary)
           TagRecords.emplace(Name, Union);
         else if (Declared.insert(Name).second) {
@@ -328,14 +331,22 @@ void HighCWriter::writeSourceRecordDeclarations(
       // pointee named by a field needs the same declaration as a parameter.
       for (const auto &Field : Type->Fields)
         Visit(Field);
+    } else if (!Type->SourceName.empty()) {
+      Scalars.insert(Type->SourceName);
     }
   };
   for (const TypeRef &Pointer : FramePointers)
     Visit(Pointer);
   auto Signature = [&](const FunctionSym &Function) {
-    Visit(Function.ReturnType);
+    // A record that comes back or passes by its address is named with it.
+    const TypeRef &Result = Function.ReturnType;
+    Visit(isMsvcIndirectReturn(Result, Opts.TheArch, Opts.Format)
+              ? NdType::makePtr(Result)
+              : Result);
     for (const auto &[Name, Type] : Function.Params)
-      Visit(Type);
+      Visit(passesAddressOfCopy(Opts.TheArch, Opts.Format, Type)
+                ? NdType::makePtr(Type)
+                : Type);
   };
   HighExprSet SeenExpressions;
   std::function<void(const ExprPtr &)> VisitCalls = [&](const ExprPtr &E) {
@@ -350,6 +361,13 @@ void HighCWriter::writeSourceRecordDeclarations(
     // Their checked prototype still owns every type named by the local.
     if (E->Kind == ExprKind::Call)
       Visit(indirectCallFunctionType(*E));
+    // A callee that is declared without its prototype still has its calls'
+    // arguments converted to the types that it states (noteDebugExtern).
+    if (E->Kind == ExprKind::Call && !E->IsIndirectCall &&
+        E->IntrinsicId == Intrinsic::None &&
+        ConflictingDebugExternSigs.count(callIdentifier(*E)))
+      if (const auto Callee = debugCallee(*E))
+        Signature(*Callee);
     E->forEachChildExpr(VisitCalls);
   };
   if (Opts.VariableTypes) {

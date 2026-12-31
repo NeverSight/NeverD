@@ -401,6 +401,11 @@ struct OmittedCalleeBodies {
   /// bounded conversions; optimized MedIR cannot certify physical exit state.
   std::map<va_t, std::shared_ptr<const std::vector<LowBlock>>>
       SourceOriginalBlocks;
+  /// The callees read also because a call of these functions passes them a
+  /// float or goes on with one they leave (bindFloatCallResults), each with
+  /// the bytes of the scalar float it returns by its body and those calls, 0
+  /// where it returns none.
+  std::map<va_t, uint16_t> FloatResults;
 };
 
 struct PipelineResult {
