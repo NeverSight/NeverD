@@ -60,7 +60,18 @@ enum class Format : uint8_t {
   Indirect,
   IndirectPair,
   NoOperands,
-  Hint
+  SingleRegister,
+  StopSignal,
+  ReadChannel,
+  WriteChannel,
+  HintRegister,
+  HintAbsolute,
+  HintRelative,
+  Scale,
+  Unsigned7,
+  ReadSpecial,
+  WriteSpecial,
+  Synchronize
 };
 
 namespace detail {
@@ -81,8 +92,12 @@ constexpr unsigned opcodeWidth(Format Form) {
   switch (Form) {
   case Format::RRR:
     return 4;
+  case Format::HintAbsolute:
+  case Format::HintRelative:
   case Format::RI18:
     return 7;
+  case Format::Scale:
+    return 10;
   case Format::RI10:
   case Format::Disp:
     return 8;
@@ -126,14 +141,24 @@ constexpr uint32_t reservedMask(Format Form) {
   switch (Form) {
   case Format::NoOperands:
     return 0x1fffff;
-  case Format::Hint:
+  case Format::SingleRegister:
     return 0x1fff80;
   case Format::Jump:
     return 0x7f;
   case Format::Indirect:
-    return 0x1fc07f;
-  case Format::Unary:
+    return 0x13c07f;
   case Format::IndirectPair:
+    return 0x13c000;
+  case Format::HintRegister:
+    return 0x0f0000;
+  case Format::Synchronize:
+    return 0x0fffff;
+  case Format::StopSignal:
+  case Format::ReadChannel:
+  case Format::WriteChannel:
+  case Format::ReadSpecial:
+  case Format::WriteSpecial:
+  case Format::Unary:
     return 0x1fc000;
   default:
     return 0;
@@ -154,18 +179,48 @@ public:
   explicit constexpr Instruction(uint32_t Word)
       : Word(Word),
         ID(detail::Prefixes.Index[Word >> (32 - detail::PrefixTable::Width)]) {
-    // In particular, do not silently drop interrupt-control bits on BI.
-    if (Word & detail::reservedMask(format()))
+    // D and E together are undefined. HBR with P set requires RO=0.
+    if ((Word & detail::reservedMask(format())) || interruptBits() == 3 ||
+        (prefetch() && branchOffset() != 0) ||
+        (format() == Format::Scale && scale() > 0x7f))
       ID = Opcode::Invalid;
   }
   constexpr Opcode opcode() const { return ID; }
   constexpr Format format() const { return encoding().Form; }
   constexpr const char *name() const { return encoding().Name; }
+  constexpr unsigned interruptBits() const {
+    if (format() == Format::Indirect || format() == Format::IndirectPair)
+      return (Word >> 18) & 3;
+    return 0;
+  }
+  constexpr bool prefetch() const {
+    return ID == Opcode::HBR && (Word & (1u << 20));
+  }
+  constexpr const char *suffix() const {
+    if (prefetch())
+      return "p";
+    if (ID == Opcode::SYNC && (Word & (1u << 20)))
+      return "c";
+    switch (interruptBits()) {
+    case 1:
+      return "e";
+    case 2:
+      return "d";
+    default:
+      return "";
+    }
+  }
   constexpr unsigned rc() const { return Word & 0x7f; }
   constexpr unsigned ra() const { return (Word >> 7) & 0x7f; }
   constexpr unsigned rb() const { return (Word >> 14) & 0x7f; }
   constexpr unsigned rt() const {
     return format() == Format::RRR ? (Word >> 21) & 0x7f : rc();
+  }
+  constexpr unsigned signal() const { return Word & 0x3fff; }
+  constexpr unsigned scale() const {
+    const unsigned Bias =
+        ID == Opcode::CFLTS || ID == Opcode::CFLTU ? 173u : 155u;
+    return Bias - ((Word >> 14) & 0xff);
   }
   constexpr unsigned i16() const { return (Word >> 7) & 0xffff; }
   constexpr unsigned i18() const { return (Word >> 7) & 0x3ffff; }
@@ -177,8 +232,17 @@ public:
   constexpr int32_t displacement() const {
     return signed10() * static_cast<int32_t>(kQuadwordBytes);
   }
+  constexpr int32_t branchOffset() const {
+    const unsigned Shift = format() == Format::HintRegister ? 14 : 23;
+    const unsigned RO = ((Word >> Shift) & 3) << 7 | rc();
+    return llvm::SignExtend32<9>(RO);
+  }
+  constexpr uint32_t hintedBranch(uint32_t PC) const {
+    return (PC + branchOffset() * kInstructionBytes) & kInstructionMask;
+  }
   constexpr uint32_t target(uint32_t PC) const {
-    const bool Relative = format() == Format::Relative || ID == Opcode::BR;
+    const bool Relative = format() == Format::Relative ||
+                          format() == Format::HintRelative || ID == Opcode::BR;
     // Sign extension adds no bits inside the local-store address.
     return ((Relative ? PC : 0u) + i16() * kInstructionBytes) &
            kInstructionMask;

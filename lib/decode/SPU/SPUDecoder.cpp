@@ -67,9 +67,40 @@ void formatOperands(const Instruction &D, cs_insn &I) {
   case Format::Relative:
     print("$%u, 0x%x", D.rt(), D.target(I.address));
     break;
-  case Format::Hint:
+  case Format::StopSignal:
+    print("0x%x", D.signal());
+    break;
+  case Format::ReadChannel:
+    print("$%u, $ch%u", D.rt(), D.ra());
+    break;
+  case Format::WriteChannel:
+    print("$ch%u, $%u", D.ra(), D.rt());
+    break;
+  case Format::Scale:
+    print("$%u, $%u, %u", D.rt(), D.ra(), D.scale());
+    break;
+  case Format::HintRegister:
+    // With P set the processor ignores RA and there is no hinted branch.
+    if (!D.prefetch())
+      print("0x%x, $%u", D.hintedBranch(I.address), D.ra());
+    break;
+  case Format::HintAbsolute:
+  case Format::HintRelative:
+    print("0x%x, 0x%x", D.hintedBranch(I.address), D.target(I.address));
+    break;
+  case Format::ReadSpecial:
+    print("$%u, $sp%u", D.rt(), D.ra());
+    break;
+  case Format::WriteSpecial:
+    print("$sp%u, $%u", D.ra(), D.rt());
+    break;
+  case Format::Unsigned7:
+    print("$%u, $%u, %u", D.rt(), D.ra(), D.rb());
+    break;
+  case Format::SingleRegister:
     print("$%u", D.rt());
     break;
+  case Format::Synchronize:
   case Format::NoOperands:
     break;
   }
@@ -91,7 +122,7 @@ bool decode(llvm::ArrayRef<uint8_t> Code, uint64_t PC, cs_insn &I, bool Text) {
   I.illegal = false;
   std::memcpy(I.bytes, Code.data(), I.size);
   if (Text) {
-    std::snprintf(I.mnemonic, sizeof(I.mnemonic), "%s", D.name());
+    std::snprintf(I.mnemonic, sizeof(I.mnemonic), "%s%s", D.name(), D.suffix());
     formatOperands(D, I);
   }
   return true;

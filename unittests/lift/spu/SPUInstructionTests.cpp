@@ -289,6 +289,66 @@ TEST_F(SPUInstruction, ConditionalTransfersTestOnlyTheSpecifiedSlot) {
   expect(0, {0x104, 0, 0, 0});
 }
 
+TEST_F(SPUInstruction,
+       ExtendedSingleComparisonsIncludeZerosAndTheFullExponentRange) {
+  set(4, {0x80000000u, 0x807fffffu, 0x7fffffffu, 0xff800000u});
+  set(5, {0x007fffffu, 0x80000001u, 0x7f800000u, 0x7f800000u});
+  execute(0x78414203); // fceq $3,$4,$5
+  expect(3, {~0u, ~0u, 0, 0});
+  execute(0x79414203); // fcmeq
+  expect(3, {~0u, ~0u, 0, ~0u});
+  execute(0x58414203); // fcgt
+  expect(3, {0, 0, ~0u, 0});
+  execute(0x59414203); // fcmgt
+  expect(3, {0, 0, ~0u, 0});
+  set(4, {0xbf800000u, 0xff800000u, 0x80800000u, 0x80000001u});
+  set(5, {0xc0000000u, 0xff800001u, 0x80000000u, 0x80800000u});
+  execute(0x58414204); // fcgt $4,$4,$5
+  expect(4, {~0u, ~0u, 0, ~0u});
+}
+
+TEST_F(SPUInstruction, BranchHintsDoNotWriteArchitecturalState) {
+  for (uint32_t Word : {0x35900000u, 0x3580c1feu, 0x10002002u, 0x127fff83u}) {
+    SCOPED_TRACE(Word);
+    translate(Word, 0x3fffc);
+    EXPECT_FALSE(spu::control(I).terminates());
+    ASSERT_EQ(Ops.size(), 1u);
+    EXPECT_EQ(Ops.front().Opcode, NdOp::NOP);
+  }
+}
+
+TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
+  for (uint32_t Word : {0u, 0x102u, 0x28014203u}) {
+    std::array<uint8_t, 4> Code;
+    llvm::support::endian::write32be(Code.data(), Word);
+    ASSERT_TRUE(spu::decode(Code, 0, I, false));
+    EXPECT_TRUE(spu::control(I).terminates());
+    EXPECT_NE(spu::control(I).Opcode, NdOp::RETURN);
+  }
+}
+
+TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
+  translate(0x18014203);
+  const auto Count = Ops.size();
+  for (uint32_t Word : {0u, 0x00000102u, 0x00600000u, 0x01a00d84u, 0x21a00e03u,
+                        0x77000203u, 0xffffffffu, 0x35080000u, 0x35640182u,
+                        0x35400200u, 0x73000003u, 0x77400203u, 0x7f800200u,
+                        0x00400000u, 0x00500000u, 0x28014203u, 0x21800283u}) {
+    SCOPED_TRACE(Word);
+    std::array<uint8_t, 4> Code;
+    llvm::support::endian::write32be(Code.data(), Word);
+    ASSERT_TRUE(spu::decode(Code, 0, I, false));
+    try {
+      spu::lift(I, Ops);
+      FAIL() << "Missing SPU effects";
+    } catch (const UnliftedInstruction &Error) {
+      ASSERT_TRUE(spu::decode(Code, 0, I, true));
+      EXPECT_EQ(Error.getMnemonic(), I.mnemonic);
+    }
+    EXPECT_EQ(Ops.size(), Count);
+  }
+}
+
 TEST_F(SPUInstruction, RejectsStaleIdentitiesWithoutPartialOperations) {
   translate(0x18014203);
   const size_t Count = Ops.size();

@@ -517,8 +517,13 @@ TEST(SPUImage, NativeDecoderAdmitsOnlyAlignedLocalWords) {
     ASSERT_EQ(D.decodeOne(Bytes.data(), 4, 0, I), 4);
     EXPECT_TRUE(D.isAlignmentNop(I));
   }
-  Bytes.fill(0); // stop 0 is not a NOP
-  EXPECT_EQ(D.decodeOne(Bytes.data(), 4, 0, I), 0);
+  for (uint32_t Code : {0u, 0x102u, 0x28014203u}) {
+    llvm::support::endian::write32be(Bytes.data(), Code);
+    ASSERT_EQ(D.decodeOne(Bytes.data(), 4, 0, I), 4);
+    EXPECT_FALSE(D.isAlignmentNop(I));
+    EXPECT_TRUE(D.isFunctionTerminator(I));
+    EXPECT_EQ(D.returnsToCaller(I), false);
+  }
 }
 
 } // namespace

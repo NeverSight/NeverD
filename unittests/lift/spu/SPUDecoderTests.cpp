@@ -41,6 +41,39 @@ TEST(SPUDecoder, DistinguishesThePhysicalOperands) {
            Sample{0x35002800, "bi", "$80"},
            Sample{0x40200000, "nop", "$0"},
            Sample{0x00200000, "lnop", ""},
+           Sample{0x00000102, "stop", "0x102"},
+           Sample{0x00600000, "dsync", ""},
+           Sample{0x01a00d84, "rdch", "$4, $ch27"},
+           Sample{0x01e00e83, "rchcnt", "$3, $ch29"},
+           Sample{0x21a00e03, "wrch", "$ch28, $3"},
+           Sample{0x762b4203, "cflts", "$3, $4, 0"},
+           Sample{0x764b8203, "cfltu", "$3, $4, 127"},
+           Sample{0x76a6c203, "csflt", "$3, $4, 0"},
+           Sample{0x76c70203, "cuflt", "$3, $4, 127"},
+           Sample{0x77000203, "fesd", "$3, $4"},
+           Sample{0xf0614206, "fms", "$3, $4, $5, $6"},
+           Sample{0xffffffff, "fms", "$127, $127, $127, $127"},
+           Sample{0x3580c1fe, "hbr", "0x3fff8, $3"},
+           Sample{0x10002002, "hbra", "0x8, 0x100"},
+           Sample{0x127fff83, "hbrr", "0xc, 0x3fffc"},
+           Sample{0x35600203, "bisled", "$3, $4"},
+           Sample{0x35080180, "bid", "$3"},
+           Sample{0x35640182, "bislede", "$2, $3"},
+           Sample{0x35400200, "iret", "$4"},
+           Sample{0x25480182, "bihzd", "$2, $3"},
+           Sample{0x35900000, "hbrp", ""},
+           Sample{0x35903f80, "hbrp", ""},
+           Sample{0x00400000, "sync", ""},
+           Sample{0x00500000, "syncc", ""},
+           Sample{0x28014203, "stopd", "$3, $4, $5"},
+           Sample{0x01800283, "mfspr", "$3, $sp5"},
+           Sample{0x21800283, "mtspr", "$sp5, $3"},
+           Sample{0x7f800200, "heqi", "$0, $4, -512"},
+           Sample{0x5b014203, "hlgt", "$3, $4, $5"},
+           Sample{0x73000003, "fscrrd", "$3"},
+           Sample{0x77400203, "fscrwr", "$3, $4"},
+           Sample{0x77ffc203, "dftsv", "$3, $4, 127"},
+           Sample{0x58614203, "dfcgt", "$3, $4, $5"},
        }) {
     SCOPED_TRACE(Case.Name);
     cs_insn I{};
@@ -73,6 +106,8 @@ TEST(SPUDecoder, TransfersUseTheAddressOfTheCurrentInstruction) {
            Sample{0x327fff80, 0, 0x3fffc, "0x3fffc"},
            Sample{0x32000080, 0x3fffc, 0, "0x0"},
            Sample{0x307fff80, 0x100, 0x3fffc, "0x3fffc"},
+           Sample{0x13800003, 8, 8, "0x3fe14, 0x8"},
+           Sample{0x10ffffff, 0x3fffc, 0x3fffc, "0x3f8, 0x3fffc"},
        }) {
     cs_insn I{};
     std::array<uint8_t, 4> Bytes;
@@ -93,8 +128,11 @@ TEST(SPUDecoder, RefusesReservedAndUnsupportedFields) {
   }
   for (uint64_t Addr : {2ull, 0x40000ull, 0x100000000ull})
     EXPECT_FALSE(spu::decode(Good, Addr, I, false));
-  for (uint32_t Word : {0x35000001u, 0x35004000u, 0x35080000u, 0x32000001u,
-                        0x00200001u, 0x40200080u, 0xffffffffu}) {
+  for (uint32_t Word :
+       {0x35000001u, 0x35004000u, 0x350c0000u, 0x356c0080u, 0x35908000u,
+        0x35900001u, 0x00500001u, 0x01804000u, 0x73000080u, 0x77404000u,
+        0x32000001u, 0x00200001u, 0x40200080u, 0x00004000u, 0x00600001u,
+        0x35810001u, 0x01a04000u, 0x76000203u, 0x76e74203u}) {
     std::array<uint8_t, 4> Bytes;
     llvm::support::endian::write32be(Bytes.data(), Word);
     EXPECT_FALSE(spu::decode(Bytes, 0, I, true));

@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Lower SPU transfers, quadword memory and SIMD integer operations.
+/// Lower SPU transfers, quadword memory, SIMD integers and comparisons.
 /// Operand numbers and byte order follow SPU ISA v1.2.
 ///
 //===----------------------------------------------------------------------===//
@@ -24,6 +24,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace neverd::spu {
 namespace {
@@ -42,6 +43,9 @@ std::optional<Instruction> checked(const cs_insn &I) {
 
 IntegerControl transfer(Instruction D, uint32_t PC) {
   switch (D.opcode()) {
+  case Opcode::STOP:
+  case Opcode::STOPD:
+    return {NdOp::INTRINSIC};
   case Opcode::BR:
   case Opcode::BRA:
     return {NdOp::BRANCH, D.target(PC)};
@@ -117,7 +121,7 @@ struct State : IntegerLiftState {
 
   bool branch() {
     const IntegerControl Flow = transfer(D, Addr);
-    if (Flow.Opcode == NdOp::NOP)
+    if (Flow.Opcode == NdOp::NOP || Flow.Opcode == NdOp::INTRINSIC)
       return false;
     const Opcode Code = D.opcode();
     const bool Indirect =
@@ -595,10 +599,37 @@ struct State : IntegerLiftState {
     return true;
   }
 
+  // Extended-range comparisons treat every exponent-zero encoding as
+  // zero. Exponent 255 is part of the ordinary ordering, so using a host
+  // floating-point comparison would misclassify some valid operands.
+  NdVar compareSingle(NdVar A, NdVar B) {
+    const auto Code = D.opcode();
+    auto key = [&](NdVar X) {
+      auto Magnitude = op(NdOp::INT_AND, X, imm(0x7fffffffu));
+      auto IsZero = op(NdOp::INT_LESS, Magnitude, imm(0x00800000u), 1);
+      auto Value = Code == Opcode::FCEQ ? X : Magnitude;
+      if (Code == Opcode::FCGT) {
+        // Convert sign and magnitude to an ordered signed integer.
+        auto Sign = op(NdOp::INT_ASHR, X, imm(31));
+        Value = op(NdOp::INT_SUB, op(NdOp::INT_XOR, Magnitude, Sign), Sign);
+      }
+      return select(IsZero, imm(0), Value);
+    };
+    const bool Equal = Code == Opcode::FCEQ || Code == Opcode::FCMEQ;
+    auto Left = key(A), Right = key(B);
+    return mask(op(Equal ? NdOp::INT_EQUAL : NdOp::INT_SLESS, Right, Left, 1),
+                Width);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
     switch (D.opcode()) {
+    case Opcode::FCEQ:
+    case Opcode::FCMEQ:
+    case Opcode::FCGT:
+    case Opcode::FCMGT:
+      return compareSingle(A, B);
     case Opcode::IL:
       return imm(D.signed16());
     case Opcode::ILA:
@@ -713,9 +744,17 @@ struct State : IntegerLiftState {
   }
 
   bool run() {
+    // A taken branch may also change the interrupt-enable state. Refuse
+    // the whole operation until both effects can be represented together.
+    if (D.interruptBits())
+      return false;
     if (branch() || memory() || rearrange())
       return true;
-    if (D.opcode() == Opcode::NOP || D.opcode() == Opcode::LNOP) {
+    // ISA section 8. Branch hints affect prediction only, never the PC
+    // or register state. Retain a separate instruction boundary.
+    if (D.opcode() == Opcode::NOP || D.opcode() == Opcode::LNOP ||
+        D.opcode() == Opcode::HBR || D.opcode() == Opcode::HBRA ||
+        D.opcode() == Opcode::HBRR) {
       emit(NdOp::NOP, {}, {});
       return true;
     }
@@ -751,6 +790,8 @@ void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
       Rollback.release();
       return;
     }
+    const auto Mnemonic = std::string(D->name()) + D->suffix();
+    throw UnliftedInstruction(I.address, Mnemonic.c_str(), I.op_str);
   }
   throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
 }
