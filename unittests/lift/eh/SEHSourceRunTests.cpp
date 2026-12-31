@@ -493,7 +493,13 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
       expectExportsRunAsOriginal(
           {{"image_text_tables.c", "image_address_roots.c"},
            "held 850 850 850\nvia 1 1 Xcd Xcd\npick 1 XYd XYd\npick 1 mZo mZo\n"
-           "roots kept 863 16 13\nindex 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
+           "roots kept 863 16 13\n"
+           "part kept 1 1\npart pt 1 1\npart lue 1 1\npart e 1 1\n"
+           "cell 4 1 1 1\n"
+           "cell 12 9 1 1\n"
+           "cell 33 44 1 1\n"
+           "cell 80 128 1 1\n"
+           "index 0 kept 65 1 1\nindex 2 pt 67 1 1\n"
            "index 3 t 68 1 1",
            Level,
            For});

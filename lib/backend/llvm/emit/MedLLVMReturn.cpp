@@ -126,7 +126,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             (Def->Opcode == NdOp::INT_ADD && Deferred(Def->Inputs[1])))
           return tryResolveIndexedGlobalPtr(V, /*SizeHint=*/0,
                                             /*FailClosed=*/false, Builder);
-        return nullptr;
+        // A row address or a choice of arrays need not itself have a
+        // constant identity. Audit the full expression so that every base
+        // and the direction of each offset survive relocation together.
+        if (Def->Inputs[0].Size != V.Size || Def->Inputs[1].Size != V.Size ||
+            summarizeConstantProvenance(V).SawAddressFragment)
+          return nullptr;
+        return tryResolveSelectMergeTable(V, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
       }
       const auto From = pointerPreservingInput(*Def);
       if (!From)

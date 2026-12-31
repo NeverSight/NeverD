@@ -27180,11 +27180,15 @@ reads three words, updates one through a returned pointer and checks
 the update and its neighbor through fresh calls. For a runtime index
 it compares returned addresses against the corresponding elements,
 reads the indexed word and prints the string starting at that byte.
+It also checks the same column from both ends of a row and applies a
+byte offset after choosing one of two strings. Check address equality
+as well as the bytes read through each pointer.
 
 `MedLLVMDirectData.AReturnedChoiceKeepsEachAddressInItsImage` in
 `NeverDMedLLVMDirectDataTests` checks direct returns, copies, selects,
 PHIs and indexed addresses against integers with the same bits on
-x64 and AArch64. A difference between two addresses stays numeric.
+x64 and AArch64. The index can follow a row offset, SELECT or PHI.
+A difference between two addresses stays numeric.
 
 ## Linking named Win64 import thunks
 

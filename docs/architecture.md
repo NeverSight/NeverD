@@ -15147,6 +15147,9 @@ The LLVM emitter resolves the returned occurrence against the read-only
 object it names, including an interior address passed through copies.
 When a runtime index adjusts one deferred base, the same table lookup
 used for a load checks the index and computes the returned byte offset.
+The base can itself be an indexed row or a selection between arrays.
+For another full-width offset, the table resolver checks the complete
+expression, including each possible base and the sign of each offset.
 Subtracting two addresses gives a number and does not select a table.
 A choice needs address provenance on every arm. An explicit integer with
 the same bits keeps its value. On targets where the return operand names

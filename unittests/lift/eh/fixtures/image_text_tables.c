@@ -83,6 +83,25 @@ APART void show_returns(void) {
          current()[1]);
 }
 
+extern const char *root(int Alt);
+extern const char *part(int Alt, unsigned Index);
+
+APART void show_part(int Alt, unsigned Index) {
+  const char *P = part(Alt, Index);
+  printf("part %s %d %d\n", P, P == root(Alt) + Index, P != root(!Alt) + Index);
+}
+
+extern const unsigned *grid(void);
+extern const unsigned *cell(unsigned, unsigned);
+extern const unsigned *back(unsigned, unsigned);
+
+APART void show_cell(unsigned Row, unsigned Col) {
+  const unsigned *P = cell(Row, Col);
+  const unsigned *Q = back(Row, Col);
+  const unsigned *Base = grid() + 4 * Row;
+  printf("cell %u %u %d %d\n", *P, *Q, P == Base + Col, Q == Base + 3 - Col);
+}
+
 APART void show_index(unsigned Index) {
   const unsigned *Word = word_at(Index);
   const char *Text = text_at(Index);
@@ -98,6 +117,14 @@ int main(void) {
   show_choice(0);
   show_choice(1);
   show_returns();
+  show_part(0, 0);
+  show_part(0, 2);
+  show_part(1, 1);
+  show_part(1, 3);
+  show_cell(0, 3);
+  show_cell(1, 2);
+  show_cell(2, 1);
+  show_cell(3, 0);
   show_index(0);
   show_index(2);
   show_index(3);

@@ -9,3 +9,23 @@ const unsigned *values(void) { return Values + 1; }
 unsigned *current(void) { return Current + 1; }
 const unsigned *word_at(unsigned Index) { return Values + (Index & 3); }
 const char *text_at(unsigned Index) { return Label + (Index & 3); }
+
+static const char OtherLabel[] = "blue";
+const char *root(int Alt) { return Alt ? OtherLabel : Label; }
+const char *part(int Alt, unsigned Index) {
+  const char *P = Alt ? OtherLabel : Label;
+  return P + (Index & 3);
+}
+
+static const unsigned Grid[] = {1,  2,  3,  4,  8,  9,  12,  17,
+                                20, 33, 44, 59, 80, 92, 105, 128};
+const unsigned *grid(void) { return Grid; }
+const unsigned *cell(unsigned Row, unsigned Col) {
+  const unsigned *Base = Grid + (Row & 3) * 4;
+  return Base + (Col & 3);
+}
+
+const unsigned *back(unsigned Row, unsigned Col) {
+  const unsigned *End = Grid + (Row & 3) * 4 + 3;
+  return End - (Col & 3);
+}
