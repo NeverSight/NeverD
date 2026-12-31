@@ -1972,6 +1972,10 @@ TEST(SPUImage, InspectionAndLoadingRejectUnsupportedLayouts) {
          [](ImageFile &F) { F.Programs[1].p_type = PT_DYNAMIC; });
   Reject("missing execute permission",
          [](ImageFile &F) { F.Programs[0].p_flags = PF_R; });
+  // A program header alone cannot separate instructions from .SpuGUID.
+  Reject("missing directory", [](ImageFile &F) { F.Header.e_shoff = 0; });
+  Reject("unreadable section names",
+         [](ImageFile &F) { F.Header.e_shstrndx = F.Sections.size(); });
   Reject("section offset", [](ImageFile &F) {
     F.Sections[1].sh_offset = F.Programs[1].p_offset;
   });

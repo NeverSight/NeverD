@@ -623,6 +623,27 @@ TEST_P(MIPSLoader, ProgramABIFlagsAgreeWithHeader) {
   EXPECT_EQ(Image->MIPS->FPABI, 3);
 }
 
+TEST_P(MIPSLoader, BadSectionDirectoryDoesNotBypassProgramABIFlags) {
+  ELFBytes File(GetParam());
+  File.abiFlags();
+  File.put(File.Is64 ? 40 : 32, File.Bytes.size(), File.Is64 ? 8 : 4);
+  File.put(File.Is64 ? 60 : 48, 1, 2);
+  ELFLoader Loader;
+  auto Image = Loader.loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->MIPS);
+  EXPECT_EQ(Image->Arch, GetParam());
+  EXPECT_TRUE(Image->MIPS->HasABIFlags);
+  EXPECT_EQ(Image->MIPS->FPABI, 3);
+  ASSERT_EQ(Image->LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Image->LoadDiagnostics.front().Code, "elf.section_table_invalid");
+  File.Bytes[0xe2] = File.Is64 ? 32 : 64;
+  auto Invalid = Loader.loadBuffer(File.buffer());
+  ASSERT_FALSE(bool(Invalid));
+  EXPECT_NE(llvm::toString(Invalid.takeError()).find("MIPS"),
+            std::string::npos);
+}
+
 TEST_P(MIPSLoader, ScalarFP64ABIRequiresMatchingCPR1Evidence) {
   for (unsigned Size = 0; Size < 4; ++Size) {
     ELFBytes File(GetParam());

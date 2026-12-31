@@ -103,6 +103,14 @@ inline va_t sectionVA(bool IsRelocatable, const std::vector<va_t> &SecBase,
                     : static_cast<va_t>(SH.sh_offset);
 }
 
+/// Check program headers before accepting a fallback or copying segments.
+/// When loading, record their file-order metadata in the same pass.
+template <typename ELFT>
+llvm::Expected<typename ELFT::PhdrRange>
+readProgramHeaders(const llvm::object::ELFFile<ELFT> &ELF,
+                   bool RequireFileMapping,
+                   ELFImageMetadata *Metadata = nullptr);
+
 /// Build the image's address space from the PT_LOAD program headers, falling
 /// back to the SHF_ALLOC sections for a relocatable object that has none, and
 /// name each resulting segment after the section it holds.  Sets `Img.Base`.
@@ -111,7 +119,7 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
                           llvm::ArrayRef<typename ELFT::Shdr> Sections,
                           llvm::StringRef ShStrTab, const uint8_t *Data,
                           size_t Size, const std::vector<va_t> &SecBase,
-                          bool IsRelocatable, BinaryImage &Img);
+                          bool RequireFileMapping, BinaryImage &Img);
 
 /// Record every section header as an `Img.Sections` entry, together with the
 /// bytes it is backed by.

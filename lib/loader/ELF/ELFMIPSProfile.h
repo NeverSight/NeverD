@@ -17,13 +17,15 @@
 #include "llvm/Support/Error.h"
 
 namespace llvm::object {
-class ObjectFile;
+template <typename ELFT> class ELFFile;
 }
 
 namespace neverd::elf_loader {
 
+template <typename ELFT>
 llvm::Expected<MIPSImageMetadata>
-readMIPSProfile(const llvm::object::ObjectFile &Object);
+readMIPSProfile(const llvm::object::ELFFile<ELFT> &ELF,
+                typename ELFT::ShdrRange Sections);
 
 } // namespace neverd::elf_loader
 

@@ -32,6 +32,7 @@
 
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -242,15 +243,32 @@ TEST(ELFSectionTable, ReadsTheIndexOfTheNamesFromTheFirstRecord) {
   }
 }
 
-TEST(ELFSectionTable, RefusesAnIndexOfTheNamesThatIsNone) {
+TEST(ELFSectionTable, InvalidNameIndicesNeedAnIndependentMapForAnalysis) {
   for (const Kind &K : kKinds) {
     SCOPED_TRACE(K.name());
     for (const char *Index : {"99", "0xFFFF"}) {
+      SCOPED_TRACE(Index);
       Change C;
       C.Header = std::string(", EShStrNdx: ") + Index;
       // The first record names a section the file does not have either.
       C.First = "  - { Type: SHT_NULL, Link: 99 }\n";
-      EXPECT_FALSE(failureOf(loadAs<ELFLoader>(file(K, C))).empty()) << Index;
+      const std::string Bytes = file(K, C);
+      const llvm::MemoryBufferRef Buffer(Bytes, "index");
+      EXPECT_FALSE(llvm::toString(ELFLoader().validateBuffer(Buffer)).empty());
+      auto Img = loadAs<ELFLoader>(Bytes);
+      if (K.IsObject) {
+        EXPECT_FALSE(failureOf(std::move(Img)).empty());
+        continue;
+      }
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+      EXPECT_TRUE(Img->Sections.empty());
+      ASSERT_EQ(Img->LoadDiagnostics.size(), 1u);
+      EXPECT_EQ(Img->LoadDiagnostics.front().Code, "elf.section_table_invalid");
+      const size_t Size = llvm::StringRef(K.Code).size() / 2;
+      const auto *Code = Img->readVA(0x401000, Size);
+      ASSERT_NE(Code, nullptr);
+      EXPECT_EQ(llvm::toHex(llvm::ArrayRef(Code, Size)),
+                llvm::StringRef(K.Code).upper());
     }
   }
 }
