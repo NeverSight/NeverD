@@ -501,7 +501,12 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                      bool JoinVariadicWords) {
   if (ReusedStreamSlot)
     *ReusedStreamSlot = false;
-  using Stores = std::map<int64_t, CallSetupStackValue>;
+  struct StoredWord {
+    CallSetupStackValue Value;
+    const MedOp *Origin = nullptr;
+    bool Patched = false;
+  };
+  using Stores = std::map<int64_t, StoredWord>;
   if (Joins)
     *Joins = {};
   const bool VariableLists =
@@ -553,7 +558,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     // those words once. Neither arm may leave a gap or overlap them.
     const auto Full = [&](const Stores &List, int64_t Next) {
       for (const auto &[Offset, Value] : List) {
-        const auto *V = std::get_if<MedVar>(&Value);
+        const auto *V = std::get_if<MedVar>(&Value.Value);
         if (Offset != Next || !V || V->Size != Word ||
             V->Kind == MedVar::Unspecified)
           return false;
@@ -578,7 +583,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       if (K >= First.size())
         Inputs[Offset].emplace_back(C.Blk.Preds.front(), Padding);
       else
-        Second.emplace(Offset, Padding);
+        Second.emplace(Offset, StoredWord{Padding});
     }
   };
   std::set<int> Active;
@@ -658,7 +663,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     }
     --Remaining;
     Stores Local;
-    std::set<int64_t> Overwritten;
+    std::set<int64_t> Overwritten, Patched;
     bool Inherit = true;
     const MedVar *Cursor = Depth == 1 ? EdgeSP.lookup(B.Id) : nullptr;
     int64_t CursorOffset = JoinOffset;
@@ -680,7 +685,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       if (FrameImage && Depth == 0 && Op.Opcode == NdOp::INDIR_CALL &&
           Op.MemoryOrdering == NdMemoryOrdering::None && Local.size() == 1 &&
           Local.begin()->first == Base &&
-          reusesWin32StreamSlot(C, *FrameImage, I - 1, Local.begin()->second)) {
+          reusesWin32StreamSlot(C, *FrameImage, I - 1,
+                                Local.begin()->second.Value)) {
         if (ReusedStreamSlot)
           *ReusedStreamSlot = true;
         // Earlier arguments must be present in this very block. Never
@@ -741,8 +747,22 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       const bool FrameLocal = C.IsFrameLocal && C.IsFrameLocal(Op.Inputs[0]);
       for (int64_t Slot = Base; Slot < Limit; Slot += Word) {
         if (*Offset >= Slot + Word || StoreEnd <= Slot ||
-            !Overwritten.insert(Slot).second)
+            Overwritten.count(Slot))
           continue;
+        // An interior write can update a previously initialized argument.
+        // Keep looking for its full store. An aligned narrow scalar starts
+        // a new argument and always kills the earlier value.
+        if (JoinVariadicWords && Joins && !FrameLocal && *Offset > Slot &&
+            StoreEnd <= Slot + Word && !Op.Output.Size &&
+            Op.Inputs[1].Kind != MedVar::Unspecified &&
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func) &&
+            !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
+                                           Op.Inputs[1])) {
+          Patched.insert(Slot);
+          markIncomplete();
+          continue;
+        }
+        Overwritten.insert(Slot);
         if (FrameLocal) {
           markIncomplete();
           continue;
@@ -753,7 +773,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         if (*Offset == Slot && Op.Inputs[1].Size <= Word &&
             (Op.Inputs[1].Size & (Op.Inputs[1].Size - 1)) == 0 &&
             !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func))
-          Local.emplace(Slot, Op.Inputs[1]);
+          Local.emplace(Slot, StoredWord{Op.Inputs[1], &Op});
         // A partial scalar write cannot prove an entire required carrier.
         // Keep concrete evidence for complete aligned lanes. A slot number
         // alone cannot certify what a later local scan reconstructs.
@@ -804,7 +824,8 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                 return {};
               }
               --Remaining;
-              IncomingJoins[Offset].emplace_back(Id, Value);
+              if (!Value.Patched)
+                IncomingJoins[Offset].emplace_back(Id, Value.Value);
             }
           Common = std::move(Incoming);
           First = false;
@@ -815,13 +836,24 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                              llvm::any_of(Common, [&](const auto &Item) {
                                const auto Other = Incoming.find(Item.first);
                                return Other == Incoming.end() ||
-                                      !same(Item.second, Other->second);
+                                      !same(Item.second.Value,
+                                            Other->second.Value);
                              })))
             markIncomplete();
-          std::erase_if(Common, [&](const auto &Item) {
-            const auto Other = Incoming.find(Item.first);
-            return Other == Incoming.end() || !same(Item.second, Other->second);
-          });
+          for (auto It = Common.begin(); It != Common.end();) {
+            const auto Other = Incoming.find(It->first);
+            if (Other == Incoming.end() ||
+                !same(It->second.Value, Other->second.Value)) {
+              It = Common.erase(It);
+              continue;
+            }
+            // Equal values stored on separate paths need not have the
+            // same SSA address available at the call.
+            if (It->second.Origin != Other->second.Origin)
+              It->second.Origin = nullptr;
+            It->second.Patched |= Other->second.Patched;
+            ++It;
+          }
           for (auto It = IncomingJoins.begin(); It != IncomingJoins.end();) {
             if (!Remaining) {
               markIncomplete();
@@ -830,11 +862,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
             --Remaining;
             const auto Other = Incoming.find(It->first);
             const auto &FirstValue = It->second.front().second;
-            if (Other == Incoming.end() ||
-                bytes(FirstValue) != bytes(Other->second)) {
+            if (Other == Incoming.end() || Other->second.Patched ||
+                bytes(FirstValue) != bytes(Other->second.Value)) {
               It = IncomingJoins.erase(It);
             } else {
-              It->second.emplace_back(Id, Other->second);
+              It->second.emplace_back(Id, Other->second.Value);
               ++It;
             }
           }
@@ -849,6 +881,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       IncomingJoins.erase(Slot);
     }
     Common.insert(Local.begin(), Local.end());
+    for (int64_t Slot : Patched) {
+      IncomingJoins.erase(Slot);
+      if (auto It = Common.find(Slot); It != Common.end())
+        It->second.Patched = true;
+    }
     if (JoinHere) {
       for (const auto &[Offset, Value] : Common)
         IncomingJoins.erase(Offset);
@@ -861,7 +898,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         const size_t Index = Joins->Nodes.size();
         const uint16_t Bytes = bytes(Args.front().second);
         Joins->Nodes.push_back({B.Id, Bytes, std::move(Args)});
-        Common.emplace(Offset, Index);
+        Common.emplace(Offset, StoredWord{Index});
       }
     }
     Active.erase(B.Id);
@@ -877,11 +914,21 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     return {};
   }
   std::map<int64_t, MedVar> Result;
-  for (const auto &[Offset, Value] : Reaching)
-    if (const auto *Scalar = std::get_if<MedVar>(&Value))
+  for (const auto &[Offset, Value] : Reaching) {
+    if (Value.Patched) {
+      const MedOp *Store = Value.Origin;
+      if (Store && !Store->Output.Size && Store->Inputs[1].Size == Word &&
+          Store->Inputs[1].Kind != MedVar::Unspecified &&
+          !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
+                                         Store->Inputs[1]))
+        Joins->Reloads.emplace(Offset, Store->Inputs[0]);
+      continue;
+    }
+    if (const auto *Scalar = std::get_if<MedVar>(&Value.Value))
       Result.emplace(Offset, *Scalar);
     else
-      Joins->Slots.emplace(Offset, std::get<size_t>(Value));
+      Joins->Slots.emplace(Offset, std::get<size_t>(Value.Value));
+  }
   return Result;
 }
 

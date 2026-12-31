@@ -25,6 +25,7 @@ extern Word branch_words(unsigned Choose);
 extern Word overwriting(unsigned Choose);
 extern Word varying(unsigned Choose);
 extern Word joined_word(unsigned Choose);
+extern Word patch_word(unsigned Choose, Word Initial);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -104,6 +105,10 @@ int main(void) {
   Word Sent = joined_word(0);
   printf("%u %u %u %u\n", (unsigned)Placed, (unsigned)(Placed >> 32),
          (unsigned)Sent, (unsigned)(Sent >> 32));
+  Word Changed = patch_word(1, 0x12340000001dULL);
+  Word Kept = patch_word(0, 0x12340000001dULL);
+  printf("%u %u %u %u\n", (unsigned)Changed, (unsigned)(Changed >> 32),
+         (unsigned)Kept, (unsigned)(Kept >> 32));
   return 0;
 }
 

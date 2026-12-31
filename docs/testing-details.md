@@ -27402,6 +27402,11 @@ store may replace it. Another pair sets the last register and the first stack
 word at the join. Only the longer path supplies the second stack word.
 `MedABIPass.AVariadicJoinNeedsBothStackWordsOnEachPath`
 also checks the effect of a narrow overwrite and an intervening call.
+For a byte update on either edge it requires a single read of the
+initialized word at the call. A missing or replaced initial store, an
+unspecified byte, a write spanning two words or a later local use
+prevents the read. The PE runs check both the changed byte and the
+unchanged bytes of that argument on both paths.
 `ALocalVariadicCallCanJoinDifferentLengthLists` checks both orders of
 an unequal pair. `PassingWordsToALocalVariadicRoutine` calls the same
 instruction with one and two stack words. The longer path has to pass

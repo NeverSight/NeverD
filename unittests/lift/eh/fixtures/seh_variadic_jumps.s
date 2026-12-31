@@ -254,3 +254,27 @@ joined_word:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+# Only one edge replaces byte five of the last unnamed word. The other
+# seven bytes on that edge and all eight on the bypass come from RDX.
+	.globl	patch_word
+	.p2align	4
+patch_word:
+	.seh_proc patch_word
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	movq	%rdx, 40(%rsp)
+	testl	%ecx, %ecx
+	jz	.Lpass_word
+	movb	$0x2b, 45(%rsp)
+.Lpass_word:
+	movl	$5, %ecx
+	movl	$2, %edx
+	movl	$5, %r8d
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

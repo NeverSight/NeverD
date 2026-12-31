@@ -5760,6 +5760,13 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     CommonFirst,
     InheritedSecond,
     PartlyOverwritten,
+    InteriorByte,
+    ByteOnSecondEdge,
+    ReplacedWord,
+    UnspecifiedByte,
+    NoInitialWord,
+    CrossesEnd,
+    LaterLocal,
     CallBeforeFirst,
     MissingFirst,
     NarrowFirst,
@@ -5776,11 +5783,32 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     Declared,
     OutsideImage
   };
-  for (Setup Mode :
-       {Both, CommonFirst, InheritedSecond, PartlyOverwritten, CallBeforeFirst,
-        MissingFirst, NarrowFirst, ShortFirstOnBoth, Scratch, UnspecifiedFirst,
-        EntrySP, MissingSecond, ReusedFirst, ReusedSecond, OtherCall,
-        IndependentEntry, Tail, Declared, OutsideImage}) {
+  for (Setup Mode : {Both,
+                     CommonFirst,
+                     InheritedSecond,
+                     PartlyOverwritten,
+                     InteriorByte,
+                     ByteOnSecondEdge,
+                     ReplacedWord,
+                     UnspecifiedByte,
+                     NoInitialWord,
+                     CrossesEnd,
+                     LaterLocal,
+                     CallBeforeFirst,
+                     MissingFirst,
+                     NarrowFirst,
+                     ShortFirstOnBoth,
+                     Scratch,
+                     UnspecifiedFirst,
+                     EntrySP,
+                     MissingSecond,
+                     ReusedFirst,
+                     ReusedSecond,
+                     OtherCall,
+                     IndependentEntry,
+                     Tail,
+                     Declared,
+                     OutsideImage}) {
     SCOPED_TRACE(Mode);
     CallStackProofCase C(Arch::X64);
     const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
@@ -5790,10 +5818,17 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
         C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase));
     const auto Second =
         C.arithmetic(NdOp::INT_ADD, First, C.constant(Layout.SlotBytes));
-    const bool Inherited = Mode == InheritedSecond ||
+    const bool BytePatch = Mode == InteriorByte || Mode == ByteOnSecondEdge ||
+                           Mode == ReplacedWord || Mode == UnspecifiedByte ||
+                           Mode == NoInitialWord || Mode == CrossesEnd ||
+                           Mode == LaterLocal;
+    const bool Inherited = Mode == InheritedSecond || BytePatch ||
                            Mode == PartlyOverwritten || Mode == CallBeforeFirst;
-    if (Inherited)
+    if (Inherited && Mode != NoInitialWord)
       C.store(Second, 31);
+    MedVar Interior;
+    if (BytePatch)
+      Interior = C.arithmetic(NdOp::INT_ADD, Second, C.constant(5));
     C.F.Blocks.resize(4);
     for (int I = 0; I < 4; ++I) {
       C.F.Blocks[I].Id = I;
@@ -5830,11 +5865,19 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
           Value = MedVar::makeUnspecified(8, C.A);
         Store(First, Value);
       }
-      if (I == 1 || (Mode != MissingSecond && !Inherited)) {
+      // Equal bits in two distinct stores do not establish a common address.
+      if (Mode == ReplacedWord && I == 2)
+        Store(Second, C.constant(31));
+      if (I == (Mode == ByteOnSecondEdge ? 2 : 1) ||
+          (Mode != MissingSecond && !Inherited)) {
         auto Value = C.constant(20 + I);
-        if (Mode == PartlyOverwritten)
+        if (Mode == UnspecifiedByte)
+          Value = MedVar::makeUnspecified(1, C.A);
+        else if (BytePatch)
+          Value.Size = Mode == CrossesEnd ? 4 : 1;
+        else if (Mode == PartlyOverwritten)
           Value.Size = 4;
-        Store(Second, Value);
+        Store(BytePatch ? Interior : Second, Value);
       }
       if (Mode == OtherCall && I == 2)
         Other();
@@ -5853,7 +5896,7 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
       Hint->TargetAddress = C.Callee;
       C.block().Ops.back().SourceCallHint = std::move(Hint);
     }
-    if (Mode == ReusedFirst || Mode == ReusedSecond)
+    if (Mode == ReusedFirst || Mode == ReusedSecond || Mode == LaterLocal)
       C.block().Ops.push_back(unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A),
                                     Mode == ReusedFirst ? First : Second));
 
@@ -5879,10 +5922,19 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     ASSERT_EQ(Phis.size(), size_t(JoinFirst) + size_t(JoinSecond));
     if (Phis.empty())
       continue;
-    const auto *Info = C.F.findCall(C.block().Id, Site);
+    const bool Reload = Mode == InteriorByte || Mode == ByteOnSecondEdge;
+    const auto *Info = C.F.findCall(C.block().Id, Site + Reload);
     ASSERT_NE(Info, nullptr);
     const auto &Args = Info->Args;
-    ASSERT_EQ(Args.size(), JoinSecond ? 6u : 5u);
+    ASSERT_EQ(Args.size(), (JoinSecond || Reload) ? 6u : 5u);
+    if (Reload) {
+      const auto &Read = C.block().Ops[Site];
+      ASSERT_EQ(Read.Opcode, NdOp::LOAD);
+      ASSERT_EQ(Read.NumInputs, 1);
+      EXPECT_EQ(Read.Inputs[0], Second);
+      EXPECT_EQ(Read.Output.Size, Layout.SlotBytes);
+      EXPECT_EQ(Args[5], Read.Output);
+    }
     if (Mode == CommonFirst)
       EXPECT_EQ(Args[4], C.constant(11));
     for (size_t I = 0; I < Phis.size(); ++I) {

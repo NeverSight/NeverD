@@ -195,6 +195,8 @@ struct CallSetupStackJoin {
 struct CallSetupStackJoins {
   std::vector<CallSetupStackJoin> Nodes;
   std::map<int64_t, size_t> Slots;
+  // Address of a common full store whose bytes were subsequently patched.
+  std::map<int64_t, MedVar> Reloads;
 };
 
 /// One complete slot from the closest wide store in the call's own block.

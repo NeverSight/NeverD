@@ -4534,7 +4534,8 @@ void recoverCallAbi(
           return Item.first >= OffsetOf(RequiredWords);
         });
       }
-      if (JoinVariadicWords && !StackJoins.Slots.empty()) {
+      if (JoinVariadicWords &&
+          (!StackJoins.Slots.empty() || !StackJoins.Reloads.empty())) {
         // Check the whole word on each path, including any padding
         // of a shorter list. A scratch register can be an alignment save.
         const auto WholeWord = [&](const MedVar &Value) {
@@ -4563,6 +4564,23 @@ void recoverCallAbi(
           const auto Store = ReachingStackStores.find(Offset);
           if (Store != ReachingStackStores.end() && WholeWord(Store->second))
             continue;
+          // Read the actual word after the last byte update on each path.
+          // The full store supplying its address dominates the call.
+          if (auto Read = StackJoins.Reloads.find(Offset);
+              Read != StackJoins.Reloads.end()) {
+            MedOp Load;
+            Load.Opcode = NdOp::LOAD;
+            Load.Addr = Op.Addr;
+            Load.OriginSeq = Op.OriginSeq;
+            Load.Output.Kind = MedVar::Temp;
+            Load.Output.Id = FreshId++;
+            Load.Output.TheArch = TheArch;
+            Load.Output.Size = CallLayout.SlotBytes;
+            Load.addInput(Read->second);
+            ReachingStackStores.emplace(Offset, Load.Output);
+            CallLaneOps.push_back(std::move(Load));
+            continue;
+          }
           const auto Join = StackJoins.Slots.find(Offset);
           if (Join == StackJoins.Slots.end() || !Complete[Join->second])
             break;

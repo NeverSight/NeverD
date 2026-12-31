@@ -17824,8 +17824,17 @@ Two branches can set up different trailing words for the same direct
 Win64 variadic call. `callSetupStackStores` proves the reaching stores
 on every incoming edge. The open arity is only a search bound. Call
 recovery joins the values of whole words in order above the home area
-and below the entry stack pointer. A gap, a narrow write, an undefined
-scratch register or a slot the caller uses itself stops these joins.
+and below the entry stack pointer. A gap, a narrow scalar at the start
+of a slot, an undefined scratch register or a slot the caller uses
+itself stops these joins.
+
+A write strictly inside a word can update an existing argument. If the
+same full store reaches every path before those updates, its address
+is available at the call. Read the word there after the updates. A PHI
+of the earlier values would miss the changed bytes. Distinct initial
+stores, even of the same value, do not prove a common address. A write
+crossing a slot boundary or a missing initial word stops this proof.
+
 When two arms prepare distinct values of the first named argument,
 their lists can also differ in length. Each must have a consecutive
 stack prefix. The join may set later argument registers and write
