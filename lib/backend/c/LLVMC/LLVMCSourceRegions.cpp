@@ -608,7 +608,11 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         // The continuation is reached through either the guarded block
         // or the original bypass. Both edges' transfers now belong inside
         // the guarded region, not on the plan's unconditional fallthrough.
-        Blocks[BlockLayout.lookup(&BB)].Edges.front().HasCopies = false;
+        auto &Join = Blocks[BlockLayout.lookup(&BB)];
+        // Even if all its arithmetic was inlined, the body now emits the
+        // guard and both sets of PHI copies.
+        Join.Empty = false;
+        Join.Edges.front().HasCopies = false;
         Guards.try_emplace(&BB, *Guard);
       }
 

@@ -26628,7 +26628,9 @@ a direct or split scalar edge can all be identities. Check the coalescer's
 groups, not printed names. When only one arm has work, use a single guard and
 the normal condition inverter. When a post-tested loop exits to its own
 return, publish the edge's copies before leaving the loop and print the
-return once.
+return once. If a join takes ownership of a guard and the transfers on
+both outgoing paths, it still needs a body even when every arithmetic
+operation in it has folded into an edge assignment.
 An unused missing-state marker is not an action to guard. Observing missing
 state still follows the value-availability rules.
 

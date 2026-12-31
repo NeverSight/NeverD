@@ -17151,6 +17151,8 @@ two distinct trapping paths without executing either one. Exceed the
 scalar scan budget with inert IR markers and check the zero-trip,
 retry and exit copies of successive loops. Also check a return behind
 an unused state marker and a live marker forwarded through a PHI.
+Inline a guarded decrement into the exit PHI and compare both its value
+and the bypass value under the same call and return oracle.
 When checking implied guards, test both orders of the low-word and full-width
 views, including a value with only bit 32 set. Check that the other arm is
 still reachable. Test both possible first iterations of a two-entry cycle,
