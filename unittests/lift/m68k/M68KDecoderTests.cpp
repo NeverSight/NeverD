@@ -579,6 +579,54 @@ TEST_F(M68KDecoder, RejectsInvalidLongMultiplyAndDivideExtensions) {
   EXPECT_FALSE(later({0x4c, 0x7c, 0, 0, 1, 2, 3}));
 }
 
+TEST_F(M68KDecoder, SeparatesModuleReturnsFromCallsWithArgumentCounts) {
+  ASSERT_TRUE(later({6, 0xc4, 0x4e, 0x75}));
+  EXPECT_EQ(I.id, M68K_INS_RTM);
+  EXPECT_EQ(I.size, 2u);
+  EXPECT_STREQ(I.op_str, "d4");
+  ASSERT_TRUE(later({6, 0xcf}));
+  EXPECT_STREQ(I.op_str, "a7");
+  ASSERT_TRUE(later({6, 0xd1, 0, 0xff}));
+  EXPECT_EQ(I.id, M68K_INS_CALLM);
+  EXPECT_EQ(I.size, 4u);
+  EXPECT_EQ(Detail.m68k.operands[0].imm, 255u);
+  EXPECT_STREQ(I.mnemonic, "callm");
+  EXPECT_STREQ(I.op_str, "#255, (a1)");
+  ASSERT_TRUE(later({6, 0xfa, 0, 31, 0, 12}));
+  EXPECT_STREQ(I.op_str, "#31, 12(pc)");
+  ASSERT_TRUE(later({6, 0xf0, 0, 0, 0x2d, 0x26, 0xff, 0xfe, 0xff, 0xf8}));
+  EXPECT_STREQ(I.op_str, "#0, ([-2.w,a0],d2.l*4,-8.w)");
+  EXPECT_FALSE(later({6, 0xd1, 1, 0}));
+  EXPECT_FALSE(later({6, 0xd8, 0, 0}));
+  EXPECT_FALSE(later({6, 0xe0, 0, 0}));
+  EXPECT_FALSE(later({6, 0xfa, 0, 1, 0}));
+  EXPECT_FALSE(later({6, 0xcf}, m68k::Core::M68010));
+  EXPECT_FALSE(decode({6, 0xd1, 0, 0xff}));
+}
+
+TEST_F(M68KDecoder, PackedDigitsCarryAnAdjustmentAfterBothLocations) {
+  ASSERT_TRUE(later({0x81, 0x45, 0x30, 0x30}));
+  EXPECT_EQ(I.id, M68K_INS_PACK);
+  EXPECT_STREQ(I.mnemonic, "pack");
+  EXPECT_STREQ(I.op_str, "d5, d0, #12336");
+  ASSERT_TRUE(later({0x83, 0x48, 0xff, 0xfe}));
+  EXPECT_STREQ(I.op_str, "-(a0), -(a1), #-2");
+  ASSERT_EQ(Detail.m68k.op_count, 3);
+  EXPECT_EQ(Detail.m68k.operands[2].imm, 0xfffeu);
+  ASSERT_TRUE(later({0x8f, 0x83, 0x80, 0x80}));
+  EXPECT_EQ(I.id, M68K_INS_UNPK);
+  EXPECT_STREQ(I.op_str, "d3, d7, #-32640");
+  ASSERT_TRUE(later({0x87, 0x8e, 0, 1}));
+  EXPECT_STREQ(I.op_str, "-(a6), -(a3), #1");
+  EXPECT_FALSE(later({0x87, 0x8e, 0}));
+  EXPECT_FALSE(later({0x81, 0x45, 0, 0}, m68k::Core::M68010));
+  EXPECT_FALSE(decode({0x8f, 0x83, 0, 0}));
+  ASSERT_TRUE(later({0x81, 0x05}));
+  EXPECT_EQ(I.id, M68K_INS_SBCD);
+  ASSERT_TRUE(later({0x81, 0x51}));
+  EXPECT_EQ(I.id, M68K_INS_OR);
+}
+
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
   // $0012 is a legal brief extension, nonempty mask and immediate. For each
   // primary word, truncation by even a single byte must invalidate the result.

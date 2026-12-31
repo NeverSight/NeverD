@@ -391,6 +391,18 @@ struct Reader {
            finish({M68K_INS_CAS, "cas"}, 3, Width);
   }
 
+  bool moduleTransfer() {
+    if (Mode < 2) {
+      reg(A, Mode ? addressReg(Y) : dataReg(Y));
+      return finish({M68K_INS_RTM, "rtm"}, 1);
+    }
+    uint16_t Count;
+    if (!word(Count) || (Count & 0xff00))
+      return false;
+    immediate(A, Count);
+    return ea(B, Bits, Control, Long) && finish({M68K_INS_CALLM, "callm"}, 2);
+  }
+
   bool bitsOrImmediate() {
     if (CPU != Core::M68000 && (Bits & 0xff00) == 0x0e00 && Size)
       return alternateSpaceMove();
@@ -398,6 +410,8 @@ struct Reader {
     if (CPU == Core::M68020 && !Dynamic && !Size) {
       if (X < 3)
         return boundsCompare();
+      if (X == 3)
+        return moduleTransfer();
       if (X >= 5)
         return compareSwap();
     }
@@ -704,6 +718,8 @@ struct Reader {
           !ea(B, M | X, PostInc | PreDec, Width))
         return false;
     }
+    if (Operation.Id == M68K_INS_PACK || Operation.Id == M68K_INS_UNPK)
+      return literal(D.operands[2], Word) && finish(Operation, 3);
     return finish(Operation, 2, Width);
   }
 
@@ -753,6 +769,11 @@ struct Reader {
       return paired(GroupC ? Opcode{M68K_INS_ABCD, "abcd"}
                            : Opcode{M68K_INS_SBCD, "sbcd"},
                     Byte);
+    if (!GroupC && CPU == Core::M68020 && Mode < 2 &&
+        (OpMode == 5 || OpMode == 6))
+      return paired(OpMode == 5 ? Opcode{M68K_INS_PACK, "pack"}
+                                : Opcode{M68K_INS_UNPK, "unpk"},
+                    Unsized);
     if (GroupC && ((OpMode == 5 && Mode < 2) || (OpMode == 6 && Mode == 1))) {
       reg(A, OpMode == 5 && Mode == 1 ? addressReg(X) : dataReg(X));
       reg(B, Mode == 1 ? addressReg(Y) : dataReg(Y));
@@ -943,11 +964,14 @@ void printOperand(llvm::raw_ostream &OS, const Reader &R, unsigned Index,
     // Print the signed adjustment while keeping the encoded field intact.
     if (Id == LineAId || Id == LineFId)
       OS << '$' << llvm::format_hex_no_prefix(O.imm, 4);
+    else if (Id == M68K_INS_CALLM)
+      OS << '#' << O.imm;
     else if (Id == M68K_INS_MOVEQ)
       OS << '#' << llvm::SignExtend32<8>(O.imm);
     else if (Id == M68K_INS_LINK && Width == Long)
       OS << '#' << int32_t(O.imm);
-    else if (Id == M68K_INS_LINK || Id == M68K_INS_RTD)
+    else if (Id == M68K_INS_LINK || Id == M68K_INS_RTD || Id == M68K_INS_PACK ||
+             Id == M68K_INS_UNPK)
       OS << '#' << llvm::SignExtend32<16>(O.imm);
     else
       OS << "#$" << llvm::format_hex_no_prefix(O.imm, 1);
