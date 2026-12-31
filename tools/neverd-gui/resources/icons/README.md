@@ -11,6 +11,7 @@ commands whose color it takes, and where it comes from.
 | Control chrome, quick start glyphs | 30 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
 | Window and list commands | `dock_back`, `list_remove` | NeverD | AGPL-3.0-only |
 | Document commands | `copy_text`, `copied`, `save_text` | NeverD | AGPL-3.0-only |
+| Pseudocode modes | `source_assembly`, `source_stack` | NeverD | AGPL-3.0-only |
 | Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |
 
 ## Codicons
@@ -78,6 +79,14 @@ NeverD's `jump_function` and `jump_name` pair a rising arrow with a small
 cube or tag. Only the jump commands carry the arrow. The Functions and
 Names panes keep their unmodified Codicons and share their respective hues
 with the jump commands.
+
+In the pseudocode toolbar, `source_assembly` pairs an instruction pointer
+with lines of code. The slots of `source_stack` belong to one frame. Use
+these instead of the navigation and type icons: the buttons change the
+view in place. The row shares one blue-gray ink at rest (`IconMode`).
+Hover previews a hint of the command color; a checked mode or an open
+Optimization menu gets the full color and a distinct button background.
+The open padlock remains neutral.
 
 NeverD's `list_remove` pairs a short list with a circled minus. The teal
 mark removes one entry from a list, not a file from disk. The project menu

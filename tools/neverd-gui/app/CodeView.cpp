@@ -41,6 +41,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QStyleOptionToolButton>
 #include <QTextLine>
 #include <QToolButton>
 #include <QToolTip>
@@ -4353,12 +4354,48 @@ QString CodeView::chosenLanguage() const {
   return {};
 }
 
+namespace {
+
+/// One quiet strip. The pointer previews the command hue; checking a
+/// mode or holding its menu open brings it to full strength. Leave the
+/// button face and keyboard focus ring to the workbench style.
+class CodeModeButton final : public QToolButton {
+public:
+  CodeModeButton(const QString &name, QWidget *parent)
+      : QToolButton(parent), preview_(gui::icon(name, IconUse::Family)),
+        active_(gui::icon(name)) {
+    setAutoRaise(true);
+    setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    setIcon(gui::icon(name, IconUse::Mode));
+  }
+
+protected:
+  void initStyleOption(QStyleOptionToolButton *option) const override {
+    QToolButton::initStyleOption(option);
+    const auto state = option->state;
+    if (!(state & QStyle::State_Enabled))
+      return;
+    if (state & QStyle::State_Sunken)
+      option->icon = active_;
+    else if (!(state & QStyle::State_On) && (state & QStyle::State_MouseOver))
+      option->icon = preview_;
+  }
+
+private:
+  QIcon preview_, active_;
+};
+
+} // namespace
+
 CodeView::CodeView(Session &session, const QString &representation,
                    QWidget *parent)
     : QWidget(parent), session_(session), selector_(new QComboBox(this)),
-      fast_(new QToolButton(this)), assembly_(new QToolButton(this)),
-      stackLayout_(new QToolButton(this)), fold_(new QToolButton(this)),
-      lock_(new QToolButton(this)), optimize_(new QToolButton(this)),
+      fast_(new CodeModeButton(QStringLiteral("source_fast"), this)),
+      assembly_(new CodeModeButton(QStringLiteral("source_assembly"), this)),
+      stackLayout_(new CodeModeButton(QStringLiteral("source_stack"), this)),
+      fold_(new CodeModeButton(QStringLiteral("function_library"), this)),
+      lock_(new QToolButton(this)),
+      optimize_(new CodeModeButton(QStringLiteral("source_optimize"), this)),
       status_(new QLabel(this)), text_(new CodeText(session, this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
@@ -4379,16 +4416,10 @@ CodeView::CodeView(Session &session, const QString &representation,
   // representation it does not apply to hides the toggle.
   fast_->setObjectName(QStringLiteral("codeFastMode"));
   fast_->setCheckable(true);
-  fast_->setAutoRaise(true);
-  fast_->setIcon(toolIcon(QStringLiteral("source_fast")));
-  fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
   bar->addWidget(fast_);
   assembly_->setObjectName(QStringLiteral("codeAssemblyMode"));
   assembly_->setCheckable(true);
-  assembly_->setAutoRaise(true);
-  assembly_->setIcon(toolIcon(QStringLiteral("jump_disassembly")));
-  assembly_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   assembly_->setText(tr("Assembly only"));
   assembly_->setToolTip(
       tr("Show the function's original instructions as inline "
@@ -4396,17 +4427,11 @@ CodeView::CodeView(Session &session, const QString &representation,
   bar->addWidget(assembly_);
   stackLayout_->setObjectName(QStringLiteral("codeStackLayout"));
   stackLayout_->setCheckable(true);
-  stackLayout_->setAutoRaise(true);
-  stackLayout_->setIcon(toolIcon(QStringLiteral("type_struct")));
-  stackLayout_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   stackLayout_->setText(tr("Stack layout"));
   stackLayout_->setToolTip(tr("Show stack storage and padding. Copy and export "
                               "keep the full code."));
   bar->addWidget(stackLayout_);
   fold_->setCheckable(true);
-  fold_->setAutoRaise(true);
-  fold_->setIcon(toolIcon(QStringLiteral("function_library")));
-  fold_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fold_->setText(tr("Fold library code"));
   fold_->setToolTip(tr("Show each recognized library operation as a one-line "
                        "summary; copy and export keep the full code."));
@@ -4425,9 +4450,6 @@ CodeView::CodeView(Session &session, const QString &representation,
   lock_->setToolTip(tr("Keep this function while the disassembly moves on"));
   lock_->setObjectName(QStringLiteral("codeLock"));
   optimize_->setObjectName(QStringLiteral("sourceOptimization"));
-  optimize_->setAutoRaise(true);
-  optimize_->setIcon(icon(QStringLiteral("source_optimize")));
-  optimize_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   optimize_->setText(tr("Optimization"));
   optimize_->setToolTip(tr("Transform the current function"));
   optimize_->setPopupMode(QToolButton::InstantPopup);
