@@ -1801,16 +1801,22 @@ int main() {
 }
 )cpp";
 
+void expectCountResult(CxxCompiler Compiler) {
+  CxxFixture F;
+  F.Source = CountFixture;
+  F.Functions = {"counts"};
+  F.Expected = "use 13\nuse 28\ncounts(4) = 7\n"
+               "use 16\nuse 1016\ncounts(5) = 16\n";
+  F.Compiler = Compiler;
+  expectTranslatedRunsAsOriginal(F);
+}
+
 TEST(ItaniumSourceEH, AHandlerReadsTheResultTheTryFoundFirst) {
-  for (const CxxCompiler Compiler : {CxxCompiler::Clang, CxxCompiler::Gnu}) {
-    CxxFixture F;
-    F.Source = CountFixture;
-    F.Functions = {"counts"};
-    F.Expected = "use 13\nuse 28\ncounts(4) = 7\n"
-                 "use 16\nuse 1016\ncounts(5) = 16\n";
-    F.Compiler = Compiler;
-    expectTranslatedRunsAsOriginal(F);
-  }
+  expectCountResult(CxxCompiler::Clang);
+}
+
+TEST(ItaniumSourceEH, AHandlerReadsTheResultTheTryFoundFirstWithGCC) {
+  expectCountResult(CxxCompiler::Gnu);
 }
 
 TEST(ItaniumSourceEH, ADestructorCatchesItsOwnExceptionDuringUnwind) {

@@ -116,6 +116,15 @@ struct LabeledSection {
   unsigned Size = 0;
   source_regions::Plan Control;
   unsigned Incoming = 0;
+
+  // A guard that can trap must still run on its own path. Only a
+  // pure return can take the place of an external jump.
+  static bool repeatReturn(const Block &B) {
+    return B.ReturnOnly && !B.KeepGuard;
+  }
+  bool local(unsigned I, llvm::ArrayRef<Block> Blocks) const {
+    return I < Size || repeatReturn(Blocks[Layout[I]]);
+  }
 };
 
 // Start at the function entry and each guarded read. Two owners reaching
@@ -175,6 +184,7 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
 
   // Each external destination gets one terminal, not a copy of the
   // destination's body. Edge copies still refer to the real successor.
+  size_t Transfers = 0;
   llvm::DenseMap<unsigned, unsigned> Exits;
   for (auto &S : Sections) {
     const unsigned Root = S.Layout.front();
@@ -197,14 +207,15 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
         if (New) {
           S.Layout.push_back(T);
           ++Sections[Which[T]].Incoming;
+          if (!LabeledSection::repeatReturn(Blocks[T]))
+            ++Transfers;
         }
       }
     }
-    // Prefer ordinary labels unless even the old label count alone
-    // exceeds the number of explicit jumps this plan needs.
-    if (Exits.size() >= LabelBudget)
+    // Each section can save at most one exit by falling through.
+    // Even an ideal chain cannot erase the jump on a cycle.
+    if (Transfers >= LabelBudget + Sections.size() - 1)
       return false;
-    LabelBudget -= Exits.size();
     Local.resize(S.Layout.size());
     auto Plan = source_regions::build(Local, 0);
     if (!Plan)
@@ -300,6 +311,11 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   // Only an unplaced chain head can be joined to another chain's end.
   for (unsigned I : Heads)
     Placed[I] = false;
+  // Do this after choosing chains. Moving terminals into the local
+  // graphs earlier can disturb a different arm's fallthrough.
+  auto Returns = [&](unsigned I) {
+    return LabeledSection::repeatReturn(Blocks[Sections[I].Layout.front()]);
+  };
   std::vector<LabeledSection> Order;
   Order.reserve(Count);
   for (unsigned I : Heads) {
@@ -307,20 +323,72 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       continue;
     for (unsigned At = I;; At = Next[At]) {
       Placed[At] = true;
+      if (Returns(At))
+        break;
       auto &S = Order.emplace_back(std::move(Sections[At]));
       auto &To = Next[At];
       if (To == Count)
         To = Alternate(S, true);
       if (To == Count)
         break;
+      // Keep the terminal, including on the fallthrough edge. The
+      // writer will emit the return after this edge's PHI transfers.
+      if (Returns(To))
+        continue;
       S.Control.Code.pop_back();
       --Sections[To].Incoming;
+      --Transfers;
     }
   }
+  // Compare the explicit jumps left after laying out the chains, not
+  // the temporary edges used to plan each section independently.
   Sections = std::move(Order);
-  return true;
+  return Transfers < LabelBudget;
 }
 } // namespace
+
+void LLVMCWriter::anchorRegionValue(const llvm::Instruction *I,
+                                    std::string &Text) {
+  if (SourceRecorder)
+    if (auto Event = SourceRecorder->instruction(*I))
+      Text = SourceRecorder->begin(*Event) + Text + SourceRecorder->end(*Event);
+}
+
+const llvm::PHINode *
+LLVMCWriter::tryWritePhiReturn(const llvm::BasicBlock *From,
+                               llvm::BasicBlock *To, int Level) {
+  auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(To->getTerminator());
+  auto *Phi = llvm::dyn_cast<llvm::PHINode>(&To->front());
+  if (!Ret || !Phi || Ret->getReturnValue() != Phi || !Phi->hasOneUse() ||
+      InferredVoid || ReturnsNoValue || !PointerReturnType.empty() ||
+      DeferredUnknownFlags.count(Phi) || ValueTexts.count(Phi))
+    return nullptr;
+  const auto *Ty = Phi->getType();
+  if (!Ty->isIntegerTy(8) && !Ty->isIntegerTy(16) && !Ty->isIntegerTy(32) &&
+      !Ty->isIntegerTy(64))
+    return nullptr;
+  auto *In = Phi->getIncomingValueForBlock(From);
+  if (!llvm::isa<llvm::ConstantInt>(In) &&
+      (!ValNames.count(In) || Analysis.Inlinable.count(In) ||
+       DeferredUnknownFlags.count(In) || ValueTexts.count(In)))
+    return nullptr;
+  clearRegionPath();
+  noteLabelPlace(From);
+  llvm::SaveAndRestore<const llvm::Instruction *> Context(
+      EmittingInstruction, From->getTerminator());
+  auto Value = argumentOperand(*Phi, In);
+  anchorRegionValue(Phi, Value);
+  noteLabelPlace(To);
+  EmittingInstruction = Ret;
+  const auto Event =
+      SourceRecorder ? SourceRecorder->instruction(*Ret) : std::nullopt;
+  if (Event)
+    OS << SourceRecorder->begin(*Event);
+  writeReturn(*Ret, Level, std::move(Value));
+  if (Event)
+    OS << SourceRecorder->end(*Event);
+  return Phi;
+}
 
 bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   // For a name alone, or whole integer arguments in their original
@@ -411,6 +479,13 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       if (llvm::isa<llvm::SwitchInst>(Term))
         return false;
       B.KeepGuard = true;
+      // A PHI followed only by a return of that PHI has no work beyond
+      // the edge copies. Recognize it without scanning the body: the
+      // normal writer still owns the copies and any availability checks.
+      if (const auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(Term))
+        B.ReturnOnly = llvm::isa<llvm::PHINode>(BB.front()) &&
+                       BB.front().getNextNode() == Ret &&
+                       Ret->getReturnValue() == &BB.front();
       for (unsigned I = 0; I < Term->getNumSuccessors(); ++I) {
         auto *To = Term->getSuccessor(I);
         B.Edges.push_back({static_cast<unsigned>(BlockLayout.lookup(To)),
@@ -604,12 +679,6 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   // The region replaces the terminator, not just a subexpression.
   // Record the instruction on the finished condition so that private
   // delimiters cannot affect negation or comparison simplification.
-  auto Anchor = [&](const llvm::Instruction *I, std::string &Text) {
-    if (SourceRecorder)
-      if (auto Event = SourceRecorder->instruction(*I))
-        Text =
-            SourceRecorder->begin(*Event) + Text + SourceRecorder->end(*Event);
-  };
   const LabeledSection *Active = nullptr;
   unsigned Offset = 0;
   auto Original = [&](unsigned I) {
@@ -638,18 +707,19 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     if (const auto *Other = SharedTests.lookup(T.Index)) {
       // Both paths now navigate to this spelling of the test.
       for (const auto *Cmp : {llvm::cast<llvm::ICmpInst>(V), Other}) {
-        Anchor(llvm::cast<llvm::Instruction>(Cmp->getOperand(0)), Text);
-        Anchor(Cmp, Text);
+        anchorRegionValue(llvm::cast<llvm::Instruction>(Cmp->getOperand(0)),
+                          Text);
+        anchorRegionValue(Cmp, Text);
       }
-      Anchor(Other->getParent()->getTerminator(), Text);
+      anchorRegionValue(Other->getParent()->getTerminator(), Text);
     } else if (const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
                Cmp && Analysis.Inlinable.count(Cmp) &&
                !instructionIsPrinted(*Cmp)) {
       // A comparison with no line of its own belongs to its operand of
       // the condition, even when the header carries two branches.
-      Anchor(Cmp, Text);
+      anchorRegionValue(Cmp, Text);
     }
-    Anchor(Br, Text);
+    anchorRegionValue(Br, Text);
     return Text;
   };
   auto Simple = [&](Test T) {
@@ -683,44 +753,16 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         EmittingInstruction, From->getTerminator());
     writePhiCopies(From, To, Level, /*ForceMaterialized=*/true);
   };
-  // A final, isolated PHI is just the result selected on this edge.
-  // Keep the original return printer and both instruction anchors. Do
-  // not bypass other transfers or a deferred availability check.
+  // The whole join will disappear. An isolated final PHI makes its
+  // local unnecessary if we can return the selected value directly.
   auto ReturnCopy = [&](llvm::BasicBlock *From, llvm::BasicBlock *To,
                         int Level) {
-    auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(To->getTerminator());
-    auto *Phi = llvm::dyn_cast<llvm::PHINode>(&To->front());
-    if (!Ret || !Phi || Phi->getNextNode() != Ret ||
-        Ret->getReturnValue() != Phi || !Phi->hasOneUse() || InferredVoid ||
-        ReturnsNoValue || !PointerReturnType.empty() ||
-        DeferredUnknownFlags.count(Phi) || ValueTexts.count(Phi))
+    if (To->front().getNextNode() != To->getTerminator())
       return false;
-    const auto *Ty = Phi->getType();
-    if (!Ty->isIntegerTy(8) && !Ty->isIntegerTy(16) && !Ty->isIntegerTy(32) &&
-        !Ty->isIntegerTy(64))
-      return false;
-    auto *In = Phi->getIncomingValueForBlock(From);
-    if (!llvm::isa<llvm::ConstantInt>(In) &&
-        (!ValNames.count(In) || Analysis.Inlinable.count(In) ||
-         DeferredUnknownFlags.count(In) || ValueTexts.count(In)))
-      return false;
-    clearRegionPath();
-    noteLabelPlace(From);
-    llvm::SaveAndRestore<const llvm::Instruction *> Context(
-        EmittingInstruction, From->getTerminator());
-    auto Value = argumentOperand(*Phi, In);
-    Anchor(Phi, Value);
-    noteLabelPlace(To);
-    EmittingInstruction = Ret;
-    const auto Event =
-        SourceRecorder ? SourceRecorder->instruction(*Ret) : std::nullopt;
-    if (Event)
-      OS << SourceRecorder->begin(*Event);
-    writeReturn(*Ret, Level, std::move(Value));
-    if (Event)
-      OS << SourceRecorder->end(*Event);
-    FoldedLocalNames.push_back(getName(Phi));
-    return true;
+    const auto *Phi = tryWritePhiReturn(From, To, Level);
+    if (Phi)
+      FoldedLocalNames.push_back(getName(Phi));
+    return Phi != nullptr;
   };
   auto Write = [&](auto &&Self, const Region::List &Code, int Level) -> void {
     for (auto Pos = Code.begin(); Pos != Code.end(); ++Pos) {
@@ -729,7 +771,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       case Region::Body: {
         clearRegionPath();
         auto *BB = Layout[Original(R.Index)];
-        if (R.Index >= Active->Size) {
+        if (!Active->local(R.Index, Blocks)) {
           emitIndent(Level);
           OS << "goto " << blockLabel(BB) << ";\n";
           break;
@@ -738,7 +780,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         if (It != Guards.end()) {
           const auto &G = It->second;
           std::string Value = getName(G.Value);
-          Anchor(G.Branch, Value);
+          anchorRegionValue(G.Branch, Value);
           emitIndent(Level);
           OS << "if (" << Value << ") {\n";
         }
@@ -784,7 +826,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       case Region::Copies: {
         auto Next = std::next(Pos);
         if (!EdgesOnly && Next != Code.end() && Next->K == Region::Body &&
-            Next->Index == R.Target && R.Target < Active->Size &&
+            Next->Index == R.Target && Active->local(R.Target, Blocks) &&
             ReturnCopy(Layout[Original(R.Index)], Layout[Original(R.Target)],
                        Level))
           ++Pos;
@@ -849,7 +891,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         llvm::SaveAndRestore<const llvm::Instruction *> Context(
             EmittingInstruction, SW);
         auto Selector = switchSelector(*SW);
-        Anchor(SW, Selector);
+        anchorRegionValue(SW, Selector);
         emitIndent(Level);
         OS << "switch (" << Selector << ") {\n";
         for (auto [Index, Arm] : llvm::enumerate(R.Arms)) {

@@ -521,7 +521,9 @@ public:
   void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
   void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
   /// One `__try` statement with its `__except` or `__finally`.
-  void writeSEHTry(const HighStmt &Stmt, int Indent);
+  void writeSEHTry(const HighStmt &Stmt, int Indent,
+                   const HighStmt *Success = nullptr);
+  bool tryWriteSEHReturn(size_t &Index, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
   bool cxxThrowUsesRuntimeCall(const HighExpr &ThrowCall) const;
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
@@ -754,7 +756,6 @@ public:
     // call can leave a whole group of calls for their common cleanup.
     enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
     bool Printed = false;
-    bool InOwnArm = false;
     const ItaniumLanding *Shared = nullptr;
   };
   struct ItaniumInvoke {
@@ -773,6 +774,8 @@ public:
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
     ItaniumExit *NormalExit = nullptr;
+    /// The surrounding braces already close this call's argument record.
+    bool EndsBlock = false;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
   std::vector<ItaniumPad> ItaniumPads;
@@ -816,6 +819,7 @@ public:
   void writeStmtsIsolated(const std::vector<HighStmt> &Stmts, int Indent,
                           bool FreshEntry = false,
                           size_t End = static_cast<size_t>(-1));
+  void writeBracedBody(const std::vector<HighStmt> &Stmts, int Indent);
   void writeTryBody(const std::vector<HighStmt> &Stmts, int Indent,
                     bool FreshEntry = false);
   /// Handler bodies printed outside writeStmtsIsolated. Facts from the

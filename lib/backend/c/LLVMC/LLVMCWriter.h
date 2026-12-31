@@ -320,6 +320,11 @@ public:
   /// Refusal leaves both the output and writer state unchanged.
   bool tryWriteScalarRegions(llvm::Function &Fn, int Indent);
   bool tryWriteImageRegions(llvm::Function &Fn, int Indent);
+  void anchorRegionValue(const llvm::Instruction *I, std::string &Text);
+  /// The caller has ruled out any work between this edge's PHI and
+  /// the return. The join may still be needed on other edges.
+  const llvm::PHINode *tryWritePhiReturn(const llvm::BasicBlock *From,
+                                         llvm::BasicBlock *To, int Level);
   bool tryWriteReturnSwitch(llvm::Function &Fn, const llvm::SwitchInst &SW,
                             int Indent);
   void clearRegionPath();
