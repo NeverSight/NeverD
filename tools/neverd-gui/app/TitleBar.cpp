@@ -9,6 +9,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QKeyEvent>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
@@ -130,80 +131,102 @@ private:
 /// name, which runs a command when clicked.
 class TitleBar::CommandCenter final : public HoverButton {
 public:
-  using HoverButton::HoverButton;
+  CommandCenter(QWidget &window, QWidget *parent)
+      : HoverButton(window, parent) {
+    // A mouse click must leave the command's target in the current pane.
+    setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::PointingHandCursor);
+  }
+
+  int fieldHeight() const {
+    namespace config = ::neverd::limits::gui_config;
+    // Leave the key's vertical inset both inside and outside its face, even
+    // when the key is currently hidden. A rebind never moves the title.
+    return std::max(config::kTitleBarCenterHeight,
+                    fontMetrics().height() + 4 * config::kKeyHintVerticalInset);
+  }
+
   QPointer<QAction> action;
   QPointer<QWidget> palettePopup;
 
 protected:
+  void keyPressEvent(QKeyEvent *event) override {
+    // Let registered shortcuts resolve first. Only an unclaimed Return on
+    // this button activates it, just like the button's native Space key.
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        (event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+      if (!event->isAutoRepeat())
+        click();
+      return;
+    }
+    QAbstractButton::keyPressEvent(event);
+  }
+
   void paintEvent(QPaintEvent *) override {
+    namespace config = ::neverd::limits::gui_config;
     const bool pressed =
         isDown() || (palettePopup && palettePopup->isVisible());
-    const bool active = underMouse() || pressed;
+    const bool focused =
+        hasFocus() && window_.testAttribute(Qt::WA_KeyboardFocusChange);
+    const bool active = pressed || (isEnabled() && (underMouse() || focused));
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    {
-      // The field's outline on whole device pixels.
-      DevicePixels device(painter);
-      painter.setPen(QPen(
-          chrome(active ? "CommandCenterHoverBorder" : "CommandCenterBorder"),
-          device.width(1)));
-      painter.setBrush(chrome(pressed  ? "TitleBarPressed"
-                              : active ? "CommandCenterHover"
-                                       : "CommandCenter"));
-      const qreal radius =
-          device.length(::neverd::limits::gui_config::kTitleBarCenterRadius);
-      painter.drawRoundedRect(device.outline(rect(), 1), radius, radius);
+    DeviceBox field;
+    field.radius = config::kTitleBarCenterRadius;
+    field.fill = chrome(pressed  ? "TitleBarPressed"
+                        : active ? "CommandCenterHover"
+                                 : "CommandCenter");
+    field.border = chrome(focused  ? "QuietFocus"
+                          : active ? "CommandCenterHoverBorder"
+                                   : "CommandCenterBorder");
+    paintDeviceBox(painter, rect(), field);
+
+    // Center the lens and the name as one unit. Give the name weight, not
+    // size, and keep the same metrics through hover and popup activation.
+    constexpr int inset = config::kTitleBarCenterPadding;
+    constexpr int lens = config::kTitleBarLensSize;
+    constexpr int slot = lens + config::kTitleBarLensGap;
+    const auto visual = [this](const QRect &box) {
+      return QStyle::visualRect(layoutDirection(), rect(), box);
+    };
+    auto title = font();
+    if (title.weight() < QFont::Medium) {
+      title.setStyleName({});
+      title.setWeight(QFont::Medium);
     }
-    // The magnifier and the name, centered together; a long name keeps both
-    // of its ends.
-    const QFontMetrics metrics(font());
-    const QString name = metrics.elidedText(
-        text(), Qt::ElideMiddle,
-        width() - 2 * ::neverd::limits::gui_config::kTitleBarCenterPadding -
-            ::neverd::limits::gui_config::kTitleBarLensSize -
-            ::neverd::limits::gui_config::kTitleBarLensGap);
-    const int content = ::neverd::limits::gui_config::kTitleBarLensSize +
-                        ::neverd::limits::gui_config::kTitleBarLensGap +
-                        metrics.horizontalAdvance(name);
-    const bool reversed = isRightToLeft();
-    const double start = std::round((width() - content) / 2.0);
-    // The magnifier leads the name: on its left, or on its right in a
-    // right-to-left language.
-    const double left =
-        reversed
-            ? width() - start - ::neverd::limits::gui_config::kTitleBarLensSize
-            : start;
-    const double middle = height() / 2.0;
-    const QColor ink =
-        pressed ? chrome("MenuSelectionText") : titleText(window_);
-    paintSearchLens(painter, left, middle,
-                    active ? chrome("IconNavigation") : ink);
-    painter.setPen(ink);
+    const QFontMetrics metrics(title);
+    const QString name =
+        metrics.elidedText(text(), Qt::ElideMiddle, width() - 2 * inset - slot);
     const int nameWidth = metrics.horizontalAdvance(name);
-    const double nameLeft =
-        reversed
-            ? left - ::neverd::limits::gui_config::kTitleBarLensGap - nameWidth
-            : left + ::neverd::limits::gui_config::kTitleBarLensSize +
-                  ::neverd::limits::gui_config::kTitleBarLensGap;
-    painter.drawText(QRectF(nameLeft, 0, nameWidth, height()),
-                     Qt::AlignAbsolute | Qt::AlignLeft | Qt::AlignVCenter,
+    const int start = (width() - slot - nameWidth) / 2;
+    const QColor ink = active        ? chrome("MenuSelectionText")
+                       : isEnabled() ? titleText(window_)
+                                     : chrome("DisabledText");
+    const QColor lensInk = active ? chrome("IconNavigation")
+                           : isEnabled() && window_.isActiveWindow()
+                               ? chrome("CommandCenterHint")
+                               : ink;
+    paintSearchLens(painter, visual(QRect(start, 0, lens, height())).left(),
+                    height() / 2.0, lensInk);
+    painter.setFont(title);
+    painter.setPen(ink);
+    painter.drawText(visual(QRect(start + slot, 0, nameWidth, height())),
+                     Qt::AlignAbsolute | Qt::AlignLeft | Qt::AlignVCenter |
+                         Qt::TextSingleLine,
                      name);
 
-    // Keep the filename centered. The key only uses spare trailing room;
-    // never take a character from the name to make it fit.
+    // The same native key as in the palette, only in spare trailing room.
+    // Its tinted face needs the stronger title ink, not the lens's hint ink.
     if (!action || action->shortcut().isEmpty() || name != text())
       return;
     const auto key = action->shortcut().toString(QKeySequence::NativeText);
-    const int keyWidth = metrics.horizontalAdvance(key);
-    constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
-    if (start < keyWidth + 2 * inset)
-      return;
-    if (window_.isActiveWindow() && !active)
-      painter.setPen(chrome("CommandCenterHint"));
-    // Mirror the position, not the modifier glyphs in a native shortcut.
-    painter.drawText(QRect(reversed ? inset : width() - inset - keyWidth, 0,
-                           keyWidth, height()),
-                     Qt::AlignCenter | Qt::TextForceLeftToRight, key);
+    const QSize size = keyHintSize(fontMetrics(), key);
+    const QRect hint(
+        QPoint(width() - inset - size.width(), (height() - size.height()) / 2),
+        size);
+    if (start + slot + nameWidth + inset <= hint.left()) {
+      painter.setFont(font());
+      paintKeyHint(painter, visual(hint), key, ink);
+    }
   }
 };
 
@@ -376,6 +399,8 @@ void TitleBar::setCommandCenterText(const QString &text,
   if (!commandCenter_)
     return;
   commandCenter_->setText(text);
+  // A literal '&' in a filename must not bind a new window mnemonic.
+  commandCenter_->setShortcut({});
   commandCenter_->setToolTip(toolTip);
   commandCenter_->setAccessibleName(text);
   commandCenter_->update();
@@ -388,6 +413,7 @@ void TitleBar::setCommandCenterAction(QAction *action) {
     disconnect(commandCenter_->action, nullptr, commandCenter_, nullptr);
   commandCenter_->action = action;
   const auto refresh = [center = commandCenter_] {
+    center->setEnabled(center->action && center->action->isEnabled());
     center->setAccessibleDescription(center->action ? center->action->toolTip()
                                                     : QString());
     center->update();
@@ -400,7 +426,7 @@ void TitleBar::setCommandCenterAction(QAction *action) {
 }
 
 QSize TitleBar::sizeHint() const {
-  const int height = ::neverd::limits::gui_config::kTitleBarHeight;
+  const int height = minimumSizeHint().height();
   const int buttons = 3 * ::neverd::limits::gui_config::kTitleBarButtonWidth;
   if (!menuBar_)
     return {leftReserve(window_, false) +
@@ -415,10 +441,16 @@ QSize TitleBar::sizeHint() const {
 }
 
 QSize TitleBar::minimumSizeHint() const {
+  namespace config = ::neverd::limits::gui_config;
   const int buttons = 3 * ::neverd::limits::gui_config::kTitleBarButtonWidth;
+  const int height =
+      commandCenter_
+          ? std::max(config::kTitleBarHeight,
+                     commandCenter_->fieldHeight() + config::kTitleBarGap)
+          : config::kTitleBarHeight;
   return {leftReserve(window_, menuBar_ != nullptr) +
               ::neverd::limits::gui_config::kTitleBarTitlePadding + buttons,
-          ::neverd::limits::gui_config::kTitleBarHeight};
+          height};
 }
 
 bool TitleBar::event(QEvent *event) {
@@ -591,12 +623,9 @@ void TitleBar::arrange() {
   }
   const int x =
       std::clamp((width() - centerWidth) / 2, start, end - centerWidth);
+  const int fieldHeight = commandCenter_->fieldHeight();
   place(commandCenter_,
-        QRect(x,
-              (height() - ::neverd::limits::gui_config::kTitleBarCenterHeight) /
-                  2,
-              centerWidth,
-              ::neverd::limits::gui_config::kTitleBarCenterHeight));
+        QRect(x, (height() - fieldHeight) / 2, centerWidth, fieldHeight));
   commandCenter_->show();
 }
 

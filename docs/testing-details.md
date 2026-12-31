@@ -8288,6 +8288,17 @@ a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
 multiline selection, not the command being typed. Run it offscreen or with
 an isolated clipboard. `columnFeedbackFollowsOnlyClickableHeadings` tests
 normal, hovered, pressed and inert headings in each theme.
+Check the title, tabs and status bar on one loaded workbench.
+`titleBarControlsTheWindow` distinguishes a title click from keyboard
+activation and uses a literal ampersand in the filename.
+`toolbarCommandsKeepTheirVisualHierarchy` compares the main and focus
+toolbars. `dockTabTitleFollowsPaneFocus` moves focus between two selected
+pages without moving either tab. Run `crowdedDockTitles` in the docking
+suite for long suffixes and mirrored layouts. In
+`navigationHoverPreviewsWithoutMovingTheCursor`, compare a preview, a
+scrub and a leave, including a segment too long for the available room.
+`statusBarKeepsTheFileWithTemporaryMessages` checks the temporary message
+and the file summary separately. Repeat at fractional scale.
 `quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
 a file, blank list space, the heading and Previous. Check that only a file
 offers file actions. The confirmation offers only Close in its title bar.
