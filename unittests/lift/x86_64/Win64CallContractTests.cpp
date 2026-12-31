@@ -2523,6 +2523,106 @@ TEST(Win64CallContract, ACallbackResultCanUseAWordReadAfterTheCall) {
   EXPECT_FALSE(Forwards([](auto &) {}));
 }
 
+TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto RSI = NdVar::reg(x86reg::RSI, 8);
+  const auto SP = NdVar::reg(x86reg::RSP, 8);
+  const auto A = NdVar::tmp(0x10000, 8);
+  const auto B = NdVar::tmp(0x10008, 8);
+  const auto Word = NdVar::scalar(8, 8);
+  const auto Home = NdVar::scalar(32, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  auto &Block = Func.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Text;
+  Block.EndAddr = Text + 26;
+  auto Emit = [&](unsigned Offset, NdOp Opcode, NdVar Out,
+                  std::initializer_list<NdVar> Inputs) {
+    auto &Op = Block.Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Text + Offset;
+    Op.Output = Out;
+    for (auto Input : Inputs)
+      Op.addInput(Input);
+    return Block.Ops.size() - 1;
+  };
+  Emit(0, NdOp::INT_SUB, SP, {SP, Word});
+  const auto Save = Emit(0, NdOp::STORE, {}, {SP, RSI});
+  Emit(1, NdOp::INT_SUB, SP, {SP, Home});
+  const auto Address = Emit(5, NdOp::INT_ADD, A, {SP, NdVar::scalar(88, 8)});
+  const auto Pointer = Emit(5, NdOp::LOAD, B, {A});
+  Emit(5, NdOp::COPY, RSI, {B});
+  Emit(10, NdOp::INT_ADD, A, {SP, NdVar::scalar(80, 8)});
+  Emit(10, NdOp::LOAD, B, {A});
+  const auto Call = Emit(10, NdOp::INDIR_CALL, RAX, {B});
+  const auto Base = Emit(14, NdOp::COPY, A, {RSI});
+  const auto Read = Emit(14, NdOp::LOAD, B, {A});
+  Emit(14, NdOp::COPY, RCX, {B});
+  const auto Update = Emit(17, NdOp::INT_ADD, RAX, {RAX, RCX});
+  const auto Release = Emit(20, NdOp::INT_ADD, SP, {SP, Home});
+  const auto Pop = Emit(24, NdOp::LOAD, A, {SP});
+  Emit(24, NdOp::INT_ADD, B, {SP, Word});
+  Emit(24, NdOp::COPY, SP, {B});
+  const auto Restore = Emit(24, NdOp::COPY, RSI, {A});
+  Emit(25, NdOp::RETURN, {}, {RAX});
+
+  const auto Forwards = [&](auto Change) {
+    auto Other = Func;
+    Change(Other.Blocks.front().Ops);
+    return localRegisterEffect(Image, Other).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_TRUE(Forwards([&](auto &O) { O[Update].Opcode = NdOp::INT_SUB; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Inputs[1] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Inputs[0] = A; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Address].Inputs[1] = Home; }));
+  EXPECT_FALSE(
+      Forwards([&](auto &O) { O[Address].Inputs[1] = NdVar::scalar(89, 8); }));
+  EXPECT_FALSE(Forwards(
+      [&](auto &O) { O[Address].Inputs[1] = NdVar::dataAddress(88, 8); }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Call].Output = RSI; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O.back().Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Pointer].Inputs[0].Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Pointer].Output.Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    O[Pointer].MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Base].Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Inputs[0] = B; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Read].Addr++; }));
+  EXPECT_FALSE(Forwards(
+      [&](auto &O) { O[Read].MemoryOrdering = NdMemoryOrdering::Relaxed; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Update].Inputs[1] = RSI; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Release].Inputs[1] = Word; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Pop].Inputs[0] = RSI; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Restore].Inputs[0] = B; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Restore].Output = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Pop + 1].Output = A; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Output = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    auto Extra = O[Save];
+    O.insert(O.begin() + Call, Extra);
+  }));
+  EXPECT_FALSE(Forwards([&](auto &O) {
+    const auto Volatile = NdVar::reg(x86reg::R11, 8);
+    for (auto &Op : O) {
+      if (Op.Output == RSI)
+        Op.Output = Volatile;
+      for (auto &In : Op.Inputs)
+        if (In == RSI)
+          In = Volatile;
+    }
+  }));
+  Block.ExceptionalSuccs.emplace_back();
+  EXPECT_FALSE(Forwards([](auto &) {}));
+}
+
 TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

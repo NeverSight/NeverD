@@ -8437,6 +8437,13 @@ Its new value cannot reach the earlier call. Independent entries or
 edges back to the call preclude this proof. ABI recovery checks that
 the same branch and return still surround the update after SSA.
 
+A single-block Win64 wrapper can also save a nonvolatile register,
+load it from an incoming stack argument and use that pointer after
+the callback. LowIR checks the save and restore, outgoing allocation,
+entry argument and full-width load that feeds the adjustment. The
+pointer can name a word the callback changed. Both C paths must read
+that word after the callback, even if it points into the caller's frame.
+
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of
 the second call after the callback has read the incoming registers.

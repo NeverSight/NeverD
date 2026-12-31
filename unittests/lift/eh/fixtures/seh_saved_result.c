@@ -59,6 +59,12 @@ NOINLINE Word credit(Word A, Word B, Word C, Word D, Routine Fn) {
   return Value + Saved;
 }
 
+NOINLINE Word through(Word A, Word B, Word C, Word D, Routine Fn,
+                      const volatile Word *Address) {
+  Word Value = Fn(A, B, C, D);
+  return Value + *Address;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -108,6 +114,12 @@ int main(void) {
   Word Skipped = credit(11, 0x8000000000000007ULL, 5, 3, change);
   printf("%u %u %u %u %u\n", (unsigned)Added, (unsigned)(Added >> 32),
          (unsigned)Skipped, (unsigned)(Skipped >> 32), (unsigned)Saved);
+  Word FromGlobal = through(0x20000000dULL, 0x300000007ULL, 0x50000000bULL,
+                            0x700000011ULL, change, &Saved);
+  const Word Local = 0xb0000001dULL;
+  Word FromStack = through(11, 7, 5, 3, change, &Local);
+  printf("%u %u %u %u %u\n", (unsigned)FromGlobal, (unsigned)(FromGlobal >> 32),
+         (unsigned)FromStack, (unsigned)(FromStack >> 32), (unsigned)Saved);
   return 0;
 }
 

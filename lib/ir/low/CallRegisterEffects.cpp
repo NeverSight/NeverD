@@ -2635,6 +2635,139 @@ bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
   return true;
 }
 
+/// A Win64 wrapper can keep a pointer argument in a nonvolatile register,
+/// then read through it only after the callback has run. The ordinary
+/// return check rejects the POP as an unrelated load. Check the matching
+/// save, frame and restore as well as the use of the loaded word.
+bool adjustsThroughSavedArgument(const BinaryImage &Img, CallRegisterBodyView F,
+                                 const LowBlock &Block, size_t Call) {
+  if (F.Blocks.size() != 1 || !detail::isolatedWin64Return(Img, Block) ||
+      !lowBlocksShowEveryEntry(F) || Call < 2 ||
+      Block.Ops[Call].Opcode != NdOp::INDIR_CALL)
+    return false;
+  const auto Ops = llvm::ArrayRef(Block.Ops);
+  const auto Tail = Ops.drop_front(Call + 1).drop_back();
+  // POP reads a word, advances RSP via a temporary, then copies the word.
+  if (Tail.size() <= 4)
+    return false;
+  const auto Pop = Tail.take_back(4);
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
+  const auto SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+  const auto Result = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+  if (Ops[Call].NumInputs != 1 || Ops[Call].Output != Result ||
+      Ops.back().NumInputs != 1 || Ops.back().Inputs[0] != Result)
+    return false;
+  const auto Saved = Pop.back().Output;
+  if (!Saved.isReg() || !wholeWord(Saved) || Saved == SP ||
+      Saved.Offset >= kX64GPRBytes ||
+      !TRI.isCallPreserved(Saved.Offset, Saved.Size, Img.abiFormat()))
+    return false;
+  const auto Plain = [](const LowOp &Op) {
+    return Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Op.MemoryOrdering == NdMemoryOrdering::None;
+  };
+  const auto WordLoad = [&](const LowOp &Op) {
+    return Op.Opcode == NdOp::LOAD && Plain(Op) && Op.NumInputs == 1 &&
+           wholeWord(Op.Inputs[0]) && Op.Output.isTemp() &&
+           wholeWord(Op.Output);
+  };
+  const auto Move = [](const LowOp &Op, const NdVar &Out, const NdVar &In) {
+    return Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Output == Out &&
+           Op.Inputs[0] == In;
+  };
+  const auto Step = [&](const LowOp &Op, NdOp Code, const NdVar &Out) {
+    return Op.Opcode == Code && Op.Output == Out && Op.NumInputs == 2 &&
+           Op.Inputs[0] == SP && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Size == TRI.PointerSize &&
+           !isAddressProvenance(Op.Inputs[1].Provenance);
+  };
+  if (!Step(Ops[0], NdOp::INT_SUB, SP) ||
+      Ops[0].Inputs[1].Offset != TRI.PointerSize ||
+      Ops[1].Opcode != NdOp::STORE || !Plain(Ops[1]) || Ops[1].NumInputs != 2 ||
+      Ops[1].Output.Size || Ops[1].Inputs[0] != SP ||
+      Ops[1].Inputs[1] != Saved || Ops[0].Addr != Ops[1].Addr ||
+      !WordLoad(Pop[0]) || Pop[0].Inputs[0] != SP || !Pop[1].Output.isTemp() ||
+      !wholeWord(Pop[1].Output) || sharesBytes(Pop[0].Output, Pop[1].Output) ||
+      !Step(Pop[1], NdOp::INT_ADD, Pop[1].Output) ||
+      Pop[1].Inputs[1].Offset != TRI.PointerSize ||
+      !Move(Pop[2], SP, Pop[1].Output) || !Move(Pop[3], Saved, Pop[0].Output) ||
+      !llvm::all_of(Pop,
+                    [&](const auto &Op) { return Op.Addr == Pop[0].Addr; }))
+    return false;
+
+  const auto Update = Tail.drop_back(Pop.size());
+  size_t I = 0;
+  NdVar Address = Saved;
+  if (Update.front().Opcode == NdOp::COPY) {
+    Address = Update.front().Output;
+    if (!Address.isTemp() || !wholeWord(Address) ||
+        !Move(Update.front(), Address, Saved))
+      return false;
+    ++I;
+  }
+  if (I == Update.size() || Update[I].Addr != Update.front().Addr ||
+      !WordLoad(Update[I]) || Update[I].Inputs[0] != Address ||
+      !adjustsFromLoad(Update, I, TRI))
+    return false;
+
+  // Neither the callback's home area nor another store can consume the
+  // saved register. Only the one allocation and its inverse move RSP.
+  uint64_t Reserved = 0;
+  bool HoldsPointer = false;
+  StackAddressFlow Flow(Img, F, stackKeyOf(SP));
+  StackState Frame;
+  for (size_t J = 2; J < Call; ++J) {
+    const auto &Op = Ops[J];
+    if (J == 2 || Op.Addr != Ops[J - 1].Addr) {
+      // Only RSP carries an address across these instructions.
+      Frame.clear();
+      Flow.set(Frame, SP, StackValue::at(-int64_t(Reserved) - TRI.PointerSize));
+    }
+    if (Op.Output == SP) {
+      if (Reserved || !Step(Op, NdOp::INT_SUB, SP))
+        return false;
+      Reserved = Op.Inputs[1].Offset;
+      if (Reserved < uint64_t(Layout.CallStackBase) ||
+          Reserved > limits::kMaxFrameSize || Reserved % Layout.SlotBytes)
+        return false;
+    } else if (Op.Opcode == NdOp::LOAD) {
+      const auto At = stackValueOf(Frame, Op.Inputs[0]).exact();
+      if (!WordLoad(Op) || !At || *At < Layout.EntryStackBase ||
+          (*At - Layout.EntryStackBase) % Layout.SlotBytes != 0)
+        return false;
+      if (J + 1 < Call && Move(Ops[J + 1], Saved, Op.Output)) {
+        if (HoldsPointer || Ops[J + 1].Addr != Op.Addr)
+          return false;
+        HoldsPointer = true;
+        ++J;
+      }
+    } else if (Op.Opcode == NdOp::STORE || !onlyResultEffects(Img, Op))
+      return false;
+    if (Op.Opcode == NdOp::COPY ||
+        ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+         Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+         !isAddressProvenance(Op.Inputs[1].Provenance)))
+      Flow.compute(Op, Frame);
+    else
+      Flow.set(Frame, Op.Output, {});
+  }
+  if (!Reserved || !HoldsPointer)
+    return false;
+  bool Released = false;
+  for (const auto &Op : Update.drop_front(I + 1)) {
+    if (Op.Output == SP) {
+      if (Released || !Step(Op, NdOp::INT_ADD, SP) ||
+          Op.Inputs[1].Offset != Reserved)
+        return false;
+      Released = true;
+    } else if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||
+               !onlyResultEffects(Img, Op))
+      return false;
+  }
+  return Released;
+}
+
 /// A Win64 forwarder can test its result and skip the write or adjustment
 /// before the common return. Require the exact two paths and check both,
 /// even if a particular caller never takes one of them.
@@ -2646,7 +2779,8 @@ bool returnsAfterArgumentCall(const BinaryImage &Img, CallRegisterBodyView F,
     return false;
   const LowOp &Last = Tail.back();
   if (Last.Opcode == NdOp::RETURN)
-    return onlyResultEffects(Img, Tail.drop_back());
+    return onlyResultEffects(Img, Tail.drop_back()) ||
+           adjustsThroughSavedArgument(Img, F, Block, Call);
   if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
       Last.Opcode != NdOp::COND_BR || !Blocks.uniqueIDs() ||
       !onlyResultEffects(Img, Tail.drop_back()))
