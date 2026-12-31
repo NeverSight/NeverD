@@ -797,6 +797,19 @@ a line the decompiler writes differently afterwards drops it.
 Changing a number's base, undoing it or redoing it updates that function's
 source view without restarting analysis or refreshing the function list.
 
+In an F5 window, switch on **Assembly only** beside **Fast** to keep the
+function signature and replace the entire body with its recovered machine
+instructions, one per line. Selecting an instruction follows its address in
+the disassembly, even for instructions folded out of ordinary pseudocode.
+Switch it off to return to the previous reading mode. This switch is local
+to the window; it does not edit the function or change exported source.
+
+C and C++ use an inline assembly block, Rust uses `core::arch::asm!`, and Go
+uses a comment block inside the function. Go uses Go assembler spellings for
+recognized x86 register and immediate forms and keeps native disassembly
+otherwise. This is a read-only listing, not a compilable reconstruction.
+An incomplete listing identifies unknown effects or undecoded bytes.
+
 **Options > General > x86/x64 inline assembly** controls the spelling of
 original instructions in F5 pseudocode, including C through LLVM. **Auto**
 reads the input, not the host: Intel for PE/COFF, raw or unknown images,
@@ -806,7 +819,8 @@ An Intel block such as `__asm { mov ax, ds }` is a reading aid, not a promise
 that the host C compiler accepts it. Hover over the replacement to see the
 emitter's original source, including any compiler operand constraints.
 
-Only a mapped single instruction with matching spellings is projected.
+In ordinary pseudocode only a mapped single instruction with matching
+spellings is projected.
 Multi-instruction helpers and ambiguous source stay as emitted. A partial
 listing keeps its warning, addresses and original failure bytes. This does
 not change the disassembly window, Fast, LLVM IR, patch assembler, source

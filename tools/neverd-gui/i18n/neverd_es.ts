@@ -5534,6 +5534,14 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>El modo rápido omitió esta función (%1). Desactiva el modo rápido para descompilarla por completo.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Ensamblador en línea · solo lectura</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Ensamblador parcial · solo lectura</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Pseudocódigo rápido, para leer</translation>
     </message>
@@ -5634,6 +5642,14 @@ Haga doble clic para ir a la declaración.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Volver al código fuente ordinario</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>Solo ensamblador</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Muestra las instrucciones originales de la función como ensamblador en línea o, en Go, como un bloque de comentario. Solo lectura.</translation>
     </message>
     <message>
         <source>Fast</source>

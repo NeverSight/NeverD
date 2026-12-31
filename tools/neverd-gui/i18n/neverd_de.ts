@@ -5534,6 +5534,14 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Der Schnellmodus hat diese Funktion übersprungen (%1). Deaktivieren Sie ihn für die vollständige Dekompilierung.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Inline-Assembler · schreibgeschützt</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Unvollständiger Assemblercode · schreibgeschützt</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Schneller Pseudocode, zum Lesen</translation>
     </message>
@@ -5634,6 +5642,14 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Zum gewöhnlichen Quelltext zurückkehren</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>Nur Assembler</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Zeigt die ursprünglichen Befehle der Funktion als Inline-Assembler oder in Go als Kommentarblock an. Nur zum Lesen.</translation>
     </message>
     <message>
         <source>Fast</source>

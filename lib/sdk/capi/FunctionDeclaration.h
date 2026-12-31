@@ -24,6 +24,9 @@
 
 namespace neverd::sdk {
 
+/// Definition header of the exact entry, in its rendered dialect.
+std::optional<std::string> printedSignature(llvm::StringRef Source, va_t Entry);
+
 /// A recorded prototype for the exact function entry, when available.
 std::optional<FunctionSym> entryPrototype(Session &S, va_t Entry);
 

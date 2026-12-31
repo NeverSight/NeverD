@@ -7,6 +7,7 @@
 #include "DiagnosticText.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
+#include "InstructionInspectorDialog.h"
 #include "InterpreterRecoveryDialog.h"
 #include "RenamedPages.h"
 #include "Session.h"
@@ -14,6 +15,8 @@
 #include "ShrinkableRow.h"
 #include "Theme.h"
 #include "WorkerCodes.h"
+
+#include "neverd/sdk/AssemblyView.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -343,7 +346,10 @@ bool widthType(Dialect dialect, const QString &word) {
 /// the function's own language the one the page names.
 Dialect dialectOf(const QString &representation, const QString &language) {
   const auto *entry = representationOf(representation);
-  const Dialect dialect = entry ? entry->dialect : Dialect::C;
+  const Dialect dialect = entry ? entry->dialect
+                          : sdk::isAssemblyView(representation.toStdString())
+                              ? Dialect::Source
+                              : Dialect::C;
   if (dialect != Dialect::Source)
     return dialect;
   if (language == QLatin1String("cpp"))
@@ -1352,7 +1358,8 @@ void CodeText::showReadFailure(const QString &message) {
   pendingAddress_.reset();
   placeAfterLoad_.reset();
   selectAllAfterLoad_ = false;
-  if (representation_ == CodeView::fastRepresentation()) {
+  if (representation_ == CodeView::fastRepresentation() ||
+      sdk::isAssemblyView(representation_.toStdString())) {
     // A skipped function or a failed page supersedes any preview, including
     // its instruction mappings. Leave the full read to the user.
     ++DocumentVersion;
@@ -1608,7 +1615,11 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
   }
   const auto mapping = payload.value("mapping_status").toString();
   // Fast pseudocode reads no analysis of the function.
-  status_ = representation_ == CodeView::fastRepresentation()
+  status_ = sdk::isAssemblyView(representation_.toStdString())
+                ? (payload.value("partial").toBool()
+                       ? tr("Partial assembly · read-only")
+                       : tr("Inline assembly · read-only"))
+            : representation_ == CodeView::fastRepresentation()
                 ? tr("Fast pseudocode, for reading")
             : session_.metadata().value("analyzed").toBool()
                 ? QString()
@@ -4267,10 +4278,44 @@ bool CodeView::offersFast(const QString &representation) {
 
 QString CodeView::shownRepresentation() const {
   const QString chosen = representation();
+  if (assembly_->isChecked() && offersAssembly()) {
+    const bool att = SourceDefaults::assemblyATT(session_.format());
+    if (chosen == QLatin1String("c"))
+      return att ? QStringLiteral("asm-c-att") : QStringLiteral("asm-c");
+    return att ? QStringLiteral("asm-att") : QStringLiteral("asm");
+  }
   if (session_.format() == QLatin1String("Plugin") || !offersFast(chosen) ||
       !SourceDefaults::instance().fast() || !fastReads_)
     return chosen;
   return fastRepresentation();
+}
+
+bool CodeView::offersAssembly() const {
+  return !documentBar_ && offersFast(representation()) &&
+         session_.format() != QLatin1String("Plugin") &&
+         InstructionInspectorDialog::liftsInstructions(session_);
+}
+
+void CodeView::switchAssembly() {
+  if (const auto function = text_->function()) {
+    const auto address = text_->currentAddress();
+    const auto next = shownRepresentation();
+    std::optional<QJsonObject> options;
+    if (assembly_->isChecked()) {
+      if (isSource(text_->representation()))
+        beforeAssembly_ = SourceReading{*function, text_->representation(),
+                                        text_->sourceOptions()};
+    } else if (beforeAssembly_ && beforeAssembly_->function == *function &&
+               beforeAssembly_->representation == next) {
+      options = beforeAssembly_->options;
+    }
+    text_->load(*function, next, options);
+    if (address)
+      text_->selectAddress(*address);
+  }
+  if (!assembly_->isChecked())
+    beforeAssembly_.reset();
+  updateStatus();
 }
 
 void CodeView::showAgain() {
@@ -4282,7 +4327,8 @@ void CodeView::showAgain() {
 QString CodeView::chosenLanguage() const {
   const auto *entry = representationOf(representation());
   if (!entry || entry->dialect != Dialect::Source ||
-      text_->representation() != representation())
+      (text_->representation() != representation() &&
+       !sdk::isAssemblyView(text_->representation().toStdString())))
     return {};
   // Language names are the same in every translation; C, the common case,
   // goes without saying.
@@ -4310,10 +4356,10 @@ QString CodeView::chosenLanguage() const {
 CodeView::CodeView(Session &session, const QString &representation,
                    QWidget *parent)
     : QWidget(parent), session_(session), selector_(new QComboBox(this)),
-      fast_(new QToolButton(this)), stackLayout_(new QToolButton(this)),
-      fold_(new QToolButton(this)), lock_(new QToolButton(this)),
-      optimize_(new QToolButton(this)), status_(new QLabel(this)),
-      text_(new CodeText(session, this)) {
+      fast_(new QToolButton(this)), assembly_(new QToolButton(this)),
+      stackLayout_(new QToolButton(this)), fold_(new QToolButton(this)),
+      lock_(new QToolButton(this)), optimize_(new QToolButton(this)),
+      status_(new QLabel(this)), text_(new CodeText(session, this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
@@ -4338,6 +4384,16 @@ CodeView::CodeView(Session &session, const QString &representation,
   fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   fast_->setText(tr("Fast"));
   bar->addWidget(fast_);
+  assembly_->setObjectName(QStringLiteral("codeAssemblyMode"));
+  assembly_->setCheckable(true);
+  assembly_->setAutoRaise(true);
+  assembly_->setIcon(toolIcon(QStringLiteral("jump_disassembly")));
+  assembly_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  assembly_->setText(tr("Assembly only"));
+  assembly_->setToolTip(
+      tr("Show the function's original instructions as inline "
+         "assembly, or as a comment block in Go. For reading only."));
+  bar->addWidget(assembly_);
   stackLayout_->setObjectName(QStringLiteral("codeStackLayout"));
   stackLayout_->setCheckable(true);
   stackLayout_->setAutoRaise(true);
@@ -4403,13 +4459,20 @@ CodeView::CodeView(Session &session, const QString &representation,
   // each window shows its function again as the mode now has it.
   connect(fast_, &QToolButton::toggled, this,
           [](bool on) { SourceDefaults::instance().setFast(on); });
+  connect(assembly_, &QToolButton::toggled, this, &CodeView::switchAssembly);
+  connect(&SourceDefaults::instance(), &SourceDefaults::assemblyChanged, this,
+          [this] {
+            if (assembly_->isChecked() && offersAssembly() &&
+                shownRepresentation() != text_->representation())
+              switchAssembly();
+          });
   connect(stackLayout_, &QToolButton::clicked, &SourceDefaults::instance(),
           &SourceDefaults::setStackLayout);
   connect(&SourceDefaults::instance(), &SourceDefaults::stackLayoutChanged,
           this, &CodeView::updateStatus);
   connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
           [this] {
-            if (offersFast(this->representation()))
+            if (offersFast(this->representation()) && !assembly_->isChecked())
               showAgain();
             else
               updateStatus();
@@ -4420,6 +4483,9 @@ CodeView::CodeView(Session &session, const QString &representation,
     showAgain();
   });
   connect(&session_, &Session::opened, this, [this] {
+    const QSignalBlocker blocker(assembly_);
+    assembly_->setChecked(false);
+    beforeAssembly_.reset();
     fastReads_ = true;
     fastRefusal_.clear();
     updateStatus();
@@ -4693,13 +4759,16 @@ void CodeView::updateStatus() {
     return;
   }
   const bool processor = session_.format() == QLatin1String("Plugin");
+  assembly_->setVisible(offersAssembly());
+  const bool assembly = assembly_->isChecked() && offersAssembly();
   fast_->setVisible(!processor && offersFast(representation()));
   stackLayout_->setVisible(!processor && text_->offersStackLayout());
   stackLayout_->setChecked(text_->stackLayoutVisible());
-  fast_->setEnabled(fastReads_);
+  fast_->setEnabled(fastReads_ && !assembly);
   {
     const QSignalBlocker blocker(fast_);
-    fast_->setChecked(fastReads_ && SourceDefaults::instance().fast());
+    fast_->setChecked(fastReads_ && !assembly &&
+                      SourceDefaults::instance().fast());
   }
   fast_->setToolTip(
       fastReads_
@@ -4709,7 +4778,8 @@ void CodeView::updateStatus() {
           : tr("Fast pseudocode does not read this program: %1")
                 .arg(fastRefusal_));
   const QString status = text_->status();
-  const QString note = !fastReads_ && offersFast(representation()) &&
+  const QString note = !assembly && !fastReads_ &&
+                               offersFast(representation()) &&
                                SourceDefaults::instance().fast()
                            ? fast_->toolTip()
                            : QString();

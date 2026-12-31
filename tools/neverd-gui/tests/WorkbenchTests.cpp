@@ -7422,6 +7422,70 @@ private slots:
   }
 
 #ifdef TEST_REAL_WORKER
+  void assemblyOnlyInTheOpenPseudocodeWindow() {
+    QTemporaryDir directory;
+    QFile image(directory.filePath(QStringLiteral("assembly-only.bin")));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    const auto bytes = QByteArray::fromHex("89f883c007c3");
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    auto &defaults = SourceDefaults::instance();
+    const auto before = defaults.assemblySyntax();
+    const bool wasFast = defaults.fast();
+    const QScopeGuard restore([&] {
+      defaults.setAssemblySyntax(before);
+      defaults.setFast(wasFast);
+    });
+    defaults.setAssemblySyntax("intel");
+    defaults.setFast(false);
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    LoadOptions options;
+    options.loader = "binary";
+    options.processor = "x86_64";
+    options.platform = "sysv";
+    options.entry = options.base = 0x1000;
+    bench.session.open(image.fileName(), options);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.window->disassembly()->navigate(0x1000);
+    QTRY_COMPARE_WITH_TIMEOUT(bench.window->disassembly()->currentFunction(),
+                              std::optional<Address>(0x1000), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.codeView("source"), OpenTimeoutMs);
+    auto *view = bench.codeView("source");
+    auto *code = view->text();
+    auto *mode = view->findChild<QToolButton *>("codeAssemblyMode");
+    auto *fast = view->findChild<QToolButton *>("codeFastMode");
+    QVERIFY(mode && !mode->isHidden() && !mode->isChecked() && fast);
+    QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+    const auto source = code->allText();
+    QVERIFY2(source.contains("return "), qPrintable(source));
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm", OpenTimeoutMs);
+    QVERIFY(!fast->isEnabled());
+    QVERIFY(!CodeView::isSource(code->representation()));
+    QVERIFY2(code->allText().contains("__asm {"), qPrintable(code->allText()));
+    QVERIFY(!code->allText().contains("return "));
+    code->selectAddress(0x1000);
+    QVERIFY(code->cursorLineText().contains("mov eax, edi"));
+    code->selectAddress(0x1005);
+    QCOMPARE(code->cursorLineText().trimmed(), QStringLiteral("ret"));
+    code->selectAddress(0x1002);
+    QVERIFY(code->cursorLineText().contains("add eax, 7"));
+    defaults.setAssemblySyntax("att");
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm-att", OpenTimeoutMs);
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x1002));
+    QVERIFY2(code->cursorLineText().contains("addl $7, %eax"),
+             qPrintable(code->cursorLineText()));
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "source", OpenTimeoutMs);
+    QCOMPARE(code->allText(), source);
+    QVERIFY(fast->isEnabled());
+  }
+
   void inlineAssemblySwitchesInTheOpenPseudocodeWindow() {
     QTemporaryDir directory;
     QFile image(directory.filePath(QStringLiteral("inline-assembly.bin")));
@@ -7467,6 +7531,16 @@ private slots:
     QCOMPARE(code->allText(), source);
     defaults.setAssemblySyntax("intel");
     QCOMPARE(code->cursorLineText(), intel);
+    auto *mode = bench.codeView("source")->findChild<QToolButton *>(
+        QStringLiteral("codeAssemblyMode"));
+    QVERIFY(mode);
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm", OpenTimeoutMs);
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x1002));
+    QVERIFY(code->cursorLineText().contains("effects unknown"));
+    QVERIFY(code->allText().contains("mov eax, esi"));
+    QVERIFY(!code->allText().contains("return;"));
   }
 
   void fastOnUnmarkedArmMachO() {

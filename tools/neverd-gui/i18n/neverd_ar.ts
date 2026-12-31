@@ -5554,6 +5554,14 @@ Double-click to go to the declaration.</source>
         <translation>تخطى الوضع السريع هذه الدالة (%1). أوقف الوضع السريع لفك الترجمة بالكامل.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>تجميع مضمّن · للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>تجميع جزئي · للقراءة فقط</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>شيفرة زائفة سريعة، للقراءة</translation>
     </message>
@@ -5654,6 +5662,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>العودة إلى المصدر العادي</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>التجميع فقط</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>عرض تعليمات الدالة الأصلية كتجميع مضمّن، أو ككتلة تعليق في Go. للقراءة فقط.</translation>
     </message>
     <message>
         <source>Fast</source>

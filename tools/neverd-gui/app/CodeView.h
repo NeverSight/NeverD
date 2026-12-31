@@ -786,10 +786,10 @@ public:
   /// Whether the Fast toggle applies to \p representation: Pseudocode and
   /// C, whose place the fast text takes.
   static bool offersFast(const QString &representation);
-  /// What the window shows of the selector's representation: the fast text
-  /// while the Fast toggle is on and the program and function have it, the
-  /// selector's representation otherwise. Source edits and number formats
-  /// ask this; the window's identity is representation().
+  /// What the window shows of the selector's representation: assembly in
+  /// this window, otherwise Fast where enabled or the full source.
+  /// Source edits and number formats ask this; the window's identity is
+  /// representation().
   QString shownRepresentation() const;
   /// Whether a representation shows source code rather than an IR: the
   /// pseudocode window holds it.
@@ -806,6 +806,8 @@ signals:
 
 private:
   void updateStatus();
+  bool offersAssembly() const;
+  void switchAssembly();
   /// Loads the function shown again, as the Fast toggle now has it.
   void showAgain();
   /// The representations the loaded program offers: C beside Pseudocode
@@ -815,9 +817,17 @@ private:
   Session &session_;
   QComboBox *selector_;
   QWidget *documentBar_ = nullptr;
-  QToolButton *fast_, *stackLayout_, *fold_, *lock_, *optimize_;
+  QToolButton *fast_, *assembly_, *stackLayout_, *fold_, *lock_, *optimize_;
   QLabel *status_;
   CodeText *text_;
+  /// Local source choices do not apply to the instruction page. Restore
+  /// them only when returning to that same function and representation.
+  struct SourceReading {
+    Address function;
+    QString representation;
+    QJsonObject options;
+  };
+  std::optional<SourceReading> beforeAssembly_;
   /// Whether the fast route reads the loaded program; until a page says it
   /// does not, it is taken to.
   bool fastReads_ = true;

@@ -486,7 +486,8 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// Return a schema_version=1 page of native Low/Med/High/LLVM IR with
 /// instruction anchors, or C/LLVMC with optional library regions.
 /// Representation is "low", "med", "high", "llvm", "c", "llvmc", "cpp", "rust",
-/// "go", "source" or "fast"; dialects spell the HighC page in that language and
+/// "go", "source", "fast" or an assembly view (below).
+/// Dialects spell the HighC page in that language and
 /// "source" in the function's own (C++, Rust, Go or C), adding dialect, unread
 /// and source_names (where each source name such as core::fmt::write is). Every
 /// C, LLVMC and dialect page lists identifier_symbols: the functions the
@@ -533,6 +534,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// Native views prepare the requested function in fresh/restricted sessions,
 /// as neverd_prepare_function_view does; completed whole-image analyses remain
 /// available. No prior preparation or decompile call is required.
+/// "asm" pages the native function's instructions in its source language;
+/// "asm-c" forces a C wrapper. Append "-att" for AT&T syntax on x86 (Go
+/// uses a comment block). The page names its dialect and sets partial=true
+/// for a partial listing. Only instruction or failure-byte rows have an
+/// address. This reading view has no editable source or LowIR operation IDs.
 /// The call_sites representation returns original LowIR call IDs and their
 /// snapshot, including when a missing prototype prevents source emission.
 /// The fast representation pages the whole-program FAST text and instruction

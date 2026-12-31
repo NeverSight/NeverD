@@ -5529,6 +5529,14 @@ Double-click to go to the declaration.</source>
         <translation>快速模式已略過此函式（%1）。關閉快速模式即可查看完整反編譯結果。</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>內嵌組合語言 · 唯讀</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>部分組合語言 · 唯讀</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>快速虛擬碼，供閱讀</translation>
     </message>
@@ -5629,6 +5637,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>返回一般原始碼</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>純內嵌組合語言</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>只顯示函式的原始指令。C、C++ 和 Rust 使用內嵌組合語言，Go 使用函式內的註解區塊。僅供閱讀。</translation>
     </message>
     <message>
         <source>Fast</source>

@@ -9,11 +9,16 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace neverd {
+struct DecodedInsn;
 struct PipelineFunctionAudit;
 
 namespace sdk {
@@ -25,6 +30,14 @@ struct PartialSource {
   std::string Text;
   std::vector<std::pair<size_t, va_t>> Rows;
 };
+
+/// The same proven starts and warnings serve both partial pseudocode and
+/// assembly-only inspection. A byte directive has no decoded instruction.
+using PartialInstructionPrinter = llvm::function_ref<std::string(
+    const DecodedInsn *, llvm::StringRef Text, llvm::StringRef Diagnostic)>;
+std::map<va_t, std::string>
+partialInstructionLines(Session &S, const PipelineFunctionAudit &Audit,
+                        PartialInstructionPrinter Print, std::string &Name);
 
 PartialSource renderPartialSource(Session &S,
                                   const PipelineFunctionAudit &Audit);

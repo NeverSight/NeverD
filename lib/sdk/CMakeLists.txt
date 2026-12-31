@@ -27,6 +27,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIDecompile.cpp
     capi/X86/InlineAssemblyView.cpp
     capi/PartialSource.cpp
+    capi/FunctionAssembly.cpp
     capi/NeverDCAPIDevirtualize.cpp
     capi/NeverDCAPIEmulation.cpp
     capi/NeverDCAPIModules.cpp

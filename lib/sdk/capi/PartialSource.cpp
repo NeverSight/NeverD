@@ -73,20 +73,11 @@ std::string statements(llvm::ArrayRef<LowOp> Ops, const TargetRegInfo &Regs) {
   return Text;
 }
 
-std::string refused(Arch Target, va_t Address, const std::string &Instruction,
-                    bool DecodeFailure) {
-  const auto Asm = Target == Arch::X86 || Target == Arch::X64
-                       ? renderX86AsmStatement(Instruction.c_str(), {})
-                       : renderARMAsmStatement(Instruction.c_str(), {});
-  return Asm + "; /* " +
-         (DecodeFailure ? "decode failure" : "unsupported instruction") +
-         " at " + vaHex(Address) + "; effects unknown */";
-}
-
 } // namespace
 
-PartialSource renderPartialSource(Session &S,
-                                  const PipelineFunctionAudit &Audit) {
+std::map<va_t, std::string>
+partialInstructionLines(Session &S, const PipelineFunctionAudit &Audit,
+                        PartialInstructionPrinter Print, std::string &Name) {
   const auto &Image = S.Img;
   const auto &Regs = getTargetRegInfo(Image.Arch);
   const std::set<va_t> Failed(Audit.DecodeFailures.begin(),
@@ -94,6 +85,19 @@ PartialSource renderPartialSource(Session &S,
   const std::set<va_t> Unsupported(Audit.UnsupportedInstructions.begin(),
                                    Audit.UnsupportedInstructions.end());
   std::map<va_t, std::string> Lines;
+  auto Refused = [&](va_t Address, const DecodedInsn *DI,
+                     const std::string &Instruction) {
+    const std::string Diagnostic =
+        std::string(Failed.contains(Address) ? "decode failure"
+                                             : "unsupported instruction") +
+        " at " + vaHex(Address) + "; effects unknown";
+    if (Print)
+      return Print(DI, Instruction, Diagnostic);
+    const auto Asm = Image.Arch == Arch::X86 || Image.Arch == Arch::X64
+                         ? renderX86AsmStatement(Instruction.c_str(), {})
+                         : renderARMAsmStatement(Instruction.c_str(), {});
+    return Asm + "; /* " + Diagnostic + " */";
+  };
   auto Visit = [&](size_t, Decoder &Dec, const DecodedInsn &DI,
                    InstructionFlowScratch &Scratch) {
     if (!Image.hasExecutableCodeOwnerRange(DI.Addr, DI.Size))
@@ -104,12 +108,12 @@ PartialSource renderPartialSource(Session &S,
     if (Failed.contains(DI.Addr) || Unsupported.contains(DI.Addr) ||
         Image.hasUnappliedCodeRelocation(DI.Addr, DI.Size) ||
         Scratch.summarize(Image, Dec, DI).Kind == UnliftedFlow) {
-      Lines[DI.Addr] =
-          refused(Image.Arch, DI.Addr, Instruction, Failed.contains(DI.Addr));
+      Lines[DI.Addr] = Refused(DI.Addr, &DI, Instruction);
       return;
     }
-    Lines[DI.Addr] = "/* " + vaHex(DI.Addr) + ": " + Instruction + " */" +
-                     statements(Scratch.operations(), Regs);
+    Lines[DI.Addr] = Print ? Print(&DI, Instruction, {})
+                           : "/* " + vaHex(DI.Addr) + ": " + Instruction +
+                                 " */" + statements(Scratch.operations(), Regs);
   };
 
   (void)S.synchronizeFunctions();
@@ -145,14 +149,20 @@ PartialSource renderPartialSource(Session &S,
       const auto *Byte = Image.readVA(Address, 1);
       if (!Byte)
         return {};
-      Lines[Address] = refused(Image.Arch, Address,
-                               ".byte 0x" + llvm::utohexstr(*Byte, true, 2),
-                               Failed.contains(Address));
+      Lines[Address] = Refused(Address, nullptr,
+                               ".byte 0x" + llvm::utohexstr(*Byte, true, 2));
     }
+  Name = canonicalizeCProjectionIdentifier(
+      Page.Functions.front()->Name, "sub_" + llvm::utohexstr(Audit.Entry));
+  return Lines;
+}
+
+PartialSource renderPartialSource(Session &S,
+                                  const PipelineFunctionAudit &Audit) {
+  std::string Name;
+  const auto Lines = partialInstructionLines(S, Audit, {}, Name);
   if (Lines.empty())
     return {};
-  const std::string Name = canonicalizeCProjectionIdentifier(
-      Page.Functions.front()->Name, "sub_" + llvm::utohexstr(Audit.Entry));
   PartialSource Result;
   Result.Text = "/* Partial pseudocode: independent instructions in address "
                 "order; not for recompilation. */\n" +

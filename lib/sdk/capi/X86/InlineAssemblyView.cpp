@@ -17,7 +17,6 @@
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/ScopeExit.h"
 
 namespace neverd::sdk::x86 {
 namespace {
@@ -67,8 +66,32 @@ llvm::StringRef assemblyFragment(llvm::StringRef Line,
 } // namespace
 
 InlineAssemblyView::~InlineAssemblyView() {
+  if (Other)
+    cs_free(Other, 1);
   if (ATT)
     cs_close(&ATT);
+}
+
+const cs_insn *InlineAssemblyView::att(Arch Target, va_t Address,
+                                       llvm::ArrayRef<uint8_t> Bytes,
+                                       unsigned Id) {
+  if (!ATT) {
+    const auto Mode = Target == Arch::X64 ? CS_MODE_64 : CS_MODE_32;
+    if (cs_open(CS_ARCH_X86, Mode, &ATT) != CS_ERR_OK)
+      return {};
+    if (cs_option(ATT, CS_OPT_SYNTAX, CS_OPT_SYNTAX_ATT) != CS_ERR_OK) {
+      cs_close(&ATT);
+      return {};
+    }
+  }
+  if (!Other)
+    Other = cs_malloc(ATT);
+  const uint8_t *Data = Bytes.data();
+  size_t Size = Bytes.size();
+  if (!Other || !cs_disasm_iter(ATT, &Data, &Size, &Address, Other) ||
+      Other->size != Bytes.size() || Other->id != Id)
+    return nullptr;
+  return Other;
 }
 
 std::optional<AssemblySpelling> InlineAssemblyView::spell(Session &S,
@@ -88,24 +111,12 @@ std::optional<AssemblySpelling> InlineAssemblyView::spell(Session &S,
     return AssemblySpelling{Source.str(), Source.str(),
                             "__asm__ volatile(\"" + Byte.str() + "\")"};
   }
-  if (!ATT) {
-    const auto Mode = S.Img.Arch == Arch::X64 ? CS_MODE_64 : CS_MODE_32;
-    if (cs_open(CS_ARCH_X86, Mode, &ATT) != CS_ERR_OK)
-      return {};
-    if (cs_option(ATT, CS_OPT_SYNTAX, CS_OPT_SYNTAX_ATT) != CS_ERR_OK) {
-      cs_close(&ATT);
-      return {};
-    }
-  }
   std::optional<AssemblySpelling> Result;
   decodeNativeRange(
       S.Img, S.Dec, Address, 0, 1,
       [&](const DecodedInsn &DI, const uint8_t *Bytes, int Size) {
-        cs_insn *Other = nullptr;
-        if (!DI.Raw || cs_disasm(ATT, Bytes, Size, Address, 1, &Other) != 1)
-          return false;
-        llvm::scope_exit Free([&] { cs_free(Other, 1); });
-        if (Other->size != Size || Other->id != DI.Raw->id)
+        if (!DI.Raw ||
+            !att(S.Img.Arch, Address, {Bytes, size_t(Size)}, DI.Raw->id))
           return false;
         const auto Intel = instruction(*DI.Raw);
         const auto GNU = instruction(*Other);

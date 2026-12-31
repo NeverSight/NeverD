@@ -5529,6 +5529,14 @@ Double-click to go to the declaration.</source>
         <translation>고속 모드에서 이 함수를 건너뛰었습니다(%1). 전체 디컴파일을 하려면 고속 모드를 끄세요.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>인라인 어셈블리 · 읽기 전용</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>부분 어셈블리 · 읽기 전용</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>빠른 의사 코드, 읽기용</translation>
     </message>
@@ -5629,6 +5637,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>일반 소스로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>어셈블리만</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>함수의 원래 명령어를 인라인 어셈블리로 표시합니다. Go에서는 함수 내 주석 블록으로 표시합니다. 읽기 전용입니다.</translation>
     </message>
     <message>
         <source>Fast</source>

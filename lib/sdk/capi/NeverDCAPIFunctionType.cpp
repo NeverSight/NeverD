@@ -61,31 +61,6 @@ std::optional<llvm::json::Object> requestObject(const char *Json,
   return std::nullopt;
 }
 
-/// The signature the decompiler printed for the function at \p Entry in
-/// \p Source: the line of its definition that opens its body, without the
-/// brace.  Its comments and the target features it is built for come
-/// before it.
-std::optional<std::string> printedSignature(llvm::StringRef Source,
-                                            va_t Entry) {
-  const std::string Marker = "/* neverd.entry: " + vaHex(Entry) + " */";
-  const size_t At = Source.find(Marker);
-  if (At == llvm::StringRef::npos)
-    return std::nullopt;
-  llvm::StringRef Rest = Source.substr(At + Marker.size());
-  while (!Rest.empty()) {
-    auto [Line, Next] = Rest.split('\n');
-    Rest = Next;
-    const llvm::StringRef Code = Line.trim();
-    if (Code.empty() || Code.starts_with("/*") || Code.starts_with("*") ||
-        Code.starts_with("__attribute__((target("))
-      continue;
-    if (Code.ends_with("{") && Code.contains('('))
-      return Code.drop_back().rtrim().str();
-    return std::nullopt;
-  }
-  return std::nullopt;
-}
-
 /// Where a calling convention passes a value: its register, as the listing
 /// names it, or its slot on the entry stack.
 std::string locationText(const Session &S, const SourceABIValueLocation &At) {
@@ -194,6 +169,32 @@ llvm::json::Object declarationReply(Session &S,
 } // namespace
 
 namespace neverd::sdk {
+
+/// The signature the decompiler printed for the function at \p Entry in
+/// \p Source: the line of its definition that opens its body, without the
+/// brace.  Its comments and the target features it is built for come
+/// before it.
+std::optional<std::string> printedSignature(llvm::StringRef Source,
+                                            va_t Entry) {
+  const std::string Marker = "/* neverd.entry: " + vaHex(Entry) + " */";
+  const size_t At = Source.find(Marker);
+  if (At == llvm::StringRef::npos)
+    return std::nullopt;
+  llvm::StringRef Rest = Source.substr(At + Marker.size());
+  while (!Rest.empty()) {
+    auto [Line, Next] = Rest.split('\n');
+    Rest = Next;
+    const llvm::StringRef Code = Line.trim();
+    if (Code.empty() || Code.starts_with("/*") || Code.starts_with("*") ||
+        Code.starts_with("__attribute__((target(") ||
+        (Code.ends_with(";") && Code.contains(" __asm__(")))
+      continue;
+    if (Code.ends_with("{") && Code.contains('('))
+      return Code.drop_back().rtrim().str();
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
 
 std::optional<FunctionSym> entryPrototype(Session &S, va_t Entry) {
   if (auto *Debug = S.decompileDebug())

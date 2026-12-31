@@ -5534,6 +5534,14 @@ Double-click to go to the declaration.</translation>
         <translation>Fast skipped this function (%1). Turn off Fast for full decompilation.</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Inline assembly · read-only</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Partial assembly · read-only</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Fast pseudocode, for reading</translation>
     </message>
@@ -5634,6 +5642,14 @@ Double-click to go to the declaration.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Return to ordinary source</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>Assembly only</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</translation>
     </message>
     <message>
         <source>Fast</source>

@@ -5529,6 +5529,14 @@ Double-click to go to the declaration.</source>
         <translation>高速モードでこの関数をスキップしました（%1）。完全に逆コンパイルするには高速モードをオフにしてください。</translation>
     </message>
     <message>
+        <source>Inline assembly · read-only</source>
+        <translation>インラインアセンブリ · 読み取り専用</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>部分的なアセンブリ · 読み取り専用</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>高速疑似コード（読むため）</translation>
     </message>
@@ -5629,6 +5637,14 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>通常のソースに戻る</translation>
+    </message>
+    <message>
+        <source>Assembly only</source>
+        <translation>アセンブリのみ</translation>
+    </message>
+    <message>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>関数の元の命令をインラインアセンブリで表示します。Go では関数内のコメントブロックに表示します。読み取り専用です。</translation>
     </message>
     <message>
         <source>Fast</source>
