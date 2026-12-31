@@ -689,6 +689,37 @@ struct Reader {
                   Data, MemoryAlterable);
   }
 
+  bool bitField() {
+    constexpr Opcode Fields[] = {
+        {M68K_INS_BFTST, "bftst"}, {M68K_INS_BFEXTU, "bfextu"},
+        {M68K_INS_BFCHG, "bfchg"}, {M68K_INS_BFEXTS, "bfexts"},
+        {M68K_INS_BFCLR, "bfclr"}, {M68K_INS_BFFFO, "bfffo"},
+        {M68K_INS_BFSET, "bfset"}, {M68K_INS_BFINS, "bfins"}};
+    const auto Op = Fields[(Bits >> 8) & 7];
+    const bool Insert = Op.Id == M68K_INS_BFINS;
+    const bool HasReg = Bits & 0x0100;
+    const bool ReadOnly = !Insert && (HasReg || Op.Id == M68K_INS_BFTST);
+    uint16_t Ext;
+    if (!word(Ext) || (Ext & (HasReg ? 0x8000 : 0xf000)))
+      return false;
+    const bool RegOffset = Ext & 0x0800, RegWidth = Ext & 0x0020;
+    const unsigned Offset = (Ext >> 6) & 31, Width = Ext & 31;
+    if ((RegOffset && Offset > 7) || (RegWidth && Width > 7))
+      return false;
+    auto &Field = Insert ? B : A;
+    if (!ea(Field, Bits, DataReg | (ReadOnly ? Control : ControlAlterable),
+            Long))
+      return false;
+    Field.mem.bitfield = 1;
+    Field.mem.offset = RegOffset ? M68K_BF_REG_FLAG | Offset : Offset;
+    // A zero immediate encodes all 32 bits. A zero register field selects D0.
+    Field.mem.width =
+        RegWidth ? M68K_BF_REG_FLAG | Width : (Width ? Width : 32);
+    if (HasReg)
+      reg(Insert ? A : B, dataReg(Ext >> 12));
+    return finish(Op, HasReg ? 2 : 1);
+  }
+
   bool shift() {
     constexpr Opcode Shifts[] = {
         {M68K_INS_ASR, "asr"}, {M68K_INS_ASL, "asl"},   {M68K_INS_LSR, "lsr"},
@@ -696,7 +727,7 @@ struct Reader {
         {M68K_INS_ROR, "ror"}, {M68K_INS_ROL, "rol"}};
     if (!Size) {
       if (Bits & 0x0800)
-        return false;
+        return CPU == Core::M68020 && bitField();
       return ea(A, Bits, MemoryAlterable, Word) &&
              finish(Shifts[(Bits >> 8) & 7], 1, Word);
     }
@@ -900,6 +931,13 @@ void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
     OS << '+';
 }
 
+void printBitSelector(llvm::raw_ostream &OS, unsigned Value) {
+  if (M68K_BF_IS_REG(Value))
+    OS << regName(dataReg(M68K_BF_REG_NUM(Value)));
+  else
+    OS << '#' << Value;
+}
+
 void print(const Reader &R, cs_insn &Insn) {
   const auto Width = R.D.op_size.cpu_size;
   const char *Suffix = !R.Suffix       ? ""
@@ -913,7 +951,15 @@ void print(const Reader &R, cs_insn &Insn) {
   for (unsigned I = 0; I < R.D.op_count; ++I) {
     if (I)
       OS << ", ";
-    printOperand(OS, R.Op.Id, Width, R.D.operands[I], Insn.address);
+    const auto &O = R.D.operands[I];
+    printOperand(OS, R.Op.Id, Width, O, Insn.address);
+    if (O.mem.bitfield) {
+      OS << '{';
+      printBitSelector(OS, O.mem.offset);
+      OS << ':';
+      printBitSelector(OS, O.mem.width);
+      OS << '}';
+    }
   }
   const size_t Size = std::min(Text.size(), sizeof(Insn.op_str) - 1);
   std::memcpy(Insn.op_str, Text.data(), Size);

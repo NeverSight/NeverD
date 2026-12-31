@@ -406,6 +406,63 @@ TEST_F(M68KDecoder, BothMoveOperandsCanCarryALongBaseAndOuterDisplacement) {
       m68k::decode(Code, UINT32_MAX - 19, I, false, m68k::Core::M68020));
 }
 
+TEST_F(M68KDecoder, BitFieldsRetainStaticAndRegisterSelectors) {
+  ASSERT_TRUE(later({0xe8, 0xc0, 0, 0}));
+  EXPECT_EQ(I.id, M68K_INS_BFTST);
+  EXPECT_EQ(Detail.m68k.op_count, 1);
+  const auto &Field = Detail.m68k.operands[0];
+  EXPECT_EQ(Field.reg, M68K_REG_D0);
+  EXPECT_TRUE(Field.mem.bitfield);
+  EXPECT_EQ(Field.mem.offset, 0);
+  EXPECT_EQ(Field.mem.width, 32);
+  EXPECT_STREQ(I.op_str, "d0{#0:#32}");
+
+  ASSERT_TRUE(later({0xe9, 0xd1, 0x37, 0xe2}));
+  EXPECT_EQ(I.id, M68K_INS_BFEXTU);
+  EXPECT_EQ(Field.mem.offset, 31);
+  EXPECT_EQ(Field.mem.width, M68K_BF_REG_FLAG | 2);
+  EXPECT_EQ(Detail.m68k.operands[1].reg, M68K_REG_D3);
+  EXPECT_STREQ(I.op_str, "(a1){#31:d2}, d3");
+  ASSERT_TRUE(later({0xea, 0xc6, 8, 0x62}));
+  EXPECT_EQ(I.id, M68K_INS_BFCHG);
+  EXPECT_STREQ(I.op_str, "d6{d1:d2}");
+  ASSERT_TRUE(later({0xeb, 0xfa, 0x69, 0xcd, 0, 8}));
+  EXPECT_EQ(I.id, M68K_INS_BFEXTS);
+  EXPECT_STREQ(I.op_str, "8(pc){d7:#13}, d6");
+  ASSERT_TRUE(later({0xec, 0xd3, 8, 1}));
+  EXPECT_EQ(I.id, M68K_INS_BFCLR);
+  EXPECT_STREQ(I.op_str, "(a3){d0:#1}");
+  ASSERT_TRUE(later({0xed, 0xf1, 0x41, 0x50, 0x3f, 0x22, 0, 4, 0xff, 0xf8}));
+  EXPECT_EQ(I.id, M68K_INS_BFFFO);
+  EXPECT_EQ(I.size, 10u);
+  EXPECT_STREQ(I.op_str, "([4.w,a1,d3.l*8],-8.w){#5:#16}, d4");
+  ASSERT_TRUE(later({0xee, 0xf9, 2, 7, 0, 0x12, 0x34, 0x56}));
+  EXPECT_EQ(I.id, M68K_INS_BFSET);
+  EXPECT_STREQ(I.op_str, "$123456.l{#8:#7}");
+  ASSERT_TRUE(later({0xef, 0xd4, 0x59, 0xe0}));
+  EXPECT_EQ(I.id, M68K_INS_BFINS);
+  EXPECT_EQ(Field.reg, M68K_REG_D5);
+  EXPECT_FALSE(Field.mem.bitfield);
+  EXPECT_EQ(Detail.m68k.operands[1].mem.width, M68K_BF_REG_FLAG);
+  EXPECT_STREQ(I.op_str, "d5, (a4){d7:d0}");
+}
+
+TEST_F(M68KDecoder, BitFieldsRejectReservedWordsAndInvalidLocations) {
+  EXPECT_FALSE(decode({0xe8, 0xc0, 0, 0}));
+  EXPECT_FALSE(later({0xe8, 0xc0, 0, 0}, m68k::Core::M68010));
+  EXPECT_FALSE(later({0xe9, 0xc0, 0x80, 0}));
+  EXPECT_FALSE(later({0xe8, 0xc0, 0x10, 0}));
+  EXPECT_FALSE(later({0xeb, 0xc0, 0x0a, 0}));
+  EXPECT_FALSE(later({0xef, 0xc0, 0, 0x28}));
+  EXPECT_FALSE(later({0xe8, 0xc8, 0, 0}));
+  EXPECT_FALSE(later({0xe8, 0xd8, 0, 0}));
+  EXPECT_FALSE(later({0xe8, 0xe0, 0, 0}));
+  EXPECT_FALSE(later({0xe8, 0xfc, 0, 0, 0, 0, 0, 0}));
+  for (uint8_t Op : {0xea, 0xec, 0xee, 0xef})
+    EXPECT_FALSE(later({Op, 0xfa, 0, 0, 0, 8}));
+  EXPECT_FALSE(later({0xed, 0xf1, 0x41, 0x50, 0x3f, 0x22, 0, 4, 0xff}));
+}
+
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
   // $0012 is a legal brief extension, nonempty mask and immediate. For each
   // primary word, truncation by even a single byte must invalidate the result.
