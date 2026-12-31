@@ -29756,14 +29756,34 @@ imported function when the loader has bound the entire read-only cell to
 that function with no addend. A writable cell keeps an indirect call.
 Dynamic linkage and native rewriting are outside this profile.
 
-The native decoder reads the original 68000 instruction formats. The
-integer lifter tracks D0 through D7, A0 through A7 and X, N, Z, V and C.
+The default processor is the 68000. For a flat image, select
+`--processor=m68010` or `--processor=m68020` when the CPU is known.
+The selection controls instruction length as well as legality. A branch
+displacement byte of 0xff is a signed byte on the first two CPUs and
+introduces a long displacement on the 68020. Reopening the same bytes
+keeps the selected processor. ELF files with unspecified CPU flags use
+the default. The linear Mega Drive layout uses the 68000.
+
+The integer lifter tracks D0 through D7, A0 through A7 and X, N, Z, V and C.
 A byte or word write preserves the rest of a data register. Byte updates
-of A7 step by two. MOVEM predecrement stores the original base when its
-mask includes that register. MOVEP visits alternate bytes in big-endian
-order. Word and long accesses require even addresses. MedIR can prove that
-a stack slot is even without assuming that a pointer loaded from the slot
-is even. See the [M68000 programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
+of A7 step by two. MOVEP visits alternate bytes in big-endian order. When
+a predecrement MOVEM includes the base register, the 68000 and 68010
+save its initial value. The 68020 saves that value minus one element.
+Instruction addresses must be even. The first two processors also require
+even data addresses for words and long words. MedIR can prove alignment
+of a stack slot independently of the pointer it contains. See the
+[M68000 programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
+
+The 68020 supports scaled and memory-indirect indexing, long multiply and
+divide, bit fields, CMP2, CHK2 and TRAPcc. A memory field starts at a
+signed bit offset and spans one to five bytes. Each optional byte is
+accessed only when selected by the width and offset. Memory TAS and
+single-address CAS keep their read and update in one atomic operation.
+For ABCD, SBCD and NBCD, the integer model accepts two decimal digits
+per byte and stops on any other input. This check has no processor vector.
+The decimal result carries X forward and clears Z only for a nonzero
+result. The model marks N and V unspecified.
+
 Word division puts the remainder above the quotient. A quotient outside
 the signed or unsigned word range leaves the destination intact and sets V.
 The undefined-output record marks N and Z arbitrary only on that path.
@@ -29777,7 +29797,10 @@ enter [vectors 4, 10, 11 and 32 through 47](https://www.nxp.com/docs/en/referenc
 unconditionally. The IR keeps the original opcode word at the exception
 address. Execution ends at the exception. Neither source route runs a
 guest handler or predicts whether it might resume the instruction stream.
-Unmodeled instructions, including privileged operations, fail explicitly.
+RTR restores the condition codes from a stack word before returning.
+Discovery also stops on an exception or module return. Lifting refuses
+RTE, RTM, RTD with nonzero argument cleanup, CAS2 and privileged operations
+that would need processor state outside this model.
 
 Under System V the first stack slot begins at entry SP + 4. A narrow scalar
 occupies the low bytes of its four-byte slot. A 64-bit integer uses two

@@ -31773,8 +31773,17 @@ a nonzero guest base, a file offset and repeated entry addresses. They
 check that inspection, loading and reopening agree on the reset vector
 and reject entry addresses in data or outside the selected bytes.
 
-Stack checks distinguish a proven slot
-address from the pointer it contains. The declaration tests use different
+Compare both decoder paths on the same bytes under `m68k`, `m68010` and
+`m68020`. Include a truncated extension word, an odd data address and a
+MOVEM mask containing its own base. Reopen a flat image after changing
+the processor and check the system vectors. For 68020 memory bit fields,
+place the last selected byte at the end of the mapping. Extending a field
+by one bit across that boundary must fail. For TAS and CAS, compare the
+old value, flags and final memory. Check both outcomes of a compare and
+exchange. For packed decimal arithmetic, vary both the incoming X and Z
+bits and check only defined flags.
+
+Stack checks distinguish a proven slot address from the pointer it contains. The declaration tests use different
 values in D0 and A0 to check that the caller and callee agree on a pointer
 result. The source tests verify LLVM IR and exercise both C outputs for
 extended subtraction and D0:D1 results through calls and tail jumps.
