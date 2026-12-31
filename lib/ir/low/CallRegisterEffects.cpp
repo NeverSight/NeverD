@@ -2828,6 +2828,77 @@ class CallbackFrame {
     return false;
   }
 
+  // MOV, ADD and SUB use the same address computation. Read it once
+  // for each memory operation, including both halves of an update.
+  static bool pointerOperand(llvm::ArrayRef<LowOp> Ops, size_t &I,
+                             NdVar Pointer, uint64_t &Displacement) {
+    const auto At = Ops[I].Addr;
+    NdVar Address = Pointer;
+    Displacement = 0;
+    if (Ops[I].Opcode == NdOp::COPY) {
+      Address = Ops[I].Output;
+      if (!Address.isTemp() || !wholeWord(Address) ||
+          !move(Ops[I], Address, Pointer))
+        return false;
+      ++I;
+      if (I < Ops.size() && addsDisplacement(Ops[I], Address, At)) {
+        Displacement = Ops[I].Inputs[1].Offset;
+        ++I;
+      }
+    }
+    return I < Ops.size() && Ops[I].Addr == At && Ops[I].NumInputs &&
+           Ops[I].Inputs[0] == Address;
+  }
+
+  // ADD [reg + disp], RAX and SUB [reg + disp], RAX update the word
+  // without changing RAX. The lifter computes the address again for the
+  // store. Both accesses must belong to this instruction.
+  bool updatesPointee(llvm::ArrayRef<LowOp> Ops, size_t &I, NdVar Pointer,
+                      uint64_t Displacement) const {
+    const auto &Load = Ops[I];
+    NdVar Updated;
+    for (size_t J = I + 1; J < Ops.size() && Ops[J].Addr == Load.Addr; ++J) {
+      const auto &Op = Ops[J];
+      if (!Updated.Size) {
+        if (!Op.Output.isTemp() || !wholeWord(Op.Output) ||
+            sharesBytes(Op.Output, Load.Output))
+          return false;
+        if (move(Op, Op.Output, Load.Output) || move(Op, Op.Output, Result))
+          continue;
+        if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
+            Op.NumInputs != 2 || Op.Inputs[0] != Load.Output ||
+            Op.Inputs[1] != Result)
+          return false;
+        Updated = Op.Output;
+        continue;
+      }
+      if (sharesBytes(Op.Output, Updated))
+        return false;
+      if (Op.Opcode == NdOp::STORE || move(Op, Op.Output, Pointer)) {
+        uint64_t Offset;
+        if (!pointerOperand(Ops, J, Pointer, Offset) || Offset != Displacement)
+          return false;
+        const auto &Store = Ops[J];
+        if (Store.Opcode != NdOp::STORE || !plain(Store) || Store.Output.Size ||
+            Store.NumInputs != 2 || Store.Inputs[1] != Updated)
+          return false;
+        I = J;
+        return true;
+      }
+      // Only the temporary snapshots and flag updates can intervene.
+      if (Op.NumInputs > std::size(Op.Inputs) ||
+          !(Op.Output.isTemp() ||
+            (Op.Output.isReg() &&
+             TRI.isFlag(Op.Output.Offset, Op.Output.Size))) ||
+          !localEffect(Op))
+        return false;
+      for (unsigned K = 0; K < Op.NumInputs; ++K)
+        if (Op.Inputs[K].isReg())
+          return false;
+    }
+    return false;
+  }
+
   bool access(llvm::ArrayRef<LowOp> &Ops) {
     if (Ops.empty())
       return false;
@@ -2835,28 +2906,22 @@ class CallbackFrame {
     if (!Pointer.Size && !loadPointer(Ops, Pointer))
       return false;
     size_t I = 0;
-    NdVar Address = Pointer;
-    if (Ops.front().Opcode == NdOp::COPY) {
-      Address = Ops.front().Output;
-      if (!Address.isTemp() || !wholeWord(Address) ||
-          !move(Ops.front(), Address, Pointer))
-        return false;
-      ++I;
-      if (I < Ops.size() && addsDisplacement(Ops[I], Address, Ops.front().Addr))
-        ++I;
-    }
-    if (I == Ops.size() || Ops[I].Addr != Ops.front().Addr)
+    uint64_t Displacement;
+    if (!pointerOperand(Ops, I, Pointer, Displacement))
       return false;
     const auto &Access = Ops[I];
     if (Access.Opcode == NdOp::STORE) {
       if (!plain(Access) || Access.Output.Size || Access.NumInputs != 2 ||
-          Access.Inputs[0] != Address ||
           !isX64IntegerResult(Access.Inputs[1], TRI) ||
           (Access.Inputs[1] != Result && !adjustsEAX(Ops.drop_front(I + 1))))
         return false;
-    } else if (!plainLoad(Access) || Access.Inputs[0] != Address ||
-               !adjustsFromLoad(Ops, I, TRI) ||
-               (!wholeWord(Access.Output) && !adjustsEAX(Ops.drop_front(I))))
+    } else if (!plainLoad(Access)) {
+      return false;
+    } else if (adjustsFromLoad(Ops, I, TRI)) {
+      if (!wholeWord(Access.Output) && !adjustsEAX(Ops.drop_front(I)))
+        return false;
+    } else if (!wholeWord(Access.Output) ||
+               !updatesPointee(Ops, I, Pointer, Displacement))
       return false;
     Ops = Ops.drop_front(I + 1);
     return true;

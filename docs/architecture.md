@@ -8458,11 +8458,13 @@ any adjustment. The pointer occupies a full stack slot even for a
 upper half of RAX.
 
 The pointer can name a word the callback changed or a local in the
-caller. A result test can skip the access if both paths reach the same
-stack release and restore. A wrapper can also wait until after the call
-or the test to load the pointer from its incoming stack slot. The load
-may then reuse an argument register. Both C paths keep the width of the
-access and leave it after the callback on the path that uses the pointer.
+caller. An ordinary memory ADD or SUB can update a word with RAX.
+The read and write must use the same pointer and displacement in the
+same instruction. A result test can skip the access if both paths reach
+the same stack release and restore. A wrapper can load the pointer from
+its incoming stack slot after the call or the test. The load may then
+reuse an argument register. Both C paths keep the width of the access
+and leave it after the callback on the path that uses the pointer.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of

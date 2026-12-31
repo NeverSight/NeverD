@@ -2653,6 +2653,62 @@ TEST(Win64CallContract, ACallbackCanChangeTheWordAtAPreservedPointer) {
   EXPECT_FALSE(Forwards([&](auto &O) { O[Pop].Inputs[0] = RSI; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Restore].Inputs[0] = B; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Restore].Output = RCX; }));
+
+  const auto WriteBack = Release;
+  const auto UpdatesWord = [&](auto Change) {
+    return Forwards([&](auto &O) {
+      const auto Sum = NdVar::tmp(0x10010, 8);
+      const auto At = O[Read].Addr;
+      O[Read + 1] = {.Opcode = NdOp::INT_ADD,
+                     .Output = Sum,
+                     .Inputs = {B, RAX},
+                     .NumInputs = 2,
+                     .Addr = At};
+      O[Read + 2] = O[Base];
+      O.insert(O.begin() + WriteBack, LowOp{.Opcode = NdOp::STORE,
+                                            .Inputs = {A, Sum},
+                                            .NumInputs = 2,
+                                            .Addr = At});
+      Change(O);
+    });
+  };
+  EXPECT_TRUE(UpdatesWord([](auto &) {}));
+  const auto UpdatesField = [&](NdVar Offset) {
+    return UpdatesWord([&](auto &O) {
+      LowOp Step{.Opcode = NdOp::INT_ADD,
+                 .Output = A,
+                 .Inputs = {A, Word},
+                 .NumInputs = 2,
+                 .Addr = O[Read].Addr};
+      if (Offset.Size) {
+        Step.Inputs[1] = Offset;
+        O.insert(O.begin() + WriteBack, Step);
+      }
+      Step.Inputs[1] = Word;
+      O.insert(O.begin() + Read, Step);
+    });
+  };
+  EXPECT_TRUE(UpdatesField(Word));
+  EXPECT_FALSE(UpdatesField({}));
+  EXPECT_FALSE(UpdatesField(NdVar::scalar(16, 8)));
+  EXPECT_FALSE(UpdatesField(NdVar::dataAddress(8, 8)));
+  EXPECT_FALSE(UpdatesField(RCX));
+  EXPECT_TRUE(
+      UpdatesWord([&](auto &O) { O[Read + 1].Opcode = NdOp::INT_SUB; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { O[Read + 1].Inputs[0] = A; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { O[Read + 1].Inputs[1] = RCX; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { O[Read + 1].Output = RAX; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { O[Read + 2].Inputs[0] = RCX; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { ++O[WriteBack].Addr; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) { O[WriteBack].Inputs[1] = B; }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) {
+    O[WriteBack].MemoryOrdering = NdMemoryOrdering::Relaxed;
+  }));
+  EXPECT_FALSE(UpdatesWord([&](auto &O) {
+    auto Overwrite = O[Read + 2];
+    Overwrite.Output = O[Read + 1].Output;
+    O.insert(O.begin() + Read + 2, Overwrite);
+  }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Pop + 1].Output = A; }));
   EXPECT_FALSE(Forwards([&](auto &O) { O[Save].Output = RCX; }));
   EXPECT_FALSE(Forwards([&](auto &O) {

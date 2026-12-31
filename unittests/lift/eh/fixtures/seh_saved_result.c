@@ -119,6 +119,20 @@ NOINLINE unsigned read_low(unsigned A, unsigned B, unsigned C, unsigned D,
 
 static volatile unsigned Pieces[2] = {17, 0x12345678};
 
+NOINLINE Word accumulate(Word A, Word B, Word C, Word D, Routine Fn,
+                         volatile Word *Out) {
+  Word Result = Fn(A, B, C, D);
+  *Out += Result;
+  return Result + 9;
+}
+
+NOINLINE Word subtract_next(Word A, Word B, Word C, Word D, Routine Fn,
+                            volatile Word *Out) {
+  Word Result = Fn(A, B, C, D);
+  Out[1] -= Result;
+  return Result - 7;
+}
+
 NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
                              Action Fn) {
   unsigned Value = Fn(A, B, C, D);
@@ -210,6 +224,15 @@ int main(void) {
   unsigned Loaded = read_low(2, 3, 5, 7, mix, Pieces);
   unsigned StoredLow = write_low(2, 3, 5, 7, mix, Pieces);
   printf("narrow %u %u %u %u\n", Loaded, StoredLow, Pieces[0], Pieces[1]);
+  Saved = 0x800000003ULL;
+  Word Both = accumulate(0x30000000dULL, 0x200000007ULL, 0x90000000bULL,
+                         0x100000011ULL, change, &Saved);
+  printf("both %u %u %u %u\n", (unsigned)Both, (unsigned)(Both >> 32),
+         (unsigned)Saved, (unsigned)(Saved >> 32));
+  Word Less = subtract_next(0x30000000dULL, 0x200000008ULL, 0x90000000bULL,
+                            0x100000011ULL, change, Fields);
+  printf("less %u %u %u %u %u\n", (unsigned)Less, (unsigned)(Less >> 32),
+         (unsigned)Fields[0], (unsigned)Fields[1], (unsigned)(Fields[1] >> 32));
   return 0;
 }
 

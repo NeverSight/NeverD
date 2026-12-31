@@ -567,7 +567,9 @@ TEST(SEHSourceRuns, SavingTheResultKeepsTheArgumentsOfTheCallback) {
                                 "110 49 110 49 61 2147483648 19\n"
                                 "113 54 30 4\n"
                                 "110 20 61 2147483648 12 110 20 14 8 19\n"
-                                "narrow 101 85 84 305419896",
+                                "narrow 101 85 84 305419896\n"
+                                "both 119 49 140 53\n"
+                                "less 114 49 12 4294967285 4294967266",
                                 Level});
   }
 }

@@ -27160,7 +27160,9 @@ for the output pointer, distinguish the stored value from the incremented
 return value. On a path that skips the load or store, the test passes
 a null pointer. Two wrappers read or update the second word and check
 that the first word keeps its initial value. A 32-bit write must leave
-the next four bytes intact.
+the next four bytes intact. An in-place addition uses the word the
+callback overwrites, so an early read changes the observed sum. The
+subtraction updates the second word and borrows across its midpoint.
 
 For the variadic jumps, a correct register prefix can still hide a
 missing stack word. The longer calls include distinct values in
