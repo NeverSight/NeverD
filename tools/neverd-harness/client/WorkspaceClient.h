@@ -348,6 +348,9 @@ public:
                                          bool side = false);
   Q_INVOKABLE void attachSelection(const QString &text, const QString &title,
                                    bool side = false);
+  Q_INVOKABLE void attachAnchoredPassage(const QVariantMap &anchor,
+                                         const QString &title, bool side);
+  Q_INVOKABLE QVariantMap passageThread(const QVariantMap &request);
   Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
                                  bool side, const QString &messageId,
                                  int start);
@@ -414,6 +417,7 @@ signals:
   void backupEncryptionFinished(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
+  void passageUpdated(const QVariantMap &thread);
   void advisorResolved(const QString &requestId, const QString &answer,
                        const QString &error);
   void modelListResolved(int requestId, const QVariantList &models,

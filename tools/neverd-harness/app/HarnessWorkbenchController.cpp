@@ -150,6 +150,7 @@ WorkbenchConversation::open(const QString &dataDirectory,
       !recoverWorkbenchInputs(conversation, error))
     return std::nullopt;
   chat.Title = conversationTitle(conversation);
+  chat.PassageThreads = conversation.value("passageThreads").toObject();
   chat.SavedDraft = conversation.value("stashedDraft").toObject();
   auto messages = conversation.value("messages").toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -343,11 +344,9 @@ bool HarnessController::reloadWorkbenchModel(QString &error) {
   return true;
 }
 
-bool HarnessController::submitWorkbenchInput(const QString &text,
-                                             const QString &selection,
-                                             const QString &title,
-                                             const QString &mode,
-                                             const QJsonArray &uploads) {
+bool HarnessController::submitWorkbenchInput(
+    const QString &text, const QString &selection, const QString &title,
+    const QString &mode, const QJsonArray &uploads, const QJsonArray &quotes) {
   const auto *project = findProject(ActiveId);
   if (!WorkbenchClient || !project || project->Objects.isEmpty() ||
       (text.trimmed().isEmpty() && uploads.isEmpty()))
@@ -364,6 +363,16 @@ bool HarnessController::submitWorkbenchInput(const QString &text,
       return false;
     }
     context.append(item);
+  }
+  for (const auto &quote : quotes) {
+    const auto ref =
+        passageReference(quote.toObject(), tr("Conversation selection"));
+    QString error;
+    if (!EvidenceStore::validateReference(ref, error)) {
+      emit operationError(error);
+      return false;
+    }
+    context.append(ref);
   }
   for (const auto &value : uploads) {
     const auto upload = value.toObject();

@@ -1122,6 +1122,18 @@
         <source>Could not resend this question.</source>
         <translation>Could not resend this question.</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>Conversation map</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Follow-ups</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Follow-ups: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2935,10 @@ Analysis revision %3 · %4</translation>
         <source>Copy file path</source>
         <translation>Copy file path</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Ask about this passage</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3748,10 @@ During analysis, you can ask for renames, comments or refined types.</translatio
     <message>
         <source>Ask in side chat</source>
         <translation>Ask in side chat</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Ask separately</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4680,26 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>The full conversation is visible. Earlier messages no longer fit in the model context.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>Conversation selection</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>Could not save the follow-up.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Could not save this draft.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>The follow-up did not return a complete answer.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>These follow-ups exceed the model&apos;s context window.</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8440,29 @@ Install with: %2</translation>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>Unsupported, animated or oversized image: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Ask about this passage</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Could not save this draft.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>Only this quote and its follow-ups are sent. No tools.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Stop follow-up</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Use this selection</translation>
     </message>
 </context>
 </TS>

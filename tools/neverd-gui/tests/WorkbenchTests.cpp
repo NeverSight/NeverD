@@ -7150,12 +7150,22 @@ private slots:
     QVERIFY(fast->isEnabled());
     QVERIFY(!fast->isChecked());
     QTRY_VERIFY(optimization->isVisible());
-    // The toggles wait until they are on to take their command colors.
-    QCOMPARE(fast->icon().cacheKey(), toolIcon("source_fast").cacheKey());
-    QCOMPARE(layout->icon().cacheKey(), toolIcon("type_struct").cacheKey());
+    auto *assembly = view->findChild<QToolButton *>("codeAssemblyMode");
+    QVERIFY(assembly && assembly->isVisible() && !assembly->isChecked());
+    // The four peers share one resting ink. A checked glyph regains its
+    // command color without changing the padlock or any menu action.
+    for (const auto &[button, name] : {std::pair{fast, "source_fast"},
+                                       {assembly, "source_assembly"},
+                                       {layout, "source_stack"},
+                                       {optimization, "source_optimize"}}) {
+      const auto glyph = button->icon();
+      QVERIFY(!glyph.isNull());
+      QCOMPARE(glyph.cacheKey(), icon(name, IconUse::Mode).cacheKey());
+      const auto on = glyph.pixmap(16, QIcon::Normal, QIcon::On).toImage();
+      QCOMPARE(on, icon(name).pixmap(16).toImage());
+      QVERIFY(on != glyph.pixmap(16).toImage());
+    }
     QCOMPARE(lock->icon().cacheKey(), toolIcon("lock_open").cacheKey());
-    QCOMPARE(optimization->icon().cacheKey(),
-             icon("source_optimize").cacheKey());
     const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
     if (!captures.isEmpty())
       QVERIFY(fast->parentWidget()->grab().save(captures + "/code-tools.png"));
@@ -7423,6 +7433,13 @@ private slots:
 
 #ifdef TEST_REAL_WORKER
   void assemblyOnlyInTheOpenPseudocodeWindow() {
+    const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
+    QTranslator language;
+    const auto qm = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!captures.isEmpty() && !qm.isEmpty()) {
+      QVERIFY(language.load(qm));
+      QVERIFY(QCoreApplication::installTranslator(&language));
+    }
     QTemporaryDir directory;
     QFile image(directory.filePath(QStringLiteral("assembly-only.bin")));
     QVERIFY(image.open(QIODevice::WriteOnly));
@@ -7460,11 +7477,32 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
     const auto source = code->allText();
     QVERIFY2(source.contains("return "), qPrintable(source));
+    const auto capture = [&](const QString &name) {
+      if (captures.isEmpty())
+        return;
+      bench.window->resize(1800, 900);
+      auto *bar = mode->parentWidget();
+      auto &theme = Theme::instance();
+      const auto previous = theme.choice();
+      const auto reset = qScopeGuard([&] { theme.setChoice(previous); });
+      for (auto choice :
+           {Theme::Choice::Dark, Theme::Choice::Light,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        theme.setChoice(choice);
+        theme.apply();
+        QCoreApplication::processEvents();
+        QVERIFY(bar->grab().save(captures + "/" + name + "-" +
+                                 Theme::choiceName(choice) + ".png"));
+      }
+    };
+    capture("code-tools");
     QTest::mouseClick(mode, Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(
         code->complete() && code->representation() == "asm", OpenTimeoutMs);
     QVERIFY(!fast->isEnabled());
     QVERIFY(!CodeView::isSource(code->representation()));
+    capture("code-asm");
     QVERIFY2(code->allText().contains("__asm {"), qPrintable(code->allText()));
     QVERIFY(!code->allText().contains("return "));
     code->selectAddress(0x1000);

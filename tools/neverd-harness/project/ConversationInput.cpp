@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "ConversationInput.h"
 
+#include "Config.h"
 #include "EvidenceStore.h"
 #include "ImageStore.h"
 
@@ -47,9 +48,66 @@ bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,
          (allowLive && (status == "running" || status == "save_pending"));
 }
 
+QString passageHandle(const QString &id) {
+  if (id.isEmpty())
+    return {};
+  return QUuid::createUuidV5(QUuid(id), QByteArrayLiteral("workbench-passage"))
+      .toString(QUuid::WithoutBraces);
+}
+QString passageSlot(const QString &id, int version) {
+  return id + u'/' + QString::number(version);
+}
+QJsonObject passageReference(QJsonObject anchor, const QString &title) {
+  const auto text = anchor.take("text");
+  return {{"kind", "selection"},
+          {"title", title},
+          {"text", text},
+          {"passage", anchor}};
+}
+bool validPassageThreads(const QJsonObject &conversation) {
+  const auto saved = conversation.value("passageThreads");
+  if (saved.isUndefined())
+    return true;
+  if (!saved.isObject())
+    return false;
+  const auto threads = saved.toObject();
+  for (auto it = threads.begin(); it != threads.end(); ++it) {
+    const auto thread = it.value().toObject();
+    const auto anchor = thread["anchor"].toObject();
+    const auto rawId = it.key().section('/', 0, 0);
+    const int version = anchor["version"].toInt();
+    if (version < 1 || QUuid(rawId).isNull() ||
+        QUuid(rawId).toString(QUuid::WithoutBraces) != rawId ||
+        passageSlot(rawId, version) != it.key() ||
+        (anchor["messageId"] != rawId &&
+         anchor["messageId"] != passageHandle(rawId)))
+      return false;
+    const auto valid = [&](const QJsonObject &source) {
+      QString error;
+      return source["messageId"] == anchor["messageId"] &&
+             source["version"] == anchor["version"] &&
+             !source["text"].toString().trimmed().isEmpty() &&
+             EvidenceStore::validateReference(passageReference(source, ""),
+                                              error);
+    };
+    if (!thread["draft"].isString() || !thread["history"].isArray() ||
+        !valid(anchor))
+      return false;
+    const auto history = thread["history"].toArray();
+    for (const auto &item : history) {
+      const auto turn = item.toObject();
+      if (!turn["question"].isString() || !turn["answer"].isString() ||
+          !valid(turn["anchor"].toObject()))
+        return false;
+    }
+  }
+  return true;
+}
+
 QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
   const auto messages = conversation["messages"].toArray();
   const auto versions = conversation["replyVersions"].toObject();
+  const auto threads = conversation.value("passageThreads").toObject();
   QVariantList result;
   result.reserve(messages.size());
   bool canUpdate = false;
@@ -67,6 +125,9 @@ QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
     row.remove("replyQuestionId");
     row.remove("replyVersion");
     row.remove("replyVersionCount");
+    row.remove("followUpCount");
+    row.remove("followUpTitle");
+    row.remove("hasFollowUpDraft");
     // Finishing a reply must not republish the unchanged question and
     // revoke its image handles. Both clients and the controller check
     // whether the conversation is busy before allowing a resend.
@@ -87,6 +148,26 @@ QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
         canUpdate = true;
         if (isReplyPair(question, entry))
           row["replyQuestionId"] = id;
+      }
+    }
+    if (!side && !threads.isEmpty()) {
+      const auto thread =
+          threads
+              .value(passageSlot(entry["id"].toString(),
+                                 row.value("replyVersion", 1).toInt()))
+              .toObject();
+      if (!thread.isEmpty()) {
+        const auto history = thread["history"].toArray();
+        row["followUpCount"] = history.size();
+        row["hasFollowUpDraft"] = !thread["draft"].toString().isEmpty();
+        const auto title =
+            history.isEmpty()
+                ? thread["anchor"].toObject()["text"].toString()
+                : history.first().toObject()["question"].toString();
+        auto label = title.simplified().left(kChatTitleCharacters);
+        if (!label.isEmpty() && label.back().isHighSurrogate())
+          label.chop(1);
+        row["followUpTitle"] = label;
       }
     }
     result.append(row);

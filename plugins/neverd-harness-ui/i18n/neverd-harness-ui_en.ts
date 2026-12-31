@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 ms</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Ask separately</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Follow-ups</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Follow-ups: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>Resume follow-up draft</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -1476,6 +1492,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>The goal has reached its budget or round limit. Adjust the goal settings first.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>Ask about this passage…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>Close (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>Only this quote and your follow-ups are sent. The main chat stays separate.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>Original unavailable · Saved quote</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>Quote latest answer in main chat</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>Send follow-up</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Stop follow-up</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>Working…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Use this selection</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>Next quote</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>Previous quote</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>Remove quote</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>Show original passage</translation>
     </message>
 </context>
 </TS>

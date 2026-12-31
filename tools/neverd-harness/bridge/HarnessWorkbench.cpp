@@ -28,6 +28,21 @@ struct Text {
 
 constexpr qsizetype ExecutionRowsPerMessage = 64;
 
+constexpr const char *FollowUpFields[] = {"followUpCount", "hasFollowUpDraft",
+                                          "followUpTitle"};
+
+// A draft badge on an earlier message must not invalidate an editor farther
+// down the chat. Any actual content/version change still revokes the suffix.
+bool sameEditContext(QJsonObject before, QJsonObject after) {
+  if (before == after)
+    return true;
+  for (const auto *field : FollowUpFields) {
+    before.remove(field);
+    after.remove(field);
+  }
+  return before == after;
+}
+
 // Saved turns can also contain context previews, replay receipts and provider
 // metadata. A timing disclosure needs counters, not that private envelope.
 QJsonObject turnSummary(const QJsonObject &usage) {
@@ -124,6 +139,11 @@ HarnessWorkbench::HarnessWorkbench(
           [this] { publishState(); });
   connect(&Controller, &HarnessController::goalChanged, this,
           [this] { publishState(); });
+  connect(&Controller, &HarnessController::passageUpdated, this,
+          [this](const QVariantMap &thread) {
+            Publish({{"type", "passage_updated"},
+                     {"thread", QJsonObject::fromVariantMap(thread)}});
+          });
   connect(&Controller, &HarnessController::advisorResolved, this,
           [this](const QString &request, const QString &answer,
                  const QString &error) {
@@ -168,6 +188,7 @@ void HarnessWorkbench::announceReady() {
       {"steeringControls", true},
       {"threadControls", true},
       {"goalControls", true},
+      {"passageThreads", true},
       {"advisorControls", true},
       {"usageControls", true},
       {"evidencePreview", true},
@@ -242,7 +263,12 @@ void HarnessWorkbench::publishMessages() {
   // Never expose persistent message IDs. An edit handle refers to one
   // version of a displayed row, not to an arbitrary row in a project.
   const auto from = tail["from"].toInteger();
-  EditKeys.resize(from);
+  auto rekey = from;
+  while (rekey < messages.size() && rekey < Published.size() &&
+         sameEditContext(Published.at(rekey).toObject(),
+                         messages.at(rekey).toObject()))
+    ++rekey;
+  EditKeys.resize(rekey);
   // The store keeps the question/answer pair together for replay and
   // editing. Render its updates just before the answer, as in standalone.
   // If only an update changed, include the whole group in the wire delta.
@@ -263,9 +289,23 @@ void HarnessWorkbench::publishMessages() {
                     {"status", message.value("status")},
                     {"runId", message.value("runId")},
                     {"edited", message.value("edited")}};
+    row["passageId"] = passageHandle(message["id"].toString());
+    for (const auto *field : FollowUpFields)
+      row.insert(field, message.value(field));
     if (message["role"] == "user") {
       if (message["canResend"].toBool())
         row["canResend"] = true;
+      QJsonArray passages;
+      for (const auto &item : message["context"].toArray()) {
+        const auto ref = item.toObject();
+        if (ref["kind"] == "selection" && ref["passage"].isObject()) {
+          auto anchor = ref["passage"].toObject();
+          anchor["text"] = ref["text"];
+          passages.append(anchor);
+        }
+      }
+      if (!passages.isEmpty())
+        row["quotedPassages"] = passages;
       QJsonArray pictures;
       for (const auto &value :
            images::references(message["context"].toArray())) {
@@ -296,7 +336,7 @@ void HarnessWorkbench::publishMessages() {
       changes.append(answer);
       answer = {};
     }
-    if (i >= from)
+    if (i >= rekey)
       EditKeys.append(editableMessage(message) ? QUuid::createUuid() : QUuid{});
     const auto key = EditKeys.at(i);
     if (!key.isNull())
@@ -611,7 +651,7 @@ void HarnessWorkbench::manageChat(const QString &method,
         return fail(unavailable);
       const auto current =
           QJsonObject::fromVariantMap(messages.at(index).toMap());
-      if (!editableMessage(current) || current != before)
+      if (!editableMessage(current) || !sameEditContext(current, before))
         return fail(unavailable);
       const auto id = current["id"].toString();
       // Resolve the edit once. A preflight error leaves the editor open;
@@ -684,6 +724,22 @@ QJsonObject HarnessWorkbench::chatTask(const QString &method,
     return {{"error", unavailable}};
 
   QString error;
+  if (method == "passageThread") {
+    const auto request = args.at(1).toObject().toVariantMap();
+    const auto action = request.value("action").toString();
+    if (action == "send" && !AnalysisReady)
+      return {{"error", unavailable}};
+    if (Controller.activeId().isEmpty()) {
+      if (action == "open")
+        return QJsonObject::fromVariantMap(
+            Controller.workbenchPassage(*preview, request));
+      if (action != "save" || !Controller.openWorkbenchChats(*preview, error))
+        return {{"error", error.isEmpty() ? unavailable : error}};
+      if (Controller.activeProject()["sessionId"].toString() != session)
+        return {{"error", unavailable}};
+    }
+    return QJsonObject::fromVariantMap(Controller.passageThread(request));
+  }
   if (method == "chatGoal") {
     // Keep the persistent goal id and review evidence inside the runtime.
     // Opening a sheet does not claim the writer or start a paid round.
@@ -758,7 +814,8 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
   if (((method == "chatGoal" || method == "chatAdvisor") && args.size() == 1 &&
        args.first().isString()) ||
       ((method == "startGoal" || method == "updateGoal" ||
-        method == "pauseGoal" || method == "askAdvisor") &&
+        method == "pauseGoal" || method == "askAdvisor" ||
+        method == "passageThread") &&
        args.size() == 2 && args.first().isString() && args.at(1).isObject()))
     return chatTask(method, args);
   if (method == "cancelAdvisor" && args.size() == 1 &&
@@ -1052,7 +1109,8 @@ bool HarnessWorkbench::submit(const QString &text, const QJsonObject &context,
   const bool initial = mode == "send";
   const bool accepted = Controller.submitWorkbenchInput(
       text, captured, Text::tr("Captured workbench context"),
-      initial ? QStringLiteral("queue") : mode, uploads);
+      initial ? QStringLiteral("queue") : mode, uploads,
+      context.value("quotedPassages").toArray());
   // Only a validated send can need the legacy idle notification. A
   // preflight error already ended the turn; a second terminal state would
   // clear its explanation and look like the end of the next request.

@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 毫秒</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>單獨追問</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>獨立追問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追問：%1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>繼續上次的追問</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -1476,6 +1492,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>目標已達到預算或輪數上限。請先調整目標設定。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>追問這段內容…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>收合 (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>只傳送引文和追問記錄，不影響主對話。</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>原文無法使用 · 已儲存的引文</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>在主對話引用最新回答</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>傳送追問</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>停止追問</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>正在回覆…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>改用目前選取內容</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>下一則引文</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>上一則引文</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>移除引文</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>檢視原文</translation>
     </message>
 </context>
 </TS>

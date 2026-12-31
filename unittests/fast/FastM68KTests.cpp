@@ -629,6 +629,53 @@ TEST(FastM68K, StatedBytesRespectTheActualStackAccess) {
   Check({0x70, 3, 0x4e, 0x75}, 2, 7, "work()");
 }
 
+TEST(FastM68K, ReloadingTheLowPartOfALocalKeepsItOutOfTheCall) {
+  const auto Check = [](uint8_t Width, uint8_t Offset, bool Saved) {
+    // subq.l #4,sp; move.l 12(sp),(sp); move.l 8(sp),-(sp)
+    // bsr.s work; moveq #0,d1; move.b 7(sp),d1 (or move.w)
+    // add.l d1,d0; addq.l #8,sp; rts
+    const auto Image =
+        image({0x59, 0x8f, 0x2e, 0xaf, 0,     12,   0x2f, 0x2f,   0,    8,
+               0x61, 12,   0x72, 0,    Width, 0x2f, 0,    Offset, 0xd0, 0x81,
+               0x50, 0x8f, 0x4e, 0x75, 0x70,  5,    0x4e, 0x75});
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "caller"}, {Image.Entry + 24, "work"}},
+            Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(Saved ? "work(stack_4)" : "work()"), std::string::npos)
+        << Text;
+  };
+  Check(0x12, 7, true);
+  Check(0x32, 6, true);
+  // Byte three belongs to the pushed word.
+  Check(0x12, 3, false);
+}
+
+TEST(FastM68K, ATailPromotionKeepsUntouchedEarlierArguments) {
+  const auto Check = [](uint8_t Offset, bool Promotion) {
+    // moveq #0,d0; move.b 11(sp),d0; move.l d0,8(sp); bra.s work
+    const auto Image = image({0x70, 0, 0x10, 0x2f, 0, Offset, 0x2f, 0x40, 0, 8,
+                              0x60, 2, 0x4e, 0x71, 0x70, 5, 0x4e, 0x75});
+    fast::FastDecompileOutput Output;
+    if (auto E = fast::fastDecompileFunction(
+            Image, {{Image.Entry, "caller"}, {Image.Entry + 14, "work"}},
+            Image.Entry, Output))
+      FAIL() << llvm::toString(std::move(E));
+    ASSERT_EQ(Output.Functions.size(), 1u);
+    const auto &Text = Output.Functions.front().Text;
+    EXPECT_NE(Text.find(Promotion ? "work(stack_4, " : "work()"),
+              std::string::npos)
+        << Text;
+  };
+  Check(11, true);
+  // A different slot or the high byte is no scalar promotion.
+  Check(7, false);
+  Check(8, false);
+}
+
 TEST(FastM68K, LocalCallsNeedCompleteStoresAndAnExplicitRelease) {
   const auto Check = [](llvm::ArrayRef<uint8_t> Bytes) {
     const auto Image = image(Bytes);

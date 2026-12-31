@@ -144,6 +144,8 @@ NEVERD_ICON("source_symbolic_every", Transform, "Codicons: run-all")
 NEVERD_ICON("source_control_flow", Transform, "Codicons: git-merge")
 NEVERD_ICON("source_optimize", Transform, "Codicons: dashboard")
 NEVERD_ICON("source_fast", Transform, "Codicons: symbol-event")
+NEVERD_ICON("source_assembly", View, "NeverD: command: inline instructions")
+NEVERD_ICON("source_stack", List, "NeverD: command: stack frame slots")
 
 // Lists and windows.
 NEVERD_ICON("function_thunk", List, "Codicons: sign-in")

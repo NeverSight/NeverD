@@ -237,7 +237,12 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
   if (value.contains("passage")) {
     const auto passage = value["passage"].toObject();
     if (kind != "selection" || !identity(passage["messageId"].toString()) ||
-        passage["start"].toInt(-1) < 0) {
+        passage["start"].toInt(-1) < 0 ||
+        (passage.contains("version") &&
+         (passage["version"].toInt() <= 0 || !passage["prefix"].isString() ||
+          !passage["suffix"].isString() ||
+          passage["prefix"].toString().size() > kPassageContextCharacters ||
+          passage["suffix"].toString().size() > kPassageContextCharacters))) {
       error = Text::tr("Invalid conversation passage.");
       return false;
     }

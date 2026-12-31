@@ -1261,7 +1261,8 @@ static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
 // the stack depth at the first release, before any reuse of this space.
 static std::pair<uint32_t, uint64_t>
 releaseWithLocals(const ExploredFunction &F, const Block &B, WalkVar Stack,
-                  unsigned Word) {
+                  const RegisterModel &Registers) {
+  const unsigned Word = Registers.stackWord();
   const auto &First = F.Instructions[B.First];
   const auto Entry = F.Ops[First];
   if (First.Gap || First.Calls || First.Leaves != Transfer::None ||
@@ -1323,8 +1324,14 @@ releaseWithLocals(const ExploredFunction &F, const Block &B, WalkVar Stack,
             return {};
           Stored += Word;
         }
-      } else if (Op.Output.Size == Word && Read < Saved && At == Pushed + Read)
+      } else if (Read < Saved && Op.Output.Size <= Word &&
+                 llvm::isPowerOf2_32(Op.Output.Size) &&
+                 At ==
+                     Pushed + Read + Registers.lowStackInset(Op.Output.Size)) {
+        // A promoted local can be saved as a whole word and read back
+        // as just its low byte or halfword.
         Read += Word;
+      }
     }
     if (Push)
       return {};
@@ -1341,7 +1348,7 @@ void BlockEvaluator::stackReleases(
   const unsigned Word = Registers.stackWord();
   std::pair<uint32_t, uint64_t> FrameRelease{};
   if (Current == Graph->Entry)
-    FrameRelease = releaseWithLocals(*Function, B, Stack, Word);
+    FrameRelease = releaseWithLocals(*Function, B, Stack, Registers);
   // Two arms may share one adjustment at their join. Look only at
   // the first instruction on the block's sole continuation. A jump
   // must transfer control without performing any other operation.
@@ -2156,6 +2163,23 @@ void BlockEvaluator::formatArguments(Statement &S) {
   Body->FormatsFloats |= Floats != 0;
 }
 
+// A tail jump may only need to promote a later argument in place.
+// The value must come from the low bytes of the very word it replaces.
+static bool promotesStackWord(const RegisterModel &Registers,
+                              const ValueGraph &Values, Value Stored,
+                              int64_t At) {
+  if (Stored == NoValue)
+    return false;
+  const auto &Wide = Values.node(Stored);
+  if (Wide.Kind != ValueKind::Operation || Wide.Size != Registers.stackWord() ||
+      (Wide.Opcode != NdOp::INT_ZEXT && Wide.Opcode != NdOp::INT_SEXT))
+    return false;
+  const auto &Part = Values.node(Wide.A);
+  return Part.Kind == ValueKind::Load && !Part.Aux && Part.Size < Wide.Size &&
+         llvm::isPowerOf2_32(Part.Size) && Values.isStack(Part.A) &&
+         Values.stackOffset(Part.A) == At + Registers.lowStackInset(Part.Size);
+}
+
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
                                         Value StackPointer, unsigned Released) {
   const unsigned Word = Registers.stackWord();
@@ -2212,6 +2236,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
       Shown += N.Size / Word;
       At += N.Size;
     }
+  // On a convention with no skipped words, a later argument read
+  // and promoted in place leaves the untouched earlier ones in their
+  // incoming slots. Stop at the first intervening write.
+  if (Replaced && !Registers.LeavesOutUntakenStackWords && Shown < Limit) {
+    const auto &Block = Body->Blocks[Current];
+    const uint32_t Writes = Block.IncomingStored & ~lowWords(Shown);
+    if (Writes) {
+      const unsigned K = llvm::countr_zero(Writes);
+      if (K > Shown && K < Limit && ((Block.IncomingRead >> K) & 1)) {
+        const int64_t At = Values.stackOffset(Top) + int64_t(K) * Word;
+        if (promotesStackWord(Registers, Values,
+                              storedInFrame(At, Values.stackAfter(Top)), At))
+          Shown = K + 1;
+      }
+    }
+  }
   // A callee whose parameters are known takes those; a variadic one at
   // least those, and so does one whose arguments were only counted, since
   // an argument may take more than a word. One whose facts are still to

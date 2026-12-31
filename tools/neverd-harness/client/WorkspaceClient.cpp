@@ -493,6 +493,8 @@ void WorkspaceClient::notify() {
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "passage_updated")
+      emit passageUpdated(event.value("thread").toObject().toVariantMap());
     else if (type == "advisor_resolved")
       emit advisorResolved(event.value("requestId").toString(),
                            event.value("answer").toString(), text);

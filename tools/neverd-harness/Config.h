@@ -157,6 +157,9 @@ inline constexpr qsizetype kLiteralScriptIntegers = 256;
 inline constexpr quint64 kLiteralAddressSlack = 1024 * 1024;
 // Differences named in one refusal.
 inline constexpr qsizetype kLiteralReportedSlips = 4;
+// Keep enough neighbouring text to distinguish repeated rendered quotes.
+// Both budgets count UTF-16 code units, as in QTextDocument.
+inline constexpr qsizetype kPassageContextCharacters = 32;
 inline constexpr int kDraftSaveDelayMs = 500;
 // Windows caption drag starts after one logical pixel of click jitter.
 inline constexpr int kTitleDragThresholdPx = 2;

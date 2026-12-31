@@ -4198,6 +4198,70 @@ TEST_F(SessionCAPITest, FastPreviewStopsBeforeAnExpensiveLocalRead) {
   EXPECT_NE(Page("fast-local").find("return 9;"), std::string::npos);
 }
 
+TEST_F(SessionCAPITest, PreviewMissesExpireWithoutBlockingOtherReads) {
+  // The two preview walks share one budget. An independent page has
+  // enough room for the same 32-bit sum.
+  std::string Body(neverd::fast::limits::kMaxPreviewInstructions / 2, '\x90');
+  Body.append("\x8d\x47\x07\xc3", 4);
+  constexpr size_t Capacity =
+      neverd::fast::limits::kMaxIndependentViewFunctions;
+  std::string Code;
+  for (size_t I = 0; I <= Capacity; ++I)
+    Code += Body;
+  const auto Input =
+      write("preview-switch.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const auto Address = [&](size_t I) {
+    return neverd_session_entry_addr(Session) + I * Body.size();
+  };
+  for (size_t I = 0; I <= Capacity; ++I)
+    if (neverd_func_find_by_addr(Session, Address(I)) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Address(I)), 0);
+
+  const auto Preview = [&](size_t I, size_t Offset = 0) {
+    return takeString(
+        neverd_ir_view_json(Session, Address(I), "fast-preview", Offset, 8));
+  };
+  std::vector<std::string> Misses;
+  for (size_t I = 0; I < Capacity; ++I) {
+    Misses.push_back(Preview(I));
+    ASSERT_NE(Misses.back().find("needs_full_fast_analysis"),
+              std::string::npos);
+  }
+  auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.FastView);
+  ASSERT_TRUE(State.FastView->Reader);
+  State.FastView->Reader.reset();
+  for (size_t I = 0; I < Capacity; ++I)
+    EXPECT_EQ(Preview(I, 1), Misses[I]);
+  EXPECT_FALSE(State.FastView->Reader);
+  ASSERT_NE(Preview(Capacity).find("needs_full_fast_analysis"),
+            std::string::npos);
+  State.FastView->Reader.reset();
+  EXPECT_EQ(Preview(1), Misses[1]);
+  EXPECT_FALSE(State.FastView->Reader);
+  EXPECT_EQ(Preview(0), Misses[0]);
+  EXPECT_TRUE(State.FastView->Reader);
+
+  const auto Exact = takeString(
+      neverd_ir_view_json(Session, Address(0), "fast-bounded", 0, 8));
+  EXPECT_NE(Exact.find("instruction_anchors"), std::string::npos) << Exact;
+  EXPECT_FALSE(State.FastView->Complete);
+  EXPECT_EQ(Preview(0), Misses[0]);
+
+  // Shorten the function to a single return. The old miss no longer applies.
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Address(0);
+  Patch.kind = "bytes";
+  Patch.bytes = "c3";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty());
+  EXPECT_NE(Preview(0).find("instruction_anchors"), std::string::npos);
+  ASSERT_EQ(neverd_byte_patch_revert(Session, Address(0), 1), 0);
+  EXPECT_EQ(Preview(0), Misses[0]);
+}
+
 TEST_F(SessionCAPITest, RepeatedBoundedMissDoesNotReadTheBodyAgain) {
   // Returning 7 needs the caller's result width. The second entry
   // computes a 32-bit sum whose width needs no caller.

@@ -11,7 +11,8 @@ namespace neverd::gui {
 /// Dense toolbars keep landmarks at command strength. Family tools use
 /// their destination's hue; directed jumps share navigation blue. Quiet
 /// utilities stay neutral. Checked tools and high contrast use command ink.
-enum class IconUse { Command, Row, Quiet, Jump, Family };
+/// Mode switches share one muted tone, including in high contrast, until on.
+enum class IconUse { Command, Row, Quiet, Jump, Family, Mode };
 
 /// Workbench icon \p name (resources/icons/<name>.svg), rendered from SVG at
 /// every requested size and device pixel ratio without relying on an

@@ -92,7 +92,8 @@ public:
   bool setWorkbenchEffort(const QString &level, QString &error);
   bool submitWorkbenchInput(const QString &text, const QString &selection,
                             const QString &title, const QString &mode,
-                            const QJsonArray &uploads = {});
+                            const QJsonArray &uploads = {},
+                            const QJsonArray &quotes = {});
   bool flush(QString &error);
   ShutdownStatus prepareShutdown();
   bool prepareClose();
@@ -266,6 +267,8 @@ public:
                                bool automatic, bool effort);
   void askAdvisor(const QString &requestId, const QString &server,
                   const QString &model, const QString &text);
+  QVariantMap workbenchPassage(const WorkbenchConversation &preview,
+                               const QVariantMap &request) const;
   void cancelAdvisor(const QString &requestId);
   void testConnection(const QVariantMap &settings, const QString &key,
                       bool clearKey);
@@ -309,6 +312,9 @@ public:
                              bool side = false);
   void attachSelection(const QString &text, const QString &title,
                        bool side = false);
+  void attachAnchoredPassage(const QVariantMap &anchor, const QString &title,
+                             bool side);
+  QVariantMap passageThread(const QVariantMap &request);
   void attachPassage(const QString &text, const QString &title, bool side,
                      const QString &messageId, int start);
   void attachEvidence(const QString &id, bool side = false);
@@ -354,6 +360,7 @@ signals:
   void backupEncryptionFinished(int requestId, const QJsonObject &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QJsonObject &capabilities = {});
+  void passageUpdated(const QVariantMap &thread);
   void advisorResolved(const QString &requestId, const QString &answer,
                        const QString &error);
   void modelListResolved(int requestId, const QJsonArray &models,
@@ -611,6 +618,16 @@ private:
   int CredentialJobs = 0;
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
+  // A follow-up owns no workspace tools, editor or main-run cancellation.
+  struct PassageRun {
+    SessionKey Session;
+    QString Key;
+    QJsonObject State;
+    ModelClient *Client = nullptr;
+  };
+  QHash<QString, PassageRun> PassageRuns;
+  void cancelPassage(const QString &id);
+  void finishPassage(const QString &id, const ModelTurn &turn);
   QPointer<ModelClient> AdvisorClient;
   QString AdvisorId;
   QPointer<ModelClient> TestClient;
