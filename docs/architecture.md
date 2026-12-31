@@ -26832,6 +26832,13 @@ Wide verification assignments reuse a bounded prefix of the seeded random
 stream. The first request for a longer prefix fills the additional words.
 Concurrent readers keep a stable view of the published words. Requests beyond
 the shared capacity draw the same sequence from a local generator.
+
+The evaluator multiplies only the limbs needed for a low prefix. If a
+multiplier has a long run of ones between its low limb and a high field,
+the run in positions `[1,j)` represents `B^j - B` for `B = 2^64`. Two
+shifted contributions replace the repeated products. Zero limbs contribute
+nothing. This changes neither the sample sequence nor the final bit width.
+
 For opposed masks of the same logically shifted word, disjoint fields merge
 and doubling an identical live field removes one shift bit. If the union covers
 every live bit, the unmasked shifted word supplies one copy and the intersection
@@ -26848,9 +26855,13 @@ The shared symbolic simplifier can reassemble a sum of partial products
 before walking its operands. Write `H(x,i)` for x with its low i bits
 cleared. In the original bit positions, an unsigned digit [i,j) equals
 `H(x,i) - H(x,j)`; a signed digit equals `H(x,i) + H(x,j) - 2*H(x,j-1)`.
-A product's scale must compensate all right shifts. A wrapped product or
-grouped sum can be lifted only if its retained bits cover the precision
-left by the outer shift. Each term T missing d shift bits contributes
+A product's scale must compensate all right shifts. Lifting a wrapped
+product or grouped sum unchanged requires all bits visible after the
+outer shift. When a cross sum lacks just the highest visible bit, the
+pass can expand the whole sum and retain that bit as a correction. It
+is its own additive inverse after scaling and must be read **after**
+adding the cross products, including any carry from the lower bits.
+Each term T missing d shift bits contributes
 `2^d * T` to the aligned sum and retains the exact correction
 `(1 - 2^d) * T` at its original precision. No modular division by an
 even number is needed. When several weights have already combined on
@@ -26859,6 +26870,17 @@ that product. It subtracts the entire corresponding suffix expansion,
 including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
 contain neither padding nor sign fill.
+
+For two native-width rows split at bit `d`, let `L` keep the low bits
+and `H` clear them. In a `w`-bit result, `H(a)*H(b)` vanishes when
+`2d >= w`. The pass can then merge `L(a)*L(b) + H(a)*b` into
+`a*L(b)` even if the other row is unrelated. If `2d = w-1`, the
+two full cross products count one extra bit: bit `d` of `a & b`
+shifted into the sign position. The same correction applies to a
+square with a doubled cross coefficient. A displaced shift, a hole in
+a product mask or a different coefficient must be accounted for at
+its actual precision. Independently truncated rows keep their own
+wraps. A signed cut on a *sum* copies the sign only after addition.
 
 A compiler may sum several cells at the same shift before multiplying
 by the common factors. For one such sum of unscaled products, the
@@ -27029,7 +27051,14 @@ difference at its original width. A pair of opposite columns can also
 transfer a factor to the surviving product: when every set bit of
 `R` is in `L`, `P*L - P*R + (L^R)*(A-P)` equals `(L^R)*A`. The
 verifier reads the actual proposed product, including all surviving
-terms. A successful full-width identity check can replace the sampled
+terms. A cancellation may leave two products with one common factor.
+The verifier checks both residual factors, even when they appear as one
+sum in the output. It also checks the bias of a complemented sum and
+every limb of an outer minus sign before distributing it. A rewritten
+field can stand in for the original only after checking its complete
+scale, slice and extension. Factoring `C*X + X*Y = X*(C+Y)` also requires
+the entire constant `C`, even when it is an implicit one.
+A successful full-width identity check can replace the sampled
 guard; an unrecognized result still takes the usual verification path.
 
 An extracted low word and a masked factor are interchangeable only

@@ -3828,8 +3828,186 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
            Ctx.constValue(Mask).isMask(Ctx.width(Field));
   }
 
+  // Match C*X + X*Y (+ Z) against X*(C+Y) (+ Z). Explicit
+  // constants are interned by width and full value. Only the
+  // implicit coefficient of a bare X needs a literal scan.
+  bool factoredField(SymRef L, SymRef R) {
+    auto A = Ctx.operands(L);
+    if (A.size() != 2 && A.size() != 3)
+      return false;
+    if (A.size() == 3) {
+      if (Ctx.op(R) != SymOp::Add || Ctx.numOperands(R) != 2)
+        return false;
+    } else if (Ctx.op(R) != SymOp::Mul)
+      return false;
+    if (!Proof.consume(2 * A.size() * (A.size() - 1)))
+      return false;
+    for (unsigned I = 0; I < A.size(); ++I) {
+      auto M = A[I];
+      if (Ctx.op(M) != SymOp::Mul || Ctx.numOperands(M) != 2)
+        continue;
+      for (unsigned J = 0; J < A.size(); ++J) {
+        if (J == I)
+          continue;
+        auto X = A[J], Product = R;
+        if (A.size() == 3) {
+          auto Rest = A[A.size() - I - J];
+          auto B = Ctx.operands(R);
+          if (B[0] != Rest && B[1] != Rest)
+            continue;
+          Product = B[B[0] == Rest ? 1 : 0];
+        }
+        if (Ctx.op(Product) != SymOp::Mul || Ctx.numOperands(Product) != 2)
+          continue;
+        SymRef Coefficient;
+        if (Ctx.op(X) == SymOp::Mul && Ctx.numOperands(X) == 2 &&
+            Ctx.isConst(Ctx.operand(X, 0))) {
+          if (!visit())
+            return false;
+          Coefficient = Ctx.operand(X, 0);
+          X = Ctx.operand(X, 1);
+        }
+        auto F = Ctx.operands(M), G = Ctx.operands(Product);
+        if ((F[0] != X && F[1] != X) || (G[0] != X && G[1] != X))
+          continue;
+        auto Y = F[F[0] == X ? 1 : 0], S = G[G[0] == X ? 1 : 0];
+        if (Ctx.op(S) != SymOp::Add || Ctx.numOperands(S) != 2 ||
+            Ctx.operand(S, 1) != Y || !Ctx.isConst(Ctx.operand(S, 0)))
+          continue;
+        auto K = Ctx.operand(S, 0);
+        if (Coefficient
+                ? Coefficient == K
+                : Proof.consume(llvm::APInt::getNumWords(Ctx.width(S))) &&
+                      Ctx.constValue(K).isOne())
+          return true;
+      }
+    }
+    return false;
+  }
+
+  // Verify the high window against its actual source. For scaled
+  // terms every coefficient bit matters; for a sign fill the precise
+  // bit and the original variable matter, including nested extracts.
+  bool projectedField(SymRef Slice, SymRef Out) {
+    auto Source = Ctx.operand(Slice, 0);
+    if (Ctx.width(Source) > Width || !Proof.consume(8))
+      return false;
+    const auto Shift = Ctx.node(Slice).Aux;
+    auto Scaled = [&](SymRef P, SymRef X) {
+      if (Ctx.op(P) != SymOp::Mul || Ctx.numOperands(P) != 2)
+        return false;
+      auto K = Ctx.operand(P, 0), E = Ctx.operand(P, 1);
+      if (!Ctx.isConst(K) || Ctx.op(E) != Ctx.op(X) ||
+          (Ctx.op(E) != SymOp::ZExt && Ctx.op(E) != SymOp::SExt) ||
+          Ctx.width(Ctx.operand(X, 0)) > Ctx.width(Slice))
+        return false;
+      // For 2^N with N below Shift the slice drops Shift-N low bits.
+      // The retained suffix must reach the original sign bit. Derive
+      // the drop from the widths, then check both offsets independently.
+      auto Input = Ctx.operand(E, 0), Part = Ctx.operand(X, 0);
+      auto Exponent = Shift;
+      if (Part != Input) {
+        if (Ctx.op(Part) != SymOp::Extract ||
+            Ctx.width(Part) >= Ctx.width(Input) || !visit())
+          return false;
+        const auto Skip = Ctx.width(Input) - Ctx.width(Part);
+        if (Skip > Shift)
+          return false;
+        Exponent -= Skip;
+        uint64_t Offset = Skip;
+        if (Ctx.op(Input) == SymOp::Extract && Ctx.operand(Part, 0) != Input) {
+          Offset += Ctx.node(Input).Aux;
+          Input = Ctx.operand(Input, 0);
+        }
+        if (Ctx.operand(Part, 0) != Input || Ctx.node(Part).Aux != Offset)
+          return false;
+      }
+      if (!Proof.consume(2 * llvm::APInt::getNumWords(Ctx.width(P))))
+        return false;
+      auto Scale = Ctx.constValue(K);
+      return Scale.isPowerOf2() && Scale.countr_zero() == Exponent;
+    };
+    if (Ctx.op(Source) == SymOp::Mul)
+      return Scaled(Source, Out);
+    if (Ctx.op(Source) != SymOp::Xor || Ctx.numOperands(Source) != 2)
+      return false;
+    auto P = Ctx.operand(Source, 0), Fill = Ctx.operand(Source, 1);
+    if (Ctx.op(P) != SymOp::Mul)
+      std::swap(P, Fill);
+    if (Ctx.op(Fill) == SymOp::ZExt)
+      return Shift >= Ctx.width(Ctx.operand(Fill, 0)) && Scaled(P, Out);
+    auto Result = Ctx.operand(Out, 0);
+    if (Ctx.op(Fill) != SymOp::SExt || Ctx.op(Result) != SymOp::Xor ||
+        Ctx.numOperands(Result) != 2 || Ctx.width(Slice) != Ctx.width(Result))
+      return false;
+    auto Y = Ctx.operand(Fill, 0);
+    // A window starting on the sign bit already consists of sign copies.
+    if (Shift < Ctx.width(Y) - 1)
+      return false;
+    auto Base = Y;
+    uint64_t Top = Ctx.width(Y) - 1;
+    if (Ctx.op(Y) == SymOp::Extract) {
+      Base = Ctx.operand(Y, 0);
+      Top += Ctx.node(Y).Aux;
+    }
+    auto Parts = Ctx.operands(Result);
+    for (unsigned I = 0; I < 2; ++I) {
+      if (Ctx.op(Parts[I]) != SymOp::SExt)
+        continue;
+      auto Sign = Ctx.operand(Parts[I], 0);
+      if (Ctx.width(Sign) == 1 && Ctx.op(Sign) == SymOp::Extract &&
+          Ctx.operand(Sign, 0) == Base && Ctx.node(Sign).Aux == Top &&
+          Scaled(P, Parts[1 - I]))
+        return true;
+    }
+    return false;
+  }
+
+  // Check changed fields by congruence, not by trusting the rewriting
+  // pass. A new arithmetic input may reuse an old column only after
+  // proving equality of the complete words.
+  bool sameField(SymRef L, SymRef R, unsigned Depth = MaxDegree) {
+    if (L == R)
+      return true;
+    if (!Depth || Ctx.width(L) != Ctx.width(R) || Ctx.width(L) > Width ||
+        !visit())
+      return false;
+    auto Op = Ctx.op(L);
+    if ((Op == SymOp::SExt || Op == SymOp::ZExt) && Ctx.op(R) == Op) {
+      auto A = Ctx.operand(L, 0), B = Ctx.operand(R, 0);
+      if (Ctx.op(A) == SymOp::Extract && projectedField(A, R))
+        return true;
+      return sameField(A, B, Depth - 1);
+    }
+    if (Op == SymOp::Not && Ctx.op(R) == Op)
+      return sameField(Ctx.operand(L, 0), Ctx.operand(R, 0), Depth - 1);
+    if (Op == SymOp::Add && factoredField(L, R))
+      return true;
+    if ((Op != SymOp::Add && Op != SymOp::And && Op != SymOp::Or &&
+         Op != SymOp::Xor) ||
+        Op != Ctx.op(R))
+      return false;
+    auto A = Ctx.operands(L), B = Ctx.operands(R);
+    if (A.size() != B.size() || A.size() > MaxDegree ||
+        !Proof.consume(A.size() * A.size()))
+      return false;
+    static_assert(MaxDegree <= std::numeric_limits<unsigned>::digits);
+    unsigned Taken = 0;
+    for (auto X : A) {
+      unsigned I = 0;
+      for (; I < B.size(); ++I)
+        if (!(Taken & (1u << I)) && sameField(X, B[I], Depth - 1))
+          break;
+      if (I == B.size())
+        return false;
+      Taken |= 1u << I;
+    }
+    return true;
+  }
+
   bool column(SymRef V, uint64_t &Bits, unsigned Depth = 0,
-              llvm::SmallVectorImpl<SymRef> *Shifts = nullptr) {
+              llvm::SmallVectorImpl<SymRef> *Shifts = nullptr,
+              bool Fields = false) {
     if (Depth >= limits::kMaxBooleanBoundaryNodes || !visit() ||
         Ctx.width(V) != Width)
       return false;
@@ -3857,8 +4035,8 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
       }
       if (Op == SymOp::Shl || Op == SymOp::LShr || Op == SymOp::AShr) {
         uint64_t Value, Count;
-        if (!column(Ctx.operand(V, 0), Value, Depth + 1, Shifts) ||
-            !column(Ctx.operand(V, 1), Count, Depth + 1, Shifts))
+        if (!column(Ctx.operand(V, 0), Value, Depth + 1, Shifts, Fields) ||
+            !column(Ctx.operand(V, 1), Count, Depth + 1, Shifts, Fields))
           return false;
         Bits = Op == SymOp::AShr ? Value : Value & ~Count;
         if (Op != SymOp::AShr && Shifts && Shifts->size() < ColumnAtoms &&
@@ -3884,7 +4062,13 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
                Ctx.op(X) == Op && Ctx.operand(X, 0) == Ctx.operand(V, 0) &&
                sameCount(Ctx.operand(X, 1), Ctx.operand(V, 1));
       };
-      const auto I = size_t(llvm::find_if(Names, Same) - Names.begin());
+      auto Found = llvm::find_if(Names, Same);
+      if constexpr (Opaque && !LowBit) {
+        if (Fields && Found == Names.end())
+          Found =
+              llvm::find_if(Names, [&](SymRef X) { return sameField(X, V); });
+      }
+      const auto I = size_t(Found - Names.begin());
       if (I == Names.size()) {
         if (I >= MaxInputs)
           return false;
@@ -3893,7 +4077,7 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
       // Alternating runs of 2^I bits. All assignments occur together.
       Bits = UINT64_MAX / ((uint64_t(1) << (1u << I)) + 1);
     } else if (Op == SymOp::Not) {
-      if (!column(Ctx.operand(V, 0), Bits, Depth + 1, Shifts))
+      if (!column(Ctx.operand(V, 0), Bits, Depth + 1, Shifts, Fields))
         return false;
       Bits = ~Bits;
     } else {
@@ -3902,7 +4086,7 @@ template <bool Opaque, bool LowBit = false> struct ProofColumns {
       Bits = Op == SymOp::And ? ~uint64_t{0} : 0;
       for (auto X : Ctx.operands(V)) {
         uint64_t B;
-        if (!column(X, B, Depth + 1, Shifts))
+        if (!column(X, B, Depth + 1, Shifts, Fields))
           return false;
         if (Op == SymOp::And)
           Bits &= B;
@@ -4424,7 +4608,7 @@ struct GateIdentity : ProofColumns<true> {
   // Strip the exact top-level multiset U + V from S. An arithmetic
   // input inside a gate can have become several summands outside it.
   // The sole unmatched summand, if allowed, must be checked separately.
-  bool strip(SymRef S, SymRef U, SymRef V, SymRef &Extra) {
+  bool strip(SymRef S, SymRef U, SymRef V, SymRef &Extra, bool Fields = false) {
     auto List = [&](const SymRef &R) -> llvm::ArrayRef<SymRef> {
       if (!R)
         return {};
@@ -4439,6 +4623,8 @@ struct GateIdentity : ProofColumns<true> {
     for (auto Side : {A, B})
       for (auto X : Side) {
         auto I = llvm::find(Left, X);
+        if (I == Left.end() && Fields)
+          I = llvm::find_if(Left, [&](SymRef R) { return sameField(X, R); });
         if (I == Left.end())
           return false;
         *I = Left.back();
@@ -4768,8 +4954,14 @@ struct GateIdentity : ProofColumns<true> {
         return false;
       Extra = {};
     }
-    if (U && !strip(Out, U, V, Extra))
-      return !V && transfer(P, L, K, R, U, Out);
+    if (U && !strip(Out, U, V, Extra)) {
+      if (!V)
+        return transfer(P, L, K, R, U, Out);
+      // The two survivors may share a factor in Out. Prove the
+      // cancellation at full width before checking their sum.
+      return product(U, 2) && product(V, 2) && Proof.consume(Words) &&
+             Ctx.isConstOnes(K) && equal(L, R) && unscaled(U, V, Out);
+    }
     if (weight(K, Extra, L, P) && equal(L, R))
       return true;
     if (!Extra || !product(Extra, 2))
@@ -4883,8 +5075,10 @@ struct GateIdentity : ProofColumns<true> {
         return false;
       Result.append(F.begin(), F.end());
     }
-    auto Take = [](Summands &Parts, SymRef R) {
+    auto Take = [&](Summands &Parts, SymRef R, bool Fields) {
       auto Pos = llvm::find(Parts, R);
+      if (Pos == Parts.end() && Fields)
+        Pos = llvm::find_if(Parts, [&](SymRef T) { return sameField(R, T); });
       if (Pos == Parts.end())
         return false;
       *Pos = Parts.back();
@@ -4892,11 +5086,11 @@ struct GateIdentity : ProofColumns<true> {
       return true;
     };
     for (auto V : X) {
-      if (!Take(Rest, V)) {
+      if (!Take(Rest, V, /*Fields=*/false)) {
         if (Left)
           return false;
         Left = V;
-      } else if (Out && !Take(Result, V)) {
+      } else if (Out && !Take(Result, V, /*Fields=*/true)) {
         if (!Top)
           return false;
         // The result no longer carries this factor. Its low bit must
@@ -4912,10 +5106,11 @@ struct GateIdentity : ProofColumns<true> {
       return false;
     const auto Right = Rest.front();
     Pieces Row;
+    bool ReadFields = false;
     auto Append = [&](SymRef V, SymRef Scale, bool Subtract) {
       uint64_t Bits = UINT64_MAX;
       if (V) {
-        if (!column(V, Bits))
+        if (!column(V, Bits, 0, nullptr, ReadFields))
           return false;
       } else {
         // A bare coefficient K is (-K) times the all-ones word.
@@ -4926,12 +5121,15 @@ struct GateIdentity : ProofColumns<true> {
     };
     if (!Append(Left, K, false) || !Append(Right, H, false))
       return false;
-    auto Sub = [&](SymRef V) {
+    // Source gates bind the opaque words. Only the output can
+    // reuse those bindings through a checked field transformation.
+    ReadFields = true;
+    auto ReadTerm = [&](SymRef V, bool Subtract) {
       if (Ctx.isConst(V))
-        return Append({}, V, true);
+        return Append({}, V, Subtract);
       if (product(V, 2) && Ctx.isConst(Ctx.operand(V, 0)))
-        return Append(Ctx.operand(V, 1), Ctx.operand(V, 0), true);
-      return Append(V, {}, true);
+        return Append(Ctx.operand(V, 1), Ctx.operand(V, 0), Subtract);
+      return Append(V, {}, Subtract);
     };
     auto ReadResult = [&]() {
       if (!Out)
@@ -4939,7 +5137,11 @@ struct GateIdentity : ProofColumns<true> {
       if (Result.empty())
         return Append({}, D, true);
       auto V = Result.front();
-      if (Ctx.op(V) != SymOp::Add)
+      const bool Inverted = Ctx.op(V) == SymOp::Not;
+      auto Sum = Inverted ? Ctx.operand(V, 0) : V;
+      // Keep an already bound arithmetic input opaque on both sides.
+      if (Ctx.op(Sum) != SymOp::Add ||
+          (Inverted && llvm::is_contained(Names, Sum)))
         return Append(V, D, true);
       // Addition can flatten either opaque input. Recover its entire
       // multiset before reading a possible residual summand.
@@ -4948,12 +5150,25 @@ struct GateIdentity : ProofColumns<true> {
           continue;
         auto U = Ctx.operand(G, 0), T = Ctx.operand(G, 1);
         SymRef Extra;
-        if (strip(V, U, T, Extra) && (!D || !Extra))
-          return Append(U, D, true) && Append(T, D, true) &&
-                 (!Extra || Sub(Extra));
+        if (!strip(Sum, U, T, Extra, /*Fields=*/true) ||
+            (Extra && (D || Inverted)))
+          continue;
+        // Subtracting D*~(U+T) adds D*U, D*T and the constant D.
+        if (Inverted)
+          return Append(U, D, false) && Append(T, D, false) &&
+                 Append({}, D, false);
+        return Append(U, D, true) && Append(T, D, true) &&
+               (!Extra || ReadTerm(Extra, true));
       }
-      return !D && Ctx.numOperands(V) <= MaxDegree &&
-             llvm::all_of(Ctx.operands(V), Sub);
+      if (Inverted)
+        return Append(V, D, true);
+      // A minus on the entire residual product reverses every term.
+      // No other explicit scale can be distributed without multiplying.
+      if (Ctx.numOperands(V) > MaxDegree ||
+          (D && (!Proof.consume(Words) || !Ctx.isConstOnes(D))))
+        return false;
+      return llvm::all_of(Ctx.operands(V),
+                          [&](SymRef T) { return ReadTerm(T, !D); });
     };
     if (!ReadResult())
       return false;

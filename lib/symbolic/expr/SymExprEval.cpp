@@ -1281,11 +1281,41 @@ void rotateWide(llvm::APInt &Out, const llvm::APInt &X, unsigned Right) {
   Out = llvm::APInt(Width, Storage);
 }
 
+// Small signed digits and high windows often leave the middle of a
+// multiplier filled with zeroes or ones. In base B = 2^64, a run of
+// ones in limbs [1, End) contributes B^End - B. No higher limb of
+// either product can affect the requested prefix.
+bool multiplyFilledPrefix(uint64_t *Out, const uint64_t *A, const uint64_t *B,
+                          unsigned Words) {
+  const auto Fill = B[1];
+  if (Fill && Fill != UINT64_MAX)
+    return false;
+  unsigned End = 2;
+  while (End < Words && B[End] == Fill)
+    ++End;
+  // The high window may straddle a limb boundary.
+  if (Words - End > 2)
+    return false;
+  llvm::APInt::tcMultiplyPart(Out, A, B[0], 0, Words, Words, false);
+  if (Fill)
+    llvm::APInt::tcSubtract(Out + 1, A, 0, Words - 1);
+  for (unsigned I = End; I < Words; ++I) {
+    // B[End] differs from Fill, so adding the carry cannot overflow.
+    const auto K = B[I] + (Fill && I == End);
+    llvm::APInt::tcMultiplyPart(Out + I, A, K, 0, Words - I, Words - I, true);
+  }
+  return true;
+}
+
 // Compute only columns that survive truncation. Out is disjoint from both
 // inputs; the inputs may coincide for a square. Non-word-aligned top bits
 // are masked by the APInt constructor or insertBits at the caller.
 void multiplyPrefix(uint64_t *Out, const uint64_t *A, const uint64_t *B,
                     unsigned Words) {
+  if (Words >= ::neverd::limits::symbolic::kSymExprMinMultiLimbProductWords &&
+      (multiplyFilledPrefix(Out, A, B, Words) ||
+       multiplyFilledPrefix(Out, B, A, Words)))
+    return;
 #if defined(__SIZEOF_INT128__)
   using Wide = __uint128_t;
   unsigned Left = Words, Right = Words;

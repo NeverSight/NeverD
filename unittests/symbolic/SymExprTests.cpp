@@ -3649,6 +3649,37 @@ TEST(SymExpr, BinaryProductsPreserveOpaqueOperandsAndModularOverflow) {
   }
 }
 
+TEST(SymExpr, WideProductsKeepInteriorFillAndHighLimbChanges) {
+  for (unsigned W : {1984u, 1985u, 2048u, 2049u, 4097u, 4101u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    SymEvalPlan Product(C, C.mkMul(X, Y));
+    const unsigned N = llvm::APInt::getNumWords(W);
+    const std::vector<uint64_t> Words(N, 0xfedcba9876543211ULL);
+    const llvm::APInt Dense(W, Words);
+    // Four copies square the same prefix twice before restoring the scale.
+    const auto Scale = Dense.shl(65);
+    SymEvalPlan Power(C, C.mkMul({C.mkConst(Scale), X, X, X, X}));
+    for (auto V : {llvm::APInt(W, UINT64_MAX), -llvm::APInt(W, 3),
+                   -llvm::APInt::getOneBitSet(W, 64)}) {
+      SCOPED_TRACE(V.getRawData()[0]);
+      // Break the fill one limb at a time, then disturb the interior.
+      // Flipping bit zero of an all-ones limb leaves UINT64_MAX - 1.
+      for (unsigned High : {0u, 1u, 2u, 3u, N / 2}) {
+        SCOPED_TRACE(High);
+        if (High)
+          V.flipBit(64 * (N - High));
+        const auto Expected = Dense * V;
+        EXPECT_EQ(Product.eval({Dense, V}), Expected);
+        EXPECT_EQ(Product.eval({V, Dense}), Expected);
+        const auto Square = V * V;
+        EXPECT_EQ(Power.eval({V}), Scale * Square * Square);
+      }
+    }
+  }
+}
+
 TEST(SymExpr, WidePrefixPlansRetainCarriesSignsAndSharedHighUses) {
   constexpr unsigned Width = 1031;
   SymContext C;

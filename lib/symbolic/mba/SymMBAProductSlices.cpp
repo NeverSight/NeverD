@@ -6742,10 +6742,10 @@ struct GateFields {
            directField(Ctx, Ctx.operand(Y, 0));
   }
 
-  // extract((2^L * extend(x)) ^ extend(y), L, N) observes
-  // the low N bits of x and only the fill of y when L >= width(y).
-  // Match the entire scale, including any partial last limb.
-  SymRef projectScale(SymRef V) {
+  // A slice at L of (2^S * extend(x)) ^ extend(y) can
+  // start inside x. Remove exactly L-S discarded bits, keeping
+  // the original extension. A sign fill includes its sign bit.
+  SymRef projectScale(SymRef V, bool Paired = false) {
     auto A = Ctx.operand(V, 0);
     const auto Width = Ctx.width(V);
     const auto Low = Ctx.node(V).Aux;
@@ -6757,7 +6757,8 @@ struct GateFields {
       A = Ctx.operand(A, 1);
       if (Ctx.op(A) != SymOp::Mul)
         std::swap(A, Fill);
-      if (!directField(Ctx, Fill) || Low < Ctx.width(Ctx.operand(Fill, 0)))
+      if (!directField(Ctx, Fill) ||
+          Low < Ctx.width(Ctx.operand(Fill, 0)) - (Ctx.op(Fill) == SymOp::SExt))
         return V;
     }
     if (Ctx.op(A) != SymOp::Mul || Ctx.numOperands(A) != 2)
@@ -6766,16 +6767,37 @@ struct GateFields {
     if (!Ctx.isConst(K) || !directField(Ctx, Ext))
       return V;
     auto X = Ctx.operand(Ext, 0);
-    if (Ctx.width(X) > Width)
-      return V;
     const auto Words = Ctx.constWords(K);
-    const size_t Work = gateRowWork(Words.size()) + (Fill ? 6 : 3);
+    // For a prebound pair the caller already reserves both extended
+    // outputs. Only the scale needs a full scan; the two operands of
+    // the XOR are built at the width of the extracted slice.
+    const size_t Rows =
+        Paired ? llvm::divideCeil(Words.size(), limits::kWideMaskBlockLimbs) +
+                     2 * llvm::divideCeil(llvm::APInt::getNumWords(Width),
+                                          limits::kWideMaskBlockLimbs)
+               : gateRowWork(Words.size());
+    const size_t Work = Rows + (Fill ? 6 : 3);
     if (!Budget.canConsume(Parents + Work))
       return V;
     Budget.consume(Work);
-    for (size_t I = 0; I < Words.size(); ++I)
-      if (Words[I] != (I == Low / 64 ? uint64_t{1} << (Low % 64) : 0))
+    // The multiplier must have one set bit over its entire width.
+    size_t S = 0;
+    bool Found = false;
+    for (size_t I = 0; I < Words.size(); ++I) {
+      if (!Words[I])
+        continue;
+      if (Found || !std::has_single_bit(Words[I]))
         return V;
+      Found = true;
+      S = 64 * I + std::countr_zero(Words[I]);
+    }
+    if (!Found || S > Low || Low - S >= Ctx.width(X))
+      return V;
+    const auto Skip = unsigned(Low - S);
+    if (Ctx.width(X) - Skip > Width)
+      return V;
+    if (Skip)
+      X = Ctx.mkExtract(X, Skip, Ctx.width(X) - Skip);
     auto R = Ctx.op(Ext) == SymOp::ZExt ? Ctx.mkZExt(X, Width)
                                         : Ctx.mkSExt(X, Width);
     if (Fill && Ctx.op(Fill) == SymOp::SExt) {
@@ -6804,30 +6826,53 @@ struct GateFields {
       // the observed bit back to the width of the original mask.
       return Ctx.mkZExt(Ctx.mkExtract(A, 0, 1), Ctx.width(V));
     }
-    if (Ctx.op(V) != SymOp::Add || N > 3)
+    if (Ctx.op(V) != SymOp::Add || N > 3 ||
+        llvm::any_of(Ctx.operands(V),
+                     [&](SymRef X) { return Ctx.numOperands(X) > Max; }))
       return V;
     for (auto T : Ctx.operands(V)) {
       if (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) != 2 ||
           Ctx.isConst(Ctx.operand(T, 0)))
         continue;
       for (auto X : Ctx.operands(T)) {
-        if (!extension(Ctx, X) || !llvm::is_contained(Ctx.operands(V), X))
+        if (!extension(Ctx, X))
           continue;
         auto Y = Ctx.operand(T, Ctx.operand(T, 0) == X ? 1 : 0);
         if (!extension(Ctx, Y))
           continue;
+        SymRef Term, Scale;
+        for (auto A : Ctx.operands(V)) {
+          if (A == X) {
+            Term = A;
+            break;
+          }
+          if (scaledAtom(Ctx, A) && Ctx.operand(A, 1) == X) {
+            Term = A;
+            Scale = Ctx.operand(A, 0);
+            break;
+          }
+        }
+        if (!Term)
+          continue;
         const auto Width = Ctx.width(V);
-        const size_t Work =
-            2 * N + gateRowWork(llvm::APInt::getNumWords(Width));
+        const size_t Words = llvm::APInt::getNumWords(Width);
+        // Even an interned scale with a zero low limb can require a
+        // complete zero check when the builder reads it again.
+        const size_t Check =
+            !Scale ? gateRowWork(Words)
+            : Ctx.constWords(Scale).front()
+                ? 0
+                : llvm::divideCeil(Words, limits::kWideMaskBlockLimbs);
+        const size_t Work = 2 * N + Check;
         if (!Budget.canConsume(Work + Parents))
           return V;
         Budget.consume(Work);
-        // X and X*Y came from different input terms, after an
-        // extraction discarded the high half of a shifted addend.
+        // C*X + X*Y = X*(C+Y), at the width inside the extension.
+        // Reuse even a very wide coefficient without inspecting its value.
         List Rest(Ctx.operands(V));
-        Rest.erase(llvm::find(Rest, X));
+        Rest.erase(llvm::find(Rest, Term));
         auto At = llvm::find(Rest, T);
-        *At = Ctx.mkMul(X, Ctx.mkAdd(Ctx.mkOne(Width), Y));
+        *At = Ctx.mkMul(X, Ctx.mkAdd(Scale ? Scale : Ctx.mkOne(Width), Y));
         return Rest.size() == 1 ? Rest.front() : Ctx.mkAdd(Rest);
       }
     }
@@ -6898,6 +6943,99 @@ struct GateFields {
     }
     return Remember(R);
   }
+
+  // When both a scaled slice and an extended product sum survive
+  // the join, bind them before flattening the axes. This avoids
+  // walking every copy of the same expression in the rebuilt gate.
+  struct Pair {
+    Entry Slice, Sum;
+    void field(const SymContext &Ctx, SymRef V) {
+      if (!extension(Ctx, V))
+        return;
+      auto X = Ctx.operand(V, 0);
+      if (Ctx.op(X) == SymOp::Extract &&
+          Ctx.op(Ctx.operand(X, 0)) == SymOp::Xor)
+        Slice.Input = V;
+      if (Ctx.op(X) != SymOp::Add || Ctx.numOperands(X) > 3)
+        return;
+      // Competing products or compound residuals can profit from the
+      // general descent. Do not commit to a single shared factor there.
+      SymRef Product;
+      for (auto T : Ctx.operands(X)) {
+        if (directField(Ctx, T) ||
+            (scaledAtom(Ctx, T) && directField(Ctx, Ctx.operand(T, 1))))
+          continue;
+        if (Product || Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) != 2 ||
+            !directField(Ctx, Ctx.operand(T, 0)) ||
+            !directField(Ctx, Ctx.operand(T, 1)))
+          return;
+        Product = T;
+      }
+      if (!Product)
+        return;
+      for (auto T : Ctx.operands(X)) {
+        auto A = scaledAtom(Ctx, T) ? Ctx.operand(T, 1) : T;
+        if (llvm::is_contained(Ctx.operands(Product), A)) {
+          Sum.Input = V;
+          return;
+        }
+      }
+    }
+    bool find(const SymContext &Ctx, llvm::ArrayRef<SymRef> Factors,
+              SymRef Gate) {
+      if (Ctx.numOperands(Gate) != 2)
+        return false;
+      for (auto T : Factors)
+        field(Ctx, T);
+      for (auto X : Ctx.operands(Gate)) {
+        if (Ctx.op(X) == SymOp::Not)
+          X = Ctx.operand(X, 0);
+        if (Ctx.op(X) == SymOp::Add && Ctx.numOperands(X) == 2) {
+          for (auto T : Ctx.operands(X)) {
+            if (Ctx.numOperands(T) > Max)
+              return false;
+            field(Ctx, T);
+          }
+        } else
+          field(Ctx, X);
+      }
+      return Slice.Input && Sum.Input;
+    }
+    bool fold(SymContext &Ctx, WorkBudget &Budget, size_t Bytes) {
+      // Two extensions, two sums, two complements, a gate and its sign.
+      constexpr size_t Rebuilds = 8;
+      if (Bytes < sizeof(GateFields) + sizeof(List) ||
+          !Budget.canConsume(Rebuilds))
+        return false;
+      GateFields Pass{Ctx, Budget, 0, Ctx.width(Sum.Input), Rebuilds};
+      auto X = Ctx.operand(Slice.Input, 0), Y = Ctx.operand(Sum.Input, 0);
+      auto A = Pass.projectScale(X, /*Paired=*/true);
+      if (A == X)
+        return false;
+      auto B = Pass.simplify(Y);
+      if (B == Y)
+        return false;
+      Budget.consume(Rebuilds);
+      Slice.Output = Ctx.rebuild(Slice.Input, {A});
+      Sum.Output = Ctx.rebuild(Sum.Input, {B});
+      return readingCost(Ctx, Slice.Output) < readingCost(Ctx, Slice.Input) &&
+             readingCost(Ctx, Sum.Output) < readingCost(Ctx, Sum.Input);
+    }
+    SymRef replace(SymRef T) const {
+      return T == Slice.Input ? Slice.Output : T == Sum.Input ? Sum.Output : T;
+    }
+    SymRef axis(SymContext &Ctx, SymRef V) const {
+      bool Inv = Ctx.op(V) == SymOp::Not;
+      auto A = Inv ? Ctx.operand(V, 0) : V;
+      auto Out = replace(A);
+      if (Ctx.op(A) == SymOp::Add && Ctx.numOperands(A) == 2) {
+        auto X = Ctx.operand(A, 0), Y = Ctx.operand(A, 1);
+        if (replace(X) != X || replace(Y) != Y)
+          Out = Ctx.mkAdd(replace(X), replace(Y));
+      }
+      return Out == A ? V : Inv ? Ctx.mkNot(Out) : Out;
+    }
+  };
 
   static SymRef finish(SymContext &Ctx, SymRef V, WorkBudget &Budget,
                        size_t Bytes, bool &Shifted) {
@@ -7106,6 +7244,18 @@ SymRef retainGateRows(SymContext &Ctx, SymRef Root, SymRef A, SymRef B,
   return Out;
 }
 
+// The largest intermediate on a two-scale carry row is a sum,
+// difference or doubled coefficient, possibly negated. Leave two
+// sign bits free. Check every high limb, including a partial last one.
+bool compactGateScale(const SymContext &Ctx, SymRef K) {
+  auto A = Ctx.constWords(K);
+  auto Fill = (A.front() >> 63) ? UINT64_MAX : uint64_t{0};
+  auto Top = llvm::maskTrailingOnes<uint64_t>((Ctx.width(K) - 1) % 64 + 1);
+  return A.back() == (Fill & Top) &&
+         llvm::all_of(A.drop_front().drop_back(),
+                      [=](uint64_t X) { return X == Fill; });
+}
+
 // Two high-degree products can differ by just one bitwise column.
 // In P*(K*L + H*R), P need not be odd or independent of either gate.
 // Never divide by it. Keep every occurrence and any third term intact.
@@ -7201,22 +7351,45 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
       return Retain();
   }
 
+  GateFields::Pair Fields;
+  const bool Coupled = !Budget.unlimited() && !Inverse &&
+                       Fields.find(Ctx, P, Same ? Gates.body(L) : R);
+
   // Price the ordered scans and gate edges before reading the scales.
   // A missing literal is one. Every decision below is made on complete
   // words: in particular 2*K == H need not imply K == unsigned(H)/2.
   const size_t Words = llvm::APInt::getNumWords(W);
   const size_t Edges =
       12 + 4 * P.size() + Ctx.numOperands(U) + Ctx.numOperands(V) + Gates.Extra;
-  const size_t Work =
-      Edges + (Inverse || (!Same && K) ? 3 : 2) * gateRowWork(Words);
   size_t Slots = 2 * sizeof(List) + Edges * sizeof(SymRef);
-  if (Slots > Bytes || Words > (Bytes - Slots) / (8 * sizeof(uint64_t)) ||
-      !Budget.canConsume(Work))
+  if (Slots > Bytes || Words > (Bytes - Slots) / (8 * sizeof(uint64_t)))
+    return {};
+  const size_t Blocks = llvm::divideCeil(Words, limits::kWideMaskBlockLimbs);
+  bool Compact = false;
+  auto Fits = [&](SymRef V) {
+    return llvm::APInt(64, Ctx.constWords(V).front()).isSignedIntN(62);
+  };
+  if (Coupled && !Same && K && H && W > 64 && Fits(K) && Fits(H) &&
+      Budget.canConsume(Edges + 3 * Blocks)) {
+    // Read each coefficient once, rather than creating several wide
+    // temporaries. A failed sign check still pays for both reads.
+    Budget.consume(2 * Blocks);
+    Compact = compactGateScale(Ctx, K) && compactGateScale(Ctx, H);
+  }
+  const size_t Work = Edges + (Compact ? Blocks
+                                       : (Inverse || (!Same && K) ? 3 : 2) *
+                                             gateRowWork(Words));
+  if (!Budget.canConsume(Work))
     return {};
   Budget.consume(Work);
   Held = Slots + 3 * Words * sizeof(uint64_t);
   auto Scale = [&](SymRef C) {
+    if (Compact)
+      return llvm::APInt(64, Ctx.constWords(C).front());
     return C ? Ctx.constValue(C) : llvm::APInt(W, 1);
+  };
+  auto Literal = [&](const llvm::APInt &X) {
+    return Compact ? Ctx.mkConst(X.sext(W)) : Ctx.mkConst(X);
   };
   auto Delta = Scale(K), Other = Scale(H);
   enum class Basis { Empty, Bias, Sum, Parity, Borrow, Union, Neither };
@@ -7302,6 +7475,32 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
              (Ctx.constWords(Ctx.operand(V, 0)).front() & 1);
     });
   }
+  bool Projected = false;
+  if (Coupled &&
+      ((Same && !Delta.isZero()) || Scaled || How == Basis::Union ||
+       How == Basis::Neither) &&
+      Fields.fold(Ctx, Budget, Bytes - Slots - 8 * Words * sizeof(uint64_t))) {
+    for (auto &T : Common)
+      T = Fields.replace(T);
+    if (Same) {
+      auto Gate = Gates.body(L);
+      auto X = Ctx.operand(Gate, 0), Y = Ctx.operand(Gate, 1);
+      auto First = Fields.axis(Ctx, X), Second = Fields.axis(Ctx, Y);
+      auto Changed = Ctx.rebuild(Gate, {First, Second});
+      L = Gate == L ? Changed : Ctx.mkNot(Changed);
+    } else {
+      const auto X = Gates.X, Y = Gates.Y;
+      Gates.X = Fields.axis(Ctx, X);
+      Gates.Y = Fields.axis(Ctx, Y);
+      // A flattened sum exposes individual fields; a complement
+      // keeps the rebuilt axis as one summand.
+      for (auto &T : Sum)
+        T = T == X ? Gates.X : T == Y ? Gates.Y : Fields.replace(T);
+      if (How == Basis::Union || How == Basis::Neither)
+        R = Ctx.mkAnd(Gates.X, Gates.Y);
+    }
+    Projected = true;
+  }
   const auto OriginalTail = Tail;
   Tail = shortenGateTail(Ctx, Tail, Budget,
                          Bytes - Slots - 4 * Words * sizeof(uint64_t));
@@ -7310,7 +7509,7 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   case Basis::Empty:
     break;
   case Basis::Bias:
-    Base = Ctx.mkConst(Other);
+    Base = Literal(Other);
     break;
   case Basis::Sum:
     Base = Ctx.mkAdd(Sum);
@@ -7344,7 +7543,7 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         Other.isAllOnes() && Budget.canConsume(Cost)) {
       Budget.consume(Cost);
       Delta.negate();
-      K = Ctx.mkConst(Delta);
+      K = Literal(Delta);
       Other.negate();
       Subtract = true;
     }
@@ -7367,7 +7566,7 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     if (K)
       Base = Ctx.mkMul(K, Base);
   } else if (!Delta.isZero()) {
-    auto Extra = Delta.isOne() ? L : Ctx.mkMul(Ctx.mkConst(Delta), L);
+    auto Extra = Delta.isOne() ? L : Ctx.mkMul(Literal(Delta), L);
     Base = Base ? Ctx.mkAdd(Base, Extra) : Extra;
   }
   SymRef Out;
@@ -7380,7 +7579,9 @@ SymRef joinGateRows(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     Out = Tail ? Tail : Ctx.mkZero(W);
   if (readingCost(Ctx, Out) >= readingCost(Ctx, Root))
     return {};
-  if (!Budget.unlimited()) {
+  if (Projected)
+    Status = ProductFold::Local;
+  else if (!Budget.unlimited()) {
     bool Shifted = false;
     if (Base ||
         (Tail == OriginalTail &&
@@ -8152,6 +8353,484 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   return Ctx.mkMul(Args);
 }
 
+// Match the two axes of a short multiplication directly when
+// the full expansion would not fit or must retain a correction.
+// Write A=L(A)+H(A), with H(A) a multiple of 2^D. If 2D >= W,
+// H(A)*H(B) vanishes, so either full words or their projected low
+// digits can multiply the high digits. If 2D = W-1 we must also
+// restore the high-high bit. No modular division is required.
+struct DigitPair {
+  struct Row {
+    SymRef Word, Other, Term, Shift;
+    unsigned Offset, Bits;
+    bool Signed;
+  };
+  SymContext &Ctx;
+  SymRef Root;
+  WorkBudget &Budget;
+  size_t Bytes;
+  unsigned Width = Ctx.width(Root);
+  unsigned D = 0;
+  std::array<Row, 2> Rows{};
+  unsigned Count = 0;
+  bool Padded = false;
+  llvm::SmallVector<SymRef, limits::kMaxQuadraticRowTerms> Keep{};
+  SymRef Base{};
+
+  unsigned live() const { return Width - D; }
+  uint64_t weight() const { return uint64_t{1} << D; }
+
+  uint64_t value(SymRef C) const { return Ctx.constWords(C).front(); }
+  bool mask(SymRef V) const {
+    return Ctx.op(V) == SymOp::And && Ctx.numOperands(V) == 2 &&
+           Ctx.isConst(Ctx.operand(V, 0));
+  }
+  unsigned digit(SymRef X) const {
+    if (Ctx.op(X) == SymOp::ZExt)
+      return Ctx.width(Ctx.operand(X, 0));
+    if (!mask(X))
+      return 0;
+    auto K = value(Ctx.operand(X, 0));
+    return std::has_single_bit(K + 1) ? std::countr_one(K) : 0;
+  }
+  // The requested width is supplied by the enclosing product.
+  // An extract of a bitwise expression may have been pushed down
+  // to its leaves. Bind both leaves at a zero offset.
+  bool projection(SymRef X, SymRef A) const {
+    if (X == A)
+      return true;
+    if (Ctx.op(X) == SymOp::Extract)
+      return !Ctx.node(X).Aux && Ctx.operand(X, 0) == A;
+    if (!isBitwise(Ctx.op(A)) || Ctx.op(A) != Ctx.op(X) ||
+        Ctx.numOperands(A) != 2)
+      return false;
+    const auto F = projectedVariables(Ctx, X, Width);
+    auto P = Ctx.operands(A);
+    return F[0] &&
+           ((F[0] == P[0] && F[1] == P[1]) || (F[1] == P[0] && F[0] == P[1]));
+  }
+  bool low(SymRef X, SymRef A) const {
+    if (mask(X))
+      return Ctx.operand(X, 1) == A;
+    return projection(Ctx.operand(X, 0), A);
+  }
+  bool row(SymRef T, SymRef X, SymRef Y, unsigned Bits, bool Signed) {
+    if (Count >= Rows.size())
+      return false;
+    for (auto U : {X, Y}) {
+      auto S = U;
+      uint64_t Offset = 0;
+      if (Ctx.op(S) == SymOp::Extract) {
+        Offset = Ctx.node(S).Aux;
+        S = Ctx.operand(S, 0);
+      }
+      SymRef Shift;
+      if (!Offset && (Ctx.op(S) == SymOp::LShr || Ctx.op(S) == SymOp::AShr) &&
+          Ctx.isConst(Ctx.operand(S, 1))) {
+        Shift = S;
+        Offset = value(Ctx.operand(S, 1));
+        S = Ctx.operand(S, 0);
+      }
+      // Keep the original shift. Sign fill may be visible if
+      // the source starts above the weighted column.
+      if (!Offset || Offset >= Width || Ctx.width(S) != Width ||
+          !directGate(Ctx, S))
+        continue;
+      Rows[Count++] = {S,    U == X ? Y : X, T, Shift, unsigned(Offset),
+                       Bits, Signed};
+      return true;
+    }
+    return false;
+  }
+
+  bool cross(SymRef T, bool Double = false) {
+    auto M = T;
+    const unsigned Shift = D + unsigned(Double), Live = Width - Shift;
+    const auto K = uint64_t{1} << Shift;
+    if (mask(M)) {
+      // Scale forces bits below Shift to zero, whatever the
+      // outer mask says there.
+      if ((value(Ctx.operand(M, 0)) >> Shift) !=
+          llvm::maskTrailingOnes<uint64_t>(Live))
+        return false;
+      Padded |= (value(Ctx.operand(M, 0)) & (K - 1)) != 0;
+      M = Ctx.operand(M, 1);
+    }
+    if (Ctx.op(M) != SymOp::Mul || !Ctx.isConst(Ctx.operand(M, 0)) ||
+        value(Ctx.operand(M, 0)) != K)
+      return false;
+    if (Ctx.numOperands(M) == 3)
+      return row(T, Ctx.operand(M, 1), Ctx.operand(M, 2), Live, false);
+    if (Ctx.numOperands(M) != 2)
+      return false;
+    auto A = Ctx.operand(M, 1);
+    unsigned Bits = Live;
+    const bool Signed = Ctx.op(A) == SymOp::SExt;
+    if (Signed || Ctx.op(A) == SymOp::ZExt) {
+      A = Ctx.operand(A, 0);
+      Bits = Ctx.width(A);
+    } else if (mask(A)) {
+      auto Mask = value(Ctx.operand(A, 0));
+      Padded |= (Mask >> Live) != 0;
+      Bits = std::countr_one(Mask);
+      A = Ctx.operand(A, 1);
+    }
+    // Extra input bits vanish after scaling. One missing bit
+    // needs the carry-aware correction below.
+    Padded |= Bits > Live;
+    Bits = std::min(Bits, Live);
+    if (!Bits || Bits < Live - 1)
+      return false;
+    auto product = [&](SymRef V) {
+      return Ctx.op(V) == SymOp::Mul && Ctx.numOperands(V) == 2 &&
+             row(T, Ctx.operand(V, 0), Ctx.operand(V, 1), Bits, Signed);
+    };
+    if (Ctx.op(A) != SymOp::Add)
+      return product(A);
+    return Ctx.numOperands(A) == 2 && product(Ctx.operand(A, 0)) &&
+           product(Ctx.operand(A, 1));
+  }
+
+  bool reserve(size_t Extra, bool Square = false) {
+    // Two passes, one binding per low digit and two per row,
+    // then a multiply/add pair and the correction builders.
+    const size_t Work = 2 * Ctx.numOperands(Root) + (Square ? 6 : 8) + Extra;
+    return Bytes >= sizeof(DigitPair) + Work * sizeof(SymRef) &&
+           Budget.canConsume(Work) && Budget.consume(Work);
+  }
+
+  SymRef lowWord(SymRef U) {
+    return Ctx.mkAnd(U, Ctx.mkConst(Width, weight() - 1));
+  }
+  SymRef highWord(const Row &R) {
+    return R.Shift ? R.Shift : Ctx.mkLShr(R.Word, Ctx.mkConst(Width, R.Offset));
+  }
+  bool whole(const Row &R) const { return R.Bits == live() && R.Offset == D; }
+  SymRef result() { return Keep.size() == 1 ? Keep.front() : Ctx.mkAdd(Keep); }
+
+  // One intact row restores a complete factor:
+  // L(A)L(B) + H(A)B = A L(B).
+  SymRef partial(SymRef X, SymRef Y, SymRef Residual) {
+    auto A = Rows[0], B = Rows[1];
+    const auto Live = live();
+    if (D < Live || A.Term == B.Term)
+      return {};
+    auto Matches = [&](const Row &R) {
+      return whole(R) && Ctx.width(R.Other) == Width &&
+             directGate(Ctx, R.Other) &&
+             ((low(X, R.Word) && low(Y, R.Other)) ||
+              (low(Y, R.Word) && low(X, R.Other)));
+    };
+    if (!Matches(A)) {
+      if (Residual || !Matches(B))
+        return {};
+      std::swap(A, B);
+    }
+    if (!Residual)
+      Residual = B.Term;
+    if (!low(X, A.Word) || !low(Y, A.Other))
+      std::swap(X, Y);
+    // If the other term also uses A, retain just its
+    // coefficient difference or the masked-out product bits.
+    auto T = Residual;
+    SymRef Cut;
+    if (scaledAtom(Ctx, T) && value(Ctx.operand(T, 0)) == weight() &&
+        mask(Ctx.operand(T, 1))) {
+      Cut = Ctx.operand(T, 1);
+      T = Ctx.operand(Cut, 1);
+    }
+    SymRef V;
+    const unsigned Off = Cut ? 0 : 1;
+    if (Ctx.op(T) == SymOp::Mul && Ctx.numOperands(T) == Off + 2 &&
+        (Cut || Ctx.isConst(Ctx.operand(T, 0)))) {
+      if (Ctx.operand(T, Off) == A.Word)
+        V = Ctx.operand(T, Off + 1);
+      else if (Ctx.operand(T, Off + 1) == A.Word)
+        V = Ctx.operand(T, Off);
+    }
+    if (V && (Ctx.op(V) == SymOp::AShr || Ctx.op(V) == SymOp::LShr) &&
+        Ctx.operand(V, 0) == A.Other && Ctx.isConst(Ctx.operand(V, 1)) &&
+        value(Ctx.operand(V, 1)) == D) {
+      if (Cut) {
+        if (!reserve(7))
+          return {};
+        auto Missing = ~value(Ctx.operand(Cut, 0)) &
+                       llvm::maskTrailingOnes<uint64_t>(Live);
+        auto Product = Missing == 1 ? Ctx.mkAnd(V, A.Word) : T;
+        auto Loss = Ctx.mkAnd(Ctx.mkConst(Width, Missing), Product);
+        Keep.push_back(Ctx.mkMul(A.Word, A.Other));
+        Keep.push_back(Ctx.mkMul(Ctx.mkConst(Width, -weight()), Loss));
+      } else {
+        // Four builders (coefficient, product, sum, product);
+        // there is no trailing add on a standalone pair.
+        if (!reserve(Keep.empty() ? 2 : 3))
+          return {};
+        auto K = Ctx.mkConst(Width, value(Ctx.operand(T, 0)) - weight());
+        auto Adjusted = Ctx.mkAdd(A.Other, Ctx.mkMul(K, V));
+        Keep.push_back(Ctx.mkMul(A.Word, Adjusted));
+      }
+    } else {
+      const bool Unrelated = Count == 2 && whole(B) &&
+                             Ctx.width(B.Other) == Width &&
+                             directGate(Ctx, B.Other);
+      if (!reserve(Unrelated ? 6 : 3))
+        return {};
+      Keep.push_back(Ctx.mkMul(A.Word, mask(Y) ? Y : lowWord(A.Other)));
+      if (Unrelated) {
+        auto High = Ctx.mkAnd(B.Word, Ctx.mkConst(Width, -weight()));
+        Residual = Ctx.mkMul(High, B.Other);
+      }
+      Keep.push_back(Residual);
+    }
+    return result();
+  }
+
+  SymRef displaced(const Row &A, const Row &B, SymRef X, SymRef Y,
+                   bool Clipped) {
+    if (!Clipped) {
+      if (!reserve(6 * ((A.Offset != D) + (B.Offset != D))))
+        return {};
+      // Both high parts are multiples of 2^D. Their product is
+      // still zero even if either source window is displaced.
+      auto Axis = [&](const Row &R, SymRef L) {
+        if (R.Offset == D)
+          return R.Word;
+        auto H = highWord(R);
+        auto K = Ctx.mkConst(Width, weight());
+        return Ctx.mkAdd(mask(L) ? L : lowWord(R.Word), Ctx.mkMul(K, H));
+      };
+      auto U = Axis(A, X), V = Axis(B, Y);
+      Keep.push_back(Ctx.mkMul(U, V));
+    } else if (mask(X) && mask(Y)) {
+      if ((!isBitwise(Ctx.op(A.Word)) && !isBitwise(Ctx.op(B.Word))) ||
+          !reserve(14))
+        return {};
+      // Compute the sum in one word and take its signed or
+      // unsigned window only once. Shifting down after the scale
+      // retains a carry between the two displaced products.
+      auto U = Ctx.mkMul(highWord(A), B.Word);
+      auto V = Ctx.mkMul(highWord(B), A.Word);
+      auto Sum = Ctx.mkMul(Ctx.mkConst(Width, weight() << 1), Ctx.mkAdd(U, V));
+      auto One = Ctx.mkConst(Width, 1);
+      Keep.push_back(Base);
+      Keep.push_back(A.Signed ? Ctx.mkAShr(Sum, One) : Ctx.mkLShr(Sum, One));
+    } else {
+      if (!reserve(6))
+        return {};
+      Keep.push_back(Ctx.mkMul(lowWord(A.Word), lowWord(B.Word)));
+      Keep.push_back(A.Term);
+    }
+
+    return result();
+  }
+
+  SymRef separate(const Row &A, const Row &B, SymRef X) {
+    const auto Live = live();
+    const bool Both = B.Bits != Live;
+    if (!reserve(Both ? 16 : Ctx.width(A.Other) < Width ? 8 : 3))
+      return {};
+    // Separate truncations lose their carries independently.
+    // Drop a redundant shift inside the extraction, not the
+    // extension around the product.
+    auto Restore = [&](const Row &R, SymRef O) {
+      if (!R.Shift || Ctx.width(R.Other) == Width)
+        return R.Term;
+      auto Body = Ctx.operand(R.Term, 1);
+      if (Ctx.op(Body) != SymOp::ZExt && Ctx.op(Body) != SymOp::SExt)
+        return R.Term;
+      auto H = Ctx.mkExtract(R.Word, D, R.Bits);
+      auto L = Ctx.mkExtract(O, 0, R.Bits);
+      auto V = Ctx.rebuild(Body, {Ctx.mkMul(H, L)});
+      return Ctx.mkMul(Ctx.operand(R.Term, 0), V);
+    };
+    Keep.push_back(Both ? Base
+                        : Ctx.mkMul(mask(X) ? X : lowWord(A.Word), B.Word));
+    Keep.push_back(Restore(A, B.Word));
+    if (Both)
+      Keep.push_back(Restore(B, A.Word));
+
+    return result();
+  }
+
+  SymRef aligned(const Row &A, const Row &B, bool Clipped) {
+    if (!reserve(Clipped ? 10 : 0))
+      return {};
+    auto P = Ctx.mkMul(A.Word, B.Word);
+    Keep.push_back(P);
+    if (Clipped) {
+      // P-Base contains the cross sum including the internal
+      // carry. For a signed cut, its next bit must be copied
+      // to the top. Adding half the missing column toggles
+      // the top bit exactly when the sign bit was set.
+      auto Delta = Ctx.mkSub(P, Base);
+      if (A.Signed)
+        Delta =
+            Ctx.mkAdd(Delta, Ctx.mkConst(Width, uint64_t{1} << (Width - 2)));
+      auto Sign = Ctx.mkConst(Width, uint64_t{1} << (Width - 1));
+      Keep.push_back(Ctx.mkAnd(Sign, Delta));
+    }
+    return result();
+  }
+
+  // With identical low digits, the two cross terms can be
+  // collected into one product. Its weight doubles, so only
+  // W-D-1 bits of either factor are visible. The high square
+  // may still contribute the sign bit when 2D = W-1.
+  SymRef square(SymRef X, SymRef Y, SymRef T) {
+    const auto K = weight() << 1;
+    const auto N = live() - 1;
+    // A raw row has a word-sized shift. A wrapped row may
+    // contain a narrow extract instead.
+    const bool Raw = Ctx.op(T) == SymOp::Mul && Ctx.numOperands(T) == 3;
+    const bool Adjust = Raw && value(Ctx.operand(T, 0)) != K;
+    if (Adjust) {
+      if (!row(T, Ctx.operand(T, 1), Ctx.operand(T, 2), N, false) ||
+          !Rows.front().Shift)
+        return {};
+    } else if (!cross(T, true) || Count != 1)
+      return {};
+    const auto R = Rows.front();
+    auto A = R.Word;
+    if (!low(X, A) || !low(Y, A) || R.Offset != D || !projection(R.Other, A)) {
+      // A shifted or foreign digit cannot complete the square.
+      // Replacing the unshifted factor by its low digit is
+      // nevertheless exact because 2^(2D+1) is zero.
+      A = R.Other;
+      if (Adjust || !Raw || !R.Shift || !directGate(Ctx, A) || !low(X, A) ||
+          !low(Y, A) || !reserve(6, true))
+        return {};
+      auto L = mask(X) ? X : lowWord(A);
+      auto H = Ctx.mkMul(Ctx.operand(T, 0), R.Shift);
+      Keep.push_back(Ctx.mkMul(L, Ctx.mkAdd(L, H)));
+    } else if (R.Bits < N) {
+      // Preserve a narrower wrap. Only merge the low spellings.
+      if ((mask(X) && mask(Y)) || !reserve(3, true))
+        return {};
+      auto L = mask(X) ? X : lowWord(A);
+      Keep.push_back(Ctx.mkMul(L, L));
+      Keep.push_back(T);
+    } else {
+      const bool Top = D < live();
+      if (!reserve((Top ? 4 : 0) + (Adjust ? 2 : 0), true))
+        return {};
+      auto B = A;
+      if (Adjust) {
+        auto Delta = Ctx.mkConst(Width, value(Ctx.operand(T, 0)) - K);
+        B = Ctx.mkAdd(A, Ctx.mkMul(Delta, R.Shift));
+      }
+      Keep.push_back(Ctx.mkMul(A, B));
+      if (Top) {
+        auto Bit = Ctx.mkConst(Width, weight());
+        Keep.push_back(Ctx.mkMul(Bit, Ctx.mkAnd(A, Bit)));
+      }
+    }
+    return result();
+  }
+
+  SymRef run() {
+    auto Inputs = Ctx.operands(Root);
+    if (Inputs.size() > limits::kMaxQuadraticRowTerms)
+      return {};
+    for (auto T : Inputs) {
+      if (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) != 2)
+        continue;
+      auto N = digit(Ctx.operand(T, 0));
+      if (N + 1 < Width - N || Width - N < 2 || N != digit(Ctx.operand(T, 1)))
+        continue;
+      if (Base)
+        return {};
+      Base = T;
+      D = N;
+    }
+    if (!Base)
+      return {};
+    SymRef Residual;
+    for (auto T : Inputs) {
+      if (T == Base)
+        continue;
+      const auto Seen = Count;
+      if (cross(T))
+        continue;
+      if (Count != Seen)
+        return {};
+      if (Ctx.isVar(T) || Ctx.isConst(T) ||
+          (scaledAtom(Ctx, T) && Ctx.isVar(Ctx.operand(T, 1)))) {
+        Keep.push_back(T);
+        continue;
+      }
+      // A residual is at most one scaled binary product. In
+      // particular, don't flatten an unbounded tail in mkAdd.
+      if (Residual ||
+          (!mask(T) && (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) > 3 ||
+                        !Ctx.isConst(Ctx.operand(T, 0)))))
+        return {};
+      Residual = T;
+    }
+    auto X = Ctx.operand(Base, 0), Y = Ctx.operand(Base, 1);
+    if (!Count && Residual)
+      return square(X, Y, Residual);
+    if (Count != (Residual ? 1u : 2u))
+      return {};
+    const auto Live = live();
+    auto A = Rows[0], B = Rows[1];
+    if (Residual || !projection(A.Other, B.Word) ||
+        !projection(B.Other, A.Word))
+      return partial(X, Y, Residual);
+    if (!low(X, A.Word))
+      std::swap(X, Y);
+    if (!low(X, A.Word) || !low(Y, B.Word)) {
+      if (D < Live || !whole(A) || !whole(B))
+        return {};
+      if (!low(X, A.Word)) {
+        if (low(X, B.Word))
+          std::swap(A, B);
+        else if (low(Y, B.Word)) {
+          std::swap(A, B);
+          std::swap(X, Y);
+        } else
+          return {};
+      }
+      if (!reserve(8))
+        return {};
+      // Only one low coordinate matched. Correct its partner by
+      // the exact difference; it need not be a projection at all.
+      auto Delta = Ctx.mkSub(Y, lowWord(B.Word));
+      Keep.push_back(Ctx.mkMul(A.Word, B.Word));
+      Keep.push_back(Ctx.mkMul(mask(X) ? X : lowWord(A.Word), Delta));
+      return result();
+    }
+    if (D < Live) {
+      // When 2D=W-1 the two full cross products count the
+      // high-high bit twice. Toggle exactly that one bit.
+      if (!whole(A) || !whole(B) || !reserve(8))
+        return {};
+      auto V = Ctx.mkAnd(A.Word, B.Word);
+      auto H = Ctx.mkAnd(V, Ctx.mkConst(Width, weight()));
+      Keep.push_back(Ctx.mkMul(A.Word, B.Word));
+      Keep.push_back(Ctx.mkMul(Ctx.mkConst(Width, weight()), H));
+      return result();
+    }
+    const bool Clipped = A.Bits != Live || B.Bits != Live;
+    const bool Moved = A.Offset != D || B.Offset != D;
+    const bool Grouped = A.Term == B.Term;
+    // Leave full, unpadded columns to the normal inner search
+    // when it fits. Padding and very short rows can otherwise
+    // trigger a projection before both cross terms are visible.
+    if (!Moved && !Clipped && !Padded && Live > 2 &&
+        Budget.available() / kFactorPasses / Inputs.size() >=
+            readingCost(Ctx, Root))
+      return {};
+    if (Clipped && !Grouped) {
+      if (Moved)
+        return {};
+      return A.Bits != Live ? separate(A, B, X) : separate(B, A, Y);
+    }
+    if (Moved)
+      return displaced(A, B, X, Y, Clipped);
+    return aligned(A, B, Clipped);
+  }
+};
+
 // An interior signed digit exposing several sign bits needs an extra
 // suffix and a correction column. Check only when close to the limit.
 bool hasLiveSignFill(const SymContext &Ctx, llvm::ArrayRef<SymRef> Terms,
@@ -8409,6 +9088,22 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         (Collapsed || directProduct(Ctx, Candidate, false, true)))
       Status = ProductFold::Complete;
     return product::finishProduct(Ctx, Candidate, Budget, Opts.MaxTableBytes);
+  }
+  // Recognize a complete pair before projecting either of the
+  // products in isolation. At most two cross terms and a bounded
+  // list of scalar addends participate. Both digits need at
+  // least two bits and the masks must fit a native word.
+  if (Ctx.width(Root) <= 64 && Ctx.width(Root) >= 4 && !Budget.unlimited()) {
+    DigitPair Pair{Ctx, Root, Budget, Opts.MaxTableBytes};
+    auto V = Pair.run();
+    if (V) {
+      const auto Score = readingScore(Ctx, V);
+      if (Score.Nodes != std::numeric_limits<size_t>::max() &&
+          Score < readingScore(Ctx, Root)) {
+        Status = ProductFold::Local;
+        return V;
+      }
+    }
   }
   SymRef LowProduct;
   if (Ctx.numOperands(Root) == 2) {
