@@ -209,7 +209,8 @@ if(BUILD_TESTING)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)
-    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8)
+    # The appearance suite exceeds the standard COFF section limit.
+    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8 /bigobj)
   endif()
   # On Windows the CTest output pipe can be empty even on assertion failure.
   add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests
