@@ -44,6 +44,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -1005,12 +1006,18 @@ void MedLLVMEmitter::invalidateFrameReloadSourceCache() const {
   FrameReloadOccurrenceIndexState = FrameReloadCacheState::Empty;
   FrameReloadOccurrenceIndex.clear();
   AmbiguousFrameReloadOccurrences.clear();
+  FrameDomainSites.reset();
   FrameReloadSourceState = FrameReloadCacheState::Empty;
   FrameReloadBuildSawReentrantQuery = false;
   FrameReloadSourceCache.clear();
   FrameReloadAnalysisBuilt = false;
   FrameReloadIndex = {};
   ++FrameReloadSourceGeneration;
+}
+
+static bool isMemoryWrite(NdOp Opcode) {
+  return Opcode == NdOp::STORE || Opcode == NdOp::ATOMIC_XCHG ||
+         Opcode == NdOp::ATOMIC_ADD || Opcode == NdOp::ATOMIC_CMPXCHG;
 }
 
 bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
@@ -1029,11 +1036,15 @@ bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
   ++FrameReloadSourceWork.IndexBuilds;
   decltype(FrameReloadOccurrenceIndex) NextIndex;
   decltype(AmbiguousFrameReloadOccurrences) NextAmbiguous;
+  auto Sites = std::make_shared<FrameDomainLocations>();
   for (size_t BlockIndex = 0; BlockIndex < CurMedFunc->Blocks.size();
        ++BlockIndex) {
     const MedBlock &Block = CurMedFunc->Blocks[BlockIndex];
     for (size_t OpIndex = 0; OpIndex < Block.Ops.size(); ++OpIndex) {
-      auto Key = frameReloadOccurrenceKey(Block.Ops[OpIndex]);
+      const auto &Op = Block.Ops[OpIndex];
+      if (isMemoryWrite(Op.Opcode) || Op.Opcode == NdOp::INTRINSIC)
+        Sites->push_back({BlockIndex, OpIndex});
+      auto Key = frameReloadOccurrenceKey(Op);
       if (!Key || NextAmbiguous.count(*Key) != 0)
         continue;
       auto [It, Inserted] = NextIndex.emplace(
@@ -1049,6 +1060,7 @@ bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
   // emission, so these numeric locators remain stable until the owner changes.
   FrameReloadOccurrenceIndex = std::move(NextIndex);
   AmbiguousFrameReloadOccurrences = std::move(NextAmbiguous);
+  FrameDomainSites = std::move(Sites);
   FrameReloadOccurrenceIndexState = FrameReloadCacheState::Ready;
   return true;
 }
@@ -1062,10 +1074,6 @@ void MedLLVMEmitter::ensureFrameReloadAnalysis() const {
   for (const MedBlock &Block : Func.Blocks)
     if (!BlocksById.emplace(Block.Id, &Block).second)
       return;
-  auto isMemoryWrite = [](NdOp Opcode) {
-    return Opcode == NdOp::STORE || Opcode == NdOp::ATOMIC_XCHG ||
-           Opcode == NdOp::ATOMIC_ADD || Opcode == NdOp::ATOMIC_CMPXCHG;
-  };
   std::map<int, std::set<int>> DeclaredPreds;
   for (const MedBlock &Block : Func.Blocks) {
     auto [It, Inserted] =

@@ -4082,80 +4082,83 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
             }
           }
 
+        // The immutable occurrence index includes every possible writer
+        // and every intrinsic, in the original block and operation order.
+        // Only the locations are shared. Each reload still has its own
+        // root, slot, alias and initializer checks.
+        if (!ensureFrameReloadOccurrenceIndex())
+          return stableOffsetFailure("incomplete-frame-reload", Start, Depth);
+        const auto Sites = FrameDomainSites;
         std::vector<MedVar> DomainSources;
-        for (const MedBlock &Block : CurMedFunc->Blocks) {
-          for (const MedOp &Write : Block.Ops) {
-            if (Write.Opcode == NdOp::STORE &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.NumInputs >= 2) {
-              // Storing the frame address outside its own root lets an alias
-              // re-enter through a call or an otherwise untracked load.
-              if (sameOrUnknownFrameRoot(Write.Inputs[1])) {
-                auto DestinationRoot = frameRoot(Write.Inputs[0], 0, {});
-                if (!DestinationRoot || *DestinationRoot != Root)
-                  return stableOffsetFailure("incomplete-frame-reload", Start,
-                                             Depth);
-              }
-              if (!sameOrUnknownFrameRoot(Write.Inputs[0]))
-                continue;
-              if (frameAccessesProvenDisjoint(Write.Inputs[0],
-                                              Write.Inputs[1].Size,
-                                              Def->Inputs[0], Def->Output.Size))
-                continue;
-              if (Write.Inputs[1].Size == 0)
+        for (const auto &[B, I] : *Sites) {
+          const MedOp &Write = CurMedFunc->Blocks[B].Ops[I];
+          if (Write.Opcode == NdOp::STORE &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.NumInputs >= 2) {
+            // Storing the frame address outside its own root lets an alias
+            // re-enter through a call or an otherwise untracked load.
+            if (sameOrUnknownFrameRoot(Write.Inputs[1])) {
+              auto DestinationRoot = frameRoot(Write.Inputs[0], 0, {});
+              if (!DestinationRoot || *DestinationRoot != Root)
                 return stableOffsetFailure("incomplete-frame-reload", Start,
                                            Depth);
-              else
-                DomainSources.push_back(Write.Inputs[1]);
-              continue;
             }
-
-            const bool IsAtomicWrite = Write.Opcode == NdOp::ATOMIC_XCHG ||
-                                       Write.Opcode == NdOp::ATOMIC_ADD ||
-                                       Write.Opcode == NdOp::ATOMIC_CMPXCHG;
-            if (IsAtomicWrite &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.NumInputs >= 1 &&
-                sameOrUnknownFrameRoot(Write.Inputs[0])) {
-              if (frameAccessesProvenDisjoint(Write.Inputs[0],
-                                              Write.Output.Size, Def->Inputs[0],
-                                              Def->Output.Size))
-                continue;
+            if (!sameOrUnknownFrameRoot(Write.Inputs[0]))
+              continue;
+            if (frameAccessesProvenDisjoint(Write.Inputs[0],
+                                            Write.Inputs[1].Size,
+                                            Def->Inputs[0], Def->Output.Size))
+              continue;
+            if (Write.Inputs[1].Size == 0)
               return stableOffsetFailure("incomplete-frame-reload", Start,
                                          Depth);
-            }
-            // A check that only faults writes no register and no memory: the
-            // alignment precondition of `movaps %xmm0, -0x18(%rsp)` tests the
-            // frame address, and neither writes through it nor passes it on.
-            if (hasValidMedIntrinsicId(Write) && Write.Output.Size == 0 &&
-                Write.IntrinsicOutputs.empty()) {
-              const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
-              if (Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
-                  onlyChecksForAFault(Id))
-                continue;
-            }
-            // An x86 floating-state memory operand is a source the operation
-            // reads as a LOAD would (`addss -0x54(%ebp), %xmm0`); only the
-            // F16C store writes through its address.
-            bool ReadsAddressOperand = false;
-            if (Write.Opcode == NdOp::INTRINSIC &&
-                (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
-                Write.NumInputs >= 2 && Write.Inputs[0].isConst() &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.MemoryOrdering == NdMemoryOrdering::None) {
-              const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
-              ReadsAddressOperand =
-                  Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
-                  isX86FPStateMemoryIntrinsic(Id) &&
-                  Id != Intrinsic::X86F16CStoreState;
-            }
-            if (Write.Opcode == NdOp::INTRINSIC)
-              for (uint8_t I = 1; I < Write.NumInputs; ++I)
-                if (!(I == 1 && ReadsAddressOperand) &&
-                    sameOrUnknownFrameRoot(Write.Inputs[I]))
-                  return stableOffsetFailure("incomplete-frame-reload", Start,
-                                             Depth);
+            else
+              DomainSources.push_back(Write.Inputs[1]);
+            continue;
           }
+
+          const bool IsAtomicWrite = Write.Opcode == NdOp::ATOMIC_XCHG ||
+                                     Write.Opcode == NdOp::ATOMIC_ADD ||
+                                     Write.Opcode == NdOp::ATOMIC_CMPXCHG;
+          if (IsAtomicWrite &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.NumInputs >= 1 && sameOrUnknownFrameRoot(Write.Inputs[0])) {
+            if (frameAccessesProvenDisjoint(Write.Inputs[0], Write.Output.Size,
+                                            Def->Inputs[0], Def->Output.Size))
+              continue;
+            return stableOffsetFailure("incomplete-frame-reload", Start, Depth);
+          }
+          // A check that only faults writes no register and no memory: the
+          // alignment precondition of `movaps %xmm0, -0x18(%rsp)` tests the
+          // frame address, and neither writes through it nor passes it on.
+          if (hasValidMedIntrinsicId(Write) && Write.Output.Size == 0 &&
+              Write.IntrinsicOutputs.empty()) {
+            const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
+            if (Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
+                onlyChecksForAFault(Id))
+              continue;
+          }
+          // An x86 floating-state memory operand is a source the operation
+          // reads as a LOAD would (`addss -0x54(%ebp), %xmm0`); only the
+          // F16C store writes through its address.
+          bool ReadsAddressOperand = false;
+          if (Write.Opcode == NdOp::INTRINSIC &&
+              (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
+              Write.NumInputs >= 2 && Write.Inputs[0].isConst() &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.MemoryOrdering == NdMemoryOrdering::None) {
+            const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
+            ReadsAddressOperand =
+                Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
+                isX86FPStateMemoryIntrinsic(Id) &&
+                Id != Intrinsic::X86F16CStoreState;
+          }
+          if (Write.Opcode == NdOp::INTRINSIC)
+            for (uint8_t I = 1; I < Write.NumInputs; ++I)
+              if (!(I == 1 && ReadsAddressOperand) &&
+                  sameOrUnknownFrameRoot(Write.Inputs[I]))
+                return stableOffsetFailure("incomplete-frame-reload", Start,
+                                           Depth);
         }
 
         if (!DomainSources.empty()) {

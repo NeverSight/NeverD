@@ -175,6 +175,10 @@ public:
     return {Work.Queries, Work.Builds, Work.Hits, Work.IndexBuilds};
   }
 
+  static size_t frameDomainSiteCount(const MedLLVMEmitter &Emitter) {
+    return Emitter.FrameDomainSites ? Emitter.FrameDomainSites->size() : 0;
+  }
+
   static size_t frameReloadSourceCacheSize(const MedLLVMEmitter &Emitter) {
     return Emitter.FrameReloadSourceCache.size();
   }
@@ -28988,6 +28992,70 @@ struct FrameSlotProofFixture {
     Func.Blocks[Header].Phis.push_back(std::move(Phi));
   }
 };
+
+TEST(LLVMFrameSlotProof, IndexedFrameAuditsReuseSitesAcrossScalarOffsets) {
+  for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (NdOp Writer : {NdOp::STORE, NdOp::ATOMIC_XCHG, NdOp::ATOMIC_ADD,
+                        NdOp::ATOMIC_CMPXCHG}) {
+      SCOPED_TRACE(static_cast<unsigned>(TargetArch));
+      SCOPED_TRACE(static_cast<unsigned>(Writer));
+      FrameSlotProofFixture F(TargetArch);
+      F.SP.SSAVer = 0;
+      MedVar Index = F.temp();
+      Index.Kind = MedVar::Param;
+      Index.SSAVer = 0;
+      F.Func.Params = {Index};
+      auto Scalar = [&](uint64_t Value) {
+        return MedVar::makeConst(Value, F.Width,
+                                 ConstantAddressProvenance::Scalar);
+      };
+      F.op(0, NdOp::COPY, F.SP, {F.SP});
+      const MedVar Address = F.temp();
+      F.op(0, NdOp::INT_ADD, Address, {F.SP, Index});
+      F.op(0, NdOp::STORE, {}, {F.SP, Scalar(7)});
+      std::vector<MedVar> Values;
+      for (unsigned I = 0; I < 12; ++I) {
+        const MedVar Slot = F.temp();
+        F.op(0, NdOp::INT_ADD, Slot, {Address, Scalar(I)});
+        MedVar Byte = F.temp();
+        Byte.Size = 1;
+        F.op(0, NdOp::LOAD, Byte, {Slot});
+        Values.push_back(Byte);
+      }
+      // Every load must see even a later, potentially aliasing writer.
+      const int Next = F.addBlock();
+      F.edge(0, Next);
+      if (Writer == NdOp::STORE)
+        F.op(Next, Writer, {}, {Address, Scalar(1)});
+      else if (Writer == NdOp::ATOMIC_CMPXCHG)
+        F.op(Next, Writer, F.temp(), {Address, Scalar(7), Scalar(1)});
+      else
+        F.op(Next, Writer, F.temp(), {Address, Scalar(1)});
+      F.op(Next, NdOp::RETURN, {}, {Values.back()});
+
+      BinaryImage Image;
+      Image.Arch = TargetArch;
+      Image.Format = BinaryFormat::ELF;
+      Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      MedLLVMEmitter Emitter;
+      using Peer = MedLLVMProvenanceTestPeer;
+      Peer::prepareFreshAnalysis(Emitter, F.Func, Image, TargetArch,
+                                 Image.Format);
+      for (const auto &V : Values)
+        EXPECT_EQ(Peer::stableOffset(Emitter, V, nullptr),
+                  Writer == NdOp::STORE);
+      EXPECT_EQ(std::get<3>(Peer::frameReloadSourceWork(Emitter)), 1u);
+      // Only the two writers can affect these reloads. Invalidating the
+      // proof must discard their locations together with the load sites.
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 2u);
+      Peer::invalidateFeasibleEdgeDependentCaches(Emitter);
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 0u);
+      EXPECT_EQ(Peer::stableOffset(Emitter, Values.front(), nullptr),
+                Writer == NdOp::STORE);
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 2u);
+      EXPECT_EQ(std::get<3>(Peer::frameReloadSourceWork(Emitter)), 2u);
+    }
+}
 
 TEST(LLVMFrameSlotProof, EscapedDomainStopsBeforeAuditingUnrelatedStores) {
   for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})

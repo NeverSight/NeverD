@@ -2422,6 +2422,11 @@ private:
   mutable std::unordered_set<FrameReloadOccurrenceKey,
                              detail::ProvenanceKeyHash>
       AmbiguousFrameReloadOccurrences;
+  // The frame-domain audit also needs atomics and intrinsic operands.
+  // Keep the numeric sites alive across nested analyses that invalidate
+  // the lookup tables while the current function remains immutable.
+  using FrameDomainLocations = std::vector<FrameReloadOccurrenceLocator>;
+  mutable std::shared_ptr<const FrameDomainLocations> FrameDomainSites;
   mutable FrameReloadCacheState FrameReloadSourceState =
       FrameReloadCacheState::Empty;
   mutable bool FrameReloadBuildSawReentrantQuery = false;
