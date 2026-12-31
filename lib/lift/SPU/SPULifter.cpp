@@ -768,6 +768,45 @@ struct State : IntegerLiftState {
     return select(op(NdOp::INT_EQUAL, A, imm(0), 1), imm(0), Value);
   }
 
+  // SPU ISA 9.2.1. FESD interprets an IEEE single, including infinities,
+  // unlike the extended-range arithmetic instructions. Model the original
+  // Cell/B.E. profile with signed flush of subnormal inputs and the default
+  // quiet NaN. These choices set the corresponding sticky FPSCR flags.
+  void extendSingle() {
+    Words Result;
+    Words Flags = {imm(0), imm(0), imm(0), imm(0)};
+    for (unsigned I = 0; I < kWordsPerRegister / 2; ++I) {
+      const auto Input = lane(D.ra(), 2 * I);
+      const auto Sign = op(NdOp::INT_AND, Input, imm(0x80000000u));
+      const auto Bits = op(NdOp::INT_AND, Input, imm(0x7fffffffu));
+      const auto Tiny = op(NdOp::INT_LESS, Bits, imm(0x00800000u), 1);
+      const auto Inf = op(NdOp::INT_EQUAL, Bits, imm(0x7f800000u), 1);
+      const auto NaN = op(NdOp::INT_LESS, imm(0x7f800000u), Bits, 1);
+
+      // Rebase the exponent and split the 23 fraction bits, 20 in the
+      // upper word and 3 in the lower. The extension is exact.
+      const auto Head = op(NdOp::INT_ADD, op(NdOp::INT_RIGHT, Bits, imm(3)),
+                           imm((1023 - 127) << 20));
+      const auto High =
+          select(Tiny, imm(0), select(Inf, imm(0x7ff00000u), Head));
+      Result[2 * I] =
+          select(NaN, imm(0x7ff80000u), op(NdOp::INT_OR, Sign, High));
+      const auto Low = op(NdOp::INT_LEFT, Bits, imm(29));
+      Result[2 * I + 1] = select(Tiny, imm(0), select(NaN, imm(0), Low));
+
+      // IEEE exceptions for the two doubleword slots occupy bits
+      // 50..55 and 82..87. Only INV, NAN and DENORM can arise here.
+      const auto Signaling = op(NdOp::INT_LESS, Bits, imm(0x7fc00000u), 1);
+      const auto Zero = op(NdOp::INT_EQUAL, Bits, imm(0), 1);
+      const auto Denorm =
+          select(Tiny, select(Zero, imm(0), imm(0x100)), imm(0));
+      Flags[1 + I] =
+          select(NaN, select(Signaling, imm(0x600), imm(0x200)), Denorm);
+    }
+    emitVoidIntrinsic(Intrinsic::SPURaiseFPSCR, {pack(Flags)});
+    write(D.rt(), Result);
+  }
+
   std::optional<NdVar> compute(unsigned L) {
     const NdVar A = lane(D.ra(), L), B = lane(D.rb(), L), C = lane(D.rc(), L),
                 T = lane(D.rt(), L);
@@ -910,6 +949,10 @@ struct State : IntegerLiftState {
     }
     if (D.opcode() == Opcode::SHUFB) {
       write(D.rt(), shuffle());
+      return true;
+    }
+    if (D.opcode() == Opcode::FESD) {
+      extendSingle();
       return true;
     }
     if (D.opcode() == Opcode::CSFLT || D.opcode() == Opcode::CUFLT) {

@@ -372,6 +372,43 @@ TEST_F(SPUInstruction,
   expect(4, {~0u, ~0u, 0, ~0u});
 }
 
+TEST_F(SPUInstruction, ExtendPicksTheLeftWordOfEachPairBeforeWriting) {
+  set(4, {0xc00, 0, 0, 7});
+  execute(0x77400200); // fscrwr $0,$4
+  // The unused words would signal an exception if read.
+  set(3, {0x3f800005, 0xff800001, 0x80800000, 0x00000001});
+  execute(0x77000183); // fesd $3,$3
+  expect(3, {0x3ff00000, 0xa0000000, 0xb8100000, 0});
+  set(4, {0x7f7fffff, 1, 0xff800000, 2});
+  execute(0x77000203); // fesd $3,$4
+  expect(3, {0x47efffff, 0xe0000000, 0xfff00000, 0});
+  set(4, {0x80000000, 1, 0, 2});
+  execute(0x77000203);
+  expect(3, {0x80000000, 0, 0, 0});
+  execute(0x73000005); // fscrrd $5
+  expect(5, {0xc00, 0, 0, 7});
+}
+
+TEST_F(SPUInstruction, ExtendAccumulatesExceptionsInTheDoublePrecisionSlots) {
+  set(4, {0xc00, 0x1000, 2, 7});
+  execute(0x77400200);
+  set(4, {0x807fffff, 0, 0x7f800000, 0});
+  execute(0x77000203);
+  expect(3, {0x80000000, 0, 0x7ff00000, 0});
+  execute(0x73000005);
+  expect(5, {0xc00, 0x1100, 2, 7});
+  set(4, {0xffc00001, 0, 0x7f800001, 0});
+  execute(0x77000203);
+  expect(3, {0x7ff80000, 0, 0x7ff80000, 0});
+  execute(0x73000005);
+  expect(5, {0xc00, 0x1300, 0x602, 7});
+  set(4, {0, 0, 1, 0});
+  execute(0x77000203);
+  expect(3, {0, 0, 0, 0});
+  execute(0x73000005);
+  expect(5, {0xc00, 0x1300, 0x702, 7});
+}
+
 TEST_F(SPUInstruction, ScaledConversionsTruncateBeforeStoringEachWord) {
   set(4, {0x3fffffffu, 0xbfffffffu, 0x3f7fffffu, 0xbf7fffffu});
   execute(0x762b4203); // cflts $3,$4,0
@@ -527,7 +564,7 @@ TEST_F(SPUInstruction, StopsEndTheBlockEvenWithoutExternalState) {
 TEST_F(SPUInstruction, OtherEffectsCannotDisappearWhenTextIsDisabled) {
   translate(0x18014203);
   const auto Count = Ops.size();
-  for (uint32_t Word : {0x77000203u, 0xffffffffu, 0x35080000u, 0x35640182u,
+  for (uint32_t Word : {0x77200203u, 0xffffffffu, 0x35080000u, 0x35640182u,
                         0x35400200u, 0x7f800200u}) {
     SCOPED_TRACE(Word);
     std::array<uint8_t, 4> Code;
