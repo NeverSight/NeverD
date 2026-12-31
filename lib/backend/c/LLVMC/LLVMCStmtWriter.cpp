@@ -5465,13 +5465,17 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
       return true;
     emitIndent(Indent);
     OS << "__builtin_trap();";
-    if (const auto Site = llvm_control_flow_failure::get(Call))
-      OS << " /* "
-         << (Site->Why == llvm_control_flow_failure::Reason::IndirectTargets
-                 ? "indirect targets not proved"
-                 : "jump-table default outside proved cases")
-         << " at 0x" << llvm::utohexstr(Site->Address) << " */";
-    else
+    if (const auto Site = llvm_control_flow_failure::get(Call)) {
+      if (Site->ResumeAt)
+        OS << " /* 0x" << llvm::utohexstr(Site->Address) << " resumes at 0x"
+           << llvm::utohexstr(*Site->ResumeAt) << ", outside this function */";
+      else
+        OS << " /* "
+           << (Site->Why == llvm_control_flow_failure::Reason::IndirectTargets
+                   ? "indirect targets not proved"
+                   : "jump-table default outside proved cases")
+           << " at 0x" << llvm::utohexstr(Site->Address) << " */";
+    } else
       // Preserve the listing for other machine traps with an encoded operand.
       OS << instructionComment(Call);
     OS << "\n";
