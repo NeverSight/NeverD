@@ -15,6 +15,7 @@
 #include "../../lib/fast/FastExplore.h"
 #include "../../lib/fast/FastFlow.h"
 #include "../../lib/fast/FastGraph.h"
+#include "../../lib/fast/FastParameters.h"
 #include "../../lib/fast/FastRegisters.h"
 #include "../../lib/fast/FastValue.h"
 #include "../../lib/fast/FastWalk.h"
@@ -4483,6 +4484,70 @@ TEST(FastDecompile, FindsWhatTheFirstBlockLeftAroundALoopWithTwoWaysIn) {
   EXPECT_TRUE((Flow.keptIn(After) >> Bit) & 1);
   // Nothing leads to the block the function starts with.
   EXPECT_FALSE((Flow.keptIn(Graph.Entry) >> Bit) & 1);
+}
+
+TEST(FastDecompile, ParameterWidthsUseOnlyTheAnalyzedBody) {
+  const auto Image = fixtureImage();
+  const auto Registers = fast::registerModel(Image);
+  ASSERT_FALSE(Registers.IntegerArguments.empty());
+  const uint32_t Cell = Registers.IntegerArguments.front();
+
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1000;
+  auto &Loop = Function.Instructions.emplace_back();
+  Loop.Address = Function.Entry;
+  Loop.Size = 4;
+  Loop.Leaves = fast::Transfer::ConditionalJump;
+  Loop.Target = Function.Entry;
+  auto &Exit = Function.Instructions.emplace_back();
+  Exit.Address = Function.Entry + 4;
+  Exit.Size = 4;
+  Exit.Leaves = fast::Transfer::Return;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 2u);
+
+  fast::ValueGraph Values;
+  const auto Input = Values.entry(Cell, Graph.Entry, 8);
+  const auto Sum =
+      Values.operation(NdOp::INT_ADD, 8, Input, Values.constant(1, 8));
+  fast::FunctionBody Body;
+  Body.Blocks.resize(Graph.Blocks.size());
+  Body.Blocks[Graph.Entry].StatementCount = 1;
+  auto &Test = Body.Statements.emplace_back();
+  Test.Kind = fast::StatementKind::Branch;
+  Test.Block = Graph.Entry;
+  Test.A = Values.operation(NdOp::INT_NOTEQUAL, 1, Values.bytes(Sum, 0, 4),
+                            Values.constant(0, 4));
+  ASSERT_EQ(Values.lowArithmetic().size(), 1u);
+  fast::FunctionFlow Flow(Registers, Values);
+  Flow.analyze(Graph, Body, nullptr);
+  fast::ParameterReads Reads(Image, Registers, Values);
+  const auto Width = [&] {
+    Reads.start(Graph, Body, Flow, /*Settled=*/true, {});
+    std::vector<uint8_t> Bytes;
+    Reads.widths({}, {}, Bytes, nullptr);
+    return Bytes[Cell];
+  };
+  ASSERT_EQ(Width(), 4u);
+
+  // The printer retells a loop test at its head after flow analysis. Its
+  // new sum has no flow entry, and its low reads are not body reads.
+  const auto Later =
+      Values.operation(NdOp::INT_ADD, 8, Input, Values.constant(2, 8));
+  Values.bytes(Later, 0, 4);
+  const auto Byte = Values.bytes(Input, 0, 1);
+  ASSERT_EQ(Values.lowArithmetic().size(), 2u);
+  ASSERT_EQ(Values.lowEntryReads().size(), 1u);
+  EXPECT_EQ(Flow.lowArithmetic().size(), 1u);
+  EXPECT_TRUE(Flow.lowEntryReads().empty());
+  EXPECT_EQ(Width(), 4u);
+
+  // A new analysis can see a low read that is now part of the body.
+  Test.A = Values.operation(NdOp::INT_NOTEQUAL, 1, Byte, Values.constant(0, 1));
+  Flow.analyze(Graph, Body, nullptr);
+  EXPECT_EQ(Flow.lowEntryReads().size(), 1u);
+  EXPECT_EQ(Width(), 1u);
 }
 
 // Each trip reads cell 2 and passes the incoming 0 and 1 on in 1 and 2.

@@ -2839,6 +2839,9 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
   // the cells it reads.
   const size_t Nodes = Values.size();
   Leaves.assign(Nodes, 0);
+  // Remember lengths, not pointers into arrays that can grow during printing.
+  LowEntryReadCount = Values.lowEntryReads().size();
+  LowArithmeticCount = Values.lowArithmetic().size();
   // Which of a node's three numbers are operands, by its kind. One that is
   // none is taken for NoValue, which has no leaves: what comes next in a
   // function is hard to foresee, and this looks at every value of it.

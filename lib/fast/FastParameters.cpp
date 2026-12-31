@@ -430,10 +430,10 @@ void ParameterReads::widths(
     ++Open;
     return true;
   };
-  for (Value Whole : Values.lowEntryReads())
+  for (Value Whole : Flow->lowEntryReads())
     Opens(Values.node(Whole).A);
   // And so is one read by arithmetic something takes only the low bytes of.
-  for (Value Of : Values.lowArithmetic())
+  for (Value Of : Flow->lowArithmetic())
     if (const uint64_t Leaves = Flow->leaves(Of))
       for (uint32_t Cell : Registers.IntegerArguments)
         if (const unsigned Index = Flow->indexOf(Cell);

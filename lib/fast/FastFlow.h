@@ -243,6 +243,14 @@ public:
   /// The cells, as a mask of tracked ones, \p V reads as they stand where
   /// its block starts.
   uint64_t leaves(Value V) const { return Leaves[V]; }
+  /// Low reads in the analyzed body. The printer may append values to
+  /// retell a loop test at its head. They have no entries in Leaves.
+  llvm::ArrayRef<Value> lowEntryReads() const {
+    return Values.lowEntryReads().slice(0, LowEntryReadCount);
+  }
+  llvm::ArrayRef<Value> lowArithmetic() const {
+    return Values.lowArithmetic().slice(0, LowArithmeticCount);
+  }
   /// The cells, as a mask of tracked ones, that the address of some read
   /// of memory is made from, as they stand where its block starts.
   uint64_t loadLeaves() const { return LoadLeaves; }
@@ -750,6 +758,8 @@ private:
   std::vector<uint32_t> Overflowed;
   std::vector<uint16_t> WideIndex;
   std::vector<uint64_t> Leaves;
+  size_t LowEntryReadCount = 0;
+  size_t LowArithmeticCount = 0;
   uint64_t LoadLeaves = 0;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
