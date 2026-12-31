@@ -320,6 +320,8 @@ whole allocator CFG, including calls to `gfp_zone`, 5.10's
 `current_alloc_flags` and `static_key_count`. A known helper's parameter
 list bounds what it can read, not what it overwrites. Retain a supplied
 node and test both an unknown helper and a later read of X2.
+Override the inner helper's inputs at a single call site and by callee
+address. Neither case may reuse its ordinary input bound to discard X2.
 After BRK #0x800, check whether the nearby instructions are stored alternative
 bytes or a separately named entry before extending the CFG. A replacement load
 or system register operation still occupies storage. [Linux kallsyms lookup](https://github.com/torvalds/linux/blob/v5.10/kernel/kallsyms.c)

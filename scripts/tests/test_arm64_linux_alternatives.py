@@ -5046,7 +5046,7 @@ def check_allocation_forwarders(neverd, folder):
             line = next(s for s in text.splitlines() if name + "(" in s and "order" in s)
             if case in ("late-read", "unknown", "wrong-release"):
                 # A fixed helper does not kill x2, and an unknown one can read it.
-                assert "__builtin_trap" in line, text
+                assert re.search(r"\border\s*,[^,]*__builtin_trap\(\)", line), text
                 continue
             assert "__builtin_trap" not in text and "arg2" not in text, text
             operands = re.sub(r"\((?:u?int(?:32|64)_t)\)", "", line).split(",")

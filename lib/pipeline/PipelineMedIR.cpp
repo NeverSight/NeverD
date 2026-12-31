@@ -3508,6 +3508,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     if (OmittedArguments)
       Result.OmittedCalleeIntegerArguments = std::move(OmittedArguments);
   }
+  // Callee-only declarations do not appear in SourceEntryHints. Their
+  // physical inputs can differ from the kernel helper's usual contract.
+  std::erase_if(AllocationCallInputs, [&](const auto &Input) {
+    return Opts.SourceCalleeTypeHints.contains(Input.first) ||
+           Result.CallUserPrototypes.count(Input.first);
+  });
   auto SourceCalleeHints = SourceEntryHints;
   std::map<va_t, std::vector<MedReturnReg>> RecordResults;
   if (Opts.usesSourceDeclarations() && Img.MIPS && Dbg &&
@@ -3824,8 +3830,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       // retaining it in BTF. An unrelated call (e.g. vmalloc_to_pfn)
       // before the first X2 write must not itself observe that input.
       const bool Fixed =
-          unreadAArch64VoidArguments(Img, Body, &AllocationCallInputs) &
-          (1u << 2);
+          !SourceSites.contains(Body.Entry) &&
+          (unreadAArch64VoidArguments(Img, Body, &AllocationCallInputs) &
+           (1u << 2));
       Publish(*linuxKernelRoutineSignature(
           Fixed ? AArch64LinuxRoutineABI::KVMModuleUnmapFixed : ABI));
       return;
@@ -3834,7 +3841,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       // Non-NUMA builds can omit preferred_nid. The entire allocation
       // body must still prove that no path observes the incoming X2.
       constexpr GPRFamilyMask Node = 1u << 2;
-      if (unreadAArch64Arguments(Img, Body, AllocationCallInputs) & Node)
+      // These bounds describe targets, not individually annotated sites.
+      if (!SourceSites.contains(Body.Entry) &&
+          (unreadAArch64Arguments(Img, Body, AllocationCallInputs) & Node))
         Result.CallUnreadGPRs.mutate().try_emplace(Body.Entry, Node);
       return;
     }
