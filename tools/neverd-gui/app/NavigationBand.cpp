@@ -350,6 +350,12 @@ bool NavigationBand::event(QEvent *event) {
       event->type() == QEvent::FontChange ||
       event->type() == QEvent::LanguageChange)
     setHover(std::nullopt);
+  // A translation can wrap the legend even when the toolbar did not resize.
+  if (event->type() == QEvent::LanguageChange ||
+      event->type() == QEvent::FontChange) {
+    updateGeometry();
+    update();
+  }
   if (event->type() == QEvent::ToolTip) {
     auto *help = static_cast<QHelpEvent *>(event);
     if (trackRect().contains(help->pos()))

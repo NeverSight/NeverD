@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Address.h"
+#include "CopyFeedback.h"
 
 #include <QWidget>
 #include <functional>
@@ -51,6 +52,7 @@ private:
   QPlainTextEdit *log_;
   CommandLine *command_;
   QToolButton *language_;
+  CopyFeedback copied_;
   /// The theme whose colors the log's lines show (Theme::Mode), if any.
   int coloredMode_ = -1;
   std::function<std::optional<Address>()> location_;

@@ -4,12 +4,14 @@
 #include "../ResourceLimits.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
+#include "Language.h"
 #include "Resolve.h"
 #include "Session.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include <QAction>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -18,6 +20,7 @@
 #include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShortcut>
 #include <QStringList>
 #include <QStyle>
 #include <QStyleOptionFrame>
@@ -28,6 +31,7 @@
 #include <QTextOption>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QtMath>
 #include <algorithm>
 #include <memory>
 
@@ -250,38 +254,46 @@ protected:
 
   void paintEvent(QPaintEvent *event) override {
     QLineEdit::paintEvent(event);
-    if (textMargins().isNull())
+    const auto margins = textMargins();
+    if (margins.isNull())
       return;
     QStyleOptionFrame option;
     initStyleOption(&option);
     auto room =
         style()->subElementRect(QStyle::SE_LineEditContents, &option, this);
-    const QString position =
-        QStringLiteral("%1/%2").arg(index_ + 1).arg(history_.size());
-    const int digits = fontMetrics().horizontalAdvance(position);
-    room.setLeft(room.right() + 1 - digits);
-    QPainter painter(this);
-    painter.setPen(Theme::instance().chrome("SecondaryText"));
-    painter.drawText(QStyle::visualRect(layoutDirection(), rect(), room),
-                     Qt::AlignCenter | Qt::TextForceLeftToRight, position);
-    // Keep the clock square even with a tall code font.
+    // Anchor the clock to the reserved slot, not the current digit count.
     constexpr int side = config::kWorkbenchStyleSmallIconSize;
-    const QRect clock(room.left() - config::kOutputCommandSpacing - side,
-                      room.top() + (room.height() - side) / 2, side, side);
+    constexpr int gap = config::kOutputCommandSpacing;
+    const int start = room.right() + 1 - margins.left() - margins.right();
+    const QRect clock(start + gap, room.top() + (room.height() - side) / 2,
+                      side, side);
+    room.setLeft(clock.right() + 1 + gap);
+    QPainter painter(this);
     rowIcon(QStringLiteral("palette_repeat"))
         .paint(&painter, QStyle::visualRect(layoutDirection(), rect(), clock));
+    painter.setPen(Theme::instance().chrome("SecondaryText"));
+    painter.drawText(QStyle::visualRect(layoutDirection(), rect(), room),
+                     Qt::AlignRight | Qt::AlignAbsolute | Qt::AlignVCenter |
+                         Qt::TextForceLeftToRight,
+                     historyPosition());
   }
 
 private:
+  QString historyPosition() const {
+    return history_.isEmpty()
+               ? QString()
+               : QStringLiteral("%1/%2").arg(index_ + 1).arg(history_.size());
+  }
+
   void fitRow() {
     // In a narrow dock give the caption's space back to the command.
     // Measure the whole row against the edit's natural width, not its
     // changing allocation, so the button cannot flip between the two.
     const auto margins = textMargins();
     const int field = sizeHint().width() - margins.left() - margins.right();
-    const int tools =
-        2 * (config::kRowToolTarget + config::kOutputCommandSpacing) +
-        help_.fontMetrics().horizontalAdvance(help_.text());
+    const int tools = 3 * config::kRowToolTarget +
+                      2 * config::kOutputCommandSpacing +
+                      help_.fontMetrics().horizontalAdvance(help_.text());
     const int room = parentWidget()
                          ->contentsRect()
                          .marginsRemoved(config::kOutputCommandMargins)
@@ -292,11 +304,16 @@ private:
     // A stable gutter even when moving between e.g. 9/20 and 10/20.
     int space = 0;
     if (!compact && !history_.isEmpty()) {
-      const int digits =
-          fontMetrics().horizontalAdvance(QString::number(history_.size()));
+      // A chosen face may have proportional digits: 18 can exceed 20.
+      const QFontMetricsF metrics(font(), this);
+      qreal digit = 0;
+      for (char16_t ch = u'0'; ch <= u'9'; ++ch)
+        digit = std::max(digit, metrics.horizontalAdvance(QChar(ch)));
+      const auto total = QString::number(history_.size());
       space = config::kWorkbenchStyleSmallIconSize +
-              2 * config::kOutputCommandSpacing + 2 * digits +
-              fontMetrics().horizontalAdvance('/');
+              2 * config::kOutputCommandSpacing +
+              qCeil(digit * total.size() +
+                    metrics.horizontalAdvance(QLatin1Char('/') + total));
       if (space * 2 > width())
         space = 0;
     }
@@ -304,6 +321,7 @@ private:
                             isRightToLeft() ? 0 : space, 0);
     if (margins != reserved)
       setTextMargins(reserved);
+    setToolTip(space ? QString() : historyPosition());
   }
 
   void browse(int key) {
@@ -318,7 +336,6 @@ private:
       if (hasSelectedText())
         anchor_ =
             cursor_ == selectionStart() ? selectionEnd() : selectionStart();
-      fitRow();
     }
     if (key == Qt::Key_Escape ||
         (key == Qt::Key_Down && index_ + 1 == history_.size())) {
@@ -330,6 +347,8 @@ private:
       leaveHistory();
     } else if (key == Qt::Key_Down || index_ > 0) {
       index_ += key == Qt::Key_Up ? -1 : 1;
+      setAccessibleDescription(historyPosition());
+      fitRow();
       setText(history_.at(index_));
     }
   }
@@ -337,6 +356,7 @@ private:
   void leaveHistory() {
     history_.clear();
     draft_.clear();
+    setAccessibleDescription({});
     fitRow();
   }
 
@@ -372,10 +392,7 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
   row->setSpacing(config::kOutputCommandSpacing);
   language_->setObjectName(QStringLiteral("outputHelp"));
   language_->setIcon(icon(QStringLiteral("palette")));
-  language_->setIconSize(QSize(config::kWorkbenchStyleSmallIconSize,
-                               config::kWorkbenchStyleSmallIconSize));
   language_->setMinimumSize(config::kRowToolTarget, config::kRowToolTarget);
-  language_->setFocusPolicy(Qt::TabFocus);
   language_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   language_->setText(QStringLiteral("NeverD"));
   language_->setAutoRaise(true);
@@ -383,19 +400,48 @@ OutputWindow::OutputWindow(Session &session, QWidget *parent)
   row->addWidget(language_);
   command_->setObjectName(QStringLiteral("outputCommand"));
   row->addWidget(command_, 1);
+  // The trailing tools act on the log, never on the command draft.
+  auto *tools = new QHBoxLayout;
+  tools->setSpacing(0);
+  auto *copy = makeRowTool(this, toolIcon(QStringLiteral("copy")));
+  copy->setObjectName(QStringLiteral("outputCopyButton"));
+  copy->setEnabled(false);
+  connect(log_, &QPlainTextEdit::selectionChanged, this, [this, copy] {
+    copied_.reset();
+    copy->setEnabled(log_->textCursor().hasSelection());
+  });
+  connect(copy, &QToolButton::clicked, this, [this, copy] {
+    auto text = log_->textCursor().selectedText();
+    copied_.copy(copy,
+                 text.replace(QChar::ParagraphSeparator, QLatin1Char('\n')));
+  });
+  tools->addWidget(copy);
   auto *clear = makeRowTool(this, rowIcon(QStringLiteral("output_clear")));
   clear->setObjectName(QStringLiteral("outputClearButton"));
-  clear->setIconSize(language_->iconSize());
-  clear->setFocusPolicy(Qt::TabFocus);
   clear->setEnabled(false);
   connect(clear, &QToolButton::clicked, log_, &QPlainTextEdit::clear);
   connect(log_, &QPlainTextEdit::textChanged, clear,
           [this, clear] { clear->setEnabled(!log_->document()->isEmpty()); });
-  row->addWidget(clear);
-  keepTranslated(*this, [this, clear] {
+  tools->addWidget(clear);
+  row->addLayout(tools);
+  for (auto *button : {language_, copy, clear}) {
+    button->setIconSize(QSize(config::kWorkbenchStyleSmallIconSize,
+                              config::kWorkbenchStyleSmallIconSize));
+    button->setFocusPolicy(Qt::TabFocus);
+    auto *activate = new QShortcut(button);
+    activate->setContext(Qt::WidgetShortcut);
+    activate->setKeys({Qt::Key_Return, Qt::Key_Enter});
+    activate->setAutoRepeat(false);
+    connect(activate, &QShortcut::activated, button, &QToolButton::click);
+  }
+  keepTranslated(*this, [this, copy, clear] {
+    copied_.reset();
     language_->setToolTip(tr("Show command help"));
     language_->setAccessibleName(language_->toolTip());
     command_->setPlaceholderText(tr("Expression or command (help)"));
+    command_->setAccessibleName(command_->placeholderText());
+    copy->setToolTip(withoutMnemonic(tr("&Copy")));
+    copy->setAccessibleName(copy->toolTip());
     clear->setToolTip(tr("Clear output"));
     clear->setAccessibleName(clear->toolTip());
   });

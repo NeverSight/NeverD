@@ -103,8 +103,8 @@ QTreeView::branch:has-children:open { image: url(:/neverd/icons/chevron_down-${M
 QHeaderView { background: ${HeaderBackground}; }
 /* The style draws a heading's lines along its end and foot over this fill. */
 QHeaderView::section { background: ${HeaderBackground}; color: ${HeaderText}; border-style: native; border-width: 0 1px 1px 0; padding: 3px 6px; -qt-style-features: background-color; }
-QHeaderView::up-arrow { image: url(:/neverd/icons/chevron_up-${Mode}.svg); width: 10px; height: 10px; }
-QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); width: 10px; height: 10px; }
+QHeaderView::up-arrow { image: url(:/neverd/icons/chevron_up-${Mode}.svg); width: 10px; height: 10px; padding: 0 4px; }
+QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); width: 10px; height: 10px; padding: 0 4px; }
 /* WorkbenchStyle paints editable fields. Multiline focus changes the
    paper, not the outline, except in high contrast. Read-only text keeps
    the rule's fill and its corners. */

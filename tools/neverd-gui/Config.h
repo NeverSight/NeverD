@@ -373,7 +373,7 @@ inline constexpr int kWorkbenchStyleMenuShortcutGap = 12;
 inline constexpr int kWorkbenchStyleMenuColumnGap = 4;
 /// A menu item's shortcut and submenu chevron draw at this opacity until the
 /// item is highlighted, as Visual Studio Code dims a keybinding.
-inline constexpr qreal kWorkbenchStyleMenuSecondaryOpacity = 0.7;
+inline constexpr qreal kWorkbenchStyleMenuSecondaryOpacity = 0.8;
 /// A menu's separator is a line one pixel high, this far in from the menu's
 /// sides and with this much room above and below it.
 inline constexpr int kWorkbenchStyleMenuSeparatorInset = 6;
@@ -410,13 +410,10 @@ inline constexpr int kWorkbenchStyleTabButtonInset = 4;
 /// box and a spin box.  A spin box's text keeps it from the box's buttons
 /// too.
 inline constexpr int kWorkbenchStyleFieldTextInset = 5;
-/// A sorted heading's title keeps this much room more from the end of its
-/// section, for the chevron of the sort.  theme.qss draws the chevron ten
-/// pixels wide in the section's end and pads the title six pixels in from the
-/// line there, where Qt's common style takes the chevron's room off the title
-/// itself: the ten pixels, less the seven the title keeps already, and a gap
-/// of four.
-inline constexpr int kWorkbenchStyleHeaderChevronRoom = 7;
+/// The title already stops seven pixels from the section edge (six padding
+/// and a line). Leave room for theme.qss's ten-pixel sort chevron, with
+/// four pixels to the edge and four to a right-aligned title.
+inline constexpr int kWorkbenchStyleHeaderChevronRoom = 10 + 4 + 4 - 7;
 /// A toolbar's separator stops this far short of the bar's edges.
 inline constexpr int kWorkbenchStyleToolBarSeparatorInset = 3;
 

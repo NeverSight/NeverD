@@ -306,7 +306,9 @@ public:
   void setFolded(bool folded);
   /// Fold the header's block, or the innermost block containing the cursor.
   bool setCurrentBlockFolded(bool folded);
-  const QString &status() const { return status_; }
+  QString status() const { return notice_ ? notice_() : status_; }
+  /// Refresh the language of the completed page without requesting it again.
+  void retranslatePage();
   /// Pages of the current function are still arriving.
   bool loading() const { return loading_; }
   bool interrupted() const { return interrupted_; }
@@ -373,7 +375,8 @@ private:
   void requestFastPreview(quint64 serial);
   void cancelOwnerFastRead();
   void clearPageData();
-  void showReadFailure(const QString &message);
+  void updatePageStatus();
+  void showReadFailure(const QString &reason);
   bool showsFastPreview() const;
   void request(int offset, quint64 serial, bool refresh = false,
                bool allowWholeSource = true, bool tryBoundedFast = true);
@@ -391,9 +394,11 @@ private:
                       qint64 pageOffset);
   /// Load the function's source without symbolic simplification, saying
   /// \p why in the status line when it arrives.
-  void showOrdinary(const QString &why);
+  void showOrdinary(std::function<QString()> why);
   /// The library regions of the loaded function, its prelude and epilogue.
   QJsonArray foldRegions() const;
+  QString preludeCaption() const;
+  QString epilogueCaption() const;
   /// The source line where the epilogue begins.
   int epilogueLine() const;
   /// The token at a line and column; in LLVM IR, a name with its sigil.
@@ -573,8 +578,9 @@ private:
   int shownLine(int sourceLine) const;
   QString representation_, status_, highlight_;
   ViewSearchQuery SearchHighlight;
-  /// Why the source on its way is not the one asked for (showOrdinary).
-  QString statusNote_;
+  /// Short-lived messages and the explanation for a fallback (showOrdinary)
+  /// are translated when displayed, not when the worker replies.
+  std::function<QString()> notice_, statusNote_;
   QJsonObject sourceOptions_, renderedOptions_;
   QJsonObject RecoveryReport, RecoveryOptions;
   quint64 serial_ = 0;

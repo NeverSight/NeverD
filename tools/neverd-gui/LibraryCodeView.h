@@ -93,6 +93,8 @@ public:
   /// Fold or unfold every library operation.
   Q_INVOKABLE void setFolded(bool folded);
   void setRegionFolded(const QString &id, bool folded);
+  /// Replace a local section caption without losing regions or fold state.
+  void setSectionCaption(const QString &id, const QString &caption);
   /// Visible brace-block headers, separate from recognized library operations.
   struct Block {
     QString id;

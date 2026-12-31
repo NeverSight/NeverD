@@ -670,6 +670,20 @@ bool LibraryCodeView::unfoldSourceLine(int sourceLine) {
   return changed;
 }
 
+void LibraryCodeView::setSectionCaption(const QString &id,
+                                        const QString &caption) {
+  for (auto &region : regions_)
+    if (region.id == id && !region.library && region.available) {
+      if (region.details.value("display_name").toString() == caption)
+        return;
+      region.details.insert("display_name", caption);
+      region.summary = summaryText(caption);
+      if (folded_.contains(id))
+        rebuild();
+      return;
+    }
+}
+
 void LibraryCodeView::setRegionFolded(const QString &id, bool folded) {
   if (hiddenFrameBlock(id))
     return;

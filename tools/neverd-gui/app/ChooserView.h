@@ -32,6 +32,9 @@ class AddressSpace;
 class Session;
 class ProgressStrip;
 
+/// Names, Functions and Jump share the same glyph for a symbol kind.
+QIcon symbolRowIcon(const QString &kind);
+
 /// A command of IDA's list windows that a list window can run on its current
 /// row by IDA's key (IdaActions.def).
 enum class ChooserCommand {

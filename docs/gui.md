@@ -374,10 +374,11 @@ then choose **Clear history**. Only a file row offers actions on that file.
 Confirm to forget recent paths and opening times. **Cancel** is the default:
 pressing Enter or Esc when the question opens keeps the list. Files on disk
 and the separate jump history are unaffected.
-When the list is empty, **New** is the default. Drag files over Quick Start
-to see where they will open. **Display at startup** decides whether the next
-start shows it again; **File → Quick start** shows it any time, over the
-workbench, restoring the existing Quick Start window if one is already open.
+When the list is empty, Enter chooses **New**. The Enter hint marks the
+default action; hovering over another action does not move it. Drag files
+over Quick Start to see where they will open. **Display at startup** decides
+whether the next start shows it again; **File → Quick start** shows it any
+time, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
@@ -478,7 +479,9 @@ The workbench opens with the default desktop:
   A selected row in a list or table has a cool gray background, stronger
   than hover. The highlight runs through the tree indentation and across
   the columns. Icons keep their colors, including in the Functions pane
-  and focus-mode sidebar. High contrast outlines the selection.
+  and focus-mode sidebar. High contrast outlines the selection. In lists with
+  sortable columns, the sort arrow and its heading identify the active column.
+  Only interactive headings respond to hover and press.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -491,11 +494,13 @@ The workbench opens with the default desktop:
   label is shortened. Hover over free space to see which directory it refers to.
 
 In **Output**, click **NeverD** beside the command line to show command
-help. In a narrow pane only its terminal icon appears. **Clear output**
-at the other end clears the log. Both leave anything
-you are typing and the Up/Down history alone. Press Up to browse previous
-commands. The number at the end of the field shows your position when
-there is room. Escape or Down past the newest command restores your draft,
+help. In a narrow pane only its terminal icon appears. Select lines in the
+log and click **Copy** to copy just that text. A check mark confirms the copy.
+**Clear output** clears the log. None of these actions changes the command
+you are typing or its history. Press Up to browse previous commands.
+The number at the end of the field shows your position. If the pane is too
+narrow, hover over the field to see it. Escape or Down past the newest
+command restores your draft,
 including the cursor and selection. Echoed commands start with
 `>`. A warning has an amber triangle and an error a red cross. These marks
 stay beside the first line when scrolling horizontally and are not copied
@@ -797,6 +802,11 @@ is a step of the history, and is kept with the project like a source comment;
 a line the decompiler writes differently afterwards drops it.
 Changing a number's base, undoing it or redoing it updates that function's
 source view without restarting analysis or refreshing the function list.
+
+The F5 toolbar keeps the view selector at the start and the function lock
+at the end. Narrowing the pane hides the mode labels together. If even the
+icons do not fit beside the selector, the buttons move below it. Hover for
+a description or widen the pane to bring the labels back.
 
 In an F5 window, switch on **Assembly only** beside **Fast** to keep the
 function signature and replace the entire body with its recovered machine
@@ -2724,10 +2734,13 @@ Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
 The workbench displays known diagnostics in the interface language when
 opening files, restoring history, comparing versions and editing types,
-operands or patches. Switching languages updates an open patch preview
-without requesting another preview. Addresses, paths, tool output and
-unrecognized messages stay as received. Previously logged lines are not
-rewritten.
+operands or patches. Switching languages updates open F5 controls, Quick Start,
+the Jump dialog and patch previews in place. It does not request new code or a
+new preview, change the selected view or reset a typed jump. The F5 status
+and folded section captions follow the language without unfolding the code.
+Addresses, paths,
+tool output and unrecognized messages stay as received. Previously logged
+lines are not rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.
