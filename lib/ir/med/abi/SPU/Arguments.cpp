@@ -206,12 +206,11 @@ void recoverLeaf(MedFunc &Func) {
 // device state into the first call. That path is not evidence of a C
 // argument. Follow PHIs, but keep a preferred word that the code itself
 // uses (for instance the callback target or an arithmetic operand).
-using InputWords = std::bitset<kArgumentWords>;
 unsigned argumentWord(uint64_t At) {
   return (At - word(kFirstArgument)) / kWordBytes;
 }
 
-InputWords callbackInputs(const MedFunc &Func) {
+ArgumentWords callbackInputs(const MedFunc &Func) {
   const auto &TRI = getTargetRegInfo(Arch::SPU);
   MedByteDemand Staged(TRI, false), Physical(TRI, false);
   for (const auto &B : Func.Blocks) {
@@ -234,20 +233,23 @@ InputWords callbackInputs(const MedFunc &Func) {
   }
   Staged.settle();
   Physical.settle();
-  InputWords FromDevice;
+  ArgumentWords FromDevice, Reads;
   for (const auto &Op : Func.Blocks.front().Ops) {
     if (!entryWord(Op))
       break;
     const auto &V = Op.Output;
     if (position(V.RegOff) >= kArgumentCount)
       continue;
-    if (V.RegOff % kQuadwordBytes || (Staged.reads(V) && !Physical.reads(V)))
-      FromDevice.set(argumentWord(V.RegOff));
+    const auto W = argumentWord(V.RegOff);
+    if (Physical.reads(V))
+      Reads.set(W);
+    if (V.RegOff % kQuadwordBytes || Staged.reads(V))
+      FromDevice.set(W);
   }
-  return FromDevice;
+  return FromDevice & ~scalarParameterWords(Reads);
 }
 
-bool bindRegisters(MedFunc &Func, const InputWords *Arguments) {
+bool bindRegisters(MedFunc &Func, const ArgumentWords *Arguments) {
   auto &Ops = Func.Blocks.front().Ops;
   const auto End = llvm::find_if_not(Ops, entryWord);
   const auto FrameRegister = [&](uint64_t At) {

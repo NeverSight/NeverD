@@ -36,6 +36,9 @@ struct HighCAnalysisState {
   /// C shows the function as returning nothing (analyzeVoidReturn): a return
   /// reads only the call it hands back, which prints as a statement.
   bool VoidReturns = false;
+  /// The variable callback also records source identities or stated types.
+  /// Visit rendered reads even when no definition needs a liveness decision.
+  bool RecordVariableUses = false;
   std::set<const HighStmt *> DeadStmts;
   std::set<std::string> DeadVars;
   std::map<const HighExpr *, std::string> AddressKeys;

@@ -883,7 +883,8 @@ std::string LLVMCWriter::imageCodeSlotsNote(const llvm::GlobalVariable &Storage,
   std::map<va_t, std::string> Definitions;
   if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
       !OnlyFunction && !Img->IsRelocatable)
-    for (const auto &[Fn, Identifier] : FunctionIdentifiers) {
+    for (const auto &[Fn, Spelling] : FunctionSpellings) {
+      const auto &Identifier = Spelling.Identifier;
       if (Fn->isDeclaration())
         continue;
       const auto Address = functionAddress(Fn);

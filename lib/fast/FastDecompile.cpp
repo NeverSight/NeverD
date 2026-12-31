@@ -404,7 +404,7 @@ void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
 /// room is handed on; each walk starts empty. The scalar template table
-/// belongs to this reading and outlives both passes.
+/// outlives both passes and may be shared with other pages of the image.
 class WalkStorage {
 public:
   /// Merge the two ordered lists once. With disjoint valid ranges the
@@ -448,6 +448,18 @@ public:
     Free.pop_back();
     return Kept;
   }
+  /// Share lifts for bounded walks and for small local readings. A larger
+  /// local body can fill a dedicated table with its own repeated operations.
+  bool canUsePageLifts(ViewRead View) const {
+    return View != ViewRead::None ||
+           (LocalBytes &&
+            X64Templates::Storage::indexBits(*LocalBytes, false) ==
+                fast::limits::kMinX64TemplateIndexBits);
+  }
+
+  /// Install the prepared viewer's table before creating any worker.
+  void usePageLifts(X64Templates::Table Table) { Templates = std::move(Table); }
+
   /// Size the template table for a local read. The distance to the
   /// following entry is a hint only. It never bounds the walk.
   std::optional<uint64_t> LocalBytes;
@@ -4800,6 +4812,20 @@ struct NativeFunctionIndex {
     return Declarations;
   }
 
+  /// Reuse only instruction lifts for this unchanged image. Each walk
+  /// still owns its targets, facts, mappings and remaining budget.
+  X64Templates::Table pageLifts(const BinaryImage &Image) const {
+    // A reader opened for a single page has no lifts to reuse. Only
+    // call_once publishes the table; this flag merely detects reuse.
+    if (!ReadBefore.test_and_set(std::memory_order_relaxed))
+      return {};
+    std::call_once(PageOnce, [&] {
+      X64Templates Maker;
+      Maker.enable(Image, nullptr, &PageLifts, std::nullopt, &Registers);
+    });
+    return PageLifts;
+  }
+
   // Register layout and calling convention depend only on the image.
   // Share the same immutable model for prototypes and all function reads.
   const RegisterModel Registers;
@@ -4837,6 +4863,9 @@ private:
   mutable std::vector<va_t> DoubleWords;
   mutable std::optional<ImageImports> Imports;
   mutable ImportDeclarations Declarations;
+  mutable std::atomic_flag ReadBefore{};
+  mutable std::once_flag PageOnce;
+  mutable X64Templates::Table PageLifts;
 };
 
 NativeFunctionIndex::NativeFunctionIndex(
@@ -5186,6 +5215,8 @@ llvm::Error run(const BinaryImage &Image,
       Entries = llvm::ArrayRef<va_t>(*Only);
       if (Position + 1 != Listed.end())
         Walks.LocalBytes = Position[1] - *Position;
+      if (!LocalIndex && Image.Arch == Arch::X64 && Walks.canUsePageLifts(View))
+        Walks.usePageLifts(Prepared->pageLifts(Image));
     }
   }
   // A bounded reading numbers its selected entries locally. Whole-image

@@ -1220,6 +1220,8 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
     if (S.Kind == StmtKind::Goto)
       Targets.insert(S.GotoTarget);
   });
+  if (Targets.empty())
+    return false;
   const LabelStarts Starts(Body);
   std::map<va_t, std::vector<HighStmt>> Tails;
   std::map<va_t, TryContext> TailContexts;
@@ -1308,8 +1310,10 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
                     const TryContext &Ctx) {
         for (size_t I = 0; I < Stmts.size(); ++I) {
           const va_t Label = Stmts[I].Addr;
-          if (Starts.unique(Label) && !Tails.count(Label) &&
-              !DispatcherEntries.count(Label) &&
+          // Only a goto consults the table. Fallthrough continuations
+          // below still need the unlabelled statements following each arm.
+          if (Targets.count(Label) && Starts.unique(Label) &&
+              !Tails.count(Label) && !DispatcherEntries.count(Label) &&
               beginsAddressGroup(Stmts, I, Parent))
             if (auto Tail = TailAt(Stmts, I, Cont, Ctx)) {
               Tails.emplace(Label, std::move(*Tail));

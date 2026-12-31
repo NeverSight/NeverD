@@ -4611,6 +4611,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
     SplitOmitted,
     SplitPatched,
     SplitLoad,
+    SplitData,
+    SplitDataOmitted,
+    SplitDataPatched,
+    SplitPriorStore,
+    SplitDataStore,
+    SplitDataFrame,
+    SplitDataSaved,
+    JoinedData,
     SplitReplaced,
     SplitOverwritten,
     SplitFrameArgument,
@@ -4654,7 +4662,11 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                    Case::SplitScratch,     Case::SplitStack,
                    Case::SplitCondition,   Case::SplitScratchCondition,
                    Case::SplitOmitted,     Case::SplitPatched,
-                   Case::SplitLoad,        Case::SplitReplaced,
+                   Case::SplitLoad,        Case::SplitData,
+                   Case::SplitDataOmitted, Case::SplitDataPatched,
+                   Case::SplitPriorStore,  Case::SplitDataStore,
+                   Case::SplitDataFrame,   Case::SplitDataSaved,
+                   Case::JoinedData,       Case::SplitReplaced,
                    Case::SplitOverwritten, Case::SplitFrameArgument,
                    Case::JoinedResult,     Case::JoinedStack,
                    Case::Argument,         Case::Literal,
@@ -4677,6 +4689,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       const bool Wide = isMIPS64(A);
       const bool Omitted =
           C == Case::SplitOmitted || C == Case::SplitPatched ||
+          C == Case::SplitDataOmitted || C == Case::SplitDataPatched ||
           C == Case::Omitted || C == Case::OmittedLiteral ||
           C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
           C == Case::OmittedScratch || C == Case::OmittedPatched ||
@@ -4730,6 +4743,32 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           Callee.front() = 0x13a00003; // beq sp,zero,second
         if (C == Case::SplitScratchCondition)
           Callee.front() = 0x12200003; // beq s1,zero,second
+      }
+      if (C == Case::SplitData || C == Case::SplitDataOmitted ||
+          C == Case::SplitDataPatched || C == Case::SplitPriorStore ||
+          C == Case::SplitDataStore || C == Case::SplitDataFrame ||
+          C == Case::SplitDataSaved || C == Case::JoinedData) {
+        // Both the branch predicate and the values returned in the delay
+        // slots read data through a literal base. No incoming pointer is used.
+        Callee = {0x3c080001, 0x8d020178, // lui t0,1; lw v0,0x178(t0)
+                  0x10400003, 0,          // beqz v0,second; nop
+                  0x03e00008, 0x8d020170, // jr ra; lw v0,0x170(t0)
+                  0x03e00008, 0x8d020174};
+        if (C == Case::JoinedData) {
+          // The two loads reach a single return via a PHI.
+          Callee[4] = 0x10000002;
+          Callee[6] = 0x8d020174;
+          Callee[7] = 0x03e00008;
+          Callee.push_back(0);
+        }
+        if (C == Case::SplitPriorStore)
+          Caller[3] = 0xae110000; // sw s1,0(s0) in the first call's delay slot
+        if (C == Case::SplitDataStore)
+          Callee[3] = 0xace20000; // sw v0,0(a3)
+        if (C == Case::SplitDataFrame)
+          Callee[1] = 0x8fa20000; // lw v0,0(sp)
+        if (C == Case::SplitDataSaved)
+          Callee.back() = 0x8e220000; // lw v0,0(s1)
       }
       if (C == Case::JoinedResult || C == Case::JoinedStack)
         Callee = {0x10800003,
@@ -4824,7 +4863,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
-      if (C == Case::SplitPatched)
+      if (C == Case::SplitPatched || C == Case::SplitDataPatched)
         Image->BytePatchRanges.emplace_back(0x10194, 4);
       if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
@@ -4841,13 +4880,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         EXPECT_EQ(Result.Success,
                   C == Case::SplitResult || C == Case::SplitOmitted ||
                       C == Case::JoinedResult || C == Case::SplitOverwritten ||
-                      C == Case::Argument || C == Case::Literal ||
-                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
-                      C == Case::Compare || C == Case::SignedCompare ||
-                      C == Case::MoveZero || C == Case::MoveNonzero ||
-                      C == Case::DataRead || C == Case::DataChain ||
-                      C == Case::OmittedDataRead || C == Case::Omitted ||
-                      C == Case::OmittedLiteral)
+                      C == Case::SplitData || C == Case::SplitDataOmitted ||
+                      C == Case::JoinedData || C == Case::Argument ||
+                      C == Case::Literal || C == Case::LogicalShift ||
+                      C == Case::ArithmeticShift || C == Case::Compare ||
+                      C == Case::SignedCompare || C == Case::MoveZero ||
+                      C == Case::MoveNonzero || C == Case::DataRead ||
+                      C == Case::DataChain || C == Case::OmittedDataRead ||
+                      C == Case::Omitted || C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),

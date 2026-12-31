@@ -128,6 +128,16 @@ TEST(SourceFrameAnalysis, ARefusedProjectionCannotPublishAnEmptyFunction) {
             std::string::npos);
   EXPECT_NE(Requested.Error.find("non-branch instruction"), std::string::npos);
   EXPECT_TRUE(Requested.MedFuncs.empty());
+  ASSERT_EQ(Requested.LowFuncs.size(), 1u);
+  ASSERT_EQ(Requested.FunctionAudits.size(), 1u);
+  const auto &Failed = Requested.FunctionAudits.front();
+  EXPECT_EQ(Failed.Entry, Low.Entry);
+  EXPECT_EQ(Failed.Name, Low.Name);
+  EXPECT_EQ(Failed.Disposition, PipelineFunctionDisposition::MedIRFailed);
+  EXPECT_TRUE(Failed.HasLowIR);
+  EXPECT_FALSE(Failed.HasMedIR);
+  EXPECT_FALSE(Failed.MedIRVerified);
+  EXPECT_EQ(Failed.Diagnostic, Requested.Error);
 
   Opts.OmitRefusedFunctions = true;
   const auto Omitted = P.rebuildSourceCalls(Image, Opts, Original);

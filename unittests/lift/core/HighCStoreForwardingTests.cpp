@@ -1000,6 +1000,91 @@ TEST(MedToHighMemoryAddress, NarrowsOnlyProvenZeroExtendedPointerCarriers) {
   }
 }
 
+TEST(HighCStoreForwarding, LivenessVisitsUsesOnlyForLiveCandidates) {
+  MedVar Input;
+  Input.Kind = MedVar::Param;
+  Input.Size = 4;
+  auto Value = HighExpr::makeVar(Input, NdType::makeInt(4));
+  HighFunc Function;
+  HighStmt Block;
+  Block.Kind = StmtKind::Block;
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  MedVar Local;
+  Local.Kind = MedVar::Temp;
+  Local.Id = 7;
+  Local.Size = 4;
+  Assign.Dst = HighExpr::makeVar(Local, Value->Type);
+  Assign.Val = Value;
+  Block.Body.push_back(Assign);
+  Function.Body.push_back(std::move(Block));
+  Function.Body.push_back(ret(Value));
+  HighStmt &Definition = Function.Body.front().Body.front();
+  unsigned Visits = 0;
+  const auto VarFn = [&](const MedVar &Var) {
+    ++Visits;
+    return "t" + std::to_string(Var.Id);
+  };
+  const auto AllArgs = [](const HighExpr &Call) {
+    return Call.Operands.size();
+  };
+  HighCAnalysisState State;
+  State.DeadStmts.insert(&Definition);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+
+  State.RecordVariableUses = true;
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  State.RecordVariableUses = false;
+  State.DeadStmts.clear();
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.DeadStmts.count(&Definition));
+
+  State.DeadStmts.clear();
+  Definition.Val = HighExpr::makeCall("produce_value", 0x2000, {Value});
+  Definition.Val->Type = Value->Type;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.OmittedCallResults.count(&Definition));
+}
+
+TEST(HighCStoreForwarding, CleanupReturnDoesNotKeepNestedCallResult) {
+  MedVar Result;
+  Result.Kind = MedVar::Temp;
+  Result.Size = 4;
+  auto Type = NdType::makeInt(4);
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeVar(Result, Type);
+  Assign.Val = HighExpr::makeCall("release_value", 0x2000, {});
+  Assign.Val->Type = Type;
+  HighFunc Function;
+  HighStmt &Block = Function.Body.emplace_back();
+  Block.Kind = StmtKind::Block;
+  HighStmt &Region = Block.Body.emplace_back();
+  Region.Kind = StmtKind::CxxTry;
+  auto &Clause = Region.EHClauses.emplace_back();
+  auto &Body = Region.EHClauseBodies.emplace_back();
+  Body.push_back(Assign);
+  Body.push_back(ret(Assign.Dst));
+
+  const auto VarFn = [](const MedVar &) { return std::string("result"); };
+  for (auto Kind : {HighEHClauseKind::CxxCatch, HighEHClauseKind::CxxCleanup}) {
+    Clause.Kind = Kind;
+    HighCAnalysisState State;
+    analyzeUnusedCallResults(State, Function, VarFn);
+    EXPECT_EQ(State.OmittedCallResults.count(&Body.front()),
+              Kind == HighEHClauseKind::CxxCleanup ? 1u : 0u);
+  }
+}
+
 TEST(HighCStoreForwarding, CallResultsFollowRenderedLoadsAndCallArity) {
   // Exercise the liveness boundary with a certified cached value. The current
   // store producer conservatively excludes calls; this verifies the consumer
@@ -1880,6 +1965,42 @@ TEST(HighCStoreForwarding, UnusedByteOfACallStillExecutesTheCall) {
   ASSERT_TRUE(Caller.has_value()) << Together;
   EXPECT_EQ(Caller->count("observe("), 1u) << Caller->str();
   EXPECT_FALSE(Caller->contains("__builtin_trap")) << Caller->str();
+}
+
+TEST(HighCStoreForwarding, SharedLandingPadInputsHaveOneDeclarationEach) {
+  HighFunc Func;
+  Func.Name = "shared_landing_pad";
+  Func.ReturnType = NdType::makeInt(4, false);
+  MedVar Exception;
+  Exception.Kind = MedVar::EHException;
+  Exception.Id = -1;
+  Exception.Size = 4;
+  MedVar Selector = Exception;
+  Selector.Kind = MedVar::EHSelector;
+  Selector.Id = -2;
+  auto Value = HighExpr::makeBinop(
+      NdOp::INT_XOR, HighExpr::makeVar(Exception, Func.ReturnType),
+      HighExpr::makeVar(Selector, Func.ReturnType));
+  // Only declarations are needed. Printing the arithmetic would repeat
+  // each input once per path through the shared expression.
+  for (unsigned I = 0; I < 18; ++I)
+    Value = HighExpr::makeBinop(NdOp::INT_MULT, Value, Value);
+  Func.Body.push_back(ret(Value));
+  std::string Output;
+  llvm::raw_string_ostream OS(Output);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.Format = BinaryFormat::ELF;
+  HighCWriter Writer(OS, Options, nullptr);
+  Writer.CurrentFunc = &Func;
+  Writer.emitLocalDecls(Func, {});
+  OS.flush();
+  for (const auto &Input : {Exception, Selector}) {
+    const auto Name = Writer.varName(Input);
+    ASSERT_FALSE(Name.empty());
+    EXPECT_EQ(llvm::StringRef(Output).count(Name), 1u) << Output;
+    EXPECT_TRUE(Writer.DeclaredCNames.count(Name));
+  }
 }
 
 TEST(HighCStoreForwarding, ALandingPadStoresTheExceptionTheUnwinderHandsIt) {

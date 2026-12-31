@@ -4659,10 +4659,10 @@ unsigned LLVMCWriter::printedCallArgLimit(const llvm::CallBase &Call,
   if (Msvc && (Msvc->Kind == MsvcCalleeKind::Ctor ||
                Msvc->Kind == MsvcCalleeKind::Dtor))
     if (const llvm::Function *Callee = Call.getCalledFunction())
-      if (const auto Symbol = FunctionSymbolNames.find(Callee);
-          Symbol != FunctionSymbolNames.end())
+      if (const auto Symbol = FunctionSpellings.find(Callee);
+          Symbol != FunctionSpellings.end())
         if (const std::optional<unsigned> Count =
-                msvcMemberArgCount(Symbol->second))
+                msvcMemberArgCount(Symbol->second.Symbol))
           Declared = Clamp(*Count);
   if (Msvc && Msvc->Kind == MsvcCalleeKind::Format && Have >= 2) {
     if (auto VA = imageDataVA(Call.getArgOperand(1))) {
@@ -5061,12 +5061,21 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     return resolveImportCalleeName(Call.getCalledOperand());
   };
 
+  // Type propagation needs several ordered passes, but it never changes the
+  // instructions. Keep each pass in function order without scanning unrelated
+  // instructions again.
+  llvm::SmallVector<llvm::StoreInst *> Stores;
+  llvm::SmallVector<llvm::LoadInst *> Loads;
+  llvm::SmallVector<const llvm::CastInst *> Casts;
+  llvm::SmallVector<llvm::CallBase *> Calls;
   std::set<va_t> StoredImageAddrs;
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
-      if (auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst))
+      if (auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {
+        Stores.push_back(SI);
         if (auto VA = imageDataVA(SI->getPointerOperand()))
           StoredImageAddrs.insert(*VA);
+      }
     }
   }
   const uint16_t PtrWidth = (Img && Img->Bits == Bitness::Bits32) ? 4u : 8u;
@@ -5074,6 +5083,7 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       if (auto *LI = llvm::dyn_cast<llvm::LoadInst>(&Inst)) {
+        Loads.push_back(LI);
         if (!LI->isSimple() ||
             isLLVMX86SegmentedAddressSpace(LI->getPointerAddressSpace())) {
           ValueTexts[LI] = getName(LI);
@@ -5133,6 +5143,7 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
       if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(&Inst)) {
         if (llvm::isa<llvm::TruncInst, llvm::ZExtInst, llvm::SExtInst>(&Inst))
           continue;
+        Casts.push_back(Cast);
         if (auto Text = ValueTexts.find(Inst.getOperand(0));
             Text != ValueTexts.end() && !Text->second.empty())
           if (std::string Converted = castOfText(*Cast, Text->second);
@@ -5165,6 +5176,7 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
         }
       }
       if (auto *CB = llvm::dyn_cast<llvm::CallBase>(&Inst)) {
+        Calls.push_back(CB);
         const std::string Name = calleeDisplayName(*CB);
         const unsigned Limit = printedCallArgLimit(*CB, Name);
         TypeRef Packed;
@@ -5214,161 +5226,137 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     Changed = false;
     // An address peels through the homes and texts known so far.
     forgetReadCrossings();
-    for (auto &BB : Fn) {
-      for (auto &Inst : BB) {
-        auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
-        if (!SI)
-          continue;
-        const llvm::AllocaInst *Slot = asAllocaPointer(SI->getPointerOperand());
-        if (!Slot)
-          continue;
-        TypeRef Ty = typeOfValue(SI->getValueOperand());
-        if (const auto *LI =
-                llvm::dyn_cast<llvm::LoadInst>(SI->getValueOperand())) {
-          if (const llvm::AllocaInst *Src =
-                  asAllocaPointer(LI->getPointerOperand())) {
-            if (auto SrcTy = AllocaTypes.find(Src);
-                SrcTy != AllocaTypes.end() && NamedStructPtr(SrcTy->second))
-              Ty = SrcTy->second;
-          }
+    for (auto *SI : Stores) {
+      const llvm::AllocaInst *Slot = asAllocaPointer(SI->getPointerOperand());
+      if (!Slot)
+        continue;
+      TypeRef Ty = typeOfValue(SI->getValueOperand());
+      if (const auto *LI =
+              llvm::dyn_cast<llvm::LoadInst>(SI->getValueOperand())) {
+        if (const llvm::AllocaInst *Src =
+                asAllocaPointer(LI->getPointerOperand())) {
+          if (auto SrcTy = AllocaTypes.find(Src);
+              SrcTy != AllocaTypes.end() && NamedStructPtr(SrcTy->second))
+            Ty = SrcTy->second;
         }
-        if (!NamedStructPtr(Ty))
-          continue;
-        auto It = AllocaTypes.find(Slot);
-        if (It != AllocaTypes.end() && NamedStructPtr(It->second))
-          continue;
-        AllocaTypes[Slot] = Ty;
+      }
+      if (!NamedStructPtr(Ty))
+        continue;
+      auto It = AllocaTypes.find(Slot);
+      if (It != AllocaTypes.end() && NamedStructPtr(It->second))
+        continue;
+      AllocaTypes[Slot] = Ty;
+      Changed = true;
+    }
+    for (auto *LI : Loads) {
+      // A forwarded read is the value forwarding gives it (above).
+      if (!LI->isSimple() || Analysis.ForwardedLoads.count(LI))
+        continue;
+      const uint16_t Size = llvmAccessSize(LI->getType());
+      if (auto Acc = typedLoadAccess(*LI)) {
+        // A read a store to its member follows has no text: its temporary
+        // names its value. The store can come to light only now, through
+        // a home an earlier round did not know.
+        const std::string Text =
+            readCrossesItsStore(*LI) ? std::string() : Acc->Text;
+        if (ValueTexts[LI] != Text) {
+          ValueTypes[LI] = Acc->Type;
+          ValueTexts[LI] = Text;
+          Changed = true;
+        }
+        continue;
+      }
+      if (ValueTexts.count(LI) && !ValueTexts[LI].empty())
+        continue;
+      if (auto Acc = frameSlotAccess(LI->getPointerOperand(), Size,
+                                     /*AddressOf=*/false,
+                                     /*Synthesize=*/Size >= 16,
+                                     /*Overlay=*/false, LI->getType())) {
+        ValueTypes[LI] = Acc->Type;
+        if (slotReadAtUses(*LI)) {
+          ValueTexts[LI] = Acc->Text;
+          Changed = true;
+        }
+        continue;
+      }
+      if (auto Acc = typedIndexAccess(LI->getPointerOperand())) {
+        ValueTypes[LI] = Acc->Type;
+        if (!readCrossesItsStore(*LI)) {
+          ValueTexts[LI] = Acc->Text;
+          Changed = true;
+        }
+        continue;
+      }
+      const llvm::AllocaInst *Slot = asAllocaPointer(LI->getPointerOperand());
+      if (!Slot)
+        continue;
+      if (auto Text = AllocaTexts.find(Slot);
+          Text != AllocaTexts.end() && !Text->second.empty()) {
+        ValueTexts[LI] = Text->second;
         Changed = true;
       }
     }
-    for (auto &BB : Fn) {
-      for (auto &Inst : BB) {
-        auto *LI = llvm::dyn_cast<llvm::LoadInst>(&Inst);
-        // A forwarded read is the value forwarding gives it (above).
-        if (!LI || !LI->isSimple() || Analysis.ForwardedLoads.count(LI))
-          continue;
-        const uint16_t Size = llvmAccessSize(LI->getType());
-        if (auto Acc = typedLoadAccess(*LI)) {
-          // A read a store to its member follows has no text: its temporary
-          // names its value. The store can come to light only now, through
-          // a home an earlier round did not know.
-          const std::string Text =
-              readCrossesItsStore(*LI) ? std::string() : Acc->Text;
-          if (ValueTexts[LI] != Text) {
-            ValueTypes[LI] = Acc->Type;
-            ValueTexts[LI] = Text;
-            Changed = true;
-          }
-          continue;
-        }
-        if (ValueTexts.count(LI) && !ValueTexts[LI].empty())
-          continue;
-        if (auto Acc = frameSlotAccess(LI->getPointerOperand(), Size,
-                                       /*AddressOf=*/false,
-                                       /*Synthesize=*/Size >= 16,
-                                       /*Overlay=*/false, LI->getType())) {
-          ValueTypes[LI] = Acc->Type;
-          if (slotReadAtUses(*LI)) {
-            ValueTexts[LI] = Acc->Text;
-            Changed = true;
-          }
-          continue;
-        }
-        if (auto Acc = typedIndexAccess(LI->getPointerOperand())) {
-          ValueTypes[LI] = Acc->Type;
-          if (!readCrossesItsStore(*LI)) {
-            ValueTexts[LI] = Acc->Text;
-            Changed = true;
-          }
-          continue;
-        }
-        const llvm::AllocaInst *Slot = asAllocaPointer(LI->getPointerOperand());
-        if (!Slot)
-          continue;
-        if (auto Text = AllocaTexts.find(Slot);
-            Text != AllocaTexts.end() && !Text->second.empty()) {
-          ValueTexts[LI] = Text->second;
-          Changed = true;
-        }
-      }
-    }
   }
-  for (auto &BB : Fn) {
-    for (auto &Inst : BB) {
-      const auto *Cast = llvm::dyn_cast<llvm::CastInst>(&Inst);
-      if (!Cast ||
-          llvm::isa<llvm::TruncInst, llvm::ZExtInst, llvm::SExtInst>(&Inst))
-        continue;
-      if (auto Text = ValueTexts.find(Inst.getOperand(0));
-          Text != ValueTexts.end() && !Text->second.empty())
-        if (std::string Converted = castOfText(*Cast, Text->second);
-            !Converted.empty())
-          ValueTexts[&Inst] = std::move(Converted);
-    }
+  for (const auto *Cast : Casts) {
+    if (auto Text = ValueTexts.find(Cast->getOperand(0));
+        Text != ValueTexts.end() && !Text->second.empty())
+      if (std::string Converted = castOfText(*Cast, Text->second);
+          !Converted.empty())
+        ValueTexts[Cast] = std::move(Converted);
   }
 
   std::set<uint64_t> TakenArgListOffs;
-  for (auto &BB : Fn) {
-    for (auto &Inst : BB) {
-      auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
-      if (!SI)
-        continue;
-      const auto Dest = peelPointerOffset(SI->getPointerOperand());
-      if (!Dest || Dest->first != SyntheticFrame)
-        continue;
-      const auto SrcOff = frameSlotOff(SI->getValueOperand());
-      if (!SrcOff)
-        continue;
-      NamedFrameSlot *Owner = findOwnerSlot(Dest->second);
-      if (!Owner)
-        continue;
-      const uint64_t Rel =
-          Dest->second >= Owner->Off ? Dest->second - Owner->Off : 0;
-      TypeRef Src = argListOf(*Owner);
-      if (!Src ||
-          (!hasDisplayField(Src, static_cast<int64_t>(Rel), "values_") &&
-           !hasDisplayField(Owner->CallType, static_cast<int64_t>(Rel),
-                            "values_")))
-        continue;
-      applyCallTypeOnly(*SrcOff, Src);
-      if (NamedFrameSlot *Taken = findOwnerSlot(*SrcOff)) {
-        Taken->AddressTaken = true;
-        TakenArgListOffs.insert(Taken->Off);
-      }
+  for (auto *SI : Stores) {
+    const auto Dest = peelPointerOffset(SI->getPointerOperand());
+    if (!Dest || Dest->first != SyntheticFrame)
+      continue;
+    const auto SrcOff = frameSlotOff(SI->getValueOperand());
+    if (!SrcOff)
+      continue;
+    NamedFrameSlot *Owner = findOwnerSlot(Dest->second);
+    if (!Owner)
+      continue;
+    const uint64_t Rel =
+        Dest->second >= Owner->Off ? Dest->second - Owner->Off : 0;
+    TypeRef Src = argListOf(*Owner);
+    if (!Src || (!hasDisplayField(Src, static_cast<int64_t>(Rel), "values_") &&
+                 !hasDisplayField(Owner->CallType, static_cast<int64_t>(Rel),
+                                  "values_")))
+      continue;
+    applyCallTypeOnly(*SrcOff, Src);
+    if (NamedFrameSlot *Taken = findOwnerSlot(*SrcOff)) {
+      Taken->AddressTaken = true;
+      TakenArgListOffs.insert(Taken->Off);
     }
   }
-  for (auto &BB : Fn) {
-    for (auto &Inst : BB) {
-      auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
-      if (!SI || llvmAccessSize(SI->getValueOperand()->getType()) < 16)
-        continue;
-      const auto Dest = peelPointerOffset(SI->getPointerOperand());
-      if (!Dest || Dest->first != SyntheticFrame)
-        continue;
-      const auto SrcOff = frameSlotOff(SI->getValueOperand());
-      if (!SrcOff || *SrcOff == Dest->second)
-        continue;
-      auto DestIt = FrameSlots.find(Dest->second);
-      auto SrcIt = FrameSlots.find(*SrcOff);
-      if (DestIt == FrameSlots.end() || SrcIt == FrameSlots.end() ||
-          DestIt->second.Name.empty())
-        continue;
-      TypeRef SrcTy = isNamedRecordDisplay(SrcIt->second.Type)
-                          ? SrcIt->second.Type
-                          : SrcIt->second.CallType;
-      if (!isNamedRecordDisplay(SrcTy))
-        continue;
-      if (!DestIt->second.DebugType &&
-          !isNamedRecordDisplay(DestIt->second.Type))
-        DestIt->second.Type = SrcTy;
-      TypeRef SrcCall = argListOf(SrcIt->second);
-      if (!SrcCall && isArgListRecord(SrcTy))
-        SrcCall = SrcTy;
-      if (SrcCall && (!DestIt->second.CallType ||
-                      SrcCall->FieldDisplayNames.size() >=
-                          DestIt->second.CallType->FieldDisplayNames.size()))
-        DestIt->second.CallType = SrcCall;
-    }
+  for (auto *SI : Stores) {
+    if (llvmAccessSize(SI->getValueOperand()->getType()) < 16)
+      continue;
+    const auto Dest = peelPointerOffset(SI->getPointerOperand());
+    if (!Dest || Dest->first != SyntheticFrame)
+      continue;
+    const auto SrcOff = frameSlotOff(SI->getValueOperand());
+    if (!SrcOff || *SrcOff == Dest->second)
+      continue;
+    auto DestIt = FrameSlots.find(Dest->second);
+    auto SrcIt = FrameSlots.find(*SrcOff);
+    if (DestIt == FrameSlots.end() || SrcIt == FrameSlots.end() ||
+        DestIt->second.Name.empty())
+      continue;
+    TypeRef SrcTy = isNamedRecordDisplay(SrcIt->second.Type)
+                        ? SrcIt->second.Type
+                        : SrcIt->second.CallType;
+    if (!isNamedRecordDisplay(SrcTy))
+      continue;
+    if (!DestIt->second.DebugType && !isNamedRecordDisplay(DestIt->second.Type))
+      DestIt->second.Type = SrcTy;
+    TypeRef SrcCall = argListOf(SrcIt->second);
+    if (!SrcCall && isArgListRecord(SrcTy))
+      SrcCall = SrcTy;
+    if (SrcCall && (!DestIt->second.CallType ||
+                    SrcCall->FieldDisplayNames.size() >=
+                        DestIt->second.CallType->FieldDisplayNames.size()))
+      DestIt->second.CallType = SrcCall;
   }
   for (uint64_t Taken : TakenArgListOffs) {
     auto TakenIt = FrameSlots.find(Taken);
@@ -5396,20 +5384,15 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     }
   }
   std::map<std::pair<std::string, unsigned>, std::vector<uint64_t>> Groups;
-  for (auto &BB : Fn) {
-    for (auto &Inst : BB) {
-      auto *CB = llvm::dyn_cast<llvm::CallBase>(&Inst);
-      if (!CB)
+  for (auto *CB : Calls) {
+    const std::string Name = calleeDisplayName(*CB);
+    if (Name.empty())
+      continue;
+    for (unsigned I = 0, E = CB->arg_size(); I < E; ++I) {
+      const auto Peeled = peelPointerOffset(CB->getArgOperand(I));
+      if (!Peeled || Peeled->first != SyntheticFrame)
         continue;
-      const std::string Name = calleeDisplayName(*CB);
-      if (Name.empty())
-        continue;
-      for (unsigned I = 0, E = CB->arg_size(); I < E; ++I) {
-        const auto Peeled = peelPointerOffset(CB->getArgOperand(I));
-        if (!Peeled || Peeled->first != SyntheticFrame)
-          continue;
-        Groups[{Name, I}].push_back(Peeled->second);
-      }
+      Groups[{Name, I}].push_back(Peeled->second);
     }
   }
   for (auto &[_, Offs] : Groups) {
@@ -5435,32 +5418,27 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
   }
 
   llvm::SmallPtrSet<const llvm::AllocaInst *, 8> JoinDefaults;
-  for (const llvm::BasicBlock &BB : Fn) {
-    for (const llvm::Instruction &Inst : BB) {
-      const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
-      if (!SI)
+  for (const auto *SI : Stores) {
+    const llvm::AllocaInst *Slot = asAllocaPointer(SI->getPointerOperand());
+    if (!Slot || !JoinDefaults.insert(Slot).second)
+      continue;
+    if (!joinFieldDefaultText(Slot))
+      continue;
+    UniqueHomes.erase(Slot);
+    AllocaHomeValues.erase(Slot);
+    AllocaTexts.erase(Slot);
+    for (const llvm::User *U : Slot->users()) {
+      const auto *LI = llvm::dyn_cast<llvm::LoadInst>(U);
+      if (!LI)
         continue;
-      const llvm::AllocaInst *Slot = asAllocaPointer(SI->getPointerOperand());
-      if (!Slot || !JoinDefaults.insert(Slot).second)
-        continue;
-      if (!joinFieldDefaultText(Slot))
-        continue;
-      UniqueHomes.erase(Slot);
-      AllocaHomeValues.erase(Slot);
-      AllocaTexts.erase(Slot);
-      for (const llvm::User *U : Slot->users()) {
-        const auto *LI = llvm::dyn_cast<llvm::LoadInst>(U);
-        if (!LI)
+      ValueTexts.erase(LI);
+      Analysis.Inlinable.erase(LI);
+      for (const llvm::User *LU : LI->users()) {
+        const auto *Cast = llvm::dyn_cast<llvm::CastInst>(LU);
+        if (!Cast)
           continue;
-        ValueTexts.erase(LI);
-        Analysis.Inlinable.erase(LI);
-        for (const llvm::User *LU : LI->users()) {
-          const auto *Cast = llvm::dyn_cast<llvm::CastInst>(LU);
-          if (!Cast)
-            continue;
-          ValueTexts.erase(Cast);
-          Analysis.Inlinable.erase(Cast);
-        }
+        ValueTexts.erase(Cast);
+        Analysis.Inlinable.erase(Cast);
       }
     }
   }
@@ -5477,21 +5455,15 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
   llvm::SmallVector<std::pair<const llvm::CallBase *, const llvm::AllocaInst *>,
                     8>
       FieldJoins;
-  for (const llvm::BasicBlock &BB : Fn) {
-    for (const llvm::Instruction &Inst : BB) {
-      const auto *CB = llvm::dyn_cast<llvm::CallBase>(&Inst);
-      if (!CB)
-        continue;
-      const unsigned Limit = printedCallArgLimit(*CB, printedCalleeName(*CB));
-      for (unsigned I = 0; I < Limit; ++I) {
-        if (const llvm::AllocaInst *Slot =
-                joinAllocaForCallArg(CB->getArgOperand(I), *CB)) {
-          JoinCallArgAllocas.insert(Slot);
-          FieldJoins.emplace_back(CB, Slot);
-          for (const llvm::BasicBlock *Pred :
-               llvm::predecessors(CB->getParent()))
-            JoinArmBlocks[Slot].insert(Pred);
-        }
+  for (const auto *CB : Calls) {
+    const unsigned Limit = printedCallArgLimit(*CB, printedCalleeName(*CB));
+    for (unsigned I = 0; I < Limit; ++I) {
+      if (const llvm::AllocaInst *Slot =
+              joinAllocaForCallArg(CB->getArgOperand(I), *CB)) {
+        JoinCallArgAllocas.insert(Slot);
+        FieldJoins.emplace_back(CB, Slot);
+        for (const llvm::BasicBlock *Pred : llvm::predecessors(CB->getParent()))
+          JoinArmBlocks[Slot].insert(Pred);
       }
     }
   }
@@ -11352,9 +11324,9 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
           "i386 get-PC helper body no longer matches its metadata");
     const std::string Identifier = functionIdentifier(Fn);
     std::string Symbol;
-    if (auto It = FunctionSymbolNames.find(&Fn);
-        Opts.EmitComments && It != FunctionSymbolNames.end())
-      Symbol = symbolComment(It->second, Identifier);
+    if (auto It = FunctionSpellings.find(&Fn);
+        Opts.EmitComments && It != FunctionSpellings.end())
+      Symbol = symbolComment(It->second.Symbol, Identifier);
     std::string Text;
     llvm::raw_string_ostream Stream(Text);
     c_stub::writeGetPcThunk(Stream, Identifier, typeToCLLVM(Fn.getReturnType()),
@@ -11420,9 +11392,9 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
           !userDeclaresRoutine(functionIdentifier(Fn))) {
         const std::string Identifier = functionIdentifier(Fn);
         std::string Symbol;
-        if (auto It = FunctionSymbolNames.find(&Fn);
-            Opts.EmitComments && It != FunctionSymbolNames.end())
-          Symbol = symbolComment(It->second, Identifier);
+        if (auto It = FunctionSpellings.find(&Fn);
+            Opts.EmitComments && It != FunctionSpellings.end())
+          Symbol = symbolComment(It->second.Symbol, Identifier);
         writeExceptionAnnotation(Fn);
         DefinitionDeclarations[&Fn] =
             Thunk->write(OS.stream(), Identifier,
@@ -12425,9 +12397,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   // one its demangled signature, as the C identifier keeps only its scopes
   // and name, and a start-up function the C runtime defines its own name.
   if (Opts.EmitComments)
-    if (auto Symbol = FunctionSymbolNames.find(&Fn);
-        Symbol != FunctionSymbolNames.end())
-      if (const std::string Demangled = symbolComment(Symbol->second, FName);
+    if (auto Symbol = FunctionSpellings.find(&Fn);
+        Symbol != FunctionSpellings.end())
+      if (const std::string Demangled =
+              symbolComment(Symbol->second.Symbol, FName);
           !Demangled.empty())
         OS << "/* " << Demangled << " */\n";
   writeExceptionAnnotation(Fn);

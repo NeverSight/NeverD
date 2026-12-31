@@ -7,6 +7,7 @@
 #include "../../../lib/backend/c/CSourceRecorder.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -611,6 +612,87 @@ TEST(CSourceDefinitions, LLVMCCombinesNavigationOnlyWithoutLibraryEvidence) {
   EXPECT_EQ(Render(&Combined), Ordinary);
   ASSERT_TRUE(Debug.Failed);
   CheckNavigation(Combined);
+}
+
+TEST(CSourceDefinitions, LLVMSourceNamesKeepCollidingSymbolsAndSkipHelpers) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i64 @z.next()
+    declare i64 @z_next()
+    declare i64 @llvm.fshl.i64(i64, i64, i64)
+    define i64 @accumulate() {
+      %first = call i64 @z.next()
+      %second = call i64 @z_next()
+      %sum = add i64 %first, %second
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Function = Module->getFunction("accumulate");
+  rewrite_source::setOriginalVA(*Function, 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z.next"), 0x2000);
+  rewrite_source::setOriginalVA(*Module->getFunction("z_next"), 0x3000);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  const auto Render = [&] {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+    return Text;
+  };
+  const auto Ordinary = Render();
+  std::vector<CSourceName> Names;
+  Options.SourceNames = &Names;
+  EXPECT_EQ(Render(), Ordinary);
+  const std::vector<CSourceName> Expected = {
+      {CSourceName::Kind::Function, "accumulate", "accumulate", 0x1000},
+      {CSourceName::Kind::Function, "z_next", "z.next", 0x2000},
+      {CSourceName::Kind::Function, "z_next_2", "z_next", 0x3000}};
+  EXPECT_EQ(Names, Expected);
+  CSourceMap Map;
+  Options.SourceNames = nullptr;
+  Options.SourceMap = &Map;
+  EXPECT_EQ(Render(), Ordinary);
+  EXPECT_EQ(Map.Names, Expected);
+  EXPECT_NE(Ordinary.find("z_next_2("), std::string::npos);
+}
+
+TEST(CSourceDefinitions,
+     LLVMCalleeDeclarationsFollowOnlyAddressPreservingUses) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    @read_record = external global i8
+    @active_slot = external global ptr
+    @record_buffer = external global i8
+    declare void @observe(ptr)
+    define i64 @inspect_records() {
+      %forward = getelementptr i8, ptr @read_record, i64 0
+      %direct = call i64 %forward()
+      %through = load ptr, ptr @active_slot
+      %indirect = call i64 %through()
+      call void @observe(ptr @record_buffer)
+      %sum = add i64 %direct, %indirect
+      ret i64 %sum
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (auto &Global : Module->globals())
+    data_symbol::mark(Global);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  std::string Text;
+  llvm::raw_string_ostream Stream(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
+  EXPECT_NE(Text.find("extern uint64_t read_record("), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd_data_read_record"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("neverd_data_active_slot[]"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("observe(neverd_data_record_buffer)"), std::string::npos)
+      << Text;
 }
 
 TEST(CSourceDefinitions, NavigationReusesTheSettledCallStatement) {

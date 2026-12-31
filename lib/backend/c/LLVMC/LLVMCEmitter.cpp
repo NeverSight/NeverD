@@ -137,6 +137,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
@@ -144,6 +145,7 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
 #include "llvm/IR/IntrinsicsX86.h"
+#include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/Debug.h"
@@ -181,6 +183,31 @@ namespace {
 /// image's, which a single function's output declares rather than defines.
 bool mirrorsImageStorage(const llvm::GlobalValue &Global) {
   return parseNdCodePtrSymbol(Global.getName()).has_value();
+}
+
+/// The declarations called as code take routine identifiers. Follow only
+/// possible pointer cast chains out of an object, then let stripPointerCasts
+/// decide at the call as it does when printing the callee.
+bool calledAsRoutine(const llvm::GlobalVariable &Global) {
+  llvm::SmallVector<const llvm::Value *, 4> Work{&Global};
+  while (!Work.empty()) {
+    const llvm::Value *Address = Work.pop_back_val();
+    for (const llvm::User *User : Address->users()) {
+      if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User)) {
+        if (Call->getCalledOperand() == Address && Call->getParent() &&
+            Call->getFunction() && Call->getModule() == Global.getParent() &&
+            Address->stripPointerCasts() == &Global)
+          return true;
+        continue;
+      }
+      // Both instructions and constant expressions have one pointer
+      // operand here. Loads through a slot never call the slot itself.
+      if (llvm::isa<llvm::BitCastOperator, llvm::AddrSpaceCastOperator,
+                    llvm::GEPOperator>(User))
+        Work.push_back(User);
+    }
+  }
+  return false;
 }
 
 // A selected body also owns the constants it addresses, including globals
@@ -373,12 +400,12 @@ bool LLVMCWriter::isLocalSourceDefinition(const llvm::Function &Fn) const {
 
 void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
-  FunctionIdentifiers.clear();
+  FunctionSpellings.clear();
+  FunctionSpellings.reserve(Mod.size());
+  const bool RecordSources = recordsSourceNames();
   FunctionIdentifierNames.clear();
   OrdinaryFunctions.clear();
-  FunctionSymbolNames.clear();
   HeaderRoutineCopies.clear();
-  FunctionSources.clear();
   HelperIntrinsics.clear();
   ExternalDataIdentifiers.clear();
   CallableGlobalDeclarations.clear();
@@ -394,12 +421,11 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     std::optional<va_t> Entry;
     bool Defined;
   };
-  struct ResolvedName {
-    llvm::StringRef Symbol;
-    std::optional<va_t> Entry;
-  };
-  llvm::DenseMap<llvm::StringRef, ImageSymbol> ImageSymbols;
-  llvm::SmallVector<ResolvedName> Names;
+  // The second pass can change a declaration's symbol. Own the index
+  // keys independently of the spelling and the temporary debug name.
+  llvm::StringMap<ImageSymbol> ImageSymbols;
+  llvm::SmallVector<std::optional<va_t>> Entries;
+  Entries.reserve(Mod.size());
   for (llvm::Function &Fn : Mod) {
     llvm::StringRef Name = Fn.getName();
     std::string IntrinsicHelper;
@@ -501,7 +527,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
                       Opts.Format, Opts.TheArch))
             DebugName.clear();
         if (!DebugName.empty() && Img &&
-            (!Fn.isDeclaration() || !Img->findImportAt(Addr)))
+            (!Fn.isDeclaration() ||
+             (!Img->findImportAt(Addr) && !Img->findImportStubAt(Addr))))
           ImageAddress = Addr;
       }
     }
@@ -514,7 +541,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
         llvm::consumeError(VA.takeError());
       } else if (*VA && !Fn.isDeclaration()) {
         ImageAddress = **VA;
-      } else if (*VA && !Img->findImportAt(**VA)) {
+      } else if (*VA && !Img->findImportAt(**VA) &&
+                 !Img->findImportStubAt(**VA)) {
         ImageAddress = **VA;
         std::string FromImage = Img->getFunctionNameAt(**VA);
         if (!FromImage.empty() && !isSynthesizedFuncName(FromImage) &&
@@ -524,20 +552,19 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     }
     // An image symbol carries the format's decoration; an LLVM name may have
     // lost it already.  A definition steps aside from the C runtime's names.
-    // Keep both the symbol views and the index keys in the source map's
-    // stable storage, not in this iteration's temporary debug name.
-    const auto &Source =
-        FunctionSources.emplace(&Fn, DebugName.empty() ? Name.str() : DebugName)
-            .first->second;
-    const llvm::StringRef CName =
-        DebugName.empty() ? cNameOfGlobal(Source, Fn.isDeclaration())
-                          : cNameOfSymbol(Source, Opts.Format, Opts.TheArch);
-    Names.push_back({CName, ImageAddress});
+    llvm::StringRef CName =
+        DebugName.empty() ? cNameOfGlobal(Name, Fn.isDeclaration())
+                          : cNameOfSymbol(DebugName, Opts.Format, Opts.TheArch);
+    FunctionSpelling &Spelling = FunctionSpellings[&Fn];
+    Spelling.Symbol = CName.str();
+    if (RecordSources && !Fn.isIntrinsic())
+      Spelling.Source = DebugName.empty() ? Name.str() : std::move(DebugName);
+    Entries.push_back(ImageAddress);
     if (ImageAddress) {
       // The first definition owns the unqualified name. Without a body,
       // distinct entries make that name ambiguous for every declaration.
       const ImageSymbol Candidate{ImageAddress, !Fn.isDeclaration()};
-      auto [It, First] = ImageSymbols.try_emplace(CName, Candidate);
+      auto [It, First] = ImageSymbols.try_emplace(Spelling.Symbol, Candidate);
       if (!First && !It->second.Defined) {
         if (Candidate.Defined)
           It->second = Candidate;
@@ -546,8 +573,9 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       }
     }
   }
-  for (auto [Fn, Resolved] : llvm::zip_equal(Mod, Names)) {
-    llvm::StringRef CName = Resolved.Symbol;
+  for (auto [Fn, Entry] : llvm::zip_equal(Mod, Entries)) {
+    FunctionSpelling &Spelling = FunctionSpellings.find(&Fn)->second;
+    llvm::StringRef CName = Spelling.Symbol;
     std::string Stem, Link;
     bool DistinctEntry = false;
     if (!Fn.isDeclaration()) {
@@ -592,8 +620,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
-    } else if (Resolved.Entry) {
-      const va_t Address = *Resolved.Entry;
+    } else if (Entry) {
+      const va_t Address = *Entry;
       const auto &Owner = ImageSymbols.find(CName)->second;
       DistinctEntry = Owner.Entry != Address;
       // Only omitted bodies need an image-wide link name. An alias for a
@@ -601,12 +629,12 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       // static function of the same name. The owner is now known regardless
       // of declaration order. Keep the original spelling in the source map.
       if (Img && hasELFLinkNames(*Img) && (!Owner.Defined || DistinctEntry)) {
-        const auto &Source = FunctionSources.at(&Fn);
-        Link = Source;
+        // Neither ELF nor a raw Linux Image decorates C names.
+        Link = Spelling.Symbol;
         qualifyELFLinkName(ELFLinkOwners, *Img, Address, Link);
-        if (Link != Source) {
-          Resolved.Symbol = cNameOfSymbol(Link, Opts.Format, Opts.TheArch);
-          CName = Resolved.Symbol;
+        if (Link != Spelling.Symbol) {
+          Spelling.Symbol = std::move(Link);
+          CName = Spelling.Symbol;
           const auto It = ImageSymbols.find(CName);
           DistinctEntry =
               It != ImageSymbols.end() && It->second.Entry != Address;
@@ -625,29 +653,24 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     }
     if (!Stem.empty())
       CName = Stem;
-    const auto Entry =
-        FunctionIdentifiers
-            .emplace(&Fn,
-                     GlobalIdentifierAllocator.allocate(CName, "nd_function"))
-            .first;
-    FunctionIdentifierNames.insert(Entry->second);
-    // An assembler label for the original symbol would undo the distinction
-    // at link time. Keep the original spelling only in the source map.
-    FunctionSymbolNames.emplace(&Fn, DistinctEntry ? Entry->second
-                                                   : Resolved.Symbol.str());
+    Spelling.Identifier =
+        GlobalIdentifierAllocator.allocate(CName, "nd_function");
+    FunctionIdentifierNames.insert(Spelling.Identifier);
+    // An assembler label for the original symbol would undo this
+    // distinction at link time. Keep it only in the source map.
+    if (DistinctEntry)
+      Spelling.Symbol = Spelling.Identifier;
     const auto *Member =
-        noteFunctionSymbol(Entry->second, FunctionSymbolNames.at(&Fn));
+        noteFunctionSymbol(Spelling.Identifier, Spelling.Symbol);
     if (Member && Member->ReturnKind == MsvcReturnKind::Void &&
         Fn.isDeclaration() && !Fn.getReturnType()->isVoidTy() &&
         !Fn.use_empty())
       VoidMembers.push_back(&Fn);
-    for (const auto &Block : Fn)
-      for (const auto &Instruction : Block)
-        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Instruction))
-          if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
-                  Call->getCalledOperand()->stripPointerCasts()))
-            CallableGlobalDeclarations.insert(Global);
   }
+  for (const auto &Global : Mod.globals())
+    if (Global.isDeclaration() && !Global.use_empty() &&
+        calledAsRoutine(Global))
+      CallableGlobalDeclarations.insert(&Global);
   for (const auto &Global : Mod.globals())
     if (isImageBaseDeclaration(Global))
       allocateImageBaseIdentifier(Global);
@@ -713,8 +736,8 @@ LLVMCWriter::noteFunctionSymbol(llvm::StringRef Identifier,
 }
 
 std::string LLVMCWriter::functionIdentifier(const llvm::Function &Fn) const {
-  if (auto It = FunctionIdentifiers.find(&Fn); It != FunctionIdentifiers.end())
-    return It->second;
+  if (auto It = FunctionSpellings.find(&Fn); It != FunctionSpellings.end())
+    return It->second.Identifier;
   llvm::StringRef CName = cNameOfGlobal(Fn.getName(), Fn.isDeclaration());
   if (!Fn.isDeclaration())
     CName = cDefinitionName(CName, Opts.Format);
@@ -1006,7 +1029,7 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
             // the same word can still request the tag.
             const size_t End = Token.Offset + Token.Text.size();
             if (End < Plain.size() && Plain[End] == '(' &&
-                FunctionIdentifierNames.count(Token.Text.str()))
+                FunctionIdentifierNames.contains(Token.Text))
               return;
             if (Words.insert(Token.Text).second)
               Ordered.push_back(Token.Text);
@@ -1071,8 +1094,9 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
       if (Definitions.HeaderRecords.count(Name) && !userDeclaresRoutine(Name) &&
           (CallableImportSymbols.count(Name) ||
            DeclaredCalleeNames.count(Name) ||
-           llvm::any_of(FunctionIdentifiers, [&](const auto &Entry) {
-             return Entry.second == Name && Entry.first->isDeclaration();
+           llvm::any_of(FunctionSpellings, [&](const auto &Entry) {
+             return Entry.second.Identifier == Name &&
+                    Entry.first->isDeclaration();
            })))
         continue;
       for (const std::string &Tag : Spelled)
@@ -1378,32 +1402,35 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   recordSourceNames(Mod);
 }
 
-void LLVMCWriter::recordSourceNames(const llvm::Module &Mod) {
+bool LLVMCWriter::recordsSourceNames() const {
   // The marked renders spell the same names.
-  if ((!Opts.SourceMap && !Opts.SourceNames) || SourceRecorder)
+  return (Opts.SourceMap || Opts.SourceNames) && !SourceRecorder;
+}
+
+void LLVMCWriter::recordSourceNames(const llvm::Module &Mod) {
+  if (!recordsSourceNames())
     return;
   std::map<std::string, CSourceName> ByIdentifier;
   for (const llvm::Function &Fn : Mod) {
-    const auto Identifier = FunctionIdentifiers.find(&Fn);
-    const auto Source = FunctionSources.find(&Fn);
-    if (Fn.isIntrinsic() || Identifier == FunctionIdentifiers.end() ||
-        Source == FunctionSources.end())
+    const auto Found = FunctionSpellings.find(&Fn);
+    if (Fn.isIntrinsic() || Found == FunctionSpellings.end())
       continue;
+    const FunctionSpelling &Spelling = Found->second;
     std::optional<va_t> Entry;
     if (auto VA = rewrite_source::getOriginalVA(Fn))
       Entry = *VA;
     else
       llvm::consumeError(VA.takeError());
-    auto [It, Inserted] = ByIdentifier.try_emplace(Identifier->second);
+    auto [It, Inserted] = ByIdentifier.try_emplace(Spelling.Identifier);
     CSourceName &Name = It->second;
     if (Inserted) {
-      Name.Identifier = Identifier->second;
-      Name.Symbol = Source->second;
+      Name.Identifier = Spelling.Identifier;
+      Name.Symbol = Spelling.Source;
       Name.Address = Entry;
       continue;
     }
     // One identifier for several symbols names none of them.
-    if (Name.Symbol != Source->second)
+    if (Name.Symbol != Spelling.Source)
       Name.Symbol.clear();
     if (Name.Address != Entry)
       Name.Address.reset();
@@ -2034,7 +2061,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   for (const llvm::Function *Fn : UserFunctions)
     if (const std::string Name = cNameOfGlobal(Fn->getName(), true).str();
         HeaderDeclares(Name)) {
-      std::string &Identifier = FunctionIdentifiers[Fn];
+      std::string &Identifier = FunctionSpellings[Fn].Identifier;
       auto [Alias, Inserted] = UserImportIdentifiers.try_emplace(Name);
       if (Inserted) {
         Alias->second =
@@ -3504,7 +3531,7 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
   std::string Name = boundImportCallee(Call);
   if (Name.empty() || userDeclaresRoutine(Name))
     return {};
-  if (FunctionIdentifierNames.count(Name)) {
+  if (FunctionIdentifierNames.contains(Name)) {
     // A direct declaration and a call through the IAT can name the same
     // runtime routine. writeForwardDecls writes the table's prototype once
     // for both. A local definition or a renamed identifier proves no such
@@ -3625,7 +3652,7 @@ void LLVMCWriter::writeImportCalleeDecls(llvm::Module &Mod) {
         // theirs (libraryCallee); any other, such as most of the Windows API,
         // is declared as the machine calls it.
         std::string Name = boundImportCallee(*Call);
-        if (Name.empty() || FunctionIdentifierNames.count(Name) ||
+        if (Name.empty() || FunctionIdentifierNames.contains(Name) ||
             (libc::headerFor(Name, Opts.Format) && !userDeclaresRoutine(Name)))
           continue;
         if (const auto *Symbol = llvm::dyn_cast<llvm::GlobalValue>(
@@ -3938,7 +3965,10 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // Identifier allocation may have recovered the image symbol from a
     // synthesized LLVM declaration. The linker label must use that same
     // identity, including when another declaration already uses its stem.
-    const llvm::StringRef CName = FunctionSymbolNames.at(&Fn);
+    const auto Found = FunctionSpellings.find(&Fn);
+    if (Found == FunctionSpellings.end())
+      throw std::logic_error("missing LLVM C declaration spelling");
+    const llvm::StringRef CName = Found->second.Symbol;
     // A copy in the image has an address-qualified stem. A collision
     // adds a second suffix; use the known identity, not a spelling guess.
     if (!HeaderRoutineCopies.contains(&Fn) && !linksByLabel(CName, Name))

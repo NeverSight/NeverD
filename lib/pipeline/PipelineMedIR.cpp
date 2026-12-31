@@ -2597,10 +2597,11 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
   settleObjectRegions(Image, Result, OriginalBlocks);
 }
 
-void omitRefusedFunctions(PipelineResult &Result,
-                          const std::map<size_t, std::string> &Refused) {
+bool applyMedIRRefusals(PipelineResult &Result,
+                        const std::map<size_t, std::string> &Refused,
+                        bool FailsRun) {
   if (Refused.empty())
-    return;
+    return true;
   std::map<va_t, size_t> Audits;
   for (size_t A = 0; A < Result.FunctionAudits.size(); ++A)
     Audits.try_emplace(Result.FunctionAudits[A].Entry, A);
@@ -2619,7 +2620,13 @@ void omitRefusedFunctions(PipelineResult &Result,
     PipelineFunctionAudit &Audit = Result.FunctionAudits[Found->second];
     Audit.Disposition = PipelineFunctionDisposition::MedIRFailed;
     Audit.HasMedIR = false;
+    Audit.MedIRVerified = false;
     Audit.Diagnostic = Diagnostic;
+  }
+  if (FailsRun) {
+    Result.Error = Refused.begin()->second;
+    Result.Success = false;
+    return false;
   }
   // Later stages read both lists by the same index. Each keeps its order.
   auto Omit = [&](auto &List) {
@@ -2638,6 +2645,7 @@ void omitRefusedFunctions(PipelineResult &Result,
   };
   Omit(Result.LowFuncs);
   Omit(Result.MedFuncs);
+  return true;
 }
 
 namespace {
@@ -3129,16 +3137,10 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
     Func.CallReturnReads.clear();
     if (!Observations[J])
       continue;
-    std::string Error =
-        "source MedIR failed for " + Func.Name + ": " + *Observations[J];
-    if (FailsRun) {
-      Result.Error = std::move(Error);
-      return false;
-    }
-    Refused.emplace(Pending[J], std::move(Error));
+    Refused.emplace(Pending[J], "source MedIR failed for " + Func.Name + ": " +
+                                    *Observations[J]);
   }
-  omitRefusedFunctions(Result, Refused);
-  return true;
+  return applyMedIRRefusals(Result, Refused, FailsRun);
 }
 
 namespace {
@@ -4729,24 +4731,18 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     CompleteStackProofs();
   }
 
-  // A run restricted to requested functions fails with the first one MedIR
-  // refuses, as asking for that function should (refusalFailsRun). Any other
-  // run names each refused function in its audit and converts the others.
+  // The workers have joined. Record every known refusal even when only
+  // the first diagnostic is returned to the caller.
   std::map<size_t, std::string> Refused;
-  for (size_t I = 0; I < Total; ++I) {
-    if (!ConversionErrors[I])
-      continue;
-    std::string Error = "LowIR to MedIR failed for " + Result.LowFuncs[I].Name +
-                        ": " + *ConversionErrors[I];
-    if (refusalFailsRun(Opts)) {
-      Result.Error = std::move(Error);
-      Result.Success = false;
-      Result.MedFuncs.clear();
-      return;
-    }
-    Refused.emplace(I, std::move(Error));
+  for (size_t I = 0; I < Total; ++I)
+    if (ConversionErrors[I])
+      Refused.emplace(I, "LowIR to MedIR failed for " +
+                             Result.LowFuncs[I].Name + ": " +
+                             *ConversionErrors[I]);
+  if (!applyMedIRRefusals(Result, Refused, refusalFailsRun(Opts))) {
+    Result.MedFuncs.clear();
+    return;
   }
-  omitRefusedFunctions(Result, Refused);
 
   if (medStackProjection(Opts) == MedStackProjection::Source)
     med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
