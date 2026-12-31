@@ -376,9 +376,14 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
 /// A filter can change a parameter that only another filter or a clean-up
 /// reads. A clean-up may in turn share a local with a filter of its own.
 TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
-  for (const char *Level : {"-O0", "-O1"}) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"seh_shared_values.c"}, "unwind 3 12", Level});
+    expectExportsRunAsOriginal(
+        {{"seh_shared_values.c"},
+         "unwind 3 12\n"
+         "byte 1122a744 1122a744 5544a722 5544a722\n"
+         "high 55667788 1122ee44 1122ee44 55667788 4433ee11 4433ee11",
+         Level});
   }
 }
 

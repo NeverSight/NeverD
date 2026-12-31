@@ -92,6 +92,43 @@ __declspec(noinline) static unsigned nested(volatile unsigned *P,
   return Result;
 }
 
+__declspec(noinline) static unsigned
+partial(volatile unsigned *P, volatile unsigned Key, unsigned Replace) {
+  unsigned Result = 0;
+  if (Replace)
+    Key = 0x55443322;
+  __try {
+    __try {
+      Result = read_word(P);
+    } __finally {
+      if (_abnormal_termination())
+        Observed = Key;
+    }
+  } __except (((volatile unsigned char *)&Key)[1] = 0xa7, 1) {
+    Result = Key;
+  }
+  return Result;
+}
+
+typedef unsigned long long Word;
+
+__declspec(noinline) static Word
+both_filters(volatile unsigned *P, volatile Word Key, unsigned Replace) {
+  Word Result = 0;
+  if (Replace)
+    Key = 0x4433221155667788ULL;
+  __try {
+    __try {
+      Result = read_word(P);
+    } __except (((volatile unsigned char *)&Key)[5] = 0xee, 0) {
+      Result = 1;
+    }
+  } __except (take(_exception_info(), (unsigned)(Key >> 32))) {
+    Result = Key;
+  }
+  return Result;
+}
+
 int main(void) {
   unsigned Good = 11;
   for (unsigned I = 0; I < 2; ++I) {
@@ -108,6 +145,17 @@ int main(void) {
     Result = unwind(P, 5);
     printf("unwind %u %u\n", Result, Observed);
   }
+  volatile unsigned *Bad = (volatile unsigned *)16;
+  unsigned OriginalByte = partial(Bad, 0x11223344, 0);
+  unsigned FirstByte = Observed;
+  unsigned FinalByte = partial(Bad, 0x11223344, 1);
+  printf("byte %x %x %x %x\n", OriginalByte, FirstByte, FinalByte, Observed);
+  Word Initial = both_filters(Bad, 0x1122334455667788ULL, 0);
+  unsigned First = Observed;
+  Word Changed = both_filters(Bad, 0x1122334455667788ULL, 1);
+  printf("high %x %x %x %x %x %x\n", (unsigned)Initial,
+         (unsigned)(Initial >> 32), First, (unsigned)Changed,
+         (unsigned)(Changed >> 32), Observed);
   return 0;
 }
 

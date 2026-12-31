@@ -27130,6 +27130,17 @@ the reservation and marks only the committed bytes initialized.
 
 `RegistrationStackCopy.*` authenticates equal-displacement copies from both callback predecessors and rejects changed displacements, unknown or undefined sources, missing paths, external definitions, reads before definition, volatile stores and uninitialized self-copies.
 
+## Reading a parameter after a filter writes one byte
+
+`SEHSourceRuns.ACallbackReadsWhatAnotherCallbackWrote` builds
+`seh_shared_values.c` for Win64 at O0, O1 and O2. In one case a
+filter changes byte 1 of a four-byte argument. Its
+`__finally` and the handler must read the same updated word. In
+another case the inner filter changes byte 5 of an eight-byte
+argument and continues the search. The outer filter sees the updated
+high word and the handler returns both halves. Each case runs with
+the argument unchanged and with a replacement before the fault.
+
 ## Copying part of an incoming word
 
 Run `SEHSourceRuns.ThreeCopiesKeepTheirSourcesAndTheRestOfEachDestination`
