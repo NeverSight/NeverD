@@ -31,6 +31,10 @@ constexpr auto Word = M68K_CPU_SIZE_WORD;
 constexpr auto Long = M68K_CPU_SIZE_LONG;
 constexpr auto Unsized = M68K_CPU_SIZE_NONE;
 
+// Full-format displacements use 0 for word, 1 for long in the physical
+// operand. Distinguish an absent field from an encoded zero word.
+constexpr uint8_t NullDisplacement = 2;
+
 struct Opcode {
   unsigned Id;
   const char *Name;
@@ -182,17 +186,69 @@ struct Reader {
     return true;
   }
 
+  bool displacement(unsigned Field, int32_t &Value, uint8_t &SizeCode) {
+    uint16_t Hi, Lo;
+    if (Field < 2) {
+      SizeCode = NullDisplacement;
+      Value = 0;
+      return true;
+    }
+    if (!word(Hi))
+      return false;
+    if (Field == 2) {
+      SizeCode = 0;
+      Value = int16_t(Hi);
+    } else {
+      if (!word(Lo))
+        return false;
+      SizeCode = 1;
+      Value = int32_t((uint32_t(Hi) << 16) | Lo);
+    }
+    return true;
+  }
+
   bool indexed(Operand &O, bool PC) {
     uint16_t Ext;
-    // A scaled index or a full extension belongs to a later core.
-    if (!word(Ext) || (Ext & 0x0700))
+    if (!word(Ext) || (CPU != Core::M68020 && (Ext & 0x0700)))
       return false;
-    O.address_mode =
-        PC ? M68K_AM_PCI_INDEX_8_BIT_DISP : M68K_AM_AREGI_INDEX_8_BIT_DISP;
-    O.mem.index_reg = m68k_reg(M68K_REG_D0 + (Ext >> 12));
-    O.mem.index_size = (Ext >> 11) & 1;
-    O.mem.scale = 1;
-    O.mem.disp = int8_t(Ext);
+    auto &M = O.mem;
+    const bool Full = Ext & 0x0100;
+    const bool SuppressIndex = Full && (Ext & 0x0040);
+    if (!SuppressIndex) {
+      M.index_reg = m68k_reg(M68K_REG_D0 + (Ext >> 12));
+      M.index_size = (Ext >> 11) & 1;
+      M.scale = 1u << ((Ext >> 9) & 3);
+    }
+    if (!Full) {
+      O.address_mode =
+          PC ? M68K_AM_PCI_INDEX_8_BIT_DISP : M68K_AM_AREGI_INDEX_8_BIT_DISP;
+      M.disp = int8_t(Ext);
+      return true;
+    }
+
+    // M68000 family reference, table 2-2. Bit 3 and action 100 are
+    // reserved. Postindexing requires an index register.
+    const unsigned Base = (Ext >> 4) & 3;
+    const unsigned Action = Ext & 7;
+    if (!Base || (Ext & 8) || Action == 4 || (SuppressIndex && Action > 4))
+      return false;
+    if (Ext & 0x0080)
+      M.base_reg = M68K_REG_INVALID;
+    if (!displacement(Base, M.in_disp, M.in_disp_size) ||
+        !displacement(Action & 3, M.out_disp, M.out_disp_size))
+      return false;
+    if (!Action) {
+      O.address_mode =
+          PC ? M68K_AM_PCI_INDEX_BASE_DISP : M68K_AM_AREGI_INDEX_BASE_DISP;
+    } else {
+      M.in_base_reg = M.base_reg;
+      if (Action < 4)
+        O.address_mode =
+            PC ? M68K_AM_PC_MEMI_PRE_INDEX : M68K_AM_MEMI_PRE_INDEX;
+      else
+        O.address_mode =
+            PC ? M68K_AM_PC_MEMI_POST_INDEX : M68K_AM_MEMI_POST_INDEX;
+    }
     return true;
   }
 
@@ -718,6 +774,50 @@ const char *regName(m68k_reg R) {
   }
 }
 
+void printIndex(llvm::raw_ostream &OS, const m68k_op_mem &M) {
+  OS << regName(M.index_reg) << (M.index_size ? ".l" : ".w");
+  if (M.scale > 1)
+    OS << '*' << unsigned(M.scale);
+}
+
+void printFullAddress(llvm::raw_ostream &OS, const m68k_op_mem &M,
+                      bool Indirect, bool Post) {
+  OS << (Indirect ? "([" : "(");
+  bool First = true;
+  const auto Separate = [&] {
+    if (!First)
+      OS << ',';
+    First = false;
+  };
+  const auto Displacement = [&](int32_t Value, uint8_t Size) {
+    if (Size == NullDisplacement)
+      return;
+    Separate();
+    OS << Value << (Size ? ".l" : ".w");
+  };
+  Displacement(M.in_disp, M.in_disp_size);
+  if (M.base_reg != M68K_REG_INVALID) {
+    Separate();
+    OS << regName(M.base_reg);
+  }
+  if (!Post && M.index_reg != M68K_REG_INVALID) {
+    Separate();
+    printIndex(OS, M);
+  }
+  if (First)
+    OS << '0';
+  if (Indirect) {
+    OS << ']';
+    First = false;
+    if (Post) {
+      Separate();
+      printIndex(OS, M);
+    }
+    Displacement(M.out_disp, M.out_disp_size);
+  }
+  OS << ')';
+}
+
 void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
                   const Operand &O, uint32_t Address) {
   switch (O.type) {
@@ -764,6 +864,15 @@ void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
   }
   const auto &M = O.mem;
   switch (O.address_mode) {
+  case M68K_AM_AREGI_INDEX_BASE_DISP:
+  case M68K_AM_PCI_INDEX_BASE_DISP:
+    return printFullAddress(OS, M, false, false);
+  case M68K_AM_MEMI_PRE_INDEX:
+  case M68K_AM_PC_MEMI_PRE_INDEX:
+    return printFullAddress(OS, M, true, false);
+  case M68K_AM_MEMI_POST_INDEX:
+  case M68K_AM_PC_MEMI_POST_INDEX:
+    return printFullAddress(OS, M, true, true);
   case M68K_AM_ABSOLUTE_DATA_SHORT:
   case M68K_AM_ABSOLUTE_DATA_LONG:
     OS << '$' << llvm::format_hex_no_prefix(M.address, 1)
@@ -782,8 +891,10 @@ void printOperand(llvm::raw_ostream &OS, unsigned Id, m68k_cpu_size Width,
     break;
   }
   OS << '(' << regName(M.base_reg);
-  if (M.index_reg != M68K_REG_INVALID)
-    OS << ',' << regName(M.index_reg) << (M.index_size ? ".l" : ".w");
+  if (M.index_reg != M68K_REG_INVALID) {
+    OS << ',';
+    printIndex(OS, M);
+  }
   OS << ')';
   if (O.address_mode == M68K_AM_REGI_ADDR_POST_INC)
     OS << '+';
@@ -829,6 +940,8 @@ bool decode(llvm::ArrayRef<uint8_t> Code, uint32_t Address, cs_insn &Insn,
   Insn.detail->groups_count = 0;
   Insn.detail->writeback = false;
   Insn.address = Address;
+  static_assert(sizeof(Insn.bytes) >= 22,
+                "a MOVE may have two full extensions");
   Insn.size = R.Cursor;
   Insn.id = R.Op.Id;
   Insn.illegal = false;

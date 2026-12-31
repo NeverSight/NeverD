@@ -314,6 +314,98 @@ TEST_F(M68KDecoder, TrapConditionsConsumeOnlyTheSelectedImmediate) {
   EXPECT_STREQ(I.mnemonic, "trapne");
 }
 
+TEST_F(M68KDecoder, ScalesOnlyTheSelected68020IndexRegister) {
+  for (unsigned Reg = 0; Reg < 16; ++Reg) {
+    for (unsigned Size = 0; Size < 2; ++Size) {
+      for (unsigned Scale = 0; Scale < 4; ++Scale) {
+        const uint8_t Ext = (Reg << 4) | (Size << 3) | (Scale << 1);
+        const uint8_t Code[] = {0x4e, 0xfb, Ext, 0x80};
+        ASSERT_TRUE(later(Code));
+        const auto &M = Detail.m68k.operands[0].mem;
+        EXPECT_EQ(M.base_reg, M68K_REG_PC);
+        EXPECT_EQ(M.index_reg, M68K_REG_D0 + Reg);
+        EXPECT_EQ(M.scale, 1u << Scale);
+        EXPECT_EQ(M.index_size, Size);
+        EXPECT_EQ(M.disp, -128);
+        EXPECT_EQ(later(Code, m68k::Core::M68010), Scale == 0);
+        EXPECT_EQ(decode(Code), Scale == 0);
+      }
+    }
+  }
+  ASSERT_TRUE(later({0x4e, 0xfb, 0x9a, 0x80}));
+  EXPECT_STREQ(I.op_str, "-128(pc,a1.l*2)");
+}
+
+TEST_F(M68KDecoder, PreservesPreindexPostindexAndSuppression) {
+  ASSERT_TRUE(later({0x4e, 0xf0, 0x3d, 0x23, 0, 16, 0xff, 0xff, 0xff, 0xfc}));
+  const auto &O = Detail.m68k.operands[0];
+  EXPECT_EQ(O.address_mode, M68K_AM_MEMI_PRE_INDEX);
+  EXPECT_EQ(O.mem.in_disp, 16);
+  EXPECT_EQ(O.mem.out_disp, -4);
+  EXPECT_EQ(O.mem.index_reg, M68K_REG_D3);
+  EXPECT_EQ(O.mem.scale, 4u);
+  EXPECT_STREQ(I.op_str, "([16.w,a0,d3.l*4],-4.l)");
+  ASSERT_TRUE(later({0x4e, 0xfb, 0x3d, 0x27, 0, 16, 0xff, 0xff, 0xff, 0xfc}));
+  EXPECT_EQ(O.address_mode, M68K_AM_PC_MEMI_POST_INDEX);
+  EXPECT_STREQ(I.op_str, "([16.w,pc],d3.l*4,-4.l)");
+  ASSERT_TRUE(later({0x4e, 0xf0, 0x3d, 0xa7, 0, 16, 0xff, 0xff, 0xff, 0xfc}));
+  EXPECT_EQ(O.mem.base_reg, M68K_REG_INVALID);
+  EXPECT_STREQ(I.op_str, "([16.w],d3.l*4,-4.l)");
+  ASSERT_TRUE(later({0x4e, 0xf0, 0x01, 0x61, 0, 16}));
+  EXPECT_EQ(O.mem.index_reg, M68K_REG_INVALID);
+  EXPECT_STREQ(I.op_str, "([16.w,a0])");
+  ASSERT_TRUE(later({0x4e, 0xf0, 0x01, 0x62, 0, 16, 0, 0}));
+  EXPECT_STREQ(I.op_str, "([16.w,a0],0.w)");
+  ASSERT_TRUE(later({0x4e, 0xf0, 0x3d, 0x20, 0, 16}));
+  EXPECT_EQ(O.address_mode, M68K_AM_AREGI_INDEX_BASE_DISP);
+  EXPECT_STREQ(I.op_str, "(16.w,a0,d3.l*4)");
+}
+
+TEST_F(M68KDecoder, ChecksAllFullExtensionLengthsAndReservedForms) {
+  // Table 2-2: no post-index form exists with the index suppressed.
+  std::array<uint8_t, 12> Code = {0x4e, 0xf0, 0x01, 0};
+  for (unsigned Selector = 0; Selector <= UINT8_MAX; ++Selector) {
+    Code[3] = Selector;
+    const auto Base = (Selector >> 4) & 3;
+    const auto Action = Selector & 7;
+    const bool Suppress = Selector & 0x40;
+    const bool Accepted =
+        Base && !(Selector & 8) && Action != 4 && !(Suppress && Action >= 4);
+    EXPECT_FALSE(decode(Code));
+    EXPECT_FALSE(later(Code, m68k::Core::M68010));
+    ASSERT_EQ(later(Code), Accepted) << Selector;
+    if (!Accepted)
+      continue;
+    const unsigned Outer = Action % 4;
+    const size_t Bytes = 4 + 2 * (Base - 1) + (Outer ? 2 * (Outer - 1) : 0);
+    EXPECT_EQ(I.size, Bytes);
+    EXPECT_FALSE(later({Code.data(), Bytes - 1}));
+    EXPECT_EQ(I.size, 0u);
+    EXPECT_TRUE(later({Code.data(), Bytes}));
+  }
+}
+
+TEST_F(M68KDecoder, BothMoveOperandsCanCarryALongBaseAndOuterDisplacement) {
+  const uint8_t Code[] = {0x23, 0xb0, 0x1d, 0x33, 0x11, 0x22, 0x33, 0x44,
+                          1,    0,    0,    4,    0x2d, 0x37, 0xff, 0xff,
+                          0xff, 0xe0, 0xff, 0xff, 0xfe, 0};
+  ASSERT_TRUE(later(Code));
+  EXPECT_EQ(I.size, 22u);
+  EXPECT_EQ(Detail.m68k.operands[0].mem.in_disp, 0x11223344);
+  EXPECT_EQ(Detail.m68k.operands[0].mem.out_disp, 0x1000004);
+  EXPECT_EQ(Detail.m68k.operands[1].mem.in_disp, -32);
+  EXPECT_EQ(Detail.m68k.operands[1].mem.out_disp, -512);
+  EXPECT_STREQ(
+      I.op_str,
+      "([287454020.l,a0,d1.l*4],16777220.l), ([-32.l,a1],d2.l*4,-512.l)");
+  for (size_t Size = 0; Size < sizeof(Code); ++Size)
+    EXPECT_FALSE(later({Code, Size})) << Size;
+  EXPECT_TRUE(
+      m68k::decode(Code, UINT32_MAX - 21, I, false, m68k::Core::M68020));
+  EXPECT_FALSE(
+      m68k::decode(Code, UINT32_MAX - 19, I, false, m68k::Core::M68020));
+}
+
 TEST_F(M68KDecoder, EveryAcceptedPrefixRequiresItsExactExtensionBytes) {
   // $0012 is a legal brief extension, nonempty mask and immediate. For each
   // primary word, truncation by even a single byte must invalidate the result.
