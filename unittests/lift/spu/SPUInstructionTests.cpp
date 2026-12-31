@@ -337,8 +337,19 @@ TEST_F(SPUInstruction, LocalEffectsKeepAllBytesAndCheckTheOffset) {
         Bad = Op;
         Bad.Inputs[0].AddressOwnerVA = 0;
         EXPECT_FALSE(spu::projectLocalAccess(Bad));
+        Bad = Op;
+        Bad.Inputs[0].Size = 2;
+        const auto Short = Bad;
+        EXPECT_FALSE(spu::projectLocalAccess(Bad));
+        EXPECT_EQ(Bad, Short);
         ASSERT_TRUE(spu::projectLocalAccess(Op));
         EXPECT_EQ(Op.Inputs[1], NdVar::scalar(0x3fff0, spu::kWordBytes));
+        Bad = Op;
+        if (Op.NumInputs == 3)
+          Bad.Inputs[2] = NdVar::reg(spu::word(8), spu::kQuadwordBytes);
+        else
+          Bad.Output = NdVar::cst(0, spu::kQuadwordBytes);
+        EXPECT_FALSE(CPU.step(Bad));
         Bad = Op;
         Bad.Inputs[1] = NdVar::address(0x3fff0, spu::kWordBytes);
         EXPECT_FALSE(CPU.step(Bad));

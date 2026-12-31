@@ -675,7 +675,7 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     else
       type(Size);
   };
-  if (Function->ShowEntryRegisters && Image.Arch == Arch::SPU && !Space) {
+  if (Image.Arch == Arch::SPU && !Space) {
     // Addresses are offsets in the SPU local store. Separate host
     // objects for adjacent saves would discard their common base.
     Out->append("*(");

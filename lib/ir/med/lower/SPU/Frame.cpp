@@ -237,7 +237,9 @@ bool projectMemory(MedFunc &Func, const Functions *Callees) {
   }
   // A computed address can select a slot in this very frame. Keep
   // both sides in the same address space whenever this is possible.
-  if (!Local.empty()) {
+  if (!Local.empty() || llvm::none_of(Accesses, [](const Access &A) {
+        return A.Op->Opcode == NdOp::STORE;
+      })) {
     for (const auto &A : Accesses)
       Local.push_back(A.Op);
     Accesses.clear();

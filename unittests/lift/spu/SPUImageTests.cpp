@@ -18,6 +18,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
@@ -398,6 +399,48 @@ int main(void) {
         if (mixed_write(v, 16) != 32 || cells[other] != v) return 3;
         if (mixed_write(v, 32) != 15 || cells[slot] != v) return 4;
     }
+    return 0;
+}
+)c");
+  }
+}
+
+TEST(SPUImage, HeaderReadNeedsTheEntryStackOffset) {
+  // lqd $5,16($1); orx $3,$5; bi $0
+  ImageFile File;
+  File.instructions({0x34004085, 0x3e000283, 0x35000000});
+  auto Image = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  addFunction(*Image, 0, 12, "read_header");
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    auto R = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    bool Read = false;
+    for (const auto &B : R.MedFuncs.front().Blocks)
+      for (const auto &Op : B.Ops)
+        if (!Op.Dead && Op.Opcode == NdOp::INTRINSIC && Op.NumInputs)
+          Read |= Op.Inputs[0].isConst() &&
+                  Op.Inputs[0].ConstVal ==
+                      static_cast<uint64_t>(Intrinsic::SPULoadQuadword);
+    ASSERT_TRUE(Read);
+    checkSource(*Image, R, LLVM, R"c(
+static unsigned offset;
+unsigned neverd_spu_sp(void) { return offset; }
+unsigned __int128 neverd_spu_lq(unsigned a) {
+    if (a & ~0x3fff0u) __builtin_trap();
+    return (unsigned __int128)(a ^ 0x8172u) << 32;
+}
+int main(void) {
+    for (offset = 0; offset < 0x40000; offset += 16)
+        if ((unsigned)read_header() != (((offset + 16) & 0x3fff0u) ^ 0x8172u))
+            return 1;
     return 0;
 }
 )c");

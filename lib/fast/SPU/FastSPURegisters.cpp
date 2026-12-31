@@ -289,7 +289,7 @@ bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
   };
   // A computed offset can also name a stack slot. Use a single
   // device view for every remaining transfer in that function.
-  bool Device = false;
+  bool Device = false, Saves = false;
   for (const auto &I : Function.Instructions) {
     if (!llvm::any_of(Function.Ops[I], Transfer))
       continue;
@@ -304,8 +304,11 @@ bool projectLocalStore(ExploredFunction &Function, const BinaryImage &Image) {
       Device = true;
       break;
     }
+    Saves |= D.opcode() == spu::Opcode::STQD;
   }
-  if (!Device)
+  // Stack-only saves still carry the physical register entry contract.
+  // A load with no such save reads existing device bytes.
+  if (!Device && Saves)
     return true;
   for (auto &I : Function.Instructions) {
     if (!llvm::any_of(Function.Ops[I], Transfer))
@@ -445,7 +448,12 @@ SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
         return SPUEntryView::Unavailable;
       WritesStack |= spu::usesStackRegister(Op.Output.expand());
-      if (Op.Opcode == NdOp::STORE) {
+      const bool DirectStore = Op.Opcode == NdOp::STORE;
+      if (DirectStore ||
+          (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+           Op.Inputs[0].isConst() &&
+           Op.Inputs[0].Offset ==
+               static_cast<uint64_t>(Intrinsic::SPUStoreQuadword))) {
         // A register save area can include unused argument slots. Keep
         // each store and read the register state without claiming a
         // fixed count or a quadword parameter for every saved register.
@@ -455,11 +463,12 @@ SPUEntryView neverd::fast::spuLeafEntryView(const ExploredFunction &F,
         if (!Raw)
           return SPUEntryView::Unavailable;
         const spu::Instruction D(llvm::support::endian::read32be(Raw));
-        if (D.opcode() != spu::Opcode::STQD || D.ra() != spu::kStackRegister ||
-            D.displacement() >= 0 || D.rt() < spu::kFirstArgument ||
-            D.rt() > spu::kLastArgument)
+        if (D.opcode() == spu::Opcode::STQD && D.ra() == spu::kStackRegister &&
+            D.displacement() < 0 && D.rt() >= spu::kFirstArgument &&
+            D.rt() <= spu::kLastArgument)
+          SavesRegisters = true;
+        else if (DirectStore)
           return SPUEntryView::Unavailable;
-        SavesRegisters = true;
       }
       // SPU state accesses consume only their declared operands. They
       // cannot call a function with an unknown argument list.

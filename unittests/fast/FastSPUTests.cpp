@@ -704,6 +704,36 @@ TEST(FastSPU, LocalOffsetsAndStackSlotsUseOneDevice) {
   }
 }
 
+TEST(FastSPU, LocalStoreReadKeepsThePhysicalRegisterSaveArea) {
+  // stqd $4,-32($1); stqd $5,-16($1); lqa $6,0; orx $3,$6; bi $0
+  const auto Image =
+      spuWords({0x24ff8084, 0x24ffc085, 0x30800006, 0x3e000303, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "publish"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  const auto Save = fasttest::functionText(Out, "publish");
+  EXPECT_NE(Save.find("Prototype unknown"), std::string::npos) << Out;
+  EXPECT_EQ(Save.find("_in)"), std::string::npos) << Out;
+  EXPECT_NE(Save.find("__spu_entry_word(5, 3)"), std::string::npos) << Out;
+  auto A = Save.find("__neverd_spu_stq(");
+  ASSERT_NE(A, std::string::npos) << Out;
+  auto B = Save.find("__neverd_spu_stq(", A + 1);
+  auto C = Save.find("__neverd_spu_lq(0)");
+  EXPECT_NE(C, std::string::npos) << Out;
+  EXPECT_LT(B, C) << Out;
+}
+
+TEST(FastSPU, AHeaderReadIsNotAHostDereference) {
+  // lqd $5,16($1); orx $3,$5; bi $0
+  const auto Image = spuWords({0x34004085, 0x3e000283, 0x35000000});
+  fast::FastDecompileStats Stats;
+  const auto Out = fasttest::decompile(Image, {{0, "read_header"}}, &Stats);
+  ASSERT_EQ(Stats.LeftOut, 0u) << Out;
+  EXPECT_NE(Out.find("__spu_entry_word(1, 0)"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__neverd_spu_lq("), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("*(uint128_t *)"), std::string::npos) << Out;
+}
+
 TEST(FastSPU, TwoLiveSavesHaveIndependentValues) {
   // Save r3 and r4 to different offsets in one frame. Reload in the
   // other order after overwriting both source registers.

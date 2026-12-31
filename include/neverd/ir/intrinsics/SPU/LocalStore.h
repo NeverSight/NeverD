@@ -16,6 +16,7 @@
 #include "neverd/ir/low/LowIR.h"
 
 #include <cstdint>
+#include <utility>
 
 namespace neverd::spu {
 
@@ -38,14 +39,18 @@ bool projectLocalAccess(Operation &Op, ReadConstant Bits, MakeScalar Scalar) {
       return false;
     Offset = Scalar(Bits(Offset), Offset.Size);
   }
+  auto Access = Op;
   if (Store)
-    Op.addInput(Op.Inputs[1]);
+    Access.addInput(Access.Inputs[1]);
   else
-    Op.addInput(Offset);
-  Op.Opcode = NdOp::INTRINSIC;
-  Op.Inputs[0] = Scalar(static_cast<uint64_t>(Id), sizeof(Intrinsic));
-  Op.Inputs[1] = Offset;
-  return effect(Id)->matches(Arch::SPU, Op, Bits);
+    Access.addInput(Offset);
+  Access.Opcode = NdOp::INTRINSIC;
+  Access.Inputs[0] = Scalar(static_cast<uint64_t>(Id), sizeof(Intrinsic));
+  Access.Inputs[1] = Offset;
+  if (!effect(Id)->matches(Arch::SPU, Access, Bits))
+    return false;
+  Op = std::move(Access);
+  return true;
 }
 
 inline bool projectLocalAccess(LowOp &Op) {

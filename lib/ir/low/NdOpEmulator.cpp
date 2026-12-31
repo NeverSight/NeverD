@@ -813,10 +813,12 @@ bool NdOpEmulator::stepWithState(
           isAddressProvenance(Op.Inputs[0].Provenance))
         return false;
       if (Id == Intrinsic::SPUStackPointer) {
-        auto Value = getRegister(spu::word(spu::kStackRegister));
-        if (!Value || (!Op.Output.isReg() && !Op.Output.isTemp()))
+        const auto SP =
+            NdVar::reg(spu::word(spu::kStackRegister), spu::kWordBytes);
+        if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
+            !knownOperandBytes(SP, 0, spu::kWordBytes))
           return false;
-        writeOutput(Op.Output, static_cast<uint32_t>(*Value));
+        writeOutput(Op.Output, static_cast<uint32_t>(readOperand(SP)));
         return true;
       }
       if (E->accessesLocalStore()) {
@@ -824,8 +826,11 @@ bool NdOpEmulator::stepWithState(
         if (!knownOperandBytes(Offset, 0, spu::kWordBytes) ||
             (readOperand(Offset) & ~uint64_t{spu::kQuadwordMask}))
           return false;
-        LowOp Access = Op;
         const bool Store = Id == Intrinsic::SPUStoreQuadword;
+        if (Store ? !knownOperandBytes(Op.Inputs[2], 0, spu::kQuadwordBytes)
+                  : (!Op.Output.isReg() && !Op.Output.isTemp()))
+          return false;
+        LowOp Access = Op;
         Access.Opcode = Store ? NdOp::STORE : NdOp::LOAD;
         Access.NumInputs = 0;
         Access.addInput(Offset);
