@@ -2417,6 +2417,112 @@ TEST(Win64CallContract, OnlyTheReturnedWordCanBeSavedToAFixedObject) {
   EXPECT_FALSE(HandsOn());
 }
 
+TEST(Win64CallContract, ACallbackResultCanUseAWordReadAfterTheCall) {
+  constexpr va_t Data = Text + 0x1000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  auto &Object = Image.Segments.emplace_back();
+  Object.VA = Data;
+  Object.Size = 8;
+  Object.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  const auto RAX = NdVar::reg(x86reg::RAX, 8);
+  const auto RCX = NdVar::reg(x86reg::RCX, 8);
+  const auto Value = NdVar::tmp(0x10008, 8);
+  LowFunc Func;
+  Func.Entry = Text;
+  auto &Block = Func.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Text;
+  Block.EndAddr = Text + 10;
+  // The add snapshots its operands for the flags before updating RAX.
+  Block.Ops = {{.Opcode = NdOp::INDIR_CALL,
+                .Output = RAX,
+                .Inputs = {RCX},
+                .NumInputs = 1,
+                .Addr = Text},
+               {.Opcode = NdOp::LOAD,
+                .Output = Value,
+                .Inputs = {NdVar::dataAddress(Data, 8)},
+                .NumInputs = 1,
+                .Addr = Text + 2},
+               {.Opcode = NdOp::COPY,
+                .Output = NdVar::tmp(0x10010, 8),
+                .Inputs = {RAX},
+                .NumInputs = 1,
+                .Addr = Text + 2},
+               {.Opcode = NdOp::COPY,
+                .Output = NdVar::tmp(0x10018, 8),
+                .Inputs = {Value},
+                .NumInputs = 1,
+                .Addr = Text + 2},
+               {.Opcode = NdOp::INT_ADD,
+                .Output = RAX,
+                .Inputs = {RAX, Value},
+                .NumInputs = 2,
+                .Addr = Text + 2},
+               {.Opcode = NdOp::RETURN,
+                .Inputs = {RAX},
+                .NumInputs = 1,
+                .Addr = Text + 9}};
+
+  const auto Forwards = [&](auto Change) {
+    auto Other = Func;
+    Change(Other.Blocks.front().Ops);
+    return localRegisterEffect(Image, Other).ForwardsArguments;
+  };
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_TRUE(Forwards([](auto &Ops) {
+    Ops[4].Opcode = NdOp::INT_SUB;
+    Ops.erase(Ops.begin() + 2, Ops.begin() + 4);
+  }));
+  EXPECT_FALSE(Forwards([&](auto &Ops) { Ops[1].Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards(
+      [](auto &Ops) { Ops[1].Inputs[0] = NdVar::address(Data + 1, 8); }));
+  EXPECT_FALSE(
+      Forwards([](auto &Ops) { Ops[1].Inputs[0] = NdVar::scalar(Data, 8); }));
+  EXPECT_FALSE(Forwards([](auto &Ops) {
+    Ops[1].MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  }));
+  EXPECT_FALSE(Forwards(
+      [](auto &Ops) { Ops[1].MemoryOrdering = NdMemoryOrdering::Relaxed; }));
+  EXPECT_FALSE(Forwards([](auto &Ops) { Ops[1].Output.Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &Ops) { Ops[2].Output = Value; }));
+  EXPECT_FALSE(Forwards([](auto &Ops) { Ops[2].Output.Size = 4; }));
+  EXPECT_FALSE(Forwards([&](auto &Ops) { Ops[3].Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards([](auto &Ops) { Ops[4].Addr++; }));
+  EXPECT_FALSE(Forwards([&](auto &Ops) { Ops[4].Inputs[0] = RCX; }));
+  EXPECT_FALSE(Forwards([&](auto &Ops) { Ops[4].Inputs[1] = RCX; }));
+  EXPECT_FALSE(Forwards([](auto &Ops) { Ops.erase(Ops.begin() + 4); }));
+  // MOV can also put the word in an argument register. The add then
+  // has its own instruction-local temporaries.
+  auto &Ops = Block.Ops;
+  Ops[2].Output = RCX;
+  Ops[2].Inputs[0] = Value;
+  Ops[3].Addr = Ops[4].Addr = Text + 7;
+  Ops[3].Output = Value;
+  Ops[3].Inputs[0] = Ops[4].Inputs[1] = RCX;
+  EXPECT_TRUE(Forwards([](auto &) {}));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[2].Inputs[0] = RAX; }));
+  EXPECT_FALSE(Forwards([&](auto &O) { O[4].Inputs[1] = Value; }));
+  EXPECT_FALSE(Forwards([](auto &O) { O[2].Output.Size = 4; }));
+  EXPECT_FALSE(Forwards([](auto &O) { O[2].Addr++; }));
+  EXPECT_FALSE(Forwards([](auto &O) {
+    const auto Early = O[2];
+    O.insert(O.begin(), Early);
+  }));
+  Block.Succs.push_back(Block.Id);
+  Block.Preds.push_back(Block.Id);
+  EXPECT_FALSE(Forwards([](auto &) {}));
+  Block.Succs.clear();
+  Block.Preds.clear();
+  Object.Flags = SegmentFlags::Writable;
+  EXPECT_FALSE(Forwards([](auto &) {}));
+  Object.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  EXPECT_FALSE(Forwards([](auto &) {}));
+}
+
 TEST(Win64CallContract, AResultTestCanSkipAnUpdateBeforeTheCommonReturn) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

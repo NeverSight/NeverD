@@ -103,6 +103,7 @@ bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
   std::map<Key, const MedOp *> Defs;
   const MedOp *Call = nullptr;
   for (const MedBlock &Block : Func.Blocks) {
+    bool Returning = false;
     if (llvm::any_of(Block.Phis,
                      [&](const auto &Phi) { return IsArgument(Phi.Output); }))
       return false;
@@ -131,8 +132,9 @@ bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
         // incoming argument of this one. Check both calls and the copy
         // before skipping over the result's use.
         const size_t Next = I + 2;
-        if (Func.Blocks.size() == 1 && Last.Opcode == NdOp::RETURN &&
-            !Block.isRuntimeEntry() && !Op.IsTailCall &&
+        Returning = Func.Blocks.size() == 1 && !Block.isRuntimeEntry() &&
+                    !Op.IsTailCall && detail::isolatedWin64Return(Img, Block);
+        if (Returning &&
             detail::callsWithCallbackResult(
                 Img, Block, Next,
                 [](const MedVar &V, uint64_t Reg, unsigned Size) {
@@ -145,6 +147,11 @@ bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
           I = Next;
         continue;
       }
+      // LowIR checked the return sequence. A temporary in an argument
+      // register after the call supplies neither its target nor its inputs.
+      // Still reject additional calls above.
+      if (Returning)
+        continue;
       // Only the entry's copy of an argument register to itself.
       if (IsArgument(Op.Output) &&
           !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&

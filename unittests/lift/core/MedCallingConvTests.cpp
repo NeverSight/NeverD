@@ -652,6 +652,44 @@ TEST(MedCallABI, ASecondCallMustTakeTheSameVersionOfTheCallbackResult) {
   EXPECT_FALSE(forwardsIndirectly(F, Image));
 }
 
+TEST(MedCallABI, OnlyTheReturnPathCanReuseAnArgumentRegister) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  const auto Target = reg(1, 0, 8, x86reg::RDX, Arch::X64);
+  const auto Result = reg(2, 1, 8, x86reg::RAX, Arch::X64);
+  const auto Final = reg(2, 2, 8, x86reg::RAX, Arch::X64);
+  const auto Value = temp(3, 1, 8, Arch::X64);
+  const auto Scratch = reg(4, 1, 8, x86reg::RCX, Arch::X64);
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.ForwardsArguments = true;
+  auto &B = F.Blocks.emplace_back();
+  B.Id = 0;
+  B.StartAddr = F.Entry;
+  B.EndAddr = F.Entry + 16;
+  B.Ops = {unary(NdOp::INDIR_CALL, Result, Target),
+           unary(NdOp::LOAD, Value, MedVar::makeConst(0x2000, 8)),
+           unary(NdOp::COPY, Scratch, Value),
+           binary(NdOp::INT_ADD, Final, Result, Scratch),
+           unary(NdOp::RETURN, {}, Final)};
+  EXPECT_TRUE(forwardsIndirectly(F, Image));
+  F.ForwardsArguments = false;
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+  F.ForwardsArguments = true;
+  B.ExceptionalSuccs.emplace_back();
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+  B.ExceptionalSuccs.clear();
+  B.Succs.push_back(B.Id);
+  B.Preds.push_back(B.Id);
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+  B.Succs.clear();
+  B.Preds.clear();
+  std::rotate(B.Ops.begin(), B.Ops.begin() + 1, B.Ops.begin() + 3);
+  EXPECT_FALSE(forwardsIndirectly(F, Image));
+}
+
 TEST(MedCallABI, CallbackTableAddressDoesNotReplaceTheActualFirstArgument) {
   for (Arch A : {Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :

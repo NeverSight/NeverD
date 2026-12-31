@@ -20,6 +20,16 @@
 
 namespace neverd::detail {
 
+/// In a single block with no way back to the call, a later definition
+/// of an argument register cannot reach it.
+template <class Block>
+bool isolatedWin64Return(const BinaryImage &Img, const Block &B) {
+  return Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
+         B.Preds.empty() && B.Succs.empty() && B.ExceptionalPreds.empty() &&
+         B.ExceptionalSuccs.empty() && !B.Ops.empty() &&
+         B.Ops.back().Opcode == NdOp::RETURN;
+}
+
 /// The only argument-register write in this sequence sets the next
 /// call's first word from the callback's full result. Check the same
 /// three operations before and after SSA, including the value version.
@@ -28,10 +38,7 @@ bool callsWithCallbackResult(const BinaryImage &Img, const Block &B,
                              size_t Next, const InRegister &In,
                              const Address &AddressOf,
                              bool MayBindResult = false) {
-  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
-      Next < 2 || Next >= B.Ops.size() || !B.Preds.empty() ||
-      !B.Succs.empty() || !B.ExceptionalPreds.empty() ||
-      !B.ExceptionalSuccs.empty())
+  if (Next < 2 || Next >= B.Ops.size() || !isolatedWin64Return(Img, B))
     return false;
   const auto &Callback = B.Ops[Next - 2];
   const auto &Copy = B.Ops[Next - 1];

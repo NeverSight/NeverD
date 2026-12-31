@@ -8424,13 +8424,15 @@ routine and return, passing the same register arguments as a tail jump.
 LowIR checks the sequence up to the return. The forwarder may restore the
 stack pointer and adjust EAX or RAX by adding or subtracting an immediate.
 On Win64 the forwarder may also store EAX or RAX to a fixed location in
-writable image data. For a RIP-relative store the address must come from
-the instruction's own constant base and displacement. The store reads no
-other register. Both C views keep the store and any adjustment to the
-result. A Win64 branch can skip an update if it tests the integer
-result and both paths reach the same return. LowIR checks the effects
-on both paths. ABI recovery checks that the same branch and return
-still surround the update after SSA.
+writable image data. It can add or subtract a word of the same width
+from readable image data. This can be a memory operand or a register
+loaded by the preceding instruction in a straight-line wrapper. Both C
+views keep the read after the call, since the callback can change that
+word. A RIP-relative access must use the instruction's own constant
+base and displacement. A Win64 branch can skip an update if it tests
+the integer result and both paths reach the same return. LowIR checks
+the effects on both paths. ABI recovery checks that the same branch
+and return still surround the update after SSA.
 
 A straight-line Win64 wrapper can also copy the callback's full RAX to
 RCX and call a local routine directly. This write sets the argument of
@@ -8439,9 +8441,9 @@ Both IRs check the consecutive call, copy and call. In MedIR the copy
 must read the same SSA version the callback defines. If the second
 call already has an explicit argument, it must be the callback result
 or that copy, with the same version and width. The direct callee keeps
-its own call contract. An indirect store, a load, an atomic
-operation, other calls, other branches or unrelated general-register
-writes end the proof.
+its own call contract. Other memory accesses, atomic operations,
+other calls, other branches or unrelated general-register writes end
+the proof.
 
 The routine may come from a stack argument as well as from a register, which
 the walk tells by the entry's stack pointer: the function must leave that

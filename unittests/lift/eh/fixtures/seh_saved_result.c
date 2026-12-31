@@ -1,5 +1,5 @@
-/* The only memory operand after the callback names a global. Both the
-   returned value and its unadjusted copy must survive the call. */
+/* After the callback a wrapper can save or adjust its result. A direct
+   read of a global must see the value written during that call. */
 extern int printf(const char *Format, ...);
 extern void exit(int);
 
@@ -42,6 +42,22 @@ NOINLINE Word deliver(Word A, Word B, Word C, Word D, Routine Fn) {
   return record(Fn(A, B, C, D)) + 9;
 }
 
+NOINLINE Word change(Word A, Word B, Word C, Word D) {
+  Saved = A + D;
+  return 11 * B + 3 * C;
+}
+
+NOINLINE Word total(Word A, Word B, Word C, Word D, Routine Fn) {
+  Word Value = Fn(A, B, C, D);
+  return Value + Saved;
+}
+
+NOINLINE unsigned difference(unsigned A, unsigned B, unsigned C, unsigned D,
+                             Action Fn) {
+  unsigned Value = Fn(A, B, C, D);
+  return Value - SavedLow;
+}
+
 NOINLINE unsigned keep(unsigned A, unsigned B, unsigned C, unsigned D,
                        Action Fn) {
   unsigned Result = Fn(A, B, C, D);
@@ -75,6 +91,11 @@ int main(void) {
                       0x70000000bULL, combine);
   printf("%u %u %u %u\n", (unsigned)Sent, (unsigned)(Sent >> 32),
          (unsigned)Saved, (unsigned)(Saved >> 32));
+  Word Sum = total(0x10000000bULL, 0x300000007ULL, 0x500000005ULL,
+                   0x700000003ULL, change);
+  unsigned Delta = difference(11, 7, 5, 9, mix);
+  printf("%u %u %u %u %u\n", (unsigned)Sum, (unsigned)(Sum >> 32),
+         (unsigned)Saved, (unsigned)(Saved >> 32), Delta);
   return 0;
 }
 

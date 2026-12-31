@@ -320,6 +320,7 @@ struct LocalRegisterEffect {
   /// thunk's `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`).
   /// The return sequence may adjust the x64 integer result by a constant.
   /// On Win64 it may also store EAX or RAX directly to writable image data.
+  /// An add or subtract can use a same-width word read from image data.
   /// A test of that result can skip an update before the common return.
   /// A Win64 direct call may take the full result in RCX before the return.
   /// What that routine reads its callers show (forwarderEntryReads).

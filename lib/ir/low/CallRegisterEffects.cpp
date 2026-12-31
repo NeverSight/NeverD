@@ -2475,32 +2475,36 @@ bool isX64IntegerResult(const NdVar &Value, const TargetRegInfo &TRI) {
          (Value.Size == TRI.PointerSize || Value.Size == sizeof(uint32_t));
 }
 
-/// A direct store of EAX or RAX to image data needs no register beside
-/// the result. Keep the store itself. A store through a pointer from a
-/// register or the stack says nothing about forwarding.
-bool savesCallbackResult(const BinaryImage &Img, const TargetRegInfo &TRI,
-                         llvm::ArrayRef<LowOp> AfterCall) {
-  const LowOp &Store = AfterCall.back();
+/// A direct memory operand in image data needs no argument register.
+/// Keep the access itself, including a read of data the callback changed.
+bool fixedResultAccess(const BinaryImage &Img, const TargetRegInfo &TRI,
+                       llvm::ArrayRef<LowOp> AfterCall) {
+  const LowOp &Access = AfterCall.back();
   if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
-      Store.NumInputs != 2 || Store.Output.Size ||
-      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Store.MemoryOrdering != NdMemoryOrdering::None)
+      Access.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Access.MemoryOrdering != NdMemoryOrdering::None)
     return false;
-  const auto M = lowMemoryOperands(Store);
-  if (!M.Complete || !M.StoredValue || !M.Address ||
-      !isX64IntegerResult(*M.StoredValue, TRI) ||
-      M.Address->Size != TRI.PointerSize)
+  const auto M = lowMemoryOperands(Access);
+  if (!M.Complete || !M.Address || M.Address->Size != TRI.PointerSize)
+    return false;
+  const bool Read = Access.Opcode == NdOp::LOAD;
+  if (Read) {
+    if (Access.NumInputs != 1 || !Access.Output.isTemp())
+      return false;
+  } else if (Access.Opcode != NdOp::STORE || Access.NumInputs != 2 ||
+             Access.Output.Size || !M.StoredValue ||
+             !isX64IntegerResult(*M.StoredValue, TRI))
     return false;
 
   // A RIP-relative operand starts with the next instruction's address.
-  // Follow just the definition of this operand in the store instruction.
+  // Follow just the definition of this operand in the same instruction.
   NdVar Base = *M.Address;
   va_t Displacement = 0;
   if (Base.isTemp()) {
     auto Before = AfterCall.drop_back();
     if (!Before.empty() && Before.back().Opcode == NdOp::INT_ADD) {
       const LowOp &Add = Before.back();
-      if (Add.Addr != Store.Addr || Add.Output != Base || Add.NumInputs != 2 ||
+      if (Add.Addr != Access.Addr || Add.Output != Base || Add.NumInputs != 2 ||
           Add.Inputs[0] != Base || !Add.Inputs[1].isConst() ||
           Add.Inputs[1].Size != TRI.PointerSize ||
           Add.Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
@@ -2511,7 +2515,7 @@ bool savesCallbackResult(const BinaryImage &Img, const TargetRegInfo &TRI,
     if (Before.empty())
       return false;
     const LowOp &Copy = Before.back();
-    if (Copy.Addr != Store.Addr || Copy.Opcode != NdOp::COPY ||
+    if (Copy.Addr != Access.Addr || Copy.Opcode != NdOp::COPY ||
         Copy.Output != Base || Copy.NumInputs != 1)
       return false;
     Base = Copy.Inputs[0];
@@ -2522,9 +2526,65 @@ bool savesCallbackResult(const BinaryImage &Img, const TargetRegInfo &TRI,
     return false;
   const va_t Address = Base.Offset + Displacement;
   const auto *Data = Img.getSegmentFor(Address);
-  return Data && Data->isWritable() && !Data->isExecutable() &&
-         !Data->ReadOnlyAfterRelocations &&
-         M.AccessSize <= Data->Size - (Address - Data->VA);
+  if (!Data || Data->isExecutable() ||
+      M.AccessSize > Data->Size - (Address - Data->VA))
+    return false;
+  return Read ? Data->isReadable()
+              : Data->isWritable() && !Data->ReadOnlyAfterRelocations;
+}
+
+/// A write to EAX defines all of RAX. A partial write leaves another input.
+bool adjustsX64Result(const LowOp &Op, const TargetRegInfo &TRI) {
+  return (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+         Op.NumInputs == 2 && isX64IntegerResult(Op.Output, TRI) &&
+         Op.Inputs[0] == Op.Output && Op.Inputs[1].Size == Op.Output.Size;
+}
+
+/// Match ADD/SUB with a memory operand or a register just loaded by MOV.
+/// Each instruction owns its own temporaries, including flag snapshots.
+bool adjustsFromLoad(llvm::ArrayRef<LowOp> Ops, size_t &I,
+                     const TargetRegInfo &TRI) {
+  const auto &Load = Ops[I];
+  auto Operand = Load.Output;
+  va_t At = Load.Addr;
+  size_t Next = I + 1;
+  if (Next < Ops.size() && Ops[Next].Opcode == NdOp::COPY &&
+      Ops[Next].Output.isReg()) {
+    const auto &Move = Ops[Next++];
+    const auto Args = TRI.integerArgumentLayout(BinaryFormat::COFF);
+    if (Move.Addr != At || Move.NumInputs != 1 || Move.Inputs[0] != Operand ||
+        Move.Output.Size != Operand.Size ||
+        Args.registerIndex(Move.Output.Offset) < 0)
+      return false;
+    Operand = Move.Output;
+    if (Operand.Size == sizeof(uint32_t)) {
+      if (Next == Ops.size())
+        return false;
+      const auto &Extend = Ops[Next++];
+      if (Extend.Addr != At || Extend.Opcode != NdOp::INT_ZEXT ||
+          Extend.NumInputs != 1 || Extend.Inputs[0] != Operand ||
+          Extend.Output != NdVar::reg(Operand.Offset, TRI.PointerSize))
+        return false;
+    }
+    if (Next == Ops.size() || Ops[Next].Addr <= At)
+      return false;
+    At = Ops[Next].Addr;
+  }
+  for (; Next < Ops.size(); ++Next) {
+    const auto &Op = Ops[Next];
+    if (Op.Addr != At)
+      return false;
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Output.isTemp() &&
+        (!Operand.isTemp() || Op.Output.Offset != Operand.Offset) &&
+        Op.Output.Size == Operand.Size && Op.Inputs[0].Size == Operand.Size &&
+        (Op.Inputs[0] == Operand || isX64IntegerResult(Op.Inputs[0], TRI)))
+      continue;
+    if (!adjustsX64Result(Op, TRI) || Op.Inputs[1] != Operand)
+      return false;
+    I = Next;
+    return true;
+  }
+  return false;
 }
 
 /// A straight-line part of a return sequence can save or adjust the
@@ -2534,12 +2594,14 @@ bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
   for (size_t I = 0; I < Ops.size(); ++I) {
     const LowOp &Op = Ops[I];
     switch (Op.Opcode) {
+    case NdOp::LOAD:
     case NdOp::STORE:
-      if (!savesCallbackResult(Img, TRI, Ops.take_front(I + 1)))
+      if (!fixedResultAccess(Img, TRI, Ops.take_front(I + 1)))
+        return false;
+      if (Op.Opcode == NdOp::LOAD && !adjustsFromLoad(Ops, I, TRI))
         return false;
       continue;
     case NdOp::RETURN:
-    case NdOp::LOAD:
     case NdOp::ATOMIC_ADD:
     case NdOp::ATOMIC_CMPXCHG:
     case NdOp::ATOMIC_XCHG:
@@ -2553,14 +2615,15 @@ bool onlyResultEffects(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops) {
     default:
       break;
     }
-    // An immediate adjustment uses only the result itself. On x64 a write
-    // to EAX defines all of RAX. A partial write leaves another input.
-    if (Img.Arch == Arch::X64 &&
-        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-        Op.NumInputs == 2 && isX64IntegerResult(Op.Output, TRI) &&
-        Op.Inputs[0] == Op.Output && Op.Inputs[1].isConst() &&
-        Op.Inputs[1].Size == Op.Output.Size &&
-        !isAddressProvenance(Op.Inputs[1].Provenance))
+    if (Img.Arch == Arch::X64 && adjustsX64Result(Op, TRI) &&
+        Op.Inputs[1].isConst() && !isAddressProvenance(Op.Inputs[1].Provenance))
+      continue;
+    // The lifter records the clearing of RAX's upper half after a
+    // 32-bit adjustment as a separate operation.
+    if (Op.Opcode == NdOp::INT_ZEXT && Img.Arch == Arch::X64 &&
+        Img.abiFormat() == BinaryFormat::COFF && Op.NumInputs == 1 &&
+        Op.Inputs[0] == NdVar::reg(TRI.IntReturnReg, sizeof(uint32_t)) &&
+        Op.Output == NdVar::reg(TRI.IntReturnReg, TRI.PointerSize))
       continue;
     // Any other register it writes is the stack pointer or a flag.
     if (Op.Output.isReg() &&
@@ -3027,12 +3090,20 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
               gprFamilyOf(Img.Arch, Register))
         Arguments |= GPRFamilyMask(1) << *Family;
     const RegisterStep *Hands = &Steps[Forward];
+    const bool CheckedReturn = !Direct && UnknownTailJumps.empty() &&
+                               F.Blocks.size() == 1 &&
+                               detail::isolatedWin64Return(Img, Block);
     const bool Passes =
         Arguments &&
         (Direct ? Effect.Callees == std::set<va_t>{Through}
                 : Effect.Callees.empty()) &&
         llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
-          return llvm::all_of(B.Steps, [&](const RegisterStep &Step) {
+          // returnsAfterArgumentCall already checked the suffix of this
+          // isolated block. A scratch register in it cannot feed the call.
+          auto BeforeReturn = llvm::ArrayRef(B.Steps);
+          if (CheckedReturn)
+            BeforeReturn = BeforeReturn.take_front(Forward + 1);
+          return llvm::all_of(BeforeReturn, [&](const RegisterStep &Step) {
             if (Consumes && &Step == &Steps[SiteOp - 1])
               return true; // The checked copy of the result.
             if (Step.Kills & Arguments)
