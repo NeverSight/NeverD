@@ -363,11 +363,14 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
           R ? R->getArray(field::DirectoryCreationParents) : nullptr;
       const auto *N = R ? R->get(field::DirectoryCreationLimit) : nullptr;
       auto Limit = N ? process_json::integer<uint32_t>(*N) : std::nullopt;
-      if (!R || R->size() != 2 || !Parents ||
+      const auto Replace =
+          R ? R->getBoolean(field::FileRenameReplaceExisting) : std::nullopt;
+      if (!R || R->size() != (Replace ? 3u : 2u) || !Parents ||
           Parents->size() > LinuxFileRenameOptions::MaxParents || !Limit)
         return invalid(Name);
       auto &Renames = Out.FileRenames.emplace();
       Renames.Limit = *Limit;
+      Renames.ReplaceExisting = Replace.value_or(false);
       for (const auto &P : *Parents) {
         auto Path = P.getAsString();
         if (!Path || Path->size() >= linux_model::FilePathLimit ||

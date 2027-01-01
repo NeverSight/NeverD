@@ -1891,6 +1891,22 @@ TEST(ProcessReport, FileRenamesRequireSeparateBoundedDirectoryGrants) {
   EXPECT_EQ(Parsed->LinuxFiles->FileRenames->Parents,
             (std::set<std::string>{"/work"}));
   EXPECT_EQ(Parsed->LinuxFiles->FileRenames->Limit, 2u);
+  EXPECT_FALSE(Parsed->LinuxFiles->FileRenames->ReplaceExisting);
+  for (bool Enabled : {false, true}) {
+    auto V = Good;
+    (*V.getAsObject())["replace_existing"] = Enabled;
+    auto P = Parse(V);
+    ASSERT_TRUE(bool(P)) << llvm::toString(P.takeError());
+    EXPECT_EQ(P->LinuxFiles->FileRenames->ReplaceExisting, Enabled);
+  }
+  for (auto Invalid : {llvm::json::Value(nullptr), llvm::json::Value(1),
+                       llvm::json::Value("true")}) {
+    auto V = Good;
+    (*V.getAsObject())["replace_existing"] = Invalid;
+    auto P = Parse(V);
+    EXPECT_FALSE(bool(P));
+    llvm::consumeError(P.takeError());
+  }
   auto reject = [&](llvm::json::Value V, bool Provider = true) {
     auto R = Parse(V, Provider);
     EXPECT_FALSE(bool(R));

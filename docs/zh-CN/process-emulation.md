@@ -277,6 +277,10 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
 
+`file_renames` 可授权在同一父目录内移动已跟踪元数据、链接数为一的普通文件。默认只允许移动到空闲名称。例如，配置 `{"parents":["/work"],"limit":2,"replace_existing":true}` 后，`rename`、`renameat` 和零标志的 `renameat2` 还可以覆盖另一个符合条件的文件。被[覆盖的文件](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)失去链接，已打开的描述符仍保留其数据、偏移、inode 和写入额度。覆盖消耗一次重命名额度，独立的 `file_unlinks` 授权不受影响。
+
+[`renameat2`](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4772-L4849) 的 `RENAME_NOREPLACE`（1）遇到已有普通文件返回 `EEXIST`。启用覆盖后，`RENAME_EXCHANGE`（2）能交换两个文件的名称，保留各自的链接数，只消耗一次额度。交换时缺少目标会返回 `ENOENT`。未知或冲突的标志返回 `EINVAL`，暂不支持白化文件。Android 的 [Bionic `renameat2` 符号](https://github.com/aosp-mirror/platform_bionic/blob/master/libc/include/stdio.h#L176-L184)从 API 30 起提供。API 28 配置通过原始系统调用或 `syscall` 传递标志，x64 调用号为 316，AArch64 为 276。
+
 `file_unlinks` 可授权删除指定父目录内的单链接普通文件，文件和父目录需要提供可更新的元数据。父目录的所有目录游标必须为零。成功的 [`unlink` 或 `unlinkat`](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3448-L3464) 会移除目录项并把链接数降为零。已打开的描述符仍能按原权限访问原文件，保留偏移、数据、inode、扩展属性和写入额度。重新创建同名文件需要单独的 `file_creations` 额度。
 
 启用动态进程文件后，`/proc/self/fd/N` 的[链接目标](https://github.com/torvalds/linux/blob/v6.12/fs/d_path.c#L238-L274)会在删除前的路径后加上 ` (deleted)`。即使另有一个真实文件恰好叫这个名字，`/proc/self/fdinfo/N` 仍返回已打开对象的 inode。关闭最后一个描述符后，旧文件不能再访问，工作负载保留已计入预算的空间。

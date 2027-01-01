@@ -67,6 +67,16 @@ bool LinuxFiles::hasDirectoryCursor(llvm::StringRef Parent) const {
   return false;
 }
 
+// The caller has checked that this object has one link and tracked
+// metadata. Keep its key, bytes and write reservation for open descriptions.
+void LinuxFiles::retireFileName(const std::string &Key, std::string Name,
+                                LinuxTimespec Now) {
+  auto &Object = mutableFile(Key);
+  Object.Metadata->LinkCount = 0;
+  Object.Metadata->ChangeTime = Now;
+  Object.UnlinkedPath = std::move(Name);
+}
+
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
                        ProcessResult &Result) {
@@ -143,17 +153,10 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
     for (const auto &[Name, Bytes] : Options->Files)
       Names.emplace(Name, Name);
   Names.erase(Path->Name);
-  auto UpdatedFile = *File;
-  UpdatedFile.LinkCount = 0;
-  UpdatedFile.ChangeTime = *Now;
   auto UpdatedDirectory = *Directory;
   UpdatedDirectory.Size -= TmpfsDirectoryEntryBytes;
   UpdatedDirectory.ModificationTime = UpdatedDirectory.ChangeTime = *Now;
-  // An open description keeps its original object key. A later creation at
-  // the same pathname gets a new key, inode and write reservation.
-  auto &Object = mutableFile(Key);
-  Object.Metadata = UpdatedFile;
-  Object.UnlinkedPath = std::move(Path->Name);
+  retireFileName(Key, std::move(Path->Name), *Now);
   DirectoryMetadata.insert_or_assign(Parent, UpdatedDirectory);
   FileNames = std::move(Names);
   ++FileUnlinkCount;
@@ -163,10 +166,16 @@ LinuxFiles::unlinkPath(uint32_t DirectoryFD, uint64_t Address, uint32_t Flags,
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
                        uint32_t NewDirectoryFD, uint64_t NewAddress,
-                       ProcessResult &Result) {
+                       uint32_t Flags, ProcessResult &Result) {
   if (!Options->FileRenames)
     return unsupported(Result,
                        "Linux file rename requires an explicit provider");
+  const bool Exchange = Flags & RenameExchange;
+  if ((Flags & ~(RenameNoReplace | RenameExchange | RenameWhiteout)) ||
+      (Exchange && Flags != RenameExchange))
+    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+  if (Flags & RenameWhiteout)
+    return unsupported(Result, "Linux rename whiteouts are unmodeled");
   auto OldImported = readPath(OldAddress);
   if (!OldImported)
     return OldImported.takeError();
@@ -174,7 +183,6 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
   if (!NewImported)
     return NewImported.takeError();
   // As with filename_parentat, check the old parent before the new one.
-  // Only a same-parent positive move can reach the commit below.
   const auto *OldText = std::get_if<std::string>(&*OldImported);
   const auto *NewText = std::get_if<std::string>(&*NewImported);
   if (!OldText || !NewText)
@@ -192,24 +200,48 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
     return Slash ? Name.substr(0, Slash) : std::string("/");
   };
   const std::string Parent = ParentOf(Old->Name);
-  if (Parent != ParentOf(New->Name) || Old->Name == New->Name ||
-      !Options->FileRenames->Parents.contains(Parent) ||
-      lookupPath(Old->Name) != PathKind::File ||
-      lookupPath(New->Name) != PathKind::Missing)
+  if (Parent != ParentOf(New->Name) ||
+      !Options->FileRenames->Parents.contains(Parent))
     return unsupported(Result,
-                       "Linux file rename requires one regular source and an "
-                       "absent name in the same granted directory");
-  const auto *Identity = fileIdentity(Old->Name);
-  const std::string Key = *Identity;
-  const auto *File = fileMetadata(Key);
+                       "Linux file rename requires the same granted directory");
+  const auto Source = lookupPath(Old->Name);
+  if (Source == PathKind::Missing && Options->FileRenames->ReplaceExisting)
+    return std::optional<uint64_t>(uint64_t(0) - NoEntry);
+  if (Source != PathKind::File)
+    return unsupported(Result, "Linux file rename requires a regular source "
+                               "in the same granted directory");
+  const auto Target = lookupPath(New->Name);
+  if (Target != PathKind::Missing && Target != PathKind::File)
+    return unsupported(Result, "Linux file rename target is unmodeled");
+  const bool Exists = Target == PathKind::File;
+  if (Exists && (Flags & RenameNoReplace))
+    return std::optional<uint64_t>(uint64_t(0) - AlreadyExists);
+  if (!Exists && Exchange)
+    return std::optional<uint64_t>(uint64_t(0) - NoEntry);
+  if (Exists && !Options->FileRenames->ReplaceExisting)
+    return unsupported(Result, "Linux file rename requires an absent name "
+                               "unless replacement is enabled");
+  const std::string Key = *fileIdentity(Old->Name);
+  const auto *Other = Exists ? fileIdentity(New->Name) : nullptr;
   const auto *Directory = directoryMetadata(Parent);
-  if (!tracksFileMetadata(Key) || !File || !Directory || File->LinkCount != 1 ||
-      File->Device != Directory->Device || File->BlockSize != 4096)
+  const auto Tracked = [&](const std::string &Identity) {
+    const auto *M = fileMetadata(Identity);
+    return tracksFileMetadata(Identity) && M && M->LinkCount == 1 &&
+           M->Device == Directory->Device &&
+           M->BlockSize == Directory->BlockSize;
+  };
+  if (!Directory || !Tracked(Key) || (Other && !Tracked(*Other)))
     return unsupported(Result, "Linux file rename requires coherent tracked "
                                "file and directory metadata");
+  if (Other && Old->Name == New->Name)
+    return std::optional<uint64_t>(0);
+  if (Other &&
+      (*Other == Key || Directory->Size < 4 * TmpfsDirectoryEntryBytes))
+    return unsupported(Result, "Linux file rename requires distinct entries");
   if ((metadataPermissions(*Directory) & 3) != 3 ||
       ((Directory->Mode & 01000) && Directory->UID != UserID &&
-       File->UID != UserID))
+       (fileMetadata(Key)->UID != UserID ||
+        (Other && fileMetadata(*Other)->UID != UserID))))
     return unsupported(Result,
                        "Linux file rename permission case is unmodeled");
   if (hasDirectoryCursor(Parent))
@@ -217,7 +249,8 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
                                "directory cursor is unmodeled");
   if (Options->DynamicProc)
     for (const auto &M : Options->DynamicProc->Mappings)
-      if (M.Path == Old->Name || M.Path == Key || M.Path == New->Name)
+      if (M.Path == Old->Name || M.Path == Key || M.Path == New->Name ||
+          (Other && M.Path == *Other))
         return unsupported(
             Result,
             "Linux file rename of captured mapping identities is unmodeled");
@@ -237,14 +270,21 @@ LinuxFiles::renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
   else
     for (const auto &[Name, Bytes] : Options->Files)
       Names.emplace(Name, Name);
-  Names.erase(Old->Name);
-  Names.emplace(New->Name, Key);
-  auto UpdatedFile = *File;
-  UpdatedFile.ChangeTime = *Now;
+  if (Exchange)
+    Names.at(Old->Name) = *Other;
+  else
+    Names.erase(Old->Name);
+  Names.insert_or_assign(New->Name, Key);
   auto UpdatedDirectory = *Directory;
   UpdatedDirectory.ModificationTime = UpdatedDirectory.ChangeTime = *Now;
-  auto &Object = mutableFile(Key);
-  Object.Metadata = UpdatedFile;
+  if (Exchange) {
+    mutableFile(*Other).Metadata->ChangeTime = *Now;
+  } else if (Other) {
+    // shmem_rename removes one directory entry when the target existed.
+    retireFileName(*Other, std::move(New->Name), *Now);
+    UpdatedDirectory.Size -= TmpfsDirectoryEntryBytes;
+  }
+  mutableFile(Key).Metadata->ChangeTime = *Now;
   DirectoryMetadata.insert_or_assign(Parent, UpdatedDirectory);
   FileNames = std::move(Names);
   ++FileRenameCount;

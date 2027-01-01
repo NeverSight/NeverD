@@ -16,6 +16,7 @@ enum {
   Truncate = 76,
   Ftruncate = 77,
   UnlinkAt = 263,
+  RenameAt2 = 316,
   ReadlinkAt = 267,
   Stat = 5,
   Exit = 60
@@ -31,6 +32,7 @@ enum {
   Truncate = 45,
   Ftruncate = 46,
   UnlinkAt = 35,
+  RenameAt2 = 276,
   ReadlinkAt = 78,
   Stat = 80,
   Exit = 93
@@ -220,11 +222,73 @@ U unlink_open(U Route) {
   return 0;
 }
 
+static long move_file(U Route, const char *From, const char *To, U Flags) {
+#ifdef __ANDROID__
+  // API 28 provides rename and renameat. Pass flags via syscall.
+  if (!Flags && Route >= 2) {
+    extern int *__errno(void);
+    extern int rename(const char *, const char *);
+    extern int renameat(int, const char *, int, const char *);
+    *__errno() = 74;
+    int R = Route == 2 ? rename(From, To) : renameat(-100, From, -100, To);
+    return R == -1 ? -*__errno() : (*__errno() == 74 ? R : -4096);
+  }
+#endif
+  return checkedCall(Route, RenameAt2, -100, (U)From, -100, (U)To, Flags, 0);
+}
+
+U rename_replace(U Route) {
+  static const char A[] = "/fixture/data", B[] = "/fixture/moved";
+  const U Link = (U) "/proc/self/fd/4";
+  static const char Deleted[] = "/fixture/data (deleted)";
+  char Buf[32];
+  U Status[18];
+  if (call6(OpenAt, -100, (U)A, 2, 0, 0, 0) != 3 ||
+      call6(OpenAt, -100, (U)B, 2, 0, 0, 0) != 4 ||
+      move_file(Route, A, B, 1) != -17 || move_file(Route, A, B, 3) != -22 ||
+      move_file(Route, A, B, 2))
+    return 1;
+  // Exchange moves both names. The second descriptor now refers to A.
+  if (call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) !=
+          sizeof(A) - 1 ||
+      call6(Stat, 4, (U)Status, 0, 0, 0, 0) || Status[1] != 43 ||
+      Status[6] != 3)
+    return 2;
+  for (U I = 0; I < sizeof(A) - 1; ++I)
+    if (Buf[I] != A[I])
+      return 3;
+  if (move_file(Route, B, A, 0) || move_file(Route, A, B, 2) != -2 ||
+      call6(OpenAt, -100, (U)B, 0, 0, 0, 0) != -2 ||
+      call6(OpenAt, -100, (U)A, 0, 0, 0, 0) != 5 ||
+      call6(Stat, 5, (U)Status, 0, 0, 0, 0) || Status[1] != 42 ||
+      call6(Stat, 4, (U)Status, 0, 0, 0, 0) || Status[1] != 43 ||
+      call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) !=
+          sizeof(Deleted) - 1)
+    return 4;
+#if defined(__x86_64__)
+  if (Status[2] != 0)
+#else
+  if (Status[2] >> 32)
+#endif
+    return 5;
+  for (U I = 0; I < sizeof(Deleted) - 1; ++I)
+    if (Buf[I] != Deleted[I])
+      return 6;
+  if (call6(Write, 4, (U) "V", 1, 0, 0, 0) != 1 ||
+      call6(Write, 3, (U) "S", 1, 0, 0, 0) != 1 ||
+      call6(ReadAt, 5, (U)Buf, sizeof(Buf), 0, 0, 0) != 6 || Buf[0] != 'S' ||
+      call6(ReadAt, 4, (U)Buf, sizeof(Buf), 0, 0, 0) != 3 || Buf[0] != 'V' ||
+      Buf[1] != 'l' || Buf[2] != 'd')
+    return 7;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 's'   ? seek_extents(0)
              : Mode == 'u' ? unlink_open(0)
+             : Mode == 'r' ? rename_replace(0)
                            : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();

@@ -46,7 +46,10 @@ group leader is retained as a zombie while children remain. RSS, capabilities,
 signal masks, cgroups and resource statistics are **not** inferred or printed
 as zeros. A missing field is not evidence about that unmodeled subsystem.
 
-An open file keeps its last linked pathname after unlink. The kernel-style
+An exchange of two names changes both open files' displayed paths while
+preserving their inode numbers and offsets. After unlink or replacement
+by [rename](process-emulation.md), an open file keeps its last linked
+pathname. The kernel-style
 [link text](https://github.com/torvalds/linux/blob/v6.12/fs/d_path.c#L238-L274)
 ends in ` (deleted)`. The suffix can also occur in a real filename.
 [FD info](https://github.com/torvalds/linux/blob/v6.12/fs/proc/fd.c#L22-L59)
