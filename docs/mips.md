@@ -1530,7 +1530,9 @@ remains the default for r19 and r20 inputs.
   Both loads remain in the program. A complete C unit can define local
   GOT words beside the dynamic resolver when all accesses stay within
   the separately identified objects. A table of adjacent callback words
-  retains shared storage when each word relocates to a known definition.
+  retains shared storage when each word relocates to a known definition
+  or is a zero word without a relocation, import or runtime owner.
+  A later store can install a callback into an initially empty field.
   Without a binding or a prototype, an indirect call through a mutable
   pointer can lose a forwarded incoming integer argument in High or LLVM
   source. Retaining the DWARF caller and function-pointer types preserves

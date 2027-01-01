@@ -5032,6 +5032,32 @@ int main(void) {
 )c");
   Img.RelDataPtrRelocSlots.insert(0x3009);
   EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+
+  // An unrelocated zero can stay in the table until the program installs
+  // the second callback. A fixup inside the empty field still needs a loader.
+  Img.CodePtrRelocSlots.erase(0x3008);
+  Put(Seg.Data, 8, 0);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RelDataPtrRelocSlots.erase(0x3009);
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      0x3008, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.RuntimeCallablePointerSlots.pop_back();
+  auto *Install = Function("install_call", 0x1080);
+  auto *Table = B.CreateIntToPtr(Load(4), B.getPtrTy());
+  auto *Field = B.CreateConstGEP1_64(I64, Table, 1);
+  auto *Old = B.CreateLoad(I64, Field, true);
+  B.CreateStore(Load(5), Field, true);
+  B.CreateRet(Old);
+  ASSERT_FALSE(llvm::verifyFunction(*Install, &llvm::errs()));
+  Source = Print();
+  ASSERT_EQ(Source.find("extern uint64_t off_3020;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return install_call(0) != 0 || other_call(7) != 24 || swap_call(7) != 12;
+}
+)c");
 }
 
 TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {

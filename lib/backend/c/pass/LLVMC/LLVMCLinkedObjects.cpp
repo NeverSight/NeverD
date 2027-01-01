@@ -470,8 +470,8 @@ objectInitializer(llvm::Module &Module, const BinaryImage &Image, va_t Addr,
       return llvm::ConstantDataArray::get(Context, llvm::ArrayRef(Bytes, Size));
     return nullptr;
   }
-  // Keep adjacent callbacks in the same object. Every word must have
-  // its own complete relocation and an unambiguous function definition.
+  // Keep adjacent callbacks in the same object. A vacant word needs
+  // no binding. Every other word must name a unique local definition.
   if (!Size || Size % Width || (Size > Width && Addr % Width) ||
       Image.hasBytePatchIn(Addr, Size) ||
       hasRelocationProvenanceIn(Image, First, Addr, &Relocations))
@@ -482,15 +482,22 @@ objectInitializer(llvm::Module &Module, const BinaryImage &Image, va_t Addr,
   auto *Word = Module.getDataLayout().getIntPtrType(Context);
   llvm::SmallVector<llvm::Constant *, 4> Values;
   for (va_t Slot = Addr; Slot < End; Slot += Width) {
-    if (!Image.CodePtrRelocSlots.contains(Slot) ||
-        Image.DataPtrRelocSlots.contains(Slot) ||
+    const auto Value = readPtr(Bytes + (Slot - Addr), Width == 8,
+                               archLittleEndian(Image.Arch));
+    if (!Image.CodePtrRelocSlots.contains(Slot)) {
+      // A zero with a fixup can still acquire a value from the loader.
+      if (Value || Image.findImportAt(Slot) ||
+          hasRelocationProvenanceIn(Image, Slot, Slot + Width, &Relocations))
+        return nullptr;
+      Values.push_back(llvm::ConstantInt::get(Word, 0));
+      continue;
+    }
+    if (Image.DataPtrRelocSlots.contains(Slot) ||
         Image.RelDataPtrRelocSlots.contains(Slot) ||
         Image.RelCodeRelocSlots.contains(Slot) || Image.findImportAt(Slot) ||
         hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, &Relocations))
       return nullptr;
-    const auto Target = relocatedCodePointerEntry(
-        Image, readPtr(Bytes + (Slot - Addr), Width == 8,
-                       archLittleEndian(Image.Arch)));
+    const auto Target = relocatedCodePointerEntry(Image, Value);
     if (!Target || Image.isRuntimeFunctionAt(*Target))
       return nullptr;
     auto It = Entries.find(*Target);
