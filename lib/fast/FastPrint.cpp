@@ -3752,10 +3752,15 @@ llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
 /// returns nothing. Print that register as the machine value left after
 /// the call. A source-level void expression cannot supply it.
 void FunctionPrinter::callExpression(const Statement &S, bool AsBits) {
-  const bool LeftInRegister = AsBits && Image.Arch == Arch::AArch64 &&
-                              Image.AArch64LinuxKernel && S.A == NoValue &&
-                              !S.ThroughSlot && Flow->facts() &&
-                              Flow->facts()->VoidResults.contains(S.Target);
+  const bool Direct = AsBits && Image.Arch == Arch::AArch64 &&
+                      Image.AArch64LinuxKernel && S.A == NoValue &&
+                      !S.ThroughSlot && Flow->facts();
+  const bool LeftInRegister =
+      Direct && (Flow->facts()->VoidResults.contains(S.Target) ||
+                 (EmptyResults && EmptyResults->contains(S.Target)));
+  if (Direct && !LeftInRegister && !EmptyResults && !Dry &&
+      Flow->facts()->CheckKernelCalls)
+    ValueResultReads.push_back(S.Target);
   if (LeftInRegister)
     Out->push_back('(');
   callee(S, AsBits && !LeftInRegister);
@@ -7805,7 +7810,7 @@ void FunctionPrinter::returnedInteger(Value Returned) {
   returned(std::min<unsigned>(T.Bytes, Holds));
 }
 
-void FunctionPrinter::returnTypeName(std::string &To) const {
+void FunctionPrinter::returnTypeName(std::string &To) {
   if (returnsPointer()) {
     To.append("void *");
     return;
@@ -7846,8 +7851,10 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
     typeName(To, Size, Signed);
   } else if (ReturnedFloatBytes != 0)
     To.append(floatTypeName(ReturnedFloatBytes));
-  else
+  else {
+    PrintedVoid = true;
     To.append("void");
+  }
 }
 
 void FunctionPrinter::narrowParameters() {
@@ -8722,7 +8729,11 @@ bool returnsClampedSum(const ValueGraph &Values, const RegisterModel &Registers,
 void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                             const FunctionBody &B, FunctionFlow &Fl,
                             const FunctionStructure &St, llvm::StringRef Name,
-                            std::string &Text) {
+                            std::string &Text,
+                            const llvm::DenseSet<va_t> *Empty) {
+  EmptyResults = Empty;
+  PrintedVoid = false;
+  ValueResultReads.clear();
   Function = &F;
   Graph = &G;
   Body = &B;

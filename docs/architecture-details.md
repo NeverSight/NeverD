@@ -32333,6 +32333,13 @@ the listings that used this spelling while the return type was provisional.
 When a caller proves that the callee returns a value, render those listings
 again with the final return type.
 
+The reverse case is possible when a path stops at a trap. The complete
+listing can have no value to return even though analysis kept a use of
+x0 after the call. After the last argument and result refinements, check
+direct expressions against the rendered headings. Reprint only callers
+that used a result now shown as `void`. This step changes how the call
+reads in the listing and supplies no new facts to callers.
+
 For an untyped function with a settled four-byte result, Fast can also
 recognize an integer status. One return must supply a Linux error value
 between -4095 and -2 in w0. A separate return must supply zero or a

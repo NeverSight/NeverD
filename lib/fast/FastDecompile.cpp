@@ -848,7 +848,12 @@ public:
   bool pointsIntoFrame() const;
   /// Write the text after analyzeReturns, mapping it to the current walk.
   void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
-             FastViewPages::ShortMap *Map);
+             FastViewPages::ShortMap *Map,
+             const llvm::DenseSet<va_t> *Empty = nullptr);
+  bool printedVoid() const { return Printer.printedVoid(); }
+  llvm::ArrayRef<va_t> valueResultReads() const {
+    return Printer.valueResultReads();
+  }
   llvm::ArrayRef<va_t> voidResultReads() const {
     return Printer.voidResultReads();
   }
@@ -4641,7 +4646,8 @@ int64_t Worker::frameBase() const {
 }
 
 void Worker::print(llvm::StringRef Name, std::string &Text,
-                   FastFunctionText *Page, FastViewPages::ShortMap *Map) {
+                   FastFunctionText *Page, FastViewPages::ShortMap *Map,
+                   const llvm::DenseSet<va_t> *Empty) {
   Structure.build(Graph);
   // The tests the lines that open loops may carry are new values: made
   // before the printer sizes what it keeps by value. Where instructions
@@ -4658,7 +4664,7 @@ void Worker::print(llvm::StringRef Name, std::string &Text,
     constexpr size_t Max = fast::limits::kMaxListingReserveBytes / Bytes;
     Text.reserve(std::min(Body.Statements.size(), Max) * Bytes);
   }
-  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
+  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text, Empty);
   Printer.setLineMarks(nullptr);
   if (!Page || Marks.empty())
     return;
@@ -8884,6 +8890,7 @@ llvm::Error run(const BinaryImage &Image,
     /// Its text reads more bytes of an integer argument register than its
     /// callers were told.
     bool Widened = false;
+    bool EmptyResult = false;
     /// The destinations, each with whether it is a slot, that the text
     /// last written passes one of the function's own argument registers
     /// on to whole, taking it to be read there at its low bytes.
@@ -9001,6 +9008,11 @@ llvm::Error run(const BinaryImage &Image,
   // that change. Keep those dependencies sparse, like the result worklist.
   using ResultUse = std::pair<va_t, size_t>;
   llvm::DenseMap<va_t, llvm::SmallVector<size_t, 1>> VoidUsers;
+  // A listing can have no value to declare even when the walk did not
+  // prove the result dead. Keep these dependencies separate from the
+  // liveness worklist. Only the final spelling can change here.
+  llvm::SmallVector<ResultUse, 0> ValueUsers;
+  std::optional<llvm::DenseSet<va_t>> EmptyResults;
   for (bool First = true; !Todo.empty(); First = false) {
     if (!First)
       Rewritten += Todo.size();
@@ -9015,7 +9027,7 @@ llvm::Error run(const BinaryImage &Image,
       // contents while the next function uses the same spare room.
       std::string Rendered;
       llvm::SmallVector<va_t, 8> Used;
-      llvm::SmallVector<ResultUse, 4> Printed;
+      llvm::SmallVector<ResultUse, 4> Printed, Values;
       size_t Left = 0;
       uint64_t Insns = 0, Ops = 0, Seen = 0;
       for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -9172,7 +9184,17 @@ llvm::Error run(const BinaryImage &Image,
                 fast::limits::kLargeListingInstructions;
             std::string &Buffer = RenderLargeBody ? Output : Rendered;
             Buffer.clear();
-            W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr);
+            W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr,
+                    EmptyResults ? &*EmptyResults : nullptr);
+            // A large body without a summary can be held until the end.
+            // Do not depend on which worker happened to retain it.
+            if (CheckKernelCalls && !EmptyResults) {
+              Calls[I].EmptyResult = (Calls[I].Read || !RenderLargeBody) &&
+                                     W.printedVoid() &&
+                                     !Facts.VoidResults.contains(Entries[I]);
+              for (va_t Target : W.valueResultReads())
+                Values.emplace_back(Target, I);
+            }
             for (va_t Target : W.voidResultReads())
               Printed.emplace_back(Target, I);
             if (!RenderLargeBody)
@@ -9235,8 +9257,9 @@ llvm::Error run(const BinaryImage &Image,
       }
       if (Local)
         KeepWorker(std::move(Local));
-      if (!Used.empty() || !Printed.empty()) {
+      if (!Used.empty() || !Printed.empty() || !Values.empty()) {
         std::lock_guard Guard(NeededLock);
+        llvm::append_range(ValueUsers, Values);
         Needed.insert(Used.begin(), Used.end());
         for (auto [Target, By] : Printed)
           VoidUsers[Target].push_back(By);
@@ -9270,8 +9293,27 @@ llvm::Error run(const BinaryImage &Image,
         });
     Todo.clear();
     TodoWeight.clear();
-    if (Grown.empty() && Needed.empty() && Widened.empty())
-      break;
+    if (Grown.empty() && Needed.empty() && Widened.empty()) {
+      if (!CheckKernelCalls || EmptyResults)
+        break;
+      // Check the final headings once, after all result and argument
+      // decisions. Revisit only expressions that read such a result.
+      EmptyResults.emplace();
+      for (size_t I = 0; I < Count; ++I)
+        if (Calls[I].EmptyResult)
+          EmptyResults->insert(Entries[I]);
+      if (EmptyResults->empty())
+        break;
+      llvm::SmallDenseSet<size_t, 4> Changed;
+      for (auto [Target, By] : ValueUsers)
+        if (EmptyResults->contains(Target))
+          Changed.insert(By);
+      llvm::append_range(Todo, Changed);
+      llvm::sort(Todo);
+      for (size_t I : Todo)
+        TodoWeight.push_back(Weight[I]);
+      continue;
+    }
     // A result can only become live. Revisit its producer, whose own
     // return may in turn expose an earlier call's result.
     llvm::SmallDenseSet<size_t, 4> Reprint;
@@ -9320,7 +9362,8 @@ llvm::Error run(const BinaryImage &Image,
       ReadOnlyBytesScope Reads(Fixups);
       FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
       Saved->print(SpellingAtIndex(I), Page ? Page->Text : Text[I], Page,
-                   Maps ? &(*Maps)[I] : nullptr);
+                   Maps ? &(*Maps)[I] : nullptr,
+                   EmptyResults ? &*EmptyResults : nullptr);
     });
     Saved.reset();
   }

@@ -2006,6 +2006,41 @@ TEST(FastPrototype, DiscardedBranchKeepsEachCallInItsCondition) {
   }
 }
 
+TEST(FastPrototype, AReadAfterACallRespectsTheRenderedVoidReturn) {
+  constexpr va_t Entry = 0x401000, Target = Entry + 24;
+  const auto render = [&](bool GivesResult) {
+    // Both callers use w0 after the call. On one arm the callee stops
+    // at a trap. Only its other arm reaches the return instruction.
+    uint8_t Code[48]{};
+    unsigned Off = 0;
+    for (uint32_t W :
+         {0xd503245fu, 0xa9bf7bfdu, 0x94000004u, 0x11000400u, 0xa8c17bfdu,
+          0xd65f03c0u, // bti c; save; bl; add w0, w0, #1; restore; ret
+          0xd503245fu, 0xb4000061u, 0xd4000001u, 0xd4210000u,
+          GivesResult ? 0x528000e0u : 0xd503201fu, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Off, W);
+      Off += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::Raw;
+    Image.Entry = Entry;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    return fasttest::decompile(Image, {{Entry, "caller"}, {Target, "step"}});
+  };
+  const auto Empty = render(false);
+  expectHas(Empty, "step", {"void step("});
+  expectHas(Empty, "caller", {"(step(x0, x1), __left_by_call(x0))", "+ 1;"});
+  const auto Value = render(true);
+  expectHas(Value, "step", {"return 7;"});
+  expectHas(Value, "caller", {"step(", "+ 1;"});
+  EXPECT_EQ(Value.find("__left_by_call("), std::string::npos) << Value;
+}
+
 TEST(FastPrototype, DiscardedKernelResultKeepsItsDeclarationAndVoidCalls) {
   constexpr va_t Entry = 0x401000, Local = Entry + 20, Sink = Local + 20;
   const std::vector<std::pair<va_t, std::string>> Functions{

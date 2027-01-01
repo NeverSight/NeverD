@@ -58,7 +58,7 @@ public:
   void print(const ExploredFunction &Function, const FunctionGraph &Graph,
              const FunctionBody &Body, FunctionFlow &Flow,
              const FunctionStructure &Structure, llvm::StringRef Name,
-             std::string &Out);
+             std::string &Out, const llvm::DenseSet<va_t> *Empty = nullptr);
 
   /// Where print() is to record the lines it writes statements on: for
   /// each statement, by its first line, the byte where that line starts in
@@ -89,6 +89,10 @@ public:
   /// Direct calls whose result register the last text read despite a
   /// provisional finding that the callee returns nothing.
   llvm::ArrayRef<va_t> voidResultReads() const { return VoidResultReads; }
+  /// Which direct calls supplied a value in the listing, and whether the
+  /// listing itself had any result to declare.
+  llvm::ArrayRef<va_t> valueResultReads() const { return ValueResultReads; }
+  bool printedVoid() const { return PrintedVoid; }
 
   static void typeName(std::string &To, unsigned Size, bool Signed);
 
@@ -442,6 +446,9 @@ private:
   std::vector<uint32_t> NamedTransfers;
   llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
   llvm::SmallVector<va_t, 2> VoidResultReads;
+  llvm::SmallVector<va_t, 2> ValueResultReads;
+  const llvm::DenseSet<va_t> *EmptyResults = nullptr;
+  bool PrintedVoid = false;
   /// What is stated of the function printed, or null.
   const StatedFunction *Stated = nullptr;
   /// The source argument in this arm64 kernel register, if known.
@@ -983,7 +990,7 @@ private:
     Widest = std::max(Widest, Bytes);
   }
   /// The type the heading gives the function, from what its returns gave.
-  void returnTypeName(std::string &To) const;
+  void returnTypeName(std::string &To);
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its
