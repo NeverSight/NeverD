@@ -34117,7 +34117,9 @@ and exact defined functions for kernel-only termination names; they are not
 general C library names. Flat images expose those global text names and
 the Rust runtime functions recognized by the shared no-return catalog. This stops a terminal call before a following type word, without
 assigning a C prototype to a Rust function or treating every final BL as
-non-returning.
+non-returning. If a stop contract requires a global definition, the
+routine-signature table must enforce the same binding. A local or weak
+`__kvm_nvhe_hyp_panic` cannot remove the caller's continuation.
 
 The kernel bug table distinguishes terminal BUG entries from resumable WARN
 entries using a flag even though both encode BRK with the same immediate.
@@ -34198,26 +34200,31 @@ physical instructions as naked assembly. A partial lift, a live patch
 or an unresolved relocation prevents this proof. The fast source map
 retains one address per instruction.
 
-The scalar declaration requires separate evidence. A unique global text
-name selects a candidate. Without a landing pad, require the initial
+The scalar declaration requires separate evidence. In kallsyms a sole
+strong text label selects a candidate. A local, weak or aliased label
+cannot supply the interface, even if the physical bank can be replayed.
+Without a landing pad, require the initial
 pair of Z transfers through X0, optionally after the guest's flag setup,
 or the branch over the upper clears followed by the first vector move.
 The body must match the bank layout, state and
 status pointers, and any length update or conditional FFR transfer. Some
-guest save and restore wrappers set X2 internally even when the caller supplies a third
-argument. For those entries the Android common release in the image must
-also establish the declaration in `asm/kvm_hyp.h`. An unknown
-release leaves the guest interface unconfirmed. Restore must load FFR
-through P0 before restoring the full predicate bank, then restore FPSR
-and FPCR from consecutive words through X1.
+guest save and restore wrappers set X2 internally even when the caller
+supplies a third argument. Check the direction against the guest name,
+including the nVHE copy. On Android the common branch must establish
+the declaration in `asm/kvm_hyp.h`: Android 16 on 6.12 and Android 17
+on 6.18 take the flag; Android 13 on 5.10 and 5.15 declares only the
+two-argument restore. An unknown pairing leaves the guest interface
+unconfirmed. To establish a guest restore declaration, verify that the
+body loads FFR through P0 before restoring the full predicate bank,
+then restores FPSR and FPCR from consecutive words through X1.
 
 Linux vector-state declarations describe scalar inputs and results, not
 a scalable C calling convention. The loader checks the transfer sequence
 inside each named symbol before selecting among the VQ, FFR and optional
 ZT0 interfaces. Backports can use different sequences with the same release.
-The KVM form that writes one to X2 is exceptional: the macro stayed the
-same when the caller acquired a third argument in 6.10. Only this form
-needs the independent release evidence to distinguish those declarations.
+For upstream KVM the form that writes one to X2 is exceptional: the
+macro stayed the same when the caller acquired a third argument in 6.10.
+Do not use that upstream version boundary for Android backports.
 The pipeline shares the selected signature between HighC and LLVMC. Neither
 an FPCR scratch value nor the final ZA cursor is a result. The VL queries
 still return an unsigned 32-bit length. A declaration never substitutes for

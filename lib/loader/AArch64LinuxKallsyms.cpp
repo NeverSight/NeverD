@@ -1666,6 +1666,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     std::string Name;
     size_t Index;
     std::optional<AArch64LinuxRoutineABI> ABI;
+    bool Global = false;
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
   std::optional<size_t> StartText, CreateTables, EnableMMU, NopCallback;
@@ -1818,13 +1819,17 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
           Symbol == "__kvm_nvhe___kvm_hyp_init")
         HostHandlers.emplace_back(I, Symbol.str());
-      if (auto ABI = routineABI(Symbol))
-        Routines.push_back({Symbol.str(), I, *ABI});
-      else if (Symbol.starts_with("poly1305_") &&
-               Type ==
-                   ((Symbol == "poly1305_mult" || Symbol == "poly1305_splat")
-                        ? 't'
-                        : 'T'))
+      if (auto ABI = routineABI(Symbol)) {
+        // A private homonym does not inherit the public stop contract
+        // through the signature table either.
+        if (Type == 'T' || !libc::isLinuxKernelNoReturnName(Symbol) ||
+            libc::isLinuxKernelNoReturnName(Symbol, /*GlobalText=*/false))
+          Routines.push_back({Symbol.str(), I, *ABI, Type == 'T'});
+      } else if (Symbol.starts_with("poly1305_") &&
+                 Type ==
+                     ((Symbol == "poly1305_mult" || Symbol == "poly1305_splat")
+                          ? 't'
+                          : 'T'))
         Routines.push_back({Symbol.str(), I, std::nullopt});
       else if ((Type == 'T' &&
                 (Symbol == "primary_entry" || smcccBankABI(Symbol) ||
@@ -2245,6 +2250,18 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   }
   Symbols.Routines.reserve(Routines.size());
   for (auto &Routine : Routines) {
+    // A matching register bank proves the physical transfers, not the
+    // scalar interface. Require the same sole strong label as discovery.
+    using ABI = AArch64LinuxRoutineABI;
+    if (Routine.ABI == ABI::SVEFlushFFR || Routine.ABI == ABI::SVESaveFFR ||
+        Routine.ABI == ABI::SVELoadFFR || Routine.ABI == ABI::SVEStatePair ||
+        Routine.ABI == ABI::SVELoadFromFPSIMD) {
+      const size_t I = Routine.Index;
+      const auto PC = Symbols.linkedAddress(I);
+      if (!Routine.Global || (I && Symbols.linkedAddress(I - 1) == PC) ||
+          (I + 1 < Count && Symbols.linkedAddress(I + 1) == PC))
+        continue;
+    }
     if (const auto [Entry, Size] = bounds(Routine.Index); Entry != InvalidVA)
       Symbols.Routines.push_back(
           {std::move(Routine.Name), Entry, Size, Routine.ABI});

@@ -679,7 +679,8 @@ struct LinuxRelease {
   // establish the source declaration. Limit this to known common ABIs.
   linux_arm64::GuestSVE guestSVE() const {
     using ABI = linux_arm64::GuestSVE;
-    if (Android == 16 && Major == 6 && Minor == 12)
+    if (Major == 6 &&
+        ((Android == 16 && Minor == 12) || (Android == 17 && Minor == 18)))
       return ABI::WithFFR;
     if (Android == 13 && Major == 5 && (Minor == 10 || Minor == 15))
       return ABI::RestoreOnly;
@@ -740,6 +741,11 @@ struct LinuxRelease {
   }
 };
 
+llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
+  Name.consume_front("__kvm_nvhe_");
+  return linux_arm64::unhashedName(Name, '$');
+}
+
 // Android has both generations of the vector-state macros in 5.15.
 // Check the optional arguments in the bounded symbol, not the banner.
 // The physical projection still needs its own CFG and register proof.
@@ -751,8 +757,9 @@ bool hasVectorABIVariants(AArch64LinuxRoutineABI ABI) {
 }
 
 std::optional<linux_arm64::KernelEntryMatch>
-vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
-                 AArch64LinuxRoutineABI ABI, const LinuxRelease &Release) {
+vectorStateEntry(const BinaryImage &Image, llvm::StringRef Name, va_t Entry,
+                 uint64_t Size, AArch64LinuxRoutineABI ABI,
+                 const LinuxRelease &Release) {
   using Kind = AArch64LinuxRoutineABI;
   if (Size < 4 || Size % 4)
     return std::nullopt;
@@ -849,6 +856,9 @@ vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
   const bool Save =
       ABI == Kind::SVESaveFFR ||
       (Hyp && Pos < Size / 4 && readLE<uint32_t>(Code + 4 * Pos) == 0xe5bb5800);
+  if (Hyp && nvheSymbolName(Name) !=
+                 (Save ? "__sve_save_state" : "__sve_restore_state"))
+    return std::nullopt;
   if (!bank(Save, true) || (Save && !bank(true, false)))
     return std::nullopt;
   const bool Guarded = take({0xb4000062}); // CBZ X2
@@ -875,6 +885,18 @@ vectorStateEntry(const BinaryImage &Image, va_t Entry, uint64_t Size,
     return std::nullopt;
   if (Quads)
     return matched(Kind::SVELoadQuads);
+  if (Hyp && Release.Android) {
+    // The two common-kernel declarations have the same MOV X2, #1.
+    // Use the common release even for an ELF or an unnamed nVHE copy.
+    using Guest = linux_arm64::GuestSVE;
+    const auto Convention = Release.guestSVE();
+    if (Convention == Guest::Unknown ||
+        (Save && Convention == Guest::RestoreOnly) || Guarded != FixedFFR ||
+        (Convention == Guest::WithFFR && !FixedFFR))
+      return std::nullopt;
+    if (Convention != Guest::WithFFR)
+      return matched(Kind::SVEStatePair);
+  }
   // Since 6.10 KVM callers pass an int even in the assembly variant
   // that replaces it with one. This source ABI change has identical bytes.
   if (FixedFFR && !Release.Major)
@@ -918,7 +940,8 @@ void publishGuestStateCopies(BinaryImage &Image,
   for (; R != Routines.end() && R->Entry == From; ++R) {
     if (R->ABI != Kind::FPSIMDContext && R->ABI != Kind::SVEStatePair)
       break;
-    const auto Match = vectorStateEntry(Image, From, R->Size, *R->ABI, Release);
+    const auto Match =
+        vectorStateEntry(Image, R->Name, From, R->Size, *R->ABI, Release);
     if (!Match || Match->Size > Limit - To)
       break;
     const auto Size = Match->Size;
@@ -1168,11 +1191,6 @@ constexpr KVMHostService KVMHostServices[] = {
 
 constexpr uint64_t KVMHostCallBase = 0xc6000000;
 constexpr uint64_t KVMHostCallSlots = 1 << 16;
-
-llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
-  Name.consume_front("__kvm_nvhe_");
-  return linux_arm64::unhashedName(Name, '$');
-}
 
 constexpr unsigned RelaSize = 24;
 
@@ -3159,16 +3177,22 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
           return true;
         if (hasVectorABIVariants(*Signature)) {
           const auto Match =
-              vectorStateEntry(Image, Entry, Size, *Signature, Release);
+              vectorStateEntry(Image, Name, Entry, Size, *Signature, Release);
           if (!Match)
             return true;
-          Signature = Match->ABI;
           // The next kallsyms label can start on another page. The matched
           // macro accounts for each path through RET, not the gap after it.
           // Keep explicit ELF extents and any additional possible paths.
           if (Image.Format != BinaryFormat::ELF && Match->Size < Size &&
               fixedVectorState(Metadata, Rejected, Entry, Match->Size))
             Size = Match->Size;
+          // The embedded label pass verifies the name and the direction
+          // together. Do not preempt its GKI declaration with a generic
+          // signature before the symbol index has been built.
+          if (*Signature == AArch64LinuxRoutineABI::SVEStatePair &&
+              Release.Android && !Image.isELF())
+            return true;
+          Signature = Match->ABI;
         }
         const auto ABI = *Signature;
         if (!knownABI(ABI))

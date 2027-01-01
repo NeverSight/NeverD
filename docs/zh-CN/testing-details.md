@@ -1744,6 +1744,13 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 `BinaryLowIRRefinement.NativeTargetDomainsKeepIndependentProjections` / `FrameOffsets.FrameAndJointTargetProjectionsKeepIndependentSearches` 检查带分支变化和符号帧写入的重复原生目标链、固定逻辑开销、精确及少一次查询预算、无效目标限额、门预算耗尽和错误终点观察。交错的帧与相关目标投影还在谓词替换前后保持完整元组、观察顺序及不完整结果拒绝。
 `FrameOffsets.Cached*` 覆盖根高位保持任意的地址平移、无符号回绕、和式形状变化、两种缓存模式、谓词隔离、零容量、查询／节点预算拒绝，以及空域与非唯一域的区别。首次请求保留完整求解证明；后续平移可在没有剩余查询预算时使用已经完成的证明。
 
+## ARM64 Linux 内核入口测试
+
+`check_kernel_termination` 用同名的强全局、局部和弱符号检查调用后继。
+`check_kernel_sve_context` 与 `check_vector_state_variants` 分别核对寄存器回放、
+参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
+接口；HighC 和 LLVMC（含 O0）须保留原分支和 P1 操作数，Fast 也不能改用 P0。
+
 ## 已发布 Android GKI 内核契约
 
 `AndroidTestExecution.def` 为 `FiniteRegistryRejectsBeforeSuccessAndCanBeReused` 设置 120 秒的整项 CTest 预算与 `RUN_SERIAL`。其中两次工作负载各自保留 30 秒的有限运行预算，串行约束避免容量压力用例相互争抢资源。六种 O0/O2 与重定位配置均采用此规则。

@@ -12042,6 +12042,7 @@ def check_kernel_termination(neverd, folder, *, elf):
         # address so its embedded label can be published independently.
         cases.extend([("rest_init", False, "t"), ("do_exit", False, "t")])
         cases.extend((name, False, "t") for name in stops)
+        cases.append(("__kvm_nvhe_hyp_panic", False, "W"))
     for name, terminal, binding in cases:
         target = start + (0x120 if binding == "T" else 0x300)
         symbols = [(entry, "Ttest_terminal_call"), (target, binding + name)]
@@ -12050,7 +12051,8 @@ def check_kernel_termination(neverd, folder, *, elf):
         tail = [0xFFFFFFFF] if terminal else [0xD28005E0, POP_LR, RET]  # mov x0, #47
         struct.pack_into(f"<{len(body + tail)}I", data, entry, *body, *tail)
         struct.pack_into("<II", data, target, BTI, 0xD61F0200 if terminal else RET)
-        path = folder / (binding + name + (".vmlinux" if elf else ".Image"))
+        kind = {"T": "global", "t": "local", "W": "weak"}[binding]
+        path = folder / (kind + name + (".vmlinux" if elf else ".Image"))
         if elf:
             entries = [("test_terminal_call", 0x12, 1, entry,
                         4 * (len(body) if terminal else len(body + tail))),
@@ -12236,7 +12238,7 @@ def check_kernel_sve_context(neverd, folder):
     base, start = 0x540000, 0x240
 
     def listing(name, words, *, version="6.12.0-android16-test", binding="T",
-                alias=False, llvm=False, unverified_return=False):
+                alias=False, llvm=False):
         labels = [(start, binding + name), (start + len(words) * 4, "Tafter_bank")]
         if alias:
             labels.append((start, "tother"))
@@ -12249,12 +12251,6 @@ def check_kernel_sve_context(neverd, folder):
             cmd = [neverd, mode, *opts, "--no-debug", f"--func={base + start:#x}",
                    "-o", str(output)]
             output.unlink(missing_ok=True)
-            if unverified_return and mode == "decompile":
-                result = subprocess.run(cmd, capture_output=True, text=True)
-                assert result.returncode == 1, result
-                assert "physical write to Z8-Z15 requires a verified return ABI" in result.stderr, result
-                assert not output.exists(), output
-                continue
             subprocess.run(cmd, check=True)
             yield output.read_text()
         if llvm:
@@ -12270,7 +12266,9 @@ def check_kernel_sve_context(neverd, folder):
     for text in listing("sve_flush_live", [BTI, *banks, 0x25289000, RET]):
         assert "void sve_flush_live(void)" in text, text
     for options in ({"binding": "t"}, {"binding": "W"}, {"alias": True}):
-        for text in listing("sve_flush_live", flush, **options):
+        for text in listing("sve_flush_live", flush, llvm=True, **options):
+            assert "naked" in text and "wrffr" in text and "pfalse p15" in text, text
+            assert not re.search(r"\bvoid sve_flush_live\(uint8_t \w+, uint64_t \w+\)", text), text
             assert "flush_ffr" not in text and "vq_minus_1" not in text, text
     bad = flush.copy()
     bad[1] = 0xB4000423  # CBZ X3, same target
@@ -12297,14 +12295,27 @@ def check_kernel_sve_context(neverd, folder):
         for text in listing("sve_save_state", bad):
             assert "save_ffr" not in text and "pfpsr" not in text, text
 
-    # Identical code sets X2 internally. Only a supported Android release
-    # can establish whether its guest wrapper takes the unused argument.
+    def check_guest(name, text, route, count):
+        # Fast tracks pointer arguments but not their pointee types.
+        pair = r"void \*\w+, void \*\w+" if route == 1 else r"void\* \w+, uint32_t\* \w+"
+        if count:
+            flag = r", int32_t \w+" if count == 3 else ""
+            assert re.search(rf"\bvoid {name}\({pair}{flag}\)", text), text
+        else:
+            assert not re.search(rf"\bvoid {name}\({pair}", text), text
+
+    # Identical code sets X2 internally. For Android, the common branch
+    # must establish whether its guest wrapper takes the unused argument.
     guest = [BTI, 0xD2800022, *save[1:]]
-    for version, count in (("6.12.0-android16-test", 3), ("6.6.0-android15-test", 2),
-                           ("6.6.0-android16-test", 0), ("6.12.0", 0)):
-        for text in listing("__sve_save_state", guest, version=version):
-            assert ("sve_pffr" in text) == bool(count), text
-            assert ("save_ffr" in text) == (count == 3), text
+    for version, count in (("6.12.0-android16-test", 3), ("6.18.0-android17-test", 3),
+                           ("6.6.0-android15-test", 2), ("6.6.0-android16-test", 0),
+                           ("5.10.0-android13-test", 0), ("unknown", 0)):
+        for route, text in enumerate(listing("__sve_save_state", guest, version=version, llvm=True)):
+            assert "naked" in text and "rdffr" in text, text
+            if route < 2:
+                assert ("sve_pffr" in text) == bool(count), text
+                assert ("save_ffr" in text) == (count == 3), text
+            check_guest("__sve_save_state", text, route, count)
 
     # Restore FFR through P0 before loading the predicates. Guest code
     # on the newer releases sets X2 even in a two-argument wrapper.
@@ -12322,7 +12333,14 @@ def check_kernel_sve_context(neverd, folder):
                            ("5.15.0-android14-test", restore[1:])):
         for text in listing("__kvm_nvhe___sve_restore_state", words, version=version):
             assert "sve_pffr" in text and "fpsr" in text and "restore_ffr" not in text, text
-    for options in ({"alias": True}, {"binding": "W"}, {"version": "6.12.0"}):
+    # In contrast, the upstream caller acquired its third argument in
+    # 6.10. Neither declaration should depend on the presence of BTI.
+    for name, words in (("__sve_save_state", guest), ("__sve_restore_state", restore)):
+        for version, count in (("6.6.0", 2), ("6.12.0", 3)):
+            for route, text in enumerate(listing(name, words, version=version, llvm=True)):
+                check_guest(name, text, route, count)
+    for options in ({"alias": True}, {"binding": "W"}, {"version": "unknown"},
+                    {"version": "6.12.0-android15-test"}):
         for text in listing("__sve_restore_state", restore, **options):
             assert "sve_pffr" not in text and "restore_ffr" not in text, text
     for index, mask in ((1, 32), (34, 1), (-5, 32)):
@@ -12330,12 +12348,19 @@ def check_kernel_sve_context(neverd, folder):
         bad[index] ^= mask  # X2 setup, branch or status pointer
         for text in listing("__sve_restore_state", bad):
             assert "sve_pffr" not in text and "restore_ffr" not in text, text
-    # Loading P0 cannot establish a WRFFR from P1. Ordinary C would
-    # need a verified physical return. Fast can still show a listing.
+    # Loading P0 cannot justify a guest declaration for WRFFR P1. The
+    # general physical context path can still preserve the exact assembly.
     bad = restore.copy()
     bad[36] ^= 32
-    for text in listing("__sve_restore_state", bad, unverified_return=True):
-        assert "naked" not in text and "sve_pffr" not in text and "restore_ffr" not in text, text
+    for route, text in enumerate(listing("__sve_restore_state", bad, llvm=True)):
+        assert "sve_pffr" not in text and "restore_ffr" not in text, text
+        check_guest("__sve_restore_state", text, route, 0)
+        if route == 1:
+            assert "naked" not in text and "__wrffr(1)" in text, text
+        else:
+            assert "naked" in text and "wrffr p0" not in text, text
+            assert "ldr p0, [x0]" in text and "wrffr p1.b" in text, text
+            assert "cbz x2, .+12" in text and "ldr p15," in text, text
 
 
 def check_register_alternatives(neverd, folder):

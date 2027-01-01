@@ -3151,9 +3151,13 @@ parameters separately. Test guest restore with and without the FFR flag,
 a missing landing pad and the nVHE prefix. Change the flag setup, branch,
 predicate, status address, release or symbol binding. None of these
 counterexamples should acquire a guest declaration. When WRFFR uses
-P1 after loading P0, ordinary C must report the unverified physical
-return and leave no output. Fast must not mark that listing for
-physical replay.
+P1 after loading P0, the general physical context path must replay the
+actual load, branch and P1 operand in both C outputs. Fast must retain
+P1 without claiming a verified bank restore. Check both transfer
+directions and an unsupported Android pairing in raw and ELF fixtures
+in `check_vector_state_variants`. In `check_kernel_termination`, local
+and weak homonyms must keep the return after the call; a global stop
+must not decode the following type word.
 `FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
 LLVM and both recompiled C bodies to the complete Q/Z save and restore
 instructions. Its counterexamples change one transfer direction, enter the
