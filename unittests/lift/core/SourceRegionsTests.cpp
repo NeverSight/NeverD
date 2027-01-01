@@ -730,6 +730,33 @@ unsigned depth(const Region::List &Code) {
   return Result;
 }
 
+TEST(SourceRegions, AConsumedEntryGateCanTestTheRetryItself) {
+  // Both switches can take 2 with a copy or bypass it for 3. Once
+  // entered, 2 can repeat with another copy, independently of how
+  // it was reached. Block 3 can dispatch again or leave.
+  std::vector<Block> G(5);
+  G[0].Switch = G[1].Switch = true;
+  G[0].Edges = {{0}, {3}, {2, true}, {1}};
+  G[1].Edges = {{3}, {2, true}, {0}};
+  G[2].Edges = {{2, true}, {3}};
+  G[3].Edges = {{4}, {1}};
+  G[4].ReturnOnly = true;
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse)
+      std::swap(G[3].Edges[0], G[3].Edges[1]);
+    for (bool Protected : {false, true}) {
+      SCOPED_TRACE(Protected);
+      G[2].KeepGuard = Protected;
+      auto P = build(G, 0);
+      ASSERT_TRUE(P);
+      compare(G, *P);
+      if (!Protected)
+        EXPECT_LE(depth(P->Code), 4u);
+    }
+  }
+}
+
 TEST(SourceRegions, SavedGateSelectsRetryOrShortLatch) {
   // 2 can restart at 1 (with a copy on its self edge), stay at 2
   // or leave for 3. From 3-6 one path loops back into that retry.

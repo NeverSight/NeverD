@@ -635,6 +635,28 @@ class GuardedSections {
     return Exit;
   }
 
+  // The entry test consumes a saved choice before an unconditional
+  // retry. The reset makes this a one-use entry, not a loop test.
+  static bool clearsEntryFlag(const Region &Entry) {
+    const Test Gate = Entry.Condition;
+    if (Entry.K != Region::If || Gate.K != Test::Flag || !Entry.Arms[1].empty())
+      return false;
+    const auto &Arm = Entry.Arms.front();
+    return Arm.size() == 2 && Arm.front().K == Region::Set &&
+           Arm.front().Index == Gate.Index &&
+           Arm.front().Condition.K == Test::Constant &&
+           Arm.front().Condition.Invert != Gate.Invert &&
+           unconditionalLoop(Arm.back());
+  }
+
+  bool usesFlag(const Region &Loop, unsigned Flag, unsigned Depth) {
+    return contains(Loop, Depth, [Flag](const Region &R) {
+      return ((R.K == Region::Set || R.K == Region::Declare) &&
+              R.Index == Flag) ||
+             (R.Condition.K == Test::Flag && R.Condition.Index == Flag);
+    });
+  }
+
   // A saved choice can guard a retry loop, with a shorter latch B:
   //   for (;;) { if (g) { g = false; do A; while (p); } B; }
   // A neither reads nor writes g. Keep it set through any continue
@@ -643,30 +665,17 @@ class GuardedSections {
   bool shareRetry(Region &Outer, unsigned Depth, llvm::ArrayRef<Block> Guarded,
                   const auto &Keep) {
     auto &Body = Outer.Arms.front();
-    if (Body.size() < 2 || !unconditionalLoop(Outer))
+    if (Body.size() < 2 || !unconditionalLoop(Outer) ||
+        !clearsEntryFlag(Body.front()))
       return false;
     auto &Entry = Body.front();
     const Test Gate = Entry.Condition;
-    if (Entry.K != Region::If || Gate.K != Test::Flag || !Entry.Arms[1].empty())
-      return false;
-    auto &Arm = Entry.Arms[0];
-    if (Arm.size() != 2 || Arm.front().K != Region::Set ||
-        Arm.front().Index != Gate.Index ||
-        Arm.front().Condition.K != Test::Constant ||
-        Arm.front().Condition.Invert == Gate.Invert ||
-        !unconditionalLoop(Arm.back()))
-      return false;
-
+    auto &Arm = Entry.Arms.front();
     auto &Inner = Arm.back().Arms.front();
     if (Inner.size() < 2 ||
         singleExit(Inner, Depth + 3) != std::prev(Inner.end()))
       return false;
-    auto UsesGate = [&](const Region &R) {
-      return ((R.K == Region::Set || R.K == Region::Declare) &&
-              R.Index == Gate.Index) ||
-             (R.Condition.K == Test::Flag && R.Condition.Index == Gate.Index);
-    };
-    if (contains(Arm.back(), Depth + 2, UsesGate) ||
+    if (usesFlag(Arm.back(), Gate.Index, Depth + 2) ||
         (!Guarded.empty() && contains(Outer, Depth, Keep)))
       return false;
 
@@ -924,8 +933,7 @@ class GuardedSections {
     if (Retry.empty() || Retry.back().K != Region::Continue)
       return;
     if (Leave != Stop) {
-      if (At->Condition.K != Test::Constant || At->Condition.Invert ||
-          !canSeparateCase(Body, Depth + 1))
+      if (!unconditionalLoop(*At) || !canSeparateCase(Body, Depth + 1))
         return;
       Code.splice(std::next(At), Body, Leave, Stop);
     }
@@ -971,6 +979,21 @@ public:
       bool Bypass = I->K == Region::Continue;
       for (auto &Arm : I->Arms)
         Bypass |= finishLoops(Arm, Depth + 1);
+      // if (g) { g = false; for (;;) A; } -> while (g) A; g = false;
+      // Only the private reset moves. On a bypass the flag already
+      // has that value. On a retry, including a continue, A cannot
+      // observe or change it. A break still belongs to the same loop.
+      if (clearsEntryFlag(*I) &&
+          !usesFlag(I->Arms.front().back(), I->Condition.Index, Depth + 2)) {
+        auto &Arm = I->Arms.front();
+        auto Reset = Arm.begin();
+        Arm.back().Condition = I->Condition;
+        Code.splice(I, Arm, std::prev(Arm.end()));
+        Code.splice(I, Arm);
+        Code.erase(I);
+        I = Reset;
+        continue;
+      }
       // A switch passes continues through. A nested loop owns them.
       if (I->K != Region::Loop && I->K != Region::DoWhile) {
         Retry |= Bypass;
@@ -978,8 +1001,7 @@ public:
       }
       if (Bypass && ShareLatches && I->K == Region::Loop)
         releaseLatch(Code, I, Depth);
-      if (Bypass || I->K != Region::Loop || I->Condition.K != Test::Constant ||
-          I->Condition.Invert)
+      if (Bypass || !unconditionalLoop(*I))
         continue;
       auto &Body = I->Arms.front();
       if (Body.size() < 2)
