@@ -124,6 +124,52 @@ TEST(LLVMCFrameAccess, EqualWidthIntegerAccessesPreserveFrameRecordBytes) {
                                               {Level, "-fno-strict-aliasing"});
 }
 
+TEST(LLVMCFrameAccess, OrdinaryStoresAfterACallUseTheTestedValue) {
+  // The two outputs are independent of any frame slot. A zero test on
+  // the preceding call's adjusted result must not turn either store into
+  // a copy of the call or suppress it on the taken path.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare i32 @next_word(i32)
+    define i32 @fill_words(ptr %out, i32 %seed) {
+      %raw = call i32 @next_word(i32 %seed)
+      %old = load i32, ptr %out
+      %sum = xor i32 %raw, %old
+      %zero = icmp eq i32 %sum, 0
+      br i1 %zero, label %done, label %write
+    write:
+      %second = getelementptr i32, ptr %out, i32 1
+      %next = add i32 %sum, 1
+      store i32 %sum, ptr %out
+      store i32 %next, ptr %second
+      br label %done
+    done:
+      ret i32 %sum
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  const std::string Program = Source + R"(
+    uint32_t next_word(uint32_t seed) { return seed ^ 7u; }
+    int main(void) {
+      uint32_t out[] = { 5, 19 };
+      if (fill_words(out, 2) || out[0] != 5 || out[1] != 19)
+        return 1;
+      return fill_words(out, 8) != 10 || out[0] != 10 || out[1] != 11;
+    }
+  )";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-fno-strict-aliasing"});
+}
+
 TEST(LLVMCFrameAccess, CallKeepsMaterializedStackCursor) {
   // A long chain of pushes can put the callback argument exactly at an
   // expression split. Synthesizing a frame field must not drop its producer.
@@ -318,7 +364,12 @@ TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {
       Options.EmitIncludes = false;
       Options.TheArch = Arch::X64;
       Options.Format = Format;
-      Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      Options.RecordDefinitions = [](const std::vector<TypeRef> &Records) {
+        // A member can share its spelling with an unrelated enumerator.
+        for (const auto &Record : Records) {
+          EXPECT_NE(Record->SourceName, "bits");
+          EXPECT_NE(Record->SourceName, "pointer");
+        }
         CRecordDefinitions Definitions;
         Definitions.Text =
             "struct Readback { void *pointer; uint64_t bits; };\n";
@@ -335,6 +386,16 @@ TEST(LLVMCFrameAccess, DeclaredMembersKeepLoadCarriersAcrossMutation) {
       EXPECT_NE(Source.find(PointerLoad ? "record.bits" : "record.pointer"),
                 std::string::npos)
           << Source;
+      Options.EmitIncludes = true;
+      std::string WithTypes;
+      llvm::raw_string_ostream Out(WithTypes);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(Module, Out, Options, &Debug, nullptr, Function));
+      EXPECT_NE(WithTypes.find("struct Readback {"), std::string::npos)
+          << WithTypes;
+      EXPECT_NE(WithTypes.find(PointerLoad ? "record.bits" : "record.pointer"),
+                std::string::npos)
+          << WithTypes;
       const std::string Program = R"c(
 #include <stdint.h>
 typedef struct Readback { void *pointer; uint64_t bits; } Readback;
@@ -548,6 +609,90 @@ int main(void) {
     source_call_execution_test::compileAndRun(
         Program, {Level, "-Werror=int-conversion",
                   "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCFrameAccess, SpecialMembersReceiveTheDeclaredFrameAddress) {
+  // The same object address reaches a differently typed base and its
+  // matching owner, in either an integer or an LLVM pointer carrier.
+  for (bool Integer : {false, true}) {
+    SCOPED_TRACE(Integer);
+    FrameRecordDebug Debug;
+    llvm::LLVMContext Context;
+    llvm::Module Module("member-receiver", Context);
+    auto *I8 = llvm::Type::getInt8Ty(Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Pointer = llvm::PointerType::getUnqual(Context);
+    auto *Unary = llvm::FunctionType::get(llvm::Type::getVoidTy(Context),
+                                          {Pointer}, false);
+    auto *Fill = llvm::Function::Create(
+        Unary, llvm::GlobalValue::ExternalLinkage, "fill", Module);
+    auto *Receiver = Integer ? llvm::FunctionType::get(
+                                   llvm::Type::getVoidTy(Context), {I64}, false)
+                             : Unary;
+    auto *Drop = llvm::Function::Create(
+        Receiver, llvm::GlobalValue::ExternalLinkage, "Meter_dtor", Module);
+    auto *Finish = llvm::Function::Create(
+        Receiver, llvm::GlobalValue::ExternalLinkage, "Readback_dtor", Module);
+    auto *Function = llvm::Function::Create(llvm::FunctionType::get(I64, false),
+                                            llvm::GlobalValue::ExternalLinkage,
+                                            "release_meter", Module);
+    rewrite_source::setOriginalVA(*Function, 0x140001000);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Function));
+    auto *Frame =
+        Builder.CreateAlloca(llvm::ArrayType::get(I8, 64), nullptr, "frame");
+    auto *End = Builder.CreateInBoundsGEP(
+        I8, Frame, llvm::ConstantInt::get(I64, 40), "frame_end");
+    auto *Rsp = Builder.CreatePtrToInt(End, I64, "rsp_init");
+    auto *Home = Builder.CreateIntToPtr(
+        Builder.CreateSub(Rsp, llvm::ConstantInt::get(I64, 16)), Pointer,
+        "home");
+    Builder.CreateCall(Fill, {Home});
+    auto *Member = Builder.CreateGEP(I8, Home, llvm::ConstantInt::get(I64, 8));
+    auto *Before = Builder.CreateLoad(I64, Member, "before");
+    auto *Address = Integer ? Builder.CreatePtrToInt(Home, I64) : Home;
+    Builder.CreateCall(Drop, {Address});
+    auto *After = Builder.CreateLoad(I64, Member, "after");
+    Builder.CreateCall(Finish, {Address});
+    Builder.CreateRet(Builder.CreateSub(After, Before));
+
+    CEmitterOptions Options;
+    Options.EmitIncludes = false;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Readback { void *pointer; uint64_t bits; };\n";
+      Definitions.Records = {{"Readback", false}};
+      Definitions.Tags = {{"Readback", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream Stream(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, Stream, Options, &Debug, nullptr,
+                                    Function));
+    Stream.flush();
+    EXPECT_NE(Source.find("Readback_dtor(&record)"), std::string::npos)
+        << Source;
+    const std::string Program = R"c(
+#include <stdint.h>
+struct Readback { void *pointer; uint64_t bits; };
+)c" + Source + R"c(
+static Readback *outer;
+static int seen;
+void fill(void *p) { outer = p; outer->bits = 42; }
+void Meter_dtor(Meter *p) {
+  if (seen == 0 && (void *)p == outer) { seen = 1; outer->bits = 49; }
+}
+void Readback_dtor(Readback *p) {
+  if (seen == 1 && p == outer) seen = 2;
+}
+int main(void) { return release_meter() != 7 || seen != 2; }
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-Werror=incompatible-pointer-types"});
+  }
 }
 
 TEST(LLVMCFrameAccess, ACallTypedRecordWithoutDefinitionsIsItsBytes) {

@@ -186,6 +186,74 @@ TEST(HighCValueAvailability, AClearedFlagTrapsWithoutReadingItsPayload) {
                   {Level, "-Werror=uninitialized"});
 }
 
+TEST(HighCValueAvailability, MissingPayloadsStayAbsentAcrossADiamond) {
+  for (bool Copy : {false, true}) {
+    auto F = diamond();
+    const auto X = local(100), Y = local(101);
+    auto Masked = HighExpr::makeBinop(NdOp::INT_XOR, HighExpr::makeUndef(1),
+                                      HighExpr::makeConst(7, 1));
+    Masked->Type = X->Type;
+    auto Choice = condition(param(1), {assign(X, Masked)});
+    Choice.Kind = StmtKind::IfElse;
+    Choice.ElseBody = {assign(X, HighExpr::makeUndef(1))};
+    F.Body = {condition(param(0), {result(HighExpr::makeConst(37, 1))}),
+              Choice};
+    if (Copy)
+      F.Body.push_back(assign(Y, X));
+    F.Body.push_back(result(Copy ? Y : X, 0x1030));
+    const auto Source = emit(F);
+    ASSERT_TRUE(hasGuard(Source)) << Source;
+    for (const char *Args : {"0, 0", "0, 1"})
+      for (const char *Level : {"-O0", "-O2"})
+        compileAndRun(Source + trapHarness(Args, "1, 0"),
+                      {Level, "-Werror=uninitialized"});
+  }
+}
+
+TEST(HighCValueAvailability, LongCopyChainsKeepEveryReachingDefinition) {
+  for (bool HasValue : {false, true}) {
+    auto F = diamond();
+    auto Prev = local(100);
+    F.Body = {condition(param(0), {result(HighExpr::makeConst(37, 1))}),
+              assign(Prev, HasValue ? HighExpr::makeConst(37, 1)
+                                    : HighExpr::makeUndef(1))};
+    for (int I = 1; I <= 12; ++I) {
+      auto Next = local(100 + I);
+      auto Choice = condition(param(1), {assign(Next, Prev)});
+      Choice.Kind = StmtKind::IfElse;
+      Choice.ElseBody = {assign(Next, HighExpr::makeUndef(1))};
+      F.Body.push_back(std::move(Choice));
+      Prev = Next;
+    }
+    F.Body.push_back(result(Prev, 0x1030));
+    const auto Source = emit(F);
+    ASSERT_TRUE(hasGuard(Source)) << Source;
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Source + trapHarness(HasValue ? "0, 0" : "0, 1",
+                                         HasValue ? "0, 1" : "1, 0"),
+                    {Level, "-Werror=uninitialized"});
+  }
+}
+
+TEST(HighCValueAvailability, ACopyCycleKeepsItsKnownEntryValue) {
+  auto F = diamond();
+  auto X = local(100), Y = local(101);
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = param(1);
+  Loop.Body = {
+      assign(Y, X), assign(X, Y),
+      assign(param(1), HighExpr::makeBinop(NdOp::INT_SUB, param(1),
+                                           HighExpr::makeConst(1, 1)))};
+  F.Body = {assign(X, param(0)), assign(Y, HighExpr::makeUndef(1)), Loop,
+            result(Y)};
+  const auto Source = emit(F);
+  ASSERT_TRUE(hasGuard(Source)) << Source;
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source + trapHarness("37, 0", "37, 3"),
+                  {Level, "-Werror=uninitialized"});
+}
+
 TEST(HighCValueAvailability, NestedEntryBypassesAFlagWriteBeforeTheIf) {
   for (const bool JumpHasValue : {true, false}) {
     auto F = diamond();
@@ -460,6 +528,57 @@ TEST(HighCValueAvailability, GotoJoinsUseEveryIncomingPath) {
   }
 }
 
+TEST(HighCValueAvailability, AProtectedExitKeepsOnlyItsCatchContinuation) {
+  for (bool NoReturn : {false, true}) {
+    SCOPED_TRACE(NoReturn);
+    HighFunc F;
+    F.ExceptionMetadata.emplace();
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall("work", 0, {});
+    Call.CallExpr->DoesNotReturn = NoReturn;
+    std::string Body;
+    llvm::raw_string_ostream Out(Body);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.CurrentFunc = &F;
+    Writer.MsvcInvokes[&Call] = {0, {0x1020}};
+    Writer.MsvcEstablisherFrame = "&frame";
+    Writer.MsvcFunctionTable = "table";
+    Writer.writeMsvcInvokeCall(Call, "work", 1);
+    EXPECT_EQ(llvm::StringRef(Body).contains("__builtin_unreachable();"),
+              NoReturn)
+        << Body;
+
+    // An exception resumes in the parent, including one raised by a call
+    // with no normal return. A returning call also reaches the next statement.
+    std::string Program = R"(
+      #include <stdint.h>
+      static int neverd_eh_msvc_invoke(int fail, int *call, int *table,
+                                      int state, int floor, void *frame,
+                                      uintptr_t *continuation) {
+        *continuation = 0x1020;
+        return fail;
+      }
+      static int run(int work) {
+        int neverd_eh_call, frame, table;
+        goto start;
+      L_1020: return 9;
+      start: ;
+    )" + Body;
+    if (!NoReturn)
+      Program += "return 7;\n";
+    Program += "}\n";
+    Program += NoReturn
+                   ? "int main(void) { return run(1) != 9; }"
+                   : "int main(void) { return run(1) != 9 || run(0) != 7; }";
+    for (const char *Level : {"-O0", "-O2"})
+      compileAndRun(Program, {Level, "-Werror=return-type"});
+  }
+}
+
 TEST(HighCValueAvailability, TerminalIndirectTransfersAreNotMissingLabels) {
   for (va_t Target : {InvalidVA, va_t(0x2000)}) {
     HighFunc F = diamond();
@@ -572,6 +691,45 @@ TEST(HighCValueAvailability, AmbiguousLabelsAndExceptionEntriesStayUnproved) {
       EXPECT_FALSE(Writer.AvailabilityFlow->Complete);
     }
   }
+}
+
+TEST(HighCValueAvailability, AGuardedPointerIsReadAsTheTextNeedsIt) {
+  // A local that has a value on some ways only is declared a pointer and read
+  // as a number, or the other way round. Both arms of the test have the type
+  // of the read then, or C has no type for the whole.
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.EmitComments = false;
+  HighCWriter Writer(OS, Options, nullptr);
+  const TypeRef Pointer = NdType::makePtr(NdType::makeInt(4));
+  Writer.DeferredUnknownFlags["t100"] = "t100_known";
+  Writer.DeferredUnknownFlags["t101"] = "t101_known";
+  Writer.DeclaredCTypes["t100"] = Pointer;
+  Writer.DeclaredCTypes["t101"] = NdType::makeInt(8);
+  const auto Held = local(101, 8);
+  Held->Type = Pointer;
+  const std::string Low = Writer.exprStr(*HighExpr::makeBinop(
+      NdOp::INT_AND, local(100, 8), HighExpr::makeConst(0xFF, 8)));
+  const std::string Object = Writer.exprStr(*Held);
+  EXPECT_NE(Low.find("t100_known ? "), std::string::npos) << Low;
+  EXPECT_NE(Object.find("t101_known ? "), std::string::npos) << Object;
+  compileAndRun("#include <stdint.h>\n"
+                "int main(void) {\n"
+                "  static int32_t Object = 7;\n"
+                "  int32_t *t100 = &Object;\n"
+                "  int64_t t101 = (intptr_t)&Object;\n"
+                "  uint8_t t100_known = 1, t101_known = 1;\n"
+                "  uint64_t Low = " +
+                    Low +
+                    ";\n"
+                    "  int32_t *Held = " +
+                    Object +
+                    ";\n"
+                    "  return Low != ((uintptr_t)&Object & 0xFF) || *Held != 7;"
+                    "\n}\n",
+                {"-Werror"});
 }
 
 TEST(HighCValueAvailability, AnEmptyLastCaseFallsIntoTheDefault) {

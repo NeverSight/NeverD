@@ -673,6 +673,11 @@ struct RegisterModel {
   unsigned stackWord() const {
     return StackWordBytes ? StackWordBytes : AddressBytes;
   }
+  /// First byte of the low part of a stack word, in memory order.
+  unsigned lowStackInset(unsigned Bytes) const {
+    const unsigned Word = stackWord();
+    return !LittleEndian && Bytes < Word ? Word - Bytes : 0;
+  }
   /// A floating argument past the floating argument registers goes where
   /// an integer would, in the next integer register while one is left and
   /// only then on the stack, as RISC-V's convention passes it.
@@ -875,6 +880,10 @@ bool x64WindowsUserImportPositions(const BinaryImage &Image,
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel m68kRegisterModel(const BinaryImage &Image);
+RegisterModel spuRegisterModel(const BinaryImage &Image);
+/// Keep an indirect target live when a guarded SPU instruction
+/// overwrites its source with the link before taking either path.
+void holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp> Ops);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
 RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
@@ -933,6 +942,9 @@ uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool CanTakeInput, bool Listing,
                     bool &ReturnsOnStack, std::string &Why);
+/// Bind physical MMX accesses to the image's owned x87 context.
+bool bindMMXContext(const BinaryImage &Image, va_t Address,
+                    std::vector<LowOp> &Ops);
 /// Preserve unplaced x87 instructions in a partial listing.
 bool listUnplacedX87(ExploredFunction &Function, const BinaryImage &Image,
                      const RegisterModel &Registers, const CallFacts &Facts);

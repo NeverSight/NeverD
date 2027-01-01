@@ -19,6 +19,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <map>
+#include <set>
 
 namespace neverd {
 
@@ -51,6 +52,11 @@ void refreshInferredMedParameters(MedFunc &Func, Arch TheArch);
 /// \p TheArch, and propagate a callee's proven pointer role through exact
 /// entry-register forwarding calls to a fixed point.
 void propagateForwardedPointerParams(std::vector<MedFunc> &Funcs, Arch TheArch);
+
+/// As above, with the entries findFrameLocalLeafCallees proved on these
+/// same bodies before call recovery. This is not a source prototype proof.
+void propagateForwardedPointerParams(std::vector<MedFunc> &Funcs, Arch TheArch,
+                                     const std::set<va_t> &FrameLocalLeaves);
 
 } // namespace neverd
 

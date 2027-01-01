@@ -168,6 +168,8 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
         Text::tr("Evidence belongs to a different analysis object/version.");
     return false;
   }
+  if (view == View::Descriptor)
+    return true;
   QFile file(QDir(root).filePath("content.txt"));
   if (!file.open(QIODevice::ReadOnly)) {
     error = Text::tr("Cannot read the requested evidence page.");
@@ -237,7 +239,12 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
   if (value.contains("passage")) {
     const auto passage = value["passage"].toObject();
     if (kind != "selection" || !identity(passage["messageId"].toString()) ||
-        passage["start"].toInt(-1) < 0) {
+        passage["start"].toInt(-1) < 0 ||
+        (passage.contains("version") &&
+         (passage["version"].toInt() <= 0 || !passage["prefix"].isString() ||
+          !passage["suffix"].isString() ||
+          passage["prefix"].toString().size() > kPassageContextCharacters ||
+          passage["suffix"].toString().size() > kPassageContextCharacters))) {
       error = Text::tr("Invalid conversation passage.");
       return false;
     }

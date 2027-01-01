@@ -36,9 +36,10 @@ std::optional<uint32_t> registrationCallStackPop(const LowFunc &Func,
                                                  const LowOp &Call);
 
 /// The physical arguments of a checked original PE32 callee. A leaf may
-/// borrow ECX; an initializer also consumes checked scalar stack words. A
-/// direct rethrow takes two null stack arguments. This describes the callee,
-/// not the current values supplied by the caller.
+/// borrow ECX. An initializer also consumes checked scalar stack words.
+/// A direct CRT throw takes two stack words, both null on a rethrow.
+/// A declared import binds these words before SSA. In that case the
+/// surviving operands and the recovered argument list must agree.
 struct RegistrationCallABI {
   bool BorrowsECX = false;
   bool RuntimeThrow = false;
@@ -52,6 +53,11 @@ struct RegistrationCallABI {
 std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
                                                        const MedBlock &Block,
                                                        const MedOp &Call);
+/// Charge the binding scans to the enclosing callback or try proof.
+std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
+                                                       const MedBlock &Block,
+                                                       const MedOp &Call,
+                                                       size_t &Work);
 
 } // namespace neverd
 

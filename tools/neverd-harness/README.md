@@ -1015,12 +1015,25 @@ keeps an unfinished name; on a narrow panel, the paging buttons can show
 icons instead of text. In research and review, short reference labels
 expand when two IDs begin alike. Hover for the full ID.
 
-Select text in a question, reply or code block. **Quote** attaches the
-passage to the current draft without replacing what you typed. **Ask in
-side chat** opens a new side draft about it, leaving the main draft alone.
-In a side chat, you can quote or copy, not open a nested chat. Nothing is
-sent until you send the draft. **Tab** moves to the actions and **Esc**
-dismisses them. If the selection fills the pane, use the right-click menu.
+Select text in a question, reply or code block. **Tab** moves to the
+actions and **Esc** dismisses them. For a selection that fills the pane,
+use the right-click menu. Selecting text does not send a request.
+
+- **Quote** attaches the passage to the main draft without replacing it.
+- **Ask separately** opens **Follow-ups** in the sidebar. Send a question
+  without interrupting the main task. Only this quote, the question and
+  earlier turns of this follow-up go to the model. It gets no tools, main
+  draft or other chat history. Use **Quote** on an answer to explicitly
+  bring it back to the main draft.
+- **Ask in side chat** still starts a new side draft. A side chat supports
+  copying and quoting, not nested chats.
+
+Each message version has one follow-up thread. Select another passage on
+that version to continue, or click its follow-up count or draft indicator
+to resume. If a question is unfinished, **Use this selection** changes the
+quote without losing the question. Switching versions switches the thread;
+switch back to see the earlier one. Drafts and completed answers survive
+reopening the project. Stopping a follow-up keeps its question as a draft.
 
 Click a new quoted passage above the composer or a sent question to see the
 original words briefly highlighted. **Back to reading** takes you back.
@@ -1028,6 +1041,27 @@ If the original is unavailable or no longer matches, the saved text opens
 instead. Right-click a quote (or focus it and press **Shift+F10**) to read
 the saved text directly. Older selections without a location still open as
 text. The model receives the excerpt, not its local navigation coordinates.
+The lookup uses the rendered words, nearby text and answer version. It can
+follow a passage past changes to preceding text or whitespace. It shows
+the saved quote instead of guessing between indistinguishable matches.
+
+**Conversation map** (**Ctrl+Shift+L** or **⇧⌘L**) searches the current
+chat's questions, updates, headings, quotes, follow-ups and evidence links,
+along with research steps and open questions. Search for a step's title
+to find citations of its recorded evidence. Selecting a citation opens the
+evidence and marks the occurrence. Navigation does not submit a question.
+
+With several chats in the same project, switch the map to **Related chats**
+(click or **Tab**) to find discussions that share a reference. The search
+field also filters the reason for the match. Select a result to open its
+latest matching question; **Esc** leaves the current draft in place.
+The list uses exact saved quotes or selections, shared evidence, and the
+same location on the same analysis object and file version. Separate
+captures of one location count once. A matching address in another file,
+similar wording or a missing evidence record is not a match. Only the
+current versions of main conversations participate, excluding archived
+chats, unsent drafts, side chats and independent follow-ups. This is local
+navigation, not a model request or an addition to project memory.
 
 **JSON** switches between a readable excerpt and its full reference. File
 references also open as text. Other references show their full records.
@@ -1447,10 +1481,25 @@ offers Markdown for the clipboard or a file; it excludes the execution log.
 Use `/export Review notes.md` to prefill the filename. Unlike the standalone
 project, the workbench takes only the filename, not its directory, and
 always asks where to save it. Cancel leaves the file untouched.
+Select message text and choose **Quote** for a clickable reference, or
+**Ask separately** for an inline follow-up in this window. It has its own
+draft and stop button, just like **Follow-ups** in standalone Harness.
+**Esc** returns to the chat. Resume from the message's follow-up indicator.
+If the original passage cannot be located, the saved quote opens in place.
+Quoting a follow-up answer back into the main editor is an explicit action.
+
 Use **⋯ → Navigate chat** to revisit questions, the reply outline,
 execution entries and evidence. **Back to reading** (`/back`) returns
 to the original passage, even after another jump or a change of text size.
 Evidence still needs a matching workbench session before navigation.
+Use `/outline` to find a heading, quote, follow-up or citation under its
+question, and `/evidence` to browse distinct linked evidence.
+When there is another chat for this workbench file, use **Related chats**
+in the same menu or `/related` followed by an optional filter. The inline
+list shows a chat title and a match reason, not a copy of the other
+transcript. A matching workbench capture is labeled without exposing its
+contents. Only choosing a result switches chats. Each editor keeps its
+own draft, and this does not move the workbench selection.
 
 When the workbench chat is idle, open a question or accepted update with
 its pencil or **Send from here** arrow. A thin outline marks the message
@@ -1893,9 +1942,10 @@ After discovery, the provider's actual catalog controls availability. On
 current builds a disabled guest operation is absent even though its SDK
 entry point exists. An unopened object can still offer a tool provisionally.
 
-`read_decompilation` accepts `source_options` for per-request simplification
-and a selection of built-in LLVM-C passes. Use `representation: "llvm"` with
-`prelude: true`, `exact: true` and `format: "json"` to retrieve a module.
+For source views, `read_decompilation` accepts `source_options` for per-request
+simplification and a selection of built-in LLVM-C passes. Use
+`representation: "llvm"` with `prelude: true`, `exact: true` and
+`format: "json"` to retrieve a module.
 For one change to a complete page, use its `research_source` or `evidence_id`
 instead of sending the whole module back to `optimize_llvm_ir`:
 
@@ -1959,13 +2009,29 @@ After an analysis object's MCP session advertises its tools, subsequent model
 requests expose the ND actions supported by that session. Discovery uses the
 already-needed object connection. A multi-object project can still offer an
 action when another in-scope object supports it or awaits discovery.
-Once discovery resolves the in-scope decompilers, their advertised source and
-IR representations constrain the model's choices. `read_decompilation` also
-offers the engine's `fast` reading pseudocode where the engine has it. The
-exact source stays the default; `fast` is the plain view of a function whose
-exact source carries inline assembly. Grouped function previews
-share the captured object and revision in model context. Their complete
-results and evidence remain in the execution record.
+Once discovery resolves the in-scope decompilers, `read_decompilation` lists
+only the representations they advertise. The model sees the following choices
+in the `representation` parameter when the engine supports them:
+
+- `source` (default) reads the full pseudocode in the function's language.
+- `fast` gives a quick, single-function approximation. Check uncertain details
+  against the instructions.
+- `asm` shows the original instructions inside the function: a C/C++ assembly
+  block, Rust `asm!` or a Go comment block. `asm-c` forces the C wrapper.
+  For x86 AT&T syntax, choose `asm-att` or `asm-c-att` (not applicable to Go
+  comments).
+  Direct jumps to verified instructions in the same listing use local labels.
+  A definition can be on another page. Rust references use directional
+  numbers and an address comment. Calls, indirect transfers and unresolved
+  targets retain their operands.
+
+For example, call `read_decompilation` with
+`{"address":"0x11e90","representation":"asm"}`. Fast and assembly views are
+read-only, not editable source; omit `source_options`. Continue a page with the
+same object, address and representation, passing `next_offset` as `offset` and
+`revision` as `expected_revision`. Grouped function previews share the captured
+object and revision in model context. Their complete results and evidence
+remain in the execution record.
 
 `serve --stdio` reads and writes newline-delimited UTF-8 JSON objects. A client
 starts with `{"command":"initialize","protocol":1,"mode":"workspace"}` or
@@ -1973,7 +2039,13 @@ starts with `{"command":"initialize","protocol":1,"mode":"workspace"}` or
 include a `project` path. The CLI publishes a versioned `ready` event and
 session state. Both modes use `invoke` with a positive `id`, a `method`,
 and an `arguments` array. Workspace methods are in
-`client/WorkspaceProtocol.def`. Workbench methods include `prepare` with an
+`client/WorkspaceProtocol.def`. A workspace `ready` event with `relatedChats`
+allows a local lookup of conversations with matching references. With
+`passageThreads`, clients can save versioned selections with
+`attachAnchoredPassage` and open, save, send or cancel an independent
+follow-up with `passageThread`. An older CLI can still accept `attachPassage`.
+
+Workbench methods include `prepare` with an
 attachment credential, `send` with text and the captured context, and `stop`.
 A workbench `ready` event advertising `modelControls` enables `modelOptions`
 (display model, effort and levels), `refreshModel` (reload the profile for
@@ -9705,6 +9777,168 @@ decoded calls for audit and replay, and rejects a batch containing a
 private marker in a call ID, name or argument. It does not rewrite a
 claimed record or waive a failed read. The numbers above predate this
 fix. Neither switch is enabled by default.
+
+### Reasoning effort for indexed answers
+
+`--indexed-draft-study` is an **opt-in, billable** study. It does not
+change ordinary Auto, a manual choice or a saved profile. The experiment
+asks whether the last step really needs a multi-tool reasoning budget
+when the only remaining operation is a single, explicit lookup.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --indexed-draft-study --paired-rounds 4 \
+  --samples indexed-draft.jsonl
+```
+
+The existing version-1 experimental policy must match the Responses
+model, endpoint and output limit. With the same one-pass citation policy
+and `readRecordIndex`, the additional boolean `readIndexedDraft` lets
+Auto request `low` instead of `high` for **one** model request:
+
+- The user explicitly requested a read. The runtime verified each
+  dependency in order, the final table has a unique source key for
+  every record, and the full source-only index fits **at normal
+  effort**. There is no hint naming the match or supplying the answer.
+- Auto would have selected `high` because of completed tool steps
+  (`tools`), and its ladder supports `low`. The receipt records
+  `readIndexedDraft`, `readRecordIndex`, reason `read` and the sent
+  level. This is independent of `readQuickRoute` on pending reads.
+- A single read, a value derived from the previous reply, arithmetic,
+  filtering, sorting, an explicit depth request or a dropped index
+  cannot trigger this change. There is no new judge or output cap.
+  Nothing is removed from the tool results or the answer budget.
+
+Only a proven contradiction with a public claim permits a fresh,
+tool-free recheck. It uses ordinary `high`, the same admitted input
+including the full index, and neither the draft nor a supplied answer.
+A false record, reversed field, wrong key or unbound value is not a
+reason to rewrite a citation. An omitted reference proves nothing.
+Public answer grading, ordered call-ID and receipt checks, citation
+validation and the strict rejection rules are unchanged.
+
+#### Design and decision rule
+
+Keep one build, profile, cap, tool catalog and question order within
+each matched comparison. Each of four rounds rotates and reverses the
+order of these five arms for 12 file turns in 10 sessions. Two more
+untreated text questions run only on the first and last arms. That is
+**256 turns, not 256 different questions**. No paid warmup or replacement.
+
+| Arm | Difference from the preceding arm |
+| --- | --- |
+| `serial` | Original sequential reads, no experimental answer prompt |
+| `onePass` | Step-specific instructions, directed roles and private citation |
+| `indexed` | Local source-key index |
+| `combined` | Lower effort on unambiguous pending reads |
+| `draft` | Lower effort on the first eligible indexed answer request |
+
+Compare `serial` with `draft` on all 56 pairs. To isolate answer effort,
+compare `combined` with `draft` on the **same** file tasks, not with
+numbers from a different panel. Preassign the 20 shared-ID cases and
+28 lookup opportunities per indexing arm. Count failures in the
+denominators and end-to-end P90 (nearest rank across turns). Compare
+input plus output on complete pairs or five-way file blocks; include
+judges and rechecks, without adding cached input or reasoning twice.
+Measure the actual indexed request even if the model asks for another
+tool instead of answering. Report it separately from the last request
+before a possible recheck. A missing reasoning count is not zero.
+
+Keep the earlier quality, evidence, coverage, paired-loss, recheck and
+cost gates, including fewer correct answers with bad record numbers
+than `onePass`. On both files and overlapping IDs require complete
+indexed measurements and lower indexed reasoning, indexed request P90,
+end-to-end P90 and total tokens than **both** `indexed` and
+`combined`. Fail closed on missing coverage. A faster subset or a
+better aggregate does not cancel a paired regression.
+
+#### Live result: keep indexed answer effort off
+
+On `morph-dsv41flash-1214`, the 256 scheduled turns produced 918 requests
+and 847,681 native tokens across all five arms. The new panel comprised
+14 questions repeated in four rounds. No turn was replaced. **This is
+an all-attempt diagnostic, not a passing run.** The two primary arms
+each have 56 turns; file and shared-ID rows are nested subsets.
+
+| Group and arm | Exact | Strict | P90 (ms) | Metered pairs | Input + output |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overall, `serial` | 46/56 | 43/56 | 12,749 | 52 | 175,690 |
+| Overall, `draft` | 49/56 | 48/56 | 13,776 | 52 | 162,896 |
+| Files, `serial` | 42/48 | 39/48 | 9,631 | 48 | 162,939 |
+| Files, `draft` | 45/48 | 44/48 | 9,050 | 48 | 148,762 |
+| Shared IDs, `serial` | 17/20 | 17/20 | 9,631 | 20 | 67,734 |
+| Shared IDs, `draft` | 18/20 | 18/20 | 8,806 | 20 | 63,180 |
+| Text, `serial` | 4/8 | 4/8 | 35,047 | 4 | 12,751 |
+| Text, `draft` | 4/8 | 4/8 | 34,292 | 4 | 14,134 |
+
+The `draft` arm gained seven strict passes and lost two against
+`serial`: one failed follow-up and one wrong answer with a wrong
+record. File P90 fell 6.03% and shared-ID P90 fell 8.57%, but overall
+P90 **rose 8.06%**. The six slowest turns on each side were untreated
+text controls. Swapping only the two arms’ file times leaves both
+overall P90s unchanged. This does not identify a provider bottleneck.
+
+**What changed on files.** Read P90 covers the model calls before the
+draft on the 44 explicit reads per arm. Last-draft reasoning covers
+all 48 file turns, including the failed attempt. A parsed citation
+does not by itself prove a correct answer.
+
+| File arm | Exact | Strict | P90 (ms) | Tokens | Read P90 (ms) | Last draft reasoning | Cited / offered | Exact but wrong record |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `serial` | 42/48 | 39/48 | 9,631 | 162,939 | 7,622 | 6,336 | — | — |
+| `onePass` | 46/48 | 42/48 | 8,902 | 144,798 | 7,651 | 8,406 | 21/28 | 4 |
+| `indexed` | 47/48 | 47/48 | 9,293 | 147,127 | 7,394 | 9,732 | 27/28 | 0 |
+| `combined` | 46/48 | 45/48 | 9,218 | 147,370 | 7,333 | 9,658 | 25/28 | 1 |
+| `draft` | 45/48 | 44/48 | 9,050 | 148,762 | 7,586 | 8,510 | 25/28 | 0 |
+
+**Isolating answer effort.** The `combined` and `draft` policies
+differ only in the effort on eligible indexed requests. These costs
+are already included in the file table, not additional requests.
+
+| Indexed requests | Count | Reasoning tokens | Request P90 (ms) | Full-turn P90 (ms) | Exact | Strict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All, `indexed` | 28 | 6,833 | 2,243 | 9,566 | 28/28 | 28/28 |
+| All, `combined` | 28 | 6,623 | 1,862 | 9,300 | 26/28 | 25/28 |
+| All, `draft` | 28 | 5,566 | 1,638 | 8,889 | 26/28 | 26/28 |
+| Shared IDs, `indexed` | 20 | 5,657 | 2,243 | 9,566 | 20/20 | 20/20 |
+| Shared IDs, `combined` | 20 | 5,343 | 1,862 | 9,300 | 20/20 | 19/20 |
+| Shared IDs, `draft` | 20 | 4,622 | 1,638 | 8,806 | 18/20 | 18/20 |
+
+- All 28 eligible requests switched from `high` to `low`. Reasoning
+  fell 15.96% and request P90 fell 12.03%, but only 13 of 28 requests
+  finished sooner. Total file tokens rose 0.94% against `combined`:
+  2,157 more input tokens outweighed 765 fewer output tokens.
+  The 28 lookups saved 1,129 tokens, but the 20 other file turns
+  used 2,521 more. The latter had two more requests, one independent
+  recheck and one extra tool step. Neither turn used the new effort
+  rule. Across all files the candidate still spent **more** last-draft
+  reasoning tokens than sequential reads (8,510 versus 6,336).
+- All 20 shared-ID turns retained the direction cue. Only 17 candidate
+  references could be bound: one malformed citation, one wrong record
+  and one omission. The malformed citation and the wrong record both
+  accompanied wrong answers. The only successful independent recheck
+  was on a non-indexed calculation, not a cited lookup repair.
+  Removing one file session at a time moved the shared-ID P90 difference
+  against `serial` from −1,667 to +1,061 ms.
+- Turn 10 returned no answer text on a single-read follow-up. No index
+  was sent; the last request was `medium`. The original driver stopped.
+  After a second offline preflight, a local schedule filter continued
+  only turns 11–256 at a new session with the same binary, tasks,
+  policies and scorer. The 255 recorded rows fail the full-report
+  guard. Turn 10 counts as neither exact nor strict; its 2,090 ms
+  and 1,793 tokens are included from the original receipts. Even
+  excluding its entire five-arm block as a sensitivity check, both
+  file and shared-ID phase checks still failed.
+- On one text question, all eight attempts reached the 8,192-token
+  output limit and made a recovery request. The request-shape check
+  withheld strict credit. Keep their answers and times in the table
+  but exclude the four affected pairs from matched token totals.
+  Including those requests, the native totals across all 56 turns
+  per primary arm were 210,590 and 197,796 tokens, respectively.
+
+The low-effort variant did not preserve quality versus the preceding
+combination. The local index alone had the most strict file passes
+on this panel, but this does not qualify it as a new default.
 
 ### Comparing DeepSeek pre-compaction policies
 

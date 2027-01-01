@@ -1187,6 +1187,37 @@ TEST(TypeRender, KeywordNamespacesKeepTheirDistinctSpellings) {
   }
 }
 
+TEST(TypeRender, GrowingNameTablesKeepBothDirectionsAndEnumOwners) {
+  TypeLibrary Library;
+  LocalType Enum;
+  Enum.Name = "A.B";
+  Enum.Kind = TypeKind::Enum;
+  auto Values = std::make_shared<EnumDef>();
+  Values->Values = {{"A_B", 0, ""}, {"A_B_2", 1, ""}};
+  Enum.Enum = std::move(Values);
+  Library.define(std::move(Enum));
+  Library.define(structure("A_B", 4, {}));
+  const std::string Prefix = "LongTypeIdentifierBeyondInlineStorage";
+  for (unsigned I = 0; I < 512; ++I)
+    Library.define(structure(Prefix + "." + std::to_string(I), 4, {}));
+
+  EmbeddedCRenderer Names(Library, {});
+  EXPECT_EQ(Names.typeName("A.B"), "A_B");
+  EXPECT_EQ(Names.sourceTypeName("A_B"), "A.B");
+  EXPECT_EQ(Names.typeName("A_B"), "A_B_2");
+  EXPECT_EQ(Names.sourceTypeName("A_B_2"), "A_B");
+  for (unsigned I = 0; I < 512; ++I) {
+    const std::string Suffix = std::to_string(I);
+    EXPECT_EQ(Names.typeName(Prefix + "." + Suffix), Prefix + "_" + Suffix);
+    EXPECT_EQ(Names.sourceTypeName(Prefix + "_" + Suffix),
+              Prefix + "." + Suffix);
+  }
+  const auto Spelled = spelledNames(Library, Language::C);
+  EXPECT_EQ(Names.renamed(), Spelled.Renamed);
+  EXPECT_TRUE(Spelled.Taken.contains("A_B_A_B"));
+  EXPECT_TRUE(Spelled.Taken.contains("A_B_A_B_2"));
+}
+
 TEST(TypeRender, UnchangedNamesReserveTheOrdinaryNamespace) {
   TypeLibrary Library;
   for (const char *Name : {"UnchangedLongIdentifierBeyondInlineStringStorage",
@@ -1651,6 +1682,55 @@ TEST(TypeRender, UnitsSpellHeaderTypedefRecordsByTheirNames) {
   EXPECT_FALSE(contains(Embedded.Text, "struct fd_set")) << Embedded.Text;
   EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypedefs, "fd_set"));
   EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypes, "fd_set"));
+}
+
+TEST(TypeRender, HeaderChecksDoNotDependOnGlibcPaddingNames) {
+  TypeLibrary Library(DataModel::LP64);
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(Glibc, nullptr);
+  mergeHeaderTypes(Library, *Glibc);
+  const auto *Record = Library.find("utmp");
+  ASSERT_NE(Record, nullptr);
+  RenderOptions Options = in(Language::C);
+  Options.Asserts = true;
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  const auto Text = renderEmbeddedC(Library, {Record}, Options).Text;
+  EXPECT_TRUE(contains(Text, "sizeof(struct utmp) == 0x180")) << Text;
+  EXPECT_TRUE(contains(Text, "offsetof(struct utmp, ut_addr_v6)")) << Text;
+  EXPECT_FALSE(contains(Text, "__glibc_reserved")) << Text;
+  Options.SystemLibrary.reset();
+  EXPECT_TRUE(contains(renderEmbeddedC(Library, {Record}, Options).Text,
+                       "offsetof(struct utmp, __glibc_reserved)"));
+}
+
+TEST(TypeRender, ARecordWithHiddenMembersStillComesFromItsHeader) {
+  // A program compiled for a bare standard has glibc's struct tm with two
+  // members under reserved names.  Its header declares no second one beside
+  // the unit's, so the unit takes the header's.
+  TypeLibrary Library(DataModel::LP64);
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(Glibc, nullptr);
+  ParseOptions Stated;
+  Stated.Origin = TypeOrigin::DWARF;
+  ASSERT_TRUE(parseCTypes("struct tm { int tm_sec, tm_min, tm_hour, tm_mday, "
+                          "tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; "
+                          "long __tm_gmtoff; const char *__tm_zone; };\n"
+                          "struct event { struct tm when; int kind; };\n",
+                          Library, Stated)
+                  .ok());
+  mergeHeaderTypes(Library, *Glibc);
+  RenderOptions Options = in(Language::C);
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  Options.Asserts = true;
+  const EmbeddedC Embedded =
+      renderEmbeddedC(Library, {Library.find("event")}, Options);
+  EXPECT_TRUE(contains(Embedded.Text, "#include <time.h>\n")) << Embedded.Text;
+  EXPECT_TRUE(contains(Embedded.Text, "offsetof(struct tm, tm_gmtoff) == 0x28"))
+      << Embedded.Text;
+  EXPECT_TRUE(contains(Embedded.Text, "struct tm when;")) << Embedded.Text;
+  EXPECT_FALSE(contains(Embedded.Text, "\nstruct tm\n")) << Embedded.Text;
+  EXPECT_FALSE(contains(Embedded.Text, "__tm_")) << Embedded.Text;
+  EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypes, "tm"));
 }
 
 TEST(TypeRender, HeaderRecordsNamedLikeTheirFunctionsKeepTheirTags) {

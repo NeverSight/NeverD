@@ -238,6 +238,48 @@ TEST_P(AndroidPoll, ExtentSeeksUseBothBionicAliases) {
   }
 }
 
+TEST_P(AndroidPoll, FileTransfersShareRawAndBionicFileDescriptions) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("file_transfer", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    auto called = [&](llvm::StringRef Name) {
+      return llvm::any_of(R.NativeCalls,
+                          [&](const auto &Call) { return Call.Name == Name; });
+    };
+    EXPECT_EQ(called("syscall"), Route != 0);
+    EXPECT_EQ(called("sendfile"), Route == 2);
+    EXPECT_EQ(called("sendfile64"), Route == 3);
+    EXPECT_FALSE(called("copy_file_range"));
+  }
+}
+
+TEST_P(AndroidPoll, RenameAt2SharesReplacementAndExchangeWithBionic) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime->Clocks[0] = {100, 123};
+  Options.InstructionQuantum = 50000;
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("rename_replace", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+    auto called = [&](llvm::StringRef Name) {
+      return llvm::any_of(R.NativeCalls,
+                          [&](const auto &Call) { return Call.Name == Name; });
+    };
+    EXPECT_EQ(called("syscall"), Route != 0);
+    EXPECT_EQ(called("rename"), Route == 2);
+    EXPECT_EQ(called("renameat"), Route == 3);
+    EXPECT_FALSE(called("renameat2"));
+  }
+}
+
 TEST_P(AndroidPoll, UnlinkKeepsTheOpenObjectAcrossBionicAndRawCalls) {
   selectFixture("truncate");
   Options.LinuxFiles = fileCreationTestInput();

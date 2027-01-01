@@ -21,9 +21,11 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <math.h>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::libc;
@@ -2286,6 +2288,25 @@ TEST(IsNoReturnTarget, KeepsFirstSymbolAndExportAtEachFullWidthAddress) {
     EXPECT_EQ(isNoReturnTarget(Img, Address), Expected);
     EXPECT_EQ(Index.contains(Img, Address), Expected);
   }
+}
+
+TEST(IsNoReturnTarget, CodeRangesDoNotLimitFirstSymbolLookups) {
+  BinaryImage Img;
+  Img.KnownCodeRanges = {{0x2000, 0x2010}, {0x2010, 0x2020}};
+  Img.Symbols = {{"section", 0x1000},       {"stop", 0x1000}, {"keep", 0x2010},
+                 {"finish", InvalidVA - 1}, {"stop", 0x2010}, {"keep", 0x1000}};
+  Img.Symbols.front().IsSection = true;
+  std::vector<std::string> Seen;
+  const NoReturnTargetIndex Index(Img, {}, [&](llvm::StringRef Name) {
+    Seen.push_back(Name.str());
+    return Name == "stop" || Name == "finish";
+  });
+
+  EXPECT_TRUE(Index.contains(Img, 0x1000));
+  EXPECT_FALSE(Index.contains(Img, 0x2000));
+  EXPECT_FALSE(Index.contains(Img, 0x2010));
+  EXPECT_TRUE(Index.contains(Img, InvalidVA - 1));
+  EXPECT_EQ(Seen, (std::vector<std::string>{"stop", "keep", "finish"}));
 }
 
 TEST(IsNoReturnTarget, VeneerIndexUsesTheSameEntryAdmissionAsLiveLookup) {

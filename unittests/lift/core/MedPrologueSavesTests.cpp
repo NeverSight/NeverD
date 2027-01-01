@@ -8193,6 +8193,302 @@ private:
   int Released = 2;
 };
 
+TEST(UnreadPushes, Win32ASelectorMayReturnEitherImageWord) {
+  enum Shape {
+    Choose,
+    Reverse,
+    NoArguments,
+    NoRoom,
+    ShortArgument,
+    MissingArgument,
+    OtherPosition,
+    UnknownLayout,
+    Uncounted,
+    InRegister,
+    OtherSlotWidth,
+    LostAddress,
+    UnknownIncrement,
+    ShortObject,
+    ExtraInput,
+    PastInput,
+    NoLeaf,
+    MoreCalls,
+    LeafReadsFrame,
+    NumericArm,
+    NumericResult,
+    PartialResult,
+    DifferentLoad,
+    Escape,
+    PartialWrite
+  };
+  const auto Narrow = [](MedVar V) {
+    V.TheArch = Arch::X86;
+    V.Size = 4;
+    return V;
+  };
+  const auto Word = [](unsigned I) { return MedVar::makeConst(I, 4); };
+  const auto AX = [&](int V) { return Narrow(reg(5, x86reg::RAX, V)); };
+  const auto SP = Narrow(sp(0)), Slot = Narrow(sp(1)), ArgSP = Narrow(sp(2));
+  for (Shape Mode :
+       {Choose,           Reverse,         NoArguments,    NoRoom,
+        ShortArgument,    MissingArgument, OtherPosition,  UnknownLayout,
+        Uncounted,        InRegister,      OtherSlotWidth, LostAddress,
+        UnknownIncrement, ShortObject,     ExtraInput,     PastInput,
+        NoLeaf,           MoreCalls,       LeafReadsFrame, NumericArm,
+        NumericResult,    PartialResult,   DifferentLoad,  Escape,
+        PartialWrite}) {
+    SCOPED_TRACE(Mode);
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    auto &Data = Image.Segments.emplace_back();
+    Data.VA = 0x4000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Size = Data.FileSz = 16;
+    Data.Data.resize(Data.Size);
+    const auto Object = [&](int Offset, bool Scalar = false) {
+      return MedVar::makeConst(Data.VA + Offset, 4,
+                               Scalar ? ConstantAddressProvenance::Scalar
+                                      : ConstantAddressProvenance::DataAddress);
+    };
+
+    MedFunc Caller, ChooseWord, Supply;
+    Caller.Entry = 0x1000;
+    ChooseWord.Entry = 0x2000;
+    Supply.Entry = 0x3000;
+    Caller.FrameSize = 8;
+    Caller.CC = Mode == NoArguments ? CallingConv::Unknown : CallingConv::CDECL;
+    ChooseWord.CC = Supply.CC = CallingConv::CDECL;
+    const auto Block = [](MedFunc &F) -> MedBlock & {
+      auto &B = F.Blocks.emplace_back();
+      B.Id = 0;
+      B.StartAddr = F.Entry;
+      return B;
+    };
+    auto &Leaf = Block(Supply);
+    const auto FromLeaf =
+        Object(Mode == ShortObject ? 14 : 4, Mode == NumericResult);
+    if (Mode == LeafReadsFrame)
+      Leaf.Ops.push_back(op(NdOp::LOAD, Narrow(temp(8)), {SP}));
+    Leaf.Ops.push_back(op(NdOp::RETURN, none(), {FromLeaf}));
+
+    // Choose between an address and the result of a call made on both paths.
+    auto &Body = Block(ChooseWord);
+    auto &P = ChooseWord.Params.emplace_back();
+    P = Narrow(temp(0));
+    P.Kind = MedVar::Param;
+    P.RegOff = kNoParamReg;
+    P.SSAVer = 0;
+    Body.Ops.push_back(op(NdOp::COPY, SP, {SP}));
+    auto &Inner = ChooseWord.CallInfos.emplace_back();
+    Inner.BlockId = Body.Id;
+    Inner.OpIdx = Body.Ops.size();
+    Inner.TargetAddr = Supply.Entry;
+    Body.Ops.push_back(op(NdOp::CALL, AX(1), {Word(Supply.Entry)}));
+    if (Mode == MoreCalls)
+      Body.Ops.push_back(op(NdOp::INDIR_CALL, none(), {P}));
+    auto Condition = Narrow(temp(20));
+    Condition.Size = 1;
+    auto Input = P;
+    if (Mode == PastInput)
+      ++Input.Id;
+    Body.Ops.push_back(op(NdOp::INT_EQUAL, Condition, {Input, Word(0)}));
+    auto L = Object(0, Mode == NumericArm), R = AX(1);
+    if (Mode == Reverse)
+      std::swap(L, R);
+    if (Mode == PartialResult)
+      R.Size = 2;
+    Body.Ops.push_back(op(NdOp::SELECT, AX(2), {Condition, L, R}));
+    Body.Ops.push_back(op(NdOp::RETURN, none(), {AX(2)}));
+    if (Mode == ExtraInput) {
+      ++Input.Id;
+      ChooseWord.Params.push_back(Input);
+    }
+
+    auto &B = Block(Caller);
+    B.Ops = {op(NdOp::COPY, SP, {SP}), op(NdOp::COPY, AX(0), {AX(0)}),
+             op(NdOp::INT_SUB, Slot, {SP, Word(4)}),
+             op(NdOp::STORE, none(), {Slot, AX(0)})};
+    if (Mode != NoRoom) {
+      B.Ops.push_back(op(NdOp::INT_SUB, ArgSP, {Slot, Word(4)}));
+      B.Ops.push_back(op(NdOp::STORE, none(), {ArgSP, Word(1)}));
+    }
+    auto &Call = Caller.CallInfos.emplace_back();
+    Call.BlockId = B.Id;
+    Call.OpIdx = B.Ops.size();
+    Call.TargetAddr = ChooseWord.Entry;
+    if (Mode != MissingArgument) {
+      Call.Args.push_back(MedVar::makeConst(1, Mode == ShortArgument ? 2 : 4));
+      Call.StackArgumentsCounted = Mode != Uncounted;
+      Call.IntegerRegisterArgCount = Mode == InRegister ? 1 : 0;
+      Call.FloatingRegisterArgCount = 0;
+      if (Mode != UnknownLayout)
+        Call.StackArgumentOffsets = {Mode == OtherPosition ? 4 : 0};
+      Call.StackArgumentSlotBytes = Mode == OtherSlotWidth ? 2 : 4;
+    }
+    B.Ops.push_back(op(NdOp::CALL, AX(1), {Word(ChooseWord.Entry)}));
+    if (Mode != NoRoom)
+      B.Ops.push_back(op(NdOp::INT_ADD, Narrow(sp(3)), {ArgSP, Word(4)}));
+    const auto Count = Narrow(temp(12)), Next = Narrow(temp(13));
+    B.Ops.push_back(op(NdOp::LOAD, Count, {Object(4)}));
+    B.Ops.push_back(
+        op(NdOp::INT_ADD, Next,
+           {Count,
+            Mode == UnknownIncrement
+                ? Word(7)
+                : MedVar::makeConst(7, 4, ConstantAddressProvenance::Scalar)}));
+    B.Ops.push_back(
+        op(NdOp::STORE, none(), {Object(4), Mode == Escape ? Slot : Next}));
+    auto Address = temp(14);
+    Address.TheArch = Arch::X86;
+    B.Ops.push_back(op(Mode == LostAddress ? NdOp::INT_SEXT : NdOp::INT_ZEXT,
+                       Address,
+                       {Mode == DifferentLoad ? Narrow(rcx(0)) : AX(1)}));
+    auto Read = Narrow(temp(15));
+    B.Ops.push_back(op(NdOp::LOAD, Read, {Address}));
+    if (Mode == PartialWrite)
+      Read.Size = 2;
+    B.Ops.push_back(op(NdOp::STORE, none(), {Slot, Read}));
+    B.Ops.push_back(op(NdOp::RETURN, none(), {Word(0)}));
+    std::map<va_t, const MedFunc *> Bodies{{ChooseWord.Entry, &ChooseWord}};
+    if (Mode != NoLeaf)
+      Bodies.emplace(Supply.Entry, &Supply);
+    markCalleeSavesNoCalleeReads(Caller, Image.Arch, Image.Format, Bodies,
+                                 &Image);
+    EXPECT_EQ(B.Ops[3].PrologueSave,
+              Mode == Choose || Mode == Reverse || Mode == NoArguments);
+    EXPECT_FALSE(B.Ops[Call.OpIdx].Dead);
+  }
+}
+
+TEST(UnreadPushes, Win32AllocationCanCrossAProvenLeaf) {
+  enum class Use {
+    Replaced,
+    WideImageAddress,
+    Released,
+    StackValue,
+    Truncated,
+    OutOfRange,
+    Passed,
+    OnlyPart,
+    BeforeCall,
+    MissingBody,
+    Unresolved,
+    ReadsStack,
+    Promoted,
+    ThroughRegister,
+    Numeric,
+    NestedCall,
+    Escaped,
+    Handler
+  };
+  const auto Narrow = [](MedVar V) {
+    V.TheArch = Arch::X86;
+    V.Size = 4;
+    return V;
+  };
+  const auto Word = [](unsigned I) { return MedVar::makeConst(I, 4); };
+  for (Use Case :
+       {Use::Replaced, Use::WideImageAddress, Use::Released, Use::StackValue,
+        Use::Truncated, Use::OutOfRange, Use::Passed, Use::OnlyPart,
+        Use::BeforeCall, Use::MissingBody, Use::Unresolved, Use::ReadsStack,
+        Use::Promoted, Use::ThroughRegister, Use::Numeric, Use::NestedCall,
+        Use::Escaped, Use::Handler}) {
+    SCOPED_TRACE(static_cast<int>(Case));
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits32;
+    auto &Data = Image.Segments.emplace_back();
+    Data.VA = Case == Use::OutOfRange ? UINT64_C(0x100004000) : 0x4000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Size = Data.FileSz = 16;
+    Data.Data.resize(Data.Size);
+    const auto Width =
+        Case == Use::Truncated                                     ? 2
+        : Case == Use::WideImageAddress || Case == Use::OutOfRange ? 8
+                                                                   : 4;
+    const auto Global = MedVar::makeConst(
+        Data.VA, Width,
+        Case == Use::Numeric ? ConstantAddressProvenance::Scalar
+                             : ConstantAddressProvenance::DataAddress);
+    MedFunc F, Leaf;
+    F.Entry = 0x1000;
+    F.FrameSize = 4;
+    Leaf.Entry = 0x2000;
+    F.CC = Leaf.CC = CallingConv::CDECL;
+    const auto SP = Narrow(sp(0)), Slot = Narrow(sp(1));
+    const auto EAX = Narrow(reg(5, x86reg::RAX, 0));
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    B.Ops = {op(NdOp::COPY, SP, {SP}), op(NdOp::COPY, EAX, {EAX}),
+             op(NdOp::INT_SUB, Slot, {SP, Word(4)}),
+             op(NdOp::STORE, none(), {Slot, EAX})};
+    if (Case == Use::BeforeCall)
+      B.Ops.push_back(op(NdOp::LOAD, Narrow(temp(21)), {Slot}));
+    if (Case == Use::Released)
+      B.Ops.push_back(op(NdOp::INT_ADD, Narrow(sp(3)), {Slot, Word(8)}));
+    if (Case == Use::StackValue) {
+      auto Saved = Narrow(temp(23));
+      Saved.Kind = MedVar::Stack;
+      Saved.StackOff = -4;
+      B.Ops.push_back(op(NdOp::COPY, Narrow(temp(24)), {Saved}));
+    }
+    if (Case == Use::Escaped)
+      B.Ops.push_back(op(NdOp::STORE, none(), {Global, Slot}));
+    if (Case == Use::Handler)
+      B.ExceptionalSuccs.emplace_back().BlockId = 1;
+    auto &Call = F.CallInfos.emplace_back();
+    Call.BlockId = B.Id;
+    Call.OpIdx = B.Ops.size();
+    Call.TargetAddr = Leaf.Entry;
+    if (Case == Use::Passed)
+      Call.Args.push_back(Slot);
+    B.Ops.push_back(op(Case == Use::Unresolved ? NdOp::INDIR_CALL : NdOp::CALL,
+                       none(), {Word(Leaf.Entry)}));
+    const auto Result = Narrow(temp(12));
+    B.Ops.push_back(
+        op(NdOp::STORE, none(),
+           {Slot, MedVar::makeConst(9, Case == Use::OnlyPart ? 2 : 4)}));
+    B.Ops.push_back(op(NdOp::LOAD, Result, {Slot}));
+    B.Ops.push_back(op(NdOp::INT_ADD, Narrow(sp(2)), {Slot, Word(4)}));
+    B.Ops.push_back(op(NdOp::RETURN, none(), {Result}));
+
+    auto &L = Leaf.Blocks.emplace_back();
+    L.Id = 0;
+    L.StartAddr = Leaf.Entry;
+    L.Ops.push_back(op(NdOp::COPY, SP, {SP}));
+    MedVar Address = Global;
+    if (Case == Use::ReadsStack) {
+      Address = Narrow(temp(13));
+      L.Ops.push_back(op(NdOp::INT_ADD, Address, {SP, Word(4)}));
+    }
+    if (Case == Use::ThroughRegister)
+      Address = Narrow(rcx(0));
+    if (Case == Use::Promoted) {
+      MedVar P = Narrow(temp(0));
+      P.Kind = MedVar::Param;
+      P.RegOff = kNoParamReg;
+      Leaf.Params.push_back(P);
+      L.Ops.push_back(op(NdOp::STORE, none(), {Address, P}));
+    }
+    if (Case == Use::NestedCall)
+      L.Ops.push_back(op(NdOp::CALL, none(), {Word(0x3000)}));
+    L.Ops.push_back(op(NdOp::LOAD, Result, {Address}));
+    L.Ops.push_back(op(NdOp::RETURN, none(), {Result}));
+    std::map<va_t, const MedFunc *> Bodies;
+    if (Case != Use::MissingBody)
+      Bodies.emplace(Leaf.Entry, &Leaf);
+    markCalleeSavesNoCalleeReads(F, Image.Arch, Image.Format, Bodies, &Image);
+    EXPECT_EQ(B.Ops[3].PrologueSave,
+              Case == Use::Replaced || Case == Use::WideImageAddress);
+    EXPECT_FALSE(B.Ops[Call.OpIdx + 1].PrologueSave);
+    EXPECT_FALSE(B.Ops[Call.OpIdx].Dead);
+  }
+}
+
 TEST(UnreadPushes, ACallReadsTheWordsItsCalleeTakes) {
   for (int Positional : {-1, 0, 6, 7}) {
     SCOPED_TRACE(Positional);
@@ -8803,6 +9099,21 @@ TEST(SourceStackSpills, GoCodeSavesTheRegistersAWriteBarrierKeeps) {
     markSourceStackAccesses(Func, Arch::X64, BinaryFormat::ELF,
                             StackEntryKind::Call, &Image);
     EXPECT_EQ(save(Func).PrologueSave, Barrier);
+
+    // The same word at the call's stack pointer can be an argument.
+    // The entry pass runs before call recovery can prove otherwise.
+    for (NdOp Call : {NdOp::CALL, NdOp::INDIR_CALL}) {
+      SCOPED_TRACE(static_cast<int>(Call));
+      MedFunc Caller = pushedRbx();
+      auto &Ops = Caller.Blocks.front().Ops;
+      Ops.insert(
+          Ops.begin() + 6,
+          op(Call, none(),
+             {Call == NdOp::CALL ? MedVar::makeConst(0x3000, 8) : rcx(0)}));
+      markSourceStackAccesses(Caller, Arch::X64, BinaryFormat::ELF,
+                              StackEntryKind::Call, &Image);
+      EXPECT_FALSE(save(Caller).PrologueSave);
+    }
   }
 }
 

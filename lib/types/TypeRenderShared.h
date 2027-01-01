@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd::types::render {
@@ -79,8 +80,13 @@ public:
   static std::string member(llvm::StringRef Name, Language Reserved);
   /// The names spelled otherwise than they are, with their spellings, in
   /// the library's order.
-  const std::vector<std::pair<std::string, std::string>> &renamed() const {
+  const std::vector<std::pair<std::string, std::string>> &renamed() const & {
     return Renamed;
+  }
+  std::vector<std::pair<std::string, std::string>> renamed() && {
+    // A session can keep this list for the lifetime of the image.
+    Renamed.shrink_to_fit();
+    return std::move(Renamed);
   }
 
 private:
@@ -100,8 +106,10 @@ private:
   /// LastOrdinal have claimed a spelling.
   const TypeLibrary &Library;
   uint32_t LastOrdinal = 0;
-  llvm::DenseMap<uint32_t, std::string> RenamedTypes;
   llvm::StringMap<const LocalType *, llvm::BumpPtrAllocator> OriginalTypes;
+  /// The reverse index owns these keys. Rehashing moves the buckets,
+  /// not the arena-allocated entries, and no key is erased.
+  llvm::DenseMap<uint32_t, llvm::StringRef> RenamedTypes;
   std::map<const EnumDef *, std::vector<std::string>> Enumerators;
   std::vector<std::pair<std::string, std::string>> Renamed;
 };
@@ -289,6 +297,17 @@ std::string renderCHeader(const TypeLibrary &Library,
                           llvm::ArrayRef<const LocalType *> Types,
                           const RenderOptions &Options,
                           const NameSpelling *Shared = nullptr);
+/// The system's own definition of \p Type, of \p Library, as a header of
+/// \p System gives it (LocalType::Header) and lays it out as the program
+/// does: a type of the same kind and size whose named members are where the
+/// program's are.  Null for a type the program defines its own way, or
+/// where the system gives none.  A record or enumeration the header names
+/// by a typedef alone (`typedef struct {...} pthread_mutex_t;`, <search.h>'s
+/// `typedef enum {...} VISIT;`) has no tag: a unit spells it by that name and
+/// declares no typedef of its own (EmbeddedC's HeaderTypedefs).
+const LocalType *systemsOwn(const TypeLibrary &Library, const LocalType &Type,
+                            const TypeLibrary *System);
+
 /// \p Spelled, when given, is the library's C spelling (CppToo false), which
 /// the call then reads instead of spelling every name again.
 EmbeddedC renderEmbeddedC(const TypeLibrary &Library,

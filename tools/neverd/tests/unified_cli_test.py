@@ -42,8 +42,151 @@ class UnifiedCLI(unittest.TestCase):
                       f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
         return proc
 
+    def test_inline_asm_is_a_read_only_function_view(self):
+        image = self.root / "add7.bin"
+        image.write_bytes(bytes.fromhex("89f883c007c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000")
+        view = (*args, "--inline-asm", "--func=0x1000")
+        before = self.cli(*args, "--func=0x1000").stdout
+        self.assertIn("return ", before)
+        text = self.cli(*view).stdout
+        self.assertIn("__asm {\n        mov eax, edi\n        add eax, 7\n        ret", text)
+        self.assertNotIn("return ", text)
+        self.assertEqual(self.cli(*view, "--language=source", "-o", "-").stdout, text)
+        self.assertEqual(self.cli(*args, "--inline-asm", "--max-func=1").stdout, text)
+        self.cli(*view, "--asm-syntax=att", "-o", self.output)
+        self.assertIn("movl %edi, %eax", self.output.read_text())
+        page, = json.loads(self.cli(*view, "--json").stdout)["pages"]
+        self.assertEqual((page["representation"], page["text"]), ("asm", text))
+        self.assertEqual([int(a, 16) for row in page["rows"] for a in row["addresses"]],
+                         [0x1000, 0x1002, 0x1005])
+        self.assertEqual(self.cli(*args, "--func=0x1000").stdout, before)
+
+        image.write_bytes(bytes.fromhex("89f00f0cb82a000000c3"))
+        page, = json.loads(self.cli(*view, "--language=c", "--json").stdout)["pages"]
+        self.assertEqual(page["representation"], "asm-c")
+        self.assertTrue(page["partial"])
+        self.assertIn(".byte 0x0f", page["text"])
+        self.assertNotIn("0x2a", page["text"])
+
+    def test_inline_asm_names_only_local_branch_operands(self):
+        image = self.root / "branch.bin"
+        # The MOV and JE contain the same number. Only the jump is a reference.
+        image.write_bytes(bytes.fromhex("b80b100000 85ff 7402 ffc0 c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000", "--func=0x1000", "--inline-asm")
+        text = self.cli(*args).stdout
+        self.assertIn("mov eax, 0x100b", text)
+        self.assertIn("je loc_100B\n        inc eax\n    loc_100B:\n        ret", text)
+        self.assertEqual(text.count("loc_100B:"), 1)
+        page, = json.loads(self.cli(*args, "--json").stdout)["pages"]
+        self.assertEqual(text, page["text"])
+        label, = [row for row in page["rows"] if row["kind"] == "label"]
+        self.assertEqual(label["label"], "loc_100B")
+        self.assertEqual(label["label_address"], "0x100B")
+        self.assertEqual(label["addresses"], [])
+        self.assertEqual([a for row in page["rows"] for a in row["addresses"]],
+                         ["0x1000", "0x1005", "0x1007", "0x1009", "0x100B"])
+        self.cli(*args, "--asm-syntax=att", "--language=c", "-o", self.output)
+        att = self.output.read_text()
+        self.assertIn("je .Lloc_100B", att)
+        self.assertIn('".Lloc_100B:\\n\\t"', att)
+
+    def test_inline_asm_does_not_name_an_overlapping_decode(self):
+        # The second arm also decodes RET at 0x1005, inside MOV's immediate.
+        # There is no unambiguous place to put a label in the linear text.
+        for tail in ("c3", "0f0c"):
+            image = self.root / (tail + ".bin")
+            image.write_bytes(bytes.fromhex("85ff 7401 b8c3909090 " + tail))
+            page, = json.loads(self.cli(
+                "decompile", image, "--loader=binary", "--processor=x86_64",
+                "--load-base=0x1000", "--func=0x1000", "--inline-asm", "--json"
+            ).stdout)["pages"]
+            self.assertEqual(bool(page.get("partial")), tail == "0f0c")
+            self.assertIn("je 0x1005", page["text"])
+            self.assertNotIn("loc_", page["text"])
+            self.assertIn("0x1005", [a for row in page["rows"] for a in row["addresses"]])
+
+    def test_inline_asm_excludes_predicated_memory_guards(self):
+        image = self.root / "arm.bin"
+        # STRNE's post-increment equals the address after it. The lifter's
+        # conditional skip is not an encoded branch, even in a partial view.
+        for tail in ("1eff2fe1", "ffffffff"):
+            image.write_bytes(bytes.fromhex("000050e3 08208114 010080e2 " + tail))
+            page, = json.loads(self.cli(
+                "decompile", image, "--loader=binary", "--processor=arm", "--load-base=0x0",
+                "--arm-function-mode=0x0:arm", "--func=0x0", "--inline-asm", "--json"
+            ).stdout)["pages"]
+            self.assertEqual(bool(page.get("partial")), tail == "ffffffff")
+            self.assertIn("strne r2, [r1], #8", page["text"])
+            self.assertNotIn("loc_", page["text"])
+
+    def test_inline_asm_keeps_mips_delay_slots(self):
+        image = self.root / "branch-likely.elf"
+        # Little-endian MIPS32r2. BEQL guards its delay slot, not the
+        # following ordinary ADDIU. Its real branch still targets JR.
+        body = struct.pack("<5I", 0x50800002, 0x24820003, 0x24420007, 0x03E00008, 0x24420002)
+        header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 2, 8, 1,
+                             0x10054, 52, 0, 0x70001001, 52, 32, 1, 40, 0, 0)
+        size = len(header) + 32 + len(body)
+        segment = struct.pack("<8I", 1, 0, 0x10000, 0x10000, size, size, 5, 4096)
+        image.write_bytes(header + segment + body)
+        page, = json.loads(self.cli("decompile", image, "--func=0x10054",
+                                    "--inline-asm", "--json").stdout)["pages"]
+        self.assertIn("beqzl $a0, .Lloc_10060", page["text"])
+        self.assertEqual(page["text"].count("addiu "), 3)
+        self.assertEqual([row["line"] for row in page["rows"] if row.get("label")], [2, 5])
+        self.assertEqual([a for row in page["rows"] for a in row["addresses"]],
+                         ["0x10054", "0x10058", "0x1005C", "0x10060", "0x10064"])
+
+    def test_inline_asm_keeps_page_and_function_boundaries(self):
+        image = self.root / "long.bin"
+        # Branch over 2050 NOPs to a return on the next output page.
+        image.write_bytes(bytes.fromhex("85ff 0f84 02080000") + b"\x90" * 2050 + b"\xc3")
+        view = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000", "--inline-asm", "--func=0x1000")
+        pages = json.loads(self.cli(*view, "--json").stdout)["pages"]
+        self.assertGreater(len(pages), 1)
+        self.assertEqual(pages[0]["next_offset"], pages[1]["offset"])
+        self.assertTrue(pages[-1]["complete"])
+        self.assertIn("je loc_180A", pages[0]["text"])
+        self.assertIn("loc_180A:", pages[-1]["text"])
+        text = "".join(p["text"] for p in pages)
+        self.assertEqual(text.count("nop"), 2050)
+        self.assertEqual(text, self.cli(*view).stdout)
+
+        program = self.root / "hello"
+        shutil.copyfile(ELF, program)
+        batch = ("decompile", program, "--inline-asm", "--max-func=3")
+        self.cli(*batch, "--json", "-o", self.output)
+        saved = self.output.read_bytes()
+        pages = json.loads(saved)["pages"]
+        self.assertEqual(len({p["address"] for p in pages}), 3)
+        self.assertEqual(self.cli(*batch).stdout, "".join(p["text"] for p in pages))
+        self.cli(*batch, "--func=main", "-o", self.output, status=1)
+        self.assertEqual(self.output.read_bytes(), saved)
+
+    def test_inline_asm_does_not_silently_fall_back(self):
+        image = self.root / "ret.bin"
+        image.write_bytes(bytes.fromhex("c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--load-base=0x1000", "--func=0x1000")
+        for option in ("--llvm", "--stack-layout", "--check-all", "--callees",
+                       "--symbolic-simplify", "--asm-syntax=bogus", "--language=solidity"):
+            with self.subTest(option=option):
+                result = self.cli(*args, "--inline-asm", option, status=1)
+                self.assertIn("--inline-asm", result.stderr)
+                self.assertNotIn("__asm", result.stdout)
+        self.assertIn("--inline-asm", self.cli(*args, "--asm-syntax=att", status=1).stderr)
+        contract = self.root / "contract.evm"
+        contract.write_text("6001600055")
+        error = self.cli("decompile", contract, "--inline-asm", "--func=0x0", status=1)
+        self.assertIn("native", error.stderr)
+
     def test_command_help_and_option_isolation(self):
         commands = {
+            "decompile": ["--inline-asm", "--asm-syntax"],
             "wasm": ["--inventory", "--function", "--inspect", "--infer-fields", "--json"],
             "cil": ["--reference", "--json"],
             "bytecode": ["--profile", "--functions", "--llvm", "--check", "--json"],
@@ -62,6 +205,7 @@ class UnifiedCLI(unittest.TestCase):
         self.assertNotIn("--options-file", self.cli("bytecode", "--help").stdout)
         self.assertNotIn("--verify", self.cli("wasm", "--help").stdout)
         self.assertNotIn("--annotate-c", self.cli("cil", "--help").stdout)
+        self.assertNotIn("--inline-asm", self.cli("fast-decompile", "--help").stdout)
         self.assertIn("usage: neverd bytecode-observe",
                       self.cli("bytecode-observe", status=2).stderr)
 
@@ -131,6 +275,11 @@ class UnifiedCLI(unittest.TestCase):
         view = source["pages"][0]
         self.assertEqual((view["address"], view["representation"], view["dialect"]),
                          (main["addr"], "source", "cpp"))
+        asm = json.loads(self.example("decompile", "./hello", "--func=main",
+                                      "--inline-asm", "--json").stdout)["pages"][0]
+        self.assertEqual((asm["address"], asm["representation"], asm["dialect"]),
+                         (main["addr"], "asm-att", "cpp"))
+        self.assertIn("__asm__ volatile(", asm["text"])
 
     def test_bundled_jar_view_uses_selected_method(self):
         fixtures = json.loads((FIXTURES / "jvm/fixtures/jars.json").read_bytes())

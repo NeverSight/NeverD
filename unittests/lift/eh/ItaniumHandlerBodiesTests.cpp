@@ -20,6 +20,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/dialect/SourceDialect.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/Support/raw_ostream.h"
@@ -571,6 +572,74 @@ ItaniumEHInfo cleanupSites(const std::vector<std::pair<va_t, va_t>> &Sites) {
     LSDA.CallSites.push_back(Site);
   }
   return LSDA;
+}
+
+TEST(ItaniumHandlerBodies, BothExitsFromACatchMustProveTheSameCleanup) {
+  constexpr va_t During = kPad + 0x10;
+  constexpr va_t Leaving = kPad + 0x20;
+  constexpr va_t Dtor = kPad + 0x28;
+  const auto At = [](HighStmt S, va_t PC) {
+    S.Addr = PC;
+    S.CallExpr->CallSiteAddr = PC;
+    return S;
+  };
+  const auto Destroy = [&](unsigned Id) {
+    return At(statement(call("release", kRelease, {constant(Id)}, true)), Dtor);
+  };
+  enum class Change {
+    None,
+    Argument,
+    Resume,
+    ExtraCaller,
+    MissingRelease,
+    ReadsRelease
+  };
+  for (auto Trial :
+       {Change::None, Change::Argument, Change::Resume, Change::ExtraCaller,
+        Change::MissingRelease, Change::ReadsRelease}) {
+    SCOPED_TRACE(static_cast<int>(Trial));
+    std::vector<HighStmt> Pad{
+        At(statement(beginCatch(exception())), kPad + 1),
+        At(statement(call("again", kRisky2, {}, true)), kOther),
+        At(endCatch(), kLater), ret(constant(2)), anchor(During)};
+    if (Trial == Change::ReadsRelease) {
+      Pad[2] = assign(2, Pad[2].CallExpr, kLater);
+      Pad[3] = ret(use(2));
+    }
+    if (Trial != Change::MissingRelease)
+      Pad.push_back(At(endCatch(), During + 1));
+    Pad.push_back(Destroy(1));
+    Pad.push_back(At(
+        resume(Trial == Change::Resume ? constant(9) : exception()), Dtor + 5));
+    Pad.push_back(anchor(Leaving));
+    Pad.push_back(Destroy(Trial == Change::Argument ? 2 : 1));
+    Pad.push_back(At(resume(exception()), Dtor + 5));
+    auto F = function({clause(1, "")}, std::move(Pad), {1});
+    F.Body.front().Body.front().Val->CallSiteAddr = kCall;
+    auto &Sites = F.ExceptionMetadata->Itanium->CallSites;
+    for (const auto &Site :
+         cleanupSites({{kOther, During}, {kLater, Leaving}}).CallSites)
+      Sites.push_back(Site);
+    if (Trial == Change::ExtraCaller)
+      F.Body.insert(F.Body.begin() + 1,
+                    At(statement(call("another", kRisky2, {}, true)), kOther));
+
+    attachItaniumHandlerBodies(F);
+    const auto &Top = F.Body.front();
+    ASSERT_EQ(Top.EHClauses.size(), 1u);
+    if (Trial == Change::None) {
+      EXPECT_EQ(Top.EHClauses.front().Kind, HighEHClauseKind::CxxCleanup);
+      ASSERT_EQ(Top.EHClauseBodies.size(), 1u);
+      ASSERT_EQ(Top.EHClauseBodies.front().size(), 1u);
+      ASSERT_TRUE(Top.EHClauseBodies.front().front().CallExpr);
+      EXPECT_EQ(Top.EHClauseBodies.front().front().CallExpr->CallTarget,
+                "release");
+    } else {
+      EXPECT_EQ(Top.EHClauses.front().Kind, HighEHClauseKind::ItaniumCatch);
+      ASSERT_EQ(Top.EHClauseBodies.size(), 1u);
+      EXPECT_TRUE(Top.EHClauseBodies.front().empty());
+    }
+  }
 }
 
 /// A function of \p Body followed by the pad at kPad: \p Pad, or by default

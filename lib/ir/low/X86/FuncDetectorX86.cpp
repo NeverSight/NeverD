@@ -13,15 +13,21 @@
 #include "../FuncDetectorDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 #include "neverd/support/X86AddressReference.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallSet.h"
+#include "llvm/Support/Win64EH.h"
 
 #include <algorithm>
 #include <capstone/x86.h>
@@ -337,6 +343,273 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
   }
   Dec.setDetail(KeptDetail);
   Dec.setText(KeptText);
+}
+
+static bool primaryX64Frame(const ExceptionFunction &F, va_t Entry) {
+  return F.CodeRange.isValid() && F.Kind == RuntimeFunctionKind::Primary &&
+         F.ParseStatus == ExceptionParseStatus::Complete &&
+         (F.Encoding == ExceptionEncoding::X64UnwindV1 ||
+          F.Encoding == ExceptionEncoding::X64UnwindV2) &&
+         F.CodeRange.Begin == Entry &&
+         (!F.FunctionEntry || F.FunctionEntry == Entry) &&
+         F.FragmentRanges.empty();
+}
+
+static bool plainX64Frame(const ExceptionFunction &F) {
+  return !F.UnwindFlags && F.Personality == ExceptionPersonality::None &&
+         !F.PersonalityVA && !F.HandlerDataVA && !F.SEH;
+}
+
+static bool x64StackWord(const cs_x86 &X, const cs_x86_op &Op) {
+  return Op.type == X86_OP_MEM && Op.size == sizeof(uint64_t) &&
+         X.addr_size == sizeof(uint64_t) && Op.mem.segment == X86_REG_INVALID &&
+         Op.mem.base == X86_REG_RSP && Op.mem.index == X86_REG_INVALID;
+}
+
+/// The sender's outgoing word must be beyond the register home area
+/// and inside its allocation. Convert to the receiver's entry RSP.
+static std::optional<int64_t>
+stackArgumentAtEntry(const ExceptionFunction &F, va_t Insn, int64_t At,
+                     const IntegerArgumentLayout &Args) {
+  if (Insn - F.CodeRange.Begin < F.PrologueSize || !Args.SlotBytes ||
+      At < Args.CallStackBase)
+    return std::nullopt;
+  const auto Displacement = At - Args.CallStackBase;
+  if (Displacement % Args.SlotBytes ||
+      Args.Registers.size() + Displacement / Args.SlotBytes >=
+          limits::kMaxCallArgs)
+    return std::nullopt;
+  for (const auto &Op : F.UnwindOperations)
+    if ((Op.Kind == UnwindOperationKind::AllocateSmall ||
+         Op.Kind == UnwindOperationKind::AllocateLarge) &&
+        Op.CodeOffset && Op.CodeOffset <= F.PrologueSize &&
+        Op.StackOffset >= uint64_t(At) + Args.SlotBytes)
+      return Args.EntryStackBase + Displacement;
+  return std::nullopt;
+}
+
+/// Decode a complete instruction within one executable unwind range.
+static bool decodeX64FrameInsn(const BinaryImage &Img, Decoder &Dec, va_t PC,
+                               va_t End, DecodedInsn &DI) {
+  const auto *Bytes = Img.readVA(PC, End - PC);
+  return Bytes && Dec.decodeOneLight(Bytes, End - PC, PC, DI) > 0 && DI.Raw &&
+         DI.Raw->detail && DI.Size && DI.Size <= End - PC &&
+         Img.hasExecutableCodeOwnerRange(PC, DI.Size);
+}
+
+/// Advance from the receiver's entry RSP to the outgoing call area.
+static bool consumeX64StackStep(const DecodedInsn &DI,
+                                const UnwindOperation &Op, int64_t &Offset) {
+  const auto &X = DI.Raw->detail->x86;
+  const auto &Dst = X.operands[0];
+  const auto &Src = X.operands[1];
+  if (DI.Id == X86_INS_PUSH && X.op_count == 1 && Dst.type == X86_OP_REG &&
+      Dst.size == sizeof(uint64_t) &&
+      Op.Kind == UnwindOperationKind::PushNonVolatile &&
+      x86reg::generalReg(Op.Register) == mapCapstoneReg(Dst.reg).Offset) {
+    Offset += sizeof(uint64_t);
+    return true;
+  }
+  if (DI.Id == X86_INS_SUB && X.op_count == 2 && Dst.type == X86_OP_REG &&
+      Dst.reg == X86_REG_RSP && Src.type == X86_OP_IMM && Src.imm > 0 &&
+      Src.imm <= limits::kMaxFrameSize &&
+      (Op.Kind == UnwindOperationKind::AllocateSmall ||
+       Op.Kind == UnwindOperationKind::AllocateLarge) &&
+      Op.StackOffset == uint64_t(Src.imm)) {
+    Offset += Src.imm;
+    return true;
+  }
+  return false;
+}
+
+/// Verify the actual use at the receiving end. A word after the home area
+/// could just as well hold a local. Match the prologue and follow the
+/// incoming word, or its full register copies, to the first call.
+static bool callsThroughStackWord(const BinaryImage &Img, Decoder &Dec,
+                                  va_t Entry, int64_t Offset,
+                                  const Cancellation *Control) {
+  const auto *F = Img.ExceptionMetadata.findFunction(Entry);
+  if (!F || !primaryX64Frame(*F, Entry) || !plainX64Frame(*F) ||
+      F->FrameRegister || F->FrameOffset || !F->PrologueSize ||
+      F->PrologueSize >= F->CodeRange.End - Entry)
+    return false;
+
+  auto Unwind = F->UnwindOperations.rbegin();
+  llvm::SmallSet<uint64_t, 4> Copies;
+  const auto InRegister = [&](const cs_x86_op &Op) {
+    return Op.type == X86_OP_REG && Op.size == sizeof(uint64_t) &&
+           Copies.count(mapCapstoneReg(Op.reg).Offset);
+  };
+  bool Tested = false;
+  va_t Stop = F->CodeRange.End;
+  va_t PC = Entry;
+  for (int I = 0; PC < Stop && I < limits::kMaxVerifyInsns; ++I) {
+    checkCancellation(Control);
+    DecodedInsn DI;
+    if (!decodeX64FrameInsn(Img, Dec, PC, Stop, DI))
+      return false;
+    const bool InPrologue = PC - Entry < F->PrologueSize;
+    PC += DI.Size;
+    if (InPrologue) {
+      if (Unwind == F->UnwindOperations.rend() ||
+          Unwind->CodeOffset != PC - Entry || PC - Entry > F->PrologueSize ||
+          !consumeX64StackStep(DI, *Unwind, Offset))
+        return false;
+      ++Unwind;
+      continue;
+    }
+    if (Unwind != F->UnwindOperations.rend())
+      return false;
+
+    const auto &X = DI.Raw->detail->x86;
+    const auto &Dst = X.operands[0];
+    const auto &Src = X.operands[1];
+    const auto InSlot = [&](const cs_x86_op &Op) {
+      return x64StackWord(X, Op) && Op.mem.disp == Offset;
+    };
+    // The caller supplies an actual code address. A test of the entire
+    // pointer can skip the call only on the null path. Stop before the
+    // two paths can meet, even if that clips the call instruction.
+    if (Tested) {
+      if (DI.Id != X86_INS_JE || X.op_count != 1 || Dst.type != X86_OP_IMM ||
+          va_t(Dst.imm) <= PC || va_t(Dst.imm) >= Stop)
+        return false;
+      Stop = va_t(Dst.imm);
+      Tested = false;
+      continue;
+    }
+    if (DI.Id == X86_INS_TEST && Stop == F->CodeRange.End && X.op_count == 2 &&
+        InRegister(Dst) && Src.type == X86_OP_REG && Dst.reg == Src.reg) {
+      Tested = true;
+      continue;
+    }
+    if (DI.Id == X86_INS_CALL)
+      return X.op_count == 1 && (InSlot(Dst) || InRegister(Dst));
+    if (DI.Id == X86_INS_NOP)
+      continue;
+    if (DI.Id != X86_INS_MOV || X.op_count != 2)
+      return false;
+    if (Dst.type == X86_OP_REG) {
+      const auto Reg = mapCapstoneReg(Dst.reg);
+      if (!x86reg::isGeneralRegOffset(Reg.Offset) || Reg.Offset == x86reg::RSP)
+        return false;
+      if (Reg.Size == sizeof(uint64_t) && (InSlot(Src) || InRegister(Src)))
+        Copies.insert(Reg.Offset);
+      else
+        Copies.erase(Reg.Offset);
+    } else if (!x64StackWord(X, Dst) ||
+               (Dst.mem.disp > Offset - int64_t(sizeof(uint64_t)) &&
+                Dst.mem.disp < Offset + int64_t(sizeof(uint64_t))))
+      return false;
+  }
+  return false;
+}
+
+/// An exception scope can make a label reachable without a machine branch.
+static bool stackCallbackOwner(const ExceptionFunction &F, va_t Target) {
+  if (plainX64Frame(F))
+    return true;
+  constexpr auto HandlerFlags =
+      llvm::Win64EH::UNW_ExceptionHandler | llvm::Win64EH::UNW_TerminateHandler;
+  if (F.Personality != ExceptionPersonality::CSpecificHandler ||
+      !F.PersonalityVA || !F.HandlerDataVA || !F.UnwindFlags ||
+      (F.UnwindFlags & ~HandlerFlags) || !F.SEH || F.SEH->Scopes.empty())
+    return false;
+  return llvm::all_of(F.SEH->Scopes, [&](const SEHScopeRecord &S) {
+    return S.ParseStatus == ExceptionParseStatus::Complete &&
+           getSemanticSEHGuardedRange(S, Arch::X64, F.CodeRange) &&
+           Target != S.FilterOrFinallyVA && Target != S.NormalizedFilterVA &&
+           Target != S.HandlerVA && Target != S.ContinuationVA;
+  });
+}
+
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control) {
+  if (Img.Arch != Arch::X64 || Img.Format != BinaryFormat::COFF ||
+      Img.IsRelocatable)
+    return false;
+  const auto *F = Img.ExceptionMetadata.findFunction(Insn);
+  if (!F || !primaryX64Frame(*F, Entry) || Target < F->CodeRange.End ||
+      Img.ExceptionMetadata.findFunction(Target))
+    return false;
+
+  // Each walk stops at the first call or another address calculation.
+  // This keeps the walks disjoint even in a large frame with many LEAs.
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Args = TRI.integerArgumentLayout(Img.Format);
+  std::optional<int64_t> Slot;
+  const bool Detail = Dec.detailEnabled(), Text = Dec.textEnabled();
+  llvm::scope_exit Restore([&] {
+    Dec.setDetail(Detail);
+    Dec.setText(Text);
+  });
+  Dec.setText(true);
+  Dec.setDetail(true);
+  llvm::SmallSet<uint64_t, 4> Copies;
+  for (va_t PC = Insn; PC < F->CodeRange.End;) {
+    checkCancellation(Control);
+    DecodedInsn DI;
+    if (!decodeX64FrameInsn(Img, Dec, PC, F->CodeRange.End, DI))
+      return false;
+    const cs_x86 &X = DI.Raw->detail->x86;
+    const bool First = PC == Insn;
+    PC += DI.Size;
+    if (!First && DI.Id == X86_INS_CALL) {
+      const auto Callee = Dec.directCallTarget(DI);
+      if (!Calls.count(Callee))
+        return false;
+      if (Slot)
+        return callsThroughStackWord(Img, Dec, Callee, *Slot, Control) &&
+               stackCallbackOwner(*F, Target);
+      return plainX64Frame(*F) &&
+             llvm::any_of(Args.Registers,
+                          [&](uint64_t Reg) { return Copies.count(Reg); });
+    }
+    if (!First && DI.Id == X86_INS_NOP)
+      continue;
+    if (!First && !Slot && DI.Id == X86_INS_MOV && X.op_count == 2 &&
+        x64StackWord(X, X.operands[0]) && X.operands[1].type == X86_OP_REG &&
+        X.operands[1].size == TRI.PointerSize &&
+        Copies.count(mapCapstoneReg(X.operands[1].reg).Offset)) {
+      Slot = stackArgumentAtEntry(*F, Insn, X.operands[0].mem.disp, Args);
+      if (!Slot)
+        return false;
+      continue;
+    }
+    if (X.op_count != 2 || X.operands[0].type != X86_OP_REG)
+      return false;
+    const auto Dst = mapCapstoneReg(X.operands[0].reg);
+    if (!x86reg::isGeneralRegOffset(Dst.Offset) ||
+        Dst.Offset == TRI.StackPointer)
+      return false;
+    if (First) {
+      if (DI.Id != X86_INS_LEA || Dst.Size != TRI.PointerSize ||
+          X.operands[1].type != X86_OP_MEM ||
+          !x86::isRipRelativeAddressInstruction(
+              llvm::ArrayRef(DI.Raw->bytes, DI.Size)) ||
+          PC + static_cast<va_t>(X.operands[1].mem.disp) != Target)
+        return false;
+      Copies.insert(Dst.Offset);
+      continue;
+    }
+    // Only exact register copies propagate the address. A write to the
+    // 32-bit register kills it, even when the two operands name one GPR.
+    const auto &Src = X.operands[1];
+    if ((DI.Id != X86_INS_MOV && DI.Id != X86_INS_XOR) ||
+        (Src.type != X86_OP_REG && Src.type != X86_OP_IMM) ||
+        (Dst.Size != TRI.PointerSize && Dst.Size != sizeof(uint32_t)))
+      return false;
+    if (DI.Id == X86_INS_MOV && Dst.Size == TRI.PointerSize &&
+        Src.type == X86_OP_REG && Src.size == TRI.PointerSize &&
+        Copies.count(mapCapstoneReg(Src.reg).Offset))
+      Copies.insert(Dst.Offset);
+    else
+      Copies.erase(Dst.Offset);
+    if (Copies.empty() && !Slot)
+      return false;
+  }
+  return false;
 }
 
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn) {

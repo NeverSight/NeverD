@@ -15,6 +15,8 @@ add_neverd_component_library(NeverDIRMed
   X86/X86AddressIndex.cpp
   X86/X86ReturnSlot.cpp
   X86/X64FrameLayout.cpp
+  X86/X64LandingPadReads.cpp
+  X86/X86ScalarSigns.cpp
   X86/PortableX87Function.cpp
   X86/PortableX87Validation.cpp
   MedLibraryRecognition.cpp
@@ -95,6 +97,7 @@ add_neverd_component_library(NeverDIRMed
   abi/ARM/MedSavedArgumentRegisters.cpp
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
+  abi/SPU/Arguments.cpp
   abi/X86/PushedCallWords.cpp
   abi/X86/ReservedPushes.cpp
   abi/X86/StackArgumentReach.cpp
@@ -103,6 +106,8 @@ add_neverd_component_library(NeverDIRMed
   flags/ARM/MedFlagsARM.cpp
   flags/X86/MedFlagsX86.cpp
   lower/LowToMed.cpp
+  lower/SPU/Frame.cpp
+  lower/SPU/Insertions.cpp
   lower/PowerPC/ELFCalls.cpp
   lower/PowerPC/ELF32Calls.cpp
   lower/IndexedMemory.cpp
@@ -144,6 +149,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedFrameRegions.cpp
   pass/MedFrameSuffix.cpp
   pass/MedShiftedReturnPaths.cpp
+  pass/MIPS/MIPSAccessChecks.cpp
   pass/MIPS/MedMIPSAllocatedResult.cpp
   pass/MIPS/MedMIPSMergeValues.cpp
   pass/MIPS/MedMIPSGuardedCalls.cpp

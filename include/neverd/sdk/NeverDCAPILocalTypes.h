@@ -38,7 +38,9 @@ extern "C" {
 /// vermagic and available export versions. These do not uniquely identify a
 /// build. On success the session uses the combined BTF for local types and
 /// reports source "btf". The choice lasts until another image is loaded.
-/// Keep the kernel available for a rebuild after changing type libraries.
+/// A module with .BTF.base requires an unambiguous mapping of its distilled
+/// types to kernel types. Keep the kernel available for a rebuild after
+/// changing type libraries.
 /// Returns 1 on success or 0 with the session error on failure. A failed
 /// pairing leaves existing types in place.
 NEVERD_API int neverd_local_types_load_split_btf(neverd_session_t Sess,

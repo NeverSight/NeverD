@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 ミリ秒</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>別に質問</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>追加の質問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追加の質問：%1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>追加の質問の下書きに戻る</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -764,6 +780,14 @@
     <message>
         <source>Copy</source>
         <translation>コピー</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>関連するチャット</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>同じ参照を含む他のチャットはありません</translation>
     </message>
 </context>
 <context>
@@ -1476,6 +1500,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>目標が予算またはラウンド上限に達しました。先に目標の設定を調整してください。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>この箇所について質問…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>閉じる (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>引用と追加のやりとりだけを送信します。元の会話とは独立しています。</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>原文なし · 保存した引用</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>直近の回答を元の会話に引用</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>追加の質問を送信</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>追加の質問を停止</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>回答中…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>この選択範囲を使う</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>次の引用</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>前の引用</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>引用を削除</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>原文を表示</translation>
     </message>
 </context>
 </TS>

@@ -9,6 +9,7 @@
 #include "../Config.h"
 #include "Address.h"
 #include "BidiText.h"
+#include "CopyFeedback.h"
 #include "ElidedLabel.h"
 #include "IconLabel.h"
 #include "Icons.h"
@@ -22,7 +23,6 @@
 #include "WorkbenchStyle.h"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFont>
@@ -33,28 +33,48 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QShortcut>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <optional>
 
 namespace neverd::gui {
 namespace {
 
+struct CalculatorResult final : QDialog {
+  using QDialog::QDialog;
+  CopyFeedback copied;
+};
+
+enum class NumberRole { Expression, Hex, Alternate };
+
 // Follow the chosen typeface at interface size, not the listing zoom.
 // Mirror the alignment, not the number itself (in particular the minus sign).
-void formatNumber(QLabel *field, bool trailing) {
+void formatNumber(QLabel *field, NumberRole role) {
   field->setLayoutDirection(Qt::LeftToRight);
-  const auto refresh = [field, trailing] {
-    QFont font = Theme::instance().codeFont();
+  const auto refresh = [field, role] {
+    const auto &theme = Theme::instance();
+    QFont font = theme.codeFont();
     const QFont ui = QApplication::font();
     if (ui.pointSizeF() > 0)
       font.setPointSizeF(ui.pointSizeF());
     else
       font.setPixelSize(ui.pixelSize());
+    if (role == NumberRole::Hex) {
+      font.setWeight(std::max(font.weight(), QFont::DemiBold));
+      field->setStyleSheet(
+          theme.highContrast()
+              ? QString()
+              : QStringLiteral("color: %1")
+                    .arg(theme.color(ColorRole::CodeNumber).name()));
+    }
     field->setFont(font);
-    const bool right = trailing != field->parentWidget()->isRightToLeft();
-    field->setAlignment(Qt::AlignAbsolute | Qt::AlignVCenter |
-                        (right ? Qt::AlignRight : Qt::AlignLeft));
+    const auto edge =
+        role == NumberRole::Expression ? Qt::AlignLeading : Qt::AlignTrailing;
+    field->setAlignment(QStyle::visualAlignment(
+        field->parentWidget()->layoutDirection(), edge | Qt::AlignVCenter));
   };
   QObject::connect(&Theme::instance(), &Theme::changed, field, refresh);
   refresh();
@@ -62,7 +82,7 @@ void formatNumber(QLabel *field, bool trailing) {
 
 QDialog *calculatorResult(QWidget *owner, const QString &expression,
                           std::optional<Address> value, const QString &error) {
-  auto *dialog = new QDialog(owner);
+  auto *dialog = new CalculatorResult(owner);
   dialog->setWindowIcon(icon(QStringLiteral("calculator")));
   dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
   auto *layout = new QVBoxLayout(dialog);
@@ -73,7 +93,10 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
         new IconLabel(icon(QStringLiteral("message_warning")), dialog));
   auto *formula = new ElidedLabel(dialog);
   formula->setObjectName(QStringLiteral("calculatorExpression"));
-  formatNumber(formula, false);
+  // The field already has padding. QLabel's automatic frame indent can
+  // clip the last digit (the first in RTL) after the middle is elided.
+  formula->setIndent(0);
+  formatNumber(formula, NumberRole::Expression);
   formula->setFullText(expression);
   heading->addWidget(formula, 1);
   layout->addLayout(heading);
@@ -93,13 +116,20 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
       auto *digits = new QLabel(number, dialog);
       digits->setObjectName(QStringLiteral("calculatorValue") + id);
       digits->setTextFormat(Qt::PlainText);
-      formatNumber(digits, true);
+      formatNumber(digits,
+                   index == 0 ? NumberRole::Hex : NumberRole::Alternate);
       digits->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                       Qt::TextSelectableByKeyboard);
       grid->addWidget(digits, index, 1);
-      auto *copy = makeRowTool(dialog, rowIcon(QStringLiteral("copy")));
+      auto *copy = makeRowTool(dialog, toolIcon(QStringLiteral("copy")));
       copy->setObjectName(QStringLiteral("calculatorCopy") + id);
       grid->addWidget(copy, index, 2);
+      // Return on a copy command must not press the dialog's default OK.
+      auto *activate = new QShortcut(copy);
+      activate->setKeys({Qt::Key_Return, Qt::Key_Enter});
+      activate->setContext(Qt::WidgetShortcut);
+      QObject::connect(activate, &QShortcut::activated, copy,
+                       &QToolButton::click);
       keepTranslated(*label, [label, digits, copy, title] {
         const QString name = title();
         label->setText(name);
@@ -109,8 +139,9 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
         copy->setToolTip(hint);
       });
       QObject::connect(
-          copy, &QToolButton::clicked, feedback, [feedback, number] {
-            QApplication::clipboard()->setText(number);
+          copy, &QToolButton::clicked, feedback,
+          [dialog, copy, feedback, number] {
+            dialog->copied.copy(copy, number);
             feedback->setFullText(
                 MainWindow::tr("Copied: %1").arg(leftToRight(number)));
           });
@@ -145,6 +176,7 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
                    &QDialog::accept);
   keepTranslated(*dialog, [dialog, feedback] {
     dialog->setWindowTitle(MainWindow::tr("Evaluate expression"));
+    dialog->copied.reset();
     feedback->setFullText({});
   });
   dialog->resize(::neverd::limits::gui_config::kMainWindowInputDialogWidth,

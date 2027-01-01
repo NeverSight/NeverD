@@ -15,6 +15,7 @@
 #include "DialogReturnKey.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "PluginServices.h"
@@ -206,12 +207,21 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Location = new QPushButton(icon(QStringLiteral("open")), tr("Open folder"),
                              Commands);
   Location->setObjectName(QStringLiteral("pluginManagerLocation"));
-  Buttons->addWidget(Import);
-  Buttons->addWidget(Processor);
+
+  // On a narrow window, wrap the selection actions as a group before
+  // breaking up either row of commands.
+  auto *Registration = new FlowLayout;
+  Registration->addWidget(Import);
+  styleCommandButton(*Processor, QStringLiteral("symbol_file"));
+  Registration->addWidget(Processor);
+  auto *Selection = new FlowLayout;
   for (auto *Button : {Toggle, Retry, Uninstall, Location}) {
     Button->setFlat(true);
-    Buttons->addWidget(Button);
+    Selection->addWidget(Button);
   }
+  Buttons->setHorizontalSpacing(2 * Layout->spacing());
+  Buttons->addLayout(Registration);
+  Buttons->addLayout(Selection);
   Layout->addWidget(Commands);
 
   Filter = makeFilterEdit(this);
@@ -260,15 +270,22 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Splitter->setStretchFactor(0, 1);
   Splitter->setStretchFactor(1, 1);
   Layout->addWidget(Splitter, 1);
+  StatusIcon = new IconLabel({}, this);
+  StatusIcon->setObjectName(QStringLiteral("pluginManagerStatusIcon"));
   Status = new QLabel(this);
   Status->setObjectName(QStringLiteral("pluginManagerStatus"));
   Status->setTextFormat(Qt::PlainText);
   Status->setProperty("statusLine", true);
   Status->setWordWrap(true);
-  Status->setText(tr("Import a workbench manifest or register a trusted "
-                     "Python processor for Open file."));
+  showStatus(Notice::Hint,
+             tr("Import a workbench manifest or register a trusted "
+                "Python processor for Open file."));
+  auto *Message = new QHBoxLayout;
+  Message->addWidget(StatusIcon, 0, Qt::AlignTop);
+  Message->addWidget(Status, 1);
   auto *Footer = new QHBoxLayout;
-  Footer->addWidget(Status, 1);
+  Footer->addLayout(Message, 1);
+  Footer->setAlignment(Message, Qt::AlignVCenter);
   auto *Close = new QDialogButtonBox(QDialogButtonBox::Close, this);
   connect(Close, &QDialogButtonBox::rejected, this, &QDialog::reject);
   Footer->addWidget(Close);
@@ -277,6 +294,11 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   // is still what the window is for, as its own line of help says.
   leaveWithoutDefaultButton(*this);
   showAsMainAction(*Import);
+
+  // Keep adjacent commands still while browsing enabled and disabled rows.
+  const int DisableWidth = Toggle->sizeHint().width();
+  Toggle->setText(tr("Enable"));
+  Toggle->setMinimumWidth(std::max(DisableWidth, Toggle->sizeHint().width()));
 
   connect(Processor, &QPushButton::clicked, this,
           &PluginManagerDialog::registerProcessor);
@@ -287,9 +309,9 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
       return;
     QString Error;
     if (!this->Services.installPlugin(Path, Error))
-      Status->setText(Error);
+      showStatus(Notice::Error, Error);
     else
-      Status->setText(tr("Plugin imported: %1").arg(Path));
+      showStatus(Notice::Success, tr("Plugin imported: %1").arg(Path));
   });
   connect(Toggle, &QPushButton::clicked, this, [this] {
     if (const auto Path = processorPath(); !Path.isEmpty()) {
@@ -314,16 +336,17 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
     if (Id.isEmpty())
       return;
     this->Services.uninstallPlugin(Id);
-    Status->setText(this->Services.jobs().retiring(Id)
-                        ? tr("Installation removed; active work is stopping.")
-                        : tr("Installation removed. Plugin files and task "
-                             "artifacts are kept."));
+    showStatus(Notice::Success,
+               this->Services.jobs().retiring(Id)
+                   ? tr("Installation removed; active work is stopping.")
+                   : tr("Installation removed. Plugin files and task "
+                        "artifacts are kept."));
   });
   connect(Location, &QPushButton::clicked, this, [this] {
     if (const auto Path = processorPath(); !Path.isEmpty()) {
       if (!QDesktopServices::openUrl(
               QUrl::fromLocalFile(QFileInfo(Path).absolutePath())))
-        Status->setText(tr("Could not open the plugin folder."));
+        showStatus(Notice::Error, tr("Could not open the plugin folder."));
       return;
     }
     const auto Id = selectedId();
@@ -331,7 +354,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
       if (Installation.Id == Id &&
           !QDesktopServices::openUrl(
               QUrl::fromLocalFile(QFileInfo(Installation.Path).absolutePath())))
-        Status->setText(tr("Could not open the plugin folder."));
+        showStatus(Notice::Error, tr("Could not open the plugin folder."));
   });
   connect(Filter, &QLineEdit::textChanged, this,
           &PluginManagerDialog::filterPlugins);
@@ -361,7 +384,7 @@ void PluginManagerDialog::registerProcessor() {
     return;
   const auto Path = QFileInfo(Picked).canonicalFilePath();
   if (!QFileInfo(Path).isFile() || !Path.endsWith(QLatin1String(".py"))) {
-    Status->setText(tr("Choose an existing Python processor file."));
+    showStatus(Notice::Error, tr("Choose an existing Python processor file."));
     return;
   }
   if (Path == Services.bundledZenella()) {
@@ -391,14 +414,16 @@ void PluginManagerDialog::changeProcessor(const QString &Path, bool Enabled,
   const auto &Bundled = Services.bundledZenella();
   const auto Processors = readProcessors(File, Bundled);
   if (!Processors) {
-    Status->setText(tr("Cannot read processor settings: %1").arg(File));
+    showStatus(Notice::Error,
+               tr("Cannot read processor settings: %1").arg(File));
     return;
   }
   const auto Dir = QFileInfo(File).absolutePath();
   QSaveFile Output(File);
   if (!QDir::isAbsolutePath(File) || !QDir().mkpath(Dir) ||
       !Output.open(QIODevice::WriteOnly)) {
-    Status->setText(tr("Cannot write processor settings: %1").arg(File));
+    showStatus(Notice::Error,
+               tr("Cannot write processor settings: %1").arg(File));
     return;
   }
   QJsonArray Updated;
@@ -418,14 +443,25 @@ void PluginManagerDialog::changeProcessor(const QString &Path, bool Enabled,
           .toJson(QJsonDocument::Indented);
   if (Bytes.size() > limits::gui::kEngineClientMaxFrame ||
       Output.write(Bytes) != Bytes.size() || !Output.commit()) {
-    Status->setText(tr("Cannot write processor settings: %1").arg(File));
+    showStatus(Notice::Error,
+               tr("Cannot write processor settings: %1").arg(File));
     return;
   }
   if (!Remove)
     LastVisibleId = Path;
   refresh();
-  Status->setText(tr(
-      "Processor settings saved. They apply the next time you open a file."));
+  showStatus(Notice::Success, tr("Processor settings saved. They apply the "
+                                 "next time you open a file."));
+}
+
+void PluginManagerDialog::showStatus(Notice Kind, const QString &Text) {
+  StatusIcon->setIcon(
+      icon(Kind == Notice::Error     ? QStringLiteral("message_critical")
+           : Kind == Notice::Success ? QStringLiteral("copied")
+                                     : QStringLiteral("message_information")));
+  setStatusTone(*Status,
+                Kind == Notice::Error ? QStringLiteral("error") : QString());
+  setStatusMessage(*Status, *StatusIcon, Text);
 }
 
 void PluginManagerDialog::refresh() {
@@ -458,7 +494,8 @@ void PluginManagerDialog::refresh() {
   const auto &Bundled = Services.bundledZenella();
   const auto Processors = readProcessors(File, Bundled);
   if (!Processors)
-    Status->setText(tr("Cannot read processor settings: %1").arg(File));
+    showStatus(Notice::Error,
+               tr("Cannot read processor settings: %1").arg(File));
   auto AddProcessor = [&](const QString &Path, bool Enabled) {
     const auto Name = Path == Bundled ? QStringLiteral("Zenella")
                                       : QFileInfo(Path).fileName();
@@ -641,10 +678,11 @@ void PluginManagerDialog::changeEnabled(bool Enabled) {
     return;
   QString Error;
   if (!Services.setPluginEnabled(Id, Enabled, Error))
-    Status->setText(Error);
+    showStatus(Notice::Error, Error);
   else
-    Status->setText(Enabled ? tr("Plugin enabled.")
-                            : tr("Plugin disabled. Its installation is kept; "
-                                 "active work is cancelled."));
+    showStatus(Notice::Success,
+               Enabled ? tr("Plugin enabled.")
+                       : tr("Plugin disabled. Its installation is kept; "
+                            "active work is cancelled."));
 }
 } // namespace neverd::gui

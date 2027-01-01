@@ -16,6 +16,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedReturnArguments.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -503,6 +504,11 @@ bool returnsRegisterPairI64(
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Return = Block.Ops[I];
       if (Return.Opcode != NdOp::RETURN)
+        continue;
+      // Filter and cleanup exits return to the runtime, not to the caller
+      // that consumed the two words of this function's result.
+      if (TRI.TheArch == Arch::X86 &&
+          isRegistrationDisplayRuntimeReturn(Func, Return.Addr))
         continue;
       // A projected subregister return (e.g. AL after copying a
       // predicate from EDX) is not the low word of an integer pair.

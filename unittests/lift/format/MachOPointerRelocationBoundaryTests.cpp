@@ -31,6 +31,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
@@ -65,6 +66,14 @@ public:
                                     const MedFunc &Func, uint64_t Value) {
     Emitter.CurMedFunc = &Func;
     return Emitter.constUsedAsPointer(Value);
+  }
+
+  static size_t callClobberHashCount(const MedLLVMEmitter &Emitter) {
+    using Key = decltype(Emitter.CallClobberIndex)::key_type;
+    std::set<unsigned> Hashes;
+    for (const auto &Entry : Emitter.CallClobberIndex)
+      Hashes.insert(llvm::DenseMapInfo<Key>::getHashValue(Entry.first));
+    return Hashes.size();
   }
 
   static const MedCallClobber *callClobber(MedLLVMEmitter &Emitter,
@@ -147,6 +156,10 @@ public:
     return Emitter.AddressProvenanceWork.IndexedBaseNodes;
   }
 
+  static uint64_t scalarReachNodes(const MedLLVMEmitter &Emitter) {
+    return Emitter.AddressProvenanceWork.ScalarReachNodes;
+  }
+
   static uint64_t fragmentReloadProofs(const MedLLVMEmitter &Emitter) {
     return Emitter.AddressProvenanceWork.FragmentReloadProofs;
   }
@@ -169,6 +182,10 @@ public:
   frameReloadSourceWork(const MedLLVMEmitter &Emitter) {
     const auto &Work = Emitter.FrameReloadSourceWork;
     return {Work.Queries, Work.Builds, Work.Hits, Work.IndexBuilds};
+  }
+
+  static size_t frameDomainSiteCount(const MedLLVMEmitter &Emitter) {
+    return Emitter.FrameDomainSites ? Emitter.FrameDomainSites->size() : 0;
   }
 
   static size_t frameReloadSourceCacheSize(const MedLLVMEmitter &Emitter) {
@@ -279,6 +296,12 @@ public:
     Emitter.TargetArch = TargetArch;
     Emitter.TargetFormat = Format;
     Emitter.CurMedFunc = &Func;
+  }
+
+  static bool codeIdentity(MedLLVMEmitter &Emitter, llvm::Module &Module,
+                           const MedVar &Value, bool IncludeLayout) {
+    Emitter.Mod = &Module;
+    return Emitter.codeIdentityOccurrenceMayRelocate(Value, IncludeLayout);
   }
 
   static bool frameReloadIsInitializedOnAllPaths(MedLLVMEmitter &Emitter,
@@ -504,7 +527,7 @@ public:
 
   static std::pair<bool, size_t> frameAddressWalk(MedLLVMEmitter &Emitter,
                                                   const MedVar &Value) {
-    llvm::DenseSet<std::pair<int64_t, int>> Visited;
+    llvm::DenseSet<MedLLVMEmitter::SSAValueKey> Visited;
     const bool Result = Emitter.frameAddressRec(Value, Visited);
     return {Result, Visited.size()};
   }
@@ -24393,6 +24416,43 @@ TEST(LLVMCodePointerInvariantBoundary,
 }
 
 TEST(LLVMCodePointerInvariantBoundary,
+     KeepsLayoutAndScalarRolesSeparateAcrossACachedCycle) {
+  const BinaryImage Image = makeChainedImage();
+  ASSERT_TRUE(Image.hasExecutableCodeOwnerAt(CodeVA));
+  llvm::LLVMContext Context;
+  llvm::Module Module("occurrences", Context);
+  for (bool LayoutFirst : {true, false}) {
+    SCOPED_TRACE(LayoutFirst);
+    MedFunc Func = makeLongExactIdentityRecurrence(
+        Arch::AArch64, LongExactIdentitySink::Return);
+    ASSERT_EQ(Func.Blocks.size(), 3u);
+    ASSERT_EQ(Func.Blocks[1].Phis.size(), 1u);
+    const PhiNode &Phi = Func.Blocks[1].Phis.front();
+    ASSERT_EQ(Phi.Args.size(), 2u);
+    const MedVar &Seed = Phi.Args.front().second;
+    const MedVar &Backedge = Phi.Args.back().second;
+    MedVar Scalar = Seed;
+    Scalar.Provenance = ConstantAddressProvenance::Scalar;
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, Func, Image,
+                                                    Image.Arch, Image.Format);
+    auto Query = [&](const MedVar &Value, bool Layout) {
+      return MedLLVMProvenanceTestPeer::codeIdentity(Emitter, Module, Value,
+                                                     Layout);
+    };
+    for (bool Layout : {LayoutFirst, !LayoutFirst, LayoutFirst}) {
+      // Give the cycle a cached leaf and query it from both directions.
+      // Only the broad role can use an executable mapping as evidence.
+      EXPECT_FALSE(Query(Scalar, Layout));
+      EXPECT_EQ(Query(Seed, Layout), Layout);
+      EXPECT_EQ(Query(Backedge, Layout), Layout);
+      EXPECT_EQ(Query(Phi.Output, Layout), Layout);
+      EXPECT_FALSE(Query(Scalar, Layout));
+    }
+  }
+}
+
+TEST(LLVMCodePointerInvariantBoundary,
      PreservesExactIdentityThroughLongPureForwardRecurrenceAcrossFormats) {
   for (BinaryFormat Format :
        {BinaryFormat::MachO, BinaryFormat::ELF, BinaryFormat::COFF})
@@ -24780,19 +24840,25 @@ TEST(LLVMCodePointerInvariantBoundary,
         }
         EXPECT_TRUE(SawExitPhiInitializer);
 
-        bool ReturnLoadsExitPhi = false;
-        for (const llvm::StoreInst *Store : Stores) {
-          if (Store->getPointerOperand()->stripPointerCasts() !=
-              ReturnLoad->getPointerOperand()->stripPointerCasts())
-            continue;
-          const auto *SourceLoad =
-              llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
-          ReturnLoadsExitPhi |=
-              SourceLoad &&
-              SourceLoad->getPointerOperand()->stripPointerCasts() ==
-                  ExitPhiSlot;
+        // A full-width copy may be bypassed at return. Trace the load
+        // back to the exit PHI in either shape, never to the loop header
+        // (one step behind) or just the last addition (absent at zero).
+        const llvm::Value *ReturnSlot =
+            ReturnLoad->getPointerOperand()->stripPointerCasts();
+        const llvm::LoadInst *ExitLoad = ReturnLoad;
+        if (ReturnSlot != ExitPhiSlot) {
+          ExitLoad = nullptr;
+          for (const llvm::StoreInst *Store : Stores) {
+            if (Store->getPointerOperand()->stripPointerCasts() != ReturnSlot)
+              continue;
+            ASSERT_EQ(ExitLoad, nullptr);
+            ExitLoad = llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
+            ASSERT_NE(ExitLoad, nullptr);
+          }
+          ASSERT_NE(ExitLoad, nullptr);
         }
-        EXPECT_TRUE(ReturnLoadsExitPhi);
+        EXPECT_EQ(ExitLoad->getPointerOperand()->stripPointerCasts(),
+                  ExitPhiSlot);
       }
 }
 
@@ -25408,17 +25474,22 @@ TEST(LLVMCodePointerInvariantBoundary,
     Bypass,
     Exceptional,
     Independent,
-    ImageRoot
+    ImageRoot,
+    IndependentIndex
   };
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
-      for (unsigned Count : {1u, 4u})
+      for (const auto &[Count, InRegister] :
+           {std::pair{1u, false}, std::pair{4u, false}, std::pair{1u, true},
+            std::pair{4u, true}})
         for (Case C :
              {Case::Valid, Case::UpdatedGuard, Case::EqualExit, Case::BadStep,
               Case::BadGuard, Case::WrongSSA, Case::Narrow, Case::Zero,
               Case::AddressCount, Case::MissingArm, Case::Bypass,
-              Case::Exceptional, Case::Independent, Case::ImageRoot}) {
+              Case::Exceptional, Case::Independent, Case::ImageRoot,
+              Case::IndependentIndex}) {
+          SCOPED_TRACE(InRegister);
           SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                        formatTraceName(Format) + "/" + std::to_string(Count) +
                        "/" + std::to_string(static_cast<int>(C)));
@@ -25498,12 +25569,27 @@ TEST(LLVMCodePointerInvariantBoundary,
             F.Blocks[B].Ops.push_back(O);
           };
           op(0, NdOp::BRANCH, {}, {n(0x140)});
-          op(1, NdOp::INT_MULT, v(2), {v(0), n(Width)});
-          op(1, NdOp::INT_ADD, v(3),
+          MedVar Index = v(0);
+          if (C == Case::IndependentIndex) {
+            // The loop count does not constrain a separate caller-supplied
+            // index. The loader still fixes the words of that table.
+            Index = v(8);
+            Index.Kind = MedVar::Param;
+            Index.SSAVer = 0;
+            Index.RegOff = kNoParamReg;
+            F.Params.push_back(Index);
+          }
+          MedVar Address = v(3);
+          if (InRegister) {
+            Address.Kind = MedVar::Reg;
+            Address.RegOff = getTargetRegInfo(A).IntReturnReg;
+          }
+          op(1, NdOp::INT_MULT, v(2), {Index, n(Width)});
+          op(1, NdOp::INT_ADD, Address,
              {MedVar::makeConst(Data.VA, Width,
                                 ConstantAddressProvenance::DataAddress),
               v(2)});
-          op(1, NdOp::LOAD, v(4), {v(3)});
+          op(1, NdOp::LOAD, v(4), {Address});
           op(1, NdOp::INDIR_CALL, {}, {v(4)});
           op(1, NdOp::INT_SUB, v(1), {v(0), n(C == Case::BadStep ? 2 : 1)});
           MedVar Compared = C == Case::UpdatedGuard ? v(1) : v(0);
@@ -25542,7 +25628,8 @@ TEST(LLVMCodePointerInvariantBoundary,
               {F, Callee}, Context, "countdown-table", A, {}, &Image, Format);
           const std::string Diagnostic = testing::internal::GetCapturedStderr();
           const bool Expected = C == Case::Valid || C == Case::UpdatedGuard ||
-                                C == Case::EqualExit;
+                                C == Case::EqualExit ||
+                                C == Case::IndependentIndex;
           EXPECT_EQ(M != nullptr, Expected) << Diagnostic;
           if (M)
             expectValidModule(*M);
@@ -28964,6 +29051,70 @@ struct FrameSlotProofFixture {
   }
 };
 
+TEST(LLVMFrameSlotProof, IndexedFrameAuditsReuseSitesAcrossScalarOffsets) {
+  for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (NdOp Writer : {NdOp::STORE, NdOp::ATOMIC_XCHG, NdOp::ATOMIC_ADD,
+                        NdOp::ATOMIC_CMPXCHG}) {
+      SCOPED_TRACE(static_cast<unsigned>(TargetArch));
+      SCOPED_TRACE(static_cast<unsigned>(Writer));
+      FrameSlotProofFixture F(TargetArch);
+      F.SP.SSAVer = 0;
+      MedVar Index = F.temp();
+      Index.Kind = MedVar::Param;
+      Index.SSAVer = 0;
+      F.Func.Params = {Index};
+      auto Scalar = [&](uint64_t Value) {
+        return MedVar::makeConst(Value, F.Width,
+                                 ConstantAddressProvenance::Scalar);
+      };
+      F.op(0, NdOp::COPY, F.SP, {F.SP});
+      const MedVar Address = F.temp();
+      F.op(0, NdOp::INT_ADD, Address, {F.SP, Index});
+      F.op(0, NdOp::STORE, {}, {F.SP, Scalar(7)});
+      std::vector<MedVar> Values;
+      for (unsigned I = 0; I < 12; ++I) {
+        const MedVar Slot = F.temp();
+        F.op(0, NdOp::INT_ADD, Slot, {Address, Scalar(I)});
+        MedVar Byte = F.temp();
+        Byte.Size = 1;
+        F.op(0, NdOp::LOAD, Byte, {Slot});
+        Values.push_back(Byte);
+      }
+      // Every load must see even a later, potentially aliasing writer.
+      const int Next = F.addBlock();
+      F.edge(0, Next);
+      if (Writer == NdOp::STORE)
+        F.op(Next, Writer, {}, {Address, Scalar(1)});
+      else if (Writer == NdOp::ATOMIC_CMPXCHG)
+        F.op(Next, Writer, F.temp(), {Address, Scalar(7), Scalar(1)});
+      else
+        F.op(Next, Writer, F.temp(), {Address, Scalar(1)});
+      F.op(Next, NdOp::RETURN, {}, {Values.back()});
+
+      BinaryImage Image;
+      Image.Arch = TargetArch;
+      Image.Format = BinaryFormat::ELF;
+      Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      MedLLVMEmitter Emitter;
+      using Peer = MedLLVMProvenanceTestPeer;
+      Peer::prepareFreshAnalysis(Emitter, F.Func, Image, TargetArch,
+                                 Image.Format);
+      for (const auto &V : Values)
+        EXPECT_EQ(Peer::stableOffset(Emitter, V, nullptr),
+                  Writer == NdOp::STORE);
+      EXPECT_EQ(std::get<3>(Peer::frameReloadSourceWork(Emitter)), 1u);
+      // Only the two writers can affect these reloads. Invalidating the
+      // proof must discard their locations together with the load sites.
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 2u);
+      Peer::invalidateFeasibleEdgeDependentCaches(Emitter);
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 0u);
+      EXPECT_EQ(Peer::stableOffset(Emitter, Values.front(), nullptr),
+                Writer == NdOp::STORE);
+      EXPECT_EQ(Peer::frameDomainSiteCount(Emitter), 2u);
+      EXPECT_EQ(std::get<3>(Peer::frameReloadSourceWork(Emitter)), 2u);
+    }
+}
+
 TEST(LLVMFrameSlotProof, EscapedDomainStopsBeforeAuditingUnrelatedStores) {
   for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (bool ThroughCall : {false, true})
@@ -29022,6 +29173,52 @@ TEST(LLVMFrameSlotProof, EscapedDomainStopsBeforeAuditingUnrelatedStores) {
         EXPECT_EQ(MedLLVMProvenanceTestPeer::recurrenceNodeWork(Emitter).second,
                   0u);
       }
+}
+
+TEST(LLVMFrameSlotProof, LocalReloadStartsAtTheMostRecentStore) {
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    FrameSlotProofFixture F(Target);
+    constexpr unsigned Count = 128;
+    const auto Word = [&](unsigned N) {
+      return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+    };
+    const auto Byte =
+        MedVar::makeConst(0, 1, ConstantAddressProvenance::Scalar);
+    F.SP.SSAVer = 0;
+    F.Func.FrameSize = (Count + 1) * F.Width;
+    const auto Other = F.temp();
+    F.op(0, NdOp::INT_SUB, Other, {F.SP, Word(F.Width)});
+    auto &Ops = F.Func.Blocks.front().Ops;
+    std::vector<size_t> Reads;
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto Slot = F.temp();
+      F.op(0, NdOp::INT_SUB, Slot, {F.SP, Word((I + 2) * F.Width)});
+      F.op(0, NdOp::STORE, {}, {Slot, Byte});
+      F.op(0, NdOp::STORE, {}, {Slot, Word(I)});
+      F.op(0, NdOp::STORE, {}, {Other, Word(I + 1)});
+      Reads.push_back(Ops.size());
+      F.op(0, NdOp::LOAD, F.temp(), {Slot});
+      F.op(0, NdOp::STORE, {}, {Slot, Byte});
+      F.op(0, NdOp::LOAD, F.temp(), {Slot});
+    }
+    MedLLVMEmitter E;
+    std::vector<MedVar> Sources;
+    for (unsigned I = 0; I < Count; ++I) {
+      SCOPED_TRACE(I);
+      ASSERT_TRUE(MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+          E, F.Func, Target, Ops[Reads[I]], Sources));
+      ASSERT_EQ(Sources.size(), 1u);
+      EXPECT_EQ(Sources.front(), Word(I));
+      EXPECT_FALSE(MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+          E, F.Func, Target, Ops[Reads[I] + 2], Sources));
+      EXPECT_TRUE(Sources.empty());
+    }
+    // Counting canonical slot queries includes cache hits. Visiting every
+    // earlier store again for each reload would be quadratic.
+    const auto [Nodes, Hits] = MedLLVMProvenanceTestPeer::frameSlotWork(E);
+    EXPECT_LT(Nodes + Hits, Count * 32u);
+  }
 }
 
 TEST(LLVMFrameSlotProof, LocalReloadQueriesShareTheLoadAddressIndex) {
@@ -29088,6 +29285,297 @@ TEST(LLVMFrameSlotProof, LocalReloadQueriesShareTheLoadAddressIndex) {
       EXPECT_FALSE(MedLLVMProvenanceTestPeer::slotReloadUsedLocally(
           Emitter, Addresses.front()));
     }
+}
+
+TEST(LLVMFrameSlotProof, AnUnobservedSpillCanForwardTheReturnedAddress) {
+  enum class Use {
+    Return,
+    Dereference,
+    ExtraRead,
+    Overlap,
+    AtomicRead,
+    InteriorEscape,
+    ViaCall,
+    ViaPhi,
+    UpperByte,
+    SavedInterior,
+    CallerSlot,
+    AcrossEntry,
+    BelowFrame,
+    PartialWrite,
+    Escaped,
+    MissingDefinition,
+    ReplacedValue,
+  };
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (Use Kind :
+         {Use::Return, Use::Dereference, Use::ExtraRead, Use::Overlap,
+          Use::AtomicRead, Use::InteriorEscape, Use::ViaCall, Use::ViaPhi,
+          Use::UpperByte, Use::SavedInterior, Use::CallerSlot, Use::AcrossEntry,
+          Use::BelowFrame, Use::PartialWrite, Use::Escaped,
+          Use::MissingDefinition, Use::ReplacedValue}) {
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(static_cast<int>(Kind));
+      FrameSlotProofFixture F(Target);
+      F.SP.SSAVer = 0;
+      F.Func.FrameSize = 2 * F.Width;
+      const MedVar First = F.temp(), Last = F.temp();
+      const auto Number = [&](uint64_t N) {
+        return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+      };
+      F.op(0, NdOp::INT_SUB, First,
+           {F.SP, Number(F.Func.FrameSize + (Kind == Use::BelowFrame))});
+      if (Kind == Use::CallerSlot)
+        F.op(0, NdOp::INT_ADD, Last, {F.SP, Number(F.Width)});
+      else
+        F.op(0, NdOp::INT_SUB, Last,
+             {F.SP, Number(F.Width - (Kind == Use::AcrossEntry))});
+      const int Left = F.addBlock(), Right = F.addBlock(), Join = F.addBlock();
+      F.edge(0, Left);
+      F.edge(0, Right);
+      F.edge(Left, Join);
+      F.edge(Right, Join);
+      const MedVar Data = MedVar::makeConst(0x403010, F.Width,
+                                            ConstantAddressProvenance::Address);
+      F.op(Left, NdOp::STORE, {}, {First, Data});
+      if (Kind != Use::MissingDefinition) {
+        MedVar Runtime = F.temp();
+        F.op(Right, NdOp::CALL, Runtime, {Number(0x401000)});
+        F.op(Right, NdOp::STORE, {}, {First, Runtime});
+      }
+      const MedVar Picked = F.temp(), Result = F.temp();
+      F.op(Join, NdOp::LOAD, Picked, {First});
+      F.op(Join, NdOp::STORE, {}, {Last, Picked});
+      if (Kind == Use::ExtraRead)
+        F.op(Join, NdOp::LOAD, F.temp(), {Last});
+      if (Kind == Use::Overlap) {
+        const MedVar At = F.temp();
+        F.op(Join, NdOp::INT_ADD, At, {Last, Number(1)});
+        F.op(Join, NdOp::LOAD, F.temp(), {At});
+      }
+      if (Kind == Use::PartialWrite)
+        F.op(Join, NdOp::STORE, {}, {Last, MedVar::makeConst(0, 1)});
+      if (Kind == Use::Escaped)
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), Last});
+      if (Kind == Use::ReplacedValue)
+        F.op(Join, NdOp::STORE, {}, {Last, Number(0)});
+      F.op(Join, NdOp::LOAD, Result, {Last});
+      if (Kind == Use::AtomicRead) {
+        F.op(Join, NdOp::ATOMIC_XCHG, F.temp(), {Last, Number(1)});
+        F.Func.Blocks[Join].Ops.back().MemoryOrdering =
+            NdMemoryOrdering::Relaxed;
+      }
+      if (Kind == Use::InteriorEscape || Kind == Use::ViaCall) {
+        const MedVar Arg = F.temp();
+        if (Kind == Use::InteriorEscape)
+          F.op(Join, NdOp::INT_ADD, Arg, {First, Number(1)});
+        else
+          F.op(Join, NdOp::COPY, Arg, {Result});
+        MedCallInfo Call;
+        Call.BlockId = Join;
+        Call.OpIdx = F.Func.Blocks[Join].Ops.size();
+        Call.TargetAddr = 0x401100;
+        Call.Args = {Arg};
+        F.op(Join, NdOp::CALL, {}, {Number(Call.TargetAddr)});
+        F.Func.CallInfos.push_back(std::move(Call));
+      }
+      if (Kind == Use::Dereference)
+        F.op(Join, NdOp::LOAD, F.temp(), {Result});
+      if (Kind == Use::UpperByte) {
+        auto Byte = F.temp();
+        Byte.Size = 1;
+        F.op(Join, NdOp::SUBBYTES, Byte, {Picked, Number(1)});
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), Byte});
+      }
+      if (Kind == Use::SavedInterior) {
+        const auto At = F.temp();
+        F.op(Join, NdOp::INT_ADD, At, {Last, Number(1)});
+        F.op(Join, NdOp::STORE, {}, {Number(0x405000), At});
+      }
+      int Exit = Join;
+      if (Kind == Use::ViaPhi) {
+        Exit = F.addBlock();
+        F.edge(Join, Exit);
+        const MedVar Merged = F.temp();
+        F.Func.Blocks[Exit].Phis.push_back({Merged, {{Join, Picked}}});
+        F.op(Exit, NdOp::LOAD, F.temp(), {Merged});
+      }
+      F.op(Exit, NdOp::RETURN, {}, {Result});
+      BinaryImage Image;
+      Image.Arch = Target;
+      Image.Format = BinaryFormat::COFF;
+      Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      MedLLVMEmitter Emitter;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, F.Func, Image,
+                                                      Target, Image.Format);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::slotReloadUsedLocally(Emitter, First),
+          Kind != Use::Return);
+    }
+}
+
+TEST(LLVMFrameSlotProof, OnlyDirectPointerArgumentsEscapeAtAnExplicitCall) {
+  enum class Use {
+    Pointer,
+    Indirect,
+    Unknown,
+    Integer,
+    Target,
+    Narrow,
+    Extended,
+    AlsoLocal,
+    AlsoPhi,
+    NoSSA,
+    Caller,
+    Aliased,
+    Escaped,
+    Incomplete,
+    Conflict,
+    Mismatch,
+    Unbound,
+    ImplicitUse,
+    Dead,
+  };
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (Use Kind :
+         {Use::Pointer, Use::Indirect, Use::Unknown, Use::Integer, Use::Target,
+          Use::Narrow, Use::Extended, Use::AlsoLocal, Use::AlsoPhi, Use::NoSSA,
+          Use::Caller, Use::Aliased, Use::Escaped, Use::Incomplete,
+          Use::Conflict, Use::Mismatch, Use::Unbound, Use::ImplicitUse,
+          Use::Dead}) {
+      SCOPED_TRACE(static_cast<unsigned>(Target));
+      SCOPED_TRACE(static_cast<unsigned>(Kind));
+      FrameSlotProofFixture F(Target);
+      F.Func.SkippedSSA = Kind == Use::NoSSA;
+      F.SP.SSAVer = 0;
+      F.Func.FrameSize = F.Width;
+      const MedVar Address = F.temp();
+      const auto Number = [&](uint64_t N) {
+        return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+      };
+      F.op(0, Kind == Use::Caller ? NdOp::INT_ADD : NdOp::INT_SUB, Address,
+           {F.SP, Number(F.Width)});
+      const MedVar Data = MedVar::makeConst(
+          0x403010, F.Width, ConstantAddressProvenance::DataAddress);
+      if (Kind != Use::Incomplete)
+        F.op(0, NdOp::STORE, {}, {Address, Data});
+      MedVar Word = F.temp();
+      if (Kind == Use::Narrow || Kind == Use::Extended)
+        Word.Size /= 2;
+      F.op(0, NdOp::LOAD, Word, {Address});
+      MedVar Argument = Word;
+      if (Kind == Use::Extended) {
+        Argument = F.temp();
+        F.op(0, NdOp::INT_ZEXT, Argument, {Word});
+      }
+      const bool Indirect = Kind == Use::Indirect || Kind == Use::Target;
+      const MedVar Callee = Indirect ? (Kind == Use::Target ? Word : F.temp())
+                                     : MedVar::makeConst(0x4000, F.Width);
+      const MedVar First = Kind == Use::Escaped ? Address : Number(0);
+      F.op(0, Indirect ? NdOp::INDIR_CALL : NdOp::CALL, F.temp(),
+           {Callee, First, Argument});
+      auto &Call = F.Func.Blocks[0].Ops.back();
+      Call.Dead = Kind == Use::Dead;
+      Call.ExactArguments = Kind != Use::Unknown;
+      Call.ExactPointerInputs = Kind == Use::Integer ? 1 : 2;
+      if (Kind == Use::Conflict)
+        Call.ExactFloatInputs = Call.ExactPointerInputs;
+      auto &Info = F.Func.CallInfos.emplace_back();
+      Info.BlockId = 0;
+      Info.OpIdx = F.Func.Blocks[0].Ops.size() - 1;
+      Info.Args = {First, Kind == Use::Mismatch ? First : Argument};
+      Info.IsIndirect = Indirect;
+      if (Kind == Use::Unbound)
+        F.Func.CallInfos.clear();
+      if (Kind == Use::ImplicitUse) {
+        F.op(0, NdOp::CALL, F.temp(), {Callee});
+        auto &Other = F.Func.CallInfos.emplace_back();
+        Other.BlockId = 0;
+        Other.OpIdx = F.Func.Blocks[0].Ops.size() - 1;
+        Other.Args = {Word};
+      }
+      if (Kind == Use::AlsoLocal)
+        F.op(0, NdOp::LOAD, F.temp(), {Word});
+      if (Kind == Use::Aliased) {
+        const MedVar Inside = F.temp();
+        F.op(0, NdOp::INT_ADD, Inside, {Address, Number(1)});
+        MedVar Byte = F.temp();
+        Byte.Size = 1;
+        F.op(0, NdOp::LOAD, Byte, {Inside});
+      }
+      if (Kind == Use::AlsoPhi) {
+        const int Next = F.addBlock();
+        F.edge(0, Next);
+        const MedVar Through = F.temp();
+        F.Func.Blocks[Next].Phis.push_back({Through, {{0, Word}}});
+        F.op(Next, NdOp::LOAD, F.temp(), {Through});
+      }
+
+      BinaryImage Image;
+      Image.Arch = Target;
+      Image.Format = BinaryFormat::COFF;
+      Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      MedLLVMEmitter Emitter;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, F.Func, Image,
+                                                      Target, Image.Format);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::slotReloadUsedLocally(Emitter, Address),
+          Kind != Use::Pointer && Kind != Use::Indirect);
+    }
+}
+
+TEST(LLVMFrameSlotProof, PointerArgumentReadsShareOneFrameScan) {
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    FrameSlotProofFixture F(Target);
+    constexpr unsigned Count = 64;
+    F.SP.SSAVer = 0;
+    F.Func.FrameSize = Count * F.Width;
+    const auto Number = [&](uint64_t N) {
+      return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+    };
+    const MedVar Data = MedVar::makeConst(
+        0x403010, F.Width, ConstantAddressProvenance::DataAddress);
+    const auto Callee = MedVar::makeConst(0x4000, F.Width);
+    std::vector<MedVar> Slots;
+    for (unsigned I = 0; I < Count; ++I) {
+      const MedVar Address = F.temp(), Word = F.temp();
+      Slots.push_back(Address);
+      F.op(0, NdOp::INT_SUB, Address, {F.SP, Number((I + 1) * F.Width)});
+      F.op(0, NdOp::STORE, {}, {Address, Data});
+      F.op(0, NdOp::LOAD, Word, {Address});
+      F.op(0, NdOp::CALL, F.temp(), {Callee, Word});
+      auto &Call = F.Func.Blocks[0].Ops.back();
+      Call.ExactArguments = true;
+      Call.ExactPointerInputs = 1;
+      auto &Info = F.Func.CallInfos.emplace_back();
+      Info.BlockId = 0;
+      Info.OpIdx = F.Func.Blocks[0].Ops.size() - 1;
+      Info.Args = {Word};
+    }
+    // Read a second time at an exact boundary, straddle two words in
+    // reverse offset order, and observe a different word atomically.
+    F.op(0, NdOp::LOAD, F.temp(), {Slots.front()});
+    const auto Inside = F.temp();
+    F.op(0, NdOp::INT_ADD, Inside, {Slots[4], Number(1)});
+    F.op(0, NdOp::LOAD, F.temp(), {Inside});
+    F.op(0, NdOp::ATOMIC_XCHG, F.temp(), {Slots[7], Number(0)});
+
+    BinaryImage Image;
+    Image.Arch = Target;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = F.Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+    MedLLVMEmitter E;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(E, F.Func, Image, Target,
+                                                    Image.Format);
+    for (unsigned I = 0; I < Count; ++I) {
+      SCOPED_TRACE(I);
+      EXPECT_EQ(MedLLVMProvenanceTestPeer::slotReloadUsedLocally(E, Slots[I]),
+                I == 0 || I == 3 || I == 4 || I == 7);
+    }
+    const auto [Nodes, Hits] = MedLLVMProvenanceTestPeer::frameSlotWork(E);
+    EXPECT_LT(Nodes + Hits, Count * 32u);
+  }
 }
 
 TEST(LLVMFrameSlotProof, LocalReloadUsesKeepForwardingAndValueIdentity) {
@@ -29203,6 +29691,9 @@ TEST(LLVMCallClobberIndex, RepeatedQueriesVisitEachRecordOnce) {
     EXPECT_EQ(MedLLVMProvenanceTestPeer::callClobberRecordsIndexed(Emitter),
               Records);
   }
+  // All records use version one. Dropping the ID while hashing still gives
+  // the right answers, but turns the repeated probes into linear scans.
+  EXPECT_GT(MedLLVMProvenanceTestPeer::callClobberHashCount(Emitter), 1u);
 }
 
 TEST(LLVMCallClobberIndex, KeepsViewsDuplicatesAndFullWidthCallIds) {
@@ -31085,6 +31576,43 @@ TEST(LLVMFrameSlotProof, ReachingStoreIterationsReuseOnlyIdenticalFootprints) {
             MedLLVMProvenanceTestPeer::recurrenceNodeWork(Reaching).second,
             SingleWork);
     }
+  }
+}
+
+TEST(LLVMDataPointerInvariantBoundary,
+     SharedScalarPhisDoNotRequirePathBudgetExhaustion) {
+  constexpr unsigned Levels = 16;
+  for (Arch TargetArch : {Arch::M68K, Arch::X86, Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(TargetArch));
+    FrameSlotProofFixture F(TargetArch);
+    BinaryImage Image;
+    Image.Arch = TargetArch;
+    Image.Format = BinaryFormat::ELF;
+    MedVar Input = F.temp();
+    Input.Kind = MedVar::Param;
+    Input.SSAVer = 0;
+    F.Func.Params = {Input};
+    F.Address = Input;
+    F.diamonds(Levels);
+    F.op(F.Func.Blocks.back().Id, NdOp::RETURN, {}, {F.Address});
+
+    MedLLVMEmitter Emitter;
+    MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Emitter, F.Func, Image,
+                                                    TargetArch, Image.Format);
+    EXPECT_TRUE(
+        MedLLVMProvenanceTestPeer::stableOffset(Emitter, F.Address, nullptr));
+    const auto [PathNodes, GraphNodes] =
+        MedLLVMProvenanceTestPeer::stableOffsetNodeWork(Emitter);
+    // Each diamond adds two computations and one acyclic PHI. Its inputs
+    // share a completed proof of the previous level.
+    EXPECT_LE(PathNodes, 4 * Levels + 1);
+    EXPECT_EQ(GraphNodes, 0u);
+    // The two inputs of the outer join cover every earlier diamond.
+    // Checking each earlier PHI against its own inputs again is quadratic.
+    EXPECT_LE(MedLLVMProvenanceTestPeer::scalarReachNodes(Emitter),
+              3u * Levels);
+    EXPECT_FALSE(
+        MedLLVMProvenanceTestPeer::stableOffset(Emitter, F.Address, &Input));
   }
 }
 

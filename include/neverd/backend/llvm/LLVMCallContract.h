@@ -35,6 +35,10 @@ class Value;
 namespace neverd {
 inline constexpr llvm::StringLiteral
     LLVMArgumentBanksAttribute("neverd.argument-banks");
+/// Marks an indirect call that passes exactly the arguments a signature of its
+/// own states, whatever the type of the pointer it goes through.
+inline constexpr llvm::StringLiteral
+    LLVMStatedArguments("neverd.stated-arguments");
 class LLVMSourceMap;
 std::optional<std::pair<unsigned, unsigned>>
 getLLVMArgumentBanks(const llvm::Function &Function);

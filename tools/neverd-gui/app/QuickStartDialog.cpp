@@ -8,11 +8,13 @@
 #include "Icons.h"
 #include "InputFormat.h"
 #include "ItemViewActivation.h"
+#include "KeepTranslated.h"
 #include "Language.h"
 #include "ScreenRoom.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -35,6 +37,7 @@
 #include <QShortcut>
 #include <QStyle>
 #include <QStyledItemDelegate>
+#include <QTextBoundaryFinder>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -57,6 +60,8 @@ constexpr int KeyPixels = 11;
 constexpr int BadgePixels = 10;
 /// Keep the two lines of an action or file closer than neighboring rows.
 constexpr int LineGap = 2;
+/// The heading and the first file badge share a leading edge.
+constexpr int RecentInset = 12;
 
 enum RecentRole {
   PathRole = Qt::UserRole,
@@ -64,6 +69,7 @@ enum RecentRole {
   BadgeRole,
   WhenRole,
   MissingRole,
+  OpenedRole,
 };
 
 QColor chrome(const char *name) {
@@ -227,24 +233,43 @@ protected:
 /// The way Enter takes keeps its mark even under the pointer.
 class StartButton final : public QPushButton {
 public:
-  StartButton(QString glyphName, const char *glyphTone, const QString &title,
-              const QString &description, QString key, QWidget *parent)
-      : QPushButton(title, parent), glyph_(std::move(glyphName)),
-        glyphTone_(glyphTone), key_(std::move(key)),
-        title_(withoutMnemonic(title)), description_(description) {
+  StartButton(QString glyphName, const char *glyphTone, QWidget *parent)
+      : QPushButton(parent), glyph_(std::move(glyphName)),
+        glyphTone_(glyphTone) {
     setObjectName(QStringLiteral("quickStartAction"));
     setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setFixedHeight(::neverd::limits::gui_config::kQuickStartDialogActionHeight);
-    setAccessibleDescription(description);
+    connect(shortcut_, &QShortcut::activated, this, &QPushButton::click);
+  }
+
+  // The letter without Alt follows the translated mnemonic on the keycap.
+  void setLabels(const QString &title, const QString &description,
+                 QChar fallback) {
+    setText(title);
+    title_ = withoutMnemonic(title);
+    description_ = description;
+    key_ = accessKey(title, fallback);
+    shortcut_->setKey(QKeySequence(key_));
+    showDescription();
+    updateGeometry();
+  }
+
+  // Previous may open a picker instead of a file. Keep its usual description
+  // in the width calculation so changing the selection never moves the panes.
+  void showDescription(const QString &alternative = {}) {
+    setAccessibleDescription(alternative.isEmpty() ? description_
+                                                   : alternative);
+    update();
   }
 
   /// Wide enough to show the title, the description and the key cap whole.
   /// Painting elides by the text's fractional width, so the width rounds up
   /// and keeps a pixel more.
   QSize sizeHint() const override {
-    const QFontMetricsF title(sized(font(), TitlePixels, QFont::Medium));
+    // Reserve the Return target's weight even while another action has it.
+    const QFontMetricsF title(sized(font(), TitlePixels, QFont::DemiBold));
     const QFontMetricsF body(sized(font(), BodyPixels));
     const int text = static_cast<int>(
         std::ceil(std::max(title.horizontalAdvance(title_),
@@ -348,7 +373,8 @@ protected:
     const int width =
         cap.left() -
         ::neverd::limits::gui_config::kQuickStartDialogActionPadding - left;
-    const QFont titleFont = sized(font(), TitlePixels, QFont::Medium);
+    const QFont titleFont = sized(
+        font(), TitlePixels, defaultAction ? QFont::DemiBold : QFont::Medium);
     const QFont bodyFont = sized(font(), BodyPixels);
     const QFontMetrics titleMetrics(titleFont), bodyMetrics(bodyFont);
     int top =
@@ -364,7 +390,7 @@ protected:
     painter.drawText(
         visual(QRect(left, top, width, bodyMetrics.height())),
         Qt::AlignLeft | Qt::AlignVCenter,
-        bodyMetrics.elidedText(description_, Qt::ElideRight, width));
+        bodyMetrics.elidedText(accessibleDescription(), Qt::ElideRight, width));
   }
 
 private:
@@ -376,6 +402,7 @@ private:
   HoverFade hover_{*this};
   QString glyph_;
   const char *glyphTone_;
+  QShortcut *shortcut_ = new QShortcut(this);
   QString key_, title_, description_;
 };
 
@@ -394,32 +421,48 @@ public:
              const QModelIndex &index) const override {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
+    const auto &theme = Theme::instance();
     const bool selected = option.state & QStyle::State_Selected;
-    const bool hovered = option.state & QStyle::State_MouseOver;
+    const bool reversed = selected && theme.highContrast();
+    const bool hovered = (option.state & QStyle::State_Enabled) &&
+                         (option.state & QStyle::State_MouseOver);
     const bool missing = index.data(MissingRole).toBool();
-    if (selected || hovered) {
-      painter->setPen(Qt::NoPen);
-      painter->setBrush(selected ? chrome("QuickStartSelection")
-                                 : chrome("Hover"));
-      painter->drawRoundedRect(
-          QRectF(option.rect).adjusted(0, 2, 0, -2),
-          ::neverd::limits::gui_config::kQuickStartDialogRowRadius,
-          ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
-    }
-    if ((option.state & QStyle::State_HasFocus) && option.widget &&
-        option.widget->window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+    const bool keyboardFocus =
+        (option.state & QStyle::State_HasFocus) && option.widget &&
+        option.widget->window()->testAttribute(Qt::WA_KeyboardFocusChange);
+    if (selected || hovered || keyboardFocus) {
       DevicePixels device(*painter);
-      painter->setPen(QPen(chrome("QuietFocus"), device.width(1)));
-      painter->setBrush(Qt::NoBrush);
+      const QRect row = option.rect.adjusted(0, 2, 0, -2);
       const qreal radius = device.length(
           ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
-      painter->drawRoundedRect(
-          device.outline(option.rect.adjusted(0, 2, 0, -2), 1), radius, radius);
+      if (selected || hovered) {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(chrome(selected ? "QuickStartSelection" : "Hover"));
+        painter->drawRoundedRect(device.rect(row), radius, radius);
+      }
+      // As in the workbench lists, a dashed hover edge is not the solid
+      // keyboard cue, even when both use the same high-contrast ink.
+      if (keyboardFocus || (hovered && !selected)) {
+        // A reversed selection needs the same ink as its text. Keep the
+        // line inside the fill so it cannot disappear against the list.
+        const auto edge = chrome(!keyboardFocus ? "ListSelectionBorder"
+                                 : reversed     ? "QuickStartSelectionText"
+                                                : "QuietFocus");
+        if (edge.alpha()) {
+          painter->setPen(QPen(edge, device.width(1),
+                               keyboardFocus ? Qt::SolidLine : Qt::DashLine));
+          painter->setBrush(Qt::NoBrush);
+          const int inset = reversed ? 2 : 0;
+          const auto frame = row.adjusted(inset, inset, -inset, -inset);
+          const qreal corner = radius - device.length(inset);
+          painter->drawRoundedRect(device.outline(frame, 1), corner, corner);
+        }
+      }
     }
     const auto visual = [&option](QRect area) {
       return QStyle::visualRect(option.direction, option.rect, area);
     };
-    const QRect content = option.rect.adjusted(12, 0, -12, 0);
+    const QRect content = option.rect.adjusted(RecentInset, 0, -RecentInset, 0);
     const int middle = content.center().y();
 
     const QRect badge(
@@ -427,12 +470,9 @@ public:
         middle - ::neverd::limits::gui_config::kQuickStartDialogBadgeSize / 2,
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize,
         ::neverd::limits::gui_config::kQuickStartDialogBadgeSize);
-    // Only the solid high-contrast selection needs reversed badge text.
-    const auto &theme = Theme::instance();
     const QColor badgeColor =
-        selected && theme.highContrast()
-            ? chrome("QuickStartSelectionText")
-            : theme.chrome(index.data(BadgeRole).toString());
+        reversed ? chrome("QuickStartSelectionText")
+                 : theme.chrome(index.data(BadgeRole).toString());
     drawFileBadge(*painter, visual(badge), index.data(LabelRole).toString(),
                   badgeColor, option.font);
 
@@ -486,47 +526,55 @@ public:
   }
 };
 
-// Yield the optional caption before wrapping the heading. The picker keeps
-// its layout slot while hidden, so selecting a missing file never moves a row.
+// Yield the picker caption before wrapping the heading. A nonempty list
+// reserves the picker's slot so selecting a missing file never moves a row.
 class RecentHeader final : public QWidget {
 public:
   using QWidget::QWidget;
   QLabel *heading = new QLabel(this);
   QLabel *count = new QLabel(this);
   QToolButton *pick = new QToolButton(this);
-  QToolButton *review = nullptr;
+
+  void setPickerCaption(const QString &text) {
+    pick->setText(text);
+    pick->setAccessibleName(text);
+    pick->setToolTip(text);
+    // Remeasure even when the previous language only showed an icon.
+    pick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    fitCaption();
+  }
+
+  void setFileCount(int files) {
+    count->setText(files ? locale().toString(files) : QString());
+    count->setVisible(files != 0);
+    auto policy = pick->sizePolicy();
+    policy.setRetainSizeWhenHidden(files != 0);
+    pick->setSizePolicy(policy);
+    fitCaption();
+  }
 
 protected:
   void resizeEvent(QResizeEvent *event) override {
-    if (pick->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
-      labelledWidth_ = pick->sizeHint().width();
-    const int labels =
-        heading->fontMetrics().horizontalAdvance(heading->text()) +
-        count->sizeHint().width();
-    int available = width() - layout()->contentsMargins().left() -
-                    layout()->contentsMargins().right() -
-                    2 * layout()->spacing();
-    if (review) {
-      if (review->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
-        reviewWidth_ = review->sizeHint().width();
-      available -= layout()->spacing();
-      review->setToolButtonStyle(labels + reviewWidth_ +
-                                             pick->iconSize().width() +
-                                             layout()->spacing() * 2 <=
-                                         available
-                                     ? Qt::ToolButtonTextBesideIcon
-                                     : Qt::ToolButtonIconOnly);
-      available -= review->sizeHint().width();
-    }
-    pick->setToolButtonStyle(labels + labelledWidth_ <= available
-                                 ? Qt::ToolButtonTextBesideIcon
-                                 : Qt::ToolButtonIconOnly);
+    fitCaption();
     QWidget::resizeEvent(event);
   }
 
 private:
+  void fitCaption() {
+    if (pick->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
+      labelledWidth_ = pick->sizeHint().width();
+    const int gap = layout()->spacing();
+    const bool hasFiles = !count->text().isEmpty();
+    int available = width() - RecentInset -
+                    heading->fontMetrics().horizontalAdvance(heading->text());
+    if (hasFiles)
+      available -= count->sizeHint().width() + 2 * gap;
+    pick->setToolButtonStyle(labelledWidth_ <= available
+                                 ? Qt::ToolButtonTextBesideIcon
+                                 : Qt::ToolButtonIconOnly);
+  }
+
   int labelledWidth_ = 0;
-  int reviewWidth_ = 0;
 };
 
 /// The recent files, with a word of what belongs there while it is empty.
@@ -560,19 +608,35 @@ protected:
                  ::neverd::limits::gui_config::kQuickStartDialogEmptyTextWidth);
     const QFont heading = sized(font(), EmptyPixels, QFont::DemiBold);
     const QFont body = sized(font(), BodyPixels);
-    const QString title = QCoreApplication::translate(
-        "neverd::gui::QuickStartDialog", "No recent files");
-    const QString detail =
-        QCoreApplication::translate("neverd::gui::QuickStartDialog",
-                                    "The files you open appear here. Choose "
-                                    "New, or drop a file on this window.");
+    const QString title = accessibleName();
+    QString detail = accessibleDescription();
     // Center the whole stack, including every wrapped line of the translation.
     constexpr int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
     const QRect measure(0, 0, width, area.height());
     const int titleHeight =
         QFontMetrics(heading).boundingRect(measure, flags, title).height();
-    const int bodyHeight =
-        QFontMetrics(body).boundingRect(measure, flags, detail).height();
+    const QFontMetrics bodyMetrics(body);
+    // Centered prose keeps its own punctuation in a mirrored window.
+    const int bodyFlags =
+        flags | (detail.isRightToLeft() ? Qt::TextForceRightToLeft
+                                        : Qt::TextForceLeftToRight);
+    const auto hintHeight = [&](const QString &hint) {
+      return bodyMetrics.boundingRect(measure, bodyFlags, hint).height();
+    };
+    const int bodyHeight = hintHeight(detail);
+    // Keep the next step on a line of its own when the hint already wraps.
+    // Never add a line to a narrow window or a longer translation.
+    if (bodyHeight > bodyMetrics.height()) {
+      const auto split =
+          QTextBoundaryFinder(QTextBoundaryFinder::Sentence, detail)
+              .toNextBoundary();
+      if (split > 0 && split < detail.size()) {
+        const auto lines = detail.first(split).trimmed() + u'\n' +
+                           detail.sliced(split).trimmed();
+        if (hintHeight(lines) == bodyHeight)
+          detail = lines;
+      }
+    }
     const int height = size + 12 + titleHeight + 6 + bodyHeight;
     const int left = (area.width() - width) / 2;
     int top = std::max(0, (area.height() - height) / 2);
@@ -586,7 +650,7 @@ protected:
     top += titleHeight + 6;
     painter.setFont(body);
     painter.setPen(chrome("QuickStartSecondaryText"));
-    painter.drawText(QRect(left, top, width, bodyHeight), flags, detail);
+    painter.drawText(QRect(left, top, width, bodyHeight), bodyFlags, detail);
   }
 };
 
@@ -604,17 +668,18 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), chrome("Base"));
-    QPen frame(chrome("QuietFocus"), 1);
-    frame.setDashPattern({4, 3});
-    painter.setPen(frame);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(
-        QRectF(rect()).adjusted(
-            ::neverd::limits::gui_config::kQuickStartDialogDropInset,
-            ::neverd::limits::gui_config::kQuickStartDialogDropInset,
-            -::neverd::limits::gui_config::kQuickStartDialogDropInset,
-            -::neverd::limits::gui_config::kQuickStartDialogDropInset),
-        12, 12);
+    constexpr int inset =
+        ::neverd::limits::gui_config::kQuickStartDialogDropInset;
+    {
+      DevicePixels device(painter);
+      QPen frame(chrome("QuietFocus"), device.width(1));
+      frame.setDashPattern({4, 3});
+      painter.setPen(frame);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(
+          device.outline(rect().adjusted(inset, inset, -inset, -inset), 1),
+          device.length(12), device.length(12));
+    }
     const QPoint center = rect().center();
     painter.drawPixmap(
         center.x() -
@@ -627,10 +692,8 @@ protected:
     const QFont font = sized(this->font(), EmptyPixels, QFont::DemiBold);
     painter.setFont(font);
     painter.setPen(chrome("QuickStartTitle"));
-    constexpr int inset =
-        ::neverd::limits::gui_config::kQuickStartDialogDropInset;
     painter.drawText(QRect(inset, center.y() + 12, width() - 2 * inset,
-                           height() - center.y() - inset),
+                           height() - center.y() - 12 - inset),
                      Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
                      accessibleName());
   }
@@ -642,7 +705,6 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
                                    QMenu *reviewTools)
     : QDialog(parent), pickFile_(std::move(pickFile)) {
   setObjectName(QStringLiteral("quickStartDialog"));
-  setWindowTitle(tr("Quick start"));
   setWindowIcon(icon(QStringLiteral("app")));
   setWindowFlags(Qt::Window | Qt::CustomizeWindowHint | Qt::WindowTitleHint |
                  Qt::WindowCloseButtonHint | Qt::WindowMinMaxButtonsHint);
@@ -657,16 +719,17 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   side_ = side;
   side->setFixedWidth(::neverd::limits::gui_config::kQuickStartDialogSideWidth);
   auto *sideLayout = new QVBoxLayout(side);
-  sideLayout->setContentsMargins(16, 0, 17, 20);
+  // Share spare height between the brand and the footer. Even with a
+  // version and Review tools visible, neither can touch the frame.
+  constexpr int edge = 10;
+  constexpr int gap = ::neverd::limits::gui_config::kQuickStartDialogSideTop;
+  sideLayout->setContentsMargins(16, edge, 17, edge);
   sideLayout->setSpacing(0);
-  // In a short window give up whitespace before the actions touch each
-  // other or overlap the startup checkbox.
-  const auto space = [sideLayout] {
-    sideLayout->addSpacerItem(new QSpacerItem(
-        0, ::neverd::limits::gui_config::kQuickStartDialogSideTop,
-        QSizePolicy::Minimum, QSizePolicy::Preferred));
+  const auto space = [sideLayout](int height) {
+    sideLayout->addSpacerItem(new QSpacerItem(0, height, QSizePolicy::Minimum,
+                                              QSizePolicy::Preferred));
   };
-  space();
+  space(gap - edge);
   auto *logo = new BrandLabel(
       ::neverd::limits::gui_config::kQuickStartDialogLogoSize, side);
   sideLayout->addWidget(logo, 0, Qt::AlignHCenter);
@@ -677,43 +740,74 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   title->setAlignment(Qt::AlignCenter);
   sideLayout->addWidget(title);
   sideLayout->addSpacing(4);
-  auto *subtitle =
-      new QLabel(tr("Interactive disassembler and decompiler"), side);
+  auto *subtitle = new QLabel(side);
   subtitle->setObjectName(QStringLiteral("quickStartSubtitle"));
   subtitle->setFont(sized(subtitle->font(), BodyPixels));
   subtitle->setAlignment(Qt::AlignCenter);
   subtitle->setWordWrap(true);
   sideLayout->addWidget(subtitle);
-  sideLayout->addSpacing(2);
-  auto *version = new QLabel(
-      tr("Version %1").arg(QApplication::applicationVersion()), side);
-  version->setObjectName(QStringLiteral("quickStartVersion"));
-  version->setFont(sized(version->font(), BodyPixels));
-  version->setAlignment(Qt::AlignCenter);
-  sideLayout->addWidget(version);
-  space();
-  const QString newTitle = tr("&New"), goTitle = tr("&Go"),
-                previousTitle = tr("&Previous");
-  const QString newKey = accessKey(newTitle, u'N'),
-                goKey = accessKey(goTitle, u'G'),
-                previousKey = accessKey(previousTitle, u'P');
+  if (!QApplication::applicationVersion().isEmpty()) {
+    sideLayout->addSpacing(2);
+    auto *version = new QLabel(side);
+    version->setObjectName(QStringLiteral("quickStartVersion"));
+    version->setFont(sized(version->font(), BodyPixels));
+    version->setAlignment(Qt::AlignCenter);
+    keepTranslated(*version, [version] {
+      version->setText(
+          tr("Version %1").arg(QApplication::applicationVersion()));
+    });
+    sideLayout->addWidget(version);
+  }
+  space(gap);
   auto *newButton =
-      new StartButton(QStringLiteral("start_new"), "IconEdit", newTitle,
-                      tr("Analyze a new file"), newKey, side);
+      new StartButton(QStringLiteral("start_new"), "IconEdit", side);
   auto *goButton =
-      new StartButton(QStringLiteral("start_go"), "IconNavigation", goTitle,
-                      tr("Work on your own"), goKey, side);
-  previous_ = new StartButton(
-      QStringLiteral("start_previous"), "QuickStartHistory", previousTitle,
-      tr("Load the selected recent file"), previousKey, side);
+      new StartButton(QStringLiteral("start_go"), "IconNavigation", side);
+  auto *previous = new StartButton(QStringLiteral("start_previous"),
+                                   "QuickStartHistory", side);
   sideLayout->addWidget(newButton);
   sideLayout->addSpacing(4);
   sideLayout->addWidget(goButton);
   sideLayout->addSpacing(4);
-  sideLayout->addWidget(previous_);
+  sideLayout->addWidget(previous);
   sideLayout->addSpacing(12);
   sideLayout->addStretch(1);
-  auto *atStartup = new QCheckBox(tr("&Display at startup"), side);
+  constexpr int glyphSide =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  if (reviewTools) {
+    // These tools start their own tasks, not actions on the selected file.
+    // Keep them with the secondary controls, away from the recent list.
+    auto *review = new QToolButton(side);
+    review->setObjectName(QStringLiteral("quickStartReviews"));
+    review->setIcon(reviewTools->icon());
+    review->setIconSize(QSize(glyphSide, glyphSide));
+    review->setFont(sized(review->font(), BodyPixels));
+    review->setFocusPolicy(Qt::StrongFocus);
+    review->setCursor(Qt::PointingHandCursor);
+    review->setAutoRaise(true);
+    review->setPopupMode(QToolButton::InstantPopup);
+    review->setProperty("menuChevron", true);
+    auto *menu = new QMenu(review);
+    menu->addActions(reviewTools->actions());
+    review->setMenu(menu);
+    const auto caption = [review, reviewTools, sideLayout] {
+      const auto title = reviewTools->title();
+      review->setText(title);
+      review->setAccessibleName(title);
+      review->setToolTip(title);
+      // A longer translation must not widen the rail or shrink the list.
+      review->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+      const auto margins = sideLayout->contentsMargins();
+      if (review->sizeHint().width() + margins.left() + margins.right() >
+          ::neverd::limits::gui_config::kQuickStartDialogSideWidth)
+        review->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    };
+    connect(reviewTools->menuAction(), &QAction::changed, review, caption);
+    caption();
+    sideLayout->addWidget(review, 0, Qt::AlignLeading);
+    sideLayout->addSpacing(8);
+  }
+  auto *atStartup = new QCheckBox(side);
   atStartup->setObjectName(QStringLiteral("quickStartAtStartup"));
   atStartup->setFont(sized(atStartup->font(), BodyPixels));
   atStartup->setChecked(QSettings().value(settings::QuickStart, true).toBool());
@@ -731,6 +825,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   startupRow->setContentsMargins(inset, 0, inset, 0);
   startupRow->addWidget(atStartup);
   sideLayout->addLayout(startupRow);
+  space(edge);
   layout->addWidget(side);
 
   // The recent files.
@@ -740,11 +835,10 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   filesLayout->setSpacing(8);
   auto *bar = new RecentHeader(files);
   auto *header = new QHBoxLayout(bar);
-  header->setContentsMargins(isRightToLeft() ? 0 : 12, 0,
-                             isRightToLeft() ? 12 : 0, 0);
+  header->setContentsMargins(0, 0, 0, 0);
+  header->addSpacing(RecentInset);
   header->setSpacing(8);
   auto *heading = bar->heading;
-  heading->setText(tr("Recent files"));
   heading->setObjectName(QStringLiteral("quickStartSection"));
   heading->setFont(sized(heading->font(), SectionPixels, QFont::DemiBold));
   heading->setWordWrap(true);
@@ -754,44 +848,15 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   count->setFont(sized(count->font(), BodyPixels));
   auto *pick = bar->pick;
   pick->setObjectName(QStringLiteral("quickStartChooseFile"));
-  pick->setText(tr("Choose file…"));
-  pick->setAccessibleName(pick->text());
-  pick->setToolTip(pick->text());
   pick->setIcon(rowIcon(QStringLiteral("open")));
-  constexpr int glyphSide =
-      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
   pick->setIconSize(QSize(glyphSide, glyphSide));
-  pick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   pick->setAutoRaise(true);
   pick->setContextMenuPolicy(Qt::PreventContextMenu);
   pick->setFocusPolicy(Qt::StrongFocus);
-  // Keep the list still when the selection crosses a missing file.
-  auto policy = pick->sizePolicy();
-  policy.setRetainSizeWhenHidden(true);
-  pick->setSizePolicy(policy);
   header->addWidget(heading);
   header->addWidget(count);
   header->addStretch();
   header->addWidget(pick);
-  if (reviewTools) {
-    // Host the popup on the greeting itself. Its actions are the very
-    // same commands as View > Review tools, including their enable state.
-    auto *review = bar->review = new QToolButton(bar);
-    review->setObjectName(QStringLiteral("quickStartReviews"));
-    review->setIcon(reviewTools->icon());
-    review->setIconSize(pick->iconSize());
-    review->setText(reviewTools->title());
-    review->setToolTip(review->text());
-    review->setAccessibleName(review->text());
-    review->setFocusPolicy(Qt::StrongFocus);
-    review->setAutoRaise(true);
-    review->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    review->setPopupMode(QToolButton::InstantPopup);
-    auto *menu = new QMenu(review);
-    menu->addActions(reviewTools->actions());
-    review->setMenu(menu);
-    header->addWidget(review);
-  }
   filesLayout->addWidget(bar);
   auto *recentList = new RecentList(files);
   recentList->forget = [this] { removeSelected(); };
@@ -822,52 +887,78 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
 
   connect(newButton, &QPushButton::clicked, this, &QuickStartDialog::chooseNew);
   connect(goButton, &QPushButton::clicked, this, [this] { choose(Start::Go); });
-  connect(previous_, &QPushButton::clicked, this,
+  connect(previous, &QPushButton::clicked, this,
           &QuickStartDialog::loadSelected);
   connect(recent_, &QListWidget::itemActivated, this,
           &QuickStartDialog::loadSelected);
   connect(pick, &QToolButton::clicked, this, &QuickStartDialog::chooseNew);
-  const auto refresh = [this, pick, count, newButton] {
+  const auto refreshSelection = [this, pick, previous] {
     const auto *item = recent_->currentItem();
-    previous_->setEnabled(item != nullptr);
-    pick->setVisible(item && item->data(MissingRole).toBool());
-    count->setText(recent_->count() ? locale().toString(recent_->count())
-                                    : QString());
-    if (!recent_->count()) {
-      newButton->setDefault(true);
-      newButton->setFocus();
-    }
+    const bool missing = item && item->data(MissingRole).toBool();
+    previous->setEnabled(item != nullptr);
+    previous->showDescription(missing ? pick->text() : QString());
+    pick->setVisible(missing);
   };
-  connect(recent_, &QListWidget::currentItemChanged, this, refresh);
-  connect(recent_->model(), &QAbstractItemModel::rowsRemoved, this, refresh);
+  const auto focusNew = [newButton] {
+    newButton->setDefault(true);
+    newButton->setFocus();
+  };
+  const auto refreshHistory = [this, bar, refreshSelection] {
+    const bool empty = recent_->count() == 0;
+    bar->setFileCount(recent_->count());
+    refreshSelection();
+    // An empty viewport has neither a selection nor a focus indicator.
+    recent_->setFocusPolicy(empty ? Qt::NoFocus : Qt::StrongFocus);
+    recent_->setAccessibleName(empty ? tr("No recent files")
+                                     : bar->heading->text());
+    recent_->setAccessibleDescription(
+        empty ? tr("The files you open appear here. Choose New, or drop a file "
+                   "on this window.")
+              : QString());
+    recent_->viewport()->update();
+  };
+  connect(recent_, &QListWidget::currentItemChanged, this, refreshSelection);
+  connect(recent_->model(), &QAbstractItemModel::rowsRemoved, this,
+          [this, refreshHistory, focusNew] {
+            refreshHistory();
+            if (!recent_->count())
+              focusNew();
+          });
   connect(recent_, &QWidget::customContextMenuRequested, this,
           [this](const QPoint &point) {
             showRecentMenu(recent_->viewport()->mapToGlobal(point),
                            recent_->itemAt(point));
           });
   // The heading, margins and Previous refer to the list, not a particular file.
-  for (QWidget *area : {files, static_cast<QWidget *>(previous_)}) {
+  for (QWidget *area : {files, static_cast<QWidget *>(previous)}) {
     area->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(area, &QWidget::customContextMenuRequested, this,
             [this, area](const QPoint &point) {
               showRecentMenu(area->mapToGlobal(point), nullptr);
             });
   }
-  // IDA's keys for its buttons, also without Alt: each button's access key
-  // in the current language, as its key cap shows.
-  for (const auto &[key, button] :
-       {std::pair<QString, QPushButton *>{newKey, newButton},
-        {goKey, goButton},
-        {previousKey, previous_}})
-    connect(new QShortcut(QKeySequence(key), this), &QShortcut::activated,
-            button, &QPushButton::click);
-
   fillRecent();
-  refresh();
+  keepTranslated(*this, [this, subtitle, atStartup, newButton, goButton,
+                         previous, bar, refreshHistory] {
+    setWindowTitle(tr("Quick start"));
+    subtitle->setText(tr("Interactive disassembler and decompiler"));
+    atStartup->setText(tr("&Display at startup"));
+    newButton->setLabels(tr("&New"), tr("Analyze a new file"), u'N');
+    goButton->setLabels(tr("&Go"), tr("Work on your own"), u'G');
+    previous->setLabels(tr("&Previous"), tr("Load the selected recent file"),
+                        u'P');
+    bar->heading->setText(tr("Recent files"));
+    bar->setPickerCaption(tr("Choose file…"));
+    refreshHistory();
+    translateRecent();
+    if (isVisible())
+      fitActions();
+  });
   if (recent_->count()) {
-    previous_->setDefault(true);
+    previous->setDefault(true);
     recent_->setFocus();
-  }
+  } else
+    focusNew();
 
   // Take the workbench frame before the native window is created.
   // If the minimum fills the screen, centering need not move the window
@@ -924,6 +1015,11 @@ void QuickStartDialog::resizeEvent(QResizeEvent *event) {
 }
 
 void QuickStartDialog::showEvent(QShowEvent *event) {
+  fitActions();
+  QDialog::showEvent(event);
+}
+
+void QuickStartDialog::fitActions() {
   // The actions measure their text in the fonts the style sheet gave them as
   // the dialog polished.  The side takes the width they need, which a
   // translation may make wider than English, up to MaximumSideWidth; the
@@ -933,7 +1029,6 @@ void QuickStartDialog::showEvent(QShowEvent *event) {
       side_->sizeHint().width(),
       ::neverd::limits::gui_config::kQuickStartDialogSideWidth,
       ::neverd::limits::gui_config::kQuickStartDialogMaximumSideWidth));
-  QDialog::showEvent(event);
 }
 
 void QuickStartDialog::choose(Start start) {
@@ -1051,17 +1146,29 @@ void QuickStartDialog::fillRecent() {
     item->setData(LabelRole, format.Label);
     item->setData(BadgeRole, format.Badge);
     item->setData(MissingRole, missing);
-    item->setData(WhenRole, missing
-                                ? tr("Missing")
-                                : whenOpened(opened.value(path).toDateTime()));
+    item->setData(OpenedRole, opened.value(path));
+  }
+  if (recent_->count())
+    recent_->setCurrentRow(0);
+}
+
+void QuickStartDialog::translateRecent() {
+  // Keep the selected item and scroll position. Changing language need not
+  // re-open the files or re-read their history from settings.
+  for (int row = 0; row < recent_->count(); ++row) {
+    auto *item = recent_->item(row);
+    const bool missing = item->data(MissingRole).toBool();
+    const QString path = item->data(PathRole).toString();
+    const QString when = missing
+                             ? tr("Missing")
+                             : whenOpened(item->data(OpenedRole).toDateTime());
+    item->setData(WhenRole, when);
     QString details = leftToRight(QDir::toNativeSeparators(path));
-    if (const QString when = item->data(WhenRole).toString(); !when.isEmpty())
+    if (!when.isEmpty())
       details += u'\n' + (missing ? when : tr("Last opened: %1").arg(when));
     item->setToolTip(details);
     item->setData(Qt::AccessibleDescriptionRole, details);
   }
-  if (recent_->count())
-    recent_->setCurrentRow(0);
 }
 
 } // namespace neverd::gui

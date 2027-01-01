@@ -62,6 +62,10 @@ struct ModuleSource {
   /// does not declare, or the type lists it. Clang names it among the
   /// procedure's own records alone (isImplicitFlag).
   bool StatesFlags = false;
+  /// A record that a procedure takes by address has the type of a pointer in
+  /// the procedure's own records. Other compilers' have the record's type
+  /// then too, in the place where a register points.
+  bool PointsToParameters = false;
 
   auto operator<=>(const ModuleSource &) const = default;
 };

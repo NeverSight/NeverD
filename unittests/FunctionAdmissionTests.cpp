@@ -13,6 +13,7 @@
 #include "../lib/ir/low/FuncDetectorDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
@@ -47,6 +48,39 @@ BinaryImage makeCodeFixture(va_t Entry, std::vector<uint8_t> Bytes) {
   Seg.Data = std::move(Bytes);
   Img.Segments.push_back(std::move(Seg));
   return Img;
+}
+
+TEST(FunctionAdmission, CallTargetsKeepTheirOrderAcrossSparseAndDenseSweeps) {
+  const auto Check = [](std::vector<va_t> Targets) {
+    const std::set<va_t> Expected(Targets.begin(), Targets.end());
+    func_detect_detail::sortUniqueCallTargets(Targets);
+    EXPECT_TRUE(llvm::equal(Targets, Expected));
+  };
+  Check({});
+  Check({17});
+  constexpr size_t Min = limits::kMinFuncScanBitmapEntries;
+  for (size_t N : {Min - 1, Min, Min + 1, 2 * Min}) {
+    SCOPED_TRACE(N);
+    Check(std::vector<va_t>(N, 13));
+    std::vector<va_t> Dense, Ordered, HighBit, Wide;
+    for (size_t I = 0; I < N; ++I) {
+      // The entries share low bits, but are not aligned at zero. Use
+      // targets at both ends of bitmap words near the address ceiling.
+      const va_t Index = (I * 37) % 129;
+      Dense.push_back((InvalidVA - 2) - (Index << 12));
+      Ordered.push_back(I / 3);
+      HighBit.push_back(13 | (va_t(I & 1) << 63));
+      Wide.push_back(I & 1 ? I : InvalidVA - 1 - I);
+    }
+    Check(Dense);
+    Check(Ordered);
+    Check(HighBit);
+    Check(Wide);
+    // The first decreasing pair fits. A later outlier forces the
+    // comparison sort, without a range-sized allocation.
+    Dense.back() = 7;
+    Check(Dense);
+  }
 }
 
 TEST(FunctionAdmission, CompactCallQueryUsesOnlyTheExactInstruction) {
@@ -192,6 +226,44 @@ TEST(FunctionAdmission, CallScanChecksSourceAndTargetAcrossSectionBoundaries) {
       }
     }
   }
+}
+
+TEST(FunctionAdmission, ASingleSweepKeepsCallsAndCodeAddresses) {
+  constexpr va_t Entry = 0x140001000;
+  constexpr va_t Callee = Entry + 0x20;
+  constexpr va_t Callback = Entry + 0x31;
+  // No symbol sizes or unwind ranges provide a second scan of this code.
+  std::vector<uint8_t> Code = {0x48, 0x8d, 0x0d, 0x2a, 0,
+                               0,    0,                   // lea rcx,[rip+0x2a]
+                               0xe8, 0x14, 0,    0,    0, // call Callee
+                               0xc3};                     // ret
+  Code.resize(Callee - Entry, 0xcc);
+  Code.push_back(0xc3);
+  Code.resize(Callback - Entry, 0xcc);
+  Code.insert(Code.end(), {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
+  BinaryImage Img = makeCodeFixture(Entry, Code);
+  Img.Entry = Entry;
+  Symbol Guess = Symbol::makeFunc(Callee);
+  Guess.IsBoundaryGuess = true;
+  Img.Symbols.push_back(Guess);
+  BinaryImage Probed = Img;
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto Entries = FuncDetector().detect(Img, Dec);
+  for (va_t Target : {Callee, Callback})
+    EXPECT_TRUE(llvm::any_of(Entries, [&](const auto &Function) {
+      return Function.first == Target;
+    }));
+  EXPECT_TRUE(Img.CodeNamedFunctionStarts.contains(Callee));
+
+  Decoder Other;
+  ASSERT_TRUE(Other.init(Probed));
+  const auto Checked =
+      FuncDetector().detect(Probed, Other, [] { return false; });
+  ASSERT_TRUE(Checked);
+  EXPECT_EQ(*Checked, Entries);
+  EXPECT_EQ(Probed.VerifiedFunctionEntries, Img.VerifiedFunctionEntries);
+  EXPECT_EQ(Probed.CodeNamedFunctionStarts, Img.CodeNamedFunctionStarts);
 }
 
 TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
@@ -437,6 +509,55 @@ TEST(FunctionAdmission, ALeafThatDataPointsAtIsNoPartOfTheRoutineBefore) {
     ASSERT_NE(Owner, Result.LowFuncs.end());
     EXPECT_EQ(Owner->DecodedInstructionCount, 2u);
   }
+}
+
+TEST(FunctionAdmission, RepeatedPointersKeepIndependentEntryEvidence) {
+  constexpr va_t Root = 0x140001000;
+  constexpr va_t Slot = Root + 0x1000;
+  constexpr va_t Leaf = Root + 0x10;
+  constexpr va_t Label = Root + 0x20;
+  constexpr va_t Continuation = Root + 0x30;
+  for (auto Format : {BinaryFormat::COFF, BinaryFormat::ELF})
+    for (bool TableFirst : {false, true}) {
+      SCOPED_TRACE(int(Format));
+      SCOPED_TRACE(TableFirst);
+      auto Img = makeCodeFixture(Root, std::vector<uint8_t>(0x40, 0xc3));
+      Img.Entry = Root;
+      Img.Format = Format;
+      Img.ContinuationCodeStarts.insert(Continuation);
+      auto &Data = Img.Segments.emplace_back();
+      Data.VA = Slot;
+      Data.Flags = SegmentFlags::Readable;
+      const auto Add = [&](va_t Target, bool Table) {
+        const size_t Pos = Data.Data.size();
+        Data.Data.resize(Pos + sizeof(va_t));
+        writeLE<va_t>(Data.Data.data() + Pos, Target);
+        Img.CodePtrRelocSlots.insert(Slot + Pos);
+        if (Table)
+          Img.JumpDispatchTableSources[Slot + Pos].insert(Root);
+      };
+      // One case label is also named by ordinary function pointers. A slot
+      // in a jump table alone cannot supply that independent evidence.
+      Add(Leaf, TableFirst);
+      Add(Label, true);
+      Add(Leaf, !TableFirst);
+      Add(Continuation, false);
+      Add(Leaf, false);
+      Add(Label, true);
+      Add(Continuation, false);
+      Data.Size = Data.Data.size();
+
+      RelocatedFunctionEntryVerifier Verify(Img);
+      EXPECT_TRUE(Verify.accepts(Leaf));
+      EXPECT_FALSE(Verify.accepts(Label));
+      EXPECT_FALSE(Verify.accepts(Continuation));
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto Entries = FuncDetector().detect(Img, Dec);
+      ASSERT_EQ(Entries.size(), 2u);
+      EXPECT_EQ(Entries[0].first, Root);
+      EXPECT_EQ(Entries[1].first, Leaf);
+    }
 }
 
 TEST(FunctionAdmission, APaddingGuessThatEndsInAFarReturnNeedsAnExit) {

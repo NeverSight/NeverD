@@ -149,7 +149,7 @@ __attribute__((target("ssse3")))
 __m128i shuffleBytes(__m128i Left, __m128i Right) {
   return _mm_shuffle_epi8(Left, Right);
 }
-bool hasNativeWordBlend() {
+bool hasNativeSSE41() {
 #if defined(_MSC_VER)
   int Registers[4]{};
   __cpuid(Registers, 1);
@@ -230,7 +230,7 @@ TEST(X64ShuffleOracle, AllControlsMatchScalarLaneSelection) {
       nativeFunctions(std::make_index_sequence<unsigned(UINT8_MAX) + 1>{});
   for (const auto &S : Shuffles) {
     if ((S.Kind == Operation::PSHUFB && !hasNativeByteShuffle()) ||
-        (S.Kind == Operation::PBLENDW && !hasNativeWordBlend()))
+        (S.Kind == Operation::PBLENDW && !hasNativeSSE41()))
       continue;
     for (const auto &I : Inputs)
       for (unsigned Control = 0;
@@ -351,6 +351,140 @@ protected:
   TEST_P(X64Shuffle, Name##Test) { controls(Operation::Name); }
 #include "X64ShuffleCases.def"
 #undef NEVERD_SHUFFLE_BINARY
+
+struct Widening {
+  const char *Name;
+  uint8_t Opcode;
+  unsigned InputBits, ResultBits;
+  bool Signed;
+};
+constexpr Widening Widths[] = {
+#define NEVERD_WIDEN_CASE(Name, Opcode, In, Out, Signed, Intrinsic)            \
+  {#Name, Opcode, In, Out, Signed},
+#include "X64ShuffleCases.def"
+#undef NEVERD_WIDEN_CASE
+};
+
+RegisterValue widen(const Widening &W, const RegisterValue &Source) {
+  const llvm::APInt Input(VectorBytes * CHAR_BIT, llvm::ArrayRef(Source));
+  llvm::APInt Result(Input.getBitWidth(), 0);
+  for (unsigned Lane = 0; Lane < Input.getBitWidth() / W.ResultBits; ++Lane) {
+    auto Value = Input.extractBits(W.InputBits, Lane * W.InputBits);
+    Result.insertBits(W.Signed ? Value.sext(W.ResultBits)
+                               : Value.zext(W.ResultBits),
+                      Lane * W.ResultBits);
+  }
+  return {Result.getRawData()[0], Result.getRawData()[1]};
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((target("sse4.1")))
+#endif
+RegisterValue nativeWiden(const Widening &W, const RegisterValue &Source) {
+  const auto In =
+      _mm_loadu_si128(reinterpret_cast<const __m128i *>(Source.data()));
+  __m128i Out{};
+  switch (W.Opcode) {
+#define NEVERD_WIDEN_CASE(Name, Opcode, Input, Result, Signed, Intrinsic)      \
+  case Opcode:                                                                 \
+    Out = Intrinsic(In);                                                       \
+    break;
+#include "X64ShuffleCases.def"
+#undef NEVERD_WIDEN_CASE
+  default:
+    llvm_unreachable("unknown widening operation");
+  }
+  RegisterValue Actual;
+  _mm_storeu_si128(reinterpret_cast<__m128i *>(Actual.data()), Out);
+  return Actual;
+}
+#endif
+
+TEST(X64ShuffleOracle, WideningMatchesNativeSignedAndUnsignedLanes) {
+#if defined(__x86_64__) || defined(_M_X64)
+  if (!hasNativeSSE41())
+    GTEST_SKIP() << "native SSE4.1 unavailable";
+  for (const auto &W : Widths)
+    for (const auto &I : Inputs) {
+      SCOPED_TRACE(W.Name);
+      EXPECT_EQ(widen(W, I.Left), nativeWiden(W, I.Left));
+      EXPECT_EQ(widen(W, I.Right), nativeWiden(W, I.Right));
+    }
+#else
+  GTEST_SKIP() << "requires an x86-64 host";
+#endif
+}
+
+TEST_P(X64Shuffle, WideningUsesLowLanesAndExactUnalignedReads) {
+  for (const auto &W : Widths) {
+    SCOPED_TRACE(W.Name);
+    const unsigned Width = VectorBytes * W.InputBits / W.ResultBits;
+    for (const auto &I : Inputs)
+      for (unsigned Form = 0; Form < 4; ++Form) {
+        SCOPED_TRACE(Form);
+        const bool Memory = Form >= 2;
+        const unsigned Source = Form == 1 ? 15 : 9;
+        const auto Address = Alias + PageSize - Width - (Form == 3);
+        initialize(I, 15, Source, Address);
+        if (Memory)
+          llvm::cantFail(CPU->writeInteger(Address, I.Right[0], Width));
+        const auto RAM = backing();
+        auto Before = snapshot();
+        // xmm15 from xmm9, xmm15 or [rcx].
+        const uint8_t Bytes[] = {
+            0x66,     uint8_t(Memory ? 0x44 : 0x45),
+            0x0f,     0x38,
+            W.Opcode, uint8_t(Memory ? 0x39 : Form == 1 ? 0xff : 0xf9)};
+        unsigned Reads = 0;
+        BackendHooks Hooks;
+        Hooks.Read = [&](uint64_t At, unsigned Size) {
+          EXPECT_EQ(At, Address);
+          EXPECT_EQ(Size, Width);
+          EXPECT_EQ(snapshot(), Before);
+          ++Reads;
+        };
+        Hooks.Write = [](uint64_t, unsigned, uint64_t) { ADD_FAILURE(); };
+        const auto Exit = run(Bytes, std::move(Hooks));
+        ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+        Before[vectorRegister(GuestArchitecture::X64, 15)] =
+            widen(W, Form == 1 ? I.Left : I.Right);
+        Before[CPURegister::X64PC] = {Code + sizeof(Bytes), 0};
+        EXPECT_EQ(snapshot(), Before);
+        EXPECT_EQ(backing(), RAM);
+        EXPECT_EQ(Reads, unsigned(Memory));
+      }
+  }
+}
+
+TEST_P(X64Shuffle, WideningRetriesAfterSourcePermissionFault) {
+  for (const auto &W : Widths) {
+    SCOPED_TRACE(W.Name);
+    initialize(Inputs[0], 0, 1, Data);
+    const unsigned Width = VectorBytes * W.InputBits / W.ResultBits;
+    const uint8_t Bytes[] = {0x66, 0x0f, 0x38, W.Opcode, MemoryModRM};
+    auto Before = snapshot();
+    llvm::cantFail(CPU->protect(Data, PageSize, UserAccessible));
+    BackendHooks Hooks;
+    Hooks.RecoverableFault = [](const BackendFault &) { return true; };
+    const auto Fault = run(Bytes, std::move(Hooks));
+    ASSERT_EQ(Fault.Kind, ExecutionExitKind::RecoverableFault)
+        << Fault.Diagnostic;
+    ASSERT_TRUE(Fault.Fault);
+    EXPECT_EQ(Fault.Fault->Size, Width);
+    EXPECT_EQ(Fault.Fault->Address, Data);
+    EXPECT_EQ(Fault.Fault->Access, BackendAccessKind::Read);
+    EXPECT_EQ(snapshot(), Before);
+    ASSERT_TRUE(CPU->takeRecoverableFault());
+    llvm::cantFail(CPU->protect(Data, PageSize, Read | Write | UserAccessible));
+    const auto Exit = run(Bytes);
+    ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+    Before[vectorRegister(GuestArchitecture::X64, 0)] =
+        widen(W, Inputs[0].Right);
+    Before[CPURegister::X64PC] = {Code + sizeof(Bytes), 0};
+    EXPECT_EQ(snapshot(), Before);
+  }
+}
 
 TEST_P(X64Shuffle, ByteMasksIgnoreMiddleBitsAndZeroOnHighBit) {
   const auto &S = Shuffles[unsigned(Operation::PSHUFB)];

@@ -96,8 +96,6 @@ llvm::Expected<KernelThread> KernelThread::decode(const j::Value &Input,
     if (auto E = positive(*O, "stop_check", T.StopCheck, MaxChecks))
       return E;
   if (O->get("wake_queue")) {
-    if (ISA == GuestArchitecture::X86)
-      return failure("kernel_thread wake_queue requires LP64");
     auto Queue = text(*O, "wake_queue", MaxSymbol);
     if (!Queue)
       return Queue.takeError();

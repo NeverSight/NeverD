@@ -208,6 +208,11 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     /// `.pdata/.xdata` rather than leaving stale prologue metadata in place.
     bool HasExceptionMetadata = false;
     InstructionMode Mode = InstructionMode::Default;
+
+    bool needsRelocation() const {
+      return NewBytes.size() > OrigSize || HasExtraSections ||
+             HasExceptionMetadata;
+    }
   };
   std::vector<FuncPlan> Plans;
 
@@ -394,6 +399,17 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     return Source->second;
   };
 
+  const auto COFFRuntimeAddress =
+      [&](llvm::StringRef Sym) -> std::optional<uint64_t> {
+    if (Fmt == BinaryFormat::COFF) {
+      if (auto Personality = findCOFFExceptionPersonalityVA(Image, Sym))
+        return SerializeResolvedCode(*Personality, true);
+      if (auto Slot = findCOFFGuardRuntimeSlotVA(Image, Sym))
+        return serializeImageDataSymbolAddress(Image, *Slot);
+    }
+    return std::nullopt;
+  };
+
   for (auto &Plan : Plans) {
     auto ClonedMod = cloneModule(Mod);
 
@@ -407,6 +423,8 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     auto ResolveFn = [&](llvm::StringRef Sym,
                          uint32_t) -> std::optional<uint64_t> {
       std::string Name = Sym.str();
+      if (auto Runtime = COFFRuntimeAddress(Sym))
+        return Runtime;
       auto FIt = FuncOrigVAs.find(Name);
       if (FIt != FuncOrigVAs.end())
         return SerializeResolvedCode(FIt->second, true);
@@ -492,6 +510,18 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     for (auto &S : ProbeImage.Sections)
       if (&S != TextSec && S.Size > 0)
         Plan.HasExtraSections = true;
+
+    // A fitting function keeps these bytes even when another function
+    // moves. Its unresolved references will never reach the check of the
+    // relocated image, so validate them before accepting the probe.
+    if (Fmt == BinaryFormat::COFF && !Plan.needsRelocation()) {
+      if (llvm::Error Err =
+              checkCOFFResolvedSymbols(ProbeImage.Unresolved, TargetArch)) {
+        llvm::WithColor::error()
+            << "inplace: " << llvm::toString(std::move(Err)) << "\n";
+        return PatchResult{};
+      }
+    }
   }
 
   // In-place overwrite cannot enlarge a function: a recompiled body bigger
@@ -506,8 +536,7 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
   // functions directly at their unchanged VAs, and call each other in-section.
   std::set<std::string> GrowNames;
   for (const auto &Plan : Plans)
-    if (Plan.NewBytes.size() > Plan.OrigSize || Plan.HasExtraSections ||
-        Plan.HasExceptionMetadata)
+    if (Plan.needsRelocation())
       GrowNames.insert(Plan.IRName);
 
   if (!GrowNames.empty()) {
@@ -555,12 +584,8 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     auto ResolveFn = [&](llvm::StringRef Sym,
                          uint32_t) -> std::optional<uint64_t> {
       std::string Name = Sym.str();
-      if (Fmt == BinaryFormat::COFF) {
-        if (auto Personality = findCOFFExceptionPersonalityVA(Image, Sym))
-          return SerializeResolvedCode(*Personality, true);
-        if (auto Slot = findCOFFGuardRuntimeSlotVA(Image, Sym))
-          return serializeImageDataSymbolAddress(Image, *Slot);
-      }
+      if (auto Runtime = COFFRuntimeAddress(Sym))
+        return Runtime;
       auto FIt = FuncOrigVAs.find(Name);
       if (FIt != FuncOrigVAs.end())
         return SerializeResolvedCode(FIt->second, true);

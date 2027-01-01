@@ -1722,6 +1722,17 @@ private slots:
         QVERIFY(button);
         QCOMPARE(button->icon().cacheKey(),
                  registry.action(id)->icon().cacheKey());
+        const auto *focused = focus->widgetForAction(registry.action(id));
+        QVERIFY(focused);
+        // Preserve the icon and its 24-pixel hover face. The area between
+        // neighbors belongs to their targets, not to a row of tiny gaps.
+        constexpr int side = ::neverd::limits::gui_config::kRowToolTarget;
+        for (const QWidget *target :
+             {static_cast<const QWidget *>(button), focused}) {
+          const QSize room =
+              target->minimumSizeHint().expandedTo(target->minimumSize());
+          QVERIFY(room.width() >= side && room.height() >= side);
+        }
       }
       // The directed jumps form one blue family. The actual lists keep
       // the hues of their tabs, not those of the jumps or the utilities.
@@ -3420,7 +3431,7 @@ private slots:
     auto *separator = pair.separator();
     QVERIFY(separator);
     const int gap = pair.contentRect(pair.left).right() + 1;
-    const QColor hover = theme.chrome(QStringLiteral("DockSeparatorHover"));
+    const QColor hover = theme.chrome(QStringLiteral("ResizeTrack"));
     const QPoint hairline(2, separator->height() / 2);
 
     // A pointer that only crosses the separator leaves it alone.
@@ -3673,9 +3684,10 @@ private slots:
     QAction palette;
     int runs = 0;
     QWidget *clicked = nullptr;
+    QWidget popup;
     connect(&palette, &QAction::triggered, &window, [&] {
       ++runs;
-      clicked = bar->clickedCommandCenter();
+      clicked = bar->commandPaletteAnchor(popup);
     });
     bar->setCommandCenterAction(&palette);
     bar->setCommandCenterText(QStringLiteral("xxd"),
@@ -3704,7 +3716,12 @@ private slots:
     const auto plain = center->grab().toImage();
     palette.setShortcut(QKeySequence("Ctrl+Shift+P"));
     QVERIFY(center->shortcut().isEmpty());
-    QVERIFY(center->grab().toImage() != plain);
+    // Hit the keycap's own trailing padding, not a letter in the binding.
+    const auto cap = center->grab().toImage();
+    const int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
+    const QPoint pad(center->width() - inset - 3, center->height() / 2);
+    QVERIFY(cap.pixelColor(pad * cap.devicePixelRatio()) !=
+            plain.pixelColor(pad * plain.devicePixelRatio()));
     palette.setShortcut({});
     QCOMPARE(center->grab().toImage(), plain);
     // Leave both ends of a long filename alone. Check both trailing edges.
@@ -3722,10 +3739,51 @@ private slots:
     QTest::mouseClick(center, Qt::LeftButton);
     QCOMPARE(runs, 1);
     QCOMPARE(clicked, static_cast<QWidget *>(center));
-    QVERIFY(!bar->clickedCommandCenter());
+    QVERIFY(!bar->commandPaletteAnchor(popup));
     palette.trigger();
     QCOMPARE(runs, 2);
     QVERIFY(!clicked);
+
+    // Only explicit keyboard focus takes Return. Clicking the title leaves
+    // the palette's commands addressed to the pane, even with a literal '&'.
+    bar->setCommandCenterText(QStringLiteral("a&b.bin"), QString());
+    QVERIFY(center->shortcut().isEmpty());
+    QCOMPARE(center->focusPolicy(), Qt::TabFocus);
+    const auto bounds = center->geometry();
+    auto *input = new QLineEdit(&window);
+    layout->insertWidget(1, input);
+    input->show();
+    input->setFocus();
+    QTRY_VERIFY(input->hasFocus());
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(runs, 2);
+    QTest::mouseClick(center, Qt::LeftButton);
+    QCOMPARE(runs, 3);
+    QCOMPARE(window.focusWidget(), input);
+    center->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(center->hasFocus());
+    QTest::keyClick(center, Qt::Key_Return);
+    QCOMPARE(runs, 4);
+    QCOMPARE(clicked, static_cast<QWidget *>(center));
+    palette.setEnabled(false);
+    QVERIFY(!center->isEnabled());
+    center->click();
+    QCOMPARE(runs, 4);
+    palette.setEnabled(true);
+    QVERIFY(center->isEnabled());
+    QCOMPARE(center->geometry(), bounds);
+
+    // Changing UI type at runtime must grow the field, not clip a key.
+    const auto original = bar->font();
+    auto large = original;
+    large.setPixelSize(center->height() + 2);
+    bar->setFont(large);
+    QTRY_VERIFY(center->height() >=
+                center->fontMetrics().height() +
+                    4 * ::neverd::limits::gui_config::kKeyHintVerticalInset);
+    QVERIFY(bar->rect().contains(center->geometry()));
+    bar->setFont(original);
+    QTRY_COMPARE(center->geometry(), bounds);
 
     // The maximize button and a double click on the bar's empty part toggle
     // the maximized state, and the button then offers to restore.

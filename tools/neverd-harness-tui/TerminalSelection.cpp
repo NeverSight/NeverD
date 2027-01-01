@@ -170,6 +170,9 @@ void WorkspaceScreen::passageAction(const Event &event) {
   };
   if (event == Event::CtrlY) {
     copyText(quote, resume);
+  } else if (event == Event::F5) {
+    if (canAskSeparately(source.Message))
+      askSeparately(source.Message, source.Offset + start, quote);
   } else if (event == Event::CtrlB) {
     if (!isSide())
       askInSideChat(quote, resume);
@@ -177,12 +180,13 @@ void WorkspaceScreen::passageAction(const Event &event) {
     confirm(
         guiText("SelectionActions", "Quote"), quote,
         [this, source, quote, start] {
-          if (source.Message.isEmpty())
+          if (source.Message.isEmpty()) {
             Client.attachSelection(quote, source.Title, isSide());
-          else
-            Client.attachPassage(quote, source.Title, isSide(), source.Message,
-                                 static_cast<int>(source.Offset + start));
-          chat();
+            chat();
+          } else {
+            attachQuote(source.Message, source.Title, quote,
+                        source.Offset + start);
+          }
         },
         resume);
   }
@@ -257,7 +261,7 @@ bool WorkspaceScreen::handlePassage(const Event &event) {
       readerSearch();
     return true;
   }
-  if (event == Event::Return || event == Event::CtrlB ||
+  if (event == Event::Return || event == Event::CtrlB || event == Event::F5 ||
       event == Event::CtrlY) {
     if (Client.connected() && !Mark->Dragging)
       passageAction(event);

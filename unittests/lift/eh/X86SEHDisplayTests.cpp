@@ -18,9 +18,12 @@
 #include "../../../lib/pipeline/PipelineLLVMDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -29,6 +32,7 @@
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -121,6 +125,46 @@ public:
   void level(int32_t Level) {
     bytes({0xc7, 0x45, 0xfc});
     emit32(Text, static_cast<uint32_t>(Level));
+  }
+
+  void alignedLevel(int32_t Value) {
+    bytes({0xc7, 0x46, 48});
+    emit32(Text, static_cast<uint32_t>(Value));
+  }
+
+  va_t alignedPrologue(bool InstallWithAX = false) {
+    // EBP still addresses the arguments. ESI names the aligned allocation,
+    // with the parent EBP at +24, saved ESP at +28 and record at +36.
+    bytes({0x55, 0x89, 0xe5, 0x53, 0x57, 0x56, 0x83, 0xe4, 0xf8, 0x83, 0xec,
+           0x38});
+    const va_t Definition = here();
+    bytes({0x89, 0xe6, 0x89, 0x6e, 24, 0x89, 0x66, 28});
+    alignedLevel(-1);
+    bytes({0xc7, 0x46, 44});
+    emit32(Text, kRData);
+    bytes({0x8d, uint8_t(InstallWithAX ? 0x46 : 0x56), 36, 0xc7, 0x46, 40});
+    emit32(Text, kPersonality);
+    bytes({0x64, 0x8b, 0x3d, 0, 0, 0, 0, 0x89, 0x7e, 36, 0x64, 0x89,
+           uint8_t(InstallWithAX ? 0x05 : 0x15), 0, 0, 0, 0});
+    return Definition;
+  }
+
+  va_t alignedEpilogue(uint8_t Parent,
+                       std::initializer_list<uint8_t> InHandler = {},
+                       std::initializer_list<uint8_t> Shared = {}) {
+    bytes({0x8b, 0x46, 8});
+    alignedLevel(-1);
+    const auto Past = jumpForward();
+    const auto Handler = here();
+    bytes({0x8b, 0x65, 0xe8, 0x8d, 0x75, 0xcc, 0x8b, 0x6e, Parent});
+    bytes(InHandler);
+    bytes({0x8b, 0x46, 8});
+    alignedLevel(-1);
+    landJump(Past);
+    bytes(Shared);
+    bytes({0x8b, 0x4e, 36, 0x64, 0x89, 0x0d, 0, 0, 0, 0, 0x8d, 0x65, 0xf4, 0x5e,
+           0x5f, 0x5b, 0x5d, 0xc3});
+    return Handler;
   }
 
   /// `mov eax, [ebp + 8]; add dword ptr [eax], Amount`
@@ -337,6 +381,28 @@ LowFunc displayFrameForRanges() {
   Entry.Ops.push_back(Install);
   Func.Blocks.push_back(std::move(Entry));
   return Func;
+}
+
+TEST(X86SEHDisplay, CheckFrameAccessWorkBeforeChangingTheBody) {
+  for (uint16_t Width : {0, 4, UINT16_MAX}) {
+    SCOPED_TRACE(Width);
+    LowFunc F = displayFrameForRanges();
+    const auto End = F.ExceptionMetadata->CodeRange.End;
+    auto &Block = F.Blocks.front();
+    Block.EndAddr = End + 4;
+    LowOp Load;
+    Load.Addr = End;
+    Load.Opcode = NdOp::LOAD;
+    Load.Output = NdVar::tmp(8, Width);
+    Load.addInput(NdVar::reg(x86reg::RBP, 4));
+    if (Width == UINT16_MAX)
+      Block.Ops.insert(Block.Ops.end(),
+                       limits::kMaxRegistrationEHStateWork / Width + 1, Load);
+    else
+      Block.Ops.push_back(Load);
+    x86_registration::prepareRegistrationDisplayFrame(F, nullptr);
+    EXPECT_EQ(F.ExceptionMetadata->CodeRange.End, Width == 4 ? End + 4 : End);
+  }
 }
 
 TEST(X86SEHDisplay, ADeferredFrameDoesNotBindTheWholeUnitToTheOriginalImage) {
@@ -725,6 +791,1835 @@ TEST(X86SEHDisplay, ConstantFilterNamesItsDisposition) {
   EXPECT_FALSE(has(Text, "sub_")) << Text;
   EXPECT_FALSE(has(Text, "stack_storage")) << Text;
   EXPECT_FALSE(has(Text, "unknown register")) << Text;
+}
+
+TEST(X86SEHDisplay, OnlyPrivateRealignedLocalsMoveIntoTheDisplayFrame) {
+  enum Change {
+    None,
+    ParentByte,
+    StackByte,
+    CrossesParent,
+    Outside,
+    Address,
+    WrongReload,
+    IncomingAlias,
+    InstallerAlias,
+    PartialOverwrite,
+    Overwritten,
+    FilterByte,
+    Index,
+    RegisterCall,
+    StackCall,
+    CalleeBase,
+    CalleeParent,
+    MissingArgument,
+    PartialArgument,
+    PastArgument,
+    FilterAlias,
+    FilterCall,
+    ShortFilter,
+    OverreadFilter,
+    FilterLocalBase,
+    FilterInstallerAlias,
+    FilterReused,
+    FilterSaved,
+    FilterSavedByte,
+    FilterSavedPartial,
+    FilterSavedReused,
+    FilterReturnsBase,
+    FilterReturnsSaved,
+    Borrow,
+    FramedBorrow,
+    WrongWord,
+    BorrowParent,
+    ReadParent,
+    WriteParent,
+    IndexedByte,
+    StoreAddress,
+    ReturnAddress,
+    CallerRegister,
+    ByteArgument,
+    PushedBorrow,
+    ReservedBorrow,
+    TruncatedBase,
+    AbsentCleanup,
+    CalleeReadsCarrier,
+    ReadUpperSlot,
+    WriteElsewhere,
+    BadAdjustment,
+    LiveAdjustment,
+    BorrowRecord,
+    ShortPointer,
+    WrongPointer,
+    ReturnedPointer,
+    ReadArgumentAgain,
+    FilterReadsArgument,
+    OldRegister,
+    AliasArgument,
+    Count
+  };
+  for (int I = None; I < Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    const va_t Definition = F.alignedPrologue();
+    if (Edit == Overwritten)
+      F.bytes({0xba, 5, 0, 0, 0}); // mov edx,5
+    if (Edit == PartialOverwrite)
+      F.bytes({0xb2, 5}); // mov dl,5
+    if (Edit == InstallerAlias || Edit == PartialOverwrite ||
+        Edit == Overwritten)
+      F.bytes({0x89, 0x56, 8}); // mov [esi+8],edx
+    F.bytes({0x8b, 0x45, uint8_t(Edit == IncomingAlias ? -60 : 8)});
+    F.bytes({0x89, 0x46, uint8_t(Edit == CrossesParent ? 21 : 8)});
+    if (Edit == ParentByte || Edit == StackByte || Edit == Outside)
+      F.bytes({0xc6, 0x46,
+               uint8_t(Edit == ParentByte  ? 27
+                       : Edit == StackByte ? 29
+                                           : 56),
+               0});
+    if (Edit == Address)
+      F.bytes({0x8d, 0x46, 8}); // lea eax,[esi+8]
+    if (Edit == Index)
+      F.bytes({0x89, 0x04, 0x0e}); // mov [esi+ecx],eax
+    F.alignedLevel(0);
+    std::optional<size_t> Leaf;
+    const bool InBody = Edit >= PushedBorrow;
+    if (Edit == PushedBorrow || Edit == BadAdjustment ||
+        Edit == LiveAdjustment || Edit == ReturnedPointer ||
+        Edit == TruncatedBase || Edit == AbsentCleanup) {
+      if (Edit == TruncatedBase)
+        F.bytes({0x0f, 0xb7, 0xc6}); // movzx eax,si
+      else
+        F.bytes({0x89, 0xf0}); // mov eax,esi
+      F.bytes({0x50});
+      Leaf = F.callForward();
+      if (Edit != AbsentCleanup)
+        F.bytes({0x83, 0xc4, uint8_t(Edit == BadAdjustment ? 8 : 4)});
+      if (Edit == LiveAdjustment)
+        F.bytes({0x0f, 0x94, 0xc2}); // sete dl
+    } else if (InBody) {
+      const uint8_t Target = Edit == BorrowRecord    ? 36
+                             : Edit == AliasArgument ? 0
+                                                     : 8;
+      F.bytes({0x89, 0xe0, 0x8d, 0x4e, Target}); // mov eax,esp; lea ecx,[esi+k]
+      if (Edit == WriteElsewhere)
+        F.bytes({0x89, 0x48, 4}); // mov [eax+4],ecx
+      else
+        F.bytes({uint8_t(Edit == ShortPointer ? 0x88 : 0x89),
+                 uint8_t(Edit == WrongPointer ? 0x10 : 0x08)}); // mov [eax],ecx
+      Leaf = F.callForward();
+      if (Edit == ReadArgumentAgain)
+        F.bytes({0x8b, 0x16}); // mov edx,[esi]
+      if (Edit == ReadUpperSlot)
+        F.bytes({0x0f, 0xb6, 0x56, 3}); // movzx edx,byte [esi+3]
+      if (Edit == OldRegister)
+        F.bytes({0x89, 0x4e, 16}); // mov [esi+16],ecx
+    } else if (Edit == RegisterCall || Edit == CalleeBase) {
+      F.bytes({0x8b, 0x4d, 8}); // mov ecx,[ebp+8]
+      Leaf = F.callForward();
+    } else if (Edit == StackCall || Edit == CalleeParent ||
+               Edit == MissingArgument || Edit == PartialArgument ||
+               Edit == PastArgument) {
+      F.bytes({0x8b, 0x4d, 8, 0x89, 0xe0}); // mov ecx,[ebp+8]; mov eax,esp
+      if (Edit != MissingArgument)
+        F.bytes({uint8_t(Edit == PartialArgument ? 0x88 : 0x89), 0x08});
+      Leaf = F.callForward();
+    }
+    const auto Handler = F.alignedEpilogue(Edit == WrongReload ? 20 : 24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0, 0xc6, 0x41,
+             uint8_t((Edit == FilterByte ? 25 : 9) - 52), 0xee});
+    if (Edit == FilterLocalBase)
+      F.bytes({0x89, 0x71, uint8_t(8 - 52)}); // mov [ecx-44],esi
+    if (Edit == FilterReused)
+      F.bytes({0xba, 1, 0, 0, 0}); // mov edx,1
+    if (Edit == FilterInstallerAlias || Edit == FilterReused)
+      F.bytes({0x89, 0x51, uint8_t(8 - 52)}); // mov [ecx-44],edx
+    if (Edit == FilterAlias)
+      F.bytes({0x88, 0x49, uint8_t(9 - 52)}); // mov [ecx-43],cl
+    if (Edit == FilterSaved || Edit == FilterSavedByte ||
+        Edit == FilterSavedPartial || Edit == FilterSavedReused) {
+      F.bytes({0x56}); // push esi
+      if (Edit == FilterSavedByte)
+        F.bytes({0x0f, 0xb6, 0x14, 0x24}); // movzx edx,byte [esp]
+      if (Edit == FilterSavedPartial)
+        F.bytes({0xc6, 0x04, 0x24, 3}); // mov byte [esp],3
+      if (Edit == FilterSavedReused)
+        F.bytes({0xc7, 0x04, 0x24, 3, 0, 0, 0}); // mov dword [esp],3
+      if (Edit == FilterSavedPartial || Edit == FilterSavedReused)
+        F.bytes({0x8b, 0x14, 0x24}); // mov edx,[esp]
+      if (Edit != FilterSaved)
+        F.bytes({0x89, 0x51, uint8_t(8 - 52)}); // mov [ecx-44],edx
+      F.bytes({uint8_t(Edit == FilterSavedReused ? 0x5a : 0x5e)});
+    }
+    if (Edit == FilterReadsArgument)
+      F.bytes({0x8b, 0x51, uint8_t(-52)}); // mov edx,[ecx-52]
+    const bool ByAddress = Edit >= Borrow;
+    if (ByAddress && !InBody) {
+      const int Base = Edit == BorrowParent ? 24 : 8;
+      F.bytes({0x8d, 0x41, uint8_t(Base - 52)}); // lea eax,[ecx+disp8]
+      if (Edit == ByteArgument)
+        F.bytes({0x83, 0xec, 4, 0x88, 0x04, 0x24}); // sub esp,4; mov [esp],al
+      else
+        F.bytes({0x50}); // push eax
+      Leaf = F.callForward();
+      F.bytes({0x83, 0xc4, 4});
+    } else if (Edit == FilterCall || Edit == ShortFilter ||
+               Edit == OverreadFilter) {
+      if (Edit != ShortFilter)
+        F.bytes({0x6a, 2});
+      F.bytes({0x6a, 1});
+      Leaf = F.callForward();
+      F.bytes({0x83, 0xc4, uint8_t(Edit == ShortFilter ? 4 : 8)});
+    } else if (Edit == FilterReturnsBase)
+      F.bytes({0x89, 0xc8}); // mov eax,ecx
+    else if (Edit != FilterReturnsSaved)
+      F.bytes({0xb8, 1, 0, 0, 0});
+    F.bytes({0x5d, 0xc3});
+    if (Leaf) {
+      F.landCall(*Leaf);
+      if (ByAddress) {
+        if (Edit == FramedBorrow)
+          F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x45, 8}); // mov eax,[ebp+8]
+        else
+          F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == WrongWord ? 8 : 4)});
+        if (Edit == IndexedByte)
+          F.bytes({0x0f, 0xb6, 0x0c, 0x08}); // movzx ecx,byte [eax+ecx]
+        else if (Edit != CallerRegister && Edit != CalleeReadsCarrier)
+          F.bytes({0x0f, 0xb6, 0x48, uint8_t(Edit == ReadParent ? 16 : 1)});
+        if (Edit == StoreAddress)
+          F.bytes({0x89, 0x40, 4}); // mov [eax+4],eax
+        else
+          F.bytes({0x88, 0x48, uint8_t(Edit == WriteParent ? 16 : 6)});
+        if (Edit != ReturnAddress && Edit != ReturnedPointer)
+          F.bytes({0xb8, 1, 0, 0, 0});
+        if (Edit == FramedBorrow)
+          F.bytes({0x5d});
+        F.bytes({0xc3});
+      } else if (Edit == RegisterCall)
+        F.bytes({0x8b, 0x01, 0xc3}); // mov eax,[ecx]; ret
+      else if (Edit == CalleeBase)
+        F.bytes({0x89, 0xf0, 0xc3}); // mov eax,esi; ret
+      else {
+        const uint8_t At =
+            Edit == CalleeParent     ? 0
+            : Edit == OverreadFilter ? 16
+            : Edit == PastArgument || Edit == FilterCall || Edit == ShortFilter
+                ? 12
+                : 8;
+        F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x45, At, 0x5d, 0xc3});
+      }
+    }
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
+    const bool Safe =
+        Edit == None || Edit == Overwritten || Edit == RegisterCall ||
+        Edit == StackCall || Edit == FilterCall || Edit == FilterReused ||
+        Edit == FilterSaved || Edit == FilterSavedReused || Edit == Borrow ||
+        Edit == FramedBorrow || Edit == PushedBorrow || Edit == ReservedBorrow;
+    const auto &Chain = *Low.ExceptionMetadata->Registration;
+    EXPECT_EQ(Chain.RealignedFrame.has_value(), !Safe);
+    EXPECT_EQ(Chain.RegistrationOffset, Safe ? -32 : -16);
+    EXPECT_EQ(Chain.TryLevelOffset, Safe ? -20 : -4);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &Display = Low.RegistrationStates->Display;
+    EXPECT_EQ(Display.has_value(), Safe);
+    CFGBuilder Native;
+    auto Physical = Native.build(Image, Dec, kText);
+    ASSERT_TRUE(Physical.ExceptionMetadata &&
+                Physical.ExceptionMetadata->Registration);
+    const auto &Original = *Physical.ExceptionMetadata->Registration;
+    ASSERT_TRUE(Original.RealignedFrame);
+    EXPECT_EQ(Original.RegistrationOffset, -16);
+    EXPECT_EQ(Original.TryLevelOffset, -4);
+    EXPECT_FALSE(Physical.RegistrationStates &&
+                 Physical.RegistrationStates->Display);
+    if (Display) {
+      EXPECT_EQ(Display->FrameFromEntry, -4);
+      EXPECT_EQ(Display->StackFromEntry, -72);
+      EXPECT_EQ(Display->RecordFromFrame, -32);
+      EXPECT_TRUE(Display->FrameWrites.count(-59));
+      EXPECT_TRUE(Display->FrameReads.count(-59));
+      if (ByAddress) {
+        const int Base = Edit == PushedBorrow ? -68 : -60;
+        EXPECT_TRUE(Display->FrameAddressesTaken.count(Base));
+        EXPECT_TRUE(Display->FrameReads.count(Base + 1));
+        EXPECT_TRUE(Display->FrameWrites.count(Base + 6));
+        EXPECT_FALSE(Display->FrameWrites.count(Base + 5));
+      }
+    } else {
+      const auto *Block = Low.blockFor(Definition);
+      ASSERT_TRUE(Block);
+      EXPECT_TRUE(llvm::any_of(Block->Ops, [&](const LowOp &Op) {
+        return Op.Addr == Definition && Op.Opcode == NdOp::COPY &&
+               Op.Output == NdVar::reg(x86reg::RSI, 4) && Op.NumInputs == 1 &&
+               Op.Inputs[0] == NdVar::reg(x86reg::RSP, 4);
+      }));
+    }
+  }
+}
+
+/// Load a byte through the second pointer and update the first word.
+void copyParentByte(Frame &F, uint8_t Slot, uint8_t Offset) {
+  F.bytes({0x8b, 0x44, 0x24, Slot});   // mov eax,[esp+Slot]
+  F.bytes({0x0f, 0xb6, 0x48, Offset}); // movzx ecx,byte [eax+Offset]
+  F.bytes({0x8b, 0x44, 0x24, 4, 0x88, 0x48, 6, 0xb8, 1, 0, 0, 0, 0xc3});
+}
+
+/// Check access positions in EBP coordinates. The aligned area begins
+/// below three saved registers and 56 bytes of local storage.
+void expectBorrowedWords(const BinaryImage &Image, va_t Call, bool Safe,
+                         int Destination, int Source) {
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Image));
+  CFGBuilder Builder;
+  Builder.setAnalysisRecoveryEnabled(true);
+  const auto Low = Builder.build(Image, Dec, kText);
+  ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
+  ASSERT_TRUE(Low.RegistrationStates);
+  const auto &View = Low.RegistrationStates->Display;
+  EXPECT_EQ(View.has_value(), Safe);
+  EXPECT_EQ(Low.ExceptionMetadata->Registration->RealignedFrame.has_value(),
+            !Safe);
+  if (!View)
+    return;
+  const int Dst = Destination - 68;
+  const int Src = Source - 68;
+  EXPECT_TRUE(View->FrameAddressesTaken.count(Dst));
+  EXPECT_TRUE(View->FrameAddressesTaken.count(Src));
+  ASSERT_TRUE(View->FrameReads.count(Src + 4));
+  ASSERT_TRUE(View->FrameWrites.count(Dst + 6));
+  EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Src + 4), Call));
+  EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Dst + 6), Call));
+}
+
+TEST(X86SEHDisplay, APrivatePointerCanSurviveTheProtectedCall) {
+  enum Change {
+    ThroughAX,
+    ThroughCX,
+    ReadWord,
+    SeparateFilter,
+    Late,
+    Split,
+    Retarget,
+    PartialRead,
+    Escapes,
+    IntoParent,
+    IntoSlot,
+    IntoRecord,
+    ReadAsNumber,
+    StaleSource,
+    StaleReload,
+    CallReadsCX,
+    HandlerReadsAX,
+    HandlerReadsCX,
+    FilterOverlap,
+    CrossesSlot,
+    WrongBase,
+    Unused,
+    Count
+  };
+  for (int I = ThroughAX; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    if (Edit == Late)
+      F.alignedLevel(0);
+    const auto Target = Edit == IntoParent ? 20 : Edit == IntoSlot ? 2 : 8;
+    F.bytes({0x8d, 0x46, uint8_t(Target)}); // lea eax,[esi+target]
+    const auto Save = F.here();
+    F.bytes({0x89, 0x46, uint8_t(Edit == IntoRecord ? 36 : 4)});
+    if (Edit == StaleSource)
+      F.bytes({0x88, 0x46, 12}); // mov [esi+12],al
+    if (Edit != Late)
+      F.alignedLevel(0);
+    F.bytes({0xb8, 1, 0, 0, 0});
+    if (Edit == Split)
+      F.bytes({0xc6, 0x46, 7, 0}); // mov byte ptr [esi+7],0
+    if (Edit == Retarget)
+      F.bytes({0xc7, 0x46, 4, 0, 0, 0, 0});
+    if (Edit == PartialRead)
+      F.bytes({0x8a, 0x46, 5}); // mov al,[esi+5]
+    if (Edit == ReadAsNumber)
+      F.bytes({0x8b, 0x46, 4, 0x85, 0xc0}); // mov eax,[esi+4]; test eax,eax
+    auto Leaf = F.callForward();
+    const auto Reload = F.here();
+    const bool ViaCX =
+        Edit == ThroughCX || Edit == CallReadsCX || Edit == HandlerReadsCX;
+    if (Edit != Unused)
+      F.bytes({0x8b, uint8_t(ViaCX ? 0x4e : 0x46), 4});
+    const auto Access = F.here();
+    if (Edit == Escapes)
+      F.bytes({0x89, 0x46, 12}); // mov [esi+12],eax
+    else if (Edit == ReadWord)
+      F.bytes({0x8b, 0x40, 4}); // mov eax,[eax+4]
+    else if (Edit == CrossesSlot)
+      F.bytes({0x8b, 0x40, 0xff}); // mov eax,[eax-1]
+    else if (Edit == WrongBase)
+      F.bytes({0xc6, 0x41, 4, 11}); // mov byte ptr [ecx+4],11
+    else if (Edit != Unused)
+      F.bytes({0xc6, uint8_t(ViaCX ? 0x41 : 0x40), 4, 11});
+    if (Edit == StaleReload)
+      F.bytes({0x88, 0x46, 12});
+    std::optional<size_t> Again;
+    if (Edit == CallReadsCX)
+      Again = F.callForward();
+    va_t Handler;
+    if (Edit == HandlerReadsAX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x46, 12}); // mov [esi+12],eax
+    else if (Edit == HandlerReadsCX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x4e, 12}); // mov [esi+12],ecx
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5});
+    if (Edit == FilterOverlap || Edit == SeparateFilter) {
+      F.bytes({0x8b, 0x4d, 0}); // mov ecx,[ebp]
+      F.bytes(
+          {0xc6, 0x41, uint8_t((Edit == FilterOverlap ? 7 : 9) - 52), 0xee});
+    }
+    F.bytes({0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0xb8, 11, 0, 0, 0, 0xc3});
+    if (Again) {
+      F.landCall(*Again);
+      F.bytes({0x89, 0xc8, 0xc3}); // mov eax,ecx; ret
+    }
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == ThroughAX || Edit == ThroughCX ||
+                                    Edit == ReadWord || Edit == SeparateFilter);
+    if (View) {
+      for (int Offset = -64; Offset != -60; ++Offset) {
+        ASSERT_TRUE(View->FrameWrites.count(Offset));
+        EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Offset), Save));
+        ASSERT_TRUE(View->FrameReads.count(Offset));
+        EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Reload));
+      }
+      const auto &Refs =
+          Edit == ReadWord ? View->FrameReads : View->FrameWrites;
+      const int End = Edit == ReadWord ? -52 : -55;
+      for (int Offset = -56; Offset != End; ++Offset) {
+        ASSERT_TRUE(Refs.count(Offset));
+        EXPECT_TRUE(llvm::is_contained(Refs.at(Offset), Access));
+      }
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AProtectedCallCanReplaceAPrivatePointer) {
+  enum Change {
+    Replace,
+    Swapped,
+    DeadCX,
+    Truncate,
+    PartialStore,
+    OtherSlot,
+    IntoSlot,
+    SpillParent,
+    SpillReturn,
+    ReadBefore,
+    ReadAfter,
+    Duplicate,
+    ThroughDX,
+    LiveCX,
+    HandlerCX,
+    CrossParent,
+    ToSlot,
+    Count
+  };
+  for (int I = Replace; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &first in [esi+4]
+    F.alignedLevel(0);
+    const uint8_t Target = Edit == IntoSlot      ? 4
+                           : Edit == CrossParent ? 22
+                           : Edit == ToSlot      ? 2
+                                                 : 16;
+    F.bytes({0x8d, 0x46, Target}); // lea eax,[esi+target]
+    F.bytes({0x8d, 0x4e, uint8_t(Edit == OtherSlot ? 12 : 4)});
+    if (Edit == Swapped)
+      F.bytes({0x51, 0x50});
+    else
+      F.bytes({0x50, 0x51});
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    if (Edit == LiveCX)
+      F.bytes({0x89, 0x4e, 12}); // mov [esi+12],ecx
+    if (Edit == DeadCX)
+      F.bytes({0xb9, 0, 0, 0, 0, 0x89, 0x4e, 12});
+    F.bytes({0x8b, 0x46, 4}); // mov eax,[esi+4]
+    const auto Access = F.here();
+    F.bytes({0xc6, 0x40, 2, 11}); // mov byte ptr [eax+2],11
+    const auto Handler =
+        Edit == HandlerCX
+            ? F.alignedEpilogue(24, {0x89, 0x4e, 12})
+            : F.alignedEpilogue(24, {0x8b, 0x46, 4, 0xc6, 0x40, 3, 42});
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0x8b, 0x44, 0x24, uint8_t(Edit == Swapped ? 4 : 8)});
+    F.bytes({0x8b, 0x4c, 0x24, uint8_t(Edit == Swapped ? 8 : 4)});
+    if (Edit == Truncate)
+      F.bytes({0xb0, 0}); // mov al,0
+    if (Edit == ReadBefore)
+      F.bytes({0x8b, 0x11}); // mov edx,[ecx]
+    if (Edit == ThroughDX)
+      F.bytes({0x89, 0xc2}); // mov edx,eax
+    F.bytes(
+        {uint8_t(Edit == PartialStore ? 0x88 : 0x89), 0x01}); // mov [ecx],eax
+    if (Edit == Duplicate)
+      F.bytes({0x89, 0x01});
+    if (Edit == ReadAfter)
+      F.bytes({0x8b, 0x11});
+    if (Edit == SpillParent)
+      F.bytes({0x89, 0x48, 4}); // mov [eax+4],ecx
+    if (Edit != SpillReturn)
+      F.bytes({0xb8, 1, 0, 0, 0});
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(),
+              Edit == Replace || Edit == Swapped || Edit == DeadCX);
+    if (!View)
+      continue;
+    const auto &Writes = View->FrameWrites;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(Writes.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(Offset), Call));
+    }
+    for (int Offset : {-60, -52}) {
+      ASSERT_TRUE(Writes.count(Offset + 2));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(Offset + 2), Access));
+      ASSERT_TRUE(Writes.count(Offset + 3));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(Offset + 3), Handler + 12));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AReplacementMayKeepTheOriginalTarget) {
+  enum Change {
+    Select,
+    StaleFlags,
+    EarlierRead,
+    PartialAX,
+    WrongSource,
+    PartialChoice,
+    Leak,
+    OnOriginal,
+    Spill,
+    Reversed,
+    Omit,
+    ShortStore,
+    OtherSlot,
+    ThirdTarget,
+    ReloadByte,
+    Overwrite,
+    EarlierOverlap,
+    HandlerRead,
+    Outgoing,
+    Borrowed,
+    Count
+  };
+  for (int I = Select; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 12}); // save &first
+    if (Edit == EarlierOverlap)
+      F.bytes({0x8a, 0x4e, 21});
+    F.alignedLevel(0);
+    if (Edit < Spill) {
+      if (Edit == EarlierRead)
+        F.bytes({0x89, 0x46, 20});
+      if (Edit == PartialAX)
+        F.bytes({0xb0, 1});
+      if (Edit != StaleFlags)
+        F.bytes({0x83, 0x7d, 8, 0}); // cmp arg,0
+      F.bytes({0x8d, 0x4e, 16});     // lea ecx,[esi+16]
+      if (Edit == PartialChoice)
+        F.bytes({0x66});
+      F.bytes({0x0f, 0x44, uint8_t(Edit == WrongSource ? 0xc2 : 0xc1)});
+      if (Edit == Leak)
+        F.bytes({0x89, 0x46, 20});
+      F.bytes({0x8d, 0x4e, 12, 0x50, 0x51});
+    } else {
+      const uint8_t Temp = Edit == Outgoing ? 4 : 20;
+      F.bytes({0x8b, 0x45, 8, 0x85, 0xc0});
+      auto Else = F.jumpForward();
+      F.Text[Else - 1] = 0x74;
+      if (Edit != Omit)
+        F.bytes({0x8d, 0x46,
+                 uint8_t(Edit == Reversed      ? 16
+                         : Edit == ThirdTarget ? 9
+                                               : 8),
+                 0x89, 0x46, Temp});
+      auto Join = F.jumpForward();
+      F.landJump(Else);
+      F.bytes({0x8d, 0x46, uint8_t(Edit == Reversed ? 8 : 16),
+               uint8_t(Edit == ShortStore ? 0x88 : 0x89), 0x46,
+               uint8_t(Edit == OtherSlot ? 4 : Temp)});
+      auto Fall = F.jumpForward();
+      F.landJump(Join);
+      F.landJump(Fall);
+      if (Edit == Overwrite)
+        F.bytes({0xc6, 0x46, 21, 0});
+      F.bytes({uint8_t(Edit == ReloadByte ? 0x8a : 0x8b), 0x4e, Temp});
+      F.bytes({0x89, 0xe0, 0x89, 0x48, 4, 0x8d, 0x4e, 12, 0x89, 0x08});
+    }
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    if (Edit < Spill)
+      F.bytes({0x83, 0xc4, 8});
+    F.bytes({0x8b, 0x46, 12, 0xc6, 0x40, 2, 11});
+    const auto Handler =
+        Edit == HandlerRead
+            ? F.alignedEpilogue(24, {0x8b, 0x46, 20})
+            : F.alignedEpilogue(24, {0x8b, 0x46, 12, 0xc6, 0x40, 3, 42});
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4});
+    // With +4 only the original target would overwrite the pointer.
+    F.bytes({0xc6, 0x40, uint8_t(Edit == OnOriginal ? 4 : 1), 9});
+    if (Edit == Borrowed)
+      F.bytes(
+          {0xc6, 0x41, 9, 9}); // write to the spill through the slot argument
+    F.bytes({0x89, 0x01, 0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(),
+              Edit == Select || Edit == Spill || Edit == Reversed);
+    if (!View)
+      continue;
+    const auto &Writes = View->FrameWrites;
+    for (int Target : {-60, -52}) {
+      EXPECT_TRUE(View->FrameAddressesTaken.count(Target));
+      ASSERT_TRUE(Writes.count(Target + 1));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(Target + 1), Call));
+      ASSERT_TRUE(Writes.count(Target + 3));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(Target + 3), Handler + 12));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AProtectedCallKeepsThePositionOfImmediateWords) {
+  enum Change {
+    Between,
+    Prefix,
+    SaveDI,
+    SaveBX,
+    DeadDX,
+    ReadSaved,
+    BadPop,
+    ReadIncoming,
+    Partial,
+    WrongSlot,
+    AddressAsByte,
+    ScalarAsAddress,
+    StoreScalar,
+    Missing,
+    HandlerDI,
+    HandlerDX,
+    ShortCleanup,
+    Count
+  };
+  for (int I = Between; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    // EDX must be independent of the register used to install the chain.
+    F.alignedPrologue(/*InstallWithAX=*/true);
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4});
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50}); // push &second
+    if (Edit == Prefix)
+      F.bytes({0x51, 0x6a, 7});
+    else {
+      if (Edit != Missing)
+        F.bytes({0x6a, 7});
+      F.bytes({0x51});
+    }
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4,
+             uint8_t(Edit == ShortCleanup || Edit == Missing ? 8 : 12)});
+    F.bytes({0x8b, 0x46, 4, 0xc6, 0x40, 2, 11});
+    va_t Handler;
+    if (Edit == HandlerDI)
+      Handler = F.alignedEpilogue(24, {0x89, 0x7e, 12});
+    else if (Edit == HandlerDX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 12});
+    else if (Edit == DeadDX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x56, 12});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    const unsigned Reg = Edit == SaveBX                        ? 3
+                         : Edit == SaveDI || Edit == HandlerDI ? 7
+                                                               : 6;
+    F.bytes({uint8_t(0x50 + Reg)});
+    if (Edit == ReadIncoming)
+      F.bytes({0x89, 0xf0});
+    if (Edit == ReadSaved)
+      F.bytes({0x8b, 0x04, 0x24});
+    if (Edit == Partial)
+      F.bytes({0x66});
+    F.bytes({0x8b, 0x54, 0x24, uint8_t(Edit == Prefix ? 8 : 12)});
+    F.bytes({0x8b, 0x4c, 0x24,
+             uint8_t(Edit == Prefix || Edit == WrongSlot ? 12 : 8)});
+    F.bytes({0x8b, uint8_t(0x44 + 8 * Reg), 0x24, 16});
+    if (Edit == ScalarAsAddress)
+      F.bytes({0xc6, 0x02, 9});
+    F.bytes({0x88, uint8_t(0x40 + (Edit == AddressAsByte ? 8 : 16) + Reg), 1});
+    F.bytes({0x89, uint8_t(1 + 8 * (Edit == StoreScalar ? 2 : Reg))});
+    if (Edit == HandlerDX || Edit == DeadDX)
+      F.bytes({0x89, 0xf2, 0xc6, 0x42, 2, 9, 0xba, 0, 0, 0, 0});
+    if (Edit == HandlerDI)
+      F.bytes({0xbf, 0, 0, 0, 0});
+    F.bytes(
+        {0xb8, 1, 0, 0, 0, uint8_t(Edit == BadPop ? 0x5f : 0x58 + Reg), 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit <= DeadDX);
+    if (!View)
+      continue;
+    const auto &Writes = View->FrameWrites;
+    for (int At : {-64, -63, -62, -61, -51}) {
+      ASSERT_TRUE(Writes.count(At));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(At), Call));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, ADirectArgumentIsPrivateEvenBeforeTheLeafReturns) {
+  enum Change { Dead, KilledDX, SlotDX, ReturnDX, SlotAX };
+  for (auto Edit : {Dead, KilledDX, SlotDX, ReturnDX, SlotAX}) {
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue(/*InstallWithAX=*/Edit != SlotAX);
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x50, 0x6a, 7}); // call leaf(7, &second)
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    va_t Handler;
+    if (Edit == SlotAX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x46, 12});
+    else if (Edit == SlotDX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 12});
+    else if (Edit == KilledDX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x56, 12});
+    else if (Edit == Dead)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    // EAX holds &second before the first load. EDX holds it on the
+    // store, then a full overwrite kills it on the ordinary path.
+    F.bytes({0x8b, 0x54, 0x24, 8, 0x8b, 0x44, 0x24, 4, 0x88, 0x42, 1});
+    F.bytes({0xba, 0, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Dead || Edit == KilledDX);
+    if (View) {
+      ASSERT_TRUE(View->FrameWrites.count(-51));
+      EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(-51), Call));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, NormalAndHandlerReloadsCanReachOnePointerTest) {
+  enum Change {
+    Joined,
+    HandlerStore,
+    NoNormal,
+    NoHandler,
+    Partial,
+    EarlyRead,
+    Redefine,
+    WrongSlot,
+    DifferentRegister,
+    Overlap,
+    Escape,
+    SideExit,
+    WrongFlags,
+    Count
+  };
+  for (int I = Joined; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4});
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50, 0x51});
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    const auto Normal = F.here();
+    if (Edit != NoNormal)
+      F.bytes({0x8b, 0x4e, 4});
+    if (Edit == Partial)
+      F.bytes({0xb1, 1});
+    if (Edit == EarlyRead)
+      F.bytes({0x89, 0x4e, 12});
+    if (Edit == Redefine)
+      F.bytes({0xb9, 1, 0, 0, 0});
+    if (Edit == SideExit) {
+      F.bytes({0x85, 0xdb});
+      auto Taken = F.jumpForward();
+      F.Text[Taken - 1] = 0x74;
+      F.bytes({0x90});
+      F.landJump(Taken);
+    }
+    const std::initializer_list<uint8_t> End{
+        0x8b,
+        0x46,
+        16,
+        0x89,
+        0x46,
+        uint8_t(Edit == Overlap ? 5 : 20), // independent local copy
+        0x8d,
+        0x7e,
+        16,
+        0x31,
+        0xdb,
+        0x39,
+        0xf9, // cmp ecx,edi
+        0x0f,
+        uint8_t(Edit == WrongFlags ? 0x92 : 0x94),
+        0xc3,
+        0x89,
+        uint8_t(Edit == Escape ? 0x4e : 0x5e),
+        12};
+    va_t Handler;
+    if (Edit == HandlerStore)
+      Handler = F.alignedEpilogue(24, {0x8b, 0x4e, 4, 0xc6, 0x41, 3, 42}, End);
+    else if (Edit == NoHandler)
+      Handler = F.alignedEpilogue(24, {}, End);
+    else
+      Handler = F.alignedEpilogue(
+          24,
+          {0x8b, uint8_t(Edit == DifferentRegister ? 0x46 : 0x4e),
+           uint8_t(Edit == WrongSlot ? 20 : 4)},
+          End);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0x89, 0x01});
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Joined || Edit == HandlerStore);
+    if (!View)
+      continue;
+    for (auto Site : {Normal, Handler + 9}) {
+      ASSERT_TRUE(View->FrameReads.count(-64));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(-64), Site));
+    }
+    if (Edit == HandlerStore)
+      for (int Target : {-60, -52}) {
+        ASSERT_TRUE(View->FrameWrites.count(Target + 3));
+        EXPECT_TRUE(
+            llvm::is_contained(View->FrameWrites.at(Target + 3), Handler + 12));
+      }
+  }
+}
+
+TEST(X86SEHDisplay, TheParentCanTestWhichPointerTheCallInstalled) {
+  enum Change {
+    Equal,
+    Inverted,
+    Reversed,
+    First,
+    ReplacedDX,
+    Subtract,
+    SubtractNE,
+    Truncate,
+    Unrelated,
+    WrongSlot,
+    Order,
+    Difference,
+    HighBytes,
+    ReadCX,
+    ReadOther,
+    HandlerOther,
+    HighReturn,
+    HandlerReturn,
+    SaveDifference,
+    Count
+  };
+  for (int I = Equal; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &first
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50, 0x51});
+    const auto Body = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    const auto Load = F.here();
+    const bool Sub = Edit == Subtract || Edit == SubtractNE ||
+                     Edit == Difference || Edit == HighBytes ||
+                     Edit == SaveDifference;
+    const bool DX =
+        Edit == ReplacedDX || Edit == HighReturn || Edit == HandlerReturn;
+    const uint8_t Offset = Edit == First ? 8 : Edit == Unrelated ? 12 : 16;
+    F.bytes({0x8b, uint8_t(Sub ? 0x46 : 0x4e),
+             uint8_t(Edit == WrongSlot ? 12 : 4)});
+    F.bytes({0x8d, uint8_t(Sub ? 0x4e : DX ? 0x56 : 0x7e), Offset});
+    if (Sub) {
+      F.bytes({0x29, 0xc8}); // sub eax,ecx
+      if (Edit == SaveDifference)
+        F.bytes({0x89, 0x46, 20});
+      if (Edit != Difference)
+        F.bytes({0x0f, uint8_t(Edit == SubtractNE ? 0x95 : 0x94), 0xc0});
+      if (Edit != HighBytes)
+        F.bytes({0x0f, 0xb6, 0xc0});
+    } else {
+      F.bytes({0x31, 0xc0}); // xor eax,eax
+      if (Edit == Truncate)
+        F.bytes({0x66});
+      F.bytes({0x39, uint8_t(Edit == Reversed ? 0xcf : DX ? 0xd1 : 0xf9)});
+      F.bytes({0x0f,
+               uint8_t(Edit == Inverted ? 0x95
+                       : Edit == Order  ? 0x92
+                                        : 0x94),
+               0xc0});
+      if (Edit == ReplacedDX || Edit == HandlerReturn)
+        F.bytes({0xba, 1, 0, 0, 0});
+      if (Edit == ReadCX || Edit == ReadOther)
+        F.bytes({0x89, uint8_t(Edit == ReadCX ? 0x4e : 0x7e), 20});
+    }
+    F.bytes({0x89, 0x46, 12}); // store the scalar result
+    va_t Handler;
+    if (Edit == HandlerOther)
+      Handler = F.alignedEpilogue(24, {0x89, 0x7e, 20});
+    else if (Edit == ReplacedDX || Edit == HighReturn)
+      Handler = F.alignedEpilogue(24, {0xba, 0, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0x89, 0x01});
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Equal || Edit == Inverted ||
+                                    Edit == Reversed || Edit == First ||
+                                    Edit == ReplacedDX || Edit == Subtract ||
+                                    Edit == SubtractNE);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Load));
+    }
+    for (const auto &[Offset, Reads] : View->FrameReads)
+      if (Offset < -64 || Offset >= -60)
+        EXPECT_FALSE(llvm::is_contained(Reads, Load));
+  }
+}
+
+TEST(X86SEHDisplay, AParentComparisonCanReadTheWordInMemory) {
+  enum Change {
+    Memory,
+    Reversed,
+    Inverted,
+    LowOnly,
+    HighByte,
+    ClearsDX,
+    ReturnsDX,
+    WriteBack,
+    Subtract,
+    WrongByte,
+    WideRead,
+    WrongResult,
+    Truncate,
+    AdjacentWord,
+    Interior,
+    SlotAddress,
+    Clobber,
+    Order,
+    Escape,
+    HandlerReads,
+    Count
+  };
+  for (int I = Memory; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &local
+    F.alignedLevel(0);
+    F.bytes({0xb8, 1, 0, 0, 0});
+    const auto Body = F.callForward();
+
+    const bool Sub = Edit == Subtract || Edit == WrongByte ||
+                     Edit == WideRead || Edit == WrongResult;
+    va_t Read = F.here();
+    if (Sub)
+      F.bytes({0x8b, 0x4e, 4}); // mov ecx,[esi+4]
+    const uint8_t Offset = Edit == Interior ? 9 : Edit == SlotAddress ? 4 : 8;
+    const bool CL = Edit == LowOnly || Edit == HighByte;
+    const bool DL = Edit == ClearsDX || Edit == ReturnsDX;
+    F.bytes({0x8d, uint8_t(CL ? 0x4e : DL ? 0x56 : 0x7e), Offset});
+    if (CL || DL) {
+      // SETE writes the low byte of the register holding the address.
+      Read = F.here();
+      F.bytes({0x39, uint8_t(CL ? 0x4e : 0x56), 4});
+      F.bytes({0x0f, 0x94, uint8_t(CL ? 0xc1 : 0xc2)});
+      if (CL) {
+        F.bytes({0x74, 3}); // one path skips the first read
+        F.bytes({0x0f, 0xb6, uint8_t(Edit == HighByte ? 0xc5 : 0xc1)});
+        F.bytes({0x0f, 0xb6, 0xc1}); // movzx eax,cl
+      } else {
+        F.bytes({0x88, 0x56, 20}); // store DL
+        if (Edit == ClearsDX)
+          F.bytes({0xba, 1, 0, 0, 0});
+      }
+    } else if (Sub) {
+      F.bytes({0x29, 0xf9}); // sub ecx,edi
+      F.bytes({0x0f, 0x94, uint8_t(Edit == WrongByte ? 0xc0 : 0xc1)});
+      F.bytes({0x0f, uint8_t(Edit == WideRead ? 0xb7 : 0xb6),
+               uint8_t(Edit == WrongResult ? 0xc1 : 0xc9)});
+      F.bytes({0x89, 0x4e, 20}); // store ECX
+    } else {
+      F.bytes({0x31, uint8_t(Edit == Clobber ? 0xff : 0xd2)});
+      Read = F.here();
+      if (Edit == Truncate)
+        F.bytes({0x66});
+      F.bytes({uint8_t(Edit == Reversed    ? 0x3b
+                       : Edit == WriteBack ? 0x29
+                                           : 0x39),
+               0x7e, uint8_t(Edit == AdjacentWord ? 12 : 4)});
+      F.bytes({0x0f,
+               uint8_t(Edit == Inverted ? 0x95
+                       : Edit == Order  ? 0x92
+                                        : 0x94),
+               0xc2});
+      F.bytes({0x89, uint8_t(Edit == Escape ? 0x7e : 0x56), 20});
+    }
+    va_t Handler;
+    if (Edit == HandlerReads)
+      Handler = F.alignedEpilogue(24, {0x89, 0x7e, 20});
+    else if (DL)
+      Handler = F.alignedEpilogue(24, {0xba, 0, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Memory || Edit == Reversed ||
+                                    Edit == Inverted || Edit == Subtract ||
+                                    Edit == LowOnly || Edit == ClearsDX);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Read));
+    }
+    for (const auto &[Offset, Writes] : View->FrameWrites)
+      EXPECT_FALSE(llvm::is_contained(Writes, Read));
+  }
+}
+
+TEST(X86SEHDisplay, AFilterFollowsAWordHeldByItsInstaller) {
+  enum Change {
+    Write,
+    Read,
+    Replaced,
+    CrossReplacement,
+    Ignored,
+    OtherWord,
+    Half,
+    Unaligned,
+    IntoSlot,
+    CrossParent,
+    ReturnPointer,
+    CopyPointer,
+    Truncate,
+    SaveAddress,
+    OverwriteSlot,
+    Count
+  };
+  for (int I = Write; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // [esi+4] = &local
+    F.alignedLevel(0);
+    const bool Changes = Edit == Replaced || Edit == CrossReplacement;
+    if (Changes) {
+      F.bytes({0x8d, 0x46, uint8_t(Edit == Replaced ? 16 : 21)});
+      F.bytes({0x8d, 0x4e, 4, 0x50, 0x51}); // pass &slot and the next address
+    } else
+      F.bytes({0xb8, 1, 0, 0, 0});
+    const auto Body = F.callForward();
+    if (Changes)
+      F.bytes({0x83, 0xc4, 8});
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    const int Slot = Edit == OtherWord ? 12 : Edit == Unaligned ? 5 : 4;
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    F.bytes({0x8d, 0x41, uint8_t(Slot - 52), 0x50});
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 4, 0x5d, 0xc3});
+    F.landCall(Body);
+    if (Changes)
+      F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0x89, 0x01});
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0x8b, 0x44, 0x24, 4}); // mov eax,[esp+4]
+    if (Edit == OverwriteSlot)
+      F.bytes({0xc6, 0x00, 0});
+    if (Edit == Half)
+      F.bytes({0x66});
+    F.bytes({0x8b, 0x00}); // mov eax,[eax]
+    if (Edit == Truncate)
+      F.bytes({0xb0, 0});
+    if (Edit == CopyPointer)
+      F.bytes({0x89, 0xc1}); // mov ecx,eax
+    if (Edit == SaveAddress)
+      F.bytes({0x89, 0x40, 4}); // mov [eax+4],eax
+    if (Edit == Read)
+      F.bytes({0x8b, 0x40, 4}); // mov eax,[eax+4]
+    else {
+      const int At = Edit == IntoSlot ? -1 : Edit == CrossParent ? 16 : 3;
+      if (Edit != Ignored)
+        F.bytes({0xc6, 0x40, uint8_t(At), 42});
+      if (Edit != ReturnPointer)
+        F.bytes({0xb8, 1, 0, 0, 0});
+    }
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(),
+              Edit == Write || Edit == Read || Edit == Replaced);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Call));
+    }
+    const auto &Refs = Edit == Read ? View->FrameReads : View->FrameWrites;
+    const int Begin = Edit == Read ? -56 : -57;
+    const int Limit = Edit == Read ? -52 : -56;
+    for (int Offset = Begin; Offset != Limit; ++Offset) {
+      ASSERT_TRUE(Refs.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(Refs.at(Offset), Call));
+    }
+    if (Edit == Replaced) {
+      ASSERT_TRUE(Refs.count(-49));
+      EXPECT_TRUE(llvm::is_contained(Refs.at(-49), Call));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AFilterCanTestTheIdentityOfAPrivatePointer) {
+  enum Change {
+    Equal,
+    NotEqual,
+    Reversed,
+    Subtract,
+    Truncated,
+    Offset,
+    Order,
+    Sign,
+    Parity,
+    Arithmetic,
+    Difference,
+    HighBytes,
+    Escapes,
+    CallerCX,
+    HandlerCX,
+    NoSlot,
+    Unrelated,
+    StoredDifference,
+    Count
+  };
+  for (int I = Equal; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &local
+    F.alignedLevel(0);
+    F.bytes({0xb8, 1, 0, 0, 0});
+    const auto Body = F.callForward();
+    const auto Handler = Edit == HandlerCX
+                             ? F.alignedEpilogue(24, {0x89, 0x4e, 12})
+                             : F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    F.bytes({0x8d, 0x41, uint8_t((Edit == NoSlot ? 12 : 4) - 52)});
+    F.bytes({0x8d, 0x51, uint8_t((Edit == Unrelated ? 12 : 8) - 52)});
+    F.bytes({0x52, 0x50});
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    if (Edit == CallerCX)
+      F.bytes({0x89, 0xc8}); // mov eax,ecx
+    F.bytes({0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.landCall(Leaf);
+    F.bytes(
+        {0x8b, 0x44, 0x24, 4, 0x8b, 0x00}); // mov eax,[esp+4]; mov eax,[eax]
+    F.bytes({0x8b, 0x4c, 0x24, 8});         // mov ecx,[esp+8]
+    if (Edit == Offset)
+      F.bytes({0x8d, 0x40, 4});
+    if (Edit == Truncated)
+      F.bytes({0x66});
+    if (Edit == Arithmetic)
+      F.bytes({0x01, 0xc8}); // add eax,ecx
+    else if (Edit == Subtract || Edit == Difference || Edit == HighBytes ||
+             Edit == StoredDifference)
+      F.bytes({0x29, 0xc8}); // sub eax,ecx
+    else
+      F.bytes({0x39, uint8_t(Edit == Reversed ? 0xc1 : 0xc8)});
+    if (Edit == StoredDifference)
+      F.bytes({0x89, 0x01}); // mov [ecx],eax
+    if (Edit == Escapes) {
+      F.bytes({0x89, 0xc2, 0xb8, 1, 0, 0, 0}); // retain the pointer in EDX
+    } else if (Edit != Difference) {
+      const uint8_t Set = Edit == Order      ? 0x92
+                          : Edit == Sign     ? 0x98
+                          : Edit == Parity   ? 0x9a
+                          : Edit == NotEqual ? 0x95
+                                             : 0x94;
+      // Write AL over the subtraction result, or use a fresh DL.
+      const bool InAX = Edit == Subtract || Edit == HighBytes;
+      if (!InAX)
+        F.bytes({0xba, 0, 0, 0, 0});
+      F.bytes({0x0f, Set, uint8_t(InAX ? 0xc0 : 0xc2)});
+      if (Edit != HighBytes)
+        F.bytes({0x0f, 0xb6, uint8_t(InAX ? 0xc0 : 0xc2)});
+    }
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Equal || Edit == NotEqual ||
+                                    Edit == Reversed || Edit == Subtract);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Call));
+    }
+    for (const auto &Entry : View->FrameWrites)
+      EXPECT_FALSE(llvm::is_contained(Entry.second, Call));
+  }
+}
+
+TEST(X86SEHDisplay, AFilterCanWriteThroughThePointerItCompared) {
+  enum Change {
+    Reload,
+    Reuse,
+    ReloadTwice,
+    UnusedMiddle,
+    SaveBX,
+    SaveDI,
+    BadRestore,
+    ReadSaved,
+    Incoming,
+    Address,
+    UnusedReload,
+    PartialReload,
+    WrongArgument,
+    RepeatedArgument,
+    CrossTarget,
+    WriteSlot,
+    CopyPointer,
+    Order,
+    CallerDX,
+    HandlerDX,
+    ReturnDX,
+    ReturnHighBytes,
+    Count
+  };
+  for (int I = Reload; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &first
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50, 0x51});
+    const auto Body = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    va_t Handler;
+    if (Edit == HandlerDX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 20, 0xba, 0, 0, 0, 0});
+    else if (Edit == ReturnDX)
+      Handler = F.alignedEpilogue(24);
+    else if (Edit == ReturnHighBytes)
+      Handler = F.alignedEpilogue(24, {0x66, 0xba, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24, {0xba, 0, 0, 0, 0}); // clear EDX
+
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    const int First = Edit == WrongArgument      ? 12
+                      : Edit == RepeatedArgument ? 16
+                                                 : 8;
+    F.bytes({0x8d, 0x41, uint8_t(4 - 52), 0x8d, 0x51, uint8_t(First - 52)});
+    F.bytes({0x8d, 0x49, uint8_t(16 - 52), 0x51, 0x52, 0x50});
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 12});
+    if (Edit == CallerDX)
+      F.bytes({0x89, 0xd0});
+    F.bytes({0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0x89, 0x01});
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+
+    F.landCall(Leaf);
+    const unsigned Reg = Edit == SaveBX ? 3 : Edit == SaveDI ? 7 : 6;
+    F.bytes({uint8_t(0x50 + Reg)});
+    if (Edit == ReadSaved)
+      F.bytes({0x8b, 0x04, 0x24});
+    if (Edit == Incoming)
+      F.bytes({0x89, 0xf0}); // mov eax,esi
+    F.bytes({0x8b, 0x44, 0x24, 12, 0x8b, 0x4c, 0x24, 8});
+    F.bytes({0x8b, 0x11, 0x0f, 0xb6, 0x40, 5}); // EDX = *slot, EAX = first[5]
+    if (Edit == Address)
+      F.bytes({0x89, 0xce}); // mov esi,ecx
+    else
+      F.bytes({0x8d, uint8_t(0x40 + 8 * Reg), 100}); // lea reg,[eax+100]
+    F.bytes({0x3b, 0x54, 0x24, 16});                 // cmp edx,[esp+16]
+    F.bytes(
+        {0x0f, uint8_t(Edit == Order ? 0x42 : 0x45), uint8_t(0xc0 + 8 * Reg)});
+    if (Edit == WriteSlot)
+      F.bytes({0x89, 0x01});
+    if (Edit != Reuse) {
+      if (Edit == PartialReload)
+        F.bytes({0x66});
+      F.bytes({0x8b, 0x01}); // mov eax,[ecx]
+    }
+    if (Edit == ReloadTwice)
+      F.bytes({0x0f, 0xb6, 0x40, 3}); // read the first reload's target
+    if (Edit == ReloadTwice || Edit == UnusedMiddle)
+      F.bytes({0x8b, 0x01});
+    const bool Old = Edit == Reuse || Edit == UnusedReload;
+    F.bytes({0xc6, uint8_t(Old ? 0x42 : 0x40),
+             uint8_t(Edit == CrossTarget ? 8 : 2), 0xa5});
+    if (Edit == CopyPointer)
+      F.bytes({0x89, 0xc2}); // replace EDX with another copy
+    F.bytes({0xb8, 1, 0, 0, 0, uint8_t(Edit == BadRestore ? 0x5f : 0x58 + Reg),
+             0xc3});
+
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Reload || Edit == Reuse ||
+                                    Edit == ReloadTwice || Edit == SaveBX ||
+                                    Edit == SaveDI);
+    if (!View)
+      continue;
+    for (const int Offset : {-64, -63, -62, -61, -55}) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Call));
+    }
+    if (Edit == ReloadTwice) {
+      for (const int Offset : {-57, -49}) {
+        ASSERT_TRUE(View->FrameReads.count(Offset));
+        EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Call));
+      }
+    }
+    for (const int Offset : {-58, -50}) {
+      ASSERT_TRUE(View->FrameWrites.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(Offset), Call));
+    }
+  }
+}
+
+static void addRecordWord(BinaryImage &Image, va_t Data, bool Backed) {
+  Segment Bytes;
+  Bytes.Name = ".data";
+  Bytes.VA = Data;
+  Bytes.Size = sizeof(uint32_t);
+  if (Backed)
+    Bytes.Data.resize(Bytes.Size);
+  Bytes.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Section Storage;
+  Storage.Name = Bytes.Name;
+  Storage.VA = Bytes.VA;
+  Storage.Flags = Bytes.Flags;
+  Storage.Size = Bytes.Size;
+  Image.Segments.push_back(std::move(Bytes));
+  Image.Sections.push_back(std::move(Storage));
+}
+
+TEST(X86SEHDisplay, AParentCanReadAScalarFromImageStorage) {
+  enum Change {
+    Read,
+    ModRM,
+    LastByte,
+    ReadOnly,
+    CrossEnd,
+    Missing,
+    Unmapped,
+    Executable,
+    UnreadableSection,
+    UnreadableSegment,
+    Duplicate,
+    PartialImport,
+    ViaRegister,
+    ThroughWord,
+    Segmented,
+    Count
+  };
+  constexpr va_t Data = kRData + 0x1000;
+  for (int I = Read; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const auto Body = F.callForward();
+    va_t At = Data;
+    if (Edit == LastByte)
+      At += sizeof(uint32_t) - 1;
+    if (Edit == CrossEnd)
+      ++At;
+    if (Edit == Unmapped)
+      At += sizeof(uint32_t);
+    if (Edit == Executable)
+      At = kText;
+    const auto Load = F.here();
+    if (Edit == Segmented)
+      F.bytes({0x65});
+    if (Edit == Read)
+      F.bytes({0xa1}); // mov eax,[address]
+    else if (Edit == LastByte || Edit == PartialImport)
+      F.bytes({0x0f, 0xb6, 0x05}); // movzx eax,byte ptr [address]
+    else if (Edit == ViaRegister)
+      F.bytes({0xb8});
+    else
+      F.bytes({0x8b, 0x15}); // mov edx,[address]
+    emit32(F.Text, At);
+    if (Edit == ViaRegister)
+      F.bytes({0x8b, 0x10}); // mov edx,[eax]
+    if (Edit == ThroughWord)
+      F.bytes({0x8b, 0x02}); // mov eax,[edx]
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    addRecordWord(Image, Data, Edit != Missing);
+    if (Edit == ReadOnly) {
+      Image.Sections.back().Flags = SegmentFlags::Readable;
+      Image.Segments.back().Flags = SegmentFlags::Readable;
+    }
+    if (Edit == UnreadableSection)
+      Image.Sections.back().Flags = SegmentFlags::Writable;
+    if (Edit == UnreadableSegment)
+      Image.Segments.back().Flags = SegmentFlags::Writable;
+    if (Edit == Duplicate)
+      Image.Sections.push_back(Image.Sections.back());
+    if (Edit == PartialImport)
+      Image.Imports.emplace_back().IATAddr = Data;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Read || Edit == ModRM ||
+                                    Edit == LastByte || Edit == ReadOnly);
+    if (View)
+      for (const auto &Entry : View->FrameReads)
+        EXPECT_FALSE(llvm::is_contained(Entry.second, Load));
+  }
+}
+
+TEST(X86SEHDisplay, ALeafMayRecordTheByteButNotItsAddress) {
+  enum Change {
+    Record,
+    ModRM,
+    ClearFirst,
+    ReadOnly,
+    Overrun,
+    MissingBytes,
+    Ambiguous,
+    ImportSlot,
+    Pointer,
+    Truncated,
+    StaleReturn,
+    StaleECX,
+    ViaRegister,
+    ClearReadOnly,
+    Count
+  };
+  constexpr va_t Data = kRData + 0x1000;
+  for (int I = Record; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    if (Edit == ClearFirst || Edit == ClearReadOnly) {
+      F.bytes({0xc7, 0x05}); // mov dword ptr [address],0
+      emit32(F.Text, Edit == ClearFirst ? Data : kRData);
+      emit32(F.Text, 0);
+    }
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 8, 0x50}); // lea eax,[esi+8]; push eax
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 4});
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    if (Edit == StaleECX) {
+      F.bytes({0x8b, 0x4c, 0x24, 4}); // mov ecx,[esp+4]
+      F.bytes({0x8a, 0x49, 6});       // mov cl,[ecx+6]
+      F.bytes({0x0f, 0xb6, 0xc1});    // movzx eax,cl
+    } else {
+      F.bytes({0x8b, 0x44, 0x24, 4}); // mov eax,[esp+4]
+      if (Edit == Pointer)
+        F.bytes({0x8a, 0x48, 6}); // mov cl,[eax+6]
+      else {
+        F.bytes({0x8a, 0x40, 6}); // mov al,[eax+6]
+        if (Edit != Truncated && Edit != StaleReturn)
+          F.bytes({0x0f, 0xb6, 0xc0}); // movzx eax,al
+      }
+    }
+    if (Edit == ViaRegister)
+      F.bytes({0x89, 0x01}); // mov [ecx],eax
+    else {
+      if (Edit == ModRM)
+        F.bytes({0x89, 0x05}); // mov [address],eax
+      else if (Edit == StaleReturn)
+        F.bytes({0xa2}); // mov [address],al
+      else
+        F.bytes({0xa3}); // mov [address],eax
+      emit32(F.Text, Edit == ReadOnly ? kRData : Data + (Edit == Overrun));
+    }
+    if (Edit != StaleReturn)
+      F.bytes({0xb8, 1, 0, 0, 0});
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    addRecordWord(Image, Data, Edit != MissingBytes);
+    if (Edit == Ambiguous)
+      Image.Sections.push_back(Image.Sections.back());
+    if (Edit == ImportSlot)
+      Image.Imports.emplace_back().IATAddr = Data;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(),
+              Edit == Record || Edit == ModRM || Edit == ClearFirst);
+    if (View) {
+      ASSERT_TRUE(View->FrameReads.count(-54));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(-54), Call));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AProtectedCallKeepsTheOrderOfBorrowedWords) {
+  enum Change {
+    Push,
+    Reserve,
+    Reverse,
+    StoreLowFirst,
+    Same,
+    FromBase,
+    AliasUpper,
+    RepeatSlot,
+    ReadSlot,
+    ReloadCX,
+    Partial,
+    Missing,
+    Gap,
+    ShortCleanup,
+    TooFar,
+    ThirdWord,
+    LateFlags,
+    Count
+  };
+  for (int I = Push; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const bool Reserved = Edit == Reserve || Edit == StoreLowFirst ||
+                          Edit == AliasUpper || Edit == ReadSlot ||
+                          Edit == Partial || Edit == Missing || Edit == Gap ||
+                          Edit == RepeatSlot;
+    const uint8_t Second = Edit == Same ? 8 : Edit == AliasUpper ? 4 : 16;
+    const uint8_t First = Edit == FromBase ? 0 : 8;
+    if (Reserved) {
+      F.bytes({0x89, 0xe0}); // mov eax,esp
+      const auto Put = [&](uint8_t At, uint8_t Target, bool Byte) {
+        F.bytes({0x8d, 0x4e, Target}); // lea ecx,[esi+Target]
+        F.bytes({uint8_t(Byte ? 0x88 : 0x89), 0x48, At});
+      };
+      if (Edit == StoreLowFirst)
+        Put(0, First, false);
+      Put(Edit == Gap ? 8 : 4, Second, Edit == Partial);
+      if (Edit == RepeatSlot)
+        Put(4, First, false);
+      if (Edit != StoreLowFirst && Edit != Missing)
+        Put(0, First, false);
+    } else {
+      F.bytes({0x8d, 0x46, Second}); // lea eax,[esi+Second]
+      if (Edit == FromBase)
+        F.bytes({0x89, 0xf1}); // mov ecx,esi
+      else
+        F.bytes({0x8d, 0x4e, First});
+      if (Edit == Reverse)
+        F.bytes({0x51, 0x50}); // push ecx; push eax
+      else
+        F.bytes({0x50, 0x51});
+    }
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    if (!Reserved)
+      F.bytes({0x83, 0xc4, uint8_t(Edit == ShortCleanup ? 4 : 8)});
+    if (Edit == ReadSlot)
+      F.bytes({0x0f, 0xb6, 0x56, 7}); // movzx edx,byte [esi+7]
+    if (Edit == ReloadCX)
+      F.bytes({0x89, 0x4e, 16}); // mov [esi+16],ecx
+    if (Edit == LateFlags)
+      F.bytes({0x0f, 0x94, 0xc2}); // sete dl
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    copyParentByte(F, Edit == ThirdWord ? 12 : 8, Edit == TooFar ? 8 : 4);
+    F.scope(-1, Filter, Handler);
+    expectBorrowedWords(F.build(), Call, Edit < AliasUpper,
+                        Edit == Reverse ? Second : First,
+                        Edit == Reverse ? First : Second);
+  }
+}
+
+TEST(X86SEHDisplay, AFilterKeepsTheOrderOfBorrowedWords) {
+  enum Change {
+    Push,
+    Reserve,
+    Same,
+    Reverse,
+    ShortCleanup,
+    ReloadAfter,
+    ReloadBelow,
+    ThirdWord,
+    Guard,
+    CrossesGuard,
+    Half,
+    Mixed,
+    Gap,
+    Duplicate,
+    Reload,
+    Count
+  };
+  for (int I = Push; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    // Get the parent EBP, then the addresses of two private words.
+    const int Source = Edit == Same ? 8 : Edit == Guard ? 24 : 16;
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    F.bytes({0x8d, 0x41, uint8_t(8 - 52), 0x8d, 0x51, uint8_t(Source - 52)});
+    if (Edit == Reserve || Edit == Half || Edit == Duplicate || Edit == Gap) {
+      F.bytes({0x83, 0xec, uint8_t(Edit == Gap ? 12 : 8)});
+      F.bytes({0x89, 0x04, 0x24}); // mov [esp],eax
+      if (Edit == Duplicate)
+        F.bytes({0x89, 0x14, 0x24}); // mov [esp],edx
+      F.bytes({uint8_t(Edit == Half ? 0x88 : 0x89), 0x54, 0x24,
+               uint8_t(Edit == Gap ? 8 : 4)}); // mov [esp+4],edx
+    } else if (Edit == Reverse)
+      F.bytes({0x50, 0x52}); // push eax; push edx
+    else {
+      F.bytes({0x52}); // push edx
+      if (Edit == Reload)
+        F.bytes({0x8b, 0x0c, 0x24}); // mov ecx,[esp]
+      if (Edit == Mixed)
+        F.bytes({0x6a, 0}); // push 0
+      else
+        F.bytes({0x50}); // push eax
+    }
+    const auto Call = F.here();
+    auto Leaf = F.callForward();
+    if (Edit == ReloadAfter)
+      F.bytes({0x8b, 0x14, 0x24}); // mov edx,[esp]
+    const auto Cleanup = Edit == Gap ? 12 : Edit == ShortCleanup ? 4 : 8;
+    F.bytes({0x83, 0xc4, uint8_t(Cleanup)});
+    if (Edit == ReloadBelow)
+      F.bytes({0x8b, 0x54, 0x24, 0xf8}); // mov edx,[esp-8]
+    F.bytes({0x5d, 0xc3});
+    F.landCall(Leaf);
+    copyParentByte(F, Edit == ThirdWord ? 12 : 8, Edit == CrossesGuard ? 8 : 4);
+    F.scope(-1, Filter, Handler);
+    expectBorrowedWords(F.build(), Call, Edit <= Reverse,
+                        Edit == Reverse ? Source : 8,
+                        Edit == Reverse ? 8 : Source);
+  }
+}
+
+TEST(X86SEHDisplay, AFilterWritesPartOfTheWordItsHandlerReads) {
+  for (uint8_t At : {9, 10, 11}) {
+    SCOPED_TRACE(At);
+    const std::string Text = decompileGuarded(makeExcept([&](Frame &F) {
+      // mov byte ptr [ebp + At], 42; mov eax, 1; ret
+      F.bytes({0xc6, 0x45, At, 42, 0xb8, 1, 0, 0, 0, 0xc3});
+    }));
+    const size_t AtFilter = Text.find("__except (");
+    ASSERT_NE(AtFilter, std::string::npos) << Text;
+    const auto Filter =
+        Text.substr(AtFilter, Text.find('\n', AtFilter) - AtFilter);
+    EXPECT_TRUE(has(Filter, " = 0x2A") || has(Filter, " = 42")) << Text;
+    EXPECT_TRUE(has(Filter, ", EXCEPTION_EXECUTE_HANDLER)")) << Text;
+  }
+}
+
+TEST(X86SEHDisplay, AHandlerReadsOnlyTheLastByteStoredByTheFilter) {
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    Frame F;
+    F.prologue();
+    F.bytes({0xc6, 0x45, 0xe4, 7}); // mov byte ptr [ebp - 28], 7
+    F.level(0);
+    F.addToArgument(1);
+    F.level(-1);
+    const size_t Past = F.jumpForward();
+    const va_t Filter = F.here();
+    // mov dword ptr [ebp - 32], 0x12345678; mov eax, 1; ret
+    F.bytes({0xc7, 0x45, 0xe0, 0x78, 0x56, 0x34, 0x12, 0xb8, 1, 0, 0, 0, 0xc3});
+    const va_t Handler = F.here();
+    F.bytes({0x8b, 0x65, 0xe8});
+    // Read byte 3 of that word or the first byte of the next word.
+    F.bytes({0x0f, 0xb6, 0x4d, uint8_t(Overlap ? 0xe3 : 0xe4)});
+    F.bytes({0x8b, 0x45, 8, 0x01, 0x08}); // add [arg0], ecx
+    F.level(-1);
+    F.landJump(Past);
+    F.epilogue();
+    F.scope(-1, Filter, Handler);
+    const auto Text = decompileGuarded(F.build());
+    const size_t At = Text.find("__except (");
+    ASSERT_NE(At, std::string::npos) << Text;
+    const auto Line = Text.substr(At, Text.find('\n', At) - At);
+    EXPECT_EQ(has(Line, "0x12345678"), Overlap) << Text;
+    EXPECT_TRUE(has(Line, "EXCEPTION_EXECUTE_HANDLER")) << Text;
+  }
 }
 
 TEST(X86SEHDisplay, FilterReadingTheCodeIsGetExceptionCode) {

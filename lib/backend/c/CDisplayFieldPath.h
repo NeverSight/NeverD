@@ -14,6 +14,8 @@
 
 #include "CIdentifier.h"
 
+#include "neverd/backend/c/render/CTypeFormat.h"
+
 #include "llvm/ADT/StringRef.h"
 
 #include <cstddef>
@@ -22,6 +24,21 @@
 #include <string>
 
 namespace neverd {
+/// A store through a pointer member can modify an object that the source
+/// exposes through a const view. Cast the pointer only at the store, keeping
+/// any volatile qualifier and the record's alignment and member offsets.
+inline std::string writableDisplayBase(std::string Base,
+                                       const TypeRef &Pointer) {
+  if (!Pointer || Pointer->Kind != NdTypeKind::Ptr ||
+      !Pointer->DisplayPointeeConst || !Pointer->Pointee ||
+      Pointer->Pointee->Kind != NdTypeKind::Struct || Pointer->Pointee->IsEnum)
+    return Base;
+  const std::string Qualifier =
+      Pointer->DisplayPointeeVolatile ? "volatile " : "";
+  return "((" + Qualifier + typeToC(NdType::makePtr(Pointer->Pointee)) + ")(" +
+         Base + "))";
+}
+
 /// Accept only member identifiers and decimal constant array indices. The
 /// layout owner proves the access width, bounds and absence of ambiguity.
 inline std::optional<std::string>

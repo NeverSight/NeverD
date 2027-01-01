@@ -30,7 +30,7 @@ from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
 from verify_linux_kernel import (KERNEL_ABI, check_bit_counts, check_calendar, check_memory_ops,
-                                 check_mount_options, check_ticks, check_unary_source)
+                                 check_mount_options, check_seq_file, check_ticks, check_unary_source)
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -230,7 +230,14 @@ def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, st
         (".BTF", 0, base if standalone else split),
     ]
     if distilled:
-        sections.append((".BTF.base", 0, base))
+        # Reverse the base IDs and move the member name into the local table.
+        compact = b"\0queue_tag\0int\0"
+        start = len(compact)
+        sections[-1] = (".BTF", 0, btf(
+            [start, 4 << 24 | 2, 8, start + 13, 2, 0, start + 19, 1, 32],
+            b"module_queue\0count\0tag\0"))
+        sections.append((".BTF.base", 0, btf(
+            [1, 4 << 24, 4, 11, 1 << 24, 4, 0x01000020], compact)))
     shstr = b"\0" + b"".join(k.encode() + b"\0" for k, _, _ in sections) + b".shstrtab\0"
     sections.append((".shstrtab", 0, shstr))
     module = bytearray(64)
@@ -816,6 +823,95 @@ class ExecutionCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr.strip(), b"duplicate JSON field module_id")
+
+    def test_guest_irq_masks_round_trip_with_and_without_imported_locks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            for kind, symbol, fields, transferred in (
+                    ("irq", "guest_irq_masks", {}, "0x0"),
+                    ("spinlock", "guest_spinlock",
+                     {"spinlock_layout": "qspinlock", "arguments": [0, 0]}, "0x1A"),
+                    ("rwlock", "guest_rwlock_irq", {"rwlock_layout": "qrwlock"}, "0x5A")):
+                for level in ("O0", "O2"):
+                    with self.subTest(isa=isa, kind=kind, level=level):
+                        path = directory / f"{isa}-{kind}-{level}.ko"
+                        modules = {"modules": [{"id": "core", "image": str(path)}]}
+                        env = {"kind": "linux-kernel", "module_id": "core",
+                               "cpu": {"backend": "unicorn"}, "symbol": symbol, **fields}
+                        cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                        with Execution(cfg, modules=modules, host=self.api) as guest:
+                            event = guest.command("run")
+                            self.assertEqual(event["state"], "completed", event)
+                            report = guest.command("inspect")["environment_report"]
+                            self.assertEqual(report["return_value"], "0x2A")
+                            self.assertEqual(report["helper_bytes"], transferred)
+
+    def test_i386_waits_and_completions_match_public_sdk(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        abi = {"priority_flag": 16, "wake_returns_count": True, "separate_exclusive": True}
+        for kind, symbol, fields, fn, count in (
+                ("wait", "guest_wait_round_trip", {"arguments": [16, 1], "waitqueue_abi": abi},
+                 "remove_wait_queue", "0x5"),
+                ("completion", "guest_completion_round_trip", {}, "try_wait_for_completion", "0x3"),
+                ("completion", "guest_completion_timeout",
+                 {"arguments": [0], "driver_policy": {"completion_timeouts": "expire"}},
+                 "wait_for_completion_timeout", "0x2")):
+            with self.subTest(symbol=symbol):
+                path = directory / f"I386-{kind}-O2.ko"
+                modules = {"modules": [{"id": "core", "image": str(path)}]}
+                env = {"kind": "linux-kernel", "module_id": "core", "cpu": {"backend": "unicorn"},
+                       "symbol": symbol, "spinlock_layout": "qspinlock", **fields}
+                cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                with Execution(cfg, modules=modules, host=self.api) as guest:
+                    event = guest.command("run")
+                    self.assertEqual(event["state"], "completed", event)
+                    report = guest.command("inspect")["environment_report"]
+                    self.assertEqual(report["return_value"], "0x2A")
+                    self.assertEqual(report["kernel_calls"][fn], count)
+                    if "driver_policy" in fields:
+                        self.assertEqual(report["driver_policy"]["expired_completions"], "0x2")
+
+    def test_module_seq_file_imports_match_the_kernel_writer_checks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa, arch in (("I386", "x86"), ("X64", "x86_64"), ("AArch64", "aarch64")):
+            for level in ("O0", "O2"):
+                with self.subTest(isa=isa, level=level):
+                    path = directory / f"{isa}-seq-{level}.ko"
+                    modules = {"modules": [{"id": "core", "image": str(path)}]}
+                    cfg = {"environment": {"kind": "linux-kernel", "module_id": "core",
+                                           "cpu": {"backend": "unicorn"}, "symbol": "guest_seq"},
+                           "run": {"pause_stages": ["loaded"]}}
+                    with Execution(cfg, modules=modules, host=self.api) as guest:
+                        self.assertEqual(guest.command("run")["stage"], "loaded")
+
+                        def wrapper(op, **params):
+                            if op == "lookup":
+                                name = params["symbol"]
+                                params["symbol"] = ("guest_seq_puts_internal" if name == "__seq_puts"
+                                                    else "guest_" + name)
+                            return guest.command(op, **params)
+
+                        self.assertEqual(check_seq_file(wrapper, arch), {
+                            "seq_putc": 9, "seq_write": 17, "seq_puts": 17, "__seq_puts": 17})
+
+                        def corrupt(op, **params):
+                            event = wrapper(op, **params)
+                            if op == "run":
+                                data = event["invocation"]["buffers"][1]
+                                data["bytes_hex"] = data["bytes_hex"][:-2] + "ff"
+                            return event
+
+                        with self.assertRaisesRegex(ValueError, "wrong destination"):
+                            check_seq_file(corrupt, arch)
+        with self.assertRaisesRegex(ValueError, "missing seq_write"):
+            check_seq_file(lambda op, **kw: {"found": kw["symbol"] != "seq_write",
+                                             "address": "0x1000"}, "x86")
 
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:
@@ -1515,14 +1611,20 @@ class ExecutionCLI(unittest.TestCase):
         self.check_driver_example("Register a UART driver", "uart", "0x2A", verify=verify)
 
     def test_documented_usb_requests_match_public_sdk(self):
+        def configure(isa, env):
+            if isa == "I386":
+                env["usb_urb_size"] = env["arguments"][1] = 132
+
         def verify(isa, env, report):
-            self.assertEqual(report["usb_urbs"], dict(size=184, allocations="0x1", frees="0x1",
+            size = 132 if isa == "I386" else 184
+            self.assertEqual(report["usb_urbs"], dict(size=size, allocations="0x1", frees="0x1",
                                                        live="0x0", failed="0x0", references="0x0"))
             self.assertEqual(report["heap"]["live"], "0x0")
             self.assertEqual(report["kernel_calls"]["usb_get_urb"], "0x2")
             self.assertEqual(report["kernel_calls"]["usb_free_urb"], "0x3")
 
-        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A", verify=verify)
+        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A",
+                                  verify=verify, configure=configure)
 
     def test_documented_net_device_matches_public_sdk(self):
         def verify(isa, env, report):
@@ -2336,7 +2438,7 @@ class ExecutionCLI(unittest.TestCase):
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "numbers", "tokens") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",
@@ -2349,7 +2451,7 @@ class ExecutionCLI(unittest.TestCase):
             "Flush an idle external workqueue", "Track private slab caches",
             "Track a workqueue and a block device major", "Queue and cancel deferred work",
             "Match SAS transport handles", "Match Fibre Channel and parallel SCSI transports",
-            "Flush an idle work item", "Supply bytes for random helpers")
+            "Flush an idle work item", "Supply bytes for random helpers", "Allocate an idle USB request")
         targets = ("I386", "X64", "AArch64") if i386 else ("X64", "AArch64")
         if fixture in ("x86_cpu", "cpuid"):
             targets = ("X64",) if heading == "Query a paravirtual CPU on x86-64" else ("I386", "X64")
@@ -2755,11 +2857,41 @@ class ExecutionCLI(unittest.TestCase):
         with self.assertRaises(NeverDError):
             session.local_type("module_queue")
 
+    def test_distilled_btf_pair_relocates_before_publishing(self):
+        kernel = self.root / "Image"
+        module = self.root / "external.ko.gz"
+        image, data = split_btf_pair(distilled=True)
+        kernel.write_bytes(image)
+        module.write_bytes(gzip.compress(data, mtime=0))
+        session = self.image_session()
+        session.load(module)
+        self.assertEqual(session.headers["linux_module"]["btf_kind"], "distilled")
+        with self.assertRaises(NeverDError):
+            session.local_type("module_queue")
+        session.load_split_btf(kernel)
+        record = session.local_type("module_queue")
+        self.assertEqual(record["size"], 8)
+        self.assertEqual([(m["name"], m["bitOffset"]) for m in record["members"]],
+                         [("count", 0), ("tag", 32)])
+        self.assertEqual(record["members"][1]["refers"], "queue_tag")
+        self.assertEqual(read_kernel_types(self.cli, kernel, 45, ["module_queue"], module), [record])
+
+        # Both duplicate definitions have the expected size. Choosing either
+        # would silently make a different build look like the requested one.
+        ambiguous = btf([1, 1 << 24, 4, 0x01000020,
+                         5, 4 << 24, 4, 5, 4 << 24, 4], b"\0int\0queue_tag\0")
+        other = self.root / "other"
+        other.write_bytes(split_btf_pair(base_table=ambiguous)[0])
+        with self.assertRaisesRegex(NeverDError, "ambiguous"):
+            session.load_split_btf(other)
+        self.assertEqual(session.local_type("module_queue"), record)
+
     def test_split_btf_rejects_incompatible_bases(self):
         kernel, module = self.root / "Image", self.root / "guest.ko"
         for options, reason in ((dict(machine=62), "architecture"),
                                 (dict(release=b"6.1"), "vermagic"),
-                                (dict(distilled=True), "type relocation")):
+                                (dict(distilled=True, base_table=btf(
+                                    [1, 1 << 24, 4, 0x01000020], b"\0int\0")), "type relocation")):
             with self.subTest(**options):
                 image, data = split_btf_pair(**options)
                 kernel.write_bytes(image)
@@ -4548,8 +4680,16 @@ class ExecutionCLI(unittest.TestCase):
                                      "pointers": [{"at": 8, "buffer": 0}]}]}
                 queued = cli.request("queue", "invoke", invocation=call)
                 self.assertTrue(queued["ok"], queued)
+                active = cli.request("active", "inspect")["result"]["invocation"]
+                addresses = active["buffer_addresses"]
+                self.assertEqual(len(addresses), 2)
+                data = cli.request("pointer", "read", address=addresses[0], size=width)["result"]
+                self.assertEqual(int.from_bytes(bytes.fromhex(data["bytes_hex"]), "little"),
+                                 int(addresses[1], 16) + 4)
                 event = cli.request("call", "run")["result"]
                 self.assertEqual(event["reason"], "invocation_complete", event)
+                self.assertEqual(addresses, [item["address"] for item in event["invocation"]["buffers"]])
+                self.assertNotIn("invocation", cli.request("after", "inspect")["result"])
                 self.assertEqual(event["invocation"]["value"], "0x2A")
                 first, second = event["invocation"]["buffers"]
                 a, b = int(first["address"], 16), int(second["address"], 16)

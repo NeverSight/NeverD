@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 
@@ -278,6 +279,40 @@ include("@MODULE@")
         self.check_installed_entries(stage)
         self.assertEqual(subprocess.check_output(["pacman", "-Qp", path], text=True).strip(),
                          "neverd 1.2.3-1")
+
+
+class DebianVersions(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("dpkg-deb"), "requires dpkg-deb")
+    def test_release_versions_for_both_architectures(self):
+        spec = importlib.util.spec_from_file_location(
+            "package_linux", REPO / "tools/neverd-gui/package_linux.py")
+        package_linux = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package_linux)
+        check_output = subprocess.check_output
+
+        def host_output(args, *rest, **kwargs):
+            if args == ["dpkg", "--print-architecture"]:
+                self.fail("supported target architecture should not depend on the build host")
+            return check_output(args, *rest, **kwargs)
+
+        cases = [
+            ("3389.0.1-nightly.20261231", "3389.0.1.nightly.20261231-1", "neverd_3389.0.1.nightly.20261231"),
+            ("3389.0.1.nightly.20261231", "3389.0.1.nightly.20261231-1", "neverd_3389.0.1.nightly.20261231"),
+            ("3389.0.1", "3389.0.1-1", "neverd_3389.0.1-1"),
+        ]
+        for target, expected_arch in (("x86_64", "amd64"), ("amd64", "amd64"),
+                                      ("aarch64", "arm64"), ("arm64", "arm64")):
+            for version, expected_version, expected_name in cases:
+                with self.subTest(target=target, version=version), tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    (work / "root").mkdir()
+                    with unittest.mock.patch.object(package_linux.subprocess, "check_output", side_effect=host_output):
+                        output = package_linux.build_deb(work, version, "2.39", target)
+                    self.assertEqual(output.name, f"{expected_name}_{expected_arch}.deb")
+                    self.assertEqual(check_output(["dpkg-deb", "-f", str(output), "Version"], text=True).strip(),
+                                     expected_version)
+                    self.assertEqual(check_output(["dpkg-deb", "-f", str(output), "Architecture"], text=True).strip(),
+                                     expected_arch)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS application bundles")

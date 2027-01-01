@@ -1008,6 +1008,50 @@ TEST(HeaderLibrary, JoinsWhereTheProgramHasNoTypeOfTheName) {
   EXPECT_EQ(Merge.Prototypes, 0u);
 }
 
+TEST(HeaderLibrary, MembersABareStandardHidesTakeTheHeadersNames) {
+  // glibc and musl hide what a standard does not list from a program that
+  // asks for it alone: debug information then calls tm_gmtoff __tm_gmtoff.
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(Glibc, nullptr);
+  const std::string Listed =
+      "int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, "
+      "tm_yday, tm_isdst; ";
+  const std::string Plain = "tm_sec tm_min tm_hour tm_mday tm_mon tm_year "
+                            "tm_wday tm_yday tm_isdst ";
+  const auto merged = [&](const std::string &Hidden, TypeOrigin Origin) {
+    TypeLibrary Program(Glibc->dataModel());
+    ParseOptions Options;
+    Options.Origin = Origin;
+    EXPECT_TRUE(parseCTypes("struct before { int first; }; struct tm { " +
+                                Listed + Hidden + " };",
+                            Program, Options)
+                    .ok());
+    const uint32_t Ordinal = Program.find("tm")->Ordinal;
+    mergeHeaderTypes(Program, *Glibc);
+    const LocalType *Type = Program.find("tm");
+    EXPECT_EQ(Type->Ordinal, Ordinal);
+    EXPECT_EQ(Type->Origin, Origin);
+    EXPECT_EQ(sizeOf(Program, "tm"), 56u);
+    std::vector<std::string> Names;
+    for (const Member &Field : Type->Record->Members)
+      Names.push_back(Field.Name);
+    return llvm::join(Names, " ");
+  };
+  const std::string Hidden = "long __tm_gmtoff; const char *__tm_zone;";
+  EXPECT_EQ(merged(Hidden, TypeOrigin::DWARF), Plain + "tm_gmtoff tm_zone");
+  // A record that differs in anything else is the program's own, as is one
+  // the user declared.
+  EXPECT_EQ(merged("long __tm_gmtoff; const char *zone;", TypeOrigin::DWARF),
+            Plain + "__tm_gmtoff zone");
+  EXPECT_EQ(merged("int __tm_gmtoff, more; const char *__tm_zone;",
+                   TypeOrigin::DWARF),
+            Plain + "__tm_gmtoff more __tm_zone");
+  EXPECT_EQ(
+      merged("char __tm_gmtoff[8]; const char *__tm_zone;", TypeOrigin::DWARF),
+      Plain + "__tm_gmtoff __tm_zone");
+  EXPECT_EQ(merged(Hidden, TypeOrigin::User), Plain + "__tm_gmtoff __tm_zone");
+}
+
 TEST(HeaderLibrary, SupplementsPreservePrimaryDeclarationsAndRejectChangedABI) {
   TypeLibrary Primary;
   TypeLibrary Supplement;

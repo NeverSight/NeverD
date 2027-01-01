@@ -149,6 +149,25 @@ TEST(FastAVR, APairsComparisonBeforeABranchIsOneComparison) {
   EXPECT_EQ(Text.find("carry"), std::string::npos) << Out;
 }
 
+// cp r24,r22; cpc r25,r23; brlt done; movw r24,r22; ret; done: ret
+// Unlike min16 above, the two results do not join before the return.
+TEST(FastAVR, ASeparateExitReturnsThePairTheCallerPassed) {
+  const uint8_t Bytes[] = {0x86, 0x17, 0x97, 0x07, 0x14, 0xf0,
+                           0xcb, 0x01, 0x08, 0x95, 0x08, 0x95};
+  BinaryImage Image;
+  Image.Arch = Arch::AVR;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = 0;
+  fasttest::mapBytes(Image, ".text", 0,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const std::string Out = fasttest::decompile(Image, {{0, "smaller"}});
+  EXPECT_NE(Out.find("return r24_25;"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("return r22_23;"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return;"), std::string::npos) << Out;
+}
+
 // avr-gcc saves r16 and r17, which also carry arguments, and r28 by
 // pushing their bytes, and keeps an 8-bit variable in r17: the pushes put
 // back what they kept and read no argument, and the write of r17 keeps

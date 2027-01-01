@@ -314,9 +314,9 @@ NameSpelling::NameSpelling(const TypeLibrary &Library, Language Lang,
     }
     LastOrdinal = Type->Ordinal;
     if (Spelled != Type->Name) {
-      Renamed.push_back({Type->Name, Spelled});
-      OriginalTypes[Spelled] = Type;
-      RenamedTypes.try_emplace(Type->Ordinal, std::move(Spelled));
+      const auto Entry = OriginalTypes.try_emplace(Spelled, Type).first;
+      RenamedTypes.try_emplace(Type->Ordinal, Entry->getKey());
+      Renamed.emplace_back(Type->Name, std::move(Spelled));
     }
   }
   if (IncludeEnumerators)
@@ -984,6 +984,15 @@ EmbeddedCRenderer::sourceTypeName(llvm::StringRef Identifier) const {
   if (const LocalType *Type = Names->sourceType(Identifier))
     return Type->Name;
   return {};
+}
+
+bool EmbeddedCRenderer::namedByHeader(const LocalType &Type) const {
+  const LocalType *Their = render::systemsOwn(
+      Library, Type,
+      Options.SystemLibrary && headerLibrarySystem(*Options.SystemLibrary)
+          ? headerLibrary(*Options.SystemLibrary)
+          : nullptr);
+  return Their && Their->TypedefNamed;
 }
 
 std::string EmbeddedCRenderer::enumeratorName(const EnumDef &Enum,

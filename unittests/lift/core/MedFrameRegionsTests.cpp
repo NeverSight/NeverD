@@ -131,6 +131,100 @@ MedVar stackPointer(Arch TheArch) {
   return SP;
 }
 
+TEST(MedFrameRegions, OutgoingWordsBelowARealignment) {
+  enum Change {
+    None,
+    LaterByte,
+    EarlierBase,
+    PassedAddress,
+    Observed,
+    Indexed,
+    SecondMask,
+    ReturnsTwice,
+    UnknownLoad,
+    IdleLoad,
+    PartialPointer,
+    MissingWord,
+    BeyondMask,
+    AlignedLocal,
+    ChangedOrigin,
+    SegmentStore,
+    OrderedStore,
+    LowWord
+  };
+  BinaryImage Image = image(BinaryFormat::COFF);
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  for (auto Edit : {None, LaterByte, EarlierBase, PassedAddress, Observed,
+                    Indexed, SecondMask, ReturnsTwice, UnknownLoad, IdleLoad,
+                    PartialPointer, MissingWord, BeyondMask, AlignedLocal,
+                    ChangedOrigin, SegmentStore, OrderedStore, LowWord}) {
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.Func.CC = CallingConv::CDECL;
+    F.SP = stackPointer(Arch::X86);
+    F.add(NdOp::COPY, F.SP, {F.SP});
+    F.moveStack(-8);
+    const auto Saved = F.SP;
+    const auto Mask = [&](uint32_t Alignment) {
+      auto Next = F.SP;
+      Next.SSAVer = F.Versions++;
+      F.SP = F.add(NdOp::INT_AND, Next, {F.SP, F.distance(-Alignment)});
+    };
+    Mask(8);
+    if (Edit == SecondMask)
+      Mask(16);
+    F.moveStack(-40);
+    const auto Out = F.add(NdOp::COPY, F.value(4), {F.SP});
+    const auto First = F.add(NdOp::INT_ZEXT, F.value(), {Out});
+    const auto Value = F.distance(19);
+    const size_t Write = F.Func.Blocks.front().Ops.size();
+    F.store(First, Value);
+    F.Func.Blocks.front().Ops.back().SourceObserved = Edit == Observed;
+    if (Edit == OrderedStore)
+      F.Func.Blocks.front().Ops.back().MemoryOrdering =
+          NdMemoryOrdering::Release;
+    if (Edit == SegmentStore)
+      F.Func.Blocks.front().Ops.back().MemoryAddressSpace =
+          NdMemoryAddressSpace::X86GS;
+    auto Local = Edit == PassedAddress    ? Out
+                 : Edit == PartialPointer ? F.place(-38)
+                 : Edit == BeyondMask     ? F.place(-4)
+                                          : F.place(-12);
+    if (Edit == ChangedOrigin)
+      Local = F.add(NdOp::INT_XOR, F.value(4), {Out, F.distance(1)});
+    if (Edit == LowWord) {
+      const auto Wide = F.add(NdOp::INT_ZEXT, F.value(), {Local});
+      Local = F.add(NdOp::SUBBYTES, F.value(4), {Wide, F.distance(0)});
+    }
+    F.store(F.place(-36), Local);
+    F.pass({Value, Local}, 0, Edit == ReturnsTwice ? "setjmp" : "sink");
+    F.Func.CallInfos.back().StackArgumentOffsets = {0, 4};
+    if (Edit == MissingWord)
+      F.Func.CallInfos.back().StackArgumentOffsets = {4};
+    if (Edit == IdleLoad)
+      F.load(F.place(-39), 1);
+    // Read through the original base. With no padding -32 reaches the
+    // outgoing word. The saved register at 0 never does.
+    const auto Old = F.add(NdOp::INT_ADD, F.value(4),
+                           {Saved, F.distance(Edit == EarlierBase ? -32 : 0)});
+    MedVar Read = Old;
+    if (Edit == LaterByte)
+      Read = F.place(-37);
+    if (Edit == AlignedLocal)
+      Read = F.place(-36);
+    if (Edit == Indexed)
+      Read = F.add(NdOp::INT_ADD, F.value(4), {Out, F.value(4)});
+    if (Edit == UnknownLoad)
+      Read = F.value(4);
+    F.store(F.place(-16), F.load(Read, 1));
+    EXPECT_FALSE(settled(F, Image));
+    const auto &Op = F.Func.Blocks.front().Ops[Write];
+    EXPECT_EQ(Op.PrologueSave,
+              Edit == None || Edit == AlignedLocal || Edit == LowWord);
+  }
+}
+
 TEST(MedFrameRegions, WhatTheCompilerAllocatesAgainHoldsNoObject) {
   // The home slots a call leaves its callee, a saved register, the return
   // address.
@@ -1965,6 +2059,42 @@ TEST(SourceFrameAlignment, RejectsEscapesUnboundCallsAndMisalignedViews) {
   EXPECT_FALSE(alignment(ViaStack, image()));
 }
 
+TEST(SourceFrameAlignment, SeparateWordsRequireIndependentFixedBounds) {
+  BorrowedSuffix B;
+  B.Callee.store(B.Parameter, number(9));
+  const auto Add = [&](int64_t At) {
+    const auto Arg = B.Caller.place(At);
+    B.Caller.pass({Arg});
+    B.Caller.Func.Blocks[0].Ops.back().addInput(Arg);
+  };
+  const auto Check = [&](size_t Count) {
+    std::vector<SourceFrameObject> Words;
+    const auto Proof = sourceFrameAlignment(
+        B.Caller.Func, image(),
+        [&](va_t Target) {
+          return Target == B.Callee.Func.Entry ? &B.Callee.Func : nullptr;
+        },
+        &Words);
+    ASSERT_TRUE(Proof);
+    EXPECT_EQ(Proof->Alignment, 8u);
+    ASSERT_EQ(Words.size(), Count);
+    for (size_t I = 0; I < Words.size(); ++I) {
+      EXPECT_EQ(Words[I].Type, SourceFrameObject::Kind::Word);
+      EXPECT_EQ(Words[I].Offset, int64_t(8 * I));
+    }
+  };
+  Add(-112);
+  Check(0); // Alignment alone, with a gap between starts, proves no split.
+  Add(-88);
+  Add(-96);
+  Add(-104);
+  Check(5);
+  B.Callee.load(B.Callee.plus(B.Parameter, number(4)), 4);
+  Check(5);
+  B.Callee.load(B.Callee.plus(B.Parameter, number(8)), 8);
+  Check(0); // The borrower also uses the next word.
+}
+
 TEST(SourceFrameAlignment,
      AByteCopyNeedsKnownIdentityAndExtentNotLengthAlignment) {
   auto Image = image();
@@ -2067,14 +2197,17 @@ TEST(SourceFrameAlignment, CopyOperandsRemainInsideOneObject) {
   Copy.Inputs[0] = number(Variables);
   for (const auto &Arg : Call.Args)
     Copy.addInput(Arg);
+  std::vector<SourceFrameObject> Words;
   const auto Check = [&] {
     return sourceFrameAlignment(
-        F.Func, Image, [](va_t) -> const MedFunc * { return nullptr; });
+        F.Func, Image, [](va_t) -> const MedFunc * { return nullptr; }, &Words);
   };
   const auto Proof = Check();
   ASSERT_TRUE(Proof);
   EXPECT_EQ(Proof->Alignment, 8u);
   EXPECT_EQ(Proof->Bytes, 40);
+  EXPECT_TRUE(
+      Words.empty()); // The copy alone gives no type to its destination.
   Call.Args.back() = number(33);
   EXPECT_FALSE(Check()); // The instruction and metadata must agree.
   Copy.Inputs[3] = number(33);
@@ -2127,12 +2260,11 @@ TEST(SourceFrameZeroRuns, NeverJoinAcrossAnAccessOrBlock) {
   EXPECT_TRUE(sourceFrameZeroRuns(F.Func, image(), 56).empty());
 }
 
-struct NameBorrows {
+struct KernelBorrows {
   Frame F;
   BinaryImage Image = image();
-  MedVar Handle, Buffer;
 
-  explicit NameBorrows(uint64_t Count = 12, bool RegistersOnly = true) {
+  KernelBorrows() {
     auto &Section = Image.Sections.emplace_back();
     Section.VA = Constants;
     Section.Size = Section.FileSz = 0x1000;
@@ -2140,13 +2272,48 @@ struct NameBorrows {
     auto &Literal = Image.Segments[1].Data;
     Literal[0] = '%';
     Literal[2] = 'd';
-    for (const char *Name : {"_snwprintf", "RtlInitUnicodeString",
-                             "IoCreateSynchronizationEvent"}) {
-      const auto Slot = Variables + 8 * Image.Imports.size();
-      Image.Imports.push_back({"ntoskrnl.exe", Name, 0, Slot});
+  }
+
+  void pass(const std::string &Name, std::vector<MedVar> Args,
+            bool RegistersOnly = false) {
+    const auto Slot = Variables + 8 * Image.Imports.size();
+    Image.Imports.push_back({"ntoskrnl.exe", Name, 0, Slot});
+    if (RegistersOnly) {
+      const auto &Regs = getTargetRegInfo(Arch::X64).Win64ParamRegs;
+      for (unsigned I = 0; I < Args.size() && I < 4; ++I)
+        F.add(NdOp::COPY, reg(F.Values++, Regs[I], 1), {Args[I]});
     }
-    F.moveStack(-136);
-    F.Func.ObjectRegions = FrameObjects{{{-104, -8}}};
+    F.pass(Args, Args.size() > 4 ? unsigned(Args.size()) - 4 : 0, Name);
+    auto &Call = F.Func.CallInfos.back();
+    Call.IsIndirect = true;
+    Call.ArgumentsFromPrototype = Name != "_snwprintf";
+    Call.VarArgFixedCount = Call.ArgumentsFromPrototype ? -1 : 3;
+    Call.TargetAddr = Slot;
+    auto &Op = F.Func.Blocks[F.At].Ops.back();
+    Op.Opcode = NdOp::INDIR_CALL;
+    Op.Inputs[0] = number(Slot);
+    if (!RegistersOnly)
+      for (const auto &Arg : Args)
+        Op.addInput(Arg);
+  }
+
+  void outgoing(unsigned Index, MedVar Value) {
+    F.store(F.place(F.Stack + 32 + 8 * (Index - 4)), Value);
+    F.Func.Blocks[F.At].Ops.back().PrologueSave = true;
+  }
+
+  std::vector<SourceFrameObject> objects() const {
+    return sourceFrameObjects(F.Func, Image);
+  }
+};
+
+struct NameBorrows : KernelBorrows {
+  MedVar Handle, Buffer;
+
+  explicit NameBorrows(uint64_t Count = 12, bool RegistersOnly = true,
+                       int64_t Padding = 0) {
+    F.moveStack(-136 - Padding);
+    F.Func.ObjectRegions = FrameObjects{{{-104 - Padding, -8}}};
     Handle = F.place(-104);
     auto Name = F.place(-96);
     Buffer = F.place(-80);
@@ -2154,36 +2321,126 @@ struct NameBorrows {
     const auto Format =
         MedVar::makeConst(Constants, 8, ConstantAddressProvenance::DataAddress);
     const auto Value = F.add(NdOp::INT_ZEXT, F.value(), {F.load(First, 4)});
-    const auto Pass = [&](int Index, std::vector<MedVar> Args) {
-      const auto &Import = Image.Imports[Index];
-      if (!Index && RegistersOnly) {
-        const auto &Regs = getTargetRegInfo(Arch::X64).Win64ParamRegs;
-        for (unsigned I = 0; I < Args.size(); ++I)
-          F.add(NdOp::COPY, reg(F.Values++, Regs[I], 1), {Args[I]});
-      }
-      F.pass(Args, 0, Import.Name);
-      auto &Call = F.Func.CallInfos.back();
-      Call.IsIndirect = true;
-      Call.ArgumentsFromPrototype = Index != 0;
-      Call.VarArgFixedCount = Index ? -1 : 3;
-      Call.TargetAddr = Import.IATAddr;
-      auto &Op = F.Func.Blocks[0].Ops.back();
-      Op.Opcode = NdOp::INDIR_CALL;
-      Op.Inputs[0] = number(Import.IATAddr);
-      if (Index || !RegistersOnly)
-        for (const auto &Arg : Args)
-          Op.addInput(Arg);
-    };
-    Pass(0, {Buffer, number(Count), Format, Value});
-    Pass(1, {Name, Buffer});
-    Pass(2, {Name, Handle});
-    Pass(0, {F.place(-48), number(13), Format, Value});
-  }
-
-  std::vector<SourceFrameObject> objects() const {
-    return sourceFrameObjects(F.Func, Image);
+    pass("_snwprintf", {Buffer, number(Count), Format, Value}, RegistersOnly);
+    pass("RtlInitUnicodeString", {Name, Buffer});
+    pass("IoCreateSynchronizationEvent", {Name, Handle});
+    pass("_snwprintf", {F.place(-48), number(13), Format, Value},
+         RegistersOnly);
   }
 };
+
+struct DeviceBorrows : KernelBorrows {
+  MedVar Output, Link;
+  size_t Transport;
+
+  DeviceBorrows() {
+    F.moveStack(-168);
+    F.Func.ObjectRegions = FrameObjects{{{-104, -8}}};
+    F.save(x86reg::RBX, -8);
+    Output = F.place(-104);
+    const auto Name = F.place(-96);
+    Link = F.place(-80);
+    const auto Buffer = F.place(-64);
+    const auto Format =
+        MedVar::makeConst(Constants, 8, ConstantAddressProvenance::DataAddress);
+    pass("_snwprintf", {Buffer, number(13), Format, number(7)}, true);
+    pass("RtlInitUnicodeString", {Name, Buffer});
+    outgoing(6, Output);
+    Transport = F.Func.Blocks[0].Ops.size() - 1;
+    outgoing(5, number(0));
+    outgoing(4, number(0));
+    pass("IoCreateDevice",
+         {First, number(8), Name, number(1), number(0), number(0), Output});
+    F.block({0});
+    pass("RtlInitUnicodeString", {Link, Buffer});
+    pass("IoCreateSymbolicLink", {Link, Name});
+    pass("IoDeleteSymbolicLink", {Link});
+    pass("IoDeleteDevice", {F.load(Output)});
+    F.load(F.place(-8)); // Restore the saved register, outside the record.
+  }
+};
+
+TEST(SourceFrameObjects, LinkAndDeviceUseOnlyTheirProvedArguments) {
+  DeviceBorrows B;
+  const auto Parts = B.objects();
+  ASSERT_EQ(Parts.size(), 4u);
+  EXPECT_EQ(Parts[0].Offset, 0);
+  EXPECT_EQ(Parts[1].Type, SourceFrameObject::Kind::UnicodeString);
+  EXPECT_EQ(Parts[2].Offset, 24);
+  EXPECT_EQ(Parts.back().Type, SourceFrameObject::Kind::WideBuffer);
+  const auto Reject = [](auto Change) {
+    DeviceBorrows Bad;
+    Change(Bad);
+    EXPECT_TRUE(Bad.objects().empty());
+  };
+  Reject([](auto &D) { D.F.load(D.Output, 4); });
+  Reject([](auto &D) { D.F.load(D.F.place(-8), 4); });
+  Reject([](auto &D) { D.pass("IoDeleteDevice", {D.Output}); });
+  Reject([](auto &D) { D.pass("IoDeleteSymbolicLink", {D.Output}); });
+  Reject([](auto &D) { D.outgoing(4, D.Link); });
+  Reject([](auto &D) { D.F.Func.CallInfos[2].IntegerRegisterArgCount = 2; });
+  Reject([](auto &D) { D.F.Func.CallInfos[2].StackArgumentOffsets[2] = 8; });
+  Reject(
+      [](auto &D) { D.F.Func.Blocks[0].Ops[D.Transport].Inputs[1] = D.Link; });
+  Reject([](auto &D) {
+    D.F.Func.Blocks[0].Ops[D.Transport].PrologueSave = false;
+  });
+  Reject([](auto &D) {
+    auto &Ops = D.F.Func.Blocks[0].Ops;
+    Ops[D.Transport + 2].Inputs[0] = Ops[D.Transport].Inputs[0];
+  });
+  Reject([](auto &D) {
+    D.F.block({0});
+    D.pass("IoDeleteSymbolicLink", {D.Link}); // Initialized only in a sibling.
+  });
+  Reject([](auto &D) { D.F.Func.Blocks[1].Succs.push_back(0); });
+}
+
+struct OutputBorrows : KernelBorrows {
+  MedVar Byte, Word;
+
+  OutputBorrows() {
+    F.moveStack(-96);
+    F.Func.ObjectRegions = FrameObjects{{{-32, -16}}};
+    Byte = F.place(-32);
+    Word = F.place(-24);
+    outgoing(5, Word);
+    outgoing(4, Byte);
+    pass("HalGetInterruptVector",
+         {number(1), number(0), First, Second, Byte, Word}, true);
+    auto &Call = F.Func.CallInfos.back();
+    Image.Imports.back().Module = "HAL.dll";
+    EXPECT_TRUE(Image.recordImportStub(Entry + 0x80, 0));
+    Call.IsIndirect = Call.ArgumentsFromPrototype = Call.StackArgumentsCounted =
+        false;
+    Call.StackArgumentOffsets.clear();
+    Call.TargetAddr = Entry + 0x80;
+    auto &Op = F.Func.Blocks[0].Ops.back();
+    Op.Opcode = NdOp::CALL;
+    Op.Inputs[0] = number(Call.TargetAddr);
+    F.load(Byte, 1);
+    F.load(Word, 8);
+  }
+};
+
+TEST(SourceFrameObjects, ThunkOutputsRequireExactSlotsAndLoadWidths) {
+  OutputBorrows B;
+  const auto Parts = B.objects();
+  ASSERT_EQ(Parts.size(), 2u);
+  EXPECT_EQ(Parts[1].Offset, 8);
+  const auto Reject = [](auto Change) {
+    OutputBorrows Bad;
+    Change(Bad);
+    EXPECT_TRUE(Bad.objects().empty());
+  };
+  Reject([](auto &D) { D.Image.ImportStubIndices.clear(); });
+  Reject([](auto &D) { D.Image.Imports[0].Module = "unknown.dll"; });
+  Reject([](auto &D) { D.F.Func.CallInfos[0].Args[5] = D.Byte; });
+  Reject([](auto &D) { D.F.Func.CallInfos[0].Args[0] = D.Word; });
+  Reject([](auto &D) { D.F.load(D.Byte, 8); });
+  Reject([](auto &D) { D.F.load(D.F.place(-31), 1); });
+  Reject([](auto &D) { D.F.store(D.Word, number(0)); });
+}
 
 TEST(SourceFrameObjects, TerminationSeparatesStorageNotTheWriteCount) {
   using Kind = SourceFrameObject::Kind;
@@ -2207,6 +2464,16 @@ TEST(SourceFrameObjects, TerminationSeparatesStorageNotTheWriteCount) {
   const auto Parts = Fixed.objects();
   ASSERT_EQ(Parts.size(), 4u);
   EXPECT_EQ(Parts.back().Type, Kind::WideBuffer);
+}
+
+TEST(SourceFrameObjects, UnusedPrefixDoesNotRebaseBorrowedObjects) {
+  NameBorrows B(12, true, 16);
+  const auto Parts = B.objects();
+  ASSERT_EQ(Parts.size(), 4u);
+  EXPECT_EQ(Parts.front().Offset, 16);
+  EXPECT_EQ(Parts.back().Offset, 72);
+  B.F.load(B.F.place(-112), 8);
+  EXPECT_TRUE(B.objects().empty());
 }
 
 TEST(SourceFrameObjects, EveryAliasAndImportMustMatchItsContract) {

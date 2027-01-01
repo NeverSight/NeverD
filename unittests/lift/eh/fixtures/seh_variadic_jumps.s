@@ -228,3 +228,82 @@ varying:
 	addq	$56, %rsp
 	retq
 	.seh_endproc
+
+	.globl	joined_word
+	.p2align	4
+joined_word:
+	.seh_proc joined_word
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lshort_common
+	movl	$5, %ecx
+	movl	$2, %edx
+	movabsq	$0x300000005, %r8
+	movq	$29, 40(%rsp)
+	jmp	.Lsend_common
+.Lshort_common:
+	movl	$4, %ecx
+	movl	$13, %edx
+	movabsq	$0x700000007, %r8
+.Lsend_common:
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc
+
+# Only one edge replaces byte five of the last unnamed word. The other
+# seven bytes on that edge and all eight on the bypass come from RDX.
+	.globl	patch_word
+	.p2align	4
+patch_word:
+	.seh_proc patch_word
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	movq	%rdx, 40(%rsp)
+	testl	%ecx, %ecx
+	jz	.Lpass_word
+	movb	$0x2b, 45(%rsp)
+.Lpass_word:
+	movl	$5, %ecx
+	movl	$2, %edx
+	movl	$5, %r8d
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc
+
+# Each edge initializes the last unnamed word. After the join DX
+# replaces its middle two bytes, one on each side of the dword boundary.
+	.globl	merge_patch
+	.p2align	4
+merge_patch:
+	.seh_proc merge_patch
+	subq	$56, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	testl	%ecx, %ecx
+	jz	.Lright_word
+	movabsq	$0x123456781122331d, %rax
+	movq	%rax, 40(%rsp)
+	jmp	.Lpatch_both
+.Lright_word:
+	movabsq	$0x04556677ff00ee1f, %rax
+	movq	%rax, 40(%rsp)
+.Lpatch_both:
+	movw	%dx, 43(%rsp)
+	movl	$5, %ecx
+	movl	$2, %edx
+	movl	$5, %r8d
+	movl	$11, %r9d
+	movq	$17, 32(%rsp)
+	callq	collect
+	addq	$56, %rsp
+	retq
+	.seh_endproc

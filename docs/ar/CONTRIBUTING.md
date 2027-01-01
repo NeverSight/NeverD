@@ -1,6 +1,6 @@
 **اللغات**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # المساهمة في NeverD
 
@@ -73,6 +73,14 @@ python scripts/build.py build-release --parallel
 الأول عادة 30–60 دقيقة؛ وما بعده تزايدي. يعرّف `CMakePresets.json` أيضًا إعدادات
 التهيئة/البناء `release` و`relwithdebinfo` و`debug`، لكن الدلائل الصريحة أعلاه
 تجعل تفعيل الاختبارات ظاهرًا.
+
+تتضمن أرشيفات إصدار سطح المكتب لنظام Windows مكتبات DLL الخاصة ببيئة تشغيل
+MSVC CRT للمعمارية المستهدفة، بما فيها مكتبات Visual Studio 2026 القابلة لإعادة
+التوزيع. ولا تحتفظ حزم ARM64 إلا بمكتبات DLL الخاصة ببيئة تشغيل ARM64. وعند
+البناء باستخدام MSVC، تُحذف من `__FILE__` أيضًا بادئات مساري مجلّد نسخة المستودع
+ومجلّد البناء لاجتياز فحص المسارات قبل الإصدار. إذا ظلّت أغلفة أدوات المضيف في
+حزمة Qt تشير إلى الجهاز الذي بُنيت عليه Qt وتعطّلت لهذا السبب، فإن البناء
+المتقاطع لمعمارية ARM64 يعيد توجيهها إلى `QT_HOST_PATH`.
 
 للتصحيح على مستوى المصدر، استخدم دليلًا منفصلًا بدل إعادة تهيئة شجرة Release:
 

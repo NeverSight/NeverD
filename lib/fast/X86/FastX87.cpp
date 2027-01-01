@@ -37,6 +37,8 @@
 #include "FastX86Gaps.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/X86/X87Context.h"
+#include "neverd/ir/X86/X87MMX.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -45,6 +47,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <string>
@@ -214,6 +217,71 @@ va_t callSlot(llvm::ArrayRef<WalkOp> Ops) {
 }
 
 } // namespace
+
+bool neverd::fast::bindMMXContext(const BinaryImage &Image, va_t Address,
+                                  std::vector<LowOp> &Ops) {
+  if (!x87ContextOwnsStack(Image.Arch, Image.abiFormat(),
+                           Image.X87ContextOverride))
+    return false;
+
+  X87MMXAccess MMX;
+  // The emulator addresses registers and temporaries by byte offset.
+  // A pure register operation can have no temporaries of its own.
+  uint64_t Next = TmpBase;
+  const auto Check = [&](const NdVar &V) {
+    if (V.isTemp()) {
+      if (!V.Size || V.Offset > UINT64_MAX - V.Size)
+        return false;
+      Next = std::max(Next, V.Offset + V.Size);
+    }
+    // Only a whole MMX value fits an instruction-local temporary. Leave
+    // partial writes and typed stack values to the existing stack walk.
+    if (V.isReg() && V.Offset >= x86reg::ST0 && V.Offset < x86reg::FPU_SW)
+      return V.Size == X87MMXAccess::Bytes && X87MMXAccess::slot(V).has_value();
+    return true;
+  };
+  for (const LowOp &Op : Ops) {
+    if (!Check(Op.Output))
+      return false;
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (!Check(Op.Inputs[I]))
+        return false;
+    MMX.observe(Op);
+  }
+  static_assert(X87MMXAccess::Bytes == TmpStride);
+  if (MMX.empty() ||
+      Next > UINT64_MAX - X87MMXAccess::Slots * TmpStride - (TmpStride - 1))
+    return false;
+  Next = llvm::alignTo(Next, TmpStride);
+
+  // The context handle is the same one the lifter gives x87 instructions.
+  // No physical slot escapes as a typed stack value between instructions.
+  const auto Location = [&](unsigned Slot) {
+    return NdVar::tmp(Next + Slot * TmpStride, X87MMXAccess::Bytes);
+  };
+  const auto Rewrite = [&](NdVar &V) {
+    if (auto Slot = X87MMXAccess::slot(V))
+      V = Location(*Slot);
+  };
+  for (LowOp &Op : Ops) {
+    Rewrite(Op.Output);
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      Rewrite(Op.Inputs[I]);
+  }
+  const auto Emit = [&](Intrinsic Id, va_t At) -> LowOp & {
+    auto &Op = Ops.emplace_back();
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.Addr = At;
+    Op.addInput(NdVar::cst(unsigned(Id), 2));
+    Op.addInput(NdVar::reg(x86reg::X87ContextHandle, 8));
+    return Op;
+  };
+  const size_t Original = Ops.size();
+  MMX.before(Address, Emit, Location);
+  std::rotate(Ops.begin(), Ops.begin() + Original, Ops.end());
+  MMX.after(Address, Emit, Location);
+  return true;
+}
 
 /// A failure to place TOP does not erase the integer instructions around it.
 /// Keep the entire affected register bank opaque. Retaining only the first

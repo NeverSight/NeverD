@@ -73,8 +73,8 @@ struct LinuxFileCreationOptions {
 };
 
 /// Separate opt-in for bounded same-directory regular-file renames. Parents
-/// refer to the explicit noatime tmpfs directory provider. Only a single-link
-/// tracked file moving to an absent name is admitted; no host path is used.
+/// refer to the explicit noatime tmpfs directory provider. Both endpoints
+/// stay inside the guest. Each file must be tracked and have a single link.
 struct LinuxFileRenameOptions {
   static constexpr uint32_t MaxParents =
       limits::emulation::kMaxLinuxFileRenameParents;
@@ -82,6 +82,8 @@ struct LinuxFileRenameOptions {
       limits::emulation::kMaxLinuxFileRenames;
   std::set<std::string> Parents;
   uint32_t Limit = MaxOperations;
+  /// Permit moving over or exchanging with an existing regular file.
+  bool ReplaceExisting = false;
 };
 
 /// Separate opt-in for removing names of single-link tracked regular files.

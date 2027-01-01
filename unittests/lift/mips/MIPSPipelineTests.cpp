@@ -12,6 +12,7 @@
 #include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/UserPrototype.h"
@@ -39,6 +40,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
@@ -916,6 +918,53 @@ TEST(MIPSPageSwitch, ALinkedGOTPageNamesTheTableOnlyWithItsSignedDisplacement) {
       auto *Function = Result.LlvmModule->getFunction("pick");
       ASSERT_NE(Function, nullptr);
       EXPECT_FALSE(Function->isDeclaration());
+    }
+  }
+}
+
+TEST(MIPSEntryGP, AnUnmappedDynamicLocalGOTPageNeedsStorageToo) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const bool Wide = isMIPSN64(A);
+    const unsigned W = Wide ? 8 : 4;
+    mips_test::ELFBytes File(
+        isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                     : A);
+    File.dynamicGOT();
+    if (isMIPSN32(A))
+      File.put(36, 0x80000020, 4);
+    File.put(24, 0x10140, W);
+    File.put(0x180 + 13 * W, 4, W); // DT_MIPS_LOCAL_GOTNO
+    File.put(0x380 + 2 * W, 0x30000, W);
+    File.put(0x380 + 3 * W, 0x10310, W);
+    // Set up gp in t0 from the procedure address in t9.
+    File.put(0x140, 0x3c080001, 4);
+    File.put(0x144, Wide ? 0x65088230 : 0x25088230, 4);
+    File.put(0x148, Wide ? 0x0119402d : 0x01194021, 4);
+    File.put(0x14c, 0x03e00008, 4);
+    for (bool Page : {false, true}) {
+      SCOPED_TRACE(Page);
+      const unsigned Offset = 0x8010 + (Page ? 2 : 3) * W;
+      File.put(0x150, (Wide ? 0xdd020000 : 0x8d020000) | Offset, 4);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->MIPS);
+      Image->MIPS->PICGP = 0x18370;
+      EXPECT_EQ(Image->MIPS->UnmappedGOTPageSlots,
+                std::vector<va_t>{0x10380 + 2 * W});
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      const auto Low =
+          CFGBuilder().build(*Image, Decode, Image->Entry, "local_got");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      if (Page)
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+      else
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
     }
   }
 }
@@ -3128,6 +3177,130 @@ TEST(MIPSScalarCalls, UnframedDirectTailPreservesThePhysicalLink) {
     }
 }
 
+TEST(MIPSScalarCalls, IndirectTailPreservesTheCapturedTargetAndLink) {
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(Target));
+    mips_test::ELFBytes File(
+        isMIPSN32(Target)
+            ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+            : Target);
+    if (isMIPSN32(Target))
+      File.put(36, 0x80000020, 4);
+    File.put(0x100, 0x0080c825, 4); // move t9,a0
+    File.put(0x104, 0x13200003, 4); // beqz t9,0x10114
+    File.put(0x108, 0x00001025, 4); // move v0,zero
+    File.put(0x10c, 0x03200008, 4); // jr t9
+    File.put(0x110, 0x00a02025, 4); // move a0,a1
+    File.put(0x114, 0x03e00008, 4); // jr ra
+    File.put(0x118, 0, 4);
+    const auto Check = [&](const mips_test::ELFBytes &F, bool Valid) {
+      auto Image = ELFLoader().loadBuffer(F.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, Target);
+      Image->MIPS->FPABI = isMIPS64(Target) ? 1 : 6;
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 28));
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "wrapper");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      const auto Lower = [&] {
+        return Convert.convert(Low, Target, BinaryFormat::ELF);
+      };
+      std::optional<SourceCallOccurrenceKey> Site;
+      for (const auto &B : Low.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INDIR_CALL) {
+            ASSERT_FALSE(Site);
+            Site = sourceCallOccurrenceKey(Op, Target);
+          }
+      ASSERT_TRUE(Site);
+      const auto Word = getTargetRegInfo(Target).integerReturnWordBytes();
+      const auto Type = NdType::makeInt(Word, false);
+      const auto Signature =
+          floatingCallArguments(Target, BinaryFormat::ELF, Type, {Type});
+      ASSERT_TRUE(Signature);
+      std::map<SourceCallOccurrenceKey, FloatingCallArguments> Calls{
+          {*Site, *Signature}};
+      Convert.setSourceCallHintsEnabled(true);
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Convert.setCallSiteFloatingArguments(&Calls);
+      if (!Valid) {
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        return;
+      }
+      MedFunc Med;
+      ASSERT_NO_THROW(Med = Lower());
+      unsigned Tails = 0;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.IsTailCall && Op.Opcode == NdOp::INDIR_CALL) {
+            ++Tails;
+            ASSERT_EQ(Op.NumInputs, 2u);
+            EXPECT_EQ(Op.Output.Size, Word);
+            EXPECT_EQ(Op.Inputs[1].Size, Word);
+            EXPECT_FALSE(Op.Inputs[0].isConst());
+          }
+      EXPECT_EQ(Tails, 1u);
+      const auto Narrow = floatingCallArguments(
+          Target, BinaryFormat::ELF, NdType::makeInt(Word / 2, false), {Type});
+      ASSERT_TRUE(Narrow);
+      Calls.at(*Site) = *Narrow;
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Calls.at(*Site) = *Signature;
+      for (auto &B : Low.Blocks) {
+        if (B.Ops.size() < 2 ||
+            B.Ops[B.Ops.size() - 2].Opcode != NdOp::INDIR_CALL)
+          continue;
+        auto &Tail = B.InstructionBoundaries.back();
+        const auto Original = Tail;
+        Tail.Immediate = 0x10114;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Tail = Original;
+        Tail.TargetMode = LowInstructionTargetMode::MicroMIPS;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Tail = Original;
+        auto &Call = B.Ops[B.Ops.size() - 2];
+        const auto Saved = Call;
+        Call.Inputs[0] = B.Ops[Tail.FirstOp].Inputs[0];
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Call = Saved;
+        auto &Slot = B.Ops[Tail.FirstOp + 1];
+        const auto Before = Slot.Output;
+        Slot.Output = Saved.Inputs[0];
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        Slot.Output = Before;
+        B.Ops.back().Inputs[0].Size /= 2;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        B.Ops.back().Inputs[0] = Call.Output;
+        ++B.Ops.back().Seq;
+        EXPECT_THROW(Lower(), LowToMedConversionError);
+        --B.Ops.back().Seq;
+      }
+      Image->Symbols.back().IsBoundaryGuess = true;
+      ASSERT_TRUE(Image->boundaryGuessFunctionStarts().contains(Low.Entry));
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+      Image->Symbols.back().IsBoundaryGuess = false;
+      Image->BytePatchRanges.emplace_back(0x10110, 1);
+      EXPECT_THROW(Lower(), LowToMedConversionError);
+    };
+    Check(File, true);
+    auto Clobber = File;
+    Clobber.put(0x108, 0x00a02025, 4); // move a0,a1
+    Clobber.put(0x110, 0x0000c825, 4); // clear t9 after capturing it
+    Clobber.put(0x118, 0x00001025, 4); // move v0,zero on the other arm
+    Check(Clobber, true);
+    for (uint32_t Change : {0x0000f825u, 0x0000e825u, 0xac820000u})
+      for (size_t At : {0x108, 0x110}) {
+        auto Modified = File;
+        Modified.put(At, Change, 4);
+        Check(Modified, false);
+      }
+  }
+}
+
 TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
   enum class Case {
     Plain,
@@ -3245,6 +3418,123 @@ TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
             EXPECT_EQ(Op.Inputs[0].ConstVal, 0x10180u);
           }
       EXPECT_EQ(Tails, 1u);
+    }
+}
+
+TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
+  enum class Case {
+    Forward,
+    More,
+    NoAddress,
+    OtherOwner,
+    TLS,
+    Patched,
+    Field,
+    OnePast,
+    Overlap
+  };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C : {Case::Forward, Case::More, Case::NoAddress, Case::OtherOwner,
+                   Case::TLS, Case::Patched, Case::Field, Case::OnePast,
+                   Case::Overlap}) {
+      SCOPED_TRACE(int(C));
+      SCOPED_TRACE(getArchName(Target));
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      File.runtimeRelocation(llvm::ELF::R_MIPS_REL32, false);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      File.put(0x180 + 13 * Width, 3, Width); // One local GOT word.
+      File.put(0x180 + 15 * Width, 2, Width); // No global suffix.
+      const va_t Cell = 0x10380 + 2 * Width;
+      const unsigned Offset =
+          C == Case::Field || C == Case::OnePast || C == Case::Overlap ? Width
+                                                                       : 0;
+      const va_t Object = 0x103c0 - Offset;
+      File.put(Cell - 0x10000, Object, Width);
+      if (File.Is64) {
+        File.put(0x3a8, 0, 4);
+        File.Bytes[0x3ae] = llvm::ELF::R_MIPS_64;
+      } else {
+        File.put(0x3a4, llvm::ELF::R_MIPS_REL32, 4);
+      }
+      File.put(0x3c0, 0x10140, Width);
+      const bool Wide = isMIPS64(Target);
+      File.put(0x100, Wide ? 0x67bdffe0 : 0x27bdffe0, 4); // allocate 32
+      File.put(0x104, Wide ? 0xffbf0018 : 0xafbf0018, 4); // save ra
+      File.put(0x108, 0x3c020001, 4);                     // lui v0,1
+      File.put(0x10c, (File.Is64 ? 0xdc420000 : 0x8c420000) | (Cell & 0xffff),
+               4);
+      File.put(0x110, (File.Is64 ? 0xdc590000 : 0x8c590000) | Offset,
+               4); // load t9,field(v0)
+      File.put(0x114, 0x0320f809, 4);                          // jalr t9
+      // A replacement callback can read an extra argument.
+      File.put(0x118, C == Case::More ? 0x24050009 : 0, 4); // li a1,9
+      File.put(0x11c, 0x2442000d, 4);                       // addiu v0,v0,13
+      File.put(0x120, Wide ? 0xdfbf0018 : 0x8fbf0018, 4);
+      File.put(0x124, 0x03e00008, 4);
+      File.put(0x128, Wide ? 0x67bd0020 : 0x27bd0020, 4);
+      File.put(0x140, 0x03e00008, 4);
+      File.put(0x144, 0x24820007, 4); // addiu v0,a0,7
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->DataPtrRelocSlots.contains(Cell));
+      ASSERT_TRUE(Image->CodePtrRelocSlots.contains(0x103c0));
+      ASSERT_FALSE(Image->BoundObjectCells.contains(Cell));
+      Section GOT;
+      GOT.Name = ".got";
+      GOT.VA = 0x10380;
+      GOT.Size = GOT.FileSz = 3 * Width;
+      GOT.Type = llvm::ELF::SHT_PROGBITS;
+      GOT.Flags = Image->getSegmentFor(Cell)->Flags;
+      Image->Sections.push_back(GOT);
+      if (Offset) {
+        Section Data = GOT;
+        Data.Name = ".data";
+        Data.VA = Object;
+        Data.Size = Data.FileSz = 2 * Width;
+        Image->Sections.push_back(Data);
+        Image->DataPtrRelocTargetOwners[Cell] = Object;
+        Image->ExactDataObjects.push_back(
+            {Object, C == Case::OnePast ? Width : 2 * Width});
+        if (C == Case::Overlap)
+          Image->ExactDataObjects.push_back({0x103c0, Width});
+      }
+      Image->Symbols.push_back({"forward", Image->Entry, 44, true});
+      Image->Symbols.push_back({"first", 0x10140, 8, true});
+      if (C == Case::NoAddress)
+        Image->DataPtrRelocSlots.erase(Cell);
+      if (C == Case::OtherOwner)
+        Image->DataPtrRelocTargetOwners[Cell] = 0x10140;
+      if (C == Case::TLS)
+        ASSERT_TRUE(Image->recordRuntimeCallablePointerSlot(
+            Cell, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
+      if (C == Case::Patched)
+        Image->BytePatchRanges.push_back({Cell + Width - 1, 1});
+      const bool Known =
+          C == Case::Forward || C == Case::More || C == Case::Field;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      unsigned Seen = 0;
+      for (const auto &Body : Result.MedFuncs)
+        if (Body.Entry == Image->Entry) {
+          ++Seen;
+          ASSERT_EQ(Body.CallInfos.size(), 1u);
+          const auto &Call = Body.CallInfos.front();
+          EXPECT_TRUE(Call.IsIndirect);
+          EXPECT_NE(Call.TargetAddr, 0x10140u);
+          EXPECT_NE(Call.TargetName, "first");
+          EXPECT_EQ(Call.Args.size(), C == Case::More ? 2u : unsigned(Known));
+          EXPECT_EQ(Body.Params.size(), unsigned(Known));
+        }
+      EXPECT_EQ(Seen, 1u);
     }
 }
 
@@ -4198,6 +4488,20 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
     DelayRead,
     Store,
     Forwards,
+    NestedUnread,
+    NestedLeafOmitted,
+    NestedOmitted,
+    NestedAfter,
+    NestedDelay,
+    NestedIndirect,
+    NestedPatched,
+    NestedAfterBypass,
+    NestedAfterWrite,
+    NestedRepeated,
+    NestedOther,
+    NestedOmittedPatched,
+    NestedMutual,
+    NestedCycle,
     LaterRead,
     Indirect,
     Patched,
@@ -4208,14 +4512,36 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (Case C :
-         {Case::Overwrite, Case::Omitted, Case::Bypass, Case::DelayRead,
-          Case::Store, Case::Forwards, Case::LaterRead, Case::Indirect,
-          Case::Patched, Case::PatchedCaller, Case::LastUnread, Case::LastRead,
-          Case::Floating}) {
+    for (Case C : {Case::Overwrite,
+                   Case::Omitted,
+                   Case::Bypass,
+                   Case::DelayRead,
+                   Case::Store,
+                   Case::Forwards,
+                   Case::NestedUnread,
+                   Case::NestedLeafOmitted,
+                   Case::NestedOmitted,
+                   Case::NestedAfter,
+                   Case::NestedDelay,
+                   Case::NestedIndirect,
+                   Case::NestedPatched,
+                   Case::NestedAfterBypass,
+                   Case::NestedAfterWrite,
+                   Case::NestedRepeated,
+                   Case::NestedOther,
+                   Case::NestedOmittedPatched,
+                   Case::NestedMutual,
+                   Case::NestedCycle,
+                   Case::LaterRead,
+                   Case::Indirect,
+                   Case::Patched,
+                   Case::PatchedCaller,
+                   Case::LastUnread,
+                   Case::LastRead,
+                   Case::Floating}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The delay slot copies the current frame address into an argument
-      // register. Only a full overwrite on every callee path hides it.
+      // register. No callee may observe the incoming frame address.
       std::array<uint32_t, 9> Caller{0x67bdffc0, 0xffbf0038, 0x0c004060,
                                      0x03a02025, // jal target; move a0,sp
                                      0,          0,          0xdfbf0038,
@@ -4230,9 +4556,28 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         Target = {0x03e00008, 0x00801025};
       if (C == Case::Store)
         Target = {0x67bdfff0, 0xffa40000, 0x03e00008, 0x67bd0010};
-      if (C == Case::Forwards)
+      const bool Nested = C >= Case::NestedUnread && C <= Case::NestedCycle;
+      if (C == Case::Forwards || Nested)
         Target = {0x67bdfff0, 0xffbf0008, 0x0c004070, 0,
                   0xdfbf0008, 0x03e00008, 0x67bd0010};
+      if (C == Case::NestedAfter)
+        Target.insert(Target.begin() + 4, 0x00801025); // move v0,a0
+      if (C == Case::NestedAfterBypass)
+        Target.insert(
+            Target.begin() + 4,
+            {0x10a00002, 0, 0x00801025}); // beqz a1,done; nop; move v0,a0
+      if (C == Case::NestedAfterWrite)
+        Target.insert(Target.begin() + 4, {0x24040009, 0x00801025});
+      if (C == Case::NestedRepeated || C == Case::NestedOther)
+        Target.insert(
+            Target.begin() + 4,
+            {C == Case::NestedRepeated ? 0x0c004070u : 0x0c004080u, 0});
+      if (C == Case::NestedDelay)
+        Target[3] = 0x00802825; // move a1,a0
+      if (C == Case::NestedIndirect)
+        Target[2] = 0x0320f809; // jalr t9
+      if (C == Case::NestedCycle)
+        Target[2] = 0x0c004060; // jal target
       if (C == Case::LaterRead)
         Caller[4] = 0x0c004070; // jal consumer
       if (C == Case::Indirect)
@@ -4254,7 +4599,14 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
       }
       File.Bytes[0xe5] = 2;
       File.Bytes[0xe7] = 1;
-      File.Bytes.resize(0x1c8);
+      std::vector<uint32_t> Consumer{
+          0x03e00008,
+          Nested ? 0x24020007u : 0x00801025u}; // li v0,7 or move v0,a0
+      if (C == Case::NestedMutual) {
+        Consumer = Target;
+        Consumer[2] = 0x0c004060; // jal target
+      }
+      File.Bytes.resize(0x208);
       const size_t P = File.Is64 ? 64 : 52;
       File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
       File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
@@ -4262,14 +4614,20 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         File.put(0x100 + 4 * I, Caller[I], 4);
       for (unsigned I = 0; I < Target.size(); ++I)
         File.put(0x180 + 4 * I, Target[I], 4);
-      File.put(0x1c0, 0x03e00008, 4);
-      File.put(0x1c4, 0x00801025, 4); // move v0,a0
+      for (unsigned I = 0; I < Consumer.size(); ++I)
+        File.put(0x1c0 + 4 * I, Consumer[I], 4);
+      File.put(0x200, 0x03e00008, 4);
+      File.put(0x204, 0x00801025, 4); // move v0,a0
       auto Image = ELFLoader().loadBuffer(File.buffer());
       ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
       Image->Symbols.push_back(
           {"caller", Image->Entry, 4 * Caller.size(), true});
       Image->Symbols.push_back({"target", 0x10180, 4 * Target.size(), true});
-      Image->Symbols.push_back({"consumer", 0x101c0, 8, true});
+      Image->Symbols.push_back(
+          {"consumer", 0x101c0, 4 * Consumer.size(), true});
+      Image->Symbols.push_back({"reader", 0x10200, 8, true});
+      if (C == Case::NestedPatched || C == Case::NestedOmittedPatched)
+        Image->BytePatchRanges.emplace_back(0x101c4, 1);
       if (C == Case::Patched || C == Case::PatchedCaller)
         Image->BytePatchRanges.emplace_back(
             C == Case::Patched ? 0x10184 : 0x1010c, 1);
@@ -4278,13 +4636,24 @@ TEST(MIPSSourceReturnTargets, DirectCallsCheckOnlyObservedIntegerSlots) {
         llvm::LLVMContext Context;
         PipelineOptions Options;
         Options.OnlyFunctionEntries = {Image->Entry};
-        if (C != Case::Omitted)
+        const bool CallerOnly = C == Case::Omitted ||
+                                C == Case::NestedOmitted ||
+                                C == Case::NestedOmittedPatched;
+        if (!CallerOnly)
           Options.OnlyFunctionEntries.insert(0x10180);
+        if (Nested && !CallerOnly && C != Case::NestedLeafOmitted)
+          Options.OnlyFunctionEntries.insert(0x101c0);
+        if (C == Case::NestedOther)
+          Options.OnlyFunctionEntries.insert(0x10200);
         Options.LiftMode = LLVM;
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
-        EXPECT_EQ(Result.Success, C == Case::Overwrite || C == Case::Omitted ||
-                                      C == Case::LastUnread)
+        EXPECT_EQ(Result.Success,
+                  C == Case::Overwrite || C == Case::Omitted ||
+                      C == Case::LastUnread || C == Case::NestedUnread ||
+                      C == Case::NestedLeafOmitted ||
+                      C == Case::NestedOmitted || C == Case::NestedAfterWrite ||
+                      C == Case::NestedRepeated)
             << Result.Error;
         if (!Result.Success) {
           const auto *Reason = C == Case::Floating
@@ -4439,21 +4808,30 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
     Patched,
     Published,
     FrameArgument,
-    PartialStore
+    PartialStore,
+    SplitVoid,
+    OmittedVoid,
+    VoidRead,
+    VoidWrite,
+    VoidSP,
+    VoidPublication
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (Case C : {Case::Register,      Case::Local,       Case::Omitted,
-                   Case::Split,         Case::LocalSplit,  Case::LocalJoin,
-                   Case::OmittedSplit,  Case::SplitRead,   Case::SplitWrite,
-                   Case::SplitIndirect, Case::SplitPop,    Case::JoinPop,
-                   Case::SplitBelow,    Case::SplitByte,   Case::LateSP,
-                   Case::Repeated,      Case::TwoLeaves,   Case::BothOmitted,
-                   Case::SecondOmitted, Case::BothInvalid, Case::SecondInvalid,
-                   Case::PatchedSecond, Case::Read,        Case::Write,
-                   Case::IndirectRead,  Case::CalleeSP,    Case::SecondCall,
-                   Case::Indirect,      Case::Patched,     Case::Published,
-                   Case::FrameArgument, Case::PartialStore}) {
+    for (Case C :
+         {Case::Register,      Case::Local,          Case::Omitted,
+          Case::Split,         Case::LocalSplit,     Case::LocalJoin,
+          Case::OmittedSplit,  Case::SplitRead,      Case::SplitWrite,
+          Case::SplitIndirect, Case::SplitPop,       Case::JoinPop,
+          Case::SplitBelow,    Case::SplitByte,      Case::LateSP,
+          Case::Repeated,      Case::TwoLeaves,      Case::BothOmitted,
+          Case::SecondOmitted, Case::BothInvalid,    Case::SecondInvalid,
+          Case::PatchedSecond, Case::Read,           Case::Write,
+          Case::IndirectRead,  Case::CalleeSP,       Case::SecondCall,
+          Case::Indirect,      Case::Patched,        Case::Published,
+          Case::FrameArgument, Case::PartialStore,   Case::SplitVoid,
+          Case::OmittedVoid,   Case::VoidRead,       Case::VoidWrite,
+          Case::VoidSP,        Case::VoidPublication}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The caller saves FP in a slot above the call SP. With no declared
       // argument extent, only the original leaf can bound stack accesses.
@@ -4467,6 +4845,24 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
           0xdfa20008, 0x03e00008, 0x67bd0010}; // ld v0,8(sp); jr ra; pop
       if (C == Case::Register)
         Target = {0x03e00008, 0x00801025}; // jr ra; move v0,a0
+      if (C == Case::SplitVoid || C == Case::OmittedVoid ||
+          C == Case::VoidRead || C == Case::VoidWrite || C == Case::VoidSP ||
+          C == Case::VoidPublication) {
+        // Neither return defines v0. The second delay slot must still be
+        // checked even though the caller supplies a nonzero argument.
+        Target = {0x10800003, 0,          0x03e00008,
+                  0x24050007, 0x03e00008, 0x24050009};
+        if (C == Case::VoidRead)
+          Target.back() = 0xdfa50030; // ld a1,48(sp)
+        if (C == Case::VoidWrite)
+          Target.back() = 0xffa50030; // sd a1,48(sp)
+        if (C == Case::VoidSP)
+          Target.back() = 0x67bdfff0; // daddiu sp,sp,-16
+        if (C == Case::VoidPublication) {
+          Caller[5] = Caller[3];
+          Caller[6] = 0xae020000; // sw v0,0(s0) before the second call
+        }
+      }
       if (C == Case::Split || C == Case::LateSP) {
         // beq a0,zero,second; nop. The last arm returns a constant.
         Target = {0x10800003, 0,          0x03e00008, 0x00041040,
@@ -4514,8 +4910,8 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
       if (C == Case::CalleeSP)
         Target.back() = 0;
       const bool OmitFirst = C == Case::Omitted || C == Case::OmittedSplit ||
-                             C == Case::BothOmitted || C == Case::BothInvalid ||
-                             C == Case::PatchedSecond;
+                             C == Case::OmittedVoid || C == Case::BothOmitted ||
+                             C == Case::BothInvalid || C == Case::PatchedSecond;
       const bool SecondLeaf = C == Case::TwoLeaves || C == Case::BothOmitted ||
                               C == Case::SecondOmitted ||
                               C == Case::PatchedSecond;
@@ -4580,6 +4976,7 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
                       C == Case::Omitted || C == Case::Split ||
                       C == Case::LocalSplit || C == Case::LocalJoin ||
                       C == Case::OmittedSplit || C == Case::Repeated ||
+                      C == Case::SplitVoid || C == Case::OmittedVoid ||
                       C == Case::TwoLeaves || C == Case::BothOmitted ||
                       C == Case::SecondOmitted)
             << Result.Error;
@@ -4611,6 +5008,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
     SplitOmitted,
     SplitPatched,
     SplitLoad,
+    SplitData,
+    SplitDataOmitted,
+    SplitDataPatched,
+    SplitPriorStore,
+    SplitDataStore,
+    SplitDataFrame,
+    SplitDataSaved,
+    JoinedData,
     SplitReplaced,
     SplitOverwritten,
     SplitFrameArgument,
@@ -4654,7 +5059,11 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                    Case::SplitScratch,     Case::SplitStack,
                    Case::SplitCondition,   Case::SplitScratchCondition,
                    Case::SplitOmitted,     Case::SplitPatched,
-                   Case::SplitLoad,        Case::SplitReplaced,
+                   Case::SplitLoad,        Case::SplitData,
+                   Case::SplitDataOmitted, Case::SplitDataPatched,
+                   Case::SplitPriorStore,  Case::SplitDataStore,
+                   Case::SplitDataFrame,   Case::SplitDataSaved,
+                   Case::JoinedData,       Case::SplitReplaced,
                    Case::SplitOverwritten, Case::SplitFrameArgument,
                    Case::JoinedResult,     Case::JoinedStack,
                    Case::Argument,         Case::Literal,
@@ -4677,6 +5086,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       const bool Wide = isMIPS64(A);
       const bool Omitted =
           C == Case::SplitOmitted || C == Case::SplitPatched ||
+          C == Case::SplitDataOmitted || C == Case::SplitDataPatched ||
           C == Case::Omitted || C == Case::OmittedLiteral ||
           C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
           C == Case::OmittedScratch || C == Case::OmittedPatched ||
@@ -4730,6 +5140,32 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
           Callee.front() = 0x13a00003; // beq sp,zero,second
         if (C == Case::SplitScratchCondition)
           Callee.front() = 0x12200003; // beq s1,zero,second
+      }
+      if (C == Case::SplitData || C == Case::SplitDataOmitted ||
+          C == Case::SplitDataPatched || C == Case::SplitPriorStore ||
+          C == Case::SplitDataStore || C == Case::SplitDataFrame ||
+          C == Case::SplitDataSaved || C == Case::JoinedData) {
+        // Both the branch predicate and the values returned in the delay
+        // slots read data through a literal base. No incoming pointer is used.
+        Callee = {0x3c080001, 0x8d020178, // lui t0,1; lw v0,0x178(t0)
+                  0x10400003, 0,          // beqz v0,second; nop
+                  0x03e00008, 0x8d020170, // jr ra; lw v0,0x170(t0)
+                  0x03e00008, 0x8d020174};
+        if (C == Case::JoinedData) {
+          // The two loads reach a single return via a PHI.
+          Callee[4] = 0x10000002;
+          Callee[6] = 0x8d020174;
+          Callee[7] = 0x03e00008;
+          Callee.push_back(0);
+        }
+        if (C == Case::SplitPriorStore)
+          Caller[3] = 0xae110000; // sw s1,0(s0) in the first call's delay slot
+        if (C == Case::SplitDataStore)
+          Callee[3] = 0xace20000; // sw v0,0(a3)
+        if (C == Case::SplitDataFrame)
+          Callee[1] = 0x8fa20000; // lw v0,0(sp)
+        if (C == Case::SplitDataSaved)
+          Callee.back() = 0x8e220000; // lw v0,0(s1)
       }
       if (C == Case::JoinedResult || C == Case::JoinedStack)
         Callee = {0x10800003,
@@ -4824,7 +5260,7 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "publish";
       Image->Symbols.push_back(Symbol::makeFunc(0x10180, Callee.size() * 4));
       Image->Symbols.back().Name = "scale";
-      if (C == Case::SplitPatched)
+      if (C == Case::SplitPatched || C == Case::SplitDataPatched)
         Image->BytePatchRanges.emplace_back(0x10194, 4);
       if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
@@ -4841,13 +5277,14 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         EXPECT_EQ(Result.Success,
                   C == Case::SplitResult || C == Case::SplitOmitted ||
                       C == Case::JoinedResult || C == Case::SplitOverwritten ||
-                      C == Case::Argument || C == Case::Literal ||
-                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
-                      C == Case::Compare || C == Case::SignedCompare ||
-                      C == Case::MoveZero || C == Case::MoveNonzero ||
-                      C == Case::DataRead || C == Case::DataChain ||
-                      C == Case::OmittedDataRead || C == Case::Omitted ||
-                      C == Case::OmittedLiteral)
+                      C == Case::SplitData || C == Case::SplitDataOmitted ||
+                      C == Case::JoinedData || C == Case::Argument ||
+                      C == Case::Literal || C == Case::LogicalShift ||
+                      C == Case::ArithmeticShift || C == Case::Compare ||
+                      C == Case::SignedCompare || C == Case::MoveZero ||
+                      C == Case::MoveNonzero || C == Case::DataRead ||
+                      C == Case::DataChain || C == Case::OmittedDataRead ||
+                      C == Case::Omitted || C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),
@@ -5481,6 +5918,52 @@ TEST(MIPSSourceFrame, N32WordStackAdjustmentDoesNotExposeTheFrame) {
   }
 }
 
+TEST(MIPSWordChecks, LLVMSourceReusesOnlyProvedOperands) {
+  for (Arch A :
+       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (bool Change : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << Change);
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      if (isMIPSN32(A))
+        File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
+      File.put(0x100, 0x00851021, 4);              // addu v0,a0,a1
+      File.put(0x104, Change ? 0x00a6282d : 0, 4); // daddu a1,a1,a2 or nop
+      File.put(0x108, 0x03e00008, 4);              // jr ra
+      File.put(0x10c, 0x00451023, 4);              // subu v0,v0,a1
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, A);
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 16));
+      for (bool Source : {false, true}) {
+        SCOPED_TRACE(Source);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.LiftMode = true;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.SourceProjection = Source;
+        Options.NoOpt = true;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        unsigned Checks = 0;
+        for (const auto &Block : Result.MedFuncs[0].Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+                Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+              ++Checks;
+        EXPECT_EQ(Checks, 4u);
+        ASSERT_NE(Result.LlvmModule, nullptr);
+        EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        const auto *Trap = Result.LlvmModule->getFunction("llvm.trap");
+        ASSERT_NE(Trap, nullptr);
+        EXPECT_EQ(Trap->getNumUses(), Source ? (Change ? 3u : 2u) : 4u);
+      }
+    }
+}
+
 TEST_P(MIPSPipeline, ReturnSlotComputationReachesCAndLLVMWithCorrectABI) {
   mips_test::ELFBytes File(GetParam());
   File.put(0x100, 0x03e00008, 4);                          // jr ra
@@ -5594,6 +6077,57 @@ TEST_P(MIPSPipeline, O32WideReturnUsesTargetWordOrderInLLVM) {
   EXPECT_EQ(Value->getZExtValue(), archLittleEndian(GetParam())
                                        ? 0x5566778811223344ull
                                        : 0x1122334455667788ull);
+}
+
+TEST(MIPSCallTarget, N32ZeroShiftKeepsTheRuntimeCallee) {
+  for (Arch Container : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(int(Container));
+    mips_test::ELFBytes File(Container);
+    File.put(36, 0x80000020, 4); // MIPS64r2, n32
+    const uint32_t Words[] = {
+        0x27bdfff0, // addiu sp,sp,-16
+        0xffbf0008, // sd ra,8(sp)
+        0x0005c800, // sll t9,a1,0
+        0x0320f809, // jalr t9
+        0,          // nop
+        0xdfbf0008, // ld ra,8(sp)
+        0x03e00008, // jr ra
+        0x27bd0010, // addiu sp,sp,16
+    };
+    for (unsigned I = 0; I < std::size(Words); ++I)
+      File.put(0x100 + 4 * I, Words[I], 4);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(isMIPSN32(Image->Arch));
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = true;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    if (!Result.Success)
+      continue;
+    ASSERT_TRUE(Result.LlvmModule);
+    EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+    unsigned Indirect = 0;
+    for (const auto &F : *Result.LlvmModule)
+      for (const auto &Block : F)
+        for (const auto &I : Block)
+          if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&I);
+              Call && Call->isIndirectCall()) {
+            ++Indirect;
+            ASSERT_EQ(F.arg_size(), 2u);
+            ASSERT_EQ(Call->arg_size(), 1u);
+            EXPECT_EQ(Call->getArgOperand(0), F.getArg(0));
+            const auto *Target = Call->getCalledOperand();
+            while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Target))
+              Target = Cast->getOperand(0);
+            EXPECT_EQ(Target, F.getArg(1));
+          }
+    EXPECT_EQ(Indirect, 1u);
+  }
 }
 
 TEST_P(MIPSPipeline, CapturedIndirectCalleeRetainsItsIncomingArguments) {

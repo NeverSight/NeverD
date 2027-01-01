@@ -15,6 +15,7 @@
 
 #include <QDialog>
 #include <QJsonObject>
+#include <QString>
 #include <initializer_list>
 
 class QDialogButtonBox;
@@ -47,6 +48,7 @@ public:
 
 protected:
   void keyPressEvent(QKeyEvent *event) override;
+  void showEvent(QShowEvent *event) override;
 
 private:
   /// Where the copy is, or that none is, and the question to answer.
@@ -74,6 +76,7 @@ private:
   QJsonObject choice_;
   SymbolDownload *download_;
   QLabel *where_, *question_, *detail_;
+  QString sourceDescription_;
   ElidedLabel *path_;
   QProgressBar *progress_;
   QDialogButtonBox *buttons_;

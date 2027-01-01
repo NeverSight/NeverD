@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPI.h"
 #include "neverd/support/ProjectWriteLock.h"
 #include "neverd/types/HeaderLibrary.h"
@@ -488,11 +489,12 @@ std::string makeNativeELF(bool AArch64, uint64_t Base = 0x400000,
 // Give the native function a loader-provided name without passing it through
 // another JSON API before the IR page boundary under test.
 std::string makeNamedNativeELF(const std::string &Name,
-                               uint64_t Base = 0x400000, bool AArch64 = false) {
+                               uint64_t Base = 0x400000, bool AArch64 = false,
+                               std::string_view Body = {}) {
   using ELF = llvm::object::ELF64LE;
   using namespace llvm::ELF;
-  std::string Bytes = makeNativeELF(AArch64, Base);
-  const uint64_t CodeSize = AArch64 ? 8 : 6;
+  std::string Bytes = makeNativeELF(AArch64, Base, {}, Body);
+  const auto CodeSize = Bytes.size() - sizeof(ELF::Ehdr) - sizeof(ELF::Phdr);
   ELF::Ehdr Header{};
   std::memcpy(&Header, Bytes.data(), sizeof(Header));
   std::array<ELF::Shdr, 5> Sections{};
@@ -4014,6 +4016,122 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
             "does not write");
 }
 
+TEST_F(SessionCAPITest, FastPageRowsKeepTheStatementAddressFirst) {
+  const auto Input = write("row-order.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](size_t Offset) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-local", Offset, 2));
+  };
+  ASSERT_FALSE(Page(0).empty());
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  ASSERT_EQ(View.Local.Output.Functions.size(), 1u);
+  auto &Function = View.Local.Output.Functions.front();
+  // Statement order can differ from address order. A line with no statement
+  // has no anchor, even if an instruction was placed there for navigation.
+  constexpr uint64_t High = 0xfedcba9876543210ULL;
+  Function.Text = "start\n\"quoted\"\\end\nlast\n\n";
+  Function.Lines = {{0, High}, {2, 0xab}};
+  Function.Instructions = {{0, 0}, {0xa, 2}, {0xab, 2}, {0xcc, 1}, {High, 0}};
+  View.LocalLineStarts.clear();
+
+  auto First = llvm::json::parse(Page(0));
+  ASSERT_TRUE(bool(First));
+  const auto *Head = First->getAsObject();
+  ASSERT_TRUE(Head);
+  EXPECT_EQ(Head->getString("text"), "start\n\"quoted\"\\end\n");
+  const auto *Rows = Head->getArray("rows");
+  ASSERT_TRUE(Rows);
+  ASSERT_EQ(Rows->size(), 2u);
+  const auto &Start = *Rows->front().getAsObject();
+  const auto &Text = *Rows->back().getAsObject();
+  EXPECT_EQ(Start.getString("kind"), "statement");
+  EXPECT_EQ(Start.getString("mapping_status"), "instruction_anchor");
+  const auto &A = *Start.getArray("addresses");
+  ASSERT_EQ(A.size(), 2u);
+  EXPECT_EQ(A[0].getAsString(), "0xFEDCBA9876543210");
+  EXPECT_EQ(A[1].getAsString(), "0x0");
+  EXPECT_EQ(Text.getString("kind"), "text");
+  EXPECT_EQ(Text.getString("mapping_status"), "unmapped");
+  EXPECT_TRUE(Text.getArray("addresses")->empty());
+
+  auto Last = llvm::json::parse(Page(2));
+  ASSERT_TRUE(bool(Last));
+  const auto &Tail = *Last->getAsObject()->getArray("rows");
+  ASSERT_EQ(Tail.size(), 1u);
+  const auto &End = *Tail.front().getAsObject();
+  EXPECT_EQ(End.getInteger("line"), 2);
+  EXPECT_EQ(End.getInteger("object_id"), 2);
+  const auto &B = *End.getArray("addresses");
+  ASSERT_EQ(B.size(), 2u);
+  EXPECT_EQ(B[0].getAsString(), "0xAB");
+  EXPECT_EQ(B[1].getAsString(), "0xA");
+}
+
+TEST_F(SessionCAPITest, FastPageWindowsKeepDiscontiguousInstructions) {
+  const auto Input = write("windows.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Page = [&](size_t Offset, size_t Count = 1) {
+    return takeString(
+        neverd_ir_view_json(Session, Entry, "fast-local", Offset, Count));
+  };
+  const std::string Original = Page(0);
+  ASSERT_FALSE(Original.empty());
+  auto &View = *neverd::sdk::toSession(Session)->FastView;
+  ASSERT_EQ(View.Local.Output.Functions.size(), 1u);
+  auto &Function = View.Local.Output.Functions.front();
+  constexpr uint16_t W = neverd::sdk::kFastViewLinesPerGroup;
+  constexpr uint16_t Last = neverd::sdk::kMinFastViewIndexedLines;
+  Function.Text.clear();
+  for (size_t I = 0; I <= Last; ++I)
+    Function.Text += "x\n";
+  Function.Lines = {{W - 1, 0x15}, {W, 0x12}, {Last, 0x13}};
+  Function.Instructions = {{0x11, W - 1}, {0x12, W},    {0x13, Last}, {0x14, W},
+                           {0x15, W - 1}, {0x16, Last}, {0x17, W - 1}};
+  View.LocalLineStarts.clear();
+  const std::string Across = Page(W - 1, 2);
+  EXPECT_TRUE(View.Windows.Groups.empty());
+  EXPECT_NE(Across.find(R"(["0x15","0x11","0x17"])"), std::string::npos);
+  EXPECT_NE(Across.find(R"(["0x12","0x14"])"), std::string::npos);
+  const std::string Tail = Page(Last);
+  ASSERT_FALSE(View.Windows.Groups.empty());
+  EXPECT_NE(Tail.find(R"(["0x13","0x16"])"), std::string::npos);
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_EQ(Page(Last), Tail);
+  EXPECT_NE(Page(2 * W).find(R"("addresses":[])"), std::string::npos);
+  EXPECT_NE(Page(Last + 1).find(R"("rows":[])"), std::string::npos);
+
+  // Replace the same slot with a short map. Its anchor prefix and an
+  // extra, earlier instruction must not shift the interval being visited.
+  Function.Lines.clear();
+  Function.Instructions.clear();
+  View.Local.Maps = {{0x10,
+                      3,
+                      {{5, W - 1},
+                       {2, W},
+                       {3, Last},
+                       {0, 2 * W},
+                       {1, W - 1},
+                       {2, W},
+                       {3, Last},
+                       {4, W},
+                       {5, W - 1},
+                       {6, Last},
+                       {7, W - 1}}}};
+  View.LocalLineStarts.clear();
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_TRUE(View.Windows.Groups.empty());
+  EXPECT_EQ(Page(Last), Tail);
+  EXPECT_EQ(Page(W - 1, 2), Across);
+  EXPECT_EQ(Page(Last), Tail);
+  View.Local.Maps.clear();
+  View.LocalIsPreview = true;
+  EXPECT_EQ(Page(0), Original);
+  EXPECT_TRUE(View.Windows.Groups.empty());
+}
+
 TEST_F(SessionCAPITest, FastPageAdvancesOrRejectsAnOversizedLine) {
   const auto Input = write("page-limit.elf", makeNativeELF(false));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
@@ -4141,6 +4259,37 @@ TEST_F(SessionCAPITest, BoundedFastMissLeavesTheWholeImageReadAvailable) {
       Whole);
 }
 
+TEST_F(SessionCAPITest, FastPagesDistinguishPartialRecoveryFromPagination) {
+  // A complete move followed by the first byte of a two-byte opcode.
+  constexpr std::string_view Code("\xb8\x07\0\0\0\x0f", 6);
+  const auto Input =
+      write("short-tail.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  const auto Check = [&](const char *Stage) {
+    SCOPED_TRACE(Stage);
+    for (size_t Offset : {0u, 1u}) {
+      SCOPED_TRACE(Offset);
+      const auto Page = takeString(
+          neverd_ir_view_json(Session, Entry, Stage, Offset, Offset ? 32 : 1));
+      auto Parsed = llvm::json::parse(Page);
+      ASSERT_TRUE(bool(Parsed)) << Page;
+      const auto *Object = Parsed->getAsObject();
+      ASSERT_TRUE(Object);
+      EXPECT_EQ(Object->getBoolean("complete"), Offset != 0);
+      EXPECT_EQ(Object->getBoolean("partial"), true);
+      EXPECT_FALSE(Object->get("left_out"));
+    }
+  };
+  Check("fast-preview");
+  Check("fast-local");
+  ASSERT_TRUE(neverd::sdk::toSession(Session)->FastView);
+  EXPECT_FALSE(neverd::sdk::toSession(Session)->FastView->Complete);
+  ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
+  Check("fast");
+  Check("fast-bounded");
+}
+
 TEST_F(SessionCAPITest, FastPreviewDoesNotAnswerExactReads) {
   const auto Input = write("preview.elf", makeNativeELF(false));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
@@ -4156,6 +4305,7 @@ TEST_F(SessionCAPITest, FastPreviewDoesNotAnswerExactReads) {
   ASSERT_TRUE(bool(Parsed)) << Preview;
   const auto *Object = Parsed->getAsObject();
   ASSERT_TRUE(Object);
+  EXPECT_FALSE(Object->get("partial"));
   EXPECT_EQ(Object->getBoolean("function_only"), true);
   EXPECT_NE(Preview.find("return 7;"), std::string::npos);
   EXPECT_NE(Page("fast-preview", 1).find("return 7;"), std::string::npos);
@@ -4196,6 +4346,70 @@ TEST_F(SessionCAPITest, FastPreviewStopsBeforeAnExpensiveLocalRead) {
   EXPECT_NE(Page("fast-local").find("return 9;"), std::string::npos);
   EXPECT_EQ(Page("fast-preview"), Miss);
   EXPECT_NE(Page("fast-local").find("return 9;"), std::string::npos);
+}
+
+TEST_F(SessionCAPITest, PreviewMissesExpireWithoutBlockingOtherReads) {
+  // The two preview walks share one budget. An independent page has
+  // enough room for the same 32-bit sum.
+  std::string Body(neverd::fast::limits::kMaxPreviewInstructions / 2, '\x90');
+  Body.append("\x8d\x47\x07\xc3", 4);
+  constexpr size_t Capacity =
+      neverd::fast::limits::kMaxIndependentViewFunctions;
+  std::string Code;
+  for (size_t I = 0; I <= Capacity; ++I)
+    Code += Body;
+  const auto Input =
+      write("preview-switch.elf", makeNativeELF(false, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  const auto Address = [&](size_t I) {
+    return neverd_session_entry_addr(Session) + I * Body.size();
+  };
+  for (size_t I = 0; I <= Capacity; ++I)
+    if (neverd_func_find_by_addr(Session, Address(I)) < 0)
+      ASSERT_EQ(neverd_func_create(Session, Address(I)), 0);
+
+  const auto Preview = [&](size_t I, size_t Offset = 0) {
+    return takeString(
+        neverd_ir_view_json(Session, Address(I), "fast-preview", Offset, 8));
+  };
+  std::vector<std::string> Misses;
+  for (size_t I = 0; I < Capacity; ++I) {
+    Misses.push_back(Preview(I));
+    ASSERT_NE(Misses.back().find("needs_full_fast_analysis"),
+              std::string::npos);
+  }
+  auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_TRUE(State.FastView);
+  ASSERT_TRUE(State.FastView->Reader);
+  State.FastView->Reader.reset();
+  for (size_t I = 0; I < Capacity; ++I)
+    EXPECT_EQ(Preview(I, 1), Misses[I]);
+  EXPECT_FALSE(State.FastView->Reader);
+  ASSERT_NE(Preview(Capacity).find("needs_full_fast_analysis"),
+            std::string::npos);
+  State.FastView->Reader.reset();
+  EXPECT_EQ(Preview(1), Misses[1]);
+  EXPECT_FALSE(State.FastView->Reader);
+  EXPECT_EQ(Preview(0), Misses[0]);
+  EXPECT_TRUE(State.FastView->Reader);
+
+  const auto Exact = takeString(
+      neverd_ir_view_json(Session, Address(0), "fast-bounded", 0, 8));
+  EXPECT_NE(Exact.find("instruction_anchors"), std::string::npos) << Exact;
+  EXPECT_FALSE(State.FastView->Complete);
+  EXPECT_EQ(Preview(0), Misses[0]);
+
+  // Shorten the function to a single return. The old miss no longer applies.
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Address(0);
+  Patch.kind = "bytes";
+  Patch.bytes = "c3";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty());
+  EXPECT_NE(Preview(0).find("instruction_anchors"), std::string::npos);
+  ASSERT_EQ(neverd_byte_patch_revert(Session, Address(0), 1), 0);
+  EXPECT_EQ(Preview(0), Misses[0]);
 }
 
 TEST_F(SessionCAPITest, RepeatedBoundedMissDoesNotReadTheBodyAgain) {
@@ -4332,7 +4546,27 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
   EXPECT_EQ(Page,
             takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  ASSERT_EQ(Parsed->getAsObject()->getBoolean("complete"), true);
+  EXPECT_TRUE(View->LineStarts.empty());
+
+  // A narrow request needs offsets. Rejoining those slices gives the
+  // original text, and the index can also answer the original request.
+  auto Head = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 1)));
+  ASSERT_TRUE(bool(Head));
+  ASSERT_EQ(Head->getAsObject()->getInteger("next_offset"), 1);
   EXPECT_EQ(View->LineStarts.size(), 1u);
+  auto Tail = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 1, 8)));
+  ASSERT_TRUE(bool(Tail));
+  ASSERT_EQ(Tail->getAsObject()->getBoolean("complete"), true);
+  const auto First = Head->getAsObject()->getString("text");
+  const auto Rest = Tail->getAsObject()->getString("text");
+  ASSERT_TRUE(First && Rest);
+  EXPECT_EQ(Parsed->getAsObject()->getString("text"),
+            First->str() + Rest->str());
+  EXPECT_EQ(Page,
+            takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
@@ -11950,12 +12184,12 @@ TEST_F(SessionCAPITest, CallsThroughTypedMembersReadEachPointerOnce) {
       takeString(neverd_decompile(Session, neverd_func_entry(Session, Index)));
   // This address is inside an unnamed read-only range. The function
   // pointer accepts a char pointer without promising to stop at a NUL.
-  // The second operand must point at the bytes of the greeting.
+  // The comment identifies the greeting. The operand still points at its bytes.
   EXPECT_NE(HighC.find("const unsigned char g_55C_bytes[3] = \"hi\";"),
             std::string::npos)
       << HighC;
   EXPECT_NE(HighC.find("(t->out->write))(t->out, "
-                       "(char*)(uintptr_t)&g_55C_bytes[0])"),
+                       "(char*)(uintptr_t)&g_55C_bytes[0] /* \"hi\" */)"),
             std::string::npos)
       << HighC;
   EXPECT_NE(HighC.find("(t->boot->reset))(handle, "), std::string::npos)
@@ -12655,6 +12889,31 @@ TEST_F(SessionCAPITest, NativeAnalysisPublishesRecoveredFunctions) {
   }
 }
 
+TEST_F(SessionCAPITest, ListingAndLLVMNotesChooseTheFirstExactAlias) {
+#if !defined(__linux__)
+  GTEST_SKIP() << "reads the engine's internal function list";
+#else
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Functions = {
+      {0x2000, 0, "first"}, {0x2000, 8, "second"}, {0x2010, 8, "third"}};
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions.front());
+  EXPECT_EQ(State.listedFunctionAt(0x2001), nullptr);
+  EXPECT_EQ(State.listedFunctionAt(0x2011), nullptr);
+  EXPECT_FALSE(State.EntryIndex);
+
+  // An edit can change the order and alias preference in place.
+  std::swap(State.Functions.front(), State.Functions.back());
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions[1]);
+  EXPECT_EQ(State.listedFunctionAt(0x2010), &State.Functions.front());
+  EXPECT_EQ(State.listedFunctionAt(0x2001), nullptr);
+  std::swap(State.Functions.front(), State.Functions.back());
+  State.functionListChanged();
+  EXPECT_EQ(State.listedFunctionAt(0x2000), &State.Functions.front());
+#endif
+}
+
 TEST_F(SessionCAPITest, MachOFunctionLookupAcceptsOneABIDecoration) {
   for (bool AArch64 : {false, true}) {
     for (const std::string Name : {"_entry", "__entry"}) {
@@ -13147,6 +13406,11 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
     for (const auto &Row : *Page.getArray("rows")) {
       const auto &R = *Row.getAsObject();
       EXPECT_FALSE(R.get("origin_seq"));
+      if (R.getString("kind") == "label") {
+        EXPECT_EQ(R.getString("label"), "loc_40007E");
+        EXPECT_EQ(R.getString("label_address"), "0x40007E");
+        EXPECT_TRUE(R.getArray("addresses")->empty());
+      }
       for (const auto &VA : *R.getArray("addresses"))
         Addresses.push_back(std::stoull(VA.getAsString()->str(), nullptr, 16));
     }
@@ -13160,6 +13424,9 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
   EXPECT_NE(Text.find("__asm {\n        mov eax, edi\n        jmp "),
             std::string::npos)
       << Text;
+  EXPECT_NE(Text.find("jmp loc_40007E\n    loc_40007E:\n        add "),
+            std::string::npos)
+      << Text;
   EXPECT_NE(Text.find("add eax, 7\n        ret\n    }"), std::string::npos);
   EXPECT_EQ(Text.find("return "), std::string::npos);
   EXPECT_EQ(Text.find("nop"), std::string::npos);
@@ -13167,8 +13434,133 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
   auto ATT = takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
   ASSERT_TRUE(ATT.getString("text"));
   EXPECT_TRUE(ATT.getString("text")->contains("movl %edi, %eax"));
+  EXPECT_TRUE(ATT.getString("text")->contains("jmp .Lloc_40007E"));
+  EXPECT_TRUE(ATT.getString("text")->contains("\".Lloc_40007E:\\n\\t\""));
   EXPECT_TRUE(ATT.getString("text")->contains("__asm__ volatile("));
   EXPECT_EQ(takeString(neverd_decompile_image_view(Session, Entry)), Before);
+}
+
+TEST_F(SessionCAPITest, AssemblyLabelsUseVerifiedLocalInstructionStarts) {
+  // Two jumps share an exit. The first page must already know its name.
+  auto Read = [&](llvm::StringRef Name, llvm::StringRef Body,
+                  bool ARM = false) {
+    const auto Path = write(Name.str(), makeNativeELF(ARM, 0x400000, {}, Body));
+    EXPECT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    return takeView(neverd_ir_view_json(
+        Session, neverd_session_entry_addr(Session), "asm", 0, 100));
+  };
+  auto Shared =
+      Read("shared.elf", "\x85\xff\x74\x06\x85\xf6\x74\x02\x89\xf0\xc3");
+  ASSERT_TRUE(Shared.getString("text"));
+  const auto SharedText = *Shared.getString("text");
+  EXPECT_EQ(SharedText.count("je loc_400082\n"), 2u) << SharedText.str();
+  EXPECT_EQ(SharedText.count("loc_400082:\n"), 1u);
+  ASSERT_TRUE(Shared.getArray("rows"));
+  unsigned Links = 0;
+  for (const auto &Row : *Shared.getArray("rows")) {
+    const auto &R = *Row.getAsObject();
+    if (R.getString("label") != "loc_400082")
+      continue;
+    ++Links;
+    EXPECT_EQ(R.getString("label_address"), "0x400082");
+    EXPECT_EQ(R.getArray("addresses")->size(),
+              R.getString("kind") == "label" ? 0u : 1u);
+  }
+  EXPECT_EQ(Links, 3u);
+  // The loop reaches the very first instruction. A call to a separate
+  // routine and a RIP-relative import slot are not local branches.
+  auto Loop = Read("loop.elf", "\x85\xff\x75\xfc\xc3");
+  ASSERT_TRUE(Loop.getString("text"));
+  EXPECT_TRUE(Loop.getString("text")->contains("loc_400078:\n        test "));
+  EXPECT_TRUE(Loop.getString("text")->contains("jne loc_400078"));
+  auto Outside = Read("outside.elf", "\x85\xff\x74\x1f\xc3");
+  ASSERT_TRUE(Outside.getString("text"));
+  EXPECT_TRUE(Outside.getString("text")->contains("je 0x40009b"));
+  EXPECT_FALSE(Outside.getString("text")->contains("loc_"));
+  auto Failed = Read("failed.elf", "\x85\xff\x74\x01\xc3\x0f\x0c");
+  ASSERT_TRUE(Failed.getString("text"));
+  EXPECT_TRUE(Failed.getString("text")->contains("je 0x40007d"));
+  EXPECT_TRUE(Failed.getString("text")->contains(".byte 0x0f"));
+  EXPECT_FALSE(Failed.getString("text")->contains("loc_"));
+  auto Call = Read("call.elf",
+                   llvm::StringRef("\xe8\x01\0\0\0\xc3\xb8\x09\0\0\0\xc3", 12));
+  ASSERT_TRUE(Call.getString("text"));
+  EXPECT_FALSE(Call.getString("text")->contains("loc_"));
+  auto Slot =
+      Read("slot.elf", llvm::StringRef("\x48\x83\xec\x08\xff\x15\xdb\x11\0\0"
+                                       "\x48\x83\xc4\x08\xc3",
+                                       15));
+  ASSERT_TRUE(Slot.getString("text"));
+  EXPECT_TRUE(
+      Slot.getString("text")->contains("call qword ptr [rip + 0x11db]"));
+  EXPECT_FALSE(Slot.getString("text")->contains("loc_"));
+  // TBZ has two immediate operands. Only the final one is the branch target.
+  auto ARM =
+      Read("tbz.elf",
+           llvm::StringRef("\x40\0\x18\x36\xe0\0\x80\x52\xc0\x03\x5f\xd6", 12),
+           true);
+  ASSERT_TRUE(ARM.getString("text"));
+  EXPECT_TRUE(ARM.getString("text")->contains("tbz w0, #3, .Lloc_400080"))
+      << ARM.getString("text")->str();
+  EXPECT_TRUE(ARM.getString("text")->contains("\".Lloc_400080:\\n\\t\""));
+}
+
+TEST_F(SessionCAPITest, AssemblyLabelsFollowTheFunctionsLanguage) {
+  for (const auto &[Name, Language] : std::vector<std::array<std::string, 2>>{
+           {"_ZN4Demo4workEi", "cpp"},
+           {"_RNvCs8vGhbR5OvgK_13rust_eh_probe4main", "rust"},
+           {"runtime.gopanic", "go"}}) {
+    SCOPED_TRACE(Name);
+    // test edi,edi; je ret; nop; ret
+    const auto Path = write(
+        Language + "-labels.elf",
+        makeNamedNativeELF(Name, 0x400000, false, "\x85\xff\x74\x01\x90\xc3"));
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    const auto Entry = neverd_session_entry_addr(Session);
+    for (const char *Stage : {"asm", "asm-att", "asm-c", "asm-c-att"}) {
+      SCOPED_TRACE(Stage);
+      auto Page = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+      ASSERT_TRUE(Page.getString("text"));
+      const auto Text = *Page.getString("text");
+      const bool ForceC = llvm::StringRef(Stage).starts_with("asm-c");
+      if (!ForceC && Language == "rust") {
+        EXPECT_TRUE(Text.contains("\"je 2f\",  // loc_40007D")) << Text.str();
+        EXPECT_TRUE(Text.contains("\"2:\",  // loc_40007D"));
+        EXPECT_FALSE(Text.contains("\"loc_"));
+      } else if (!ForceC && Language == "go") {
+        EXPECT_TRUE(Text.contains("/* Go asm"));
+        EXPECT_TRUE(Text.contains("je loc_40007D"));
+        EXPECT_TRUE(Text.contains("loc_40007D:\n        RET"));
+      } else {
+        const char *Label = llvm::StringRef(Stage).ends_with("-att")
+                                ? ".Lloc_40007D"
+                                : "loc_40007D";
+        EXPECT_TRUE(Text.contains(std::string("je ") + Label)) << Text.str();
+        EXPECT_TRUE(Text.contains(std::string(Label) + ":"));
+      }
+    }
+  }
+}
+
+TEST_F(SessionCAPITest, AssemblyRustLabelsHaveDirectionsAndSkipBinaryLiterals) {
+  // The last forward target is itself a self-branch. It gets one
+  // definition, and the ninth numeric label must be 12, not 10 or 11.
+  std::string Body;
+  for (int I = 0; I < 9; ++I)
+    Body += "\x85\xff\x74\x01\x90";
+  Body += "\x75\xfe\xc3";
+  const auto Path =
+      write("rust-loop.elf",
+            makeNamedNativeELF("_RNvCs8vGhbR5OvgK_13rust_eh_probe4main",
+                               0x400000, false, Body));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto Page = takeView(neverd_ir_view_json(
+      Session, neverd_session_entry_addr(Session), "asm", 0, 100));
+  ASSERT_TRUE(Page.getString("text"));
+  const auto Text = *Page.getString("text");
+  EXPECT_TRUE(Text.contains("\"je 12f\",  // loc_4000A5")) << Text.str();
+  EXPECT_TRUE(Text.contains("\"jne 12b\",  // loc_4000A5"));
+  EXPECT_EQ(Text.count("\"12:\",  // loc_4000A5"), 1u);
 }
 
 TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
@@ -13378,6 +13770,9 @@ TEST_F(SessionCAPITest, PartialSourceResumesOnlyAtKnownInstructionBoundaries) {
     EXPECT_TRUE(Listing.contains(".byte 0x0f")) << Listing.str();
     EXPECT_TRUE(Listing.contains("decode failure at"));
     EXPECT_EQ(Listing.contains("mov eax, 0x2a"), Branch) << Listing.str();
+    EXPECT_EQ(Listing.contains("je loc_40007E"), Branch) << Listing.str();
+    EXPECT_EQ(Listing.contains("loc_40007E:\n        mov eax, 0x2a"), Branch);
+    EXPECT_FALSE(Listing.contains("loc_40007C:"));
   }
 }
 
@@ -13429,6 +13824,70 @@ TEST_F(SessionCAPITest, CSourcePagesRetainCanonicalReturnAnchors) {
       }
       EXPECT_EQ(Text, Original);
       EXPECT_GT(Mapped, 0u);
+    }
+  }
+}
+
+TEST_F(SessionCAPITest, SourcePagesKeepEscapedTextAndMetadata) {
+  const auto Input = write("page-join.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto &State = *neverd::sdk::toSession(Session);
+  using Route = neverd::sdk::Session::SourceRoute;
+  const std::string First = "/* \"{a,b}\" */\n";
+  const std::string Last = R"(return "x\\y";)";
+  neverd::CSourceMap Map;
+  Map.VariableSnapshot = "a\"b\\c\n{}";
+  using Name = neverd::CSourceName;
+  Map.Names = {{Name::Kind::Function, "visit", "a\"b\\c\n", Entry},
+               {Name::Kind::Object, "item", "item", Entry + 1},
+               {Name::Kind::Function, "unknown", "", std::nullopt},
+               {Name::Kind::Function, "finish", "bad\xff", Entry + 2}};
+  for (const bool High : {true, false}) {
+    const char *Stage = High ? "c" : "llvmc";
+    SCOPED_TRACE(Stage);
+    const auto Fetch = [&](size_t Offset) {
+      return takeString(neverd_ir_view_json(Session, Entry, Stage, Offset, 1));
+    };
+    ASSERT_FALSE(Fetch(0).empty()) << takeString(neverd_last_error(Session));
+    const Route Kind = High ? Route::ImageViewC : Route::LLVMC;
+    State.rememberFunctionSource(Entry, Kind, First + Last, &Map);
+    for (size_t Offset : {1u, 0u, 2u}) {
+      SCOPED_TRACE(Offset);
+      const auto Json = Fetch(Offset);
+      auto Parsed = llvm::json::parse(Json);
+      ASSERT_TRUE(static_cast<bool>(Parsed)) << Json;
+      const auto *Page = Parsed->getAsObject();
+      ASSERT_NE(Page, nullptr);
+      EXPECT_EQ(Page->getString("variable_snapshot"), Map.VariableSnapshot);
+      const auto *Symbols = Page->getArray("identifier_symbols");
+      ASSERT_NE(Symbols, nullptr);
+      ASSERT_EQ(Symbols->size(), 2u);
+      const auto *Begin = Symbols->front().getAsObject();
+      const auto *End = Symbols->back().getAsObject();
+      ASSERT_NE(Begin, nullptr);
+      ASSERT_NE(End, nullptr);
+      EXPECT_EQ(Begin->getString("identifier"), "visit");
+      EXPECT_EQ(Begin->getString("address"), neverd::sdk::vaHex(Entry));
+      EXPECT_EQ(Begin->getString("symbol"), Map.Names.front().Symbol);
+      EXPECT_EQ(End->getString("identifier"), "finish");
+      EXPECT_EQ(End->getString("address"), neverd::sdk::vaHex(Entry + 2));
+      EXPECT_EQ(End->getString("symbol"), llvm::json::fixUTF8("bad\xff"));
+      EXPECT_EQ(Page->getString("text"), Offset == 0   ? First
+                                         : Offset == 1 ? Last
+                                                       : std::string());
+      EXPECT_EQ(Page->getBoolean("complete"), Offset != 0);
+      ASSERT_NE(Page->getArray("rows"), nullptr);
+      const auto &Rows = *Page->getArray("rows");
+      ASSERT_EQ(Rows.size(), Offset < 2 ? 1u : 0u);
+      if (!Rows.empty()) {
+        const auto *Row = Rows.front().getAsObject();
+        ASSERT_NE(Row, nullptr);
+        EXPECT_EQ(Row->getString("object_id"),
+                  std::string(Stage) + ":" + neverd::sdk::vaHex(Entry) +
+                      ":line:" + std::to_string(Offset));
+        EXPECT_EQ(Row->getString("mapping_status"), "unmapped");
+      }
     }
   }
 }
@@ -15632,6 +16091,59 @@ TEST_F(SessionCAPITest, LLVMViewShowsTheFunctionInAModuleOfItsOwn) {
       << MainIR;
   EXPECT_NE(MainIR.find(" \"%d\\n\""), std::string::npos) << MainIR;
   EXPECT_NE(MainIR.find(" \"after printf\""), std::string::npos) << MainIR;
+#endif
+}
+
+TEST_F(SessionCAPITest, LLVMViewCanSeekAcrossAMultilineInstruction) {
+#if !defined(__linux__)
+  GTEST_SKIP() << "reads the engine's internal view of an LLVM function";
+#else
+  // A single switch spans several blocks of the line index. Its successor
+  // uses a mirror whose comment moved the whole definition down.
+  std::string IR = R"(@__nd_data_4000 = external global i64
+define i64 @choose(i32 %key) !neverd.rewrite.source-identity !0 {
+  switch i32 %key, label %skip [
+)";
+  for (size_t I = 0; I < 2 * neverd::sdk::kLLVMViewLineStride; ++I)
+    IR += "    i32 " + std::to_string(I) + ", label %read\n";
+  IR += R"(  ]
+read:
+  %v = load i64, ptr @__nd_data_4000
+  ret i64 %v
+skip:
+  ret i64 0
+}
+!0 = !{i32 1, i64 4096}
+)";
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  const auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  ASSERT_NE(Module, nullptr) << Diagnostic.getMessage().str();
+  const auto NoNote = [](neverd::va_t) { return std::string(); };
+  const auto View = neverd::sdk::renderLLVMFunctionView(
+      *Module->getFunction("choose"), neverd::BinaryImage(), NoNote, NoNote);
+  const llvm::StringRef Text(View.Text);
+  ASSERT_TRUE(Text.contains("switch i32"));
+  ASSERT_GT(View.DefinitionBegin, 0u);
+  EXPECT_EQ(View.PreludeLines,
+            Text.take_front(View.DefinitionBegin).count('\n'));
+  EXPECT_EQ(View.EpilogueLines,
+            Text.drop_front(View.DefinitionEnd).count('\n'));
+  std::vector<size_t> Starts;
+  for (size_t I = 0; I < Text.size(); ++I)
+    if (I == 0 || Text[I - 1] == '\n')
+      Starts.push_back(I);
+  ASSERT_EQ(View.LineCount, Starts.size());
+  EXPECT_EQ(View.lineOffset(Starts.size()), Text.size());
+  EXPECT_EQ(View.lineOffset(std::numeric_limits<size_t>::max()), Text.size());
+  for (size_t I = Starts.size(); I; --I)
+    EXPECT_EQ(View.lineOffset(I - 1), Starts[I - 1]);
+  ASSERT_FALSE(View.References.empty());
+  const auto &Load = View.References.back();
+  ASSERT_LT(Load.Line, Starts.size());
+  EXPECT_EQ(Load.Address, 0x4000u);
+  EXPECT_TRUE(
+      Text.drop_front(Starts[Load.Line]).trim().starts_with("%v = load"));
 #endif
 }
 

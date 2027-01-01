@@ -1,6 +1,6 @@
 **语言**: [English](../../CONTRIBUTING.md) | [简体中文](CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # 为 NeverD 做贡献
 
@@ -69,6 +69,12 @@ python scripts/build.py build-release --parallel
 首次构建通常需要 30–60 分钟，之后的构建是增量的。`CMakePresets.json`
 还定义了 `release`、`relwithdebinfo` 和 `debug` 配置/构建预设；上面使用显式
 构建目录，是为了让测试开关清晰可见。
+
+Windows 桌面版压缩包随附目标架构的 MSVC CRT DLL，包括 Visual Studio 2026
+可再发行组件。ARM64 包只保留 ARM64 运行时 DLL。使用 MSVC 构建时，还会从
+`__FILE__` 中去掉源码检出目录和构建目录的路径前缀，以通过发布路径检查。
+交叉编译 ARM64 版本时，如果 Qt 套件中的宿主工具包装脚本仍指向构建 Qt
+的机器，构建系统会将这些失效的脚本重定向到 `QT_HOST_PATH`。
 
 进行源码级调试时，请使用独立目录，不要重新配置 Release 构建树：
 

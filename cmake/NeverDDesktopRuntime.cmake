@@ -236,7 +236,15 @@ function(neverd_relocate_desktop_images AllowBuildPaths)
     endforeach()
     list(REMOVE_DUPLICATES _rpaths)
     list(JOIN _rpaths ":" _rpath)
-    if(_old_rpath STREQUAL _rpath)
+    set(_priority)
+    # In the installed engine only, resolve the private libpython before
+    # LD_LIBRARY_PATH. Another interpreter can have the same SONAME but
+    # different built-in modules, incompatible with the shipped stdlib.
+    if(NOT AllowBuildPaths AND _path STREQUAL "${_lib_dir}/libneverd.so"
+       AND IS_DIRECTORY "${_lib_dir}/python/lib")
+      set(_priority --force-rpath)
+    endif()
+    if(_old_rpath STREQUAL _rpath AND NOT _priority)
       continue()
     endif()
     string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef _id)
@@ -244,7 +252,7 @@ function(neverd_relocate_desktop_images AllowBuildPaths)
     file(MAKE_DIRECTORY "${_temporary}")
     file(COPY "${_path}" DESTINATION "${_temporary}" USE_SOURCE_PERMISSIONS)
     get_filename_component(_name "${_path}" NAME)
-    execute_process(COMMAND "${_patchelf}" --set-rpath "${_rpath}" "${_temporary}/${_name}"
+    execute_process(COMMAND "${_patchelf}" ${_priority} --set-rpath "${_rpath}" "${_temporary}/${_name}"
       RESULT_VARIABLE _result ERROR_VARIABLE _error)
     if(NOT _result EQUAL 0)
       file(REMOVE_RECURSE "${_temporary}")

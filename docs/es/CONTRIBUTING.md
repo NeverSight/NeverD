@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # Contribuir a NeverD
 
@@ -80,6 +80,16 @@ minutos; las siguientes son incrementales. `CMakePresets.json` también define
 los presets de configuración/compilación `release`, `relwithdebinfo` y `debug`,
 pero arriba se usan directorios explícitos para dejar visible la activación de
 las pruebas.
+
+Los archivos comprimidos de la versión de escritorio para Windows incluyen las
+DLL de MSVC CRT para la arquitectura de destino, entre ellas las redistribuibles
+de Visual Studio 2026. Los paquetes ARM64 solo conservan las DLL del entorno de
+ejecución ARM64. Al compilar con MSVC también se quitan de `__FILE__` los prefijos
+de las rutas de los directorios del código fuente y de compilación para superar
+la comprobación de rutas de la versión publicada. Si los scripts que invocan las
+herramientas del anfitrión en el kit de Qt aún apuntan al equipo donde se compiló
+Qt y no funcionan, la compilación cruzada para ARM64 los redirige a
+`QT_HOST_PATH`.
 
 Para depurar a nivel de código fuente, use un directorio separado en vez de
 reconfigurar el árbol Release:

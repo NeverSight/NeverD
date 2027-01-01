@@ -314,10 +314,18 @@ kernel and a single module. A compressed module works too. Use
 without `.BTF` omits the field. For `standalone`, the tool reads layouts
 from the module alone and keeps the kernel for configuration. For
 `split`, it combines the type IDs and string offsets of the two tables.
-The other values are `distilled` for a module with `.BTF.base` and
-`invalid` for an unreadable section or malformed table header. The
-classification checks the section, header and string boundaries.
-Importing the types still validates the records.
+The presence of `.BTF.base` marks the module as `distilled`. Other modules
+report `invalid` if the section or table header is unreadable. Classification
+does not validate the type records or resolve a dictionary. Import performs
+those checks.
+
+[GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383)
+can emit a named forward enum with size zero and no values. When reading
+standalone module BTF, NeverD preserves the tag in pointer and function
+declarations, including callbacks such as `device_get_dma_attr`. It keeps
+the type ID separate from any later definition. The declaration has no
+known size. A field or array that uses it directly by value still fails
+import. Kernel and split tables keep their existing validation.
 
 A split module can
 [reuse only base strings](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)
@@ -325,8 +333,15 @@ and have a zero-length string section. NeverD checks
 the architecture, the release in `vermagic` against the kernel's UTS
 release, and any comparable exported symbol versions. Two builds of
 the same release can still differ. Keep the original pair together.
-[Distilled bases](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872) in `.BTF.base` need type relocation and are
-rejected.
+For `distilled` modules, use the same pairing command. NeverD reads the
+[compact dictionary](https://docs.kernel.org/bpf/btf.html#btf-base-section)
+in `.BTF.base` and [relocates](https://github.com/torvalds/linux/blob/v6.12/tools/lib/bpf/btf_relocate.c)
+type IDs and string offsets in a private copy. Records embedded in module
+structures must match the kernel's size, including through arrays and
+typedefs. A pointer can refer to a uniquely named record whose size changed.
+If a required type is missing or multiple candidates still match, the
+import fails and the session retains its previous types. The original
+module and kernel remain unchanged.
 
 For a loaded module, call `session.load_split_btf(kernel)` followed by
 `session.local_type("virtio_driver")`. C callers can use
@@ -894,11 +909,12 @@ listed below, [text search](#register-a-text-search-algorithm) and
 [network notifiers](#register-a-network-device-notifier). Supply offsets
 for the 32-bit module. Bus and ACPI registration, bus notifiers, firmware
 requests, DMI, private slab caches, [workqueues and block majors](#track-a-workqueue-and-a-block-device-major),
-plain qspinlocks, inline IDAs and empty IDR and XArray cleanup use the guest word size. Startup policy can declare
+qspinlocks and queued read/write locks (including IRQ variants), wait
+queues, completions, socket buffers, mutexes, inline IDAs and cleanup of
+empty IDRs and XArrays use the guest word size. Startup policy can declare
 USB and firmware driver settings, empty PCI, ACPI and network device
 inventories, a 32-bit DRM mask, disabled debugfs, no rescheduling and idle external queues.
-IRQ lock wrappers, 64-bit layouts and user process adapters
-do not apply to i386.
+64-bit layouts and user process adapters do not apply to i386.
 
 ### Call a kernel from Python
 
@@ -953,9 +969,15 @@ with the entry and ABI.
 On i386 use a size of 8 and field positions 0 and 4. For a list embedded
 at byte 24 of an LP64 structure, give the buffer at least 40 bytes.
 Use `at` values 24 and 32 and set both target `offset` values to 24.
-The argument can still point to the start of the structure. Guest addresses
-are valid during this invocation only. Recreate the
-[pointer fields](runtime-modules.md) for each call.
+The argument can still point to the start of the structure.
+
+After `invoke` and before `run`, issue `inspect` to get
+`invocation.buffer_addresses`. This array contains the guest addresses
+in request order, including buffers with `capture` set to `false`. For
+example, `read` at the first address above returns the two initialized
+links before the guest runs. The addresses are valid only for this
+invocation. Recreate the [pointer fields](runtime-modules.md) for each
+call. C++ clients using `ExecutionRunSnapshot` must rebuild.
 
 ### Prepare a distribution module set
 
@@ -1048,11 +1070,81 @@ layout. For [wait queues](#manage-a-wait-queue), use `--wait-queue` to
 check both queue heads, the entry, the list links and both lock types.
 For [completions](#signal-and-consume-a-completion), use `--completion`
 to check the counter and the embedded simple wait queue. The four
-layout options can share a single type query. Omit them when
+layout options share the structure query. If the cursor type is
+`sk_buff_data_t`, the script also checks its underlying type. Omit them when
 the driver needs none of these layouts. The command rejects
 conflicting settings. To use a [linked kernel](#bind-a-bus-driver-to-a-linked-kernel),
 pass `--kernel-id` and omit standalone layouts and synthetic imports.
 The command supplies no missing functions, packet contents or devices.
+
+### Select images from an Android ZIP
+
+For a local build ZIP containing `.img` files, first inspect the directory.
+An [Android target-files build](https://android.googlesource.com/platform/build/+/refs/heads/main/core/Makefile#6748)
+can put images under `IMAGES/`. Use the exact names in the listing, including
+the directory when present.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package target-files.zip --list-images
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/vendor_boot.img --list-ramdisks
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --kernel-image IMAGES/boot.img \
+  --load-index 0 --stage-dir selected-modules --check-symbols
+```
+
+For ordinary images, `--list-images` reads the ZIP directory and reports
+names, sizes, compressed sizes, ZIP methods and recorded CRC32 values.
+For a catalogue, the first `--image` is the primary package. Further images
+supply dependencies from `lib/modules` like `--provider-package`. Use one
+image for a listing. A selected `super.img` still needs `--partition`
+for module selection. Use `--ramdisk-index` as usual for `vendor_boot`.
+
+`--kernel-image` keeps the selected kernel in `linux.core.img` alongside
+the staged modules. You can select the same member for the kernel and its
+ramdisk, or pass an external `--kernel` instead. A failed dependency or
+symbol check rolls back the kernel and modules together.
+
+Use regular stored or deflated entries. The reader checks their CRC32
+during expansion and never turns member names into host paths. The ZIP
+directory read is limited to 16 MiB, the index to 256 images and the
+selected images together to 1 GiB after expansion. The kernel and modules
+share the existing 512 MiB staging budget. ZIP signatures are outside
+this check. Nested ZIPs are unsupported.
+
+### Select full Android OTA partitions
+
+The same commands accept [update_engine version 2 payloads](https://android.googlesource.com/platform/system/update_engine/+/refs/heads/main/update_metadata.proto).
+List the package first. A raw `payload.bin` exposes `<partition>.img`.
+A stored `payload.bin` at the root of an OTA ZIP adds the prefix
+`payload.bin/`. Pass the exact listed name, including that prefix.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package payload.bin --list-images
+python3 scripts/prepare_linux_modules.py --package payload.bin \
+  --image system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package ota.zip --list-images
+python3 scripts/prepare_linux_modules.py --package ota.zip \
+  --image payload.bin/system_dlkm.img --kernel-image payload.bin/boot.img \
+  --stage-dir ota-modules --load-index 0 --check-symbols
+```
+
+The index reports the partition size, block size, minor version, number of
+operations and recorded SHA-256. Listing reads the manifest without applying
+operations. Selecting an image requires a full payload (minor version zero),
+a partition hash and complete nonoverlapping destination ranges. Supported
+operations are `REPLACE`, `REPLACE_BZ`, `REPLACE_XZ` and `ZERO`. The reader
+follows each operation's extent order and verifies any recorded operation
+hash and the final partition hash. It rejects delta updates, `DISCARD`,
+source-dependent operations and incomplete partitions.
+
+The reader seeks directly to selected data. It does not verify the full
+OTA ZIP member's CRC or authenticate the package. The manifest is limited
+to 16 MiB and 65,536 operations. Each selected partition can describe up to
+262,144 destination extents. The image and staging limits above still apply.
+Only local temporary files are created. No updater or post-install code runs.
 
 ### Inspect an Android modules.load file
 
@@ -1337,13 +1429,82 @@ JSON and exit code 1. `KUNIT_SKIPPED` stays visible in the output. A
 guest stop, unknown status, modified parent, nonempty resource list or
 unexpected context write fails without a partial report.
 
-Use an ordinary suite with no suite, per-test or parameter setup or
-teardown. The script requires a four-byte `spinlock_t` and the supported
+By default, use an ordinary suite without setup or teardown callbacks.
+The script requires a four-byte `spinlock_t` and the supported
 `struct kunit` fields. It skips module initialization and provides no
-KUnit scheduler, current-test registration, log stream or assertion
-recovery. By default it requires an empty resource list on return.
+KUnit scheduler, log stream or assertion recovery. The current test
+pointer is unset unless requested. By default it requires an empty resource list on return.
 A returned status describes this isolated call. Run the kernel's KUnit
 runner for a complete test result.
+
+### Run the per-test KUnit fixture
+
+Add `--with-fixture` to `--run-case` when the suite registers a local
+`init` or `exit` for each case. All stages share the same guest addresses
+and `struct kunit`, including `priv`. A parameter array gets a fresh
+context per element. Following the [kernel's callback order](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393),
+a nonzero `init` result marks failure and skips the body. The registered
+`exit` and any requested resource cleanup still run. A guest fault stops
+the sequence. Suite-wide callbacks, parameter hooks, imported fixtures
+and initialization-only suites remain unsupported.
+
+The `fixture` object lists registered callbacks. Each result records
+`body_ran` and, when present, the signed 32-bit `init_result`. The
+`calls` count includes only test bodies that ran.
+
+For the [resource tests](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)
+in an x86-64 GKI 6.12 build, save this as `resource-heap.json`. The
+test module allocates its own fixture, so both it and `kunit.ko` need
+heap bindings. Check the cache offsets and imports against your build.
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
+
+### Set the current KUnit test
+
+Some [resource callbacks](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)
+read `current->kunit_test`. With `--current-test` the script checks the
+module and kernel BTF, then uses `inspect` to bind the first buffer to
+this task field for each test, fixture and cleanup call. Parameter
+generators run separately. Reuse the catalogue and heap above.
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+On arm64, `SP_EL0` names the guest task block. On x86, the kernel must
+have a matching per-CPU `current_task` or a `pcpu_hot` structure beginning
+with that pointer. The script checks that CPU 0 points to `init_task`.
+The `current_test` result records the source, task size and field offset.
+The field must start empty. The script clears it after a return unless
+[guest cleanup](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)
+already did so. A changed task or a different nonzero pointer stops
+verification. This option leaves scheduler state, static keys and log
+storage unchanged.
 
 ### Release KUnit resources in the guest
 
@@ -1524,14 +1685,15 @@ functions never service a call.
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
-| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [LP64 packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
+| `init_wait_entry`, `prepare_to_wait_event`, `finish_wait` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
-| `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest LP64 lists |
+| `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
 | `__mutex_init` and `mutex_init_generic` | [Initialize a module mutex](#initialize-a-module-mutex) with an explicit guest layout |
-| `_raw_read_lock`, `_raw_write_lock`, trylock and unlock helpers | [Queued reader-writer locks](#use-a-queued-reader-writer-lock) with `rwlock_layout`. IRQ variants require LP64. |
+| `_raw_read_lock`, `_raw_write_lock`, trylock and unlock helpers | [Queued reader-writer locks](#use-a-queued-reader-writer-lock) with `rwlock_layout`, including IRQ variants |
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
-| `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT LP64 mutexes |
+| `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
@@ -1598,7 +1760,7 @@ has no slab internals, DMA allocation or use-after-free detector.
 
 ### Save and restore interrupt masks
 
-Bind `X64-irq-O2.ko` or `AArch64-irq-O2.ko` from
+Bind `I386-irq-O2.ko`, `X64-irq-O2.ko` or `AArch64-irq-O2.ko` from
 `NeverDLinuxKernelFixtures` as `demo`. The guest saves its mask, disables
 and enables interrupts, then restores the initial value. The fixture
 checks every intermediate value and returns `0x2A` on success.
@@ -1617,7 +1779,9 @@ checks every intermediate value and returns `0x2A` on success.
 }
 ```
 
-Checked x86-64 executes unprefixed `CLI` and `STI` on the guest IF bit.
+On i386 and x86-64, checked `CLI` and `STI` operate on the
+[guest IF bit](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/irqflags.h#L53-L70).
+Use the unprefixed instructions.
 Checked arm64 EL1 implements the [Linux DAIF sequence](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
 using `MRS`, `MSR`, `DAIFSet` and `DAIFClr`. The four DAIF masks start
 set. The [checked CPU](cpu-execution.md) keeps these masks in each
@@ -1814,7 +1978,7 @@ serve individual calls and do not register a host or guest sysfs tree.
 ### Write a seq_file record
 
 A driver can append to an existing `struct seq_file`. Bind
-`X64-seq-O2.ko` or `AArch64-seq-O2.ko` as `demo`. This probe returns
+`I386-seq-O2.ko`, `X64-seq-O2.ko` or `AArch64-seq-O2.ko` as `demo`. This probe returns
 zero after checking the data, overflow marker and both string entry points.
 
 ```json
@@ -1828,11 +1992,20 @@ zero after checking the data, overflow marker and both string entry points.
 }
 ```
 
-The first four little-endian 64-bit fields are `buf`, `size`, `from` and
-`count`. A caller supplies the structure and buffer in guest RAM. The
+The [first four fields](https://github.com/torvalds/linux/blob/v6.1/include/linux/seq_file.h#L17-L24)
+are `buf`, `size`, `from` and `count`. Each is one little-endian guest word.
+The count begins at byte 12 on i386 and byte 24 on x86-64 and arm64.
+On i386 the fixed-argument writers take `regparm(3)` arguments, while
+`seq_printf` reads all arguments from the stack, including the two words
+of each `long long`.
+
+A caller supplies the structure and buffer in guest RAM. The
 [Linux writer helpers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c)
 append at `buf + count` and leave `from` alone. The caller can detect
-overflow by comparing `count` to `size`.
+overflow by comparing `count` to `size`. To pass a buffer in a nested
+invocation, put a [pointer at offset zero](#initialize-pointers-in-guest-structures)
+of the structure. Provide enough storage for all fields that the callback
+reads, including `private` when applicable.
 
 | Helper | When the record does not fit |
 |---|---|
@@ -2941,7 +3114,10 @@ returns `0x2A` on i386, x86-64 and arm64.
   Use `"arguments": [1]` for this fixture.
 
 With `--driver-layouts` the preparation script checks the import and,
-on LP64, the paired kernel's BTF. A 64-byte type alone cannot tell
+on LP64, the paired kernel's BTF. For i386, add `--module-btf` to check
+the 24-byte semaphore and its eight-byte list head against the module
+types. Without that option the fixed i386 layout remains available
+on kernels without BTF. A 64-byte type alone cannot tell
 whether the initializer clears the Android fields. Check the target
 function before selecting this option. The entire range must be
 aligned and writable before any field changes. Debug locks, lockdep,
@@ -4306,6 +4482,64 @@ undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
 
+### Check IRQ requests and releases
+
+On i386, x86-64 and arm64, `guest_irq_action` in `irq_action-O2.ko` returns
+42 after requesting two handlers for IRQ 17 and releasing them in reverse
+order. The guest checks the original name pointer returned by `free_irq`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_irq_action",
+    "arguments": [0],
+    "driver_registrations": [
+      {
+        "irq_action": "sensor",
+        "irq": 17,
+        "handler": "status_irq",
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "dev_id_symbol": "cookie",
+        "errno": 0
+      },
+      {
+        "irq_action": "second",
+        "irq": 17,
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "device": "0x41000400",
+        "dev_id": "0x42000400",
+        "errno": 0
+      }
+    ]
+  }
+}
+```
+
+Each record matches a [request](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/manage.c#L2014-L2053)
+in order. `irq_action` is the exact guest name. Set `handler`, `thread_fn`
+or both to module function symbols. Supply one of `dev_id_symbol` (a module
+object) and `dev_id` (a guest value). A nonzero `device` selects the
+[device-managed pair](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/devres.c)
+`devm_request_threaded_irq` and `devm_free_irq`. Otherwise the pair is
+`request_threaded_irq` and `free_irq`. The emulator reads the arguments
+from registers and the guest stack, including the seventh managed argument.
+
+Use an IRQ below 2³¹ and a positive `errno` up to 4095 for an expected
+failure. It consumes that record and returns the negative error. Successful
+requests (`errno` zero) stay active until an exact release by IRQ, cookie
+and, where applicable, device. A second release stops execution.
+[Flags](https://github.com/torvalds/linux/blob/v6.12/include/linux/interrupt.h#L70-L84)
+cover trigger bits, shared, no balancing, oneshot, no suspend, no thread,
+conditional suspend and no auto-enable. Two active users of one IRQ must
+both set `IRQF_SHARED`, have distinct nonzero cookies and agree on trigger
+and oneshot bits. The report retains callback addresses and release order.
+This checks ownership only. It does not deliver interrupts, schedule
+threads or release managed objects implicitly.
+
 ### Create a guest IRQ hierarchy
 
 `guest_irq_domain` in `irq_domain-O2.ko` returns 42 on i386, x86-64 and
@@ -4392,7 +4626,8 @@ buckets are empty and the fourth timer has been shut down.
   Set `poison_delta` to 0 or, on LP64, `"0xdead000000000000"` to match the
   module. The default `size` is 20 on i386 and 40 on LP64. A 56-byte Android
   layout with two reserved words requires `size: 56`. `--driver-layouts` can
-  check the LP64 BTF fields and supply the size.
+  check the LP64 BTF fields and supply the size. For i386, add `--module-btf`
+  to check the 20-byte timer and its two 4-byte list links against the module.
 * The clock stays at `jiffies`. Use a standalone module without `delays`,
   lockdep, pinning or timer flags. CPU 0 accepts unsigned expiry distances
   below `63 << 18` ticks across the first seven
@@ -4871,7 +5106,7 @@ or inactive object. No host sysfs file is created.
 
 ### Allocate an idle USB request
 
-Use `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
+Use `I386-urb-O2.ko`, `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
 request with space for three isochronous descriptors, checks its two empty
 lists and takes and drops a second reference before freeing the request.
 The header is initialized separately. The descriptor bytes use the heap's
@@ -4893,8 +5128,12 @@ fill policy.
 
 Set `usb_urb_size` to `"btf"` with `prepare_linux_kernel.py --driver-layouts`
 to check `struct urb`, `kref` and the 16-byte descriptor against the kernel.
-Supported LP64 header sizes are 184, 192, 216 and 224. The second argument
-in this fixture must also match the selected header size. `usb_init_urb`
+Use `--module-btf` for a standalone module with these types. The supported
+header sizes are 124 or 132 bytes on i386 and 184, 192, 216 or 224 bytes on
+LP64. On i386 the two list heads start at bytes 20 and 28 and contain
+32-bit links. Set both `usb_urb_size` and the second fixture argument
+to the selected size, for example 132 on i386 with 64-bit DMA addresses.
+`usb_init_urb`
 requires a sole reference, and `usb_get_urb` and `usb_free_urb` validate the
 idle header. Direct `kfree`, a second free or an externally changed header
 stops the run. The `usb_urbs` report counts allocations, failures, frees,
@@ -5169,7 +5408,7 @@ literal name of at most 15 bytes without percent signs. Error 4 or 12 returns
 an error pointer and excludes `task`, `wake_queue`, `stop_check`, `bind_cpu` and `nice`.
 The first `wake_up_process` runs the worker. With `wake_queue` it instead
 makes the worker ready until the caller successfully calls `__wake_up` on
-that named empty LP64 queue. This requires `qspinlock` and a matching
+that named empty queue. This requires `qspinlock` and a matching
 `waitqueue_abi` or GKI profile. At the selected one-based `kthread_should_stop`
 check the caller resumes. A matching `kthread_stop` answers the suspended
 check with true, runs the worker to its return and receives its signed result.
@@ -5323,6 +5562,11 @@ timer firing and worker execution are outside this model.
   an idle item returns false. A pending flush stops with the state intact.
 
 #### Work embedded in a device
+
+On i386, `--driver-layouts --module-btf` checks the 16-byte `work_struct`,
+20-byte `timer_list` and 44-byte `delayed_work`. For a named container it
+also checks the exact member type, size and 4-byte alignment. Without module
+BTF, supply explicit sizes and offsets for an embedded item.
 
 If there is no standalone symbol, provide a private zeroed device object.
 For example, on an arm64 or x86-64 build where `WORK_CPU_UNBOUND` is 32
@@ -6088,7 +6332,9 @@ Standalone [socket buffer helpers](https://github.com/torvalds/linux/blob/v6.12/
 operate on a guest `struct sk_buff` in ordinary RAM. For LP64 kernels
 [tail and end](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674)
 are 32-bit offsets from `head`. The `head` and `data` fields are 64-bit
-pointers. Supply the struct size and each field's **byte offset**. They
+pointers. On i386 all four fields are 32-bit pointers. The guest stores
+addresses directly in `tail` and `end`. Supply the struct size and each
+field's **byte offset** in `sk_buff_layout` on all three architectures. They
 can differ between builds of one kernel release. Inspect the type with
 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` or use the
 [preparation script](#prepare-a-standalone-module-environment-from-a-matching-kernel).
@@ -6113,6 +6359,10 @@ movement of the linear prefix of a fragmented buffer. It returns `0x2A`.
 }
 ```
 
+For `I386-skb-O2.ko`, use the same call with `size` 192 and offsets
+84, 88, 160, 164, 168 and 172 in the order shown above. For another
+module, check the layout against its own build.
+
 * `skb_put` extends a linear buffer and returns the old tail pointer.
   `skb_push` consumes headroom and returns the new data pointer.
 * `skb_pull` returns null when the requested count exceeds the total
@@ -6128,7 +6378,8 @@ do not copy payloads, manage fragment storage or send network traffic.
 
 ### Queue packet buffers
 
-Bind `X64-skb_queue-O2.ko` or `AArch64-skb_queue-O2.ko` as `demo`.
+Bind `I386-skb_queue-O2.ko`, `X64-skb_queue-O2.ko` or
+`AArch64-skb_queue-O2.ko` as `demo`.
 The driver inserts packets at both ends, removes a middle packet,
 and reuses an unlinked packet. Success returns `0x2A`.
 
@@ -6145,11 +6396,18 @@ and reuses an unlinked packet. Success returns `0x2A`.
 }
 ```
 
-For this standalone LP64 module, verify the [queue layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)
-against the matching build. An empty `sk_buff_head` has two 64-bit links
-to itself at offsets 0 and 8, a zero 32-bit `qlen` at 16, and an unlocked
-four-byte qspinlock at 20. Each detached packet starts with two null links.
-Queue operations need no payload offsets or `sk_buff_layout`.
+Verify the [queue layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)
+against the matching build. Both links of an empty `sk_buff_head` point
+to itself. Its 32-bit `qlen` is zero and its four-byte qspinlock is
+unlocked. The table gives sizes and offsets in bytes.
+
+| Guest | Size | `next` | `prev` | `qlen` | Lock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| i386 | 16 | 0 | 4 | 8 | 12 |
+| x86-64, arm64 | 24 | 0 | 8 | 16 | 20 |
+
+Each detached packet starts with two null links. Queue operations need
+no payload offsets or `sk_buff_layout`.
 
 `skb_queue_head` and `skb_queue_tail` insert a packet. `skb_dequeue` and
 `skb_dequeue_tail` return the removed packet or null for an empty queue.
@@ -6160,6 +6418,65 @@ Guest reads and writes count towards `helper_bytes`. Each update checks
 all destinations before writing. The single stopped caller retains its
 interrupt mask and unlocked lock word. A busy lock stops execution.
 Debug locks, RT locks and concurrent writers require a different model.
+
+### Check one task waiting for a condition
+
+Use `wait_event-O2.ko` on i386, x86-64 or arm64. The fixture reserves a
+zero-filled page for a synthetic task and expects its state at byte 16.
+It returns 42 after checking the queue links, a repeated prepare, an
+exclusive waiter and an interrupted wait.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_event",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1},
+        {"state": 2},
+        {"state": 258},
+        {"state": 1, "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+For a standalone driver, use an aligned task address and the byte offset of
+its writable state field. On arm64 with a `current_task` block, select
+`"task":"current_task"` to use the same task as SP_EL0. If you set
+`mutex_owner` it must agree. Use `--wait-queue` with
+[the preparation script](../scripts/prepare_linux_kernel.py) to read
+`task_struct.__state` or the older `state` from BTF alongside the queue
+layout. Supply `--module-btf` to select the module's types. An explicit
+`state_offset` or `state_size` must match BTF. Without BTF, `state_size`
+defaults to four bytes and may also be eight on LP64.
+
+[`init_wait_entry`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L242-L249)
+stores the task and `autoremove_wake_function` identities. When the module
+imports the latter, mark the address-only import as `"function"` in
+`import_kinds` and omit `wake_function`. Otherwise supply its observed
+guest address. The emulator never calls that pointer.
+
+Give one `prepare` record per `prepare_to_wait_event` call, up to 256.
+The supported [task states](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)
+are interruptible (1), uninterruptible (2), normal (3), killable (258)
+and idle (1026). For an interruptible or killable state, `interrupted`
+on a detached caller records a pending signal and returns `-ERESTARTSYS`
+(−512). Otherwise an ordinary waiter joins after priority entries, an
+exclusive one joins the tail and a second prepare keeps its position.
+[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357)
+restores the running state and self-links. Inspect `wait_event` for the
+consumed count, interruptions, active entry and state. This single-caller
+mode excludes `kernel_thread`, actual scheduling and callback delivery.
 
 ### Manage a wait queue
 
@@ -6183,19 +6500,27 @@ a busy priority insertion and returns `0x2A` on success.
 }
 ```
 
-For an independent LP64 module, `--wait-queue` on
+For `I386-wait-O2.ko`, replace `gki` in the example with
+`"waitqueue_abi":{"priority_flag":16,"wake_returns_count":true,"separate_exclusive":true}`.
+i386 uses an explicit ABI for branch-dependent behavior.
+
+For a standalone module, `--wait-queue` on
 [the preparation script](../scripts/prepare_linux_kernel.py) verifies the
 following layout in kernel BTF. Both `__init_waitqueue_head` and
 `__init_swait_queue_head` clear a four-byte qspinlock at offset 0 and
-initialize a circular list at offset 8 in a 24-byte head. Simple wait queues also support the
+initialize a circular list at offset 4 in a 12-byte head on i386, or at
+offset 8 in a 24-byte head on LP64. Simple wait queues also support the
 [completion helpers](#signal-and-consume-a-completion) below. Debug locks and RT locks require a
 different layout.
 
 For regular [wait queues](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66),
-each 40-byte entry has 32-bit flags at offset 0 and two links at offset 24.
+each entry starts with 32-bit flags. The two links start at offset 12 in
+a 20-byte i386 entry or offset 24 in a 40-byte LP64 entry.
 To insert, use zero links, a self-linked node or a node detached by
 `remove_wait_queue`. Removal preserves the flags and writes
 [Linux list poison values](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22).
+On [i386](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L1540-L1543)
+these are `0x100` and `0x122`.
 The helper checks membership, reciprocal links and all write targets
 before updating the list. A held lock or invalid chain stops execution.
 
@@ -6238,10 +6563,11 @@ and saturation. Success returns `0x2A`.
 }
 ```
 
-For a standalone LP64 module, `--completion` on the
-[preparation script](../scripts/prepare_linux_kernel.py) verifies a 32-byte
-`struct completion` against the kernel BTF. The four-byte `done` counter
-is at offset 0. A 24-byte `swait_queue_head` starts at offset 8. Clear
+For `I386-completion-O2.ko`, omit `gki`. For a standalone module,
+`--completion` on the [preparation script](../scripts/prepare_linux_kernel.py)
+checks `struct completion` against BTF. The four-byte `done` counter starts
+at offset 0. The `swait_queue_head` starts at offset 4 in a 16-byte i386
+completion or offset 8 in a 32-byte LP64 completion. Clear
 `done` and initialize the embedded head with `__init_swait_queue_head`
 or the equivalent inlined guest code.
 
@@ -6256,10 +6582,11 @@ or the equivalent inlined guest code.
   for a zero timeout. They consume no guest time.
 - Successful waits leave guest interrupts enabled. Signals, queries and
   nonblocking attempts preserve the incoming mask. With no signal, execution
-  stops by default. For LP64 with `spinlock_layout` set to `qspinlock`,
+  stops by default. With `spinlock_layout` set to `qspinlock`,
   set `driver_policy.completion_timeouts` to `"expire"` to supply a timeout
   for `wait_for_completion_timeout` or `wait_for_completion_io_timeout`.
-  This requires a timeout below `LONG_MAX` and an empty wait list. It returns
+  This requires a timeout below guest `LONG_MAX` (`0x7fffffff` on i386) and
+  an empty wait list. It returns
   zero, increments `expired_completions` and leaves the completion and guest
   clock untouched. It runs no other task.
 
@@ -6287,7 +6614,7 @@ warning and panic handling.
 
 Set `spinlock_layout` to `"qspinlock"` for a standalone module built
 with a four-byte, little-endian [queued spinlock](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)
-at the supplied address. Bind `X64-spinlock-O2.ko` or
+at the supplied address. Bind `I386-spinlock-O2.ko`, `X64-spinlock-O2.ko` or
 `AArch64-spinlock-O2.ko` as `demo`. This example saves and restores two
 nested interrupt masks. The result is `0x2A` and the report counts two
 acquisitions, two releases and `0x1A` helper bytes.
@@ -6317,8 +6644,10 @@ or releasing a lock with pending or queued waiters stops the run.
 
 `_raw_spin_lock_irqsave` and `_raw_spin_unlock_irqrestore` use the
 [guest interrupt mask](#save-and-restore-interrupt-masks). The `_irq`
-pair disables and then enables interrupts unconditionally. The checked
-CPU executes the mask instructions and charges them to the instruction
+pair disables and then enables interrupts unconditionally. On i386,
+[`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116)
+passes the lock address in EAX. The save call returns the flags in EAX
+and the restore call takes them in EDX. The checked CPU executes the mask instructions and charges them to the instruction
 budget. An import must be entered at its first byte. The model assumes
 one synchronous caller. It does not modify preemption counters, schedule
 waiters, emulate bottom halves, track lockdep or support RT/debug layouts.
@@ -6346,8 +6675,9 @@ with an exclusive writer. It returns `0x2A`.
 Use `rwlock_layout` for a standalone module that imports the
 [raw read and write helpers](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h).
 On LP64, `--driver-layouts` checks the target's `rwlock_t`, counter and
-wait lock in kernel BTF. On i386 the setting explicitly selects the
-same eight-byte, four-byte-aligned
+wait lock in kernel BTF. On i386, add `--module-btf` to validate the
+same fields from the module types. The setting selects an eight-byte,
+four-byte-aligned
 [queued lock](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29).
 A spinlock or a sleeping `rw_semaphore` uses a different layout.
 
@@ -6355,7 +6685,7 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
   [reader increment of 512](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114).
   The write variants use `0xff` in the low byte. A conflicting trylock
   returns zero without changing either word.
-- On x86-64 and arm64, the `_irq` and `_irqsave`/`_irqrestore` pairs
+- On i386, x86-64 and arm64, the `_irq` and `_irqsave`/`_irqrestore` pairs
   change or save and restore the guest interrupt mask. Run
   `guest_rwlock_irq` without arguments to check nested restoration.
 - The model has a single caller and no scheduler. A blocking conflict,
@@ -6367,7 +6697,9 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
 
 A standalone module can run an uncontended critical section when the
 [Linux mutex layout](https://github.com/torvalds/linux/blob/v6.12/include/linux/mutex_types.h)
-has the ordinary non-RT, non-debug LP64 owner word at offset zero.
+has the ordinary non-RT, non-debug owner word at offset zero. The
+[owner](https://github.com/torvalds/linux/blob/v6.1/include/linux/mutex.h#L59-L65)
+occupies four bytes on i386 and eight on x86-64 and arm64.
 Set `mutex_owner` to the caller's nonzero, eight-byte-aligned task
 identity. This is a guest value. It does not allocate a task structure.
 If an arm64 `current_task` block is present, use `"mutex_owner":"current_task"`
@@ -6377,6 +6709,9 @@ its own implementation and cannot use this option.
 For example, bind `X64-mutex-O2.ko` or `AArch64-mutex-O2.ko` from
 `NeverDLinuxKernelFixtures` as `demo`. The probe returns `0x2A` after
 checking ownership, a failed trylock and bytes surrounding the owner.
+For `I386-mutex-O2.ko` change both the argument and `mutex_owner` to
+`"0xabc00100"`. The owner must fit in 32 bits. Its low three bits are
+[reserved for lock state](https://github.com/torvalds/linux/blob/v6.1/kernel/locking/mutex.c#L59-L76).
 
 ```json
 {
@@ -6406,18 +6741,24 @@ lock classes are unsupported.
 
 When a standalone driver calls [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c)
 or [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c),
-supply `mutex_layout` after checking the target build. Both layouts
-require a non-RT, non-debug LP64 mutex with a four-byte raw spinlock
-and `CONFIG_MUTEX_SPIN_ON_OWNER=y`. The eight-byte owner, wait lock
-and spin queue are cleared. The two pointers at offsets 16 and 24
-both point to the embedded list head at offset 16.
+supply `mutex_layout` after checking the target build. These layouts
+require a non-RT, non-debug mutex with a four-byte raw spinlock and
+`CONFIG_MUTEX_SPIN_ON_OWNER=y`. Initialization clears the owner, wait
+lock and spin queue. Both links of the embedded wait list point to
+the list head. On i386 the links are at offsets 12 and 16. On x86-64
+and arm64 they are at offsets 16 and 24.
 
 | `mutex_layout` | Guest writes | `helper_bytes` |
 |---|---|---|
+| `ilp32-osq` | Initialize an i386 mutex with four-byte alignment | 20 |
 | `lp64-osq` | Initialize the shared prefix and leave later fields untouched | 32 |
 | `lp64-osq-clear-oem` | Also clear the two 64-bit Android OEM words at offsets 32 and 40 | 48 |
 
-Use the second layout only if the build enables `CONFIG_ANDROID_VENDOR_OEM_DATA`
+With `mutex_layout` in the options file, `--driver-layouts` checks for
+a direct initializer call and verifies the mutex, both locks and the
+list links in BTF. Add `--module-btf` to use the module's own type data.
+
+Use `lp64-osq-clear-oem` only if the build enables `CONFIG_ANDROID_VENDOR_OEM_DATA`
 and its initializer clears both words. Compare the [Android 15 6.6 initializer](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c)
 and [Android 16 6.12 initializer](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c).
 The size of `struct mutex` alone does not distinguish these behaviours.
@@ -7398,6 +7739,23 @@ covers zero lengths, unaligned ranges, large zero fills, overlap in both
 directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
+
+Use `--seq-file` with `--backend` to call the image's
+[`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).
+The image must provide `seq_putc`, `seq_write` and at least one of `seq_puts`
+or [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121).
+The verifier checks each available spelling. It compares the entire
+structure prefix, destination, source and guard bytes across empty, full,
+exact-fit and short buffers. A character can occupy the final byte.
+A binary write needs one extra byte of room, or it returns −1 and sets
+the overflow marker without copying data. The `seq_file` result lists
+the number of calls per writer. The same cases cover
+[module imports](#write-a-seq_file-record) on i386, x86-64 and arm64.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --seq-file /images/kernel
+```
 
 Use `--calendar` with `--backend` to call the kernel's
 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)

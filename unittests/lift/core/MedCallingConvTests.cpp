@@ -5521,6 +5521,47 @@ TEST(MedABIPass, Win32StreamLookupPreservesOnlyOuterPushedWords) {
   }
 }
 
+TEST(MedABIPass, OnlyPushedWordsExtendAnI386VariadicCall) {
+  for (bool ThroughFrame : {false, true}) {
+    for (bool Variadic : {false, true}) {
+      SCOPED_TRACE(ThroughFrame);
+      SCOPED_TRACE(Variadic);
+      CallStackProofCase C;
+      const auto Word = C.constant(C.TRI.PointerSize);
+      const auto FP = reg(11, 1, C.TRI.PointerSize, x86reg::RBP, C.A);
+      C.block().Ops.push_back(unary(NdOp::COPY, FP, C.EntrySP));
+      auto SP = C.setSP(NdOp::INT_SUB, C.EntrySP, Word);
+      C.store(ThroughFrame ? C.arithmetic(NdOp::INT_SUB, FP, Word) : SP, 17);
+      // The word remains live across a call that takes no arguments.
+      constexpr va_t Inner = 0x3000;
+      C.block().Ops.push_back(unary(NdOp::CALL, {}, C.constant(Inner)));
+      SP = C.setSP(NdOp::INT_SUB, SP, Word);
+      C.store(SP, 7);
+      C.call();
+
+      BinaryImage Img;
+      Img.Arch = C.A;
+      Img.Format = BinaryFormat::COFF;
+      Img.Bits = Bitness::Bits32;
+      std::map<va_t, int> Registers{{C.Callee, 0}, {Inner, 0}};
+      std::map<va_t, int> Total{{C.Callee, Variadic ? 1 : 2}, {Inner, 0}};
+      std::map<va_t, bool> Variable{{C.Callee, Variadic}};
+      recoverCallAbi(C.F, C.A, {{C.Callee, "outer"}, {Inner, "inner"}}, &Img,
+                     &Registers, &Total, nullptr, nullptr, nullptr, nullptr,
+                     &Variable);
+      ASSERT_EQ(C.F.CallInfos.size(), 2U);
+      const auto &Args = C.F.CallInfos.back().Args;
+      ASSERT_EQ(Args.size(), ThroughFrame && Variadic ? 1U : 2U);
+      ASSERT_TRUE(Args[0].isConst());
+      EXPECT_EQ(Args[0].ConstVal, 7U);
+      if (Args.size() == 2) {
+        ASSERT_TRUE(Args[1].isConst());
+        EXPECT_EQ(Args[1].ConstVal, 17U);
+      }
+    }
+  }
+}
+
 TEST(MedABIPass, Win32PushSurvivesOnlyAProvenImageStore) {
   constexpr Arch A = Arch::X86;
   constexpr va_t Callee = 0x2000;
@@ -5760,6 +5801,13 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     CommonFirst,
     InheritedSecond,
     PartlyOverwritten,
+    InteriorByte,
+    ByteOnSecondEdge,
+    ReplacedWord,
+    UnspecifiedByte,
+    NoInitialWord,
+    CrossesEnd,
+    LaterLocal,
     CallBeforeFirst,
     MissingFirst,
     NarrowFirst,
@@ -5776,11 +5824,32 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     Declared,
     OutsideImage
   };
-  for (Setup Mode :
-       {Both, CommonFirst, InheritedSecond, PartlyOverwritten, CallBeforeFirst,
-        MissingFirst, NarrowFirst, ShortFirstOnBoth, Scratch, UnspecifiedFirst,
-        EntrySP, MissingSecond, ReusedFirst, ReusedSecond, OtherCall,
-        IndependentEntry, Tail, Declared, OutsideImage}) {
+  for (Setup Mode : {Both,
+                     CommonFirst,
+                     InheritedSecond,
+                     PartlyOverwritten,
+                     InteriorByte,
+                     ByteOnSecondEdge,
+                     ReplacedWord,
+                     UnspecifiedByte,
+                     NoInitialWord,
+                     CrossesEnd,
+                     LaterLocal,
+                     CallBeforeFirst,
+                     MissingFirst,
+                     NarrowFirst,
+                     ShortFirstOnBoth,
+                     Scratch,
+                     UnspecifiedFirst,
+                     EntrySP,
+                     MissingSecond,
+                     ReusedFirst,
+                     ReusedSecond,
+                     OtherCall,
+                     IndependentEntry,
+                     Tail,
+                     Declared,
+                     OutsideImage}) {
     SCOPED_TRACE(Mode);
     CallStackProofCase C(Arch::X64);
     const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
@@ -5790,10 +5859,17 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
         C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase));
     const auto Second =
         C.arithmetic(NdOp::INT_ADD, First, C.constant(Layout.SlotBytes));
-    const bool Inherited = Mode == InheritedSecond ||
+    const bool BytePatch = Mode == InteriorByte || Mode == ByteOnSecondEdge ||
+                           Mode == ReplacedWord || Mode == UnspecifiedByte ||
+                           Mode == NoInitialWord || Mode == CrossesEnd ||
+                           Mode == LaterLocal;
+    const bool Inherited = Mode == InheritedSecond || BytePatch ||
                            Mode == PartlyOverwritten || Mode == CallBeforeFirst;
-    if (Inherited)
+    if (Inherited && Mode != NoInitialWord)
       C.store(Second, 31);
+    MedVar Interior;
+    if (BytePatch)
+      Interior = C.arithmetic(NdOp::INT_ADD, Second, C.constant(5));
     C.F.Blocks.resize(4);
     for (int I = 0; I < 4; ++I) {
       C.F.Blocks[I].Id = I;
@@ -5830,11 +5906,19 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
           Value = MedVar::makeUnspecified(8, C.A);
         Store(First, Value);
       }
-      if (I == 1 || (Mode != MissingSecond && !Inherited)) {
+      // Equal bits in two distinct stores do not establish a common address.
+      if (Mode == ReplacedWord && I == 2)
+        Store(Second, C.constant(31));
+      if (I == (Mode == ByteOnSecondEdge ? 2 : 1) ||
+          (Mode != MissingSecond && !Inherited)) {
         auto Value = C.constant(20 + I);
-        if (Mode == PartlyOverwritten)
+        if (Mode == UnspecifiedByte)
+          Value = MedVar::makeUnspecified(1, C.A);
+        else if (BytePatch)
+          Value.Size = Mode == CrossesEnd ? 4 : 1;
+        else if (Mode == PartlyOverwritten)
           Value.Size = 4;
-        Store(Second, Value);
+        Store(BytePatch ? Interior : Second, Value);
       }
       if (Mode == OtherCall && I == 2)
         Other();
@@ -5853,7 +5937,7 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
       Hint->TargetAddress = C.Callee;
       C.block().Ops.back().SourceCallHint = std::move(Hint);
     }
-    if (Mode == ReusedFirst || Mode == ReusedSecond)
+    if (Mode == ReusedFirst || Mode == ReusedSecond || Mode == LaterLocal)
       C.block().Ops.push_back(unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A),
                                     Mode == ReusedFirst ? First : Second));
 
@@ -5879,10 +5963,19 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
     ASSERT_EQ(Phis.size(), size_t(JoinFirst) + size_t(JoinSecond));
     if (Phis.empty())
       continue;
-    const auto *Info = C.F.findCall(C.block().Id, Site);
+    const bool Reload = Mode == InteriorByte || Mode == ByteOnSecondEdge;
+    const auto *Info = C.F.findCall(C.block().Id, Site + Reload);
     ASSERT_NE(Info, nullptr);
     const auto &Args = Info->Args;
-    ASSERT_EQ(Args.size(), JoinSecond ? 6u : 5u);
+    ASSERT_EQ(Args.size(), (JoinSecond || Reload) ? 6u : 5u);
+    if (Reload) {
+      const auto &Read = C.block().Ops[Site];
+      ASSERT_EQ(Read.Opcode, NdOp::LOAD);
+      ASSERT_EQ(Read.NumInputs, 1);
+      EXPECT_EQ(Read.Inputs[0], Second);
+      EXPECT_EQ(Read.Output.Size, Layout.SlotBytes);
+      EXPECT_EQ(Args[5], Read.Output);
+    }
     if (Mode == CommonFirst)
       EXPECT_EQ(Args[4], C.constant(11));
     for (size_t I = 0; I < Phis.size(); ++I) {
@@ -5900,11 +5993,163 @@ TEST(MedABIPass, AVariadicJoinNeedsBothStackWordsOnEachPath) {
   }
 }
 
+TEST(MedABIPass, AStoreAtTheJoinCanPatchDistinctStackWords) {
+  enum Setup {
+    Distinct,
+    Equal,
+    Twice,
+    Replaced,
+    Overlap,
+    Missing,
+    Short,
+    Unknown,
+    Crosses,
+    Reused
+  };
+  for (Setup Mode : {Distinct, Equal, Twice, Replaced, Overlap, Missing, Short,
+                     Unknown, Crosses, Reused}) {
+    SCOPED_TRACE(Mode);
+    CallStackProofCase C(Arch::X64);
+    const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
+    auto Frame = C.setSP(NdOp::INT_SUB, C.EntrySP, C.constant(56));
+    const auto Second = Layout.CallStackBase + Layout.SlotBytes;
+    C.F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      C.F.Blocks[I].Id = I;
+      C.F.Blocks[I].StartAddr = C.F.Entry + I * 16;
+    }
+    C.F.Blocks[0].Succs = {1, 2};
+    C.block().Preds = {1, 2};
+    for (int I : {1, 2}) {
+      auto &Path = C.F.Blocks[I];
+      Path.Preds = {0};
+      Path.Succs = {3};
+      if (Mode == Missing && I == 2)
+        continue;
+      // These two addresses are available only on their respective edges.
+      const auto Address = temp(C.NextId++, 0, Layout.SlotBytes, C.A);
+      Path.Ops.push_back(
+          binary(NdOp::INT_ADD, Address, Frame, C.constant(Second)));
+      auto Value = C.constant(Mode == Equal ? 31 : 20 + I);
+      if (Mode == Short && I == 1)
+        Value.Size = 4;
+      if (Mode == Unknown && I == 2)
+        Value = MedVar::makeUnspecified(Layout.SlotBytes, C.A);
+      MedOp Save;
+      Save.Opcode = NdOp::STORE;
+      Save.addInput(Address);
+      Save.addInput(Value);
+      Path.Ops.push_back(Save);
+    }
+    if (Mode == Twice) {
+      C.store(C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second + 2)),
+              0xb5c6);
+      C.block().Ops.back().Inputs[1].Size = 2;
+    }
+    const auto Inside =
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second + 3));
+    C.store(Inside, Mode == Replaced ? 0xb2 : 0xa1b2);
+    C.block().Ops.back().Inputs[1].Size = Mode == Crosses    ? 8
+                                          : Mode == Replaced ? 1
+                                                             : 2;
+    if (Mode == Replaced || Mode == Overlap) {
+      C.store(C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second)), 41);
+      C.block().Ops.back().Inputs[1].Size = 4;
+    }
+    C.store(
+        C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Layout.CallStackBase)),
+        17);
+    for (int I = 0; I < int(Layout.Registers.size()); ++I)
+      C.block().Ops.push_back(unary(NdOp::COPY,
+                                    reg(30 + I, 1, 8, Layout.Registers[I], C.A),
+                                    C.constant(100 + I)));
+    const auto Site = C.block().Ops.size();
+    C.call();
+    if (Mode == Reused) {
+      const auto Address =
+          C.arithmetic(NdOp::INT_ADD, Frame, C.constant(Second));
+      C.block().Ops.push_back(
+          unary(NdOp::LOAD, temp(C.NextId++, 0, 8, C.A), Address));
+    }
+    BinaryImage Image;
+    Image.Arch = C.A;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = C.Callee;
+    Text.Size = 0x100;
+    Text.Flags = SegmentFlags::Executable | SegmentFlags::Readable;
+    std::map<va_t, int> Registers{{C.Callee, 1}}, Total{{C.Callee, 10}};
+    std::map<va_t, bool> Variadic{{C.Callee, true}};
+    recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
+                   &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
+    // A PHI of the two initial values would lose the write at the join.
+    EXPECT_TRUE(C.block().Phis.empty());
+    const bool Reload = Mode == Distinct || Mode == Equal || Mode == Twice;
+    if (Mode == Overlap) {
+      // The later scalar covers only one byte of the pair. The other
+      // still contributes byte four through the ordinary local packing.
+      const auto &Ops = C.block().Ops;
+      const auto *Call = C.F.findCall(C.block().Id, Ops.size() - 1);
+      ASSERT_NE(Call, nullptr);
+      ASSERT_EQ(Call->Args.size(), 6u);
+      ASSERT_GE(Ops.size(), Site + 3);
+      const auto &Merge = Ops[Ops.size() - 2];
+      const auto &Shift = Ops[Ops.size() - 3];
+      ASSERT_EQ(Merge.Opcode, NdOp::INT_OR);
+      EXPECT_EQ(Call->Args.back(), Merge.Output);
+      ASSERT_EQ(Shift.Opcode, NdOp::INT_LEFT);
+      EXPECT_EQ(Shift.Inputs[1], MedVar::makeConst(32, 4));
+      EXPECT_EQ(Merge.Inputs[1], Shift.Output);
+      EXPECT_TRUE(llvm::none_of(
+          Ops, [](const MedOp &O) { return O.Opcode == NdOp::LOAD; }));
+      continue;
+    }
+    const auto *Info = C.F.findCall(C.block().Id, Site + (Reload ? 2 : 0));
+    ASSERT_NE(Info, nullptr);
+    ASSERT_EQ(Info->Args.size(), Reload || Mode == Replaced ? 6u : 5u);
+    EXPECT_EQ(Info->Args[4], C.constant(17));
+    if (Mode == Replaced) {
+      auto Word = C.constant(41);
+      Word.Size = 4;
+      EXPECT_EQ(Info->Args[5], Word);
+    }
+    if (!Reload)
+      continue;
+    const auto &Base = C.block().Ops[Site];
+    const auto &Read = C.block().Ops[Site + 1];
+    ASSERT_EQ(Base.Opcode, NdOp::INT_SUB);
+    ASSERT_EQ(Base.NumInputs, 2);
+    EXPECT_EQ(Base.Inputs[0], Inside);
+    EXPECT_EQ(Base.Inputs[1],
+              MedVar::makeConst(3, Layout.SlotBytes,
+                                ConstantAddressProvenance::Scalar));
+    ASSERT_EQ(Read.Opcode, NdOp::LOAD);
+    ASSERT_EQ(Read.NumInputs, 1);
+    EXPECT_EQ(Read.Inputs[0], Base.Output);
+    EXPECT_EQ(Read.Output.Size, Layout.SlotBytes);
+    EXPECT_EQ(Info->Args[5], Read.Output);
+  }
+}
+
 TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
   enum Setup {
     Left,
     Right,
     TwoTrailing,
+    JoinedFirst,
+    JoinedSecond,
+    JoinedPartial,
+    JoinedOverlap,
+    JoinedOverwrite,
+    JoinedRegister,
+    JoinedDword,
+    JoinedBoth,
+    ReplacedNamed,
+    JoinedLoad,
+    JoinedUnknown,
+    JoinedNarrow,
+    JoinedScratch,
     Empty,
     SameNamed,
     UnknownNamed,
@@ -5922,10 +6167,15 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     Gap,
     Unspecified
   };
-  for (Setup Mode : {Left, Right, TwoTrailing, Empty, SameNamed, UnknownNamed,
-                     OtherSuccessor, OtherEntry, OutOfWork, Narrow, EarlierCall,
-                     UnknownStore, Independent, Exceptional, Scratch, Reused,
-                     SameFirst, Gap, Unspecified}) {
+  for (Setup Mode :
+       {Left,           Right,         TwoTrailing,    Empty,
+        SameNamed,      UnknownNamed,  OtherSuccessor, OtherEntry,
+        OutOfWork,      Narrow,        EarlierCall,    UnknownStore,
+        Independent,    Exceptional,   Scratch,        Reused,
+        SameFirst,      Gap,           Unspecified,    JoinedFirst,
+        JoinedSecond,   JoinedPartial, JoinedOverlap,  JoinedOverwrite,
+        JoinedRegister, JoinedDword,   JoinedBoth,     ReplacedNamed,
+        JoinedLoad,     JoinedUnknown, JoinedNarrow,   JoinedScratch}) {
     SCOPED_TRACE(Mode);
     CallStackProofCase C(Arch::X64);
     const auto Layout = C.TRI.integerArgumentLayout(BinaryFormat::COFF);
@@ -5956,7 +6206,11 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     }
     if (Mode == Exceptional)
       C.F.Blocks[2].ExceptionalPreds.emplace_back();
-    const int Long = Mode == Right || Mode == TwoTrailing ? 2 : 1;
+    const int Long =
+        Mode == Right || Mode == TwoTrailing || Mode == JoinedSecond ? 2 : 1;
+    const bool Common = Mode == JoinedFirst || Mode == JoinedSecond ||
+                        Mode == JoinedPartial || Mode == JoinedOverlap ||
+                        Mode == JoinedOverwrite || Mode == JoinedBoth;
     for (size_t K = 0; K < Layout.Registers.size(); ++K) {
       PhiNode Phi;
       Phi.Output = reg(30 + K, 3, 8, Layout.Registers[K], C.A);
@@ -5987,7 +6241,7 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
       };
       if (Mode == UnknownStore && I != Long)
         Store(reg(20, 0, 8, x86reg::RAX, C.A), C.constant(7));
-      if (Mode != Empty || I == Long)
+      if ((!Common && (Mode != Empty || I == Long)) || Mode == JoinedOverlap)
         Store(First, C.constant(Mode == SameFirst ? 11 : 10 + I));
       if (I == Long) {
         auto Value = C.constant(29);
@@ -6005,6 +6259,38 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
       } else if (Mode == Gap)
         Store(Third, C.constant(17));
     }
+    const auto Last = reg(33, 4, 8, Layout.Registers.back(), C.A);
+    if (Mode == JoinedRegister || Mode == JoinedBoth)
+      C.block().Ops.push_back(unary(NdOp::COPY, Last, C.constant(11)));
+    if (Mode == JoinedDword) {
+      const auto Dword = reg(33, 5, 4, Layout.Registers.back(), C.A);
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, Dword, MedVar::makeConst(11, 4)));
+      C.block().Ops.push_back(unary(NdOp::INT_ZEXT, Last, Dword));
+    }
+    if (Mode == ReplacedNamed)
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, reg(30, 4, 8, Layout.Registers.front(), C.A),
+                C.constant(4)));
+    if (Mode == JoinedLoad)
+      C.block().Ops.push_back(unary(NdOp::LOAD, Last, First));
+    if (Mode == JoinedUnknown)
+      C.block().Ops.push_back(unary(NdOp::COPY, Last, MedVar{}));
+    if (Mode == JoinedNarrow)
+      C.block().Ops.push_back(unary(NdOp::COPY,
+                                    reg(33, 4, 2, Layout.Registers.back(), C.A),
+                                    MedVar::makeConst(11, 2)));
+    if (Mode == JoinedScratch)
+      C.block().Ops.push_back(
+          unary(NdOp::COPY, reg(34, 4, 8, x86reg::RAX, C.A), C.constant(11)));
+    if (Common) {
+      if (Mode == JoinedOverwrite)
+        C.store(First, 9);
+      C.store(First, 17);
+      if (Mode == JoinedPartial)
+        C.block().Ops.back().Inputs[1].Size = 4;
+    }
+    const auto Index = C.block().Ops.size();
     C.call();
     if (Mode == Reused)
       C.block().Ops.push_back(
@@ -6021,14 +6307,19 @@ TEST(MedABIPass, ALocalVariadicCallCanJoinDifferentLengthLists) {
     std::map<va_t, bool> Variadic{{C.Callee, true}};
     recoverCallAbi(C.F, C.A, {{C.Callee, "word_sum"}}, &Image, &Registers,
                    &Total, nullptr, nullptr, nullptr, nullptr, &Variadic);
-    const auto *Info = C.F.findCall(C.block().Id, 0);
+    const auto *Info = C.F.findCall(C.block().Id, Index);
     ASSERT_NE(Info, nullptr);
     if (Mode != Left && Mode != Right && Mode != SameFirst &&
-        Mode != TwoTrailing) {
+        Mode != JoinedFirst && Mode != JoinedSecond && Mode != JoinedRegister &&
+        Mode != JoinedDword && Mode != JoinedBoth && Mode != TwoTrailing) {
       EXPECT_LE(Info->Args.size(), 5u);
       continue;
     }
     ASSERT_EQ(Info->Args.size(), Mode == TwoTrailing ? 7u : 6u);
+    if (Common) {
+      ASSERT_TRUE(Info->Args[4].isConst());
+      EXPECT_EQ(Info->Args[4].ConstVal, 17u);
+    }
     for (size_t K = 5; K < Info->Args.size(); ++K) {
       const auto &Phis = C.block().Phis;
       const auto Joined = llvm::find_if(Phis, [&](const PhiNode &Phi) {
@@ -6209,7 +6500,10 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
                                CI->Args[RegisterCount].ConstVal == 91 &&
                                CI->Args[RegisterCount].Size == Word;
         EXPECT_EQ(Recovered, Mode <= 1 || Mode == 11);
-        if ((Mode >= 12 && Mode != 18) ||
+        // An ARM sibling call uses the restored entry stack. As for a
+        // regular call, both complete stores reach its first stack word.
+        const bool ArmTailJoin = Mode == 17 && A == Arch::ARM;
+        if ((Mode >= 12 && Mode != 18 && !ArmTailJoin) ||
             (Mode >= 3 && Mode <= 10 && Mode != 9))
           EXPECT_TRUE(F.Blocks[3].Phis.empty());
         if (Mode == 23) {
@@ -6235,7 +6529,8 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           EXPECT_EQ(Outer.Args.front().second, Inner.Output);
           EXPECT_EQ(Outer.Args.back().second.ConstVal, 93u);
         }
-        if (JoinsStackWords && (Mode == 2 || Mode == 9)) {
+        if ((JoinsStackWords && (Mode == 2 || Mode == 9)) || ArmTailJoin) {
+          ASSERT_EQ(F.Blocks[3].Phis.size(), 1u);
           ASSERT_GT(CI->Args.size(), size_t(RegisterCount));
           const auto &Join = F.Blocks[3];
           const auto Phi = std::find_if(
@@ -6247,7 +6542,9 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           EXPECT_EQ(Phi->Args[0].first, 1);
           EXPECT_EQ(Phi->Args[0].second, Value);
           EXPECT_EQ(Phi->Args[1].first, 2);
-          EXPECT_EQ(Phi->Args[1].second.ConstVal, Mode == 2 ? 92u : 91u);
+          EXPECT_TRUE(Phi->Args[1].second.isConst());
+          EXPECT_EQ(Phi->Args[1].second.Size, Word);
+          EXPECT_EQ(Phi->Args[1].second.ConstVal, Mode == 9 ? 91u : 92u);
           EXPECT_EQ(Phi->Args[1].second.Provenance,
                     Mode == 9 ? ConstantAddressProvenance::DataAddress
                               : ConstantAddressProvenance::Scalar);
@@ -7479,6 +7776,56 @@ TEST(MedTypePass, MergedEpiloguesReturnTheRegisterWrittenLast) {
     EXPECT_EQ(Func.ReturnType->Kind,
               Counter ? NdTypeKind::Float : NdTypeKind::Int);
   }
+}
+
+TEST(MedTypePass, AResultAMaskSelectsIsAsWideAsItsNumbers) {
+  // `cmpltsd; andpd; andnpd; orpd` returns one of two numbers by a mask of
+  // their lane.  What the mask selects from tells the result, not the bitwise
+  // operations that put it together: the same over integers is no number.
+  constexpr Arch TheArch = Arch::X64;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  for (const uint16_t Bytes : {sizeof(float), sizeof(double)})
+    for (const bool Numbers : {true, false}) {
+      SCOPED_TRACE(testing::Message() << Bytes << " bytes, " << Numbers);
+      MedFunc Func;
+      Func.Entry = 0x1000;
+      Func.Name = "masked_result";
+      Func.Blocks.resize(1);
+      auto &Ops = Func.Blocks.front().Ops;
+      const auto Lane = [&](int Id, uint64_t Value) {
+        const MedVar Low = temp(Id, 1, Bytes, TheArch);
+        Ops.push_back(binary(Numbers ? NdOp::FLOAT_INT2FLOAT : NdOp::INT_ADD,
+                             Low, MedVar::makeConst(Value, Bytes),
+                             Numbers ? MedVar::makeConst(Bytes, 4)
+                                     : MedVar::makeConst(1, Bytes)));
+        const MedVar Wide = temp(Id + 1, 1, 16, TheArch);
+        Ops.push_back(
+            binary(NdOp::CONCAT, Wide, MedVar::makeConst(0, 16 - Bytes), Low));
+        return Wide;
+      };
+      const MedVar Less = Lane(10, 42), Greater = Lane(20, 7);
+      const MedVar Mask = temp(30, 1, 16, TheArch);
+      Ops.push_back(unary(NdOp::LOAD, Mask, MedVar::makeConst(0x140002000, 8)));
+      const MedVar Rest = temp(31, 1, 16, TheArch);
+      const MedVar Left = temp(32, 1, 16, TheArch);
+      const MedVar Right = temp(33, 1, 16, TheArch);
+      Ops.push_back(unary(NdOp::INT_NOT, Rest, Mask));
+      Ops.push_back(binary(NdOp::INT_AND, Left, Less, Mask));
+      Ops.push_back(binary(NdOp::INT_AND, Right, Rest, Greater));
+      Ops.push_back(binary(
+          NdOp::INT_OR, reg(40, 1, 16, TRI.FPReturnReg, TheArch), Left, Right));
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.addInput(reg(41, 0, 8, TRI.IntReturnReg, TheArch));
+      Ops.push_back(Return);
+
+      inferMedTypes(Func, TheArch);
+      const bool Number =
+          Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Float;
+      EXPECT_EQ(Number, Numbers);
+      if (Number)
+        EXPECT_EQ(Func.ReturnType->Size, Bytes);
+    }
 }
 
 TEST(MedDCE, X86KeepsTheStackPointerWriteThatCommitsARuntimeAllocation) {
@@ -9808,6 +10155,39 @@ MedFunc makeX86PartialWriteScratchFlow(bool UseMaskMerge, bool ConsumeFullValue,
                                MedVar::makeConst(1, 1)));
   }
   return Func;
+}
+
+TEST(MedCallingConvValueFlow, KeepsAConditionalMoveAfterABitScan) {
+  MedFunc F;
+  auto &B = F.Blocks.emplace_back();
+  const auto Src = reg(1, 0, 4, x86reg::RCX, Arch::X86);
+  const auto Old = reg(2, 0, 4, x86reg::RDX, Arch::X86);
+  const auto Zero = temp(3, 0, 1, Arch::X86);
+  const auto Count = temp(4, 0, 4, Arch::X86);
+  const auto Bit = temp(5, 0, 4, Arch::X86);
+  addLiveIn(B, Src);
+  addLiveIn(B, Old);
+  B.Ops.push_back(binary(NdOp::INT_EQUAL, Zero, Src, MedVar::makeConst(0, 4)));
+  B.Ops.push_back(unary(NdOp::LZCOUNT, Count, Src));
+  B.Ops.push_back(binary(NdOp::INT_SUB, Bit, MedVar::makeConst(31, 4), Count));
+  auto &Choose = B.Ops.emplace_back();
+  Choose.Opcode = NdOp::SELECT;
+  Choose.addInput(Zero);
+  Choose.addInput(Old);
+  Choose.addInput(Bit);
+  Choose.Output = reg(2, 1, 4, x86reg::RDX, Arch::X86);
+  // bsr %ecx, %edx at offset zero preserves its own destination.
+  EXPECT_TRUE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RCX));
+
+  // The same expression after folding a conditional move can preserve a
+  // real argument. Its instruction or its destination distinguishes it.
+  Choose.Addr = 3;
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  Choose.Output = reg(6, 1, 4, x86reg::RAX, Arch::X86);
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
+  Choose.Addr = 0;
+  EXPECT_FALSE(liveInOnlyFeedsScratch(F, x86reg::RDX));
 }
 
 TEST(MedCallingConvValueFlow, DistinguishesConcatLaneScratchFromFullUse) {
@@ -12399,6 +12779,46 @@ TEST(LowToMedX86CallingConv, NonstandardInputsExcludePreservationAndDeadLanes) {
     }
 }
 
+TEST(LowToMedX86CallingConv, AWriteOfTheRegisterEndsWhatAPartialOneKept) {
+  // `mov ecx, [rdi]; jz 1f; and ch, 0xe3; or ecx, esi`: the last instruction
+  // reads the bytes of ECX beside CH and writes all of RCX. The write of CH is
+  // read as part of ECX there and nowhere as part of RCX, so nothing takes the
+  // upper six bytes of RCX.
+  const NdVar CH = NdVar::reg(x86reg::RCX + 1, 1);
+  const NdVar ECX = NdVar::reg(x86reg::RCX, 4);
+  const NdVar RAX = NdVar::reg(x86reg::RAX, 8);
+  LowFunc Low = makeOneBlockLow(0x1000, "flags", [&](auto Push) {
+    Push(NdOp::COPY, RAX, {NdVar::cst(0, 8)});
+    Push(NdOp::LOAD, ECX, {NdVar::reg(x86reg::RDI, 8)});
+  });
+  LowOp &Branch = Low.Blocks.front().Ops.back();
+  Branch.Opcode = NdOp::COND_BR;
+  Branch.addInput(NdVar::cst(0x1200, 8));
+  Branch.addInput(NdVar::reg(x86reg::ZF, 1));
+  const LowFunc Rest = makeOneBlockLow(0x1100, "flags", [&](auto Push) {
+    Push(NdOp::INT_AND, CH, {CH, NdVar::cst(0xe3, 1)});
+    Push(NdOp::INT_OR, ECX, {ECX, NdVar::reg(x86reg::RSI, 4)});
+    Push(NdOp::COPY, NdVar::reg(x86reg::RAX, 4), {ECX});
+  });
+  const LowFunc End = makeOneBlockLow(0x1200, "flags", [](auto) {});
+  for (const LowFunc *Part : {&Rest, &End}) {
+    LowBlock &Block = Low.Blocks.emplace_back(Part->Blocks.front());
+    Block.Id = static_cast<int>(Low.Blocks.size()) - 1;
+    Block.Preds = {0};
+    Block.Ops.back().addInput(RAX);
+    Low.Blocks.front().Succs.push_back(Block.Id);
+  }
+  const MedFunc Med =
+      LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::ELF);
+  bool Joins = false;
+  for (const MedBlock &Block : Med.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      Joins |= Op.Opcode == NdOp::CONCAT && Op.Output.Size == 4;
+      EXPECT_NE(Op.Output.Size, 6u);
+    }
+  EXPECT_TRUE(Joins);
+}
+
 TEST(LowToMedX86CallingConv, ScalarSSEMergeIsNotAParameterUntilALaneIsRead) {
   // `cvtsi2ss xmm2, eax; movss [esp+4], xmm2` keeps xmm2's upper lanes, so
   // its incoming value flows on there unread.  A phantom XMM parameter would
@@ -12426,6 +12846,95 @@ TEST(LowToMedX86CallingConv, ScalarSSEMergeIsNotAParameterUntilALaneIsRead) {
   EXPECT_FALSE(hasParameterIn(Merged, x86reg::XMM2));
   EXPECT_TRUE(hasParameterIn(Merged, kNoParamReg));
   EXPECT_TRUE(hasParameterIn(Convert(true), x86reg::XMM2));
+}
+
+TEST(LowToMedCallingConv, TheLowHalfOfAWiderReadIsWhatTheCodeWroteThere) {
+  // `movq xmm0, rdx` leaves the upper half of YMM0 alone, and in a later block
+  // `vinsertf128 ymm0, ymm0, xmm0, 1` reads the low half through the whole
+  // register: the code's own value.  Only a read of the upper half asks for
+  // what the caller left there.
+  for (const bool Upper : {false, true}) {
+    SCOPED_TRACE(Upper);
+    const NdVar Pointer = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Value = NdVar::reg(x86reg::RDX, 8);
+    const NdVar Xmm0 = NdVar::reg(x86reg::VectorBase, 16);
+    const NdVar Ymm0 = NdVar::reg(x86reg::VectorBase, 32);
+    LowFunc Low = makeOneBlockLow(0x1000, "splat", [&](auto Push) {
+      Push(NdOp::INT_ZEXT, Xmm0, {Value});
+      Push(NdOp::INT_EQUAL, NdVar::tmp(1, 1), {Value, NdVar::cst(0, 8)});
+      Push(NdOp::COND_BR, NdVar(), {NdVar::cst(0x1020, 8), NdVar::tmp(1, 1)});
+    });
+    LowBlock &Head = Low.Blocks.front();
+    LowOp Return = Head.Ops.back();
+    Return.addInput(NdVar::reg(x86reg::RAX, 8));
+    Head.Ops.pop_back();
+    Head.Succs = {1, 2};
+    LowFunc Reader = makeOneBlockLow(0x1010, "splat", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 16),
+           {Ymm0, NdVar::cst(Upper ? 16 : 0, 4)});
+      Push(NdOp::STORE, NdVar(), {Pointer, NdVar::tmp(1, 16)});
+    });
+    Reader.Blocks.front().Ops.back() = Return;
+    LowBlock Leaves;
+    Leaves.StartAddr = 0x1020;
+    Leaves.EndAddr = 0x1030;
+    Leaves.Ops = {Return};
+    Low.Blocks.push_back(Reader.Blocks.front());
+    Low.Blocks.push_back(Leaves);
+    for (int I = 1; I < 3; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].Preds = {0};
+    }
+    const MedFunc Med =
+        LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(hasParameterIn(Med, x86reg::VectorBase), Upper);
+    EXPECT_TRUE(hasParameterIn(Med, x86reg::RDX));
+  }
+}
+
+TEST(LowToMedCallingConv, AScalarAboveNothingReadIsOneInEveryWidth) {
+  // `movss xmm1, xmm0` keeps what the caller left above the scalar, in XMM1
+  // and in the wider register, which another way through the code writes with
+  // AVX.  A return in XMM0 or RAX reads neither.
+  for (const bool Stored : {false, true}) {
+    SCOPED_TRACE(Stored);
+    const NdVar Pointer = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Value = NdVar::reg(x86reg::RDX, 8);
+    const NdVar Xmm0 = NdVar::reg(x86reg::vectorReg(0), 16);
+    const NdVar Xmm1 = NdVar::reg(x86reg::vectorReg(1), 16);
+    const NdVar Zmm1 = NdVar::reg(x86reg::vectorReg(1), 64);
+    LowFunc Low = makeOneBlockLow(0x1000, "leftover", [&](auto Push) {
+      Push(NdOp::INT_EQUAL, NdVar::tmp(1, 1), {Value, NdVar::cst(0, 8)});
+      Push(NdOp::COND_BR, NdVar(), {NdVar::cst(0x1020, 8), NdVar::tmp(1, 1)});
+    });
+    LowBlock &Head = Low.Blocks.front();
+    LowOp Return = Head.Ops.back();
+    Return.addInput(NdVar::reg(x86reg::RAX, 8));
+    Head.Ops.pop_back();
+    Head.Succs = {1, 2};
+    LowFunc Merges = makeOneBlockLow(0x1010, "leftover", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm0, NdVar::cst(0, 4)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(2, 12), {Xmm1, NdVar::cst(4, 4)});
+      Push(NdOp::CONCAT, Xmm1, {NdVar::tmp(2, 12), NdVar::tmp(1, 4)});
+      if (Stored)
+        Push(NdOp::STORE, NdVar(), {Pointer, Xmm1});
+    });
+    Merges.Blocks.front().Ops.back() = Return;
+    LowFunc Writes = makeOneBlockLow(0x1020, "leftover", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 4), {Xmm0, NdVar::cst(0, 4)});
+      Push(NdOp::INT_ZEXT, Zmm1, {NdVar::tmp(1, 4)});
+    });
+    Writes.Blocks.front().Ops.back() = Return;
+    Low.Blocks.push_back(Merges.Blocks.front());
+    Low.Blocks.push_back(Writes.Blocks.front());
+    for (int I = 1; I < 3; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].Preds = {0};
+    }
+    const MedFunc Med =
+        LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(hasParameterIn(Med, x86reg::vectorReg(1)), Stored);
+  }
 }
 
 TEST(LowToMedCallingConv,
@@ -14262,6 +14771,109 @@ TEST(CallRegisterEffects, AVectorRegisterTheBodyReadsIsAParameter) {
     ASSERT_EQ(Func.Params.size(), 2u);
     EXPECT_EQ(Func.Params[0].RegOff, x86reg::RCX);
     EXPECT_EQ(Func.Params[1].RegOff, x86reg::VectorBase + 64);
+  }
+}
+
+TEST(CallRegisterEffects, ADeclaredLiveScalarReplacesOnlyItsIntegerGap) {
+  // A downstream call can make the summary list both banks for position
+  // two. The entry reads XMM1 and R8, with no value in RDX unless the
+  // body actually reads it. Never append the double after R8.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const auto Xmm1 = x86reg::VectorBase + 64;
+  const auto Base = NdVar::reg(x86reg::RCX, 8);
+  std::map<va_t, GPRReadWidths> Reads;
+  for (auto Reg : {x86reg::RCX, x86reg::RDX, x86reg::R8})
+    Reads[0x1000][Reg / 8] = 8;
+  Reads[0x1000][kX64VectorFamilyBase + 1] = 8;
+  using Kind = SourceABICarrierKind;
+  std::map<va_t, FloatingCallArguments> Signatures;
+  Signatures[0x1000].Scalars = {{Kind::IntegerRegister, x86reg::RCX, 0, 8},
+                                {Kind::FloatingRegister, Xmm1, 0, 8, true},
+                                {Kind::IntegerRegister, x86reg::R8, 0, 8}};
+  enum Case { Fixed, BothLive, WrongWidth, WrongRegister, Unstated };
+  for (auto C : {Fixed, BothLive, WrongWidth, WrongRegister, Unstated}) {
+    SCOPED_TRACE(C);
+    auto Low = makeOneBlockLow(0x1000, "write_values", [&](auto Push) {
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, 8),
+           {NdVar::reg(Xmm1, 16), NdVar::cst(0, 4)});
+      Push(NdOp::STORE, NdVar(), {Base, NdVar::tmp(1, 8)});
+      Push(NdOp::STORE, NdVar(), {Base, NdVar::reg(x86reg::R8, 8)});
+      if (C == BothLive)
+        Push(NdOp::STORE, NdVar(), {Base, NdVar::reg(x86reg::RDX, 8)});
+      Push(NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+    });
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Img);
+    Converter.setCallEntryReadGPRs(&Reads);
+    auto Declared = Signatures;
+    if (C == WrongWidth)
+      Declared[0x1000].Scalars[1].Bytes = 4;
+    if (C == WrongRegister)
+      Declared[0x1000].Scalars[1].Register = x86reg::VectorBase;
+    if (C != Unstated)
+      Converter.setCallEntryFloatingArguments(&Declared);
+    const MedFunc F = Converter.convert(Low, Img.Arch, Img.Format);
+    ASSERT_EQ(F.Params.size(), C == Fixed ? 3u : 4u);
+    EXPECT_EQ(F.Params[0].RegOff, x86reg::RCX);
+    EXPECT_EQ(F.Params[1].RegOff, C == Fixed ? Xmm1 : x86reg::RDX);
+    EXPECT_EQ(F.Params[2].RegOff, x86reg::R8);
+    const auto &Scalar = F.Params[C == Fixed ? 1 : 3];
+    EXPECT_EQ(Scalar.RegOff, Xmm1);
+    EXPECT_GE(Scalar.Id, 0);
+    if (C == BothLive)
+      EXPECT_GE(F.Params[1].Id, 0);
+    EXPECT_EQ(F.FPParamScalarBytes.at(Xmm1), 8u);
+  }
+}
+
+TEST(CallRegisterEffects, LanesAboveAScalarAreReadAsWideAsItsRegisterIs) {
+  // `vaddsd xmm2, xmm1, xmm0` takes the upper half of XMM2 from XMM1, and
+  // `vaddss` all above the float.  What reads no more of XMM2 than the sum
+  // reads nothing of XMM1, which is no parameter then.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::COFF;
+  const auto Xmm = [](unsigned Index, uint16_t Size = 16) {
+    return NdVar::reg(x86reg::VectorBase + 64 * Index, Size);
+  };
+  constexpr GPRFamilyMask Arguments = GPRFamilyMask{0xf}
+                                      << kX64VectorFamilyBase;
+  struct Case {
+    uint8_t Scalar, Read;
+    bool Rewritten;
+    uint8_t Lanes;
+  };
+  const Case Cases[] = {{4, 4, false, 0},   {4, 8, false, 8},
+                        {4, 16, false, 16}, {8, 8, false, 0},
+                        {8, 16, false, 16}, {8, 16, true, 0}};
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(testing::Message() << unsigned(C.Scalar) << " of "
+                                    << unsigned(C.Read) << ' ' << C.Rewritten);
+    const uint16_t Above = 16 - C.Scalar;
+    const LowFunc Low = makeOneBlockLow(0x1000, "sum", [&](auto Push) {
+      if (C.Rewritten)
+        Push(NdOp::COPY, Xmm(1), {NdVar::cst(0, 16)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(1, Above),
+           {Xmm(1), NdVar::cst(C.Scalar, 4)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(2, C.Scalar), {Xmm(0), NdVar::cst(0, 4)});
+      Push(NdOp::FLOAT_ADD, NdVar::tmp(3, C.Scalar),
+           {NdVar::tmp(2, C.Scalar), NdVar::tmp(2, C.Scalar)});
+      Push(NdOp::CONCAT, Xmm(2),
+           {NdVar::tmp(1, Above), NdVar::tmp(3, C.Scalar)});
+      Push(NdOp::INT_ZEXT, Xmm(2, 64), {Xmm(2)});
+      Push(NdOp::SUBBYTES, NdVar::tmp(4, C.Read), {Xmm(2), NdVar::cst(0, 4)});
+      Push(NdOp::STORE, NdVar(),
+           {NdVar::reg(x86reg::RCX, 8), NdVar::tmp(4, C.Read)});
+    });
+    const LocalRegisterEffect Effect = localRegisterEffect(Img, Low);
+    const GPRReadWidths Reads =
+        solveCallRegisterEffects({{0x1000, Effect}}, Arguments, Arguments)
+            .EntryReads.at(0x1000);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase], C.Scalar);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase + 1], C.Lanes);
+    EXPECT_EQ(Reads[kX64VectorFamilyBase + 2], 0);
   }
 }
 

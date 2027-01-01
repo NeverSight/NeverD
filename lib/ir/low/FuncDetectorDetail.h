@@ -86,6 +86,9 @@ struct CallScanStep {
   va_t CodeTarget = InvalidVA;
 };
 
+/// Sort the destinations found across scan pieces and retain each once.
+void sortUniqueCallTargets(std::vector<va_t> &Targets);
+
 /// Bytes owned by one executable section of one executable segment, or
 /// by one section-less executable segment, with no intervening data. Thus
 /// BinaryImage::hasExecutableCodeOwnerRange accepts every byte range inside
@@ -203,6 +206,13 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
 /// `mov dword ptr [mem], imm32` stores it.  A register load of it, such as a
 /// catch block's `mov eax, offset continuation`, does not.
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn);
+
+/// A linked Win64 frame passes a full code address beyond its unwind range
+/// in a register or a stack argument used as a call target. The caller
+/// still checks label reachability.
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control);
 
 void scanSegmentCallsX86(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,

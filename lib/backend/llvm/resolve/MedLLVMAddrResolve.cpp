@@ -18,6 +18,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -31,6 +32,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -113,7 +115,7 @@ struct IndexedPointerLaneSummary {
   std::vector<MedVar> IndexTerms;
   bool Recognized = false;
   bool Complete = false;
-  bool UsedStorageBounds = false;
+  bool MayUseStorageBounds = false;
 };
 
 template <typename LookupDefFn, typename TraceConstFn, typename FrameSourcesFn>
@@ -719,6 +721,65 @@ std::optional<LoadIndexConstraint> operationIndexConstraint(
                                    VisitedNodes);
 }
 
+/// For a source-level call through array[argument], the exact declaration
+/// bounds the array even if the machine code does not check its subscript.
+/// Do not infer an extent from a neighbouring symbol or an initial target.
+template <typename LookupDefFn>
+std::optional<va_t>
+lastDeclaredCallbackSlot(const DebugContext &Debug, const BinaryImage &Image,
+                         const MedFunc &Func, va_t Base, const MedVar &Term,
+                         unsigned Width, LookupDefFn &&LookupDef) {
+  const MedOp *Scale = LookupDef(Term);
+  if (!Scale || Scale->NumInputs != 2 || Term.Size != Width ||
+      Scale->Inputs[0].Size != Width || !Scale->Inputs[1].isConst())
+    return std::nullopt;
+  const uint64_t Factor = Scale->Inputs[1].ConstVal;
+  if (!(Scale->Opcode == NdOp::INT_MULT && Factor == Width) &&
+      !(Scale->Opcode == NdOp::INT_LEFT && Factor < Width * 8 &&
+        (uint64_t(1) << Factor) == Width))
+    return std::nullopt;
+  MedVar Index = Scale->Inputs[0];
+  const MedOp *Def = LookupDef(Index);
+  if (Def && (Def->Opcode == NdOp::INT_SEXT || Def->Opcode == NdOp::INT_ZEXT) &&
+      Def->NumInputs == 1 && Def->Inputs[0].Size &&
+      Def->Inputs[0].Size < Width) {
+    Index = Def->Inputs[0];
+    Def = LookupDef(Index);
+  }
+  // A register copy of itself can mark a read of the incoming parameter.
+  // A transformed subscript may select a different object in the section.
+  if ((Def && (Def->Opcode != NdOp::COPY || Def->NumInputs != 1 ||
+               !sameIndexValue(Def->Inputs[0], Index))) ||
+      (Index.Kind != MedVar::Reg && Index.Kind != MedVar::Param) ||
+      !llvm::any_of(Func.Params, [&](MedVar Parameter) {
+        if (Parameter.Kind == MedVar::Param && Index.Kind == MedVar::Reg)
+          Parameter.Kind = MedVar::Reg;
+        return sameIndexValue(Parameter, Index);
+      }))
+    return std::nullopt;
+
+  const auto Object = Debug.resolveDataObject(Base);
+  if (!Object || Object->Addr != Base || !Object->Type ||
+      Object->Size > InvalidVA - Base)
+    return std::nullopt;
+  const NdType &Array = *Object->Type;
+  const TypeRef &Element = Array.ElemType;
+  if (Array.Kind != NdTypeKind::Array || !Array.ArrayCount ||
+      Array.ArrayCount > limits::kMaxSSANodes || Object->Size != Array.Size ||
+      Object->Size != uint64_t(Array.ArrayCount) * Width || !Element ||
+      Element->Kind != NdTypeKind::Ptr || Element->Size != Width ||
+      !Element->Pointee || Element->Pointee->Kind != NdTypeKind::Func ||
+      !Image.readVA(Base, Object->Size))
+    return std::nullopt;
+  const va_t End = Base + Object->Size;
+  // All elements need real code relocations. The common role audit below
+  // still checks each one for conflicting storage and uses the live load.
+  for (va_t Slot = Base; Slot < End; Slot += Width)
+    if (!Image.CodePtrRelocSlots.count(Slot))
+      return std::nullopt;
+  return End - Width;
+}
+
 /// Recover the one record lane selected by a conventional `base + index`
 /// address without deciding whether the runtime index itself is relocatable.
 /// The modular result is purely algebraic: multiplying any bit-pattern by 16
@@ -735,7 +796,8 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
     ReadOnlyRunFn &&ReadOnlyRun, const std::set<uint64_t> *KnownBases = nullptr,
     const std::vector<MedVar> *KnownTerms = nullptr,
     bool SubtractKnownTerms = false,
-    const std::optional<LoadIndexConstraint> &Constraint = std::nullopt) {
+    const std::optional<LoadIndexConstraint> &Constraint = std::nullopt,
+    std::optional<va_t> LastDeclaredSlot = std::nullopt) {
   IndexedPointerLaneSummary Result;
   if (!Img || PtrSize == 0 || PtrSize > 8)
     return Result;
@@ -1118,6 +1180,9 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
         return Result;
       Origin = Base + FirstOffset;
       LastBoundedSlot = Base + LastOffset;
+    } else if (!Constraint && LastDeclaredSlot && Combined.Residue == 0 &&
+               Combined.Modulus == PtrSize) {
+      LastBoundedSlot = LastDeclaredSlot;
     }
     const Segment *OriginSegment = Img->getSegmentFor(Origin);
     const Section *OriginSection =
@@ -1163,7 +1228,7 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
     }
     uint64_t Slot = Origin;
     if (!LastBoundedSlot) {
-      Result.UsedStorageBounds = true;
+      Result.MayUseStorageBounds = true;
       const uint64_t Residue = (Origin - OriginSection->VA) % Combined.Modulus;
       Slot = OriginSection->VA + Residue;
     } else if (*LastBoundedSlot < Origin || *LastBoundedSlot >= BoundEnd ||
@@ -3099,15 +3164,24 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
   // vector-reduction DAG (x64v52_redsw8 hung in this walk).  A visiting
   // mark treats a back-edge as "not a finite reaching path"; a completed
   // miss or hit is reused.  Exhaustion is fail-closed.
-  llvm::DenseMap<std::pair<Key, Key>, uint8_t> ScalarReachState;
+  enum class Reach { Visiting, Hit, Miss, AcyclicMiss };
+  llvm::DenseMap<std::pair<Key, Key>, Reach> ScalarReachState;
+  // An acyclic value walk through a PHI proves that no incoming value
+  // reaches that same PHI. Retain only completed walks on this proof's SSA
+  // graph. A backedge, cut-off path or frame lookup makes that inconclusive.
+  llvm::DenseSet<const PhiNode *> AcyclicPhis;
+  size_t ReachCuts = 0;
   int RemainingScalarReachNodes =
       ::neverd::limits::backend::kMedLLVMAddrResolveRemainingScalarReachNodes;
   std::function<bool(const MedVar &, const Key &, int)> scalarValueReaches =
       [&](const MedVar &Start, const Key &Target, int Depth) -> bool {
     if (Depth >
-            ::neverd::limits::backend::
-                kMedLLVMAddrResolveMedLLVMEmitterValueIsStableAddressOffsetImplScalarValueReachesDepthLimit ||
-        Start.isConst())
+        ::neverd::limits::backend::
+            kMedLLVMAddrResolveMedLLVMEmitterValueIsStableAddressOffsetImplScalarValueReachesDepthLimit) {
+      ++ReachCuts;
+      return false;
+    }
+    if (Start.isConst())
       return false;
     const Key StartKey = keyOf(Start);
     if (StartKey == Target)
@@ -3115,7 +3189,9 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     const auto MemoKey = std::make_pair(StartKey, Target);
     if (auto It = ScalarReachState.find(MemoKey);
         It != ScalarReachState.end()) {
-      return It->second == 3;
+      if (It->second == Reach::Visiting || It->second == Reach::Miss)
+        ++ReachCuts;
+      return It->second == Reach::Hit;
     }
     // Bound unique (node, target) pairs, not every DAG edge.  Memo hits must
     // not consume the allowance, and a budget abort must not be cached as a
@@ -3123,22 +3199,29 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     // table offsets).
     if (RemainingScalarReachNodes-- <= 0)
       return false;
-    ScalarReachState.try_emplace(MemoKey, 1);
+    ++AddressProvenanceWork.ScalarReachNodes;
+    ScalarReachState.try_emplace(MemoKey, Reach::Visiting);
+    const size_t CutsOnEntry = ReachCuts;
     bool Reaches = false;
     auto explore = [&](const MedVar &Next) {
       if (!Reaches)
         Reaches = scalarValueReaches(Next, Target, Depth + 1);
     };
-    if (const PhiNode *Phi = lookupPhi(Start)) {
-      for (const auto &[Pred, Arg] : Phi->Args)
-        if (classifyPhiIncomingEdge(*Phi, Pred) ==
-            PhiEdgeFeasibility::ProvenFeasible)
+    const PhiNode *Phi = lookupPhi(Start);
+    if (Phi) {
+      for (const auto &[Pred, Arg] : Phi->Args) {
+        const auto Edge = classifyPhiIncomingEdge(*Phi, Pred);
+        if (Edge == PhiEdgeFeasibility::ProvenFeasible)
           explore(Arg);
+        else if (Edge != PhiEdgeFeasibility::Infeasible)
+          ++ReachCuts;
+      }
     } else if (const MedOp *Def = lookupDef(Start);
                Def && Def->NumInputs >= 1) {
       if (auto Forwarded = pointerPreservingInput(*Def)) {
         explore(*Forwarded);
       } else if (Def->Opcode == NdOp::LOAD) {
+        ++ReachCuts;
         if (Def->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
           std::vector<MedVar> Sources;
           if (collectFrameReloadSources(*Def, Sources) && !Sources.empty())
@@ -3187,11 +3270,16 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       }
     }
     if (Reaches)
-      ScalarReachState[MemoKey] = 3;
-    else if (RemainingScalarReachNodes > 0)
-      ScalarReachState[MemoKey] = 2;
-    else
+      ScalarReachState[MemoKey] = Reach::Hit;
+    else if (RemainingScalarReachNodes <= 0)
       ScalarReachState.erase(MemoKey);
+    else if (ReachCuts != CutsOnEntry)
+      ScalarReachState[MemoKey] = Reach::Miss;
+    else {
+      ScalarReachState[MemoKey] = Reach::AcyclicMiss;
+      if (Phi)
+        AcyclicPhis.insert(Phi);
+    }
     return Reaches;
   };
   std::function<bool(const MedVar &, const std::set<Key> &)>
@@ -3727,7 +3815,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
     });
 
     if (const PhiNode *Nested = lookupPhi(Start)) {
-      bool SawPotential = false;
+      bool SawRecurrence = false;
+      const bool Acyclic = AcyclicPhis.contains(Nested);
       struct PhiArm {
         int Pred = -1;
         MedVar Arg;
@@ -3740,13 +3829,13 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
           continue;
         if (Edge != PhiEdgeFeasibility::ProvenFeasible)
           return stableOffsetFailure("unknown-phi-edge", Start, Depth);
-        SawPotential = true;
         Arms.push_back(
             {NestedPred, NestedArg,
-             scalarValueReaches(NestedArg, keyOf(Start), 0) ||
+             (!Acyclic && scalarValueReaches(NestedArg, keyOf(Start), 0)) ||
                  phiIncomingClosesFeasibleControlCycle(*Nested, NestedPred)});
+        SawRecurrence |= Arms.back().Recurrent;
       }
-      if (!SawPotential)
+      if (Arms.empty())
         return stableOffsetFailure("no-feasible-phi-arm", Start, Depth);
 
       // Establish the PHI's authority only from its non-recurrent incoming
@@ -3763,6 +3852,12 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
           return stableOffsetFailure("unstable-phi-initializer", Start, Depth);
         SawInitializer = true;
       }
+      // A join with only initializers borrows no PHI anchor. Its proof can
+      // be shared when the incoming proofs were themselves independent.
+      // Only a recurrence needs an anchor and invalidates enclosing proofs.
+      if (!SawRecurrence)
+        return true;
+      ++ContextGeneration;
       if (!SawInitializer && !scalarRecurrenceHasInitializer(Start))
         return stableOffsetFailure("unanchored-phi-component", Start, Depth);
       const auto [AnchorIt, AddedAnchor] = AnchoredPhis.insert(keyOf(Start));
@@ -4051,80 +4146,83 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
             }
           }
 
+        // The immutable occurrence index includes every possible writer
+        // and every intrinsic, in the original block and operation order.
+        // Only the locations are shared. Each reload still has its own
+        // root, slot, alias and initializer checks.
+        if (!ensureFrameReloadOccurrenceIndex())
+          return stableOffsetFailure("incomplete-frame-reload", Start, Depth);
+        const auto Sites = FrameDomainSites;
         std::vector<MedVar> DomainSources;
-        for (const MedBlock &Block : CurMedFunc->Blocks) {
-          for (const MedOp &Write : Block.Ops) {
-            if (Write.Opcode == NdOp::STORE &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.NumInputs >= 2) {
-              // Storing the frame address outside its own root lets an alias
-              // re-enter through a call or an otherwise untracked load.
-              if (sameOrUnknownFrameRoot(Write.Inputs[1])) {
-                auto DestinationRoot = frameRoot(Write.Inputs[0], 0, {});
-                if (!DestinationRoot || *DestinationRoot != Root)
-                  return stableOffsetFailure("incomplete-frame-reload", Start,
-                                             Depth);
-              }
-              if (!sameOrUnknownFrameRoot(Write.Inputs[0]))
-                continue;
-              if (frameAccessesProvenDisjoint(Write.Inputs[0],
-                                              Write.Inputs[1].Size,
-                                              Def->Inputs[0], Def->Output.Size))
-                continue;
-              if (Write.Inputs[1].Size == 0)
+        for (const auto &[B, I] : *Sites) {
+          const MedOp &Write = CurMedFunc->Blocks[B].Ops[I];
+          if (Write.Opcode == NdOp::STORE &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.NumInputs >= 2) {
+            // Storing the frame address outside its own root lets an alias
+            // re-enter through a call or an otherwise untracked load.
+            if (sameOrUnknownFrameRoot(Write.Inputs[1])) {
+              auto DestinationRoot = frameRoot(Write.Inputs[0], 0, {});
+              if (!DestinationRoot || *DestinationRoot != Root)
                 return stableOffsetFailure("incomplete-frame-reload", Start,
                                            Depth);
-              else
-                DomainSources.push_back(Write.Inputs[1]);
-              continue;
             }
-
-            const bool IsAtomicWrite = Write.Opcode == NdOp::ATOMIC_XCHG ||
-                                       Write.Opcode == NdOp::ATOMIC_ADD ||
-                                       Write.Opcode == NdOp::ATOMIC_CMPXCHG;
-            if (IsAtomicWrite &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.NumInputs >= 1 &&
-                sameOrUnknownFrameRoot(Write.Inputs[0])) {
-              if (frameAccessesProvenDisjoint(Write.Inputs[0],
-                                              Write.Output.Size, Def->Inputs[0],
-                                              Def->Output.Size))
-                continue;
+            if (!sameOrUnknownFrameRoot(Write.Inputs[0]))
+              continue;
+            if (frameAccessesProvenDisjoint(Write.Inputs[0],
+                                            Write.Inputs[1].Size,
+                                            Def->Inputs[0], Def->Output.Size))
+              continue;
+            if (Write.Inputs[1].Size == 0)
               return stableOffsetFailure("incomplete-frame-reload", Start,
                                          Depth);
-            }
-            // A check that only faults writes no register and no memory: the
-            // alignment precondition of `movaps %xmm0, -0x18(%rsp)` tests the
-            // frame address, and neither writes through it nor passes it on.
-            if (hasValidMedIntrinsicId(Write) && Write.Output.Size == 0 &&
-                Write.IntrinsicOutputs.empty()) {
-              const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
-              if (Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
-                  onlyChecksForAFault(Id))
-                continue;
-            }
-            // An x86 floating-state memory operand is a source the operation
-            // reads as a LOAD would (`addss -0x54(%ebp), %xmm0`); only the
-            // F16C store writes through its address.
-            bool ReadsAddressOperand = false;
-            if (Write.Opcode == NdOp::INTRINSIC &&
-                (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
-                Write.NumInputs >= 2 && Write.Inputs[0].isConst() &&
-                Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                Write.MemoryOrdering == NdMemoryOrdering::None) {
-              const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
-              ReadsAddressOperand =
-                  Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
-                  isX86FPStateMemoryIntrinsic(Id) &&
-                  Id != Intrinsic::X86F16CStoreState;
-            }
-            if (Write.Opcode == NdOp::INTRINSIC)
-              for (uint8_t I = 1; I < Write.NumInputs; ++I)
-                if (!(I == 1 && ReadsAddressOperand) &&
-                    sameOrUnknownFrameRoot(Write.Inputs[I]))
-                  return stableOffsetFailure("incomplete-frame-reload", Start,
-                                             Depth);
+            else
+              DomainSources.push_back(Write.Inputs[1]);
+            continue;
           }
+
+          const bool IsAtomicWrite = Write.Opcode == NdOp::ATOMIC_XCHG ||
+                                     Write.Opcode == NdOp::ATOMIC_ADD ||
+                                     Write.Opcode == NdOp::ATOMIC_CMPXCHG;
+          if (IsAtomicWrite &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.NumInputs >= 1 && sameOrUnknownFrameRoot(Write.Inputs[0])) {
+            if (frameAccessesProvenDisjoint(Write.Inputs[0], Write.Output.Size,
+                                            Def->Inputs[0], Def->Output.Size))
+              continue;
+            return stableOffsetFailure("incomplete-frame-reload", Start, Depth);
+          }
+          // A check that only faults writes no register and no memory: the
+          // alignment precondition of `movaps %xmm0, -0x18(%rsp)` tests the
+          // frame address, and neither writes through it nor passes it on.
+          if (hasValidMedIntrinsicId(Write) && Write.Output.Size == 0 &&
+              Write.IntrinsicOutputs.empty()) {
+            const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
+            if (Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
+                onlyChecksForAFault(Id))
+              continue;
+          }
+          // An x86 floating-state memory operand is a source the operation
+          // reads as a LOAD would (`addss -0x54(%ebp), %xmm0`); only the
+          // F16C store writes through its address.
+          bool ReadsAddressOperand = false;
+          if (Write.Opcode == NdOp::INTRINSIC &&
+              (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
+              Write.NumInputs >= 2 && Write.Inputs[0].isConst() &&
+              Write.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Write.MemoryOrdering == NdMemoryOrdering::None) {
+            const auto Id = static_cast<Intrinsic>(Write.Inputs[0].ConstVal);
+            ReadsAddressOperand =
+                Write.Inputs[0].ConstVal == static_cast<uint64_t>(Id) &&
+                isX86FPStateMemoryIntrinsic(Id) &&
+                Id != Intrinsic::X86F16CStoreState;
+          }
+          if (Write.Opcode == NdOp::INTRINSIC)
+            for (uint8_t I = 1; I < Write.NumInputs; ++I)
+              if (!(I == 1 && ReadsAddressOperand) &&
+                  sameOrUnknownFrameRoot(Write.Inputs[I]))
+                return stableOffsetFailure("incomplete-frame-reload", Start,
+                                           Depth);
         }
 
         if (!DomainSources.empty()) {
@@ -4428,9 +4526,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
       }
     }
     const size_t GenerationBefore = ContextGeneration;
-    const MedOp *Def = Start.isConst() ? nullptr : lookupDef(Start);
-    if ((!Start.isConst() && lookupPhi(Start)) ||
-        (Cycle && !isExactSelfCopy(Def, Start)))
+    if (Cycle &&
+        (lookupPhi(Start) || !isExactSelfCopy(lookupDef(Start), Start)))
       ++ContextGeneration;
     const bool Result =
         proveUncached(Start, Depth, Seen, ActiveFrameSlots, AnchoredPhis);
@@ -5758,7 +5855,10 @@ MedLLVMEmitter::traceTableBaseConst(const MedVar &V, int Depth, bool *SawLoad,
       return std::nullopt;
     auto Addr = traceTableBaseConst(Def->Inputs[0], Depth + 1, SawLoad,
                                     OriginSize, SawArithmetic);
-    if (!Addr)
+    // A PE header read observes the running image. Even when the loader
+    // maps the file headers read-only, folding e_lfanew here would rebase
+    // __ImageBase plus that offset onto a copy of the input headers.
+    if (!Addr || Img->imageBaseOffset(*Addr))
       return std::nullopt;
     const auto *Seg = Img->getSegmentFor(*Addr);
     if (!Seg || Seg->isWritable() || Seg->Data.empty())
@@ -6681,10 +6781,27 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
                             /*IncludeSymbolizedEvidence=*/true);
   auto pointerLanes = [&](const std::set<uint64_t> *KnownBases,
                           const std::vector<MedVar> *KnownTerms,
-                          bool SubtractKnownTerms) {
-    return analyzeIndexedPointerLane(
-        LoadAddress, Img, PtrSize,
-        [&](const MedVar &Value) { return lookupDef(Value); },
+                          bool SubtractKnownTerms,
+                          std::optional<va_t> LastDeclaredSlot = std::nullopt) {
+    bool LoopIndex = false;
+    const auto IndexDefinition = [&](const MedVar &Value) {
+      const MedOp *Def = lookupDef(Value);
+      if (Def || LoopIndex)
+        return Def;
+      if (const PhiNode *Phi = lookupPhi(Value)) {
+        // A missing incoming value must not turn a loop counter into a
+        // free input. The header still has a backedge in that case.
+        const MedBlock *Header = lookupPhiBlock(Phi);
+        LoopIndex =
+            !Header || llvm::is_contained(Header->Preds, Header->Id) ||
+            llvm::any_of(Phi->Args, [&](const auto &Arg) {
+              return phiIncomingIsRecurrent(*Phi, Arg.first, Arg.second);
+            });
+      }
+      return Def;
+    };
+    auto Lane = analyzeIndexedPointerLane(
+        LoadAddress, Img, PtrSize, IndexDefinition,
         [&](const MedVar &Value) {
           return traceIndexedLaneConstant(
               Value, [&](const MedVar &V) { return lookupDef(V); },
@@ -6715,7 +6832,12 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
             CurMedFunc, Result.Load, Img,
             [&](const MedVar &V) { return lookupDef(V); },
             [&](const MedVar &V) { return isStableNumericOffset(V); },
-            AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()));
+            AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()),
+        LastDeclaredSlot);
+    // Storage bounds alone say nothing about the iterations of a loop
+    // counter. Keep the actual slot roles and require the full call proof.
+    Lane.MayUseStorageBounds &= !LoopIndex;
+    return Lane;
   };
   if (!Domain.Complete || Domain.Seeds.empty()) {
     IndexedPointerLaneSummary Lane;
@@ -6731,7 +6853,17 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
         if (!Bases.Complete || Bases.Step || Bases.Seeds.empty())
           return IndexedPointerLaneSummary{};
         std::vector<MedVar> Terms{Term};
-        return pointerLanes(&Bases.Seeds, &Terms, SubtractTerm);
+        std::optional<va_t> LastDeclaredSlot;
+        if (AnalysisRecoveryForSource && Dbg && !RequirePointerWidth &&
+            Result.Load->Output.Size == PtrSize && !Result.ValueAdjustment &&
+            !SubtractTerm && BaseValue.isConst() && BaseValue.Size == PtrSize &&
+            Bases.Seeds.size() == 1 &&
+            *Bases.Seeds.begin() == BaseValue.ConstVal)
+          LastDeclaredSlot = lastDeclaredCallbackSlot(
+              *Dbg, *Img, *CurMedFunc, BaseValue.ConstVal, Term, PtrSize,
+              [&](const MedVar &V) { return lookupDef(V); });
+        return pointerLanes(&Bases.Seeds, &Terms, SubtractTerm,
+                            LastDeclaredSlot);
       };
       Lane = analyzeBaseAndTerm(AddressDef->Inputs[0], AddressDef->Inputs[1],
                                 AddressDef->Opcode == NdOp::INT_SUB);
@@ -6750,7 +6882,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
     if (StableTerms) {
       Domain.Seeds = Lane.Slots;
       Domain.Complete = true;
-      Result.UsedStorageBounds = Lane.UsedStorageBounds;
+      Result.MayUseStorageBounds = Lane.MayUseStorageBounds;
     }
   }
   if (!Domain.Complete || Domain.Seeds.empty()) {
@@ -6795,7 +6927,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
   if (!Domain.Step) {
     Result.Slots = Domain.Seeds;
   } else {
-    Result.UsedStorageBounds = !GuardedIterations;
+    Result.MayUseStorageBounds = !GuardedIterations;
     uint64_t BoundStart = RunStart;
     uint64_t BoundEnd = RunEnd;
     if (OwnerSection) {

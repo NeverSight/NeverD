@@ -10,18 +10,34 @@ section(".modinfo") static const
     char info[] = "vermagic=6.12.0-neverd\0name=guest_packet\0depends=";
 section(".gnu.linkonce.this_module") Word descriptor;
 
-// One LP64 layout. Only the fields used by the guest are declared.
+// Only the fields used by the guest are declared.
 struct Packet {
+#if defined(__i386__)
+  Byte prefix[84];
+#else
   Byte prefix[112];
+#endif
   unsigned len, data_len;
   Byte middle[68];
+#if defined(__i386__)
+  Byte *tail, *end;
+#else
   unsigned tail, end;
+#endif
   Byte *head, *data;
   Byte suffix[16];
 };
+#if defined(__i386__)
+_Static_assert(sizeof(struct Packet) == 192, "packet size");
+_Static_assert(__builtin_offsetof(struct Packet, tail) == 160, "tail offset");
+_Static_assert(__builtin_offsetof(struct Packet, data) == 172, "data offset");
+#define CURSOR(n) (frame + (n))
+#else
 _Static_assert(sizeof(struct Packet) == 232, "packet size");
 _Static_assert(__builtin_offsetof(struct Packet, tail) == 188, "tail offset");
 _Static_assert(__builtin_offsetof(struct Packet, data) == 208, "data offset");
+#define CURSOR(n) (n)
+#endif
 
 extern Byte *skb_put(struct Packet *, unsigned);
 extern Byte *skb_push(struct Packet *, unsigned);
@@ -37,8 +53,8 @@ Word guest_packet(Word mode) {
   pkt.data = frame + 8;
   pkt.len = 5;
   pkt.data_len = 0;
-  pkt.tail = 13;
-  pkt.end = sizeof(frame);
+  pkt.tail = CURSOR(13);
+  pkt.end = CURSOR(sizeof(frame));
   frame[8] = 0x59;
   switch (mode) {
   case 1:
@@ -68,7 +84,7 @@ Word guest_packet(Word mode) {
     return (Word)skb_pull(&pkt, 1);
   }
   Byte *at = skb_put(&pkt, 7);
-  if (at != frame + 13 || pkt.len != 12 || pkt.tail != 20)
+  if (at != frame + 13 || pkt.len != 12 || pkt.tail != CURSOR(20))
     return 1;
   *at = 0xa5;
   at = skb_push(&pkt, 8);
@@ -80,13 +96,13 @@ Word guest_packet(Word mode) {
     return 4;
   skb_trim(&pkt, 6);
   skb_trim(&pkt, 22);
-  if (pkt.len != 6 || pkt.tail != 8 || pkt.data != frame + 2)
+  if (pkt.len != 6 || pkt.tail != CURSOR(8) || pkt.data != frame + 2)
     return 5;
   // The linear prefix can move while fragment bytes stay untouched.
   pkt.data_len = 9;
   pkt.len += 9;
   if (skb_push(&pkt, 2) != frame || skb_pull(&pkt, 8) != frame + 8 ||
-      pkt.len != 9 || pkt.data_len != 9 || pkt.tail != 8)
+      pkt.len != 9 || pkt.data_len != 9 || pkt.tail != CURSOR(8))
     return 6;
   if (pkt.prefix[0] != 0x87 || pkt.suffix[15] != 0x21 || frame[8] != 0x59 ||
       frame[13] != 0xa5)

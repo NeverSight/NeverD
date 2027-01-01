@@ -13,6 +13,8 @@
 
 #include "FastFixedAddresses.h"
 #include "FastImageBytes.h"
+#include "FastPrototype.h"
+#include "SPU/FastSPUArguments.h"
 
 #include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
@@ -20,7 +22,9 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -672,9 +676,24 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     else
       type(Size);
   };
+  if (Image.Arch == Arch::SPU && !Space) {
+    // Addresses are offsets in the SPU local store. Separate host
+    // objects for adjacent saves would discard their common base.
+    Out->append("*(");
+    Type();
+    Out->append(" *)__spu_local_store(");
+    value(Address, PrecLowest);
+    Out->push_back(')');
+    return typed(Size, PrecUnary);
+  }
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
+    if (Slot != SlotBytes.end() && Slot->second.ArgumentInset) {
+      const unsigned Inset = Slot->second.ArgumentInset;
+      slot(Offset + Inset);
+      return typed(Size - Inset, PrecPrimary);
+    }
     // Bytes of an array of slots that overlap.
     if (Slot != SlotBytes.end() && Slot->second.Array) {
       const uint64_t Into =
@@ -1000,6 +1019,11 @@ FunctionPrinter::Shown FunctionPrinter::fit(size_t At, unsigned Size, Need N,
   case Need::Wide:
     Fits = T.Bytes >= naturalBytes(Size);
     break;
+  case Need::FlagWidth:
+    // Bytes describes the promoted type. An unsigned byte or halfword
+    // promotes to signed int, which need not be the width of the operand.
+    Fits = T.Bytes == Size && !T.Signed && T.Ext == Extension::Zero;
+    break;
   case Need::Signed:
     // A signed type that holds an unsigned reading of the value holds the
     // signed one too.
@@ -1049,14 +1073,14 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
     return T;
   }
   const size_t At = Out->size();
-  // The low bytes of a wider value read as signed: one cast cuts and
-  // reads.
-  if ((N == Need::Signed || N == Need::SignedWide) && !Named &&
-      Node.Kind == ValueKind::Operation && Node.Opcode == NdOp::SUBBYTES &&
-      Values.constantBits(Node.B) == 0 &&
+  // One cast both cuts the low bytes and gives them the required type.
+  if ((N == Need::Signed || N == Need::SignedWide ||
+       (N == Need::FlagWidth && Node.Size < naturalBytes(Node.Size))) &&
+      !Named && Node.Kind == ValueKind::Operation &&
+      Node.Opcode == NdOp::SUBBYTES && Values.constantBits(Node.B) == 0 &&
       (Node.Size == 1 || Node.Size == 2 || Node.Size == 4 || Node.Size == 8)) {
     const Shown T = value(Node.A, PrecUnary, lowWanted(Node.Size));
-    return cast(At, Out->size(), Node.Size, true, T);
+    return cast(At, Out->size(), Node.Size, N != Need::FlagWidth, T);
   }
   return fit(At, Node.Size, N, value(V, Parent));
 }
@@ -1677,6 +1701,9 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent,
 
 FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
                                              unsigned Low) {
+  // A sum binds tighter than a shift in C. Group both the shifted
+  // value and the count so that e.g. (x - 1) << n is unambiguous.
+  constexpr unsigned ShiftOperand = PrecAdditive + 1;
   const ValueNode &N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::None:
@@ -1697,6 +1724,19 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
       if (Delta) {
         Out->append(Delta < 0 ? " - " : " + ");
         decimal(Delta < 0 ? -static_cast<uint64_t>(Delta) : Delta);
+        Out->push_back(')');
+      }
+      return typed(N.Size, PrecPrimary);
+    }
+    if (Image.Arch == Arch::SPU) {
+      if (Offset)
+        Out->push_back('(');
+      Out->append("__spu_entry_word(");
+      decimal(spu::kStackRegister);
+      Out->append(", 0)");
+      if (Offset) {
+        Out->append(Offset < 0 ? " - 0x" : " + 0x");
+        hex(Offset < 0 ? -static_cast<uint64_t>(Offset) : Offset);
         Out->push_back(')');
       }
       return typed(N.Size, PrecPrimary);
@@ -1817,7 +1857,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     hex(All & ~Piece);
     Out->append(") | ");
     const size_t At = Out->size();
-    Shown TN = operand(N.B, Offset ? PrecShift : PrecBitOr + 1, Need::Zero);
+    Shown TN = operand(N.B, Offset ? ShiftOperand : PrecBitOr + 1, Need::Zero);
     if (Offset) {
       // Moved up inside the whole value's type where int would not hold
       // it.
@@ -1984,7 +2024,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = numberOperand(N.A, PrecShift, Cut ? Size : 0);
+    Shown T = numberOperand(N.A, ShiftOperand, Cut ? Size : 0);
     // C shifts in the left operand's type alone. Even a positive int
     // such as 1 cannot be shifted into its sign bit.
     if (T.Bytes < Natural)
@@ -1994,7 +2034,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
               promotedBits(Values, N.A, false) >= T.Bytes * 8u - CountLimit))
       T = cast(At, Out->size(), T.Bytes, false, T);
     Out->append(" << ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     return Close(Wrapped, Prec, Computed(T));
@@ -2007,15 +2047,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     if (Guarded)
       TestCount();
     const size_t At = Out->size();
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::Zero);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::Zero);
     // A narrower type shifts to the same number while the count stays
     // inside it.
     const std::optional<uint64_t> Count = Values.asConstant(N.B);
     if (T.Bytes < Natural && !(Count && *Count < T.Bytes * 8u))
       T = cast(At, Out->size(), N.Size, false, T);
     Out->append(" >> ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    operand(N.B, ShiftOperand, Need::Zero);
     if (Guarded)
       Out->append(" : 0");
     T.Ext = Extension::Zero;
@@ -2023,11 +2063,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
-    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                               : operand(N.A, PrecShift, Need::SignedWide);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                               : operand(N.A, ShiftOperand, Need::SignedWide);
     Out->append(" >> ");
     if (unsignedBound(Values, N.B) < Width) {
-      operand(N.B, PrecShift + 1, Need::Zero);
+      operand(N.B, ShiftOperand, Need::Zero);
     } else {
       // Past the width nothing is left but the sign, as after a shift by
       // one less than the width.
@@ -2170,7 +2210,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     }
     if (oddBytes(N.Size)) {
       const size_t At = Out->size();
-      operand(N.A, PrecShift, Need::Wide);
+      operand(N.A, ShiftOperand, Need::Wide);
       Out->append(" >> ");
       decimal(Offset * 8);
       Shown T = typed(Values.node(N.A).Size, PrecShift);
@@ -2181,7 +2221,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     Out->push_back('(');
     type(N.Size);
     Out->append(")(");
-    operand(N.A, PrecShift, Need::Wide);
+    operand(N.A, ShiftOperand, Need::Wide);
     Out->append(" >> ");
     decimal(Offset * 8);
     Out->push_back(')');
@@ -2225,8 +2265,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     const unsigned Prec = Alone ? PrecShift : PrecBitOr;
     const bool Wrapped = Open(Prec);
     const size_t At = Out->size();
-    Shown TH = pointerText(N.A) ? numberOperand(N.A, PrecShift)
-                                : operand(N.A, PrecShift, Need::Zero);
+    Shown TH = pointerText(N.A) ? numberOperand(N.A, ShiftOperand)
+                                : operand(N.A, ShiftOperand, Need::Zero);
     if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");
@@ -2276,7 +2316,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     decimal(N.Size * 8);
   }
   Out->push_back('(');
-  operand(N.A, PrecLowest, Need::Zero);
+  // The suffix names the flag's result width. A literal such as 1
+  // otherwise makes both byte and word additions look like int additions.
+  const bool Flag = N.Opcode == NdOp::INT_CARRY || N.Opcode == NdOp::INT_SOVF ||
+                    N.Opcode == NdOp::INT_SBOR;
+  operand(N.A, PrecLowest, Flag ? Need::FlagWidth : Need::Zero);
   if (N.B != NoValue) {
     Out->append(", ");
     operand(N.B, PrecLowest, Need::Zero);
@@ -3674,6 +3718,11 @@ llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
 }
 
 void FunctionPrinter::callee(const Statement &S) {
+  if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
+      S.A != NoValue) {
+    Out->append(spelledIntrinsic(intrinsicName(Intrinsic::SPUCallIndirect)));
+    return;
+  }
   if (S.A != NoValue) {
     // Without a mask the machine applies to the address anyway.
     Out->append("(*");
@@ -3729,6 +3778,13 @@ llvm::StringRef FunctionPrinter::jumpNote(va_t Target) const {
 }
 
 void FunctionPrinter::arguments(const Statement &S) {
+  if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
+      S.A != NoValue) {
+    Out->push_back('(');
+    value(S.A, PrecLowest);
+    Out->push_back(')');
+    return;
+  }
   const llvm::ArrayRef<Value> Operands = Body->operands(S);
   const ArgumentShape Shape = Flow->arguments(S);
   Out->push_back('(');
@@ -3873,6 +3929,19 @@ void FunctionPrinter::arguments(const Statement &S) {
       WordLeftOut = false;
     }
     Argument(V);
+  }
+  // A local SPU read sees the values prepared by this caller but
+  // cannot count registers passed through unchanged.
+  if (Image.Arch == Arch::SPU) {
+    const CalleeFacts *Known =
+        Flow->facts() && S.A == NoValue
+            ? Flow->facts()->find(S.Target, S.ThroughSlot)
+            : nullptr;
+    if (!Known || !Known->ArgumentsKnown) {
+      if (!First)
+        Out->push_back(' ');
+      Out->append("/* argument count unknown */");
+    }
   }
   Out->push_back(')');
 }
@@ -4151,9 +4220,14 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     break;
   case StatementKind::Intrinsic: {
     NameResults();
+    const auto Which = static_cast<Intrinsic>(S.Target);
+    // An entry register is a snapshot. A copy to the link can feed
+    // only the preferred word to a call, leaving no device lanes live.
+    if (Image.Arch == Arch::SPU && Which == Intrinsic::SPUEntryRegister &&
+        Results.empty())
+      break;
     indent();
     Assign(S.Size);
-    const auto Which = static_cast<Intrinsic>(S.Target);
     // A status register instruction keeps the register and the fields it
     // names as a number: it is written as the instruction itself, with the
     // word an MSR writes after it.
@@ -4233,6 +4307,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     for (size_t I = 0; I < Operands.size(); ++I) {
       if (I)
         Out->append(", ");
+      // A mapped address can also be a device offset or the next SPU
+      // PC. Keep this use numeric without changing other uses of the
+      // same constant, such as a pointer passed to a function.
+      if (Image.Arch == Arch::SPU &&
+          Values.node(Operands[I]).Kind == ValueKind::Constant) {
+        if (const auto Effect = spu::effect(Which);
+            Effect && I < Effect->wordInputs()) {
+          literal(Values.constantBits(Operands[I]));
+          continue;
+        }
+      }
       if (I == 0 && AsWide)
         pointerTo(Operands[0], Values.node(Operands[1]).Size, S.Space);
       else if (Values.node(Operands[I]).Size == 10)
@@ -7634,7 +7719,51 @@ void FunctionPrinter::narrowParameters() {
   }
 }
 
+void FunctionPrinter::stateStackParameters(const ArgumentShape &Told) {
+  // A compiler can fetch a narrow scalar as a word and discard the
+  // padding later. Every read must discard it, and the word must have
+  // no other use as storage.
+  const unsigned Word = Registers.stackWord();
+  llvm::ArrayRef<uint64_t> Read;
+  for (unsigned K = 0; K < Told.Stack; ++K) {
+    const unsigned Bytes = stackArgumentBytes(Told, K, Word);
+    if (Bytes >= Word || stackWordSkipped(Told, K))
+      continue;
+    const unsigned Inset = statedStackInset(Registers, *Stated, K, Bytes);
+    if (!Inset)
+      continue;
+    const int64_t At = Registers.StackArgumentsAtEntry + int64_t(K) * Word;
+    const auto Slot = SlotBytes.find(At);
+    if (Slot == SlotBytes.end())
+      continue;
+    auto &Use = Slot->second;
+    if (Use.Overlaps || Use.Span || Use.Stored || Use.Bytes != Word ||
+        Use.FirstLoad == UINT32_MAX)
+      continue;
+    if (Read.empty()) {
+      Read = Flow->stackLoadBytes(*Graph, *Body);
+      if (Read.empty())
+        return;
+    }
+    Use.ArgumentInset = static_cast<uint8_t>(Inset);
+  }
+  if (Read.empty())
+    return;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const auto &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || N.Aux || !Values.isStack(N.A))
+      continue;
+    auto &Use = SlotBytes.find(Values.stackOffset(N.A))->second;
+    if (Use.ArgumentInset &&
+        (!Read[V] || (Read[V] >> (Word - Use.ArgumentInset)) ||
+         (V < FloatOf.size() && FloatOf[V])))
+      Use.ArgumentInset = 0;
+  }
+}
+
 void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
+  if (Told.Stack && !Registers.LittleEndian)
+    stateStackParameters(Told);
   for (unsigned P = 0; P < Registers.IntegerArguments.size() &&
                        P < Told.Integers && P < Told.RegisterBytes.size();
        ++P) {
@@ -8454,6 +8583,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (S.Space != 0)
         continue;
       if (SlotUse *Use = Slot(S.A, S.Size)) {
+        Use->Stored |= !Flow->storesUnread(&S - B.Statements.data());
         // The slots each value is stored in whole: the text may read the
         // value as the slot it was just stored in.
         if (Values.node(S.B).Size == S.Size) {
@@ -8564,6 +8694,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
+  const SPUArguments Incoming = Image.Arch == Arch::SPU && !F.ShowEntryRegisters
+                                    ? spuArguments(Fl, G.Entry)
+                                    : SPUArguments{};
+  const bool Wider = Incoming.needsWiderSignature(Registers);
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
   bool Unprototyped = false;
@@ -8576,10 +8710,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Takes = Known->Arguments;
     if (!Known->Declared)
       refineArguments(Registers, Takes, Reads);
-  } else if (Fl.facts()) {
+  } else if (F.ShowEntryRegisters || Fl.facts()) {
     // A listing without a closed summary can show register reads, but
     // callers were given no fixed prototype for this entry.
-    Unprototyped = true;
+    Unprototyped = !Wider;
     Takes = {};
   }
   // The integer argument registers the heading lists, by position: the
@@ -8696,6 +8830,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       break;
   }
   Dry = false;
+  if (Image.Arch == Arch::SPU)
+    CellNamed.resize(Registers.CellCount);
   std::fill(CellNamed.begin(), CellNamed.end(), 0);
   CellAssigned.assign(Registers.CellCount, 0);
   CellTaken.assign(Registers.CellCount, 0);
@@ -8772,11 +8908,27 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // A function with a variable argument list names the ones its facts
   // count, then the variable ones. Where words on the stack are named too,
   // they come first.
-  forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
-                          [&](bool Floating, unsigned I) {
-                            Parameter(Floating ? Registers.FloatArguments[I]
-                                               : Registers.IntegerArguments[I]);
-                          });
+  if (Wider) {
+    for (unsigned I = 0; I < Incoming.Count; ++I) {
+      const uint32_t Cell = SPUArguments::firstWord(I);
+      if (!Incoming.Packed.test(I)) {
+        Parameter(Cell);
+        continue;
+      }
+      if (!First)
+        Text.append(", ");
+      First = false;
+      Text.append("unsigned __int128 ");
+      Text.append(registerName(Cell));
+      Text.append("_in");
+    }
+  } else
+    forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
+                            [&](bool Floating, unsigned I) {
+                              Parameter(Floating
+                                            ? Registers.FloatArguments[I]
+                                            : Registers.IntegerArguments[I]);
+                            });
   if (Variadic && Known->Arguments.Stack == 0)
     Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
@@ -8793,8 +8945,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!First)
         Text.append(", ");
       First = false;
-      const int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
+      int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
       unsigned Bytes = stackArgumentBytes(Known->Arguments, K, Word);
+      if (Stated && Bytes < Word && !Registers.LittleEndian) {
+        const unsigned Inset = statedStackInset(Registers, *Stated, K, Bytes);
+        // A read before a right-aligned parameter needs the whole
+        // containing word, including the bytes the declaration omits.
+        for (unsigned Byte = 0; Byte < Inset; ++Byte)
+          if (const auto Part = SlotBytes.find(At + Byte);
+              Part != SlotBytes.end() && !Part->second.ArgumentInset &&
+              (Part->second.Stored || Part->second.Span ||
+               Part->second.FirstLoad != UINT32_MAX)) {
+            Bytes = Word;
+            break;
+          }
+        if (Bytes < Word)
+          At += Inset;
+      }
       // As wide as the text reads it, where that is wider than is stated.
       if (Stated)
         if (const auto Use = SlotBytes.find(At); Use != SlotBytes.end())
@@ -8849,7 +9016,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
              !F.Gaps.empty())
     Text.append("    // Partial listing. Some instructions or successors are "
                 "unknown.\n");
-  if (Unprototyped)
+  if (F.ShowEntryRegisters)
+    Text.append("    // Partial listing. Prototype unknown. Saved words are "
+                "read from entry registers.\n");
+  else if (Unprototyped)
     Text.append(
         "    // Prototype unknown. Incoming registers are shown directly.\n");
   if (Protected)
@@ -8900,15 +9070,26 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (CellNamed[Cell] && !Parameters[Cell])
       FloatDeclared.push_back(Cell);
   });
+  // A quadword save may observe the incoming link and stack words even
+  // in a function with only scalar parameters. Keep that state explicit
+  // when the complete frame could not be proven private.
+  llvm::SmallVector<uint32_t, 8> SPUInputs;
+  if (Image.Arch == Arch::SPU)
+    forEachSet(CellNamed, [&](uint32_t Cell) {
+      if (Cell < spu::kRegisterCount * spu::kWordsPerRegister &&
+          !CellTaken[Cell] && Flow->liveIn(G.Entry, Cell))
+        SPUInputs.push_back(Cell);
+    });
   // And the registers it assigns, which are its variables: all but those
   // its heading takes and the floating ones.
   RegistersDeclared.clear();
   forEachSet(CellAssigned, [&](uint32_t Cell) {
-    if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]))
+    if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]) &&
+        !llvm::is_contained(SPUInputs, Cell))
       RegistersDeclared.push_back(Cell);
   });
   if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty() &&
-      TakenInPart.empty())
+      TakenInPart.empty() && SPUInputs.empty())
     return;
   llvm::sort(Declared, [](const DeclaredSlot &L, const DeclaredSlot &R) {
     return L.Offset < R.Offset;
@@ -8918,6 +9099,34 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   std::string &Declarations = InsertionScratch;
   Declarations.clear();
   Out = &Declarations;
+  for (uint32_t Cell : SPUInputs) {
+    Declarations.append("    ");
+    typeName(Declarations, Registers.cellBytes(Cell), /*Signed=*/false);
+    Declarations.push_back(' ');
+    Declarations.append(registerName(Cell));
+    if (Incoming.packedWord(Cell)) {
+      const unsigned Lane = Cell % spu::kWordsPerRegister;
+      const unsigned Shift =
+          (spu::kWordsPerRegister - 1 - Lane) * spu::kWordBytes * kBitsPerByte;
+      Declarations.append(" = (uint32_t)");
+      if (Shift)
+        Declarations.push_back('(');
+      Declarations.append(registerName(Cell - Lane));
+      Declarations.append("_in");
+      if (Shift) {
+        Declarations.append(" >> ");
+        decimal(Shift);
+        Declarations.push_back(')');
+      }
+      Declarations.append(";\n");
+      continue;
+    }
+    Declarations.append(" = __spu_entry_word(");
+    decimal(Cell / spu::kWordsPerRegister);
+    Declarations.append(", ");
+    decimal(Cell % spu::kWordsPerRegister);
+    Declarations.append(");\n");
+  }
   // The registers of one width share a line, in the order of the first of
   // each width.
   for (size_t I = 0; I < RegistersDeclared.size(); ++I) {

@@ -198,8 +198,15 @@ private:
   QList<QJsonObject> Messages, WrappedMessages;
   QString LastOutputRate;
   bool OutputRateDirty = true;
-  std::vector<size_t> MessageOffsets;
-  std::vector<Line> Transcript;
+  struct TranscriptLayout {
+    std::vector<std::vector<Line>> Blocks;
+    std::vector<size_t> Offsets;
+    size_t Rows = 0;
+
+    size_t size() const { return Rows; }
+    size_t messageAt(size_t row) const;
+    const Line &operator[](size_t row) const;
+  } Transcript;
   int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;
   bool TranscriptDirty = true, Follow = true;
   qsizetype ExpandedMessage = -1;
@@ -220,6 +227,22 @@ private:
     std::vector<size_t> Items;
   };
   std::vector<Choice> Choices;
+  struct ConversationIndex {
+    struct Position {
+      qsizetype Message, Offset;
+      int Row;
+    };
+    QString Language;
+    QVariantMap Plan;
+    bool Showing = false;
+    std::vector<Choice> Entries;
+    std::vector<Position> Positions;
+    std::optional<QString> Query;
+    std::vector<size_t> Results;
+    int LastPrompt = 0;
+  };
+  std::optional<ConversationIndex> MapIndex;
+  QString EmptyChoices;
   // Freeze the listed file names until the user expands a directory. A
   // filter (including a pasted location) must never crawl the project.
   std::optional<QHash<QString, size_t>> ListedFiles;
@@ -269,7 +292,7 @@ private:
   struct PassageSource {
     QString Title;
     Action Reopen;
-    QString Message = {};
+    QVariantMap Message = {};
     qsizetype Offset = 0;
   };
   using Cell = std::pair<qsizetype, qsizetype>;
@@ -351,6 +374,7 @@ private:
   int ModelListRequest = 0;
   bool FetchingModels = false, ReplaceDefaultUrl = false;
   QVariantMap ProviderConfig;
+  QVariantMap ProviderPassage;
   QString ProviderMcp, AdvisorAnswer;
   bool CheckingConnection = false, CheckingContext = false,
        CheckingSubscription = false, SelectingAdvisor = false;
@@ -423,6 +447,8 @@ private:
   Element sectionTabs(int width);
   void languages();
   void provider(QVariantMap settings = {});
+  void configureDraftModel();
+  void closeProvider();
   void editProvider(Event event);
   void browseModels();
   void stopModelList();
@@ -481,7 +507,7 @@ private:
   void executeChoice(size_t index);
   bool handleCommand(Event event);
   void restoreSlashDraft();
-  std::vector<size_t> matches() const;
+  std::vector<size_t> matches();
   void buildSections();
 
   // Conversation picker, side chats, drafts and queued messages.
@@ -492,6 +518,11 @@ private:
   void archive();
   void deleteSession(QVariantMap project, QVariantMap session);
   void openSession(const QString &project, const QString &id);
+  void relatedChats(QString query);
+  void conversationMap(QString query);
+  void buildConversationMap();
+  void mapReply(qsizetype row, const QString &turn,
+                const QHash<QString, QStringList> &steps);
   void togglePin();
   void exportChat(QString fileName = {});
   void sideChats();
@@ -538,6 +569,7 @@ private:
 
   // Message actions, history, reply navigation and copy.
   void messagePicker(QString mode = {}, QString query = {});
+  void messageDetails(const QVariantMap &row);
   void messageActions(QVariantMap message);
   void replyActions(const QVariantMap &message);
   qsizetype replyAfter(qsizetype input) const;
@@ -553,11 +585,39 @@ private:
   void outline(QVariantMap message);
   void jumpTo(const QVariantMap &message, qsizetype position = 0,
               qsizetype length = 0);
+  void jumpToRow(qsizetype row, qsizetype position, qsizetype length);
   void editMessage(QVariantMap message);
   void copyText(const QString &text, Action back = {});
   void copyReply(QString index);
   void quoteSelection(QVariantMap message);
+  void attachQuote(const QVariantMap &message, const QString &title,
+                   const QString &text, qsizetype start);
+  void locateQuote(QVariantMap anchor, const QString &title, Action back);
   void quoteMatches(QVariantMap message, QString quote, qsizetype from = 0);
+
+  // An independent question belongs to one message version. The workspace
+  // runtime owns its draft and history, separately from the main composer.
+  QVariantMap FollowUp;
+  struct FollowUpSection {
+    LineKind Kind;
+    QString Text;
+  };
+  std::vector<FollowUpSection> FollowUpSections;
+  QTimer SaveFollowUp;
+  bool canAskSeparately(const QVariantMap &message) const;
+  void askSeparately(const QVariantMap &message, qsizetype start,
+                     const QString &text);
+  void openFollowUp(const QVariantMap &anchor);
+  void showFollowUp(QVariantMap thread);
+  void updateFollowUp(const QVariantMap &thread);
+  void followUpActions();
+  static QStringList followUpEditorKeys();
+  void editFollowUp(QVariantMap thread);
+  bool saveFollowUp();
+  void rememberFollowUp();
+  void recoverFollowUps();
+  static QString followUpLabel(const QJsonObject &message);
+  void followUpEntry(const QJsonObject &message, const QString &prefix = {});
 
   // Tool execution and turn usage.
   void execution(const QString &run, bool failedOnly = false);

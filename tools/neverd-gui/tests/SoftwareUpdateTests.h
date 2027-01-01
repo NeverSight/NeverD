@@ -15,6 +15,8 @@ private slots:
   void checkingAndCurrentDoNotShowAnEmptyNotesPane();
   void failedCheckKeepsTheShortReasonBesideTheVersion();
   void dialogShowsNewerReleaseFromLocalManifest();
+  void releaseNotesFitWrappedText_data();
+  void releaseNotesFitWrappedText();
   void dialogFallsBackToReleasesApi();
   void skipPersistsTheOfferedTag();
   void downloadDirectoryUsesTheUserUpdateCache();

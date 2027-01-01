@@ -7,7 +7,6 @@
 class QListWidget;
 class QListWidgetItem;
 class QMenu;
-class QPushButton;
 
 namespace neverd::gui {
 
@@ -47,6 +46,7 @@ protected:
   void showEvent(QShowEvent *event) override;
 
 private:
+  void fitActions();
   void choose(Start start);
   void chooseNew();
   void loadSelected();
@@ -54,11 +54,11 @@ private:
   void clearHistory();
   void showRecentMenu(const QPoint &globalPosition, QListWidgetItem *item);
   void fillRecent();
+  void translateRecent();
 
   FilePicker pickFile_;
   QWidget *side_ = nullptr;
   QListWidget *recent_ = nullptr;
-  QPushButton *previous_ = nullptr;
   QWidget *dropTarget_ = nullptr;
   Start start_ = Start::None;
   QString file_;

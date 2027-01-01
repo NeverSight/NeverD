@@ -177,17 +177,23 @@ linuxScanArguments(llvm::ArrayRef<uint16_t> Format) {
   return std::vector<TypeRef>(Count, NdType::makePtr(NdType::makeVoid()));
 }
 
-static std::optional<std::vector<TypeRef>>
+namespace {
+
+enum class FormatDialect { Default, Win64, LinuxPrint, LinuxScan };
+
+std::optional<std::vector<TypeRef>>
 formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                     SourceCallTypeHint::FormatSyntax Syntax,
-                    unsigned LinuxWordBytes = 0, bool Scan = false) {
+                    FormatDialect Dialect = FormatDialect::Default,
+                    unsigned LinuxWordBytes = 0) {
   if (Format.size() >
           ::neverd::limits::loader::
               kObjCFormattedCallsObjcFormatArgumentTypesFormatSizeLimit ||
       llvm::is_contained(Format, uint16_t(0)))
     return std::nullopt;
-  if (Scan)
+  if (Dialect == FormatDialect::LinuxScan)
     return linuxScanArguments(Format);
+  const bool Win64 = Dialect == FormatDialect::Win64;
   if (Syntax == SourceCallTypeHint::FormatSyntax::Predicate) {
     auto Tokens = predicateConversions(Format);
     return Tokens ? objcFormatArgumentTypes(*Tokens) : std::nullopt;
@@ -215,7 +221,10 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
       return 0;
     }
     ++Cursor;
-    return !LinuxWordBytes && N && N <= 64 ? std::optional(N) : std::nullopt;
+    if (Dialect != FormatDialect::Default || !N ||
+        N > limits::kMaxBoundSourceCallArgs)
+      return std::nullopt;
+    return N;
   };
   auto Argument = [&](unsigned Position, TypeRef Type) {
     Positional |= Position != 0;
@@ -224,7 +233,7 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
       return false;
     if (!Position)
       Position = ++Sequential;
-    if (Position > 64)
+    if (Position > limits::kMaxBoundSourceCallArgs)
       return false;
     auto [It, Added] = Types.emplace(Position, Type);
     return Added || equalSourceTypes(It->second, Type);
@@ -250,7 +259,7 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
     if (!P)
       return std::nullopt;
     while (Peek() && Peek() < 128 &&
-           llvm::StringRef("-+ #0'").contains(char(Peek())))
+           llvm::StringRef(Win64 ? "-+ #0" : "-+ #0'").contains(char(Peek())))
       ++Cursor;
     if (!Width())
       return std::nullopt;
@@ -274,7 +283,10 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
     if (llvm::StringRef("diouxX").contains(char(Conversion))) {
       if (LinuxWordBytes ? (Length == "j" || Length == "q") : Length == "L")
         return std::nullopt;
-      const bool Narrow = Length.empty() || Length == "h" || Length == "hh";
+      if (Win64 && Length == "q")
+        return std::nullopt;
+      const bool Narrow = Length.empty() || Length == "h" || Length == "hh" ||
+                          (Win64 && Length == "l");
       const bool Native =
           LinuxWordBytes && (Length == "l" || Length == "z" || Length == "t");
       Type = NdType::makeInt(Narrow   ? 4
@@ -283,7 +295,7 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                              Conversion == 'd' || Conversion == 'i' ||
                                  Length == "h" || Length == "hh");
     } else if (llvm::StringRef("aAeEfFgG").contains(char(Conversion))) {
-      if (LinuxWordBytes || (!Length.empty() && Length != "l"))
+      if (Win64 || LinuxWordBytes || (!Length.empty() && Length != "l"))
         return std::nullopt;
       Type = NdType::makeFloat(8);
     } else if (Conversion == 'c' || (!Printf && Conversion == 'C')) {
@@ -316,6 +328,23 @@ formatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
   return Result;
 }
 
+} // namespace
+
+std::optional<std::vector<TypeRef>>
+win64PrintfArgumentTypes(const BinaryImage &Image, va_t FormatAddress) {
+  if (Image.Arch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+      !FormatAddress)
+    return std::nullopt;
+  const Section *Section = Image.getSectionFor(FormatAddress);
+  if (!Section || Section->IsImageHeader || Section->isDebugInfo())
+    return std::nullopt;
+  const auto Format = readImmutableCFormat(Image, FormatAddress);
+  if (!Format || Image.hasBytePatchIn(FormatAddress, Format->size() + 1))
+    return std::nullopt;
+  return formatArgumentTypes(*Format, SourceCallTypeHint::FormatSyntax::Printf,
+                             FormatDialect::Win64);
+}
+
 std::optional<std::vector<TypeRef>>
 objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                         SourceCallTypeHint::FormatSyntax Syntax) {
@@ -332,8 +361,9 @@ linuxFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format, unsigned WordBytes,
                          bool Scan) {
   if (WordBytes != 4 && WordBytes != 8)
     return std::nullopt;
-  return formatArgumentTypes(Format, SourceCallTypeHint::FormatSyntax::Printf,
-                             WordBytes, Scan);
+  return formatArgumentTypes(
+      Format, SourceCallTypeHint::FormatSyntax::Printf,
+      Scan ? FormatDialect::LinuxScan : FormatDialect::LinuxPrint, WordBytes);
 }
 
 std::optional<SourceCallTypeHint>

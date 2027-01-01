@@ -439,6 +439,25 @@ TEST(AArch64FunctionDiscovery, KernelPrefixAfterANonReturningCall) {
   EXPECT_FALSE(Returning.contains(24));
 }
 
+TEST(AArch64FunctionDiscovery, UnindexedFrameRequiresAnAdjacentReturn) {
+  // A region missing from the index can contain complete adjacent functions.
+  // A gap, padding or a fallthrough alone cannot prove an entry.
+  std::vector<uint32_t> Words = {kNop, kRet,     kFramePush, kFramePop,
+                                 kRet, kPaciasp, kAutiasp,   kRet};
+  const auto Found = [&] { return rawEntries(Words, 0, {0, 20}).contains(8); };
+  for (uint32_t Return : {kRet, 0xd65f0bffu, 0xd65f0fffu}) {
+    Words[1] = Return; // ret, retaa, retab
+    EXPECT_TRUE(Found());
+  }
+  for (uint32_t Other : {0u, kNop, kMovX0One, 0xd4200000u, 0x14000001u}) {
+    Words[1] = Other; // UDF, nop, setup, brk, branch to the save
+    EXPECT_FALSE(Found());
+  }
+  Words[1] = kRet;
+  Words[0] = 0xb4000040; // cbz x0,8 keeps the save in its caller
+  EXPECT_FALSE(Found());
+}
+
 TEST(AArch64FunctionDiscovery, KernelInteriorFrameNeedsIndependentEvidence) {
   std::vector<uint32_t> Words = {kRet, 0, kFramePush, kMovX0One, kRet};
   EXPECT_FALSE(rawEntries(Words, 0, {0, 12}).contains(8));

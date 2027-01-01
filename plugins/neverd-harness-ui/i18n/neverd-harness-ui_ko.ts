@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2밀리초</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>따로 질문</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>추가 질문</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>추가 질문: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>추가 질문 초안 이어 쓰기</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -764,6 +780,14 @@
     <message>
         <source>Copy</source>
         <translation>복사</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>관련 대화</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>같은 참조가 있는 다른 대화가 없습니다</translation>
     </message>
 </context>
 <context>
@@ -1476,6 +1500,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>목표가 예산 또는 라운드 한도에 도달했습니다. 먼저 목표 설정을 조정하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>이 구절에 대해 질문…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>닫기 (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>인용문과 추가 문답만 전송하며 기본 대화와 분리됩니다.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>원문 없음 · 저장된 인용문</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>최신 답변을 기본 대화에 인용</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>추가 질문 보내기</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>추가 질문 중지</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>답변 중…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>현재 선택 영역 사용</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>다음 인용문</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>이전 인용문</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>인용문 삭제</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>원문 보기</translation>
     </message>
 </context>
 </TS>

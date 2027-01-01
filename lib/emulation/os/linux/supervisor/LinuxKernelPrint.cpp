@@ -585,8 +585,6 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       return Requested.takeError();
     return ModuleRequests.consume(uint8_t(*Wait), *Requested);
   }
-  if (Name.starts_with("seq_") || Name == "__seq_puts")
-    return appendSeqFile(*this, CPU, Name, Next);
   const bool DRMDevice = Name == "__drm_dev_dbg";
   const bool DRM = Name == "___drm_dbg" || DRMDevice;
   const bool Debug =

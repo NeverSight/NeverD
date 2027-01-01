@@ -395,7 +395,8 @@ static int realMain(int Argc, char *Argv[]) {
 
   // Extraction modes reserve stdout for the requested data, including
   // when an error leaves no data to emit.
-  const bool QuietLoad = JsonOutput || (HeadersCmd && headersExtractPayload());
+  const bool QuietLoad = JsonOutput || (DecompileCmd && InlineAssembly) ||
+                         (HeadersCmd && headersExtractPayload());
   if (!QuietLoad) {
     sayLoading(Path);
     neverd_session_set_load_progress(Sess, showLoadProgress, nullptr);

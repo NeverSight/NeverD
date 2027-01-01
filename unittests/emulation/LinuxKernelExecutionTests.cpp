@@ -181,6 +181,12 @@ protected:
     EXPECT_TRUE(Sym->has_value()) << Name;
     return Sym->value_or(0);
   }
+  void writeGuestWord(uint8_t *At, uint64_t Value) const {
+    if (GetParam().ISA == GuestArchitecture::X86)
+      write32le(At, uint32_t(Value));
+    else
+      write64le(At, Value);
+  }
   uint64_t word(ExecutionRun &R, uint64_t Address) const {
     const bool I386 = GetParam().ISA == GuestArchitecture::X86;
     auto Data = R.readMemory(Address, I386 ? 4 : 8);
@@ -221,7 +227,27 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkIdleUSBRequest();
+  void checkSeqFile();
+  void checkSeqFileRefusals();
+  void checkMutexInit();
+  void checkMutexOwner();
+  void checkNestedMutex();
+  void checkMutexRefusals();
+  void checkPacketCursors();
+  void checkPacketCursorRefusals();
+  void checkPacketQueues();
+  void checkPacketQueueRefusals();
+  void checkWaitEvent();
+  void checkWaitQueueRefusals();
+  void checkCompletionCounts();
+  void checkCompletionTimeouts();
+  void checkCompletionRefusals();
   void checkPlainSpinlocks();
+  void checkSpinlockIRQs();
+  void checkSpinlockEntry();
+  void checkSpinlockRefusals();
+  void checkRWLockIRQs();
   void checkRWLocks();
   void checkACPIBus();
   void checkRandomBytes();
@@ -235,6 +261,7 @@ protected:
   void checkTaint();
   void checkLockdown();
   void checkTargetFabrics();
+  void checkIRQActions();
   void checkIRQDomains();
   void checkTimerWheel();
   void checkDynamicDebug();
@@ -5640,6 +5667,12 @@ TEST_P(LinuxKernelExecution, SysfsUsesKernelPagesAndOneOptionalNewline) {
 }
 
 TEST_P(LinuxKernelExecution, SeqFileAppendsGuestBytesAndMarksOverflow) {
+  checkSeqFile();
+}
+
+TEST_P(LinuxI386Execution, SeqFileCombinesRegparmAndCdecl) { checkSeqFile(); }
+
+void LinuxKernelExecution::checkSeqFile() {
   for (const char *Fixture : {"seq-O0.ko", "seq-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(Fixture, R"(,"symbol":"guest_seq")");
@@ -5660,6 +5693,14 @@ TEST_P(LinuxKernelExecution, SeqFileAppendsGuestBytesAndMarksOverflow) {
 }
 
 TEST_P(LinuxKernelExecution, SeqFileRejectsInvalidBuffersAndFormats) {
+  checkSeqFileRefusals();
+}
+
+TEST_P(LinuxI386Execution, SeqFileRejectsInvalidBuffersAndFormats) {
+  checkSeqFileRefusals();
+}
+
+void LinuxKernelExecution::checkSeqFileRefusals() {
   unsigned Mode = 0;
   for (const char *Why :
        {"buffer or count", "buffer or count", "buffer or count",
@@ -6893,6 +6934,98 @@ void LinuxKernelExecution::checkTargetFabrics() {
   }
 }
 
+TEST_P(LinuxKernelExecution, IRQActionsRetainCallbacksAndReleaseKeys) {
+  checkIRQActions();
+}
+TEST_P(LinuxI386Execution, IRQActionsRetainCallbacksAndReleaseKeys) {
+  checkIRQActions();
+}
+
+void LinuxKernelExecution::checkIRQActions() {
+  auto Create = [&](const char *File, unsigned Mode, unsigned FirstError = 0,
+                    unsigned SecondError = 0) {
+    std::string Fields = R"(,"symbol":"guest_irq_action","arguments":[)";
+    Fields += std::to_string(Mode) + R"(],"driver_registrations":[)";
+    Fields +=
+        R"({"irq_action":"sensor","irq":17,"handler":"status_irq",)"
+        R"("thread_fn":"sample_irq","flags":8321,"dev_id_symbol":"cookie","errno":)";
+    Fields += std::to_string(FirstError) + "}";
+    if (!FirstError) {
+      Fields += R"(,{"irq_action":"second","irq":17,"thread_fn":"sample_irq",)"
+                R"("device":"0x41000400","flags":)";
+      Fields += Mode == 8 ? "8322" : "8321";
+      Fields += Mode == 9 ? R"(,"dev_id_symbol":"cookie")"
+                          : R"(,"dev_id":"0x42000400")";
+      Fields += R"(,"errno":)" + std::to_string(SecondError) + "}";
+    }
+    return create(File, Fields + "]");
+  };
+  for (auto File : {"irq_action-O0.ko", "irq_action-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Error : {0u, 12u, 16u}) {
+      SCOPED_TRACE(Error);
+      auto Scene =
+          Create(File, 0, Error == 16 ? Error : 0, Error == 12 ? Error : 0);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      const auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Error == 16   ? "0x3"
+                                                : Error == 12 ? "0x5"
+                                                              : "0x2A");
+      const auto &Drivers = *Root.getObject("driver_registrations");
+      EXPECT_EQ(Drivers.getString("active"), "0x0");
+      const auto &Rows = *Drivers.getArray("records");
+      ASSERT_EQ(Rows.size(), Error == 16 ? 1u : 2u);
+      const auto &First = *Rows.front().getAsObject();
+      EXPECT_EQ(First.getString("status"), Error == 16 ? "failed" : "released");
+      EXPECT_EQ(First.getString("handler_address"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "status_irq")));
+      EXPECT_EQ(First.getString("dev_id"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "cookie")));
+      EXPECT_EQ(First.getString("name_address"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "primary_name")));
+      if (Error == 16)
+        continue;
+      EXPECT_EQ(First.getInteger("release_order"), Error ? 1 : 2);
+      const auto &Second = *Rows.back().getAsObject();
+      EXPECT_EQ(Second.getString("status"), Error ? "failed" : "released");
+      EXPECT_EQ(Second.getString("device"), "0x41000400");
+      EXPECT_FALSE(Second.get("handler"));
+      EXPECT_EQ(Second.getString("thread_fn_address"),
+                First.getString("thread_fn_address"));
+      if (!Error)
+        EXPECT_EQ(Second.getInteger("release_order"), 1);
+    }
+  }
+  const char *Errors[] = {"",
+                          "callback mismatch",
+                          "flags or dev_id mismatch",
+                          "name mismatch",
+                          "no matching active",
+                          "flags or dev_id mismatch",
+                          "no matching active",
+                          "no matching active",
+                          "incompatible active",
+                          "incompatible active"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("irq_action-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Drivers =
+        *Snapshot.getAsObject()->getObject("driver_registrations");
+    EXPECT_EQ(Drivers.getString("active"), Mode < 4    ? "0x0"
+                                           : Mode == 6 ? "0x2"
+                                                       : "0x1");
+  }
+}
+
 TEST_P(LinuxKernelExecution, IRQHierarchyRetainsNodeAndPrivateData) {
   checkIRQDomains();
 }
@@ -7419,12 +7552,24 @@ void LinuxKernelExecution::checkSimpleLED() {
 }
 
 TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
+  checkIdleUSBRequest();
+}
+
+TEST_P(LinuxI386Execution, IdleUSBRequestTracksReferencesAndArray) {
+  checkIdleUSBRequest();
+}
+
+void LinuxKernelExecution::checkIdleUSBRequest() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const auto Sizes = I386 ? std::vector<unsigned>{132, 124}
+                          : std::vector<unsigned>{184, 192, 216, 224};
+  const unsigned Primary = Sizes.front();
   for (const char *File : {"urb-O0.ko", "urb-O2.ko"}) {
     SCOPED_TRACE(File);
-    for (unsigned Size : {184u, 192u, 216u, 224u}) {
+    for (unsigned Size : Sizes) {
       SCOPED_TRACE(Size);
       for (unsigned Mode = 0; Mode <= 8; ++Mode) {
-        if (Size != 184 && Mode)
+        if (Size != Primary && Mode)
           continue;
         SCOPED_TRACE(Mode);
         auto Scene = create(
@@ -7433,7 +7578,7 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
                 std::to_string(Mode) + "," + std::to_string(Size) +
                 R"(],"heap":{"size":4096,"fill":165},"usb_urb_size":)" +
                 std::to_string(Size),
-            (!Mode && Size == 184)
+            (!Mode && Size == Primary)
                 ? R"({"instruction_quantum":1,"actions_per_run":1,"limits":{"instructions":3000}})"
                 : "{}");
         ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
@@ -7461,7 +7606,7 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
           ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
           auto Snapshot = report(*Scene);
           auto *O = Snapshot.getAsObject();
-          if (!Mode && Size == 184)
+          if (!Mode && Size == Primary)
             EXPECT_TRUE(Shared);
           EXPECT_EQ(O->getString("return_value"), Mode ? "0x7" : "0x2A");
           auto *Pool = O->getObject("usb_urbs");
@@ -7477,8 +7622,11 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
       }
     }
   }
-  for (auto Bad : {R"(,"usb_urb_size":184)",
-                   R"(,"usb_urb_size":200,"heap":{"size":4096,"fill":0})"}) {
+  for (auto Bad :
+       {I386 ? R"(,"usb_urb_size":132)" : R"(,"usb_urb_size":184)",
+        I386 ? R"(,"usb_urb_size":184,"heap":{"size":4096,"fill":0})"
+             : R"(,"usb_urb_size":132,"heap":{"size":4096,"fill":0})",
+        R"(,"usb_urb_size":200,"heap":{"size":4096,"fill":0})"}) {
     auto Scene = create("urb-O2.ko", Bad);
     ASSERT_FALSE(bool(Scene));
     llvm::consumeError(Scene.takeError());
@@ -7517,8 +7665,6 @@ void LinuxKernelExecution::checkKernelThread() {
   for (const char *File : {"thread-O0.ko", "thread-O2.ko"}) {
     SCOPED_TRACE(File);
     for (unsigned Mode : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
-      if (Mode == 3 && Small)
-        continue;
       SCOPED_TRACE(Mode);
       const auto Fields = Entry(Mode) + (Mode == 7   ? Thread + "12}"
                                          : Mode == 2 ? Thread + "0" + Task + "}"
@@ -8877,14 +9023,25 @@ TEST_P(LinuxKernelExecution, GuestInterruptMaskRoundTripsWithoutHelpers) {
   }
 }
 
+constexpr char PacketLayoutI386[] =
+    R"(,"sk_buff_layout":{"size":192,"len":84,"data_len":88,"tail":160,"end":164,"head":168,"data":172})";
 constexpr char PacketLayout[] =
     R"(,"sk_buff_layout":{"size":232,"len":112,"data_len":116,"tail":188,"end":192,"head":200,"data":208})";
 
 TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
+  checkPacketCursors();
+}
+
+TEST_P(LinuxI386Execution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
+  checkPacketCursors();
+}
+
+void LinuxKernelExecution::checkPacketCursors() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene =
-        create(Fixture, std::string(PacketLayout) +
+        create(Fixture, std::string(Small ? PacketLayoutI386 : PacketLayout) +
                             R"(,"symbol":"guest_packet","arguments":[0])");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
@@ -8892,11 +9049,11 @@ TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
     auto Snapshot = report(*Scene);
     auto &O = *Snapshot.getAsObject();
     EXPECT_EQ(O.getString("return_value"), "0x2A");
-    EXPECT_EQ(O.getString("helper_bytes"), "0x108");
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0xC8" : "0x108");
     const auto *Layout = O.getObject("sk_buff_layout");
     ASSERT_TRUE(Layout);
-    EXPECT_EQ(Layout->getInteger("tail"), 188);
-    EXPECT_EQ(Layout->getInteger("data"), 208);
+    EXPECT_EQ(Layout->getInteger("tail"), Small ? 160 : 188);
+    EXPECT_EQ(Layout->getInteger("data"), Small ? 172 : 208);
     const auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("skb_put"), "0x1");
@@ -8907,6 +9064,15 @@ TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
 }
 
 TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
+  checkPacketCursorRefusals();
+}
+
+TEST_P(LinuxI386Execution, PacketCursorRejectsIncompleteOrInvalidState) {
+  checkPacketCursorRefusals();
+}
+
+void LinuxKernelExecution::checkPacketCursorRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto [Mode, Why] : {std::pair{"1", "tailroom"},
                            {"2", "headroom"},
                            {"3", "fragmented data"},
@@ -8917,9 +9083,9 @@ TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
                            {"8", "data_len exceeds len"}}) {
     SCOPED_TRACE(Mode);
     auto Scene =
-        create("skb-O2.ko", std::string(PacketLayout) +
-                                R"(,"symbol":"guest_packet","arguments":[)" +
-                                Mode + "]");
+        create("skb-O2.ko",
+               std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                   R"(,"symbol":"guest_packet","arguments":[)" + Mode + "]");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
@@ -8932,6 +9098,15 @@ TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
   EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
   EXPECT_NE(Stop.Diagnostic.find("sk_buff_layout"), std::string::npos);
   EXPECT_EQ(report(*Missing).getAsObject()->getString("helper_bytes"), "0x0");
+  if (Small) {
+    auto Bad = create(
+        "skb-O2.ko",
+        R"(,"sk_buff_layout":{"size":192,"len":84,"data_len":88,"tail":160,"end":164,"head":168,"data":170})");
+    ASSERT_FALSE(bool(Bad));
+    EXPECT_NE(llvm::toString(Bad.takeError()).find("sk_buff_layout"),
+              std::string::npos);
+    return;
+  }
   for (
       auto Field :
       {R"(,"sk_buff_layout":{})",
@@ -8995,6 +9170,14 @@ TEST_P(LinuxKernelExecution, PacketCursorChecksRoomBeforeWritingEitherField) {
 }
 
 TEST_P(LinuxKernelExecution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
+  checkPacketQueues();
+}
+
+TEST_P(LinuxI386Execution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
+  checkPacketQueues();
+}
+
+void LinuxKernelExecution::checkPacketQueues() {
   for (auto Fixture : {"skb_queue-O0.ko", "skb_queue-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(
@@ -9025,17 +9208,33 @@ TEST_P(LinuxKernelExecution, PacketQueuesPreservePayloadLinksAndInterruptMask) {
 }
 
 TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
+  checkPacketQueueRefusals();
+}
+
+TEST_P(LinuxI386Execution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
+  checkPacketQueueRefusals();
+}
+
+void LinuxKernelExecution::checkPacketQueueRefusals() {
   // Head at 0, three packets at 64, 128 and 192, detached node at 256.
   constexpr auto A = HeapBase + 64, B = HeapBase + 128, C = HeapBase + 192;
   constexpr auto Detached = HeapBase + 256;
   std::vector<uint8_t> Good(288, 0xa5);
+  const unsigned W = GetParam().ISA == GuestArchitecture::X86 ? 4 : 8;
+  const unsigned Length = 2 * W;
+  auto Write = [W](uint8_t *Out, uint64_t Value) {
+    if (W == 4)
+      write32le(Out, uint32_t(Value));
+    else
+      write64le(Out, Value);
+  };
   auto Link = [&](unsigned Offset, uint64_t Next, uint64_t Prev) {
-    write64le(Good.data() + Offset, Next);
-    write64le(Good.data() + Offset + 8, Prev);
+    Write(Good.data() + Offset, Next);
+    Write(Good.data() + Offset + W, Prev);
   };
   Link(0, A, C);
-  write32le(Good.data() + 16, 3);
-  write32le(Good.data() + 20, 0);
+  write32le(Good.data() + Length, 3);
+  write32le(Good.data() + Length + 4, 0);
   Link(64, B, HeapBase);
   Link(128, C, A);
   Link(192, HeapBase, B);
@@ -9051,7 +9250,7 @@ TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
     auto &R = *Scene->Run;
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     auto Bytes = Good;
-    write64le(Bytes.data() + Offset, Value);
+    Write(Bytes.data() + Offset, Value);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9065,20 +9264,89 @@ TEST_P(LinuxKernelExecution, PacketQueueRejectsInvalidLinksBeforeAnyStore) {
     EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
-  Reject(0, Detached, 16, 0x100000003ULL, "uncontended");
-  Reject(1, Detached, 16, UINT32_MAX, "length overflow");
-  Reject(1, A, 16, 3, "detached");
-  Reject(0, HeapBase + 16, 16, 3, "packet address");
-  Reject(0, Detached + 1, 16, 3, "packet address");
-  Reject(0, ~uint64_t(7), 16, 3, "packet address");
-  Reject(1, 0, 16, 3, "not writable");
-  Reject(2, Detached, 16, 0, "empty");
-  Reject(3, Detached, 16, 1, "endpoints");
-  Reject(2, Detached, 72, B, "sentinel");
+  Reject(0, Detached, Length + 4, 1, "uncontended");
+  Reject(1, Detached, Length, UINT32_MAX, "length overflow");
+  Reject(1, A, Length, 3, "detached");
+  Reject(0, HeapBase + Length, Length, 3, "packet address");
+  Reject(0, Detached + 1, Length, 3, "packet address");
+  Reject(0, W == 4 ? uint64_t(UINT32_MAX - 3) : ~uint64_t(7), Length, 3,
+         "packet address");
+  Reject(1, 0, Length, 3, "not writable");
+  Reject(2, Detached, Length, 0, "empty");
+  Reject(3, Detached, Length, 1, "endpoints");
+  Reject(2, Detached, 64 + W, B, "sentinel");
   Reject(2, Detached, 64, A, "neighbours");
   Reject(3, Detached, 128, A, "backlinks");
-  Reject(4, Detached, 16, 3, "not in the queue");
+  Reject(4, Detached, Length, 3, "not in the queue");
   Reject(4, B, 64, A, "chain");
+}
+
+TEST_P(LinuxKernelExecution, WaitEventChecksTaskStateAndQueueOwnership) {
+  checkWaitEvent();
+}
+TEST_P(LinuxI386Execution, WaitEventChecksTaskStateAndQueueOwnership) {
+  checkWaitEvent();
+}
+
+void LinuxKernelExecution::checkWaitEvent() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_wait_event","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields +=
+        R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",)"
+        R"("wait_event":{"task":"0x60000000","state_offset":16,)"
+        R"("wake_function":"0x51000200","prepare":[{"state":1},)"
+        R"({"state":2},{"state":258},{"state":1,"interrupted":true}]})";
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *E = Root.getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("initializations"), "0x3");
+    EXPECT_EQ(E->getString("finishes"), "0x3");
+    EXPECT_EQ(E->getString("interruptions"), "0x1");
+    EXPECT_EQ(E->getString("consumed"), "0x4");
+    EXPECT_EQ(E->getString("remaining"), "0x0");
+    EXPECT_EQ(E->getInteger("state"), 0);
+    EXPECT_EQ(E->getString("active_entry"), "0x0");
+    EXPECT_EQ(E->getString("active_head"), "0x0");
+  }
+  const char *Errors[] = {"",
+                          "invalid or active init_wait_entry",
+                          "task or callback mismatch",
+                          "task or callback mismatch",
+                          "requires an initialized entry",
+                          "unexpected wait_event task state",
+                          "prepare observation",
+                          "ownership mismatch",
+                          "active init_wait_entry",
+                          "requires finish_wait",
+                          "cannot reset an active",
+                          "exhausted wait_event"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *E = Snapshot.getAsObject()->getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("consumed"), Mode < 7    ? "0x0"
+                                        : Mode < 11 ? "0x1"
+                                                    : "0x4");
+    EXPECT_EQ(E->getInteger("state"), Mode >= 7 && Mode < 11 ? 1 : 0);
+  }
 }
 
 TEST_P(LinuxKernelExecution, WaitQueuesFollowBranchFlagsAndReturnTypes) {
@@ -9140,6 +9408,34 @@ TEST_P(LinuxKernelExecution, WaitQueuesFollowBranchFlagsAndReturnTypes) {
   }
 }
 
+TEST_P(LinuxI386Execution, WaitQueueUsesGuestPointersAndExplicitABI) {
+  for (auto Fixture : {"wait-O0.ko", "wait-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (auto Flag : {0, 16, 32}) {
+      SCOPED_TRACE(Flag);
+      bool Separate = Flag == 16;
+      auto Fields =
+          R"(,"spinlock_layout":"qspinlock","waitqueue_abi":{"priority_flag":)" +
+          std::to_string(Flag) +
+          R"(,"wake_returns_count":true,"separate_exclusive":)" +
+          (Separate ? "true}" : "false}");
+      for (auto Entry : {R"(,"symbol":"guest_wait_round_trip","arguments":[)" +
+                             std::to_string(Flag) + (Separate ? ",1]" : ",0]"),
+                         std::string(R"(,"symbol":"guest_wake_count")")}) {
+        auto Scene = create(Fixture, Fields + Entry);
+        ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+        auto Stop = llvm::cantFail(Scene->Run->run());
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+        auto Snapshot = report(*Scene);
+        auto &O = *Snapshot.getAsObject();
+        EXPECT_EQ(O.getString("return_value"), "0x2A");
+        EXPECT_EQ(O.getObject("waitqueue_abi")->getInteger("priority_flag"),
+                  Flag);
+      }
+    }
+  }
+}
+
 TEST_P(LinuxKernelExecution, WaitQueueRequiresKnownABIForVariantOperations) {
   using Problem = std::pair<const char *, const char *>;
   for (
@@ -9180,19 +9476,29 @@ TEST_P(LinuxKernelExecution, WaitQueueRequiresKnownABIForVariantOperations) {
 }
 
 TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
-  constexpr auto Head = HeapBase + 8, A = HeapBase + 64, B = HeapBase + 128;
-  constexpr auto Other = HeapBase + 192;
+  checkWaitQueueRefusals();
+}
+
+TEST_P(LinuxI386Execution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
+  checkWaitQueueRefusals();
+}
+
+void LinuxKernelExecution::checkWaitQueueRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const unsigned Width = Small ? 4 : 8, Links = 3 * Width;
+  constexpr auto A = HeapBase + 64, B = HeapBase + 128, Other = HeapBase + 192;
+  const auto Head = HeapBase + Width;
   std::vector<uint8_t> Good(4096, 0xa5);
+  auto List = [&](unsigned Offset, uint64_t Next, uint64_t Prev) {
+    writeGuestWord(Good.data() + Offset, Next);
+    writeGuestWord(Good.data() + Offset + Width, Prev);
+  };
   write32le(Good.data(), 0);
-  write64le(Good.data() + 8, A + 24);
-  write64le(Good.data() + 16, B + 24);
   write32le(Good.data() + 64, 0);
-  write64le(Good.data() + 88, B + 24);
-  write64le(Good.data() + 96, Head);
-  write64le(Good.data() + 152, Head);
-  write64le(Good.data() + 160, A + 24);
-  write64le(Good.data() + 216, 0);
-  write64le(Good.data() + 224, 0);
+  List(Width, A + Links, B + Links);
+  List(64 + Links, B + Links, Head);
+  List(128 + Links, Head, A + Links);
+  List(192 + Links, 0, 0);
   auto Reject = [&](unsigned Op, uint64_t Entry, unsigned Offset,
                     uint64_t Value, const char *Why, uint64_t Q = HeapBase) {
     SCOPED_TRACE(Why);
@@ -9204,7 +9510,7 @@ TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
     auto &R = *Scene->Run;
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     auto Bytes = Good;
-    write64le(Bytes.data() + Offset, Value);
+    writeGuestWord(Bytes.data() + Offset, Value);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9218,33 +9524,43 @@ TEST_P(LinuxKernelExecution, WaitQueueRejectsInvalidUpdatesBeforeAnyStore) {
     EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
-  Reject(0, Other, 0, 0, "not writable", HeapBase + 4080);
-  Reject(1, Other, 0, 0, "head address", UINT64_MAX - 7);
+  Reject(0, Other, 0, 0, "not writable", HeapBase + 4096 - 2 * Width);
+  Reject(1, Other, 0, 0, "head address", (Small ? UINT32_MAX : UINT64_MAX) - 7);
   for (auto Op : {2u, 3u, 4u})
     Reject(Op, Other, 0, 0, "callbacks");
   Reject(5, Other, 0, 1, "uncontended");
   Reject(5, Other, 64, 0x20, "ambiguous priority");
   Reject(5, A, 0, 0, "detached");
-  Reject(5, Other, 216, Head, "detached");
-  Reject(5, Other, 16, Head, "empty");
-  Reject(5, Other, 16, A + 24, "tail");
-  Reject(5, Other, 88, A + 24, "backlinks");
-  Reject(5, Other, 88, B + 25, "link");
-  Reject(5, A + 8, 0, 0, "overlapping");
+  Reject(5, Other, 192 + Links, Head, "detached");
+  Reject(5, Other, 2 * Width, Head, "empty");
+  Reject(5, Other, 2 * Width, A + Links, "tail");
+  Reject(5, Other, 64 + Links, A + Links, "backlinks");
+  Reject(5, Other, 64 + Links, B + Links + 1, "link");
+  Reject(5, A + Width, 0, 0, "overlapping");
   Reject(6, Head, 0, 0, "entry address");
   Reject(6, 0, 0, 0, "not writable");
   Reject(7, Other, 0, 0, "compatible");
   Reject(8, Other, 0, 0, "not in the queue");
-  Reject(8, A, 160, Head, "backlinks");
+  Reject(8, A, 128 + Links + Width, Head, "backlinks");
   Reject(9, Other, 0, 0, "compatible");
 }
 
 TEST_P(LinuxKernelExecution, CompletionCountsAndReadyWaits) {
+  checkCompletionCounts();
+}
+
+TEST_P(LinuxI386Execution, CompletionCountsAndReadyWaits) {
+  checkCompletionCounts();
+}
+
+void LinuxKernelExecution::checkCompletionCounts() {
   for (auto Fixture : {"completion-O0.ko", "completion-O2.ko"}) {
     SCOPED_TRACE(Fixture);
-    auto Scene = create(
-        Fixture,
-        R"(,"spinlock_layout":"qspinlock","gki":"android16-6.12","symbol":"guest_completion_round_trip")");
+    std::string Fields =
+        R"(,"spinlock_layout":"qspinlock","symbol":"guest_completion_round_trip")";
+    if (GetParam().ISA != GuestArchitecture::X86)
+      Fields += R"(,"gki":"android16-6.12")";
+    auto Scene = create(Fixture, Fields);
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto Stop = llvm::cantFail(Scene->Run->run());
     ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
@@ -9269,6 +9585,14 @@ TEST_P(LinuxKernelExecution, CompletionCountsAndReadyWaits) {
 }
 
 TEST_P(LinuxKernelExecution, CompletionOnlyExpiresDeclaredFiniteWaits) {
+  checkCompletionTimeouts();
+}
+
+TEST_P(LinuxI386Execution, CompletionOnlyExpiresDeclaredFiniteWaits) {
+  checkCompletionTimeouts();
+}
+
+void LinuxKernelExecution::checkCompletionTimeouts() {
   for (auto File : {"completion-O0.ko", "completion-O2.ko"}) {
     SCOPED_TRACE(File);
     for (unsigned Mode = 0; Mode < 5; ++Mode) {
@@ -9310,6 +9634,17 @@ TEST_P(LinuxKernelExecution, CompletionOnlyExpiresDeclaredFiniteWaits) {
 }
 
 TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
+  checkCompletionRefusals();
+}
+
+TEST_P(LinuxI386Execution, CompletionRejectsSchedulingBeforeMutation) {
+  checkCompletionRefusals();
+}
+
+void LinuxKernelExecution::checkCompletionRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const unsigned Width = Small ? 4 : 8;
+  const auto End = HeapBase + 2 * Width;
   auto Reject = [&](unsigned Op, uint32_t Done, uint32_t Lock, uint64_t Next,
                     const char *Why, const char *Config, unsigned Delta = 0) {
     SCOPED_TRACE(Op);
@@ -9322,9 +9657,9 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     ASSERT_EQ(llvm::cantFail(R.run()).Stage, "loaded");
     std::vector<uint8_t> Bytes(48, 0x55);
     write32le(Bytes.data(), Done);
-    write32le(Bytes.data() + 8, Lock);
-    write64le(Bytes.data() + 16, Next);
-    write64le(Bytes.data() + 24, HeapBase + 16);
+    write32le(Bytes.data() + Width, Lock);
+    writeGuestWord(Bytes.data() + 2 * Width, Next);
+    writeGuestWord(Bytes.data() + 3 * Width, End);
     ASSERT_EQ(llvm::toString(R.writeMemory(HeapBase, Bytes)), "");
     GuestInvocationRequest Call;
     Call.ABI = ABI;
@@ -9337,7 +9672,6 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     EXPECT_EQ(llvm::cantFail(R.readMemory(HeapBase, Bytes.size())), Bytes);
   };
   constexpr char Spin[] = R"(,"spinlock_layout":"qspinlock")";
-  constexpr auto End = HeapBase + 16;
   Reject(1, 0, 0, End, "spinlock_layout", "");
   Reject(1, 0, 0, End, "address", Spin, 1);
   for (unsigned Op : {1u, 2u}) {
@@ -9348,11 +9682,12 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
     Reject(Op, 1, 1, End, "uncontended", Spin);
   for (unsigned Op = 5; Op <= 13; ++Op)
     Reject(Op, 0, 0, End, "scheduling", Spin);
-  Reject(13, 1, 0, End, "unavailable",
-         R"(,"spinlock_layout":"qspinlock","gki":"android14-5.15")");
+  if (!Small)
+    Reject(13, 1, 0, End, "unavailable",
+           R"(,"spinlock_layout":"qspinlock","gki":"android14-5.15")");
 }
 
-TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
+void LinuxKernelExecution::checkSpinlockIRQs() {
   for (auto Fixture : {"spinlock-O0.ko", "spinlock-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Mode : {0u, 1u, 2u}) {
@@ -9390,7 +9725,15 @@ TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
   }
 }
 
-TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
+TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
+  checkSpinlockIRQs();
+}
+
+TEST_P(LinuxI386Execution, SpinlockGatesPreserveNestedInterruptMasks) {
+  checkSpinlockIRQs();
+}
+
+void LinuxKernelExecution::checkSpinlockEntry() {
   for (bool Interior : {false, true}) {
     SCOPED_TRACE(Interior);
     auto Scene = create(
@@ -9410,7 +9753,7 @@ TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
         Gate->getString("address").value_or("").getAsInteger(0, Address));
     // Jump directly to the service instruction after the prologue.
     if (Interior)
-      Address += X64 ? 3 : 8;
+      Address += GetParam().ISA == GuestArchitecture::AArch64 ? 8 : 3;
     GuestInvocationRequest Call;
     Call.Entry = symbol(R, "guest_spin_at");
     Call.ABI = ABI;
@@ -9430,7 +9773,15 @@ TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
   }
 }
 
-TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
+  checkSpinlockEntry();
+}
+
+TEST_P(LinuxI386Execution, SpinlockRequiresThePublishedGateEntry) {
+  checkSpinlockEntry();
+}
+
+void LinuxKernelExecution::checkSpinlockRefusals() {
   for (auto [Args, Why] : {std::pair{"3,0", "aligned"},
                            {"3,1", "aligned"},
                            {"3,4", "not readable"},
@@ -9472,12 +9823,33 @@ TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
             std::string::npos);
 }
 
+TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+  checkSpinlockRefusals();
+}
+
+TEST_P(LinuxI386Execution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+  checkSpinlockRefusals();
+}
+
 TEST_P(LinuxKernelExecution, MutexInitializationWritesOnlyDeclaredFields) {
+  checkMutexInit();
+}
+
+TEST_P(LinuxI386Execution, MutexInitializationWritesOnlyDeclaredFields) {
+  checkMutexInit();
+}
+
+void LinuxKernelExecution::checkMutexInit() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"mutex-O0.ko", "mutex-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Mode : {0u, 1u, 2u, 5u}) {
       SCOPED_TRACE(Mode);
-      const auto *Layout = Mode == 5 ? "lp64-osq-clear-oem" : "lp64-osq";
+      if (Small && Mode == 5)
+        continue;
+      const auto *Layout = Small       ? "ilp32-osq"
+                           : Mode == 5 ? "lp64-osq-clear-oem"
+                                       : "lp64-osq";
       std::string Options =
           std::string(R"(,"symbol":"guest_mutex_init","mutex_layout":")") +
           Layout + "\"";
@@ -9492,9 +9864,11 @@ TEST_P(LinuxKernelExecution, MutexInitializationWritesOnlyDeclaredFields) {
       const auto &O = *Snapshot.getAsObject();
       EXPECT_EQ(O.getString("return_value"), "0x2A");
       EXPECT_EQ(O.getString("mutex_layout"), Layout);
-      EXPECT_EQ(O.getString("helper_bytes"), Mode == 2   ? "0x40"
-                                             : Mode == 5 ? "0x30"
-                                                         : "0x20");
+      const auto *Bytes = Small ? (Mode == 2 ? "0x24" : "0x14")
+                                : (Mode == 2   ? "0x40"
+                                   : Mode == 5 ? "0x30"
+                                               : "0x20");
+      EXPECT_EQ(O.getString("helper_bytes"), Bytes);
       const auto *Calls = O.getObject("kernel_calls");
       ASSERT_TRUE(Calls);
       EXPECT_EQ(
@@ -9525,8 +9899,9 @@ TEST_P(LinuxKernelExecution,
     EXPECT_NE(E.Diagnostic.find(Why), std::string::npos) << E.Diagnostic;
     EXPECT_EQ(report(*Scene).getAsObject()->getString("helper_bytes"), "0x0");
   }
-  for (auto Field : {R"(,"mutex_layout":"rt")", R"(,"mutex_layout":true)",
-                     R"(,"mutex_layout":null)"}) {
+  for (auto Field :
+       {R"(,"mutex_layout":"ilp32-osq")", R"(,"mutex_layout":"rt")",
+        R"(,"mutex_layout":true)", R"(,"mutex_layout":null)"}) {
     auto Invalid = create("mutex-O2.ko", Field);
     ASSERT_FALSE(bool(Invalid)) << Field;
     EXPECT_NE(llvm::toString(Invalid.takeError()).find("mutex_layout"),
@@ -9537,6 +9912,45 @@ TEST_P(LinuxKernelExecution,
   ASSERT_FALSE(bool(Linked));
   EXPECT_NE(llvm::toString(Linked.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxI386Execution, MutexWritesExactlyTwentyBytesOrNone) {
+  for (auto Field : {R"(,"mutex_layout":"lp64-osq")",
+                     R"(,"mutex_layout":"lp64-osq-clear-oem")",
+                     R"(,"mutex_owner":"0x100000000")"}) {
+    auto Invalid = create("mutex-O2.ko", Field);
+    ASSERT_FALSE(bool(Invalid)) << Field;
+    llvm::consumeError(Invalid.takeError());
+  }
+  // A four-byte aligned object can end at a page boundary. One word less
+  // room must leave every byte intact, including owner and wait_lock.
+  for (unsigned Space : {20u, 16u}) {
+    const uint64_t Address = 0x60001000 - Space;
+    auto Scene =
+        create("mutex-O2.ko", std::string(R"(,"symbol":"guest_mutex_init",
+        "mutex_layout":"ilp32-osq","heap":{"size":4096,"fill":90},
+        "arguments":[4,)") + std::to_string(Address) +
+                                  "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    auto E = llvm::cantFail(R.run());
+    if (Space == 20) {
+      ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+      EXPECT_EQ(word(R, Address), 0u);
+      EXPECT_EQ(word(R, Address + 4), 0u);
+      EXPECT_EQ(word(R, Address + 8), 0u);
+      EXPECT_EQ(word(R, Address + 12), Address + 12);
+      EXPECT_EQ(word(R, Address + 16), Address + 12);
+    } else {
+      EXPECT_EQ(E.State, ExecutionRunState::Failed);
+      EXPECT_NE(E.Diagnostic.find("not writable"), std::string::npos)
+          << E.Diagnostic;
+      EXPECT_EQ(llvm::cantFail(R.readMemory(Address, Space)),
+                std::vector<uint8_t>(Space, 90));
+    }
+    EXPECT_EQ(report(*Scene).getAsObject()->getString("helper_bytes"),
+              Space == 20 ? "0x14" : "0x0");
+  }
 }
 
 TEST_P(LinuxKernelExecution, MutexOEMWordsMustFitBeforeAnyWrite) {
@@ -9556,9 +9970,20 @@ TEST_P(LinuxKernelExecution, MutexOEMWordsMustFitBeforeAnyWrite) {
 }
 
 TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
+  checkMutexOwner();
+}
+
+TEST_P(LinuxI386Execution, UncontendedMutexUsesGuestOwnerWord) {
+  checkMutexOwner();
+}
+
+void LinuxKernelExecution::checkMutexOwner() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto Fixture : {"mutex-O0.ko", "mutex-O2.ko"}) {
     SCOPED_TRACE(Fixture);
-    auto Scene = create(Fixture, R"(,"symbol":"guest_mutex",
+    auto Scene = create(Fixture, Small ? R"(,"symbol":"guest_mutex",
+        "arguments":["0xabc00100"],"mutex_owner":"0xabc00100")"
+                                       : R"(,"symbol":"guest_mutex",
         "arguments":["0xffff8000abc00100"],"mutex_owner":"0xffff8000abc00100")");
     ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
     auto E = llvm::cantFail(Scene->Run->run());
@@ -9566,9 +9991,10 @@ TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
     auto Snapshot = report(*Scene);
     const auto &O = *Snapshot.getAsObject();
     EXPECT_EQ(O.getString("return_value"), "0x2A");
-    EXPECT_EQ(O.getString("mutex_owner"), "0xFFFF8000ABC00100");
+    EXPECT_EQ(O.getString("mutex_owner"),
+              Small ? "0xABC00100" : "0xFFFF8000ABC00100");
     // Fourteen reads, eight committed owner changes, no other bytes.
-    EXPECT_EQ(O.getString("helper_bytes"), "0xB0");
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0x58" : "0xB0");
     ASSERT_TRUE(O.getObject("kernel_calls"));
     EXPECT_EQ(O.getObject("kernel_calls")->getString("mutex_trylock"), "0x3");
     EXPECT_EQ(O.getObject("kernel_calls")->getString("mutex_unlock"), "0x4");
@@ -9576,8 +10002,18 @@ TEST_P(LinuxKernelExecution, UncontendedMutexUsesGuestOwnerWord) {
 }
 
 TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
+  checkNestedMutex();
+}
+
+TEST_P(LinuxI386Execution, MutexStatePersistsAcrossNestedCalls) {
+  checkNestedMutex();
+}
+
+void LinuxKernelExecution::checkNestedMutex() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   auto Owner =
-      X64 ? R"(,"mutex_owner":28672)"
+      (X64 || Small)
+          ? R"(,"mutex_owner":28672)"
           : R"(,"current_task":{"size":4096},"mutex_owner":"current_task")";
   auto Scene = create(
       "mutex-O2.ko",
@@ -9591,7 +10027,7 @@ TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
   uint64_t Task = 0;
   ASSERT_FALSE(O.getString("mutex_owner").value_or("").getAsInteger(0, Task));
   ASSERT_NE(Task, 0u);
-  if (X64)
+  if (X64 || Small)
     EXPECT_EQ(Task, 28672u);
   else
     EXPECT_EQ(O.getString("mutex_owner"), O.getString("current_task_base"));
@@ -9620,11 +10056,21 @@ TEST_P(LinuxKernelExecution, MutexStatePersistsAcrossNestedCalls) {
 }
 
 TEST_P(LinuxKernelExecution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
+  checkMutexRefusals();
+}
+
+TEST_P(LinuxI386Execution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
+  checkMutexRefusals();
+}
+
+void LinuxKernelExecution::checkMutexRefusals() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
   for (auto [Mode, Why] : {std::pair{1, "current owner"},
                            {3, "aligned nonzero"},
                            {4, "not readable"},
                            {5, "not writable"},
-                           {6, "unmodeled kernel import"},
+                           {6, Small ? "unsupported i386 kernel helper"
+                                     : "unmodeled kernel import"},
                            {7, "waiters and handoff"},
                            {8, "current owner"},
                            {9, "would block"},
@@ -9659,8 +10105,8 @@ TEST_P(LinuxKernelExecution, MutexRefusesContentionInvalidMemoryAndUnlocks) {
   auto Linked =
       create("consumer.ko", R"(,"kernel_id":"provider","mutex_owner":8)");
   ASSERT_FALSE(bool(Linked));
-  EXPECT_NE(llvm::toString(Linked.takeError()).find("without kernel_id"),
-            std::string::npos);
+  const auto Why = llvm::toString(Linked.takeError());
+  EXPECT_NE(Why.find("without kernel_id"), std::string::npos) << Why;
 }
 
 TEST_P(LinuxKernelExecution, CopiesModuleFileBuffersWithGuestOffsets) {
@@ -13340,7 +13786,7 @@ void LinuxKernelExecution::checkRWLocks() {
 TEST_P(LinuxKernelExecution, QueuedRWLocksCheckBothWords) { checkRWLocks(); }
 TEST_P(LinuxI386Execution, QueuedRWLocksCheckBothWords) { checkRWLocks(); }
 
-TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
+void LinuxKernelExecution::checkRWLockIRQs() {
   for (auto File : {"rwlock-O0.ko", "rwlock-O2.ko"}) {
     SCOPED_TRACE(File);
     auto Scene = create(
@@ -13361,6 +13807,14 @@ TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
           "_raw_write_unlock_irqrestore"})
       EXPECT_EQ(Calls.getString(Name), "0x1") << Name;
   }
+}
+
+TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
+  checkRWLockIRQs();
+}
+
+TEST_P(LinuxI386Execution, QueuedRWLocksRestoreNestedIRQState) {
+  checkRWLockIRQs();
 }
 
 void LinuxKernelExecution::checkPlainSpinlocks() {

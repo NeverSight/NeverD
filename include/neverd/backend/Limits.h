@@ -44,6 +44,16 @@ inline constexpr size_t kCSourceRecorderCSourceRecorderPrepareLLVMSourcesWork =
 /// The longest string C promises to translate (C11 5.2.4.1).
 inline constexpr uint64_t kHighCEmitterImageStringMaxBytes = 4095;
 
+// lib/backend/c/HighC/HighCDeclaredObjects.cpp
+/// The initialized bytes up to which a view defines an object of a declared
+/// type whole where it reads only parts of it.
+inline constexpr uint64_t kHighCDeclaredObjectViewBytes = 1024;
+/// The characters a line of a long initializer holds at most.
+inline constexpr size_t kHighCDeclaredObjectLineChars = 96;
+/// The printable units from which an array of plain integers is taken for
+/// text.
+inline constexpr uint64_t kHighCDeclaredObjectMinText = 4;
+
 // lib/backend/c/LLVMC/LLVMCExprWriter.cpp
 inline constexpr unsigned kLLVMCExprWriterCheckConstantFoldBudgetMaxWork = 256;
 inline constexpr unsigned kLLVMCExprWriterCheckConstantFoldBudgetMaxDepth = 32;
@@ -57,6 +67,10 @@ inline constexpr uint64_t kLLVMCExprWriterMaxInterior = 256;
 inline constexpr unsigned
     kLLVMCFuncWriterLLVMCWriterPlanExpressionMaterializationWork = 64;
 inline constexpr unsigned kLLVMCFuncWriterCanSinkCallBudget = 4096;
+/// Scan a function once after this many simple call lookups.
+inline constexpr size_t kLLVMCIndexSimpleCallsAfter = 8;
+/// Limit the temporary index for one LLVM C function projection.
+inline constexpr size_t kMaxLLVMCIndexedCallSpellings = 8192;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationRows = 4096;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationChars = 256 * 1024;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationStringChars = 4096;
@@ -745,8 +759,6 @@ inline constexpr int kHighSwiftEmitterExpressionDepthLimit = 200;
 inline constexpr int kHighSwiftEmitterBlockDepthLimit = 200;
 
 // lib/backend/c/HighC/HighCExprWriter.cpp
-inline constexpr int
-    kHighCExprWriterHighCWriterCollectUnknownOnlyNamesGuardLimit = 8;
 inline constexpr int
     kHighCExprWriterHighCWriterCollectCtorSourceNamesGuardLimit = 8;
 

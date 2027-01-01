@@ -29,18 +29,23 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLayout>
 #include <QObject>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBrowser>
+#include <QTextDocument>
 
 using neverd::gui::autoCheckUpdates;
 using neverd::gui::defaultAutoCheckUpdates;
@@ -146,6 +151,22 @@ void SoftwareUpdateTests::checkingAndCurrentDoNotShowAnEmptyNotesPane() {
   QCOMPARE(later->text(), dialog.tr("Close"));
   QCOMPARE(dialog.height(), checkingHeight);
   QVERIFY(dialog.height() < dialog.fontMetrics().height() * 14);
+
+  // A white checkbox tick disappears on the light title bar.
+  using neverd::gui::Theme;
+  auto &theme = Theme::instance();
+  const auto restore = qScopeGuard(
+      [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+  const auto mark = [&dialog] {
+    const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+    return dialog.windowIcon().pixmap(side).toImage();
+  };
+  theme.setChoice(Theme::Choice::HighContrastDark);
+  const auto dark = mark();
+  QVERIFY(!dark.isNull());
+  theme.setChoice(Theme::Choice::HighContrastLight);
+  QVERIFY(!mark().isNull());
+  QVERIFY(mark() != dark);
 }
 
 void SoftwareUpdateTests::failedCheckKeepsTheShortReasonBesideTheVersion() {
@@ -336,6 +357,9 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   auto *notes = dialog.findChild<QTextBrowser *>("updateNotes");
   auto *status = dialog.findChild<QLabel *>("updateStatus");
   QVERIFY(!notes->geometry().intersects(status->geometry()));
+  // Once it contains the package path this is body text, not a heading.
+  // Changing themes must not re-bold it and move the actions down a line.
+  QCOMPARE(status->font().weight(), dialog.font().weight());
   const QRect before = copy->geometry();
   const QRect adjacent = later->geometry();
   const auto minimum = copy->minimumSize();
@@ -368,6 +392,7 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
   const auto iconSize = copy->iconSize();
   copy->setIconSize(QSize(iconSize.width(), before.height() + 1));
   QCoreApplication::processEvents();
+  QCOMPARE(status->font().weight(), dialog.font().weight());
   QCOMPARE(copy->geometry(), before);
   QCOMPARE(later->geometry(), adjacent);
   copy->setIconSize(iconSize);
@@ -434,6 +459,105 @@ void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
                dialog.tr("Install && Restart"));
   QVERIFY(!progress->isVisible());
   QVERIFY(QFile::exists(cache.path() + QStringLiteral("/neverd-linux.tar.xz")));
+}
+
+void SoftwareUpdateTests::releaseNotesFitWrappedText_data() {
+  using Choice = neverd::gui::Theme::Choice;
+  QTest::addColumn<int>("choice");
+  QTest::addColumn<bool>("longNotes");
+  for (auto choice : {Choice::System, Choice::Dark, Choice::Light,
+                      Choice::HighContrastDark, Choice::HighContrastLight}) {
+    const auto name = neverd::gui::Theme::choiceName(choice);
+    for (bool longNotes : {false, true})
+      QTest::addRow("%s-%s", qPrintable(name), longNotes ? "long" : "wrapped")
+          << int(choice) << longNotes;
+  }
+}
+
+void SoftwareUpdateTests::releaseNotesFitWrappedText() {
+  using neverd::gui::Theme;
+  QFETCH(int, choice);
+  QFETCH(bool, longNotes);
+  auto &theme = Theme::instance();
+  const auto restore = qScopeGuard(
+      [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+  theme.setChoice(Theme::Choice(choice));
+  theme.apply();
+
+  LocalHttp http;
+  QVERIFY(http.listen());
+  const auto origin =
+      QByteArray("http://127.0.0.1:") + QByteArray::number(http.port());
+  qputenv("NEVERD_UPDATE_MANIFEST_URL", origin + "/manifest");
+  qputenv("NEVERD_UPDATE_RELEASES_API_URL", origin + "/releases");
+  const auto paragraph = QStringLiteral(
+      "This release improves navigation in the workbench. Search results "
+      "keep your selection when you switch views, and long function names "
+      "are easier to distinguish in narrow panes. Keyboard focus stays on "
+      "the active pane after you close a preview. ");
+  const auto text = paragraph.repeated(longNotes ? 30 : 1).trimmed();
+  http.route("/manifest",
+             QJsonDocument(QJsonObject{{"tag", "v3389.0.7"},
+                                       {"release_id", "3389.0.7"},
+                                       {"commit", "abcdef1234567890"},
+                                       {"notes", text},
+                                       {"assets", QJsonArray{}}})
+                 .toJson());
+  SoftwareUpdateDialog dialog(nullptr, nullptr,
+                              neverd::update::InstallMode::Unknown);
+  auto *notes = dialog.findChild<QTextBrowser *>("updateNotes");
+  auto *primary = dialog.findChild<QPushButton *>("updatePrimary");
+  QVERIFY(notes && primary);
+  const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+  const auto prefix = captures + "/update-" + QTest::currentDataTag();
+  dialog.startCheck(true);
+  dialog.show();
+  if (!captures.isEmpty() && !longNotes) {
+    QVERIFY(QDir().mkpath(captures));
+    QVERIFY(dialog.grab().save(prefix + "-checking.png"));
+  }
+  QTRY_VERIFY(notes->isVisible() && primary->isVisible());
+  QCoreApplication::processEvents();
+  if (!captures.isEmpty()) {
+    QVERIFY(QDir().mkpath(captures));
+    QVERIFY(dialog.grab().save(prefix + ".png"));
+  }
+  QCOMPARE(notes->toPlainText(), text);
+  // A short paragraph should fit without scrolling. Longer releases stay
+  // scrollable rather than pushing the actions out of the window.
+  QCOMPARE(notes->verticalScrollBar()->maximum() > 0, longNotes);
+  if (!longNotes) {
+    // A hidden browser may initially wrap at a much smaller width. Do not
+    // leave a six-line gap after the three-line paragraph when it opens.
+    QVERIFY(notes->viewport()->height() - notes->document()->size().height() <=
+            notes->fontMetrics().lineSpacing());
+  }
+  QVERIFY(dialog.rect().contains(primary->geometry()));
+  QVERIFY(notes->geometry().bottom() < primary->geometry().top());
+
+  // Align the visible edge: text in normal themes, outline in high contrast.
+  auto *skip = dialog.findChild<QPushButton *>("updateSkip");
+  QVERIFY(skip && skip->isVisible());
+  for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+    dialog.setLayoutDirection(direction);
+    dialog.layout()->activate();
+    auto *versions = dialog.findChild<QLabel *>("updateVersions");
+    QVERIFY(versions);
+    QCOMPARE(versions->alignment().testFlag(Qt::AlignRight),
+             direction == Qt::RightToLeft);
+    QStyleOptionButton option;
+    option.initFrom(skip);
+    const auto contents =
+        skip->style()
+            ->subElementRect(QStyle::SE_PushButtonContents, &option, skip)
+            .translated(skip->pos());
+    const auto edge = theme.highContrast() ? skip->geometry() : contents;
+    if (dialog.isRightToLeft())
+      QCOMPARE(edge.right(), notes->geometry().right());
+    else
+      QCOMPARE(edge.left(), notes->x());
+    QVERIFY(dialog.rect().contains(skip->geometry()));
+  }
 }
 
 QTEST_MAIN(SoftwareUpdateTests)

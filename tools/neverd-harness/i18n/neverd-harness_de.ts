@@ -1122,6 +1122,42 @@
         <source>Could not resend this question.</source>
         <translation>Die Frage konnte nicht erneut gesendet werden.</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>Gesprächsübersicht</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Rückfragen</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Rückfragen: %1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Ähnliche Chats</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>Keine anderen Chats mit denselben Verweisen</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>Gemeinsamer Beleg · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>Gleiche Stelle · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>Gleicher Workbench-Kontext</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>Gleicher Auszug · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2959,10 @@ Analyserevision %3 · %4</translation>
         <source>Copy file path</source>
         <translation>Dateipfad kopieren</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Zu dieser Stelle fragen</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3772,10 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
     <message>
         <source>Ask in side chat</source>
         <translation>Im Seitenchat fragen</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Separat nachfragen</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4704,26 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>Die gesamte Unterhaltung ist sichtbar. Ältere Nachrichten passen nicht mehr in den Modellkontext.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>Gesprächsausschnitt</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>Die Rückfrage konnte nicht gespeichert werden.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Dieser Entwurf konnte nicht gespeichert werden.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>Die Antwort auf die Rückfrage ist unvollständig.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>Die Rückfragen überschreiten das Kontextfenster des Modells.</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8464,29 @@ Installieren mit: %2</translation>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>Bild nicht unterstützt, animiert oder zu groß: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Zu dieser Stelle fragen</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Dieser Entwurf konnte nicht gespeichert werden.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>Nur das Zitat und die Rückfragen werden gesendet. Keine Werkzeuge.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Rückfrage stoppen</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Diese Auswahl verwenden</translation>
     </message>
 </context>
 </TS>

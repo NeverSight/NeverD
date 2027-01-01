@@ -252,6 +252,33 @@ TEST(CImageObjects, RelocatedSlotNamesATargetCDoesNotDeclare) {
       << Source;
 }
 
+TEST(CImageObjects, AReadOnlyPointerKeepsItsRelocatedInitializer) {
+  BinaryImage Img = objectImage();
+  constexpr va_t Cell = RodataVA + 0x70;
+  putPointer(Img.Segments[1].Data, Cell - RodataVA, Counter);
+  Img.Symbols.push_back(dataSymbol("cell", Cell, 8));
+  Img.DataPtrRelocSlots.insert(Cell);
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Read = function("read_address", Word, TextVA);
+  Read.Body = {returnStatement(load(Cell, Word))};
+  const auto Int = NdType::makeInt(4, false);
+  HighFunc Value = function("read_counter", Int, TextVA + 4);
+  Value.Body = {returnStatement(load(Counter, Int))};
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Read, Value}, OS, Options));
+  OS.flush();
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+    return read_counter() != 5 || read_address() != (uintptr_t)&counter;
+}
+)");
+}
+
 TEST(CImageObjects, DereferencingARelocatedCellSizesItsUnnamedInitialTarget) {
   BinaryImage Img = objectImage();
   std::erase_if(Img.Symbols,
@@ -766,13 +793,13 @@ TEST(CImageObjects, AReadOnlyWordABackingHoldsReadsAsItsValue) {
   EXPECT_EQ(RelocatedBody.find("0x9796959493929190"), NotFound) << Source;
 }
 
-TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
+void checkRuntimeSlotInReadOnlyBacking(BinaryFormat Format) {
   // The loader supplies the callback after mapping the read-only bytes.
   // A null file initializer has no relocation to identify that write.
   BinaryImage Img;
   Img.Arch = Arch::X64;
   Img.Bits = Bitness::Bits64;
-  Img.Format = BinaryFormat::COFF;
+  Img.Format = Format;
   constexpr va_t Slot = RodataVA + 16;
   std::vector<uint8_t> Bytes(32);
   Bytes[24] = 63;
@@ -823,6 +850,10 @@ TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
   ASSERT_NO_FATAL_FAILURE(Emit(Source));
   EXPECT_EQ(Source.find(ReadOnly), NotFound) << Source;
   EXPECT_NE(Source.find("return 0x3F;"), NotFound) << Source;
+  EXPECT_NE(Source.find("unsigned char g_2000_bytes[32]"), NotFound) << Source;
+  EXPECT_EQ(Source.find("const unsigned char g_2000_bytes"), NotFound)
+      << Source;
+  EXPECT_EQ(Source.find("neverd.ro."), NotFound) << Source;
   const std::string Program = Source + R"(
 int main(void) {
   if (read_slot() || read_tail() || read_across()) return 1;
@@ -835,6 +866,14 @@ int main(void) {
 )";
   for (const char *Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
+  checkRuntimeSlotInReadOnlyBacking(BinaryFormat::COFF);
+}
+
+TEST(CImageObjects, ALoaderInitializedTableIsNotSharedAsImmutable) {
+  checkRuntimeSlotInReadOnlyBacking(BinaryFormat::ELF);
 }
 
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
@@ -1876,6 +1915,7 @@ TEST(CImageObjects, AnObjectWrittenAtAVariableOffsetIsDeclaredWhole) {
   // reloaded GOT base that is zero: both reach the one object, which a
   // number in the write would miss.
   BinaryImage Img = dataImage({}, std::vector<uint8_t>(0x10));
+  Img.LoadsAtLinkAddress = true;
   Img.Segments.erase(Img.Segments.begin() + 1);
   Img.Symbols = {dataSymbol("count", DataVA, 4)};
   const TypeRef U64 = NdType::makeInt(8, false);

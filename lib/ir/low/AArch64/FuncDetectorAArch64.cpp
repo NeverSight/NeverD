@@ -50,6 +50,22 @@ std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
   return readLE<uint32_t>(Bytes);
 }
 
+// An indexed kernel can leave entire regions out of kallsyms. A frame
+// save adjacent to a link-register return has a real boundary even there.
+// A zero (UDF), a trap or a branch need not end the preceding function.
+bool followsLinkReturn(const BinaryImage &Img, va_t Address) {
+  constexpr auto Size = branch::A64InstructionBytes;
+  if (Address < Size ||
+      !Img.hasExecutableCodeOwnerRange(Address - Size, 2 * Size))
+    return false;
+  const uint8_t *Bytes = Img.readVA(Address - Size, 2 * Size);
+  if (!Bytes)
+    return false;
+  const uint32_t Word = readLE<uint32_t>(Bytes);
+  return Word == 0xD65F03C0 ||                     // ret x30
+         Word == 0xD65F0BFF || Word == 0xD65F0FFF; // retaa / retab
+}
+
 } // namespace
 
 void AArch64EntryScan::recordConditionalTarget(va_t Target) {
@@ -201,7 +217,8 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     // loader checked. Do not reintroduce a rejected interior prologue.
     // Keep independent BL targets above and BTI/PAC markers here.
     if (Marker &&
-        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur)))
+        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur) ||
+         followsLinkReturn(Img, Cur)))
       Entries.EntryCandidates.push_back(Cur);
   }
 }
@@ -361,9 +378,10 @@ void FuncDetector::addWindowsArm64Callbacks(
     }
   }
   const auto OriginalSize = Functions.size();
+  std::vector<LowOp> ProbeOps;
   for (va_t Target : Targets)
     if (isPointerTail(Img, Target) ||
-        Probe.verifyFunctionDecode(Img, Dec, Target, false, true))
+        Probe.verifyFunctionDecode(Img, Dec, ProbeOps, Target, false, true))
       Functions.emplace_back(Target, Img.getFunctionNameAt(Target));
   if (OriginalSize != Functions.size())
     llvm::stable_sort(Functions, [](const auto &A, const auto &B) {

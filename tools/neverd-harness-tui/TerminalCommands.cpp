@@ -80,6 +80,8 @@ void WorkspaceScreen::stop() {
 }
 
 void WorkspaceScreen::refreshMessages() {
+  // Map destinations and follow-up counts belong to this message snapshot.
+  MapIndex.reset();
   // Keep the shared JSON rows. A streaming update usually changes only
   // the last reply, so converting the whole history to maps would redo
   // work for every unchanged message on each frame.
@@ -164,6 +166,10 @@ void WorkspaceScreen::switchChat(bool useSide) {
 }
 
 void WorkspaceScreen::resetActions() {
+  SaveFollowUp.stop();
+  FollowUp.clear();
+  FollowUpSections.clear();
+  EmptyChoices.clear();
   RefreshSharing = {};
   SharedSnapshot.clear();
   if (std::exchange(SecretField, false)) {
@@ -227,6 +233,10 @@ void WorkspaceScreen::resetActions() {
   FieldBase.clear();
   Browsing = false;
   ListedFiles.reset();
+  // Keep a single copy of the map's labels and callbacks. While the map
+  // is on screen the picker owns them, including during a filter change.
+  if (MapIndex && std::exchange(MapIndex->Showing, false))
+    MapIndex->Entries = std::move(Choices);
   Choices.clear();
   Sections.clear();
   Section = 0;
@@ -313,13 +323,13 @@ void WorkspaceScreen::buildSections() {
     common.prepend("approvals");
   section(TerminalText::tr("Quick access"), common, true);
   section(guiText("SidePanel", "Chat"),
-          {"resume",  "new",          "next",      "previous", "back",
-           "forward", "find",         "messages",  "outline",  "links",
-           "copy",    "edit",         "rewind",    "branch",   "fork",
-           "side",    "main",         "inherited", "history",  "prompts",
-           "stash",   "progress",     "queue",     "",         "stop",
-           "pin",     "rename",       "export",    "archived", "archive",
-           "delete",  "coordination", "collab"});
+          {"resume",  "new",    "next",     "previous",     "back",
+           "forward", "find",   "messages", "map",          "outline",
+           "links",   "copy",   "edit",     "rewind",       "branch",
+           "fork",    "side",   "main",     "inherited",    "history",
+           "prompts", "stash",  "progress", "queue",        "",
+           "stop",    "pin",    "rename",   "export",       "archived",
+           "archive", "delete", "related",  "coordination", "collab"});
   section(guiText("ContextMeter", "Context"),
           {"evidence", "context", "image", "attachments", "detach", "preview",
            "compact", "transfer", "usage", "execution"});
@@ -351,9 +361,14 @@ bool matchesToken(const Choice &choice, const QString &token) {
 }
 } // namespace
 
-std::vector<size_t> WorkspaceScreen::matches() const {
+std::vector<size_t> WorkspaceScreen::matches() {
   std::vector<size_t> matching;
   if (Current != Page::Commands) {
+    // The map is immutable between refreshes. Arrow keys, Enter and
+    // repaints can use the result already displayed for this query.
+    const bool map = MapIndex && MapIndex->Showing;
+    if (map && MapIndex->Query == Filter)
+      return MapIndex->Results;
     const auto [filter, location] = fileQuery();
     if (ListedFiles && (!location.isEmpty() || filter.contains(':'))) {
       const auto exact = ListedFiles->constFind(filter);
@@ -400,6 +415,10 @@ std::vector<size_t> WorkspaceScreen::matches() const {
         prefer([&](const QString &label) {
           return label.contains(query, Qt::CaseInsensitive);
         });
+    }
+    if (map) {
+      MapIndex->Query = Filter;
+      MapIndex->Results = matching;
     }
     return matching;
   }
@@ -495,6 +514,10 @@ void WorkspaceScreen::help() {
            ? "/image   " + guiText("AttachmentButton", "Add images…") + "\n"
            : QString{}) +
       "/preview " + guiText("ContextMeter", "Next message context") + "\n" +
+      "Ctrl-T   /map  " + guiText("ChatTranscript", "Conversation map") + "\n" +
+      (Client.supportsRelatedChats() && !isSide()
+           ? "/related " + guiText("ChatTranscript", "Related chats") + "\n"
+           : QString{}) +
       "/links   " + TerminalText::tr("Links and file locations") + "\n" +
       "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
       "/settings " + guiText("WorkspaceSettings", "Workspace settings") +
@@ -564,11 +587,27 @@ void WorkspaceScreen::help() {
                      "← → ↑ ↓   " + TerminalText::tr("Extend selection"),
                      "Space   " + TerminalText::tr("Set start"),
                      "Enter   " + guiText("SelectionActions", "Quote")};
+    if (canAskSeparately(Passage->Message))
+      keys << "F5   " + guiText("SelectionActions", "Ask separately");
     if (!isSide())
       keys << "Ctrl-B   " + guiText("SelectionActions", "Ask in side chat");
     keys << "Ctrl-Y   " + guiText("MarkdownView", "Copy selected text");
     guide.Groups.insert(guide.Groups.begin(),
                         {TerminalText::tr("Select text"), keys});
+  }
+  if (!FollowUp.isEmpty()) {
+    QStringList keys;
+    if (Current == Page::Field) {
+      keys = followUpEditorKeys();
+    } else {
+      if (More)
+        keys << "Enter   " + MoreLabel;
+      for (const auto &key : ReaderKeys)
+        keys << key.Hint;
+      keys << TerminalText::tr("Ctrl-F Find") << TerminalText::tr("Esc Chat");
+    }
+    guide.Groups.insert(guide.Groups.begin(),
+                        {guiText("ChatTranscript", "Follow-ups"), keys});
   }
   Guide = std::move(guide);
 }

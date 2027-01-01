@@ -188,6 +188,9 @@ void markUnobservedBorrowedFrameStores(
 /// whose body lets the address out of constant-displacement loads and stores
 /// keeps the save a store, as does any other observer of the slot. Only Win64
 /// register operands are judged: each position names its register there.
+/// On Win32 a private push of an incoming scratch register can also
+/// reserve a local. Omit that store only if each path overwrites its
+/// bytes and every intervening call proves it cannot observe them.
 void markCalleeSavesNoCalleeReads(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees,

@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -954,7 +955,7 @@ void WalkOperations::pack(packing::Packer &To) const {
 }
 
 void WalkOperations::unpack(const Lying &As, packing::Unpacker &From,
-                            const X64Templates::Table &Table) {
+                            const LiftTemplates::Table &Table) {
   clear();
   Templates = Table;
   SharedSize = As.Shared;
@@ -1065,6 +1066,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
+  const auto RefuseBudget = [&] {
+    Refuse("the foreground FAST instruction budget was reached");
+  };
+
+  const auto NeedsProgram = [&](const ExploredInstruction &Insn) {
+    return Request == ViewRead::Independent && !Listing &&
+           Insn.preventsIndependentRead();
+  };
+  const auto RefuseProgram = [&] {
+    Refuse("the transfer needs a whole-program FAST reading");
+  };
 
   // Whether a conditional jump of the walk leads to another function.
   bool LeavesUnderCondition = false;
@@ -1095,15 +1107,18 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
   };
 
-  const auto NoteWrites = [&](const X64Templates::Entry &Lift) {
-    Function.Writes |= X64Templates::notesWrites(Lift)
-                           ? Templates.writes(Lift)
-                           : cellsWritten(Templates.ops(Lift));
-  };
-
-  if (ReusesLifts && !Templates.enabled())
+  const bool Arm64 = KernelTemplates.enabled();
+  if (ReusesLifts && !Arm64 && !Templates.enabled())
     Templates.enable(Image, InstructionBudget);
-  const bool Share = Function.Ops.bind(Templates.published());
+  const LiftTemplates &Active =
+      Arm64 ? static_cast<const LiftTemplates &>(KernelTemplates)
+            : static_cast<const LiftTemplates &>(Templates);
+  const auto NoteWrites = [&](const LiftTemplates::Entry &Lift) {
+    Function.Writes |= LiftTemplates::notesWrites(Lift)
+                           ? Active.writes(Lift)
+                           : cellsWritten(Active.ops(Lift));
+  };
+  const bool Share = Function.Ops.bind(Active.published());
   InstructionRelocationCursor Fields(Image);
   const bool HasAddressOperands = Fields.hasAnyAddressField();
   const auto Unrelocated = [&](va_t At, unsigned Size) {
@@ -1206,7 +1221,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       }
       if (InstructionBudget) {
         if (!*InstructionBudget)
-          return Refuse("the foreground FAST instruction budget was reached");
+          return RefuseBudget();
         --*InstructionBudget;
       }
       if (Instructions.size() >= limits::kMaxFunctionInstructions)
@@ -1248,10 +1263,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return Refuse("the walk leaves the instructions that the one before " +
                       hex(FollowedAt) + " governs");
       const uint8_t *BytesHere = CodeBytes + (Cur - CodeBase);
-      X64Templates::Control Control;
+      LiftTemplates::Control Control;
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
-      if (Templates.enabled()) {
+      const bool AlignedWord = Arm64 && Available >= 4 && !(Cur & 3);
+      uint64_t Word = 0;
+      if (Templates.enabled())
         Control = Templates.control(BytesHere, Available, Cur);
+      else if (AlignedWord) {
+        Word = llvm::support::endian::read32le(BytesHere);
+        Control = KernelTemplates.control(Word, Cur);
+      }
+      if (Control.Slot) {
         // A direct call to a PC thunk or a jump to a Linux return thunk
         // needs a site-specific lift even if the opcode has a template.
         uint64_t Register = 0;
@@ -1259,22 +1281,31 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             !(Image.X86LinuxSites && BytesHere[0] == 0xe9 &&
               Control.Target == Image.X86LinuxSites->ReturnThunk) &&
             !(ReturnsCallAddress &&
-              Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
+              Active.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
-            (Control.Size == 1 || isAddressKey(Control.Target)) &&
+            (Active.ops(*Control.Slot).back().Opcode == NdOp::RETURN ||
+             isAddressKey(Control.Target)) &&
             !Image.hasUnappliedCodeRelocation(Cur, Control.Size) &&
             Unrelocated(Cur, Control.Size)) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Control.Size;
           Insn.StackIn = Insn.StackOut = StackTop;
-          const auto Ops = Templates.ops(*Control.Slot);
+          const auto Ops = Active.ops(*Control.Slot);
           const NdOp Opcode = Ops.back().Opcode;
           NoteWrites(*Control.Slot);
-          if (!Share || !Function.Ops.use(Insn, *Control.Slot, 0)) {
+          // ADR/ADRP copy an address into a register. Keep the operand
+          // provenance and leave the instruction's branch target unset.
+          if (Opcode == NdOp::COPY || !Share ||
+              !Function.Ops.use(Insn, *Control.Slot, 0)) {
             Function.Ops.appendTemplate(Insn, Ops);
             if (Opcode != NdOp::RETURN) {
-              WalkOp &Last = Function.Ops.edit(Insn).back();
+              auto Bound = Function.Ops.edit(Insn);
+              if (Bound.front().Bind == WalkOp::Binding::NextPC) {
+                Bound.front().Inputs[0].Offset = Cur + Insn.Size;
+                Bound.front().Bind = WalkOp::Binding::None;
+              }
+              WalkOp &Last = Bound.back();
               Last.Inputs[0].Offset = Control.Target;
               Last.Bind = WalkOp::Binding::None;
             }
@@ -1285,13 +1316,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
           if (Opcode == NdOp::CALL) {
             DirectCall(Insn, Control.Target);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.CallNeverReturns)
               break;
-          } else {
+          } else if (Opcode != NdOp::COPY) {
             Insn.Target = Control.Target;
             Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
                                                  : Transfer::ConditionalJump;
             FollowTarget(Insn, std::nullopt);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.Leaves == Transfer::Jump)
               break;
           }
@@ -1300,28 +1335,30 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           continue;
         }
       }
-      X64Templates::Entry *Vacant = nullptr;
-      uint64_t Word = 0;
-      if (Templates.enabled() && Available) {
-        Word = X64Templates::word(BytesHere, Available);
+      LiftTemplates::Entry *Vacant = nullptr;
+      if ((Templates.enabled() && Available) ||
+          (AlignedWord && !Control.Slot)) {
+        if (!Arm64)
+          Word = X64Templates::word(BytesHere, Available);
         int64_t Delta = 0;
         const auto *Slot =
-            Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
-        // In a fixed image a different displacement can name an
-        // object even without a relocation record. Let the decoder
-        // classify it before reusing a scalar operand.
+            Arm64 ? KernelTemplates.lookup(Word, Delta, Vacant)
+                  : Templates.lookup(Word, BytesHere, Available, Delta, Vacant);
+        // In a fixed x86 image a different displacement can name an
+        // object even without a relocation. An arm64 base register's
+        // scaled offset is always a scalar in an unrelocated lift.
         if (Slot && !Image.hasUnappliedCodeRelocation(Cur, Slot->Size) &&
             Unrelocated(Cur, Slot->Size) &&
-            (!Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
+            (Arm64 || !Image.LoadsAtLinkAddress || !Slot->Field.Bytes ||
              Slot->Field.Relative ||
-             Templates.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
+             Active.ops(*Slot)[Slot->Field.Operation].Inputs[1].Offset ==
                  static_cast<uint64_t>(Delta))) {
           auto &Insn = Instructions.emplace_back();
           Insn.Address = Cur;
           Insn.Size = Slot->Size;
           Insn.StackIn = Insn.StackOut = StackTop;
           if (!Share || !Function.Ops.use(Insn, *Slot, Delta)) {
-            Function.Ops.appendTemplate(Insn, Templates.ops(*Slot));
+            Function.Ops.appendTemplate(Insn, Active.ops(*Slot));
             if (Slot->Field.Bytes)
               Slot->rebind(Function.Ops.edit(Insn), Cur + Insn.Size, Delta);
           }
@@ -1331,6 +1368,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Function.WritesVectors |= Slot->WritesVector;
           Insn.Intrinsic = Slot->Intrinsic;
           Insn.Calls = Slot->CallsIndirectly;
+          if (NeedsProgram(Insn))
+            return RefuseProgram();
           if (Insn.Calls && IsEndingSite(Cur)) {
             Insn.CallNeverReturns = true;
             break;
@@ -1693,7 +1732,6 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.NamesUnfollowed = Unfollowed(Op.Output);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               Part.NamesUnfollowed |= Unfollowed(Op.Inputs[Input]);
-            Function.UsesUnfollowed |= Part.NamesUnfollowed;
           }
           // A value of ten bytes is x87's, a floating value however it is
           // moved.
@@ -1780,6 +1818,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
+            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+              Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
@@ -1790,6 +1830,20 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           default:
             break;
           }
+        }
+        if (Part.NamesUnfollowed) {
+          if (Whole && Image.Arch == Arch::X64 && !Part.Calls &&
+              Part.Leaves == Transfer::None && Part.First == 0 &&
+              Part.Count == Ops.size() && Part.StackIn == Part.StackOut &&
+              bindMMXContext(Image, Part.Address, Ops)) {
+            // The pending-exception check carries this occurrence's PC.
+            Vacant = nullptr;
+            Part.NamesUnfollowed = false;
+            Function.Intrinsics = true;
+            Part.Intrinsic = true;
+            Part.Count = static_cast<uint32_t>(Ops.size());
+          } else
+            Function.UsesUnfollowed = true;
         }
         Function.Floating |= Floating;
         Function.WritesVectors |= WritesVector && VectorBytes;
@@ -1948,6 +2002,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // Anything else under a condition is two parts: the jump over
           // it, one byte long, and the rest, which is what runs. Nothing
           // the rest reads may come from before the jump but registers.
+          if (Image.Arch == Arch::SPU)
+            holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp>(Ops).slice(
+                Insn.First, Insn.Count));
           llvm::SmallVector<NdVar, 8> Written;
           bool Changes = false;
           // A value the rest reads that was made before the jump, as the
@@ -2134,9 +2191,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         return;
       // No later evaluation can make this an independent page. Keep the
       // final check as well for fall-throughs and instructions added in runs.
-      if (Request == ViewRead::Independent && !Listing &&
-          Insn.preventsIndependentRead())
-        return Refuse("the transfer needs a whole-program FAST reading");
+      if (NeedsProgram(Insn))
+        return RefuseProgram();
       // An operation written in place of a lifted one has no address, and
       // belongs to this instruction alone.
       const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(
@@ -2152,14 +2208,24 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Function.Writes |= Writes;
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
           Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
-          AsLifted())
-        Control.remember(Templates, DI, Function.Ops[Insn], Writes);
+          AsLifted()) {
+        if (Arm64)
+          KernelTemplates.rememberControl(Control, DI, Function.Ops[Insn],
+                                          Writes);
+        else
+          Templates.rememberControl(Control, DI, Function.Ops[Insn], Writes);
+      }
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          Unrelocated(Cur, Insn.Size) && AsLifted())
-        Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
-                           Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
-                           Writes);
+          Unrelocated(Cur, Insn.Size) && AsLifted()) {
+        if (!Arm64)
+          Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
+                             Floating, Insn.Calls, Insn.Intrinsic, WritesVector,
+                             Writes);
+        else if (!Floating && !Insn.Calls && !Insn.Intrinsic && !WritesVector)
+          KernelTemplates.remember(*Vacant, Word, DI, Function.Ops[Insn],
+                                   Writes);
+      }
       Instructions.push_back(Insn);
       if (!Continues)
         break;
@@ -2172,6 +2238,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
+  // A page cannot be published with no work left, even if the last
+  // instruction ended a path. Stop before ordering and evaluating it.
+  // Ordinary walks using a counter can still spend the last instruction.
+  if (Request != ViewRead::None && InstructionBudget && !*InstructionBudget)
+    return RefuseBudget();
   if (LeavesUnderCondition)
     for (size_t I = 0, Count = Instructions.size(); I != Count; ++I)
       splitLeavingJump(Function, I);

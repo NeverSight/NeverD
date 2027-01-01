@@ -23,6 +23,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 #include <algorithm>
 #include <optional>
@@ -150,6 +152,7 @@ WorkbenchConversation::open(const QString &dataDirectory,
       !recoverWorkbenchInputs(conversation, error))
     return std::nullopt;
   chat.Title = conversationTitle(conversation);
+  chat.PassageThreads = conversation.value("passageThreads").toObject();
   chat.SavedDraft = conversation.value("stashedDraft").toObject();
   auto messages = conversation.value("messages").toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -162,8 +165,8 @@ WorkbenchConversation::open(const QString &dataDirectory,
   // Use the same projection before and after acquiring the writer lock.
   // Otherwise preparing an unchanged saved chat invalidates its edit keys.
   conversation["messages"] = messages;
-  chat.Messages =
-      QJsonArray::fromVariantList(visibleMessages(conversation, false));
+  chat.Messages = QJsonArray::fromVariantList(
+      visibleMessages(conversation, TranscriptView::Workbench));
   return chat;
 }
 
@@ -343,11 +346,9 @@ bool HarnessController::reloadWorkbenchModel(QString &error) {
   return true;
 }
 
-bool HarnessController::submitWorkbenchInput(const QString &text,
-                                             const QString &selection,
-                                             const QString &title,
-                                             const QString &mode,
-                                             const QJsonArray &uploads) {
+bool HarnessController::submitWorkbenchInput(
+    const QString &text, const QString &selection, const QString &title,
+    const QString &mode, const QJsonArray &uploads, const QJsonArray &quotes) {
   const auto *project = findProject(ActiveId);
   if (!WorkbenchClient || !project || project->Objects.isEmpty() ||
       (text.trimmed().isEmpty() && uploads.isEmpty()))
@@ -364,6 +365,16 @@ bool HarnessController::submitWorkbenchInput(const QString &text,
       return false;
     }
     context.append(item);
+  }
+  for (const auto &quote : quotes) {
+    const auto ref =
+        passageReference(quote.toObject(), tr("Conversation selection"));
+    QString error;
+    if (!EvidenceStore::validateReference(ref, error)) {
+      emit operationError(error);
+      return false;
+    }
+    context.append(ref);
   }
   for (const auto &value : uploads) {
     const auto upload = value.toObject();
@@ -545,20 +556,143 @@ HarnessController::workbenchUsage(const WorkbenchConversation *preview,
   return {};
 }
 
-QJsonObject
-HarnessController::workbenchChats(const WorkbenchConversation *preview,
-                                  bool archived, QString &error) const {
+namespace {
+// A reference is a navigation hint, never authority to read or open evidence.
+// Only the currently displayed, saved turns participate. In particular, don't
+// search hidden answer versions, tool results, drafts or independent threads.
+struct Mention {
+  QStringList Key;
+  QString Question;
+};
+
+// Cache only these keys for one explicit lookup. Distinct captures at
+// the same location should meet; an equal address in another file must not.
+struct ReferenceLookup {
+  const Project *Owner = nullptr;
+  QHash<QString, QStringList> Evidence;
+
+  QStringList evidenceKey(const QString &id) {
+    const auto found = Evidence.constFind(id);
+    if (found != Evidence.cend())
+      return found.value();
+    QJsonObject record;
+    QString error;
+    QStringList key;
+    if (Owner && EvidenceStore::read(*Owner, id, record, error, 0,
+                                     EvidenceStore::View::Descriptor)) {
+      const auto address = record["address"].toString();
+      if (address.isEmpty())
+        key = {"evidence", id};
+      else
+        key = {"address", record["objectId"].toString(),
+               record["sha256"].toString(), address};
+    }
+    Evidence.insert(id, key);
+    return key;
+  }
+  QList<Mention> referencesIn(const QJsonArray &messages);
+};
+
+QList<Mention> ReferenceLookup::referencesIn(const QJsonArray &messages) {
+  QList<Mention> result;
+  QString question;
+  for (const auto &value : messages) {
+    const auto row = value.toObject();
+    if (row["role"] == "user") {
+      const auto message =
+          row["status"] == "saved" ? row["id"].toString() : QString{};
+      if (row["inputKind"] != "steer")
+        question = message;
+      if (message.isEmpty())
+        continue;
+      for (const auto &item : row["context"].toArray()) {
+        const auto ref = item.toObject();
+        const auto kind = ref["kind"].toString();
+        if (kind == "selection" &&
+            !ref["text"].toString().trimmed().isEmpty()) {
+          result.append({{ref["passage"].isObject() ? "quote" : "selection",
+                          ref["text"].toString()},
+                         message});
+        } else if (kind == "evidence") {
+          const auto key = evidenceKey(ref["evidenceId"].toString());
+          if (!key.isEmpty())
+            result.append({key, message});
+        } else if (kind == "address" && !ref["address"].toString().isEmpty()) {
+          result.append({{"address", ref["objectId"].toString(),
+                          ref["sha256"].toString(), ref["address"].toString()},
+                         message});
+        }
+      }
+    } else if (row["role"] == "assistant" && !question.isEmpty() &&
+               row["status"] == "succeeded") {
+      // Match only the canonical citation destination, not a display
+      // number, filename, raw address or incidental word in an answer.
+      static const QRegularExpression link(
+          QStringLiteral(R"(\]\(nd-evidence://([0-9a-f-]{36})\))"));
+      auto links = link.globalMatch(row["text"].toString());
+      while (links.hasNext()) {
+        const auto key = evidenceKey(links.next().captured(1));
+        if (!key.isEmpty())
+          result.append({key, question});
+      }
+    }
+  }
+  return result;
+}
+
+QString sharedLabel(const QStringList &key, bool workbench) {
+  if (key.first() == "evidence")
+    return QCoreApplication::translate("ChatTranscript", "Shared evidence · %1")
+        .arg(key.last());
+  if (key.first() == "address")
+    return QCoreApplication::translate("ChatTranscript", "Same location · %1")
+        .arg(key.last());
+  // A workbench capture may include paths and private document metadata.
+  // Only a quote already visible in this conversation can be excerpted.
+  if (workbench && key.first() != "quote")
+    return QCoreApplication::translate("ChatTranscript",
+                                       "Same workbench context");
+  return QCoreApplication::translate("ChatTranscript", "Same excerpt · %1")
+      .arg(questionExcerpt(key.last().simplified()));
+}
+} // namespace
+
+QVariantList HarnessController::relatedChats() {
+  if (ActiveId.isEmpty())
+    return {};
+  QString error;
+  return chatList(nullptr, ChatScope::Related, error)["items"]
+      .toArray()
+      .toVariantList();
+}
+
+QJsonObject HarnessController::chatList(const WorkbenchConversation *preview,
+                                        ChatScope scope, QString &error) const {
   // Keep history read-only until an explicit write. The client gets names
   // and opaque session keys in this one binding, never project paths,
   // context, object lists, side chats or other transcripts. An archive
   // request is explicit and never mixed into a clear-history confirmation.
   const bool snapshot = ActiveId.isEmpty();
   const auto index = snapshot ? preview->Index : SessionIndexes.value(ActiveId);
+  const bool related = scope == ChatScope::Related;
+  QSet<QStringList> source;
+  ReferenceLookup lookup;
+  if (related) {
+    if (!snapshot)
+      lookup.Owner = findProject(ActiveId);
+    else if (preview->Snapshot)
+      lookup.Owner = &*preview->Snapshot;
+    const auto messages = snapshot ? preview->Messages
+                                   : activeConversation()["messages"].toArray();
+    for (const auto &mention : lookup.referencesIn(messages))
+      source.insert(mention.Key);
+  }
   QJsonArray pinned, items;
   int number = 0;
   for (const auto &id : index.Ids) {
     ++number;
-    if (index.Archived.contains(id) != archived)
+    if (index.Archived.contains(id) != (scope == ChatScope::Archived) ||
+        (related && (source.isEmpty() || id == index.Active)))
       continue;
     QJsonObject conversation;
     if (!snapshot)
@@ -568,11 +702,27 @@ HarnessController::workbenchChats(const WorkbenchConversation *preview,
                                              error, id))
       return {};
     const bool pin = index.Pinned.contains(id);
-    (pin ? pinned : items)
-        .prepend(QJsonObject{{"id", id},
-                             {"title", conversationTitle(conversation)},
-                             {"number", number},
-                             {"pinned", pin}});
+    QJsonObject row{{"id", id}, {"number", number}, {"pinned", pin}};
+    if (related) {
+      QSet<QStringList> shared;
+      Mention latest;
+      for (const auto &mention :
+           lookup.referencesIn(conversation["messages"].toArray())) {
+        if (source.contains(mention.Key)) {
+          shared.insert(mention.Key);
+          latest = mention;
+        }
+      }
+      if (shared.isEmpty())
+        continue;
+      const bool compact = snapshot || WorkbenchClient;
+      row["question"] =
+          compact ? passageHandle(latest.Question) : latest.Question;
+      row["detail"] = sharedLabel(latest.Key, compact);
+      row["count"] = shared.size();
+    }
+    row["title"] = conversationTitle(conversation);
+    (pin ? pinned : items).prepend(row);
   }
   for (const auto &row : std::as_const(items))
     pinned.append(row);

@@ -95,9 +95,15 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::UnlinkAt:
     return unlinkPath(A0, A1, A2, Result);
   case ServiceKind::Rename:
-    return renameFile(AtCurrentDirectory, A0, AtCurrentDirectory, A1, Result);
+    return renameFile(AtCurrentDirectory, A0, AtCurrentDirectory, A1, 0,
+                      Result);
   case ServiceKind::RenameAt:
-    return renameFile(A0, A1, A2, A3, Result);
+    return renameFile(A0, A1, A2, A3, 0, Result);
+  case ServiceKind::RenameAt2:
+    return renameFile(A0, A1, A2, A3, A4, Result);
+  case ServiceKind::CopyFileRange:
+  case ServiceKind::Sendfile:
+    return transferFile(Kind, Event, Result);
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
     return truncateFile(Kind, A0, A1, Result);

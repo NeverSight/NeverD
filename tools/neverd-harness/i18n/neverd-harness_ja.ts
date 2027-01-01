@@ -1122,6 +1122,42 @@
         <source>Could not resend this question.</source>
         <translation>質問を再送信できませんでした。</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>会話マップ</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>追加の質問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追加の質問：%1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>関連するチャット</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>同じ参照を含む他のチャットはありません</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>共通の証拠 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>同じ位置 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>同じワークベンチのコンテキスト</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>同じ抜粋 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2959,10 @@ Analysis revision %3 · %4</source>
         <source>Copy file path</source>
         <translation>ファイルのパスをコピー</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>この箇所について質問</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3772,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask in side chat</source>
         <translation>サイドチャットで質問</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>別に質問</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4704,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>会話全体を表示しています。古いメッセージはモデルのコンテキストに収まりませんでした。</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>会話の選択箇所</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>追加の質問を保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>下書きを保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>追加の質問への回答が不完全です。</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>追加のやりとりがモデルのコンテキスト上限を超えました。</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8464,29 @@ Install with: %2</source>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>未対応の形式、アニメーション、または画像サイズ超過：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>この箇所について質問</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>下書きを保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>引用とその追加のやりとりだけを送信します。ツールは使いません。</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>追加の質問を停止</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>この選択範囲を使う</translation>
     </message>
 </context>
 </TS>

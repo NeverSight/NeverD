@@ -173,6 +173,7 @@ public:
   std::optional<DebugParamBindings>
   debugArgumentBindings(const llvm::Function &Fn,
                         const FunctionSym &Signature) const;
+  bool recordsSourceNames() const;
   /// Records which symbol each function identifier stands for
   /// (CSourceMap::Names), as HighC does, from the ordinary render.
   void recordSourceNames(const llvm::Module &Mod);
@@ -187,12 +188,15 @@ public:
   std::string sourceFunctionResultType(const llvm::Function &Function) const;
   static bool canNarrowIntegerParameter(const llvm::Argument &Arg,
                                         const NdType &Declared);
-  /// \p Fn's C declaration of \p Declarator; with \p Params, of its first
-  /// that many parameters only.
-  std::string
-  sourceFunctionDeclaration(const llvm::Function &Fn,
-                            llvm::StringRef Declarator,
-                            std::optional<unsigned> Params = std::nullopt);
+  struct PrototypeParameters {
+    unsigned Fixed;
+    bool Variadic;
+  };
+  /// \p Fn's C declaration of \p Declarator, with the projected parameters
+  /// when a source prototype decides which arguments it takes.
+  std::string sourceFunctionDeclaration(
+      const llvm::Function &Fn, llvm::StringRef Declarator,
+      std::optional<PrototypeParameters> Params = std::nullopt);
   /// The C name of global \p Name: the module names a global by its symbol
   /// (cNameOfLLVMName), but a declaration of an import by the name its
   /// import entry lists, which is already the C name on some formats.
@@ -428,7 +432,11 @@ public:
   std::optional<TypedAccess>
   typedRecordAccess(const llvm::Value *Ptr, uint16_t AccessSize,
                     bool EnterNestedAtZero = true,
-                    NdAccessClass Class = NdAccessClass::Unknown) const;
+                    NdAccessClass Class = NdAccessClass::Unknown,
+                    bool Store = false) const;
+  /// The member whose address valueStr spells as &object->field.
+  std::optional<TypedAccess>
+  addressedRecordMember(const llvm::Value *Ptr) const;
   /// The member \p LI reads, and the member \p SI writes, as wide as the
   /// value and of its class.
   std::optional<TypedAccess> typedLoadAccess(const llvm::LoadInst &LI) const;
@@ -479,6 +487,9 @@ public:
           std::pair<const llvm::CallBase *, const llvm::AllocaInst *>>
           Uses);
   std::string composedReprintText(const llvm::Value *V);
+  /// The load whose own text composedReprintText gives for \p V: \p V itself,
+  /// the one its local home holds, or one of those a PHI joins.
+  const llvm::LoadInst *reprintedRead(const llvm::Value *V) const;
   bool isNamedParamValue(const llvm::Value *V) const;
   bool allocaOnlyHoldsImmediates(const llvm::AllocaInst *Slot) const;
   bool allocaLoadsComposeImmediate(const llvm::AllocaInst *Slot) const;
@@ -758,13 +769,18 @@ public:
   /// (userPrototype): the unit declares it as the user does, not through the
   /// header that declares the C library's routine of the name.
   bool userDeclaresRoutine(llvm::StringRef CName) const;
-  /// How many arguments the calls to \p Callee pass where its prototype
-  /// decides them (printedCallArgLimit), which its declaration then takes;
-  /// none where its machine parameters do.
-  std::optional<unsigned>
-  prototypedParamCount(const llvm::Function &Callee) const;
+  /// The parameters the source prototype declares, including the boundary
+  /// between named and variadic arguments. None for a machine declaration.
+  std::optional<PrototypeParameters>
+  prototypeParameters(const llvm::Function &Callee) const;
   bool looksLikeHiddenSretOperand(const llvm::Value *Arg) const;
   std::string printedCalleeName(const llvm::CallBase &Call) const;
+  /// The Microsoft special member \p Identifier names, or null.
+  const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
+  /// Return the member that \p Symbol and its identifier agree on, or
+  /// exclude a spurious match from later calls to msvcMember.
+  const MsvcCallee *noteFunctionSymbol(llvm::StringRef Identifier,
+                                       llvm::StringRef Symbol) const;
   /// Whether the local function passes its first argument to the UCRT
   /// narrow formatter without using it as a data address.
   bool forwardsPrintFormat(const llvm::CallBase &Call) const;
@@ -793,7 +809,8 @@ public:
   /// library routine returns as the integer that holds it, and the result a
   /// callee that returns nothing leaves undefined as zero.
   static bool needsCallSiteCType(const llvm::CallBase &Call);
-  std::string callResult(const llvm::CallBase &Call, std::string Expr) const;
+  std::string callResult(const llvm::CallBase &Call, std::string Expr,
+                         const MsvcCallee *Synthetic) const;
   /// MSVC ctor/dtor that returns `this` and whose result is unread. A store
   /// into an alloca that nothing loads does not count. Print the call as a
   /// statement in a non-void function too.
@@ -940,10 +957,11 @@ public:
   /// Whether \p Text is how valueStr spells \p Address as one of the frame's
   /// bytes: a pointer to the frame's array, or to a `char` in it.
   bool spellsFrameBytes(const llvm::Value &Address, llvm::StringRef Text);
-  /// Pass an address to a header's object-pointer parameter without
-  /// narrowing a buffer to a synthetic member or changing its address.
-  std::string headerFrameArgument(const llvm::Value &Pointer, std::string Text,
-                                  const TypeRef &Declared) const;
+  /// Convert an object address for an object-pointer parameter. A checked
+  /// header must also see the full extent of a synthesized buffer.
+  std::string objectAddressArgument(const llvm::Value &Pointer,
+                                    std::string Text, const TypeRef &Declared,
+                                    bool Header = true) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;
@@ -1018,7 +1036,9 @@ public:
   bool isTypedRecordCursorValue(const llvm::Value *V) const;
   bool allocaHasLoad(const llvm::AllocaInst *Slot) const;
   bool cursorSlotIsObserved(const llvm::AllocaInst *Slot) const;
-  std::string ultimateComposedText(const llvm::Value *V);
+  /// \p Type, when given, takes the type the text's field is declared with.
+  std::string ultimateComposedText(const llvm::Value *V,
+                                   TypeRef *Type = nullptr);
 
   //--- Expression rendering (LLVMCExprWriter.cpp) ---
   std::string resolveNdDataName(llvm::StringRef Name) const;
@@ -1247,15 +1267,25 @@ public:
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
   /// The helper each modeled supervisor call in the unit prints through.
   std::map<Intrinsic, std::string> SyscallHelperNames;
-  std::map<const llvm::Function *, std::string> FunctionIdentifiers;
+  struct FunctionSpelling {
+    std::string Identifier;
+    /// The C name of the symbol, before header aliases and suffixes.
+    std::string Symbol;
+    /// The original spelling for CSourceName, only in a render that records it.
+    std::string Source;
+  };
+  llvm::DenseMap<const llvm::Function *, FunctionSpelling> FunctionSpellings;
   /// The LLVM intrinsics a helper this unit defines stands for.
   std::set<const llvm::Function *> HelperIntrinsics;
   /// Whether this unit leaves out each definition whose C throws, and names
   /// it (CEmitterOptions::RefusedDefinitions), where nothing follows one
   /// pass's text.
   bool LeavesOutRefusedDefinitions = false;
-  /// The identifiers FunctionIdentifiers gives the module's functions.
-  std::set<std::string> FunctionIdentifierNames;
+  /// Includes identifiers reserved before a header forces an alias.
+  llvm::StringSet<> FunctionIdentifierNames;
+  /// Names whose symbol, checked prototype or observed machine result
+  /// rules out the synthetic Microsoft member declaration.
+  mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifier each routine the user declares, called through its
   /// import, takes where a header the unit includes declares the C library's
   /// routine of its name, by that name (writeIncludes), and the name each
@@ -1281,13 +1311,9 @@ public:
   std::map<std::string, std::string> CallableImportSymbols;
   /// Global declarations called as code addresses, never data objects.
   std::set<const llvm::GlobalVariable *> CallableGlobalDeclarations;
-  /// The C name each function's symbol spells, for its definition's comment.
-  std::map<const llvm::Function *, std::string> FunctionSymbolNames;
   /// The image's own copies of C library routines, whose identifiers step
   /// aside from the names the headers declare.
   std::set<const llvm::Function *> HeaderRoutineCopies;
-  /// Each function's symbol as the image spells it (CSourceName::Symbol).
-  std::map<const llvm::Function *, std::string> FunctionSources;
   /// Import entry names that are C names (SymbolDecorations.def).
   llvm::StringSet<> ImportEntryCNames;
   /// The calls a function's next render keeps as statements: its text
@@ -1528,10 +1554,14 @@ public:
   void bindDebugArguments(const llvm::Function &Fn);
   /// The name the debug signature gives \p Arg, or empty.
   std::string debugArgumentName(const llvm::Argument &Arg) const;
-  /// The debug parameter argument \p ArgNo holds whole, past an MSVC
-  /// indirect result at \p SretParamIdx; none when it holds none.
-  std::optional<size_t> debugParamIndexOf(unsigned ArgNo,
-                                          int SretParamIdx) const;
+  /// ArgDebugBindings, where the arguments are bound by where they arrive.
+  std::optional<llvm::ArrayRef<DebugParamBinding>> boundDebugArguments() const;
+  /// Which argument is the hidden pointer to an MSVC indirect result, and -1
+  /// for none.
+  int debugResultArgument() const;
+  /// The debug parameter argument \p ArgNo holds whole; none when it holds
+  /// none.
+  std::optional<DebugParamBinding> debugParamBindingOf(unsigned ArgNo) const;
   /// The function's address in the image, which a relocatable object's
   /// first function has as zero; none for a function of no address.
   std::optional<va_t> FunctionEntry;
@@ -1798,9 +1828,15 @@ public:
   std::vector<std::string> FoldedLocalNames;
   /// One-use assign diamond printed as `cond ? a : b` at that load.
   std::map<const llvm::LoadInst *, std::string> SelectUseText;
+  /// A field a call prints in place of the local that holds it, and whether
+  /// the field is declared a pointer.
+  struct ForwardedField {
+    std::string Text;
+    bool Pointer = false;
+  };
   /// Join slot whose only live value is one field. The call prints that
   /// field and the assignment is omitted.
-  std::map<const llvm::AllocaInst *, std::string> ForwardedFieldArgs;
+  std::map<const llvm::AllocaInst *, ForwardedField> ForwardedFieldArgs;
   /// Cleanup-return targets printed after the wrap. The resume goto is omitted.
   std::set<const llvm::BasicBlock *> OmitCleanupRetTo;
   /// While a lexical `__finally` clause prints: its last block, whose

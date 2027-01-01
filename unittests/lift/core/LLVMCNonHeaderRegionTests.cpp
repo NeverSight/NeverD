@@ -1295,11 +1295,18 @@ TEST(LLVMCImageRegions, AFailedObservationKeepsItsDependentReadsInside) {
       guardedReadProgram("i32", R"(  %lost = call i32 @missing()
   call void @observe(i32 0, i32 %lost))");
   neverd::BinaryImage Image;
-  for (bool Missing : {false, true}) {
-    SCOPED_TRACE(Missing);
+  enum class Input { Live, Missing, Masked };
+  for (auto Kind : {Input::Live, Input::Missing, Input::Masked}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const bool Missing = Kind != Input::Live;
     auto IR = Program;
     if (!Missing)
       replaceAll(IR, "call i32 @missing()", "add i32 %n, 1");
+    // Transport to a mask defers the failed read to the call.
+    if (Kind == Input::Masked)
+      replaceAll(IR, "%lost = call i32 @missing()",
+                 R"(%word = call i32 @missing()
+  %lost = and i32 %word, -16)");
     auto C = emit(IR, &Image);
     EXPECT_EQ(C.find("goto "), std::string::npos) << C;
     EXPECT_EQ(C.find("__builtin_trap()") != std::string::npos, Missing) << C;

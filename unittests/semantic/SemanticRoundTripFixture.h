@@ -131,6 +131,18 @@ struct RoundTripTC {
   /// this route (true: LLVM C, false: HighC), whatever NEVERD_SEMANTIC_HIGHC
   /// and NEVERD_SEMANTIC_LLVMC select. Empty leaves the choice to them.
   std::optional<bool> SourceRoute;
+
+  /// Each test starts with a fresh copy of these bytes at Args[Argument] +
+  /// Offset in guest data RAM. Compare the final bytes, not the store sequence.
+  struct OutputRange {
+    size_t Argument;
+    uint64_t Offset;
+    std::vector<uint8_t> Initial;
+  };
+  std::vector<OutputRange> Outputs;
+
+  /// Wall time per emulation. Zero would disable Unicorn's timeout.
+  uint64_t TimeoutMicroseconds = 10'000'000;
 };
 
 /// True when LLVM emission refused a guessed table/code address instead of
@@ -189,7 +201,7 @@ protected:
   void roundTripX64(const RoundTripTC &TC);
 
   // i386 SysV cdecl: arguments arrive on the stack (no parameter registers) and
-  // the 32-bit result returns in EAX.  emulateFunction lays out the cdecl frame
+  // the 32-bit result returns in EAX. FunctionRun lays out the cdecl frame
   // when it sees UC_ARCH_X86 + UC_MODE_32.
   void roundTripX86(const RoundTripTC &TC);
 
@@ -198,6 +210,10 @@ protected:
   void roundTripARM32(const RoundTripTC &TC);
 
 private:
+  // Use the patch-full roundtrip's instruction allowance as well as the wall
+  // deadline. Neither stopping condition counts as reaching the return PC.
+  static constexpr size_t kInstructionBudget = 200'000'000;
+
   // Number of times a temp-file action is retried when it fails with no output
   // at all — the signature of a transient fork/redirect failure under the heavy
   // process churn of a full suite run (not a real tool diagnostic).
@@ -243,28 +259,16 @@ private:
                      int SPReg, std::vector<int> ParamRegs, int RetReg,
                      bool IsARM32 = false);
 
+  struct FuncResult;
+  struct FunctionRun;
+
   /// Decompiles \p ObjPath to C with the HighC route, or the LLVM-C route
   /// when \p LlvmRoute, compiles it for the original target, and compares its
   /// result with \p Expected.
-  void sourceRoundTrip(const RoundTripTC &TC, const std::string &ObjPath,
+  void sourceRoundTrip(const FunctionRun &Run, const std::string &ObjPath,
                        const std::string &EffTarget,
-                       const std::string &ArchFlags, uc_arch UcArch,
-                       uc_mode UcMode, int SPReg,
-                       const std::vector<int> &ParamRegs, int RetReg,
-                       bool IsARM32, uint64_t Expected, bool LlvmRoute);
-
-  // --- Unicorn emulation of a C function ---
-
-  struct FuncResult;
-
-  FuncResult emulateFunction(uc_arch Arch, uc_mode Mode,
-                             const std::vector<uint8_t> &Code,
-                             const std::vector<uint64_t> &Args,
-                             const std::vector<int> &ParamRegs, int SPReg,
-                             int RetReg, bool IsARM32 = false,
-                             const std::vector<uint8_t> &Rodata = {},
-                             uint64_t RodataAddr = 0, int UcCpuModel = -1,
-                             uint64_t InitialAArch64FPCR = 0);
+                       const std::string &ArchFlags, const FuncResult &Expected,
+                       bool LlvmRoute);
 
   // --- Section types ---
 

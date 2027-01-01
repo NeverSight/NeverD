@@ -14,15 +14,23 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/fast/FastExplore.h"
+#include "../../lib/fast/FastRegisters.h"
 #include "../lift/language/GoRuntimeEHTestsDetail.h"
 #include "FastTestImage.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -189,6 +197,403 @@ std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
 
 std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
+}
+
+TEST(FastAArch64, KernelScalarLiftsMatchFreshWalksInEitherOrder) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0x4000;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  std::vector<va_t> Entries;
+  std::vector<uint8_t> Bytes;
+  for (unsigned I = 0; I < 8; ++I) {
+    Entries.push_back(Image.Entry + Bytes.size());
+    // The literal load and ADR use this occurrence's PC.
+    // The ADD immediate and the false operand of CSEL vary at one
+    // site. Destroy the publisher before looking up its operands.
+    for (uint32_t Word :
+         {0xa9bf7bfdu,                            // stp x29, x30, [sp, #-16]!
+          0x910003fdu,                            // mov x29, sp
+          0x91000400u + (I == 3 ? 0x400u : 0u),   // add x0, x0, #1 or #2
+          0xf9400022u,                            // ldr x2, [x1]
+          0x58000063u,                            // ldr x3, .+12
+          0x10000084u,                            // adr x4, .+16
+          0xd503201fu,                            // nop
+          0xd503245fu,                            // bti c
+          0xd503249fu,                            // bti j
+          0xd50324dfu,                            // bti jc
+          0x39c00881u,                            // ldrsb w1, [x4, #2]
+          0x79800881u,                            // ldrsh x1, [x4, #4]
+          0x385fc2c8u,                            // ldurb w8, [x22, #-4]
+          0x780030a1u,                            // sturh w1, [x5, #3]
+          0x9a820020u + (I == 3 ? 0x10000u : 0u), // csel x0, x1, x2 or x3, eq
+          0x1a971584u,                            // csinc w4, w12, w23, ne
+          0xda83b041u,                            // csinv x1, x2, x3, lt
+          0x5a97058cu,                            // csneg w12, w12, w23, eq
+          0xd503203fu,                            // yield
+          0xa8c17bfdu,                            // ldp x29, x30, [sp], #16
+          0xd65f03c0u})                           // ret
+      for (unsigned B = 0; B != 4; ++B)
+        Bytes.push_back(static_cast<uint8_t>(Word >> (8 * B)));
+  }
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  Image.UnappliedCodeRelocations[Entries.back() + 8] = 4;
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    fast::LiftTemplates::Table Table;
+    const auto Registers = fast::registerModel(Image);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    Plain.setRegisters(Registers);
+    size_t Budget = Bytes.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    Plain.shareTemplates(Table);
+    EXPECT_FALSE(Table);
+    for (size_t N = 0; N < 7; ++N) {
+      const size_t K = Reverse ? 6 - N : N;
+      SCOPED_TRACE(K);
+      fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+      Shared.setRegisters(Registers);
+      Shared.shareTemplates(Table);
+      ASSERT_TRUE(Table);
+      fast::ExploredFunction A, B;
+      Shared.explore(Entries[K], A);
+      Plain.explore(Entries[K], B);
+      ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+      ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+      ASSERT_EQ(A.Instructions.size(), 21u);
+      ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+      EXPECT_EQ(A.Writes, B.Writes);
+      EXPECT_EQ(A.WritesVectors, B.WritesVectors);
+      for (size_t I = 0; I < A.Instructions.size(); ++I) {
+        SCOPED_TRACE(I);
+        const auto &Insn = A.Instructions[I];
+        if (I == 2 || I == 3 || (I >= 6 && I < 18)) {
+          // The changed ADD can rebind its immediate. The CSEL
+          // still requires an exact match for its third input.
+          const bool Changed = K == 3 && I == 14;
+          EXPECT_EQ(Insn.Template != 0, N >= 2 && !Changed);
+        }
+        if (I == 4 || I == 5 || I == 18)
+          EXPECT_FALSE(Insn.Template);
+        if (I == 20)
+          EXPECT_EQ(Insn.Template != 0, N != 0);
+        const auto Actual = A.Ops[Insn];
+        const auto Expected = B.Ops[B.Instructions[I]];
+        ASSERT_EQ(Actual.size(), Expected.size());
+        for (size_t J = 0; J < Actual.size(); ++J) {
+          const auto Op = A.Ops.expand(Insn, Actual[J]);
+          EXPECT_EQ(Op.Addr, Entries[K] + 4 * I);
+          EXPECT_EQ(Op, B.Ops.expand(B.Instructions[I], Expected[J]));
+        }
+      }
+    }
+    // A warm hit must still reject an unresolved relocation at this site.
+    fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+    Shared.setRegisters(Registers);
+    Shared.shareTemplates(Table);
+    fast::ExploredFunction A, B;
+    Shared.explore(Entries.back(), A);
+    Plain.explore(Entries.back(), B);
+    EXPECT_FALSE(B.Refusal.empty());
+    EXPECT_EQ(A.Refusal, B.Refusal);
+  }
+}
+
+TEST(FastAArch64, KernelScalarLiftsRebindOffsetsAndCounts) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0x10000;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  std::vector<va_t> Entries;
+  std::vector<uint8_t> Bytes;
+  // An SP base, a zero source, truncating stores and loads of all four
+  // widths. Exercise ADD/SUB in both widths and shifts, and wide moves.
+  // Vary only the immediate across functions, including zero aliases.
+  constexpr uint32_t Forms[] = {0x39400020, 0x794003e3, 0xb94000a4, 0xf94000e6,
+                                0x39000041, 0x79000083, 0xb90003ff, 0xf9000107,
+                                0x11000083, 0x51000021, 0x910003e8, 0xd10003ff,
+                                0x11400083, 0x51400021, 0x914003e8, 0xd14003ff};
+  // Only unshifted MOVZ Wd can share a lift across different imm16
+  // values. MOVZ Xd, the shifted W form, MOVN and MOVK stay distinct.
+  constexpr uint32_t Moves[] = {0x52800004, 0xd2800004, 0x52a00004, 0x12800004,
+                                0x72800004};
+  constexpr uint32_t Offsets[] = {1, 7, 2, 0, 14, 128, 4095};
+  constexpr uint32_t Immediate[] = {0, 1, 0x8000, 4095, 15, 0xffff, 0x7fff};
+  static_assert(std::size(Immediate) == std::size(Offsets));
+  auto Emit = [&](uint32_t Word) {
+    for (unsigned B = 0; B != 4; ++B)
+      Bytes.push_back(static_cast<uint8_t>(Word >> (8 * B)));
+  };
+  // Keep both relocation sites separate from the complete set of offsets.
+  for (unsigned I = 0; I < std::size(Offsets) + 2; ++I) {
+    Entries.push_back(Image.Entry + Bytes.size());
+    const unsigned K = I % std::size(Offsets);
+    for (uint32_t Form : Forms)
+      Emit(Form | (Offsets[K] << 10));
+    for (uint32_t Move : Moves)
+      Emit(Move | (Immediate[K] << 5));
+    Emit(0xd65f03c0); // ret
+  }
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  Image.UnappliedCodeRelocations[Entries.back()] = 4;
+  const auto AtMove = Entries[Entries.size() - 2];
+  Image.UnappliedCodeRelocations[AtMove + 4 * std::size(Forms)] = 4;
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  for (bool Fixed : {false, true}) {
+    Image.LoadsAtLinkAddress = Fixed;
+    SCOPED_TRACE(Fixed);
+    fast::LiftTemplates::Table Table;
+    const auto Registers = fast::registerModel(Image);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    Plain.setRegisters(Registers);
+    size_t Budget = Bytes.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    for (unsigned N = 0; N < std::size(Offsets); ++N) {
+      const unsigned K = Fixed ? std::size(Offsets) - N - 1 : N;
+      SCOPED_TRACE(K);
+      fast::ExploredFunction A, B;
+      {
+        fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+        Shared.setRegisters(Registers);
+        Shared.shareTemplates(Table);
+        Shared.explore(Entries[K], A);
+      }
+      Plain.explore(Entries[K], B);
+      ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+      ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+      constexpr size_t Count = std::size(Forms) + std::size(Moves);
+      ASSERT_EQ(A.Instructions.size(), Count + 1);
+      ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+      EXPECT_EQ(A.Writes, B.Writes);
+      EXPECT_EQ(A.WritesVectors, B.WritesVectors);
+      for (size_t I = 0; I < Count; ++I) {
+        SCOPED_TRACE(I);
+        const auto &Insn = A.Instructions[I];
+        const bool Move = I >= std::size(Forms);
+        const bool Reused =
+            N >= 2 && (Move ? I == std::size(Forms) : Offsets[K] != 0);
+        EXPECT_EQ(Insn.Template != 0, Reused);
+        if (Insn.Template) {
+          const unsigned Shift = I < 8 ? Forms[I] >> 30 : (I < 12 ? 0 : 12);
+          EXPECT_EQ(Insn.Displacement,
+                    Move ? Immediate[K] : Offsets[K] << Shift);
+        }
+        const auto Actual = A.Ops[Insn];
+        const auto Expected = B.Ops[B.Instructions[I]];
+        ASSERT_EQ(Actual.size(), Expected.size());
+        for (size_t J = 0; J < Actual.size(); ++J)
+          EXPECT_EQ(A.Ops.expand(Insn, Actual[J]),
+                    B.Ops.expand(B.Instructions[I], Expected[J]));
+      }
+    }
+    fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+    Shared.setRegisters(Registers);
+    Shared.shareTemplates(Table);
+    fast::ExploredFunction A, B;
+    for (va_t Entry : {Entries.back(), AtMove}) {
+      Shared.explore(Entry, A);
+      Plain.explore(Entry, B);
+      ASSERT_FALSE(B.Refusal.empty());
+      EXPECT_EQ(A.Refusal, B.Refusal);
+    }
+  }
+}
+
+TEST(FastAArch64, KernelAddressesRebindAtTheirOwnPCAndKeepProvenance) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0xffff00011234ff00;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  std::vector<va_t> Entries;
+  std::vector<uint8_t> Bytes;
+  std::vector<va_t> Targets;
+  // Span a page boundary. The same destination can receive an ADR and
+  // an ADRP, with different units and meanings for the same immediate.
+  constexpr int Deltas[]{0xfffff, -0x100000, 1, -2, 0, 0x4000};
+  for (int Delta : Deltas)
+    for (unsigned Reg = 0; Reg < 31; ++Reg)
+      for (bool Page : {false, true}) {
+        const va_t PC = Image.Entry + Bytes.size();
+        Entries.push_back(PC);
+        Targets.push_back(Page ? (PC & ~va_t(4095)) + int64_t(Delta) * 4096
+                               : PC + Delta);
+        const uint32_t Bits = static_cast<uint32_t>(Delta) & 0x1fffff;
+        const uint32_t Op = (Page ? 0x90000000u : 0x10000000u) |
+                            ((Bits & 3) << 29) | ((Bits >> 2) << 5) | Reg;
+        Bytes.resize(Bytes.size() + 8);
+        writeLE<uint32_t>(Bytes.data() + Bytes.size() - 8, Op);
+        writeLE<uint32_t>(Bytes.data() + Bytes.size() - 4, 0xd65f03c0);
+      }
+  Image.UnappliedCodeRelocations[Entries.back()] = 4;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  for (bool Reverse : {false, true}) {
+    fast::LiftTemplates::Table Table;
+    fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+    Shared.shareTemplates(Table);
+    fast::AArch64Templates Cache;
+    Cache.enable(Image, nullptr, Table);
+    EXPECT_FALSE(Cache.control(0x1000001f, Image.Entry).Slot);
+    EXPECT_FALSE(Cache.control(0x9000001f, Image.Entry).Slot);
+    for (size_t J = 0; J + 1 < Entries.size(); ++J) {
+      const size_t I = Reverse ? Entries.size() - 2 - J : J;
+      const auto Entry = Entries[I];
+      SCOPED_TRACE(Entry);
+      fast::ExploredFunction F;
+      Shared.explore(Entry, F);
+      ASSERT_TRUE(F.Refusal.empty()) << F.Refusal;
+      ASSERT_EQ(F.Instructions.size(), 2u);
+      const auto &Insn = F.Instructions.front();
+      EXPECT_FALSE(Insn.Calls);
+      EXPECT_EQ(Insn.Target, InvalidVA);
+      ASSERT_EQ(F.Ops[Insn].size(), 1u);
+      const auto Op = F.Ops.expand(Insn, F.Ops[Insn].front());
+      EXPECT_EQ(Op.Addr, Entry);
+      EXPECT_EQ(Op.Opcode, NdOp::COPY);
+      EXPECT_EQ(Op.Output, NdVar::reg(a64reg::X0 + 8 * ((I / 2) % 31), 8));
+      ASSERT_EQ(Op.NumInputs, 1u);
+      EXPECT_EQ(Op.Inputs[0].Offset, Targets[I]);
+      EXPECT_EQ(Op.Inputs[0].Size, 8u);
+      EXPECT_EQ(Op.Inputs[0].Provenance,
+                I % 2 ? ConstantAddressProvenance::AddressFragment
+                      : ConstantAddressProvenance::Address);
+      const auto Word = readLE<uint32_t>(Bytes.data() + 8 * I);
+      EXPECT_TRUE(Cache.control(Word, Entry).ready());
+    }
+    fast::ExploredFunction F;
+    Shared.explore(Entries.back(), F);
+    EXPECT_FALSE(F.Refusal.empty());
+  }
+}
+
+TEST(FastAArch64, KernelTransfersRebindBothTheTargetAndTheLink) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0x100004000;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  std::vector<va_t> Entries;
+  std::vector<uint8_t> Bytes;
+  const auto Word = [&](uint32_t Op) {
+    for (unsigned B = 0; B != 4; ++B)
+      Bytes.push_back(static_cast<uint8_t>(Op >> (8 * B)));
+  };
+  // The forward BL has identical target and link values, the backward
+  // one has distinct values. Interleave the other operand variants.
+  const auto Round = [&](bool Back) {
+    const auto Add = [&](uint32_t W) {
+      Entries.push_back(Image.Entry + Bytes.size());
+      Word(W);
+      Word(0xd65f03c0);
+      // Land on a return in both directions. A jump to another function
+      // is split into a guard and a separate exit after lifting.
+      Word(0xd65f03c0);
+    };
+    const unsigned Delta = Back ? unsigned(-2) : 2;
+    Add(Back ? 0x97fffffe : 0x94000001);
+    Add(0x14000000 | (Delta & 0x3ffffff));
+    for (unsigned Cond = 0; Cond < 14; ++Cond)
+      Add(0x54000000 | ((Delta & 0x7ffff) << 5) | Cond);
+    for (unsigned Rt : {0u, 1u, 16u, 30u})
+      for (unsigned Invert : {0u, 1u}) {
+        for (unsigned Wide : {0u, 1u})
+          Add(0x34000000 | (Wide << 31) | (Invert << 24) |
+              ((Delta & 0x7ffff) << 5) | Rt);
+        for (unsigned Bit = 0; Bit < 64; ++Bit)
+          Add(0x36000000 | ((Bit >> 5) << 31) | (Invert << 24) |
+              ((Bit & 31) << 19) | ((Delta & 0x3fff) << 5) | Rt);
+      }
+  };
+  Round(false);
+  const size_t Half = Entries.size();
+  Round(true);
+  Entries.push_back(Image.Entry + Bytes.size());
+  Word(0x97fffffe);
+  Word(0xd65f03c0);
+  Image.UnappliedCodeRelocations[Entries.back()] = 4;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  for (bool Reverse : {false, true}) {
+    fast::LiftTemplates::Table Table;
+    const auto Registers = fast::registerModel(Image);
+    fast::FunctionExplorer Plain(Image, Entries, Owners, NoReturn);
+    Plain.setRegisters(Registers);
+    size_t Budget = Bytes.size();
+    Plain.setReadBudget(&Budget, nullptr);
+    for (unsigned Pass = 0; Pass < 2; ++Pass) {
+      fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+      Shared.setRegisters(Registers);
+      Shared.shareTemplates(Table);
+      ASSERT_TRUE(Table);
+      for (size_t I = 0; I < Half; ++I) {
+        const bool Back = Reverse != bool(Pass);
+        const auto Entry = Entries[I + (Back ? Half : 0)];
+        SCOPED_TRACE(Entry);
+        fast::ExploredFunction A, B;
+        Shared.explore(Entry, A);
+        Plain.explore(Entry, B);
+        ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
+        ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
+        ASSERT_FALSE(A.Instructions.empty());
+        ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
+        EXPECT_EQ(A.Writes, B.Writes);
+        EXPECT_EQ(A.WritesVectors, B.WritesVectors);
+        // The explorer sorts by address. A backward jump can put the
+        // target's RET before the transfer that owns the template.
+        const auto Index = A.indexOf(Entry);
+        ASSERT_LT(Index, A.Instructions.size());
+        ASSERT_EQ(B.indexOf(Entry), Index);
+        const auto &Transfer = A.Instructions[Index];
+        ASSERT_EQ(Transfer.Address, Entry);
+        const auto Forward = Entry + (I ? 8 : 4);
+        EXPECT_EQ(Transfer.Target, Back ? Entry - 8 : Forward);
+        EXPECT_EQ(Transfer.Template != 0, Pass != 0);
+        for (size_t J = 0; J < A.Instructions.size(); ++J) {
+          const auto &Actual = A.Instructions[J];
+          const auto &Expected = B.Instructions[J];
+          EXPECT_EQ(Actual.Address, Expected.Address);
+          EXPECT_EQ(Actual.Leaves, Expected.Leaves);
+          EXPECT_EQ(Actual.Target, Expected.Target);
+          EXPECT_EQ(bool(Actual.Calls), bool(Expected.Calls));
+          EXPECT_EQ(bool(Actual.LeavesFunction), bool(Expected.LeavesFunction));
+          ASSERT_EQ(A.Ops[Actual].size(), B.Ops[Expected].size());
+          for (size_t K = 0; K < A.Ops[Actual].size(); ++K)
+            EXPECT_EQ(A.Ops.expand(Actual, A.Ops[Actual][K]),
+                      B.Ops.expand(Expected, B.Ops[Expected][K]));
+        }
+      }
+    }
+    // The displacement is a placeholder even if a real call already
+    // published a control lift with the same bytes.
+    fast::FunctionExplorer Shared(Image, Entries, Owners, NoReturn);
+    Shared.setRegisters(Registers);
+    Shared.shareTemplates(Table);
+    fast::ExploredFunction A, B;
+    Shared.explore(Entries.back(), A);
+    Plain.explore(Entries.back(), B);
+    EXPECT_FALSE(B.Refusal.empty());
+    EXPECT_EQ(A.Refusal, B.Refusal);
+  }
 }
 
 TEST(FastAArch64, ExactViewFollowsCalleesAndPreservesInstructionMaps) {
@@ -441,6 +846,43 @@ TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
   ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
   ASSERT_TRUE(Page->has_value());
   EXPECT_NE(Whole.find((**Page).Text), std::string::npos);
+}
+
+TEST(FastAArch64, ExactCalleeViewPreservesTheBudgetBoundaryAcrossReads) {
+  // The branch, add and return each count for discovery, the first
+  // summary and the final read. All three must leave a positive balance.
+  constexpr size_t Budget = fast::limits::kMaxViewInstructions;
+  constexpr size_t Last = (Budget - 1) / 3;
+  for (const size_t Total : {Last, Last + 1, Budget}) {
+    SCOPED_TRACE(Total);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    const va_t Top = 0x405000;
+    std::vector<uint8_t> Code = {0x01, 0x00, 0x00, 0x14}; // b .+4
+    Listed.emplace_back(Top, "enter_leaf");
+    Listed.emplace_back(Top + Code.size(), "long_leaf");
+    for (size_t I = 3; I < Total; ++I)
+      Code.insert(Code.end(), {0x1f, 0x20, 0x03, 0xd5}); // nop
+    Code.insert(Code.end(), {0x00, 0x04, 0x00, 0x11});   // add w0, w0, #1
+    Code.insert(Code.end(), {0xc0, 0x03, 0x5f, 0xd6});   // ret
+    fasttest::mapBytes(Image, ".long", Top,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    Image.Entry = Top;
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Before = Reader.read(AddOne);
+    ASSERT_TRUE(bool(Before)) << llvm::toString(Before.takeError());
+    ASSERT_TRUE(Before->has_value());
+    auto Large = Reader.read(Top);
+    ASSERT_TRUE(bool(Large)) << llvm::toString(Large.takeError());
+    EXPECT_EQ(Large->has_value(), Total == Last);
+    auto After = Reader.read(AddOne);
+    ASSERT_TRUE(bool(After)) << llvm::toString(After.takeError());
+    ASSERT_TRUE(After->has_value());
+    EXPECT_EQ((**After).Text, (**Before).Text);
+    EXPECT_EQ((**After).Lines, (**Before).Lines);
+    EXPECT_EQ((**After).Instructions, (**Before).Instructions);
+  }
 }
 
 TEST(FastAArch64, DeepTailChainYieldsToWholeProgramAnalysis) {

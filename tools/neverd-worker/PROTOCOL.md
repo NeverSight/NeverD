@@ -828,6 +828,12 @@ guessed identities/storage bindings, while independent valid descriptors remain
 available. Complete legacy WORD-packed relocation blocks are retained with a
 diagnostic; fixed-image authentication still requires its stricter evidence.
 
+For an ELF executable or shared object with a damaged section directory,
+the loader can map the image from independently checked program headers.
+In that case, `open` and `metadata` report `elf.section_table_invalid`.
+The `binary_layout` operation lists the segments but no sections. An ELF
+file that simply omits the section table does not trigger this diagnostic.
+
 | Operation | Payload and result |
 |---|---|
 | `identify` | Available before opening a file. `{path}`. Lists the ways the engine can load the file without loading it, from `neverd_identify_json`: `{rows:[{loader,text,processor,bits,endian,loadable,by_name?,reason?,archive_member?,hybrid_view?}]}` in the load dialog's order (rows a loader asks to lead, the others, then `Binary file`); `reason` says why a row cannot be loaded, and `by_name` marks a row only the file's name suggests, which loads only when chosen. A static library's rows name the member each reads as `archive_member`, the key `open` takes: its name, or its id where another member shares the name. A Mach-O file set, as a kernel collection is, has a row for each image, which names it by its id as `archive_member`. A hybrid PE image, ARM64EC or ARM64X, has a second row for its x64 view, the code an x64 process runs, which names it as `hybrid_view` (`x64`), the key `open` takes. For a file no header describes, the binary file row also carries what its bytes show: `guesses:[{isa,name,processor,share}]` (the likeliest instruction sets, `processor` empty for one NeverD cannot decode), `code_share` (the windows that look like code), `status` (`settled` when the bytes name one set, `width_unclear` when its family's instructions do not tell its 32-bit set from its 64-bit one, `unclear`, or `no_code`), `code_unit` and `code_offset` (the bytes the code's instructions align to, and where in the file they start modulo that), `wide_share` for a family of two widths (the share of its instructions only the 64-bit set has), `detected` (the processor an `open` without one reads the file as; empty unless `settled` names one NeverD decodes), `evidence`, and `fingerprint:{name,processor,entry,base}` when the file starts with a structure such as a Cortex-M vector table. A path that names no regular file is `invalid_request`. Capability present only with an engine that identifies files. |

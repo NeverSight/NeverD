@@ -46,6 +46,7 @@
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/TypeSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
@@ -60,6 +61,8 @@
 #include <future>
 #include <optional>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 #define DEBUG_TYPE "neverd-elf-loader"
@@ -83,6 +86,7 @@ Arch tripleToArch(llvm::Triple::ArchType TA) {
   case llvm::Triple::LLVMArch:                                                 \
     return Arch::Name;
 #define NEVERD_ELF_INTEGER_ABI_TARGET(Name, LLVMArch, Spelling, Suffix)
+#define NEVERD_ELF_INTEGER_BUILTIN_TARGET(Name, Spelling)
 #include "neverd/ELFIntegerTargets.def"
   case llvm::Triple::mips:
     return Arch::MIPS32;
@@ -97,8 +101,84 @@ Arch tripleToArch(llvm::Triple::ArchType TA) {
   }
 }
 
+Arch objectArch(const llvm::object::ObjectFile &Object) {
+  // LLVM has no SPU triple. Unknown triples from other machines must
+  // continue to be rejected by both inspection and loading.
+  if (const auto *ELF =
+          llvm::dyn_cast<llvm::object::ELFObjectFileBase>(&Object);
+      ELF && ELF->getEMachine() == llvm::ELF::EM_SPU)
+    return Arch::SPU;
+  return tripleToArch(Object.getArch());
+}
+
+// A broken name directory must not hide otherwise readable ISA / ABI
+// attributes from the profile checks. The image itself uses only program
+// headers when the section directory could not be read as a whole.
+template <typename ELFT> struct SectionDirectory {
+  typename ELFT::ShdrRange Headers;
+  llvm::StringRef Names;
+  std::string Diagnostic;
+};
+
 template <typename ELFT>
-llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
+llvm::Expected<SectionDirectory<ELFT>>
+readDirectory(const llvm::object::ELFFile<ELFT> &ELF, bool ForAnalysis) {
+  using namespace llvm::ELF;
+  const auto &H = ELF.getHeader();
+  SectionDirectory<ELFT> Directory;
+  auto Invalid = [&](llvm::Error E) -> llvm::Expected<SectionDirectory<ELFT>> {
+    // PN_XNUM stores the program header count in section zero. Never
+    // recover on the authority of the very table we just rejected.
+    if (!ForAnalysis || (H.e_type != ET_EXEC && H.e_type != ET_DYN) ||
+        !H.e_phoff || !H.e_phnum || H.e_phnum == PN_XNUM)
+      return std::move(E);
+    Directory.Diagnostic =
+        llvm::toString(std::move(E)) +
+        "; mapping from program headers instead of the section table";
+    return Directory;
+  };
+
+  // LLVM returns an empty range for zero offset even with a nonzero count.
+  // Conversely, a zero count with a table can be valid extended numbering.
+  if ((!H.e_shoff && H.e_shnum) || H.e_shnum >= SHN_LORESERVE)
+    return Invalid(
+        llvm::createStringError("elf: invalid section header count"));
+  auto Sections = ELF.sections();
+  if (!Sections)
+    return Invalid(Sections.takeError());
+  if (H.e_shoff && Sections->empty())
+    return Invalid(
+        llvm::createStringError("elf: empty extended section table"));
+  Directory.Headers = *Sections;
+  auto Names = ELF.getSectionStringTable(*Sections);
+  if (!Names)
+    return Invalid(Names.takeError());
+  Directory.Names = *Names;
+  return Directory;
+}
+
+// Defer the optional LLVM section and symbol index. Both entry points must
+// be able to inspect the program headers before rejecting the directory.
+template <typename Visitor>
+llvm::Error visitELF(const llvm::object::ObjectFile &Object, bool ForAnalysis,
+                     Visitor Visit) {
+  using namespace llvm::object;
+  return llvm::TypeSwitch<const ObjectFile *, llvm::Error>(&Object)
+      .Case<ELF32LEObjectFile, ELF32BEObjectFile, ELF64LEObjectFile,
+            ELF64BEObjectFile>([&](const auto *Obj) -> llvm::Error {
+        auto Directory = readDirectory(Obj->getELFFile(), ForAnalysis);
+        if (!Directory)
+          return Directory.takeError();
+        return Visit(*Obj, *Directory);
+      })
+      .Default([](const ObjectFile *) {
+        return llvm::createStringError("elf: unsupported ELF class");
+      });
+}
+
+template <typename ELFT>
+llvm::Error loadELF(const llvm::object::ELFObjectFile<ELFT> &Obj,
+                    const SectionDirectory<ELFT> &Directory, BinaryImage &Img,
                     const LoadProgress &Progress) {
   using namespace llvm::ELF;
   using Elf_Ehdr = typename ELFT::Ehdr;
@@ -113,14 +193,14 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   Img.IsRelocatable = IsRelocatable;
   Img.LoadsAtLinkAddress = EH.e_type == ET_EXEC;
 
-  Img.Arch = tripleToArch(Obj.getArch());
+  Img.Arch = objectArch(Obj);
   if (Img.Arch == Arch::Unknown)
     return llvm::make_error<llvm::StringError>("elf: unsupported architecture",
                                                llvm::inconvertibleErrorCode());
 
   elf_loader::PPC64LinkageTables Linkage;
   if (isMIPS(Img.Arch)) {
-    auto Profile = elf_loader::readMIPSProfile(Obj);
+    auto Profile = elf_loader::readMIPSProfile(ELF, Directory.Headers);
     if (!Profile)
       return Profile.takeError();
     Img.Arch =
@@ -134,8 +214,9 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
       return Profile.takeError();
     Img.AVR = *Profile;
   } else if (isELFIntegerTarget(Img.Arch)) {
-    if (auto E =
-            elf_loader::readIntegerProfile(Obj, Img.Arch, Img.RISCV, &Linkage))
+    if (auto E = elf_loader::readIntegerProfile(ELF, Directory.Headers,
+                                                Directory.Names, Img.Arch,
+                                                Img.RISCV, &Linkage))
       return E;
   } else if constexpr (ELFT::Endianness == llvm::endianness::big) {
     return llvm::make_error<llvm::StringError>(
@@ -152,20 +233,18 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     Img.ARMModeRequiresLocalEvidence = true;
   }
 
-  auto SectionsOr = ELF.sections();
-  if (!SectionsOr)
-    return SectionsOr.takeError();
+  auto Sections = Directory.Headers;
+  if (!Directory.Diagnostic.empty()) {
+    Img.addLoadDiagnostic("elf.section_table_invalid", Directory.Diagnostic);
+    Sections = {};
+  }
+  const auto ShStrTab = Directory.Names;
 
-  auto ShStrTabOr = ELF.getSectionStringTable(*SectionsOr);
-  if (!ShStrTabOr)
-    return ShStrTabOr.takeError();
-  llvm::StringRef ShStrTab = *ShStrTabOr;
-
-  std::vector<va_t> SecBase(SectionsOr->size(), 0);
+  std::vector<va_t> SecBase(Sections.size(), 0);
   if (IsRelocatable) {
     Progress.check();
     auto Placed =
-        elfObjectSectionAddresses<ELFT>(*SectionsOr, EH.e_machine, ShStrTab);
+        elfObjectSectionAddresses<ELFT>(Sections, EH.e_machine, ShStrTab);
     if (!Placed)
       return Placed.takeError();
     SecBase = std::move(*Placed);
@@ -176,15 +255,15 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   elf_loader::detail::ObjectExterns Externs;
   if (IsRelocatable) {
     va_t ImageEnd = 0;
-    for (uint32_t I = 0; I < SectionsOr->size(); ++I) {
+    for (uint32_t I = 0; I < Sections.size(); ++I) {
       Progress.check();
-      const Elf_Shdr &SH = (*SectionsOr)[I];
+      const Elf_Shdr &SH = Sections[I];
       if ((SH.sh_flags & SHF_ALLOC) && SH.sh_size != 0)
         ImageEnd = std::max<va_t>(ImageEnd,
                                   SecBase[I] + static_cast<va_t>(SH.sh_size));
     }
     auto PlanOr = elf_loader::detail::planObjectExterns<ELFT>(
-        ELF, *SectionsOr, Data, Size, Img.Arch, ImageEnd);
+        ELF, Sections, Data, Size, Img.Arch, ImageEnd);
     if (!PlanOr)
       return PlanOr.takeError();
     Externs = std::move(*PlanOr);
@@ -192,17 +271,18 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
 
   Progress.check();
   if (llvm::Error E = elf_loader::detail::buildSegments<ELFT>(
-          ELF, *SectionsOr, ShStrTab, Data, Size, SecBase, IsRelocatable, Img))
+          ELF, Sections, ShStrTab, Data, Size, SecBase,
+          /*RequireFileMapping=*/!Directory.Diagnostic.empty(), Img))
     return E;
 
   Progress.check();
   if (llvm::Error E = elf_loader::detail::buildSections<ELFT>(
-          *SectionsOr, ShStrTab, Data, Size, SecBase, IsRelocatable, Img))
+          Sections, ShStrTab, Data, Size, SecBase, IsRelocatable, Img))
     return E;
   // A processor with no ARM state runs every instruction as Thumb, mapping
   // symbol or not.  Applied after the symbols' own modes were checked, so a
   // symbol contradicting the processor refuses only the code it marks.
-  if (Img.Arch == Arch::ARM)
+  if (Img.Arch == Arch::ARM && !Directory.Headers.empty())
     if (const auto Required = elf_loader::readARMRequiredMode(Obj)) {
       // The build attributes require one state only of an M-profile part.
       Img.ARMRequiredMode = *Required;
@@ -210,15 +290,15 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
       Img.Mode = *Required;
     }
   if (IsRelocatable)
-    elf_loader::detail::addObjectExterns<ELFT>(ELF, *SectionsOr, SecBase,
-                                               Externs, Img);
+    elf_loader::detail::addObjectExterns<ELFT>(ELF, Sections, SecBase, Externs,
+                                               Img);
 
   // An image whose section header table was stripped still has the tables
   // its dynamic linker and unwinder read through the program headers; the
   // parsers below read those.  The image publishes none of them as a
   // section, since a segment holding sections takes its code from them.
   elf_loader::detail::DynamicSections<ELFT> Reconstructed;
-  llvm::ArrayRef<Elf_Shdr> Tables = *SectionsOr;
+  llvm::ArrayRef<Elf_Shdr> Tables = Sections;
   llvm::StringRef TableNames = ShStrTab;
   const bool PPC32 = Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE;
   elf_loader::PPC32PLTTable PPC32PLT;
@@ -242,7 +322,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   const bool RuntimeTables = RISCVRuntime || isMIPS(Img.Arch) ||
                              PPC32PLT.Count || SPARCPLT.Count ||
                              Linkage.JumpRelocationSize;
-  if (!IsRelocatable && (SectionsOr->empty() || RuntimeTables)) {
+  if (!IsRelocatable && (Sections.empty() || RuntimeTables)) {
     const size_t DiagnosticsBefore = Img.LoadDiagnostics.size();
     Reconstructed =
         elf_loader::detail::reconstructDynamicSections<ELFT>(ELF, Img);
@@ -258,11 +338,11 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
               : SPARCPLT.Count   ? "SPARC"
                                  : "PPC64",
               Img.LoadDiagnostics[I].Message.c_str());
-      if (!SectionsOr->empty()) {
+      if (!Sections.empty()) {
         // PT_DYNAMIC is authoritative even when the file retains an
         // incomplete section table. Keep static sections and their indexes,
         // replacing runtime table descriptions with the checked program view.
-        std::vector<Elf_Shdr> Merged(SectionsOr->begin(), SectionsOr->end());
+        std::vector<Elf_Shdr> Merged(Sections.begin(), Sections.end());
         for (auto &Header : Merged)
           if (Header.sh_type == SHT_DYNSYM || Header.sh_type == SHT_DYNAMIC ||
               ((Header.sh_flags & SHF_ALLOC) &&
@@ -287,9 +367,8 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   }
 
   Progress.check();
-  elf_loader::detail::collectRelocations<ELFT>(ELF, Tables, TableNames, Data,
-                                               Size, IsRelocatable,
-                                               SectionsOr->size(), Img);
+  elf_loader::detail::collectRelocations<ELFT>(
+      ELF, Tables, TableNames, Data, Size, IsRelocatable, Sections.size(), Img);
 
   Progress.check();
   // --- Apply relocations for relocatable objects (.o files) ---
@@ -298,7 +377,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   llvm::SmallVector<va_t> RelrSlots;
   if (IsRelocatable) {
     if (llvm::Error E = elf_loader::detail::applyRelocations<ELFT>(
-            ELF, *SectionsOr, Data, Size, SecBase, IsRelocatable, Externs, Img))
+            ELF, Sections, Data, Size, SecBase, IsRelocatable, Externs, Img))
       return E;
   } else
     elf_loader::detail::applyDynamicRelativeRelocations<ELFT>(
@@ -306,7 +385,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
 
   Progress.check();
   if (llvm::Error E = elf_loader::detail::collectSymbols<ELFT>(
-          ELF, Tables, *SectionsOr, Size, SecBase, IsRelocatable,
+          ELF, Tables, Sections, Size, SecBase, IsRelocatable,
           Externs.CommonSlots, Img))
     return E;
 
@@ -336,6 +415,15 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     if (!IsRelocatable)
       elf_loader::recordBoundFunctionImports(Img);
   }
+  // MIPS classifies retained data pointers while processing its GOT.
+  if (isMIPS(Img.Arch)) {
+    if (auto Error =
+            elf_loader::detail::collectMIPSDynamicGOT(ELF, Tables, Img))
+      return Error;
+    if (auto Error = elf_loader::detail::collectMIPSProcedures(ELF, Sections,
+                                                               ShStrTab, Img))
+      return Error;
+  }
   // The slots bound to the image's own objects, which a call through an
   // exported function pointer loads the pointer's address from.
   if (!IsRelocatable)
@@ -349,14 +437,6 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   if (isPowerPC64(Img.Arch))
     if (auto E = elf_loader::readPPC64Linkage(Img, Linkage))
       return E;
-  if (isMIPS(Img.Arch)) {
-    if (auto Error =
-            elf_loader::detail::collectMIPSDynamicGOT(ELF, Tables, Img))
-      return Error;
-    if (auto Error = elf_loader::detail::collectMIPSProcedures(ELF, *SectionsOr,
-                                                               ShStrTab, Img))
-      return Error;
-  }
   elf_loader::collectMIPSInstructionRelocations(Img);
 
   Progress.check();
@@ -380,7 +460,8 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
 
   Progress.check();
   // --- .got / .got.plt ---
-  elf_loader::parseGOTEntries(ELF, *SectionsOr, Data, Size, Img);
+  if (!Sections.empty())
+    elf_loader::parseGOTEntries(ELF, Sections, Data, Size, Img);
   // Every symbol has stated its mode by now; the pointers the image stores
   // state the modes of the routines no symbol names.
   recordARMStoredCodePointerModes(Img);
@@ -539,40 +620,29 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   if (*IsSBF)
     return Read();
 
-  auto ObjOrErr = llvm::object::ObjectFile::createObjectFile(Buffer);
-  if (!ObjOrErr)
-    return ObjOrErr.takeError();
+  auto Object = llvm::object::ObjectFile::createELFObjectFile(
+      Buffer, /*InitContent=*/false);
+  if (!Object)
+    return Object.takeError();
 
-  auto *Obj = ObjOrErr->get();
-  // Produced rather than assigned: `Error::operator=` refuses to overwrite a
-  // value that has not been checked, so seeding a variable with
-  // `Error::success()` and assigning the real result over it aborts before the
-  // result is ever looked at.
-  auto Loaded = [&]() -> llvm::Error {
-    if (auto *ELF64 = llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Obj))
-      return loadELF(*ELF64, Img, Progress);
-    if (auto *ELF32 = llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(Obj))
-      return loadELF(*ELF32, Img, Progress);
-    if (auto *ELF64 = llvm::dyn_cast<llvm::object::ELF64BEObjectFile>(Obj))
-      return loadELF(*ELF64, Img, Progress);
-    if (auto *ELF32 = llvm::dyn_cast<llvm::object::ELF32BEObjectFile>(Obj))
-      return loadELF(*ELF32, Img, Progress);
-    return llvm::make_error<llvm::StringError>("elf: unsupported ELF class",
-                                               llvm::inconvertibleErrorCode());
-  }();
-  if (Loaded)
-    return std::move(Loaded);
+  const llvm::object::ELFObjectFileBase *Indexed = nullptr;
+  auto Load = [&](const auto &Obj, const auto &Directory) -> llvm::Error {
+    // The kernel reader uses LLVM's symbol iterators. Do not expose an
+    // ignored section table to it, even if just the names were unreadable.
+    if (!Directory.Headers.empty() && Directory.Diagnostic.empty()) {
+      if (auto E = (*Object)->initContent())
+        return E;
+      Indexed = &Obj;
+    }
+    return loadELF(Obj, Directory, Img, Progress);
+  };
+  if (auto E = visitELF(**Object, ForAnalysis, Load))
+    return std::move(E);
 
   // An ET_EXEC synthesized from an unlinked object can still contain
   // unresolved branch relocations. Only follow the encoded targets after a
   // program-header-backed link has fixed their executable addresses.
-  const bool HasProgramHeaders = [&] {
-    if (auto *ELF32 = llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(Obj))
-      return ELF32->getELFFile().getHeader().e_phnum != 0;
-    if (auto *ELF64 = llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(Obj))
-      return ELF64->getELFFile().getHeader().e_phnum != 0;
-    return false;
-  }();
+  const bool HasProgramHeaders = !Img.ELFMetadata->ProgramHeaders.empty();
   if (llvm::Error E = applyARMFunctionModeHints(Img, ARMFunctionModes))
     return std::move(E);
   // Firmware reaches most of its routines through tables and literals no
@@ -598,8 +668,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   dwarf_eh::recordFrameExtents(Img);
   readAArch64LinuxKernelMetadata(Img);
   if (HasProgramHeaders)
-    readX86LinuxPatchSites(Img,
-                           llvm::cast<llvm::object::ELFObjectFileBase>(Obj));
+    readX86LinuxPatchSites(Img, Indexed);
   runPostLoadDiscovery(
       Img,
       "elf: loaded " +
@@ -667,6 +736,11 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
       llvm::formatv(getLoadRowText(LoadRow::ELF).data(), Is64 ? "64" : "",
                     MachineName, elfTypeName(Type))
           .str();
+  auto Malformed = [&](llvm::Error E) {
+    Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                               llvm::toString(std::move(E)))
+                     .str();
+  };
   // The checks load() makes, in its order.
   bool SupportedSBF = false;
   if (Bytes[EI_DATA] != ELFDATA2LSB && Bytes[EI_DATA] != ELFDATA2MSB) {
@@ -678,41 +752,53 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
       Row.Reason = getLoadReasonText(LoadReason::SBFVersion).str();
   } else if (Bytes[EI_CLASS] != ELFCLASS32 && !Is64) {
     Row.Reason = getLoadReasonText(LoadReason::Class).str();
-  } else if (auto Obj = llvm::object::ObjectFile::createObjectFile(Buffer);
-             !Obj) {
-    Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
-                               llvm::toString(Obj.takeError()))
-                     .str();
+  } else if (auto Object = llvm::object::ObjectFile::createELFObjectFile(
+                 Buffer, /*InitContent=*/false);
+             !Object) {
+    Malformed(Object.takeError());
   } else {
-    Row.TheArch = tripleToArch((*Obj)->getArch());
-    Row.Loadable = Row.TheArch != Arch::Unknown;
-    if (isMIPS(Row.TheArch)) {
-      if (auto Profile = elf_loader::readMIPSProfile(**Obj); !Profile) {
+    auto Identify = [&](const auto &Obj, const auto &Directory) -> llvm::Error {
+      const auto &File = Obj.getELFFile();
+      if (!Directory.Diagnostic.empty())
+        if (auto E = elf_loader::detail::readProgramHeaders(
+                         File, /*RequireFileMapping=*/true)
+                         .takeError())
+          return E;
+      Row.TheArch = objectArch(Obj);
+      Row.Loadable = Row.TheArch != Arch::Unknown;
+      if (isMIPS(Row.TheArch)) {
+        if (auto Profile = elf_loader::readMIPSProfile(File, Directory.Headers);
+            !Profile) {
+          Row.Loadable = false;
+          Row.Reason = llvm::toString(Profile.takeError());
+        } else {
+          Row.TheArch = Profile->architecture(!Row.BigEndian);
+        }
+      } else if (isAVR(Row.TheArch)) {
+        if (auto Profile = elf_loader::readAVRProfile(Obj); !Profile) {
+          Row.Loadable = false;
+          Row.Reason = llvm::toString(Profile.takeError());
+        }
+      } else if (isELFIntegerTarget(Row.TheArch)) {
+        RISCVProfile Profile;
+        auto E = elf_loader::readIntegerProfile(
+            File, Directory.Headers, Directory.Names, Row.TheArch, Profile);
+        if (E) {
+          Row.Loadable = false;
+          Row.Reason = llvm::toString(std::move(E));
+        }
+      } else if (Row.BigEndian) {
         Row.Loadable = false;
-        Row.Reason = llvm::toString(Profile.takeError());
-      } else {
-        Row.TheArch = Profile->architecture(!Row.BigEndian);
-      }
-    } else if (isAVR(Row.TheArch)) {
-      if (auto Profile = elf_loader::readAVRProfile(**Obj); !Profile) {
-        Row.Loadable = false;
-        Row.Reason = llvm::toString(Profile.takeError());
-      }
-    } else if (isELFIntegerTarget(Row.TheArch)) {
-      RISCVProfile Profile;
-      auto E = elf_loader::readIntegerProfile(**Obj, Row.TheArch, Profile);
-      if (E) {
-        Row.Loadable = false;
-        Row.Reason = llvm::toString(std::move(E));
-      }
-    } else if (Row.BigEndian) {
-      Row.Loadable = false;
-      Row.Reason = getLoadReasonText(LoadReason::BigEndian).str();
-    } else if (!Row.Loadable)
-      Row.Reason =
-          llvm::formatv(getLoadReasonText(LoadReason::Processor).data(),
-                        MachineName)
-              .str();
+        Row.Reason = getLoadReasonText(LoadReason::BigEndian).str();
+      } else if (!Row.Loadable)
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Processor).data(),
+                          MachineName)
+                .str();
+      return llvm::Error::success();
+    };
+    if (auto E = visitELF(**Object, /*ForAnalysis=*/true, Identify))
+      Malformed(std::move(E));
   }
   Rows.push_back(std::move(Row));
 }

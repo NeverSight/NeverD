@@ -207,6 +207,87 @@ TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
   llvm::consumeError(Failed.takeError());
 }
 
+TEST(BTFTypeImport, StandaloneModulePreservesGCCForwardEnumIDs) {
+  // ID 1 is an incomplete enum declaration. The member uses ID 2,
+  // so omitting the declaration must not renumber any later type.
+  auto Full = section({15, 0x06000000, 0, 1, 0x01000000, 4, 0x01000020, 5,
+                       0x04000001, 4, 10, 2, 0});
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    TypeLibrary L(Model);
+    auto Stats = importModuleBTFTypes(Full, L);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    EXPECT_EQ(Stats->Structs, 1u);
+    EXPECT_EQ(Stats->Enums, 0u);
+    EXPECT_FALSE(L.find("flags"));
+    ASSERT_TRUE(L.find("node"));
+    EXPECT_EQ(L.find("node")->Record->Members.size(), 1u);
+
+    TypeLibrary Kernel(Model);
+    auto Bad = importBTFTypes(Full, Kernel, false);
+    EXPECT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(Kernel.size(), 0u);
+  }
+  // A separate definition still supplies its own width and enumerators.
+  auto Complete = section({15, 0x06000000, 0, 15, 0x06000001, 4, 21, 7});
+  TypeLibrary Both(DataModel::LP64);
+  auto Stats = importModuleBTFTypes(Complete, Both);
+  ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+  ASSERT_EQ(Stats->Enums, 1u);
+  ASSERT_TRUE(Both.find("flags"));
+  EXPECT_EQ(Both.find("flags")->Enum->Values.front().Value, 7u);
+
+  for (auto Broken :
+       {section({0, 0x06000000, 0}),         // unnamed
+        section({15, 0x86000000, 0}),        // signed
+        section({15, 0x13000000, 0}),        // enum64
+        section({15, 0x06000001, 0, 21, 1}), // value with no storage
+        section({15, 0x06000000, 0, 5, 0x04000001, 4, 10, 1, 0}),
+        section({0, 0x03000000, 0, 2, 0, 1, 15, 0x06000000, 0}),
+        section({15, 0x06000000, 0, 21, 0x08000000, 1, 15, 0x06000001, 4, 21,
+                 7})}) {
+    TypeLibrary L(DataModel::LP64);
+    auto Bad = importModuleBTFTypes(Broken, L);
+    EXPECT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(L.size(), 0u);
+  }
+}
+
+TEST(BTFTypeImport, CallbackCanNameAnIncompleteEnumWithoutGuessingItsSize) {
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    unsigned Width = pointerBytes(Model);
+    // Mirrors fwnode_operations.device_get_dma_attr in GCC -O0 output.
+    // A second field of the same struct points to the enum directly.
+    auto Data = section({
+        0,         0x0d000001, 4,          10, 4, // 1 prototype
+        0,         0x02000000, 1,                 // 2 callback pointer
+        0,         0x02000000, 4,                 // 3 enum pointer
+        15,        0x06000000, 0,                 // 4 incomplete enum
+        5,         0x04000002, 2 * Width,  36, 2,  0, 10, 3,
+        8 * Width, 15,         0x06000001, 4,  21, 7 // unrelated complete
+                                                     // definition
+    });
+    TypeLibrary L(Model);
+    auto Stats = importModuleBTFTypes(Data, L);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    ASSERT_EQ(Stats->Enums, 1u);
+    ASSERT_TRUE(L.find("node"));
+    const auto &Members = L.find("node")->Record->Members;
+    ASSERT_EQ(Members.size(), 2u);
+    EXPECT_EQ(L.sizeOf(*Members[0].Type), Width);
+    EXPECT_EQ(L.sizeOf(*Members[1].Type), Width);
+    const auto &F = Members[0].Type->Element->Function;
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->Params.size(), 1u);
+    EXPECT_EQ(F->Return->NamedKind, TypeKind::Enum);
+    EXPECT_EQ(F->Return->Name, "flags__btf_4");
+    EXPECT_EQ(F->Return, F->Params[0].Type);
+    EXPECT_EQ(F->Return, Members[1].Type->Element);
+    EXPECT_FALSE(L.sizeOf(*F->Return));
+  }
+}
+
 TEST(BTFTypeImport, SplitTypesUseBothStringTablesAndOneIDSpace) {
   constexpr uint32_t Start = sizeof(Names);
   constexpr char Extra[] = "device\0owner\0state\0on\0notify\0target";
@@ -268,6 +349,99 @@ TEST(BTFTypeImport, SplitCanUseOnlyBaseStrings) {
     ASSERT_EQ(T->Record->Members.size(), 1u);
     EXPECT_EQ(T->Record->Members[0].Name, "next");
   }
+}
+
+TEST(BTFTypeImport, DistilledBaseRelocatesStringsTypesAndForwardReferences) {
+  // The compact dictionary uses [node, int]. The actual kernel uses
+  // [int, pointer, node], with different offsets for both strings.
+  constexpr char Compact[] = "\0node\0int";
+  constexpr uint32_t S = sizeof(Compact);
+  constexpr char Local[] = "device\0next\0state\0on\0notify\0target";
+  const auto Base = section({1, 0x01000000, 4, 0x01000020, 0, 0x02000000, 1, 5,
+                             0x04000001, 4, 15, 1, 0});
+  const auto Dict = section({1, 0x04000000, 4, 6, 0x01000000, 4, 0x01000020},
+                            {Compact, sizeof(Compact)});
+  auto Module = section(
+      {0, 0x02000000, 4, // 3 pointer to the module's own device
+       S, 0x04000002, 16,         1,          1,     0,          S + 7,
+       3, 64,         S + 12,     0x06000001, 4,     S + 18,     1,
+       0, 0x0d000001, 2,          S + 28,     3,     0,          0x02000000,
+       6, S + 21,     0x08000000, 7,          S + 7, 0x0e000000, 4,
+       1, S + 12,     0x0f000001, 16,         9,     0,          16},
+      {Local, sizeof(Local)});
+  const auto Original = Module;
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    for (bool Flat : {false, true}) {
+      TypeLibrary L(Model);
+      std::vector<uint8_t> Kernel(Flat ? 37 : 0, 0xab);
+      Kernel.insert(Kernel.end(), Base.begin(), Base.end());
+      auto Stats = importDistilledBTFTypes(Kernel, Dict, Module, L, Flat);
+      ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+      ASSERT_NE(L.find("device"), nullptr);
+      const auto &Members = L.find("device")->Record->Members;
+      ASSERT_EQ(Members.size(), 2u);
+      EXPECT_EQ(Members[0].Name, "node");
+      EXPECT_EQ(Members[0].Type->Name, "node");
+      EXPECT_EQ(Members[1].Name, "next");
+      EXPECT_EQ(Members[1].Type->Element->Name, "device");
+      ASSERT_NE(L.find("state"), nullptr);
+      EXPECT_EQ(L.find("state")->Enum->Values.front().Name, "on");
+      ASSERT_NE(L.find("notify"), nullptr);
+      auto F = L.find("notify")->Target->Element->Function;
+      ASSERT_TRUE(F);
+      ASSERT_EQ(F->Params.size(), 1u);
+      EXPECT_EQ(F->Params[0].Name, "target");
+      EXPECT_EQ(F->Params[0].Type->Element->Name, "device");
+      EXPECT_EQ(L.sizeOf(*F->Return), 4u);
+      EXPECT_EQ(Module, Original);
+    }
+  }
+}
+
+TEST(BTFTypeImport, DistilledRecordsRespectStorageAndRejectAmbiguity) {
+  constexpr uint32_t S = sizeof(Names);
+  const auto Base = section({5, 0x04000000, 8});
+  const auto Dict = section({5, 0x04000000, 4});
+  const auto Pointer =
+      section({0, 0x02000000, 1, S, 0x08000000, 2}, {"ref", 4});
+  auto Reject = [](const auto &Kernel, const auto &Dictionary,
+                   const auto &Module) {
+    TypeLibrary L(DataModel::LP64);
+    auto Stats = importDistilledBTFTypes(Kernel, Dictionary, Module, L, false);
+    ASSERT_FALSE(bool(Stats));
+    llvm::consumeError(Stats.takeError());
+    EXPECT_EQ(L.size(), 0u);
+  };
+  // A pointer can refer to a uniquely named record whose size changed.
+  for (auto D : {Dict, section({5, 0x07000000, 0})}) {
+    TypeLibrary L(DataModel::LP64);
+    auto Stats = importDistilledBTFTypes(Base, D, Pointer, L, false);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    ASSERT_NE(L.find("ref"), nullptr);
+    EXPECT_EQ(L.sizeOf(*L.find("ref")->Target->Element), 8u);
+  }
+  // Storing the same type in a record fixes its size, even through a
+  // qualifier and an array. A size can also disambiguate repeated tags.
+  const auto Array = section(
+      {0, 0x0a000000, 1, 0, 0x03000000, 0, 2, 1, 2, S, 0x04000001, 8, 5, 3, 0},
+      {"holder", 7});
+  Reject(Base, Dict, Array);
+  const auto Two = section({5, 0x04000000, 8, 5, 0x04000000, 4});
+  TypeLibrary L(DataModel::LP64);
+  auto Stats = importDistilledBTFTypes(Two, Dict, Array, L, false);
+  ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+  ASSERT_NE(L.find("holder"), nullptr);
+  EXPECT_EQ(L.sizeOf(*L.find("holder")->Record->Members[0].Type), 8u);
+  Reject(section({5, 0x04000000, 4, 5, 0x04000000, 4}), Dict, Pointer);
+  Reject(section({5, 0x05000000, 4}), Dict, Pointer);
+  Reject(Base, section({5, 0x87000000, 0}), Pointer);
+  Reject(Base, section({0, 0x04000000, 8}), Pointer);
+  Reject(Base, section({5, 0x02000000, 0}), Pointer);
+  Reject(Base, Dict, section({0, 0x02000000, 3}, ""));
+  Reject(Base, Dict, section({S, 0x04000001, 8, 1, 1, 0}, {"mod", 4}));
+  auto Trailing = Dict;
+  Trailing.push_back(0);
+  Reject(Base, Trailing, Pointer);
 }
 
 TEST(BTFTypeImport, InvalidSplitCannotRepairOrPublishTheBase) {

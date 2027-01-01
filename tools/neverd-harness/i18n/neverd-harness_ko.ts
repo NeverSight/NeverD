@@ -1122,6 +1122,42 @@
         <source>Could not resend this question.</source>
         <translation>이 질문을 다시 보내지 못했습니다.</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>대화 지도</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>추가 질문</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>추가 질문: %1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>관련 대화</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>같은 참조가 있는 다른 대화가 없습니다</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>공통 근거 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>같은 위치 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>같은 워크벤치 컨텍스트</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>같은 발췌문 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2959,10 @@ Analysis revision %3 · %4</source>
         <source>Copy file path</source>
         <translation>파일 경로 복사</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>이 구절에 대해 질문</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3772,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask in side chat</source>
         <translation>사이드 채팅에서 질문</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>따로 질문</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4704,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>전체 대화를 볼 수 있습니다. 이전 메시지는 모델의 컨텍스트 한도를 초과해 제외되었습니다.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>대화 선택 영역</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>추가 질문을 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>초안을 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>추가 질문에 대한 답변이 불완전합니다.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>추가 문답이 모델 컨텍스트 한도를 초과했습니다.</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8464,29 @@ Install with: %2</source>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>이 구절에 대해 질문</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>초안을 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>인용문과 관련 문답만 전송합니다. 도구는 사용하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>추가 질문 중지</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>현재 선택 영역 사용</translation>
     </message>
 </context>
 </TS>

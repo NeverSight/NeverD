@@ -2,6 +2,7 @@
 
 #include "Address.h"
 
+#include <QString>
 #include <QTimer>
 #include <QWidget>
 #include <optional>
@@ -38,10 +39,15 @@ protected:
   bool event(QEvent *event) override;
 
 private:
+  struct Location {
+    QString prefix;
+    QString digits;
+  };
+
   void requestOverview();
   void setHover(std::optional<int> x,
                 std::optional<AddressClass> legend = std::nullopt);
-  QString location(Address address) const;
+  Location location(Address address) const;
   QRect trackRect() const;
   std::optional<Address> addressAtX(int x) const;
   Session &session_;

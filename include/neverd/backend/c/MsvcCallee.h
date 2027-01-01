@@ -31,15 +31,14 @@ namespace neverd {
 
 enum class MsvcCalleeKind {
 #define MSVC_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND, MAX_ARGS,   \
-                    RETURN_KIND, CLASS_STEM, FASTCALL)                         \
+                    RETURN_KIND, FASTCALL)                                     \
   ID,
 #include "neverd/backend/c/MsvcCallees.def"
 };
 
-enum class MsvcMatchKind { Exact, Suffix, SuffixOrDtorAlias };
+enum class MsvcMatchKind { Suffix, SuffixOrDtorAlias, StringMember };
 enum class MsvcArityKind { Fixed, CtorDrop, Keep };
 enum class MsvcReturnKind { Void, Bool, Int32, VoidPtr, WCharPtr };
-enum class MsvcClassStem { FromMatch, CStringT };
 
 struct MsvcCallee {
   MsvcCalleeKind Kind;
@@ -49,14 +48,13 @@ struct MsvcCallee {
   MsvcArityKind ArityKind;
   unsigned MaxArgs;
   MsvcReturnKind ReturnKind;
-  MsvcClassStem ClassStem;
   bool FastCall;
 };
 
 inline llvm::ArrayRef<MsvcCallee> msvcCallees() {
   static const MsvcCallee Table[] = {
 #define MSVC_CALLEE(ID, MATCH, DECORATION, MATCH_KIND, ARITY_KIND, MAX_ARGS,   \
-                    RETURN_KIND, CLASS_STEM, FASTCALL)                         \
+                    RETURN_KIND, FASTCALL)                                     \
   {MsvcCalleeKind::ID,                                                         \
    MATCH,                                                                      \
    DECORATION,                                                                 \
@@ -64,18 +62,29 @@ inline llvm::ArrayRef<MsvcCallee> msvcCallees() {
    MsvcArityKind::ARITY_KIND,                                                  \
    MAX_ARGS,                                                                   \
    MsvcReturnKind::RETURN_KIND,                                                \
-   MsvcClassStem::CLASS_STEM,                                                  \
    FASTCALL != 0},
 #include "neverd/backend/c/MsvcCallees.def"
   };
   return Table;
 }
 
+/// Whether \p Identifier spells a class of the library whose string members
+/// MsvcAtlCallees.def lists, in its namespaces or alone.
+inline bool isMsvcStringClass(llvm::StringRef Identifier) {
+  const auto Names = [&](llvm::StringRef Class) {
+    llvm::StringRef Scope = Identifier;
+    return Scope.consume_back(Class) && (Scope.empty() || Scope.back() == '_');
+  };
+#define MSVC_ATL_STRING_CLASS(NAME)                                            \
+  if (Names(NAME))                                                             \
+    return true;
+#include "neverd/backend/c/MsvcAtlCallees.def"
+  return false;
+}
+
 inline bool msvcMatchIdentifier(const MsvcCallee &Row,
                                 llvm::StringRef Identifier) {
   switch (Row.MatchKind) {
-  case MsvcMatchKind::Exact:
-    return Identifier == Row.Match;
   case MsvcMatchKind::Suffix:
   case MsvcMatchKind::SuffixOrDtorAlias:
     if (Row.MatchKind == MsvcMatchKind::SuffixOrDtorAlias &&
@@ -84,6 +93,11 @@ inline bool msvcMatchIdentifier(const MsvcCallee &Row,
     return Identifier.size() > Row.Match.size() &&
            Identifier[Identifier.size() - Row.Match.size() - 1] == '_' &&
            Identifier.ends_with(Row.Match);
+  case MsvcMatchKind::StringMember:
+    if (Identifier == Row.Match)
+      return true;
+    return Identifier.consume_back(Row.Match) && Identifier.consume_back("_") &&
+           isMsvcStringClass(Identifier);
   }
   return false;
 }
@@ -142,13 +156,8 @@ inline TypeRef msvcSyntheticReturn(MsvcReturnKind Kind) {
 
 inline TypeRef msvcSyntheticThis(llvm::StringRef Identifier,
                                  const MsvcCallee &Row) {
-  llvm::StringRef Class;
-  if (Row.ClassStem == MsvcClassStem::FromMatch &&
-      Identifier.size() > Row.Match.size() + 1 &&
-      Identifier.ends_with(Row.Match) &&
-      Identifier[Identifier.size() - Row.Match.size() - 1] == '_')
-    Class = Identifier.drop_back(Row.Match.size() + 1);
-  else
+  llvm::StringRef Class = Identifier;
+  if (!Class.consume_back(Row.Match) || !Class.consume_back("_"))
     Class = "CStringT";
   if (Class.empty())
     return NdType::makePtr(NdType::makeInt(1));

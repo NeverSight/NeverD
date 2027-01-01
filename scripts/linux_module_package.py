@@ -209,6 +209,16 @@ class ModulePackage:
             self.index = subtree(self.index)
         return modules
 
+    def stage_kernel(self, source):
+        """Keep a ZIP or OTA kernel under the catalogue's byte and rollback policy."""
+        if self.stage is None:
+            raise ValueError("staging a kernel requires a staging directory")
+        path = self.stage / "linux.core.img"
+        with source.open("rb") as image, path.open("xb") as output:
+            self.written.append(path)
+            self.remaining -= copy_bounded(image, output, self.remaining)
+        return path
+
     def materialize(self, name, *, primary=False):
         if self.stage is None:
             raise ValueError("materializing modules requires a staging directory")

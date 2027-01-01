@@ -205,9 +205,14 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
       if (Count != 1)
         SingleDefinitions.erase(Key);
   }
-  const auto FrameOffset = [&](const ExprPtr &E) {
-    return high_detail::frameAddressOffset(forceInlineExpr(E), Func, TargetArch,
-                                           FrameBudget, 0, &SingleDefinitions);
+  const auto FrameOffset = [&](const ExprPtr &E,
+                               const VarKeyMap<ExprPtr> *Aliases =
+                                   nullptr) -> std::optional<int64_t> {
+    if (!FrameBudget)
+      return std::nullopt;
+    return high_detail::frameAddressOffset(
+        forceInlineExpr(E, InlineUse::FrameAddress), Func, TargetArch,
+        FrameBudget, 0, Aliases);
   };
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -235,7 +240,7 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Store && S.StoreVal &&
           S.StoreVal->Kind != ExprKind::Const)
-        if (const auto At = FrameOffset(S.StoreVal))
+        if (const auto At = FrameOffset(S.StoreVal, &SingleDefinitions))
           StoredAddresses.push_back(*At);
       const HighExpr *Restore = S.Kind == StmtKind::Assign && S.Dst &&
                                         S.Dst->Kind == ExprKind::Var &&
@@ -251,13 +256,11 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
         if (E->Kind == ExprKind::Call && E->IntrinsicId == Intrinsic::None)
           for (const ExprPtr &Argument : E->Operands)
             if (Argument && Argument->Kind != ExprKind::Const)
-              if (const auto At = FrameOffset(Argument))
+              if (const auto At = FrameOffset(Argument, &SingleDefinitions))
                 CallArguments.push_back(*At);
         if (E->Kind == ExprKind::Load && !E->Operands.empty() && E->Type &&
             E->Type->Size)
-          if (const auto At = high_detail::frameAddressOffset(
-                  forceInlineExpr(E->Operands[0]), Func, TargetArch,
-                  FrameBudget)) {
+          if (const auto At = FrameOffset(E->Operands[0])) {
             FrameRead Read{*At, E->Type->Size, std::nullopt};
             if (E.get() == Restore && !ReadValues.count(varKey(S.Dst->Var)))
               Read.Restores = S.Dst->Var;
@@ -293,8 +296,7 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     if (V.SSAVer != 0 || V.RenameTag >= 0 || Func.FrameSize <= 0 || !V.Size ||
         Assigned.count(varKey(V)))
       return false;
-    const auto Offset = high_detail::frameAddressOffset(
-        forceInlineExpr(S.StoreAddr), Func, TargetArch, FrameBudget);
+    const auto Offset = FrameOffset(S.StoreAddr);
     if (!Offset)
       return false;
     const int64_t End = *Offset + V.Size;

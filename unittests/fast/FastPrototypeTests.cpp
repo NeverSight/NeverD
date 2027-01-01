@@ -450,6 +450,45 @@ TypeRef recordOf(unsigned Bytes, NdRecordPassing Passing) {
   return Record;
 }
 
+TEST(FastPrototype, SharedDeclarationsHaveIndependentReplacements) {
+  StatedFunctions Table;
+  auto Original = prototype(Result::Integer, 4, {8, -4, 8, 4, 8});
+  std::string Label = "channel";
+  Original.Arguments.front().Name = Label;
+  Table.add(SaysWhether, Original);
+  ASSERT_TRUE(Table.share(ReadsThird, SaysWhether));
+  ASSERT_TRUE(Table.share(MixesKinds, ReadsThird));
+  Label.front() = 'x';
+  ASSERT_NE(Table.find(SaysWhether), nullptr);
+  ASSERT_EQ(Table.find(ReadsThird), Table.find(SaysWhether));
+  ASSERT_EQ(Table.find(MixesKinds), Table.find(SaysWhether));
+  EXPECT_EQ(Table.find(ReadsThird)->Arguments.front().Name, "channel");
+
+  const auto First = prototype(Result::Nothing, 0, {});
+  const auto Second = prototype(Result::Floating, 8, {-4});
+  Table.add(SaysWhether, First);
+  Table.add(ReadsThird, Second);
+  EXPECT_FALSE(Table.share(ReadsThird, SaysWhether));
+  EXPECT_FALSE(Table.share(TakesSix, ReadsMore));
+  EXPECT_FALSE(Table.share(InvalidVA, MixesKinds));
+  EXPECT_FALSE(Table.share(TakesSix, InvalidVA));
+  EXPECT_EQ(Table.size(), 3U);
+  EXPECT_EQ(Table.find(TakesSix), nullptr);
+  ASSERT_NE(Table.find(SaysWhether), nullptr);
+  ASSERT_NE(Table.find(ReadsThird), nullptr);
+  ASSERT_NE(Table.find(MixesKinds), nullptr);
+  EXPECT_EQ(*Table.find(SaysWhether), First);
+  EXPECT_EQ(*Table.find(ReadsThird), Second);
+  Original.Arguments.front().Name = "channel";
+  EXPECT_EQ(*Table.find(MixesKinds), Original);
+  size_t Seen = 0;
+  Table.forEach([&](va_t Entry, const StatedFunction &Function) {
+    EXPECT_EQ(&Function, Table.find(Entry));
+    ++Seen;
+  });
+  EXPECT_EQ(Seen, Table.size());
+}
+
 TEST(FastPrototype, DeclaredTypesArePlacedByTheConvention) {
   const auto Placed = [](Arch A, BinaryFormat F, const TypeRef &Returned,
                          std::vector<TypeRef> Parameters,
@@ -759,6 +798,60 @@ TEST(FastPrototype, AStatementTheConventionDoesNotFitIsNotUsed) {
   Misplaced.add(ReadsThird, Odd);
   EXPECT_EQ(functionText(decompile(&Misplaced), "reads_third"),
             functionText(decompile(nullptr), "reads_third"));
+}
+
+TEST(FastPrototype, AStatedStubDoesNotChangeItsImportSlot) {
+  // Send the same two numbers to a stub and through its slot. Only the
+  // direct call can use a prototype stated for the stub itself.
+  constexpr uint8_t Code[] = {
+      0xbf, 7,    0,    0,    0, 0xbe, 9,    0, 0, 0, // edi = 7, esi = 9
+      0xe8, 18,   0,    0,    0, 0xc3,                // call stub; ret
+      0xbf, 7,    0,    0,    0, 0xbe, 9,    0, 0, 0, // edi = 7, esi = 9
+      0xff, 0x15, 0xe0, 0x1f, 0, 0,    0xc3,          // call [slot]; ret
+      0xff, 0x25, 0xd9, 0x1f, 0, 0};                  // jmp [slot]
+  constexpr va_t Direct = 0x401000, Through = Direct + 16, Stub = Direct + 33;
+  constexpr va_t Slot = 0x403000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Direct;
+  fasttest::mapBytes(Image, ".text", Direct,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  constexpr uint8_t Data[8] = {};
+  fasttest::mapBytes(Image, ".got", Slot, SegmentFlags::Readable,
+                     std::begin(Data), std::end(Data));
+  fasttest::bindImport(Image, "abs", Slot);
+  ASSERT_TRUE(Image.recordImportStub(Stub, 0));
+  const std::vector<std::pair<va_t, std::string>> Entries = {
+      {Direct, "by_name"}, {Through, "by_slot"}};
+  StatedFunctions Stated;
+  const auto Int = NdType::makeInt(4);
+  auto Signature =
+      fast::statedFunction(Image.Arch, Image.Format, Int, {Int, Int});
+  ASSERT_TRUE(Signature);
+  Stated.add(Stub, *Signature);
+  for (bool Override : {false, true}) {
+    SCOPED_TRACE(Override);
+    const fast::FastViewReader Reader(Image, Entries,
+                                      Override ? &Stated : nullptr);
+    for (va_t At : {Through, Direct, Through, Direct}) {
+      SCOPED_TRACE(At);
+      fast::FastDecompileOutput Local;
+      if (auto Error = Reader.readLocal(At, Local))
+        FAIL() << llvm::toString(std::move(Error));
+      ASSERT_EQ(Local.Functions.size(), 1u);
+      const auto &Text = Local.Functions.front().Text;
+      const char *Expected = Override && At == Direct ? "abs(7, 9)" : "abs(7)";
+      EXPECT_NE(Text.find(Expected), std::string::npos) << Text;
+      auto Page = Reader.preview(At);
+      ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+      ASSERT_TRUE(Page->has_value());
+      EXPECT_EQ((**Page).Text, Text);
+    }
+  }
 }
 
 TEST(FastPrototype, RepeatedLocalReadsUseOnlyTheStatedFacts) {

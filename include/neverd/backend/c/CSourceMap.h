@@ -86,6 +86,13 @@ struct CSourceFrameZero {
   uint64_t RecordBytes;
   uint64_t Offset;
   uint64_t Bytes;
+  /// The declared containing member, not a claim that the fill covers
+  /// any of its fields. Only a complete local type can establish that.
+  struct Subrecord {
+    std::string Slot, Type;
+    uint64_t Offset, Bytes;
+  };
+  std::optional<Subrecord> Owner = {};
 };
 
 /// A virtual call's declaration under its receiver's static type. The native

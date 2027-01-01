@@ -34,11 +34,14 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -624,6 +627,49 @@ passedFormat(const BinaryImage &Image, const ValueGraph &Values,
              const RegisterModel &Registers, Value V,
              FormatCache *Known = nullptr);
 
+/// A temporary lives for a single instruction. Index the first 64
+/// aligned offsets already tracked by liveness and keep the rest by
+/// exact byte offset. A later write at the same offset always wins.
+class InstructionTemps {
+  static constexpr unsigned Count = std::numeric_limits<uint64_t>::digits;
+  std::array<Value, Count> Slots{};
+  uint64_t Present = 0;
+  llvm::SmallVector<std::pair<uint64_t, Value>, 4> Other;
+
+public:
+  static constexpr uint64_t bit(uint64_t Offset) {
+    const uint64_t Delta = Offset - TmpBase;
+    if (Delta % TmpStride || Delta / TmpStride >= Count)
+      return 0;
+    return uint64_t(1) << (Delta / TmpStride);
+  }
+
+  void clear() {
+    Present = 0;
+    Other.clear();
+  }
+
+  void set(uint64_t Offset, Value V) {
+    if (const uint64_t Mask = bit(Offset)) {
+      Present |= Mask;
+      Slots[(Offset - TmpBase) / TmpStride] = V;
+    } else
+      Other.emplace_back(Offset, V);
+  }
+
+  std::optional<Value> get(uint64_t Offset) const {
+    if (const uint64_t Mask = bit(Offset)) {
+      if (Present & Mask)
+        return Slots[(Offset - TmpBase) / TmpStride];
+    } else {
+      for (const auto &[At, V] : llvm::reverse(Other))
+        if (At == Offset)
+          return V;
+    }
+    return std::nullopt;
+  }
+};
+
 /// Evaluates the blocks of functions of one image. One for each worker.
 class BlockEvaluator {
 public:
@@ -633,7 +679,7 @@ public:
   /// found from whichever of them read it first, on any worker. The reading
   /// owns the table for the lifetime of its workers. \p Of is the model the
   /// evaluator's own was copied from.
-  void shareLiveness(X64Templates::Storage &Table, const RegisterModel &Of) {
+  void shareLiveness(LiftTemplates::Storage &Table, const RegisterModel &Of) {
     Shared = Table.marksFor(Of) ? &Table : nullptr;
   }
   /// Has \p Own, which is the model this was made with, hold the vector
@@ -801,7 +847,8 @@ private:
   /// a loop did not hold, after which that cell is no longer assumed.
   bool evaluateOnce();
   bool evaluateBlock(uint32_t Id);
-  bool evaluateInstruction(const ExploredInstruction &Insn);
+  bool evaluateInstruction(const ExploredInstruction &Insn,
+                           llvm::SmallVectorImpl<uint8_t> &Releases);
   /// Marks the operations of every block whose result nothing can see: a
   /// flag written again before it is read, on every path from where it is
   /// written, and a temporary only such flags read. Most of an
@@ -904,8 +951,8 @@ private:
   /// transfer statement \p Id the words of them it lists, which start at
   /// \p StackPointer, what that register holds there. \p Leaves says that it
   /// is a jump that leaves the function, not a call.
-  /// For a call, Released is the number of outgoing words its next
-  /// instruction gives back on a stack-only, caller-cleanup convention.
+  /// For a call, Released is the number of outgoing words its block
+  /// gives back on a stack-only, caller-cleanup convention.
   void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer,
                           unsigned Released = 0);
   bool callerReleasesArguments() const {
@@ -1154,6 +1201,8 @@ private:
   /// Bytes added to the stack pointer by the next instruction, or zero
   /// if it shows no such adjustment.
   uint64_t releasedNext(const ExploredInstruction &Insn) const;
+  /// Words released by the caller for each instruction in this block.
+  void stackReleases(llvm::SmallVectorImpl<uint8_t> &Releases) const;
   /// Every path from the instruction after this call replaces the stack
   /// pointer before reading it. Cache the answer at block entries only
   /// when the question crosses a block boundary.
@@ -1162,8 +1211,8 @@ private:
   /// Consecutive dead operations from this one within its instruction,
   /// capped at one byte. A live operation has count zero.
   std::vector<uint8_t> Unseen;
-  X64Templates::Storage *Shared = nullptr;
-  X64Templates::Lift *Marks = nullptr;
+  LiftTemplates::Storage *Shared = nullptr;
+  LiftTemplates::Lift *Marks = nullptr;
   /// By block: the flags that may be read where it starts, once
   /// markAllUnseen() has reached it.
   std::vector<uint64_t> FlagsIn;
@@ -1178,8 +1227,7 @@ private:
   /// not mark.
   uint64_t SeenOperations = 0;
   llvm::SmallVector<uint64_t, 16> LiveTemps;
-  /// The instruction's temporaries, by offset, in the order written.
-  llvm::SmallVector<std::pair<uint64_t, Value>, 16> Temps;
+  InstructionTemps Temps;
   /// Whether the stack pointer and the frame pointer are assumed to hold,
   /// where a loop starts, the stack address they hold where it is entered.
   bool AssumeStackPointer = true;

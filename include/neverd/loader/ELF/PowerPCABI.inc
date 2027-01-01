@@ -36,6 +36,11 @@ inline constexpr unsigned TOCRegister = 2;
 inline constexpr unsigned EnvironmentRegister = 11;
 inline constexpr unsigned PPC32StackArgumentBase = 8;
 inline constexpr unsigned PPC32WordSize = 4;
+// A CellOS PPU image uses an ELF64 container, but each .opd entry holds
+// just a pair of big-endian 32-bit effective addresses (entry and r2).
+inline constexpr unsigned CellOSABI = 0x66;
+inline constexpr unsigned CellDescriptorFieldSize = sizeof(uint32_t);
+inline constexpr unsigned CellDescriptorSize = 2 * CellDescriptorFieldSize;
 inline constexpr unsigned PPC32GOTRegister = 30;
 // System V BSS-PLT has an 18-instruction header, then two-instruction
 // entries until a signed immediate can no longer encode the index in bytes.

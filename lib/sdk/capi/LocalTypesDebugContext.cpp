@@ -7,6 +7,7 @@
 #include "LocalTypesDebugContext.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -24,6 +25,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <set>
@@ -147,6 +149,23 @@ public:
         Pointee = NdType::makeVoid();
       TypeRef Pointer = NdType::makePtr(Pointee);
       Pointer->Size = uint16_t(Type.PointerBytes);
+      // A library record can be reached through both const and writable
+      // pointers. Follow aliases only as far as the immediate pointee.
+      if (Pointee->Kind == NdTypeKind::Struct && !Pointee->IsEnum) {
+        const auto *Target = Type.Element.get();
+        for (unsigned Level = Depth + 1;
+             Target && Level <= kMaxLocalTypeConversionDepth; ++Level) {
+          Pointer->DisplayPointeeConst |= Target->Const;
+          Pointer->DisplayPointeeVolatile |= Target->Volatile;
+          if (Target->Kind != types::TypeExprKind::Named ||
+              Target->NamedKind != types::TypeKind::Typedef)
+            break;
+          const auto *Alias = Library.find(Target->Name);
+          if (!Alias || Alias->Kind != types::TypeKind::Typedef)
+            break;
+          Target = Alias->Target.get();
+        }
+      }
       return Pointer;
     }
     case types::TypeExprKind::Array: {
@@ -738,6 +757,49 @@ TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
   return Converter(Library, nullptr, true).convert(Type, 0);
 }
 
+std::vector<std::string> sourcePointerFields(const types::TypeLibrary &Library,
+                                             const std::string &Record,
+                                             uint64_t RecordBytes,
+                                             uint64_t Offset, uint64_t Bytes) {
+  const auto Width = types::pointerBytes(Library.dataModel());
+  if (!Bytes || Bytes % Width || Offset > RecordBytes ||
+      Bytes > RecordBytes - Offset)
+    return {};
+  const auto *Local = Library.find(Record);
+  if (!Local || Local->Kind != types::TypeKind::Struct || !Local->Record ||
+      Local->Record->Pack || Local->Record->Size != RecordBytes)
+    return {};
+  const auto Layout = sourceCallTypeOf(
+      Library, *types::makeNamed(Record, types::TypeKind::Struct));
+  const auto &Members = Local->Record->Members;
+  if (!Layout || Layout->IsUnion || Layout->Size != RecordBytes ||
+      Layout->Fields.size() != Members.size())
+    return {};
+  const auto &Offsets = Layout->FieldOffsets;
+  auto It = std::lower_bound(Offsets.begin(), Offsets.end(), Offset);
+  std::vector<std::string> Names;
+  for (auto At = Offset; At < Offset + Bytes; At += Width, ++It) {
+    if (It == Offsets.end() || *It != At)
+      return {};
+    const auto I = size_t(It - Offsets.begin());
+    const auto &Field = Layout->Fields[I];
+    const auto &M = Members[I];
+    if (Field->Kind != NdTypeKind::Ptr || Field->Size != Width ||
+        M.Name.empty() || M.Type->Const || M.Type->Volatile)
+      return {};
+    const auto *Type = M.Type.get();
+    if (Type->Kind == types::TypeExprKind::Named) {
+      const auto *Alias = Library.find(Type->Name);
+      Type = Alias ? Alias->Target.get() : nullptr;
+    }
+    if (!Type || Type->Kind != types::TypeExprKind::Pointer ||
+        Type->Reference || Type->Const || Type->Volatile)
+      return {};
+    Names.push_back(M.Name);
+  }
+  return Names;
+}
+
 std::optional<FunctionSym>
 signatureOf(const types::TypeLibrary &Library,
             const types::FunctionDef &Function, llvm::StringRef Name,
@@ -1085,6 +1147,30 @@ LocalTypesDebugContext::definedRecord(llvm::StringRef Name,
   return !Size || Size == Type->Record->Size ? Type : nullptr;
 }
 
+std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+LocalTypesDebugContext::unnamedUnions(const TypeRef &Record) const {
+  std::lock_guard<std::mutex> Guard(Mutex);
+  const types::LocalType *Local =
+      definedRecord(Record->SourceName, Record->Size);
+  if (!Local)
+    return std::nullopt;
+  std::vector<std::pair<uint32_t, uint32_t>> Unions;
+  const auto Visit = [&](const auto &Self, const types::RecordDef &Of,
+                         uint64_t Base) -> void {
+    for (const types::Member &Field : Of.Members) {
+      if (!Field.isAnonymous())
+        continue;
+      const uint64_t First = Base + Field.BitOffset;
+      if (Field.Type->Record->Union)
+        Unions.emplace_back(First, First + Field.Type->Record->Size * 8);
+      else
+        Self(Self, *Field.Type->Record, First);
+    }
+  };
+  Visit(Visit, *Local->Record, 0);
+  return Unions;
+}
+
 TypeRef
 LocalTypesDebugContext::libraryRecord(const types::LocalType &Local) const {
   makeCRenderer();
@@ -1374,7 +1460,6 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
       GivenEnumerators;
   CRecordDefinitions Result;
   std::vector<const types::LocalType *> Roots;
-  const types::TypeLibrary *System = systemTypes();
   for (const TypeRef &Requested : Records) {
     const bool Declaration = Requested && Requested->Kind == NdTypeKind::Ptr;
     const TypeRef &Record = Declaration ? Requested->Pointee : Requested;
@@ -1385,9 +1470,12 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
     // spell uintptr_t, is the header's: a local type of the name, as a
     // system's header library gives, would define it again, as another
     // type where the header's is long and the local type's int64_t.
-    if (fromCHeader(Record->SourceName))
-      continue;
+    // A record of a vector type's name is the program's: its tag is no
+    // header's name.
     const types::LocalType *Local = Types->find(Record->SourceName);
+    if (fromCHeader(Record->SourceName) &&
+        !(Local && Local->Record && isIntrinsicVectorName(Record->SourceName)))
+      continue;
     // A name the unit only spells.
     const bool Spelled =
         !Record->IsEnum && !Record->Size && Record->FieldDisplayNames.empty();
@@ -1409,13 +1497,12 @@ LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
       Result.DeclaredTypes.push_back(Local->Name);
       // A pointer to a system-owned typedef still needs that header's
       // identity: inventing `typedef struct pthread_mutex_t pthread_mutex_t`
-      // conflicts with libc's anonymous record. Only the unchanged header
-      // definition qualifies; local opaque records stay declarations.
-      if (const types::LocalType *Header =
-              System ? System->find(Local->Name) : nullptr;
-          Header && Header->TypedefNamed && !Header->Header.empty() &&
-          Header->Kind == Local->Kind && Header->Record &&
-          Header->Record == Local->Record)
+      // conflicts with libc's anonymous record, whether the program has the
+      // record from the header library or from its own debug information. One
+      // it defines its own way, and local opaque records, stay declarations.
+      if ((Local->Kind == types::TypeKind::Struct ||
+           Local->Kind == types::TypeKind::Union) &&
+          CRenderer->namedByHeader(*Local))
         Roots.push_back(Local);
       continue;
     }
@@ -1786,6 +1873,12 @@ LocalTypesDebugContext::resolveFunction(va_t Addr) const {
 }
 
 std::optional<FunctionSym>
+LocalTypesDebugContext::resolveCallee(va_t Entry) const {
+  return declared(Entry) ? resolveFunction(Entry)
+                         : undeclared(Entry, /*Called=*/true);
+}
+
+std::optional<FunctionSym>
 LocalTypesDebugContext::resolveCallSignature(va_t Entry) const {
   if (DeclarationReads)
     DeclarationReads->note(Entry);
@@ -1799,8 +1892,10 @@ bool LocalTypesDebugContext::hidesPrototype(va_t Entry) const {
   return Function && !Function->PrototypeLibrary.empty();
 }
 
-std::optional<FunctionSym> LocalTypesDebugContext::undeclared(va_t Addr) const {
-  std::optional<FunctionSym> Function = Inner.resolveFunction(Addr);
+std::optional<FunctionSym>
+LocalTypesDebugContext::undeclared(va_t Addr, bool Called) const {
+  std::optional<FunctionSym> Function =
+      Called ? Inner.resolveCallee(Addr) : Inner.resolveFunction(Addr);
   const bool AtEntry = Function && Function->Addr == Addr;
   // A declaration of the program's own describes its build.
   if (AtEntry && (Function->ReturnType || !Function->Params.empty()))

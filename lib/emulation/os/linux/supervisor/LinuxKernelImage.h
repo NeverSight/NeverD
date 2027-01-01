@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Support/JSON.h"
 
+#include <memory>
 #include <set>
 
 namespace llvm::json {
@@ -427,18 +428,18 @@ decodeUSBControl(const llvm::json::Value &Input, bool I386);
 
 /// Explicit initializer writes for a non-RT, non-debug LP64 mutex.
 /// The presence of vendor fields alone does not imply they are cleared.
-enum class KernelMutexLayout { LP64OSQ, LP64OSQClearOEM };
+enum class KernelMutexLayout { ILP32OSQ, LP64OSQ, LP64OSQClearOEM };
 
 /// Non-RT rw_semaphore with an optimistic spin queue and wait_list.
 /// The initializer may clear three additional Android words on LP64.
 enum class KernelRWSemLayout { ListOSQ, ListOSQClearAndroid };
 
-/// Byte offsets from the selected kernel's LP64 struct sk_buff. A kernel
+/// Byte offsets from the selected kernel's struct sk_buff. A kernel
 /// release alone cannot determine them, even for the same architecture.
 struct KernelSocketBufferLayout {
   uint32_t Size, Length, DataLength, Tail, End, Head, Data;
   static llvm::Expected<KernelSocketBufferLayout>
-  decode(const llvm::json::Value &Input);
+  decode(const llvm::json::Value &Input, unsigned WordSize);
   llvm::json::Object report() const;
 };
 
@@ -521,6 +522,36 @@ private:
   uint64_t Allocated = 0, Freed = 0, Failed = 0;
 };
 
+/// Observations for one caller's prepare_to_wait_event loop. No callback or
+/// scheduler is run. The original guest pointers are retained in the entry.
+struct KernelWaitEvent {
+  struct Observation {
+    uint32_t State;
+    bool Interrupted;
+  };
+  uint64_t Task = 0, Offset = 0, Wake = 0;
+  uint64_t ActiveHead = 0, ActiveEntry = 0;
+  uint32_t ActiveState = 0;
+  unsigned StateSize = 4;
+  uint64_t Initializations = 0, Finishes = 0, Interruptions = 0;
+  size_t Next = 0;
+  std::vector<Observation> Plan;
+  std::shared_ptr<uint64_t> Current;
+
+  static llvm::Expected<KernelWaitEvent> decode(const llvm::json::Value &V,
+                                                GuestArchitecture ISA,
+                                                uint64_t TaskBase,
+                                                uint64_t TaskBytes);
+  llvm::json::Object report() const;
+  llvm::Error initialize(ExecutionBackend &, KernelServices &, uint64_t Entry,
+                         uint32_t Flags);
+  llvm::Expected<uint64_t> transition(ExecutionBackend &, KernelServices &,
+                                      uint64_t Head, uint64_t Entry,
+                                      uint32_t State, bool Finish, bool Member,
+                                      uint64_t Before, uint64_t After,
+                                      uint64_t Last);
+};
+
 /// Imported helpers are bounded by this workload's guest memory and budget.
 struct KernelServices {
   KernelTime Time;
@@ -563,6 +594,7 @@ struct KernelServices {
   bool QRWLocks = false;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
+  std::optional<KernelWaitEvent> WaitEvent;
   bool WaitForCompletionState = true;
   std::optional<linux_model::BoolPrefixes> Kstrtobool;
   std::optional<bool> StackMatchNumber;
@@ -617,7 +649,7 @@ struct KernelServices {
                                            uint64_t Packet);
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
-                                         uint64_t Entry);
+                                         uint64_t Entry, uint32_t State);
   llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,
                                       const IntegerABI &ABI,
                                       llvm::StringRef Name, uint64_t Map,

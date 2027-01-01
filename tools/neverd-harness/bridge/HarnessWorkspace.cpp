@@ -151,6 +151,11 @@ HarnessWorkspace::HarnessWorkspace(
                    {"models", models},
                    {"text", error}});
       });
+  connect(&Controller, &HarnessController::passageUpdated, this,
+          [this](const QVariantMap &thread) {
+            postEvent({{"type", "passage_updated"},
+                       {"thread", QJsonObject::fromVariantMap(thread)}});
+          });
   connect(&Controller, &HarnessController::advisorResolved, this,
           [this](const QString &request, const QString &answer,
                  const QString &error) {
@@ -209,7 +214,10 @@ bool HarnessWorkspace::initialize(const QJsonObject &request, QString &error) {
 #include "client/WorkspaceProtocol.def"
 #undef HARNESS_STATE_SIGNAL
   publishPending();
-  Publish({{"type", "ready"}, {"protocol", wire::kVersion}});
+  Publish({{"type", "ready"},
+           {"protocol", wire::kVersion},
+           {"relatedChats", true},
+           {"passageThreads", true}});
   return true;
 }
 

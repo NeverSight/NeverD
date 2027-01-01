@@ -216,8 +216,11 @@ public:
 //===----------------------------------------------------------------------===//
 
 std::shared_ptr<OmittedCalleeMemo> PipelineAnalysisCache::calleeSignatures() {
-  if (!CalleeSignatures)
+  if (!CalleeSignatures) {
     CalleeSignatures = std::make_shared<OmittedCalleeMemo>(RetentionLimit);
+    if (Inventory)
+      CalleeSignatures->InventoryCalls = Inventory->Calls;
+  }
   return CalleeSignatures;
 }
 

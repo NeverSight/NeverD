@@ -172,8 +172,8 @@ Esc      返回</translation>
       <translation>Enter 确认   Esc 取消</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N 换行</translation>
+      <source>%1 New line</source>
+      <translation>%1 换行</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

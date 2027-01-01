@@ -2,12 +2,15 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "ChooserView.h"
 #include "DeclareTypesDialog.h"
 #include "DiagnosticText.h"
+#include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
@@ -16,6 +19,7 @@
 #include "TypeTreeItem.h"
 #include "WorkbenchStyle.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -274,7 +278,7 @@ QString hex(qint64 value) {
 } // namespace
 
 LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
-    : QWidget(parent), session_(session) {
+    : QWidget(parent), session_(session), fittedWidths_(ListColumns) {
   auto *layout = new QHBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   auto *splitter = new QSplitter(this);
@@ -361,6 +365,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
               action->setChecked(!list_->header()->isSectionHidden(column));
               connect(action, &QAction::toggled, this, [this, column](bool on) {
                 list_->header()->setSectionHidden(column, !on);
+                if (on)
+                  fitListColumns();
                 QSettings().setValue(ListHeaderSetting,
                                      list_->header()->saveState());
               });
@@ -370,6 +376,12 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   list_->installEventFilter(this);
   list_->setContextMenuPolicy(Qt::CustomContextMenu);
   activateOnReturn(*list_);
+  navigateFromFilter(*filter_, *list_);
+  QWidget::setTabOrder(filter_, list_);
+  typeNames_ = new SecondaryTextDelegate(std::nullopt, list_);
+  list_->setItemDelegateForColumn(NameColumn, typeNames_);
+  noMatch_ = emptyStateLabel(*list_, {}, icon(QStringLiteral("search_text")));
+  noMatch_->setObjectName(QStringLiteral("localTypesNoMatch"));
   leftLayout->addWidget(list_, 1);
 
   // Paging belongs below the results. Filtering down to one page must not
@@ -580,8 +592,12 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   filterTimer->setSingleShot(true);
   filterTimer->setInterval(::neverd::limits::gui::kChooserViewFilterDebounceMs);
   connect(filterTimer, &QTimer::timeout, this, &LocalTypesView::reload);
-  connect(filter_, &QLineEdit::textChanged, this,
-          [filterTimer] { filterTimer->start(); });
+  connect(filter_, &QLineEdit::textChanged, this, [this, filterTimer] {
+    // The previous reply no longer describes the query, even during debounce.
+    ++listSerial_;
+    noMatch_->hide();
+    filterTimer->start();
+  });
   connect(list_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
           &LocalTypesView::selectionChanged);
   connect(list_->selectionModel(), &QItemSelectionModel::currentRowChanged,
@@ -701,6 +717,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   // are read again in a new language, so their kinds and the heading follow.
   keepTranslated(*this, [this, exportOne, exportSelected, exportAll] {
     filter_->setPlaceholderText(tr("Filter types by name"));
+    filter_->setAccessibleName(filter_->placeholderText());
+    noMatch_->setText(ChooserView::tr("No results"));
     origin_->setToolTip(tr("Show the types of one origin"));
     for (int index = 0;
          index < origin_->count() && index < int(std::size(Origins)); ++index)
@@ -851,6 +869,8 @@ void LocalTypesView::reload() {
   ++listSerial_;
   if (!session_.loaded() || !session_.listsLocalTypes()) {
     lastList_ = {};
+    fittedWidths_.fill(0);
+    noMatch_->hide();
     model_->removeRows(0, model_->rowCount());
     names_.clear();
     highlighter_->setTypeNames(names_);
@@ -889,6 +909,7 @@ void LocalTypesView::requestList(qint64 offset, const QString &locate) {
   if (!locate.isEmpty())
     options["locate"] = locate;
   pagination_->setEnabled(false);
+  noMatch_->hide();
   setSources({});
   summary_->setToolTip({});
   summary_->setText(tr("Reading the program's types…"));
@@ -998,11 +1019,18 @@ void LocalTypesView::listed(const QJsonObject &payload) {
     model_->appendRow(row);
   }
   highlighter_->setTypeNames(names_);
-  for (int column : {OrdinalColumn, KindColumn, SizeColumn, MembersColumn})
-    list_->resizeColumnToContents(column);
+  fitListColumns();
+  const QString filter = filter_->text();
+  typeNames_->setSearchWords(filter.isEmpty() ? QStringList{}
+                                              : QStringList{filter});
+  const bool noMatch =
+      !model_->rowCount() && (!filter.isEmpty() || !origin.isEmpty());
+  noMatch_->setVisible(noMatch);
   const QString source = payload.value("source").toString();
-  if (types.isEmpty() && !filter_->text().isEmpty())
-    summary_->setText(tr("No types match %1.").arg(filter_->text()));
+  if (noMatch)
+    summary_->setText(filter.isEmpty()
+                          ? tr("Types: %1").arg(QLocale().toString(0))
+                          : tr("No types match %1.").arg(filter));
   else if (types.isEmpty())
     summary_->setText(source == QLatin1String("pdb")
                           ? tr("The PDB defines no types.")
@@ -1435,6 +1463,26 @@ QString LocalTypesView::typeAt(const QPoint &position) const {
   return names_.contains(type) ? type : QString();
 }
 
+void LocalTypesView::fitListColumns() {
+  // New pages can need more digits or a longer kind. Never shrink through
+  // a filter, or override a width the reader changed since the last fit.
+  if (!model_->rowCount())
+    return;
+  const QAbstractItemView &rows = *list_;
+  for (int column : {OrdinalColumn, KindColumn, SizeColumn, MembersColumn}) {
+    int &fit = fittedWidths_[column];
+    if (list_->isColumnHidden(column) ||
+        (fit && fit != list_->columnWidth(column)))
+      continue;
+    const int needed = std::max(list_->header()->sectionSizeHint(column),
+                                rows.sizeHintForColumn(column));
+    if (needed > fit) {
+      list_->setColumnWidth(column, needed);
+      fit = list_->columnWidth(column);
+    }
+  }
+}
+
 void LocalTypesView::fitLayoutColumns() {
   // Give offsets, sizes and member names a cell of breathing room. The
   // high contrast outline must not cost a hex digit. Only long names can
@@ -1782,10 +1830,6 @@ bool LocalTypesView::eventFilter(QObject *object, QEvent *event) {
     if (key->key() == Qt::Key_Escape && object != filter_ &&
         !history_.isEmpty()) {
       back();
-      return true;
-    }
-    if (object == filter_ && key->key() == Qt::Key_Down) {
-      list_->setFocus();
       return true;
     }
   }

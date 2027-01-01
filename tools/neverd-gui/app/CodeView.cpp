@@ -9,6 +9,7 @@
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
 #include "InterpreterRecoveryDialog.h"
+#include "KeepTranslated.h"
 #include "RenamedPages.h"
 #include "Session.h"
 #include "SettingsKeys.h"
@@ -41,6 +42,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QStyleOptionToolButton>
 #include <QTextLine>
 #include <QToolButton>
 #include <QToolTip>
@@ -826,7 +828,8 @@ void CodeText::cancel(bool finishRunning) {
   pendingAddress_.reset();
   // Cancelling hidden-pane work leaves the displayed document and its exact
   // instruction selection intact. A replacement document clears it below.
-  statusNote_.clear();
+  if (!complete())
+    statusNote_ = {};
   cancelOwnerFastRead();
   session_.cancelAnalysisReads(this, finishRunning);
   if (loading_) {
@@ -834,8 +837,10 @@ void CodeText::cancel(bool finishRunning) {
     interrupted_ = true;
     loading_ = false;
     if (!showsFastPreview())
-      status_ = finishRunning ? tr("Analysis continues in background")
-                              : tr("Cancelled");
+      notice_ = [finishRunning] {
+        return finishRunning ? tr("Analysis continues in background")
+                             : tr("Cancelled");
+      };
     emit statusChanged();
   }
 }
@@ -845,6 +850,8 @@ void CodeText::clearPageData() {
   sourceBytes_ = renderedChars_ = renderedRows_ = widestLine_ = 0;
   interrupted_ = false;
   sourceRows_.clear();
+  assemblyLinks_.clear();
+  assemblyDefinitions_.clear();
   rowLines_.clear();
   pageRows_.clear();
   pageRowsBefore_.clear();
@@ -890,6 +897,7 @@ void CodeText::clear() {
   function_.reset();
   sourceOptions_ = {};
   renderedOptions_ = {};
+  notice_ = {};
   status_.clear();
   updateRange();
   updateView();
@@ -956,6 +964,7 @@ void CodeText::showRecovered(const QString &language, const QString &source,
 }
 
 void CodeText::setRecoveryStatus(const QString &status) {
+  notice_ = {};
   status_ = status;
   emit statusChanged();
 }
@@ -1060,9 +1069,10 @@ quint64 CodeText::beginLoad(Address function, const QString &representation,
   if (!displayRefresh) {
     emit foldingChanged();
     if (!showsFastPreview())
-      status_ = sourceOptions_.contains("interpreter_recovery")
-                    ? tr("Recovering interpreter control flow…")
-                    : tr("Decompiling…");
+      notice_ = [recovering = sourceOptions_.contains("interpreter_recovery")] {
+        return recovering ? tr("Recovering interpreter control flow…")
+                          : tr("Decompiling…");
+      };
   }
   emit statusChanged();
   return serial;
@@ -1179,12 +1189,12 @@ void CodeText::cancelTransformation() {
   if (loading_ && lines_.isEmpty() &&
       (sourceOptions_.value("symbolic").toBool() ||
        sourceOptions_.contains("interpreter_recovery")))
-    showOrdinary(tr("Cancelled"));
+    showOrdinary([] { return tr("Cancelled"); });
   else
     cancel();
 }
 
-void CodeText::showOrdinary(const QString &why) {
+void CodeText::showOrdinary(std::function<QString()> why) {
   auto options = sourceOptions_;
   options.remove("symbolic");
   options.remove("interpreter_recovery");
@@ -1193,7 +1203,7 @@ void CodeText::showOrdinary(const QString &why) {
   cancel();
   load(*function_, representation_, options);
   // Pages arrive from the event loop, after this.
-  statusNote_ = why;
+  statusNote_ = std::move(why);
 }
 
 void CodeText::makeReadyFor(Address address, const QString &name, int most) {
@@ -1274,7 +1284,7 @@ void CodeText::requestFastPreview(quint64 serial) {
         // replica alone can complete the document or decline this function.
         appendPage(page, 0);
         rebuildLines(true);
-        status_ = tr("Fast preview · current function only");
+        notice_ = [] { return tr("Fast preview · current function only"); };
         emit statusChanged();
       },
       [](const QString &, const QString &) {},
@@ -1338,14 +1348,13 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           request(offset, serial, refresh, false, boundedFast);
           return;
         }
-        const auto message = workerDiagnostic(reason);
         if (representation_ == CodeView::fastRepresentation() &&
             code == QLatin1String("unsupported")) {
           loading_ = false;
-          emit fastDeclined(message);
+          emit fastDeclined(reason);
           return;
         }
-        showReadFailure(message);
+        showReadFailure(reason);
       },
       boundedFast ? QueryService::QuerySpec::Visible
                   : QueryService::QuerySpec::Normal);
@@ -1353,7 +1362,7 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
     ownerFastRead_ = read;
 }
 
-void CodeText::showReadFailure(const QString &message) {
+void CodeText::showReadFailure(const QString &reason) {
   loading_ = false;
   pendingAddress_.reset();
   placeAfterLoad_.reset();
@@ -1368,17 +1377,23 @@ void CodeText::showReadFailure(const QString &message) {
   } else if (refreshPages_) {
     refreshPages_.reset();
     interrupted_ = true;
-    status_ = tr("Could not refresh source: %1").arg(message);
+    notice_ = [reason] {
+      return tr("Could not refresh source: %1").arg(workerDiagnostic(reason));
+    };
     emit statusChanged();
     return;
   } else if (!lines_.isEmpty() && sourceOptions_ != renderedOptions_) {
     sourceOptions_ = renderedOptions_;
-    status_ = tr("Transformation failed: %1").arg(message);
+    notice_ = [reason] {
+      return tr("Transformation failed: %1").arg(workerDiagnostic(reason));
+    };
     emit statusChanged();
     return;
   } else if (sourceOptions_.value("symbolic").toBool()) {
     // If simplification failed, keep the ordinary source available.
-    showOrdinary(tr("Transformation failed: %1").arg(message));
+    showOrdinary([reason] {
+      return tr("Transformation failed: %1").arg(workerDiagnostic(reason));
+    });
     return;
   }
   // A refused function reads in no language and names nothing.
@@ -1393,12 +1408,13 @@ void CodeText::showReadFailure(const QString &message) {
   }
   lines_.clear();
   Line line;
+  notice_ = [reason] { return workerDiagnostic(reason); };
+  const auto message = notice_();
   line.styled.text = message;
   line.styled.spans = {{0, int(message.size()), Comment, std::nullopt}};
   lines_.append(std::move(line));
   ++linesStamp_;
   widestLine_ = message.size();
-  status_ = message;
   updateRange();
   updateView();
   emit statusChanged();
@@ -1442,9 +1458,10 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
       placeAfterLoad_.reset();
       selectAllAfterLoad_ = false;
       sourceOptions_ = renderedOptions_;
-      status_ = tr("Recovery stopped: %1")
-                    .arg(RecoveryReport.value("error").toString(
-                        tr("No complete source was produced")));
+      notice_ = [error = RecoveryReport.value("error")] {
+        return tr("Recovery stopped: %1")
+            .arg(error.toString(tr("No complete source was produced")));
+      };
       emit statusChanged();
       return std::nullopt;
     }
@@ -1493,7 +1510,7 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
       if (!pagesHere_)
         rebuildLines(true);
       if (replacingPreview) {
-        status_ = tr("Decompiling…");
+        notice_ = [] { return tr("Decompiling…"); };
         emit statusChanged();
       }
       return next.toInt();
@@ -1613,6 +1630,24 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
         int(lines_[cursorLine_].styled.text.size()));
     verticalScrollBar()->setValue(shownLine(place->topLine));
   }
+  notice_ = {};
+  updatePageStatus();
+  updateRange();
+  updateView();
+  if (const auto address = std::exchange(pendingAddress_, {}))
+    selectAddress(*address);
+  if (selectAllAfterLoad_)
+    selectAll();
+  emit statusChanged();
+  return std::nullopt;
+}
+
+void CodeText::updatePageStatus() {
+  // Loading, cancellation, errors and recovered documents own their own
+  // messages. A finished native view already has the last page it needs.
+  if (!complete() || pages_.isEmpty())
+    return;
+  const auto &payload = pages_.constLast();
   const auto mapping = payload.value("mapping_status").toString();
   // Fast pseudocode reads no analysis of the function.
   status_ = sdk::isAssemblyView(representation_.toStdString())
@@ -1661,17 +1696,9 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
   if (representation_ == QLatin1String("llvmc"))
     status_ += QStringLiteral(" · ") + sourceOptions_.value("llvm_optimization")
                                            .toString(QStringLiteral("O2"));
-  if (!statusNote_.isEmpty())
-    status_ += (status_.isEmpty() ? QString() : QStringLiteral(" · ")) +
-               std::exchange(statusNote_, {});
-  updateRange();
-  updateView();
-  if (const auto address = std::exchange(pendingAddress_, {}))
-    selectAddress(*address);
-  if (selectAllAfterLoad_)
-    selectAll();
-  emit statusChanged();
-  return std::nullopt;
+  if (statusNote_)
+    status_ +=
+        (status_.isEmpty() ? QString() : QStringLiteral(" · ")) + statusNote_();
 }
 
 void CodeText::appendPage(const QJsonObject &payload, int offset) {
@@ -1687,6 +1714,8 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
   if (offset == 0) {
     source_.clear();
     sourceRows_.clear();
+    assemblyLinks_.clear();
+    assemblyDefinitions_.clear();
     rowLines_.clear();
     // The rows it read lend themselves to the pages that bring them again.
     pageRowsBefore_ = std::exchange(pageRows_, {});
@@ -1750,6 +1779,24 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
             line.addresses.append(*parsed);
         rows.read.append(read);
         rows.lines.append(std::move(line));
+      }
+    }
+    // A reused page still contributes its links to this document. Never
+    // infer destinations from immediates or label-like text in a comment.
+    if (sdk::isAssemblyView(representation_.toStdString())) {
+      for (const auto &value : std::as_const(rows.read)) {
+        const auto row = value.toMap();
+        const auto token = row.value(QStringLiteral("label")).toString();
+        if (token.isEmpty())
+          continue;
+        const auto target =
+            parseAddress(row.value(QStringLiteral("label_address")).toString());
+        const int line = row.value(QStringLiteral("line"), -1).toInt();
+        if (!target || line < 0)
+          continue;
+        assemblyLinks_.insert(line, AssemblyLink{token, *target});
+        if (row.value(QStringLiteral("kind")) == QLatin1String("label"))
+          assemblyDefinitions_.insert(*target, line);
       }
     }
     sourceRows_ += rows.read;
@@ -1866,21 +1913,49 @@ CodeText::sourceNameAt(int line, int column) const {
   return std::nullopt;
 }
 
+QString CodeText::preludeCaption() const {
+  const int lines = prelude_.value("lines").toInt();
+  return dialectOf(representation_, pageLanguage_) == Dialect::LLVM
+             ? tr("%n lines of declarations", nullptr, lines)
+             : tr("%n lines of includes and declarations", nullptr, lines);
+}
+
+QString CodeText::epilogueCaption() const {
+  return tr("%n lines of attributes and metadata", nullptr,
+            epilogue_.value("lines").toInt());
+}
+
+void CodeText::retranslatePage() {
+  updatePageStatus();
+  if (!complete() || !regionsValid_ ||
+      (prelude_.isEmpty() && epilogue_.isEmpty()))
+    return;
+  // These two captions are ours. Leave worker names, source text and
+  // expanded sections intact. Only a visible summary moves source points.
+  const auto apply = [this] {
+    const LibraryCodeView::Hold projection(library_);
+    if (!prelude_.isEmpty())
+      library_.setSectionCaption(PreludeRegion, preludeCaption());
+    if (!epilogue_.isEmpty())
+      library_.setSectionCaption(EpilogueRegion, epilogueCaption());
+  };
+  if (preludeFolded() || epilogueFolded())
+    changeProjection(apply);
+  else
+    apply();
+}
+
 QJsonArray CodeText::foldRegions() const {
   QJsonArray regions = regions_;
   // The prelude folds to its summary line, the newline before the
   // definition kept.
   const qint64 lines = prelude_.value("lines").toInteger(-1);
   const qint64 end = prelude_.value("end_byte").toInteger(-1);
-  const bool llvm = dialectOf(representation_, pageLanguage_) == Dialect::LLVM;
   if (lines > 0 && end > byteOffset_ + 1)
     regions.append(QJsonObject{
         {"id", PreludeRegion},
         {"kind", PreludeRegion},
-        {"display_name",
-         llvm ? tr("%n lines of declarations", nullptr, int(lines))
-              : tr("%n lines of includes and declarations", nullptr,
-                   int(lines))},
+        {"display_name", preludeCaption()},
         {"foldable", true},
         {"mapping_status", "mapped"},
         {"spans", QJsonArray{QJsonObject{{"begin_byte", byteOffset_},
@@ -1893,8 +1968,7 @@ QJsonArray CodeText::foldRegions() const {
     regions.append(QJsonObject{
         {"id", EpilogueRegion},
         {"kind", EpilogueRegion},
-        {"display_name",
-         tr("%n lines of attributes and metadata", nullptr, int(tail))},
+        {"display_name", epilogueCaption()},
         {"foldable", true},
         {"mapping_status", "mapped"},
         {"spans",
@@ -2221,6 +2295,22 @@ bool CodeText::event(QEvent *event) {
       static_cast<QKeyEvent *>(event)->matches(QKeySequence::SelectAll)) {
     event->accept();
     return true;
+  }
+  // Return normally belongs to the window's Jump to operand action. Keep
+  // it in this pane only on a local assembly label with a known definition.
+  if (!assemblyLinks_.isEmpty() && (event->type() == QEvent::ShortcutOverride ||
+                                    event->type() == QEvent::KeyPress)) {
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+        !(key->modifiers() & ~Qt::KeypadModifier)) {
+      const auto token = currentToken();
+      if (event->type() == QEvent::ShortcutOverride
+              ? addressLabel(token).has_value()
+              : activateLabel(token)) {
+        event->accept();
+        return true;
+      }
+    }
   }
   // A window switch or popup during a drag takes the release with it.
   if (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide) {
@@ -2963,9 +3053,18 @@ void CodeText::moveCursor(int line, int column, bool extend) {
 }
 
 std::optional<Address> CodeText::currentAddress() const {
-  if (cursorLine_ < 0 || cursorLine_ >= lines_.size() ||
-      lines_[cursorLine_].addresses.isEmpty())
+  if (cursorLine_ < 0 || cursorLine_ >= lines_.size())
     return std::nullopt;
+  if (lines_[cursorLine_].addresses.isEmpty()) {
+    // A definition navigates to the instruction without becoming a second
+    // instruction mapping that would intercept disassembly selections.
+    const int line = lines_[cursorLine_].sourceLine;
+    if (auto link = assemblyLinks_.constFind(line);
+        link != assemblyLinks_.cend() &&
+        assemblyDefinitions_.value(link->target, -1) == line)
+      return link->target;
+    return std::nullopt;
+  }
   if (selectedAddress_ &&
       lines_[cursorLine_].addresses.contains(*selectedAddress_))
     return selectedAddress_;
@@ -3794,11 +3893,8 @@ void CodeText::mouseDoubleClickEvent(QMouseEvent *event) {
   const QString token = currentToken();
   // A goto label is a place in this function: the code goes to the label,
   // the disassembly to the block it labels.
-  if (const auto label = addressLabel(token)) {
-    emit labelActivated(label->first);
-    goToLabel(token, label->second, label->first);
+  if (activateLabel(token))
     return;
-  }
   // So is the function's frame: the disassembly goes to where the function
   // begins, or to where it reads or writes the member, while the code stays.
   if (const auto frame = frameAddress(token)) {
@@ -3872,6 +3968,8 @@ QString CodeText::tokenAt(int line, int column) const {
 }
 
 TokenDots CodeText::tokenDots() const {
+  if (!assemblyLinks_.isEmpty())
+    return TokenDots::Join;
   return sourceDialect(dialectOf(representation_, pageLanguage_))
              ? TokenDots::Split
              : TokenDots::Join;
@@ -4074,6 +4172,21 @@ bool CodeText::labelsNameAddresses() const {
 
 std::optional<std::pair<Address, int>>
 CodeText::addressLabel(const QString &name) const {
+  if (!assemblyLinks_.isEmpty() && function_ && cursorLine_ >= 0 &&
+      cursorLine_ < lines_.size()) {
+    const auto link = assemblyLinks_.constFind(lines_[cursorLine_].sourceLine);
+    if (link == assemblyLinks_.cend())
+      return std::nullopt;
+    if (name != link->token &&
+        !(pageLanguage_ == QLatin1String("rust") &&
+          name == QStringLiteral("loc_") +
+                      QString::number(link->target, 16).toUpper()))
+      return std::nullopt;
+    auto definition = assemblyDefinitions_.constFind(link->target);
+    if (definition == assemblyDefinitions_.cend())
+      return std::nullopt;
+    return std::pair{link->target, definition.value()};
+  }
   if (!labelsNameAddresses() || !name.startsWith(QLatin1String("L_")))
     return std::nullopt;
   int line = 0;
@@ -4178,6 +4291,18 @@ std::optional<Address> CodeText::frameAddress(const QString &name) const {
     }
   }
   return function_;
+}
+
+bool CodeText::activateLabel(const QString &name) {
+  const auto label = addressLabel(name);
+  if (!label)
+    return false;
+  const auto definition = assemblyLinks_.constFind(label->second);
+  const auto token =
+      definition == assemblyLinks_.cend() ? name : definition->token;
+  emit labelActivated(label->first);
+  goToLabel(token, label->second, label->first);
+  return true;
 }
 
 void CodeText::goToLabel(const QString &name, int sourceLine, Address address) {
@@ -4353,65 +4478,140 @@ QString CodeView::chosenLanguage() const {
   return {};
 }
 
+namespace {
+
+/// At split-pane widths keep the selector and lock, dropping the mode
+/// captions together. A different translation can cross the boundary
+/// without a resize; use the labels, not the current compact widths.
+class CodeToolRow final : public QWidget {
+public:
+  CodeToolRow(QComboBox *selector, QList<QToolButton *> modes,
+              QToolButton *lock, QWidget *parent)
+      : QWidget(parent), selector_(selector), modes_(std::move(modes)),
+        lock_(lock) {
+    namespace config = ::neverd::limits::gui_config;
+    bar_ = new QBoxLayout(QBoxLayout::LeftToRight, this);
+    bar_->setContentsMargins(4, 2, 4, 2);
+    bar_->setSpacing(config::kCodeViewSelectorGap);
+    bar_->addWidget(selector);
+    auto *bar = new QHBoxLayout;
+    bar->setSpacing(0);
+    bar_->addLayout(bar, 1);
+    const auto addTool = [bar](QToolButton *button) {
+      constexpr int side = config::kWorkbenchStyleSmallIconSize;
+      button->setIconSize(QSize(side, side));
+      button->setMinimumSize(config::kRowToolTarget, config::kRowToolTarget);
+      bar->addWidget(button);
+    };
+    for (auto *button : modes_)
+      addTool(button);
+    bar->addStretch(1);
+    addTool(lock);
+    makeDocumentHeader(*this);
+  }
+
+protected:
+  bool event(QEvent *event) override {
+    if (event->type() == QEvent::Resize ||
+        event->type() == QEvent::LayoutRequest) {
+      namespace config = ::neverd::limits::gui_config;
+      int room = rect().marginsRemoved(bar_->contentsMargins()).width() -
+                 selector_->sizeHint().width() - bar_->spacing() -
+                 std::max(lock_->sizeHint().width(), config::kRowToolTarget);
+      int compact = room;
+      for (const auto *button : modes_) {
+        if (button->isHidden())
+          continue;
+        const auto metrics = button->fontMetrics();
+        compact -= config::kRowToolTarget;
+        room -= config::kRowToolTarget +
+                metrics.horizontalAdvance(button->text()) +
+                metrics.horizontalAdvance(QStringLiteral("  "));
+      }
+      // At the narrowest split width put the whole group below the
+      // selector rather than losing the last buttons off the edge.
+      const auto direction =
+          compact < 0 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+      if (bar_->direction() != direction)
+        bar_->setDirection(direction);
+      const auto style =
+          room < 0 ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
+      for (auto *button : modes_)
+        if (button->toolButtonStyle() != style)
+          button->setToolButtonStyle(style);
+    }
+    return QWidget::event(event);
+  }
+
+private:
+  QBoxLayout *bar_;
+  QComboBox *selector_;
+  QList<QToolButton *> modes_;
+  QToolButton *lock_;
+};
+
+/// One quiet strip. The pointer previews the command hue; checking a
+/// mode or holding its menu open brings it to full strength. Leave the
+/// button face and keyboard focus ring to the workbench style.
+class CodeModeButton final : public QToolButton {
+public:
+  CodeModeButton(const QString &name, QWidget *parent)
+      : QToolButton(parent), preview_(gui::icon(name, IconUse::Family)),
+        active_(gui::icon(name)) {
+    setAutoRaise(true);
+    setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    setIcon(gui::icon(name, IconUse::Mode));
+  }
+
+protected:
+  void initStyleOption(QStyleOptionToolButton *option) const override {
+    QToolButton::initStyleOption(option);
+    const auto state = option->state;
+    if (!(state & QStyle::State_Enabled))
+      return;
+    if (state & QStyle::State_Sunken)
+      option->icon = active_;
+    else if (!(state & QStyle::State_On) && (state & QStyle::State_MouseOver))
+      option->icon = preview_;
+  }
+
+private:
+  QIcon preview_, active_;
+};
+
+} // namespace
+
 CodeView::CodeView(Session &session, const QString &representation,
                    QWidget *parent)
     : QWidget(parent), session_(session), selector_(new QComboBox(this)),
-      fast_(new QToolButton(this)), assembly_(new QToolButton(this)),
-      stackLayout_(new QToolButton(this)), fold_(new QToolButton(this)),
-      lock_(new QToolButton(this)), optimize_(new QToolButton(this)),
+      fast_(new CodeModeButton(QStringLiteral("source_fast"), this)),
+      assembly_(new CodeModeButton(QStringLiteral("source_assembly"), this)),
+      stackLayout_(new CodeModeButton(QStringLiteral("source_stack"), this)),
+      fold_(new CodeModeButton(QStringLiteral("function_library"), this)),
+      lock_(new QToolButton(this)),
+      optimize_(new CodeModeButton(QStringLiteral("source_optimize"), this)),
       status_(new QLabel(this)), text_(new CodeText(session, this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
-  auto *barRow = new QWidget(this);
-  auto *bar = new QHBoxLayout(barRow);
-  bar->setContentsMargins(4, 2, 4, 2);
-  bar->setSpacing(0);
   // A toolbar choice beside Fast and Optimization, not a form field.
   selector_->setFrame(false);
+  selector_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
   selector_->addItem(QString(), representation);
   updateRepresentations();
-  bar->addWidget(selector_);
-  bar->addSpacing(::neverd::limits::gui_config::kCodeViewSelectorGap);
   // Fast pseudocode in place of Pseudocode and C, off unless Options >
   // General starts with it: the fast text is less exact than the full
   // decompilation. The toggle's quiet fill marks it while it is on, and a
   // representation it does not apply to hides the toggle.
   fast_->setObjectName(QStringLiteral("codeFastMode"));
   fast_->setCheckable(true);
-  fast_->setAutoRaise(true);
-  fast_->setIcon(toolIcon(QStringLiteral("source_fast")));
-  fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  fast_->setText(tr("Fast"));
-  bar->addWidget(fast_);
   assembly_->setObjectName(QStringLiteral("codeAssemblyMode"));
   assembly_->setCheckable(true);
-  assembly_->setAutoRaise(true);
-  assembly_->setIcon(toolIcon(QStringLiteral("jump_disassembly")));
-  assembly_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  assembly_->setText(tr("Assembly only"));
-  assembly_->setToolTip(
-      tr("Show the function's original instructions as inline "
-         "assembly, or as a comment block in Go. For reading only."));
-  bar->addWidget(assembly_);
   stackLayout_->setObjectName(QStringLiteral("codeStackLayout"));
   stackLayout_->setCheckable(true);
-  stackLayout_->setAutoRaise(true);
-  stackLayout_->setIcon(toolIcon(QStringLiteral("type_struct")));
-  stackLayout_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  stackLayout_->setText(tr("Stack layout"));
-  stackLayout_->setToolTip(tr("Show stack storage and padding. Copy and export "
-                              "keep the full code."));
-  bar->addWidget(stackLayout_);
+  fold_->setObjectName(QStringLiteral("codeFoldLibrary"));
   fold_->setCheckable(true);
-  fold_->setAutoRaise(true);
-  fold_->setIcon(toolIcon(QStringLiteral("function_library")));
-  fold_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  fold_->setText(tr("Fold library code"));
-  fold_->setToolTip(tr("Show each recognized library operation as a one-line "
-                       "summary; copy and export keep the full code."));
   fold_->setVisible(false);
-  bar->addWidget(fold_);
   lock_->setCheckable(true);
   lock_->setAutoRaise(true);
   // The padlock closes while the function is kept, as the floating windows'
@@ -4422,14 +4622,8 @@ CodeView::CodeView(Session &session, const QString &representation,
     lock_->setIcon(locked ? icon(QStringLiteral("lock"))
                           : toolIcon(QStringLiteral("lock_open")));
   });
-  lock_->setToolTip(tr("Keep this function while the disassembly moves on"));
   lock_->setObjectName(QStringLiteral("codeLock"));
   optimize_->setObjectName(QStringLiteral("sourceOptimization"));
-  optimize_->setAutoRaise(true);
-  optimize_->setIcon(icon(QStringLiteral("source_optimize")));
-  optimize_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  optimize_->setText(tr("Optimization"));
-  optimize_->setToolTip(tr("Transform the current function"));
   optimize_->setPopupMode(QToolButton::InstantPopup);
   auto *optimizationMenu = new QMenu(optimize_);
   optimize_->setMenu(optimizationMenu);
@@ -4438,14 +4632,11 @@ CodeView::CodeView(Session &session, const QString &representation,
             optimizationMenu->clear();
             addSourceActions(*optimizationMenu);
           });
-  bar->addWidget(optimize_);
-  bar->addStretch(1);
-  // The padlock holds the window on its function; it stands apart at the
-  // row's end, after the controls that change what the window shows.
-  bar->addWidget(lock_);
-  makeRowShrinkable(*barRow);
-  layout->addWidget(barRow);
+  layout->addWidget(new CodeToolRow(
+      selector_, {fast_, assembly_, stackLayout_, fold_, optimize_}, lock_,
+      this));
   layout->addWidget(text_, 1);
+  status_->setObjectName(QStringLiteral("codeStatus"));
   makeStatusLine(*status_);
   layout->addWidget(status_);
   connect(selector_, &QComboBox::currentIndexChanged, this, [this] {
@@ -4502,7 +4693,31 @@ CodeView::CodeView(Session &session, const QString &representation,
     const QSignalBlocker blocker(fold_);
     fold_->setChecked(text_->libraryFolded());
   });
-  updateStatus();
+  keepTranslated(*this, [this] {
+    // Relabel the existing choices. Changing the index would start another
+    // read and could discard the current selection or folding state.
+    const QSignalBlocker blocker(selector_);
+    for (int i = 0; i < selector_->count(); ++i)
+      selector_->setItemText(i, titleOf(selector_->itemData(i).toString()));
+    fast_->setText(tr("Fast"));
+    assembly_->setText(tr("Assembly only"));
+    assembly_->setToolTip(
+        tr("Show the function's original instructions as inline "
+           "assembly, or as a comment block in Go. For reading only."));
+    stackLayout_->setText(tr("Stack layout"));
+    stackLayout_->setToolTip(
+        tr("Show stack storage and padding. Copy and export "
+           "keep the full code."));
+    fold_->setText(tr("Fold library code"));
+    fold_->setToolTip(tr("Show each recognized library operation as a one-line "
+                         "summary; copy and export keep the full code."));
+    lock_->setToolTip(tr("Keep this function while the disassembly moves on"));
+    lock_->setAccessibleName(lock_->toolTip());
+    optimize_->setText(tr("Optimization"));
+    optimize_->setToolTip(tr("Transform the current function"));
+    text_->retranslatePage();
+    updateStatus();
+  });
 }
 
 void CodeView::addOptimizationMenu(QMenu &parent) {
@@ -4776,7 +4991,7 @@ void CodeView::updateStatus() {
                "once but less exact than the full decompilation, which "
                "recovers types and names and takes edits.")
           : tr("Fast pseudocode does not read this program: %1")
-                .arg(fastRefusal_));
+                .arg(workerDiagnostic(fastRefusal_)));
   const QString status = text_->status();
   const QString note = !assembly && !fastReads_ &&
                                offersFast(representation()) &&

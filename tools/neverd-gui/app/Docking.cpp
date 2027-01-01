@@ -57,6 +57,7 @@
 #include <kddockwidgets/qtwidgets/views/FloatingWindow.h>
 #include <kddockwidgets/qtwidgets/views/Group.h>
 #include <kddockwidgets/qtwidgets/views/Separator.h>
+#include <kddockwidgets/qtwidgets/views/Stack.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
 
@@ -142,7 +143,23 @@ protected:
   void paintEvent(QPaintEvent *) override {}
 };
 
-/// Hover reveals a short grip on the hairline. Dragging shows it immediately.
+/// The tab bar stops at its last tab. Paint the rest of the row on the
+/// dock stack, leaving its empty drag area and the page below untouched.
+class DockStack final : public KDDockWidgets::QtWidgets::Stack {
+public:
+  using Stack::Stack;
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    Stack::paintEvent(event);
+    const auto *bar = tabBar();
+    if (bar->isVisible())
+      QPainter(this).fillRect(0, bar->y(), width(), bar->height(),
+                              Theme::instance().chrome("TabBar"));
+  }
+};
+
+/// A resting pointer lights the entire divider. A drag lights it immediately.
 class DockSeparator final : public KDDockWidgets::QtWidgets::Separator {
 public:
   DockSeparator(KDDockWidgets::Core::Separator *controller,
@@ -150,8 +167,7 @@ public:
       : Separator(controller, parent) {
     hoverDelay_.setSingleShot(true);
     hoverDelay_.setInterval(SeparatorHoverDelayMs);
-    connect(&hoverDelay_, &QTimer::timeout, this,
-            [this] { grip_.setActive(true); });
+    connect(&hoverDelay_, &QTimer::timeout, this, [this] { lightUp(); });
     connect(&Theme::instance(), &Theme::changed, this, [this] { update(); });
   }
 
@@ -163,7 +179,7 @@ protected:
     const int line = config.layoutSpacing();
     const int inset = (config.separatorThickness() - line) / 2;
     QPainter painter(this);
-    QColor accent = theme.chrome(QStringLiteral("DockSeparatorHover"));
+    QColor accent = theme.chrome(QStringLiteral("ResizeTrack"));
     accent.setAlphaF(accent.alphaF() * grip_.amount());
     // On whole device pixels, so the hairline stays one pixel at any scale.
     paintDeviceSeparator(
@@ -180,7 +196,7 @@ protected:
     // The cursors of Qt's own splitters and of GTK's panes.
     setCursor(horizontal() ? Qt::SplitVCursor : Qt::SplitHCursor);
     if (pressed_)
-      grip_.setActive(true, true);
+      lightUp(true);
     else
       hoverDelay_.start();
   }
@@ -198,14 +214,21 @@ protected:
       return;
     pressed_ = true;
     hoverDelay_.stop();
-    grip_.setActive(true, true);
+    lightUp(true);
   }
 
   void mouseMoveEvent(QMouseEvent *event) override {
     Separator::mouseMoveEvent(event);
+    if (!pressed_)
+      return;
     // The layout ends a drag whose release it never saw.
-    if (pressed_ && !KDDockWidgets::Core::Separator::isResizing())
+    if (!KDDockWidgets::Core::Separator::isResizing()) {
       release(event->position().toPoint());
+      return;
+    }
+    // KDDockWidgets raises the dividers again as it moves them. Keep
+    // the one being dragged above the perpendicular hairline.
+    QWidget::raise();
   }
 
   void mouseReleaseEvent(QMouseEvent *event) override {
@@ -216,6 +239,13 @@ protected:
 
 private:
   bool horizontal() const { return width() > height(); }
+
+  void lightUp(bool immediate = false) {
+    // Hit areas overlap at a T-junction. The active edge should draw
+    // over the end of the other divider, not underneath its hairline.
+    QWidget::raise();
+    grip_.setActive(true, immediate);
+  }
 
   void release(QPoint position) {
     pressed_ = false;
@@ -686,6 +716,13 @@ public:
   createSeparator(KDDockWidgets::Core::Separator *controller,
                   KDDockWidgets::Core::View *parent) const override {
     return new DockSeparator(controller, parent);
+  }
+
+  KDDockWidgets::Core::View *
+  createStack(KDDockWidgets::Core::Stack *controller,
+              KDDockWidgets::Core::View *parent) const override {
+    return new DockStack(controller,
+                         KDDockWidgets::QtCommon::View_qt::asQWidget(parent));
   }
 
   KDDockWidgets::Core::View *

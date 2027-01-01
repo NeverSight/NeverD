@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Literal observations across both LP64 ABIs, with mutation between reads.
+#include "LinuxFileTestMetadata.h"
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxServices.h"
 
@@ -470,6 +471,46 @@ TEST_P(LinuxProc, RenameKeepsFDInfoInodeAcrossAReusedOriginalPath) {
   ASSERT_EQ(call(ServiceKind::FstatAt, uint64_t(-100), Base, Base + 256), 0u);
   EXPECT_NE(llvm::support::endian::read64le(bytes(Base + 256, 16).data() + 8),
             42u);
+}
+
+TEST_P(LinuxProc, RenameAt2TracksOpenObjectsAcrossExchangeAndReplacement) {
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxFiles->DynamicProc = LinuxProcOptions{"fixture", 12};
+  reset();
+  ASSERT_EQ(open("/fixture/data"), 3u);
+  ASSERT_EQ(open("/fixture/moved"), 4u);
+  ASSERT_EQ(open("/proc/self/fdinfo/3"), 5u);
+  ASSERT_EQ(open("/proc/self/fdinfo/4"), 6u);
+  EXPECT_EQ(read(3, 1), std::string(1, '\0'));
+  EXPECT_EQ(read(4, 2), "ol");
+  const auto CWD = uint64_t(-100);
+  auto check = [&](unsigned FD, llvm::StringRef Name, unsigned Pos,
+                   unsigned Ino) {
+    path("/proc/self/fd/" + std::to_string(FD));
+    ASSERT_EQ(call(ServiceKind::ReadlinkAt, CWD, Base, Base + 512, 64),
+              Name.size());
+    auto Data = bytes(Base + 512, Name.size());
+    EXPECT_EQ(std::string(Data.begin(), Data.end()), Name.str());
+    ASSERT_EQ(call(ServiceKind::Lseek, FD + 2, 0), 0u);
+    auto Info = read(FD + 2);
+    EXPECT_EQ(Info.find("pos:\t" + std::to_string(Pos) + "\n"), 0u);
+    EXPECT_NE(Info.find("ino:\t" + std::to_string(Ino) + "\n"),
+              std::string::npos);
+  };
+  path("/fixture/data");
+  llvm::cantFail(
+      cpu().write(Base + 128, {'/', 'f', 'i', 'x', 't', 'u', 'r', 'e', '/', 'm',
+                               'o', 'v', 'e', 'd', 0}));
+  ASSERT_EQ(call(ServiceKind::RenameAt2, CWD, Base, CWD, Base + 128, 2), 0u);
+  check(3, "/fixture/moved", 1, 42);
+  check(4, "/fixture/data", 2, 43);
+  path("/fixture/data");
+  ASSERT_EQ(call(ServiceKind::RenameAt2, CWD, Base + 128, CWD, Base, 0), 0u);
+  check(3, "/fixture/data", 1, 42);
+  check(4, "/fixture/data (deleted)", 2, 43);
+  EXPECT_EQ(read(3, 2), std::string("\xff\x41", 2));
+  EXPECT_EQ(read(4, 2), "d");
+  EXPECT_EQ(read(open("/fixture/data"), 1), std::string(1, '\0'));
 }
 
 TEST_P(LinuxProc, MapsFollowProtectionUnmapAndRetireBackingIdentity) {

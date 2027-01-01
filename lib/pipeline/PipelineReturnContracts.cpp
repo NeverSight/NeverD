@@ -77,6 +77,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/X86/X64CallRegisterScrub.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -96,7 +97,9 @@
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/Raw/CortexM.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -570,11 +573,46 @@ private:
     return SlotsReadBack[*Slot] = savedResult(*Slot, Value.Size);
   }
 
+  // Win64 can describe a single push of the volatile result register
+  // as stack allocation. In an otherwise private word, a local in the
+  // upper half leaves EAX as it was on entry. A caller reading any part
+  // of the register still keeps the whole value (RestoredPrefix).
+  bool allocatesResultSlot(const MedOp &Store, int64_t Slot,
+                           uint16_t Bytes) const {
+    if (TRI.TheArch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+        Slot != -int64_t(Bytes) || Func.FrameSize != Bytes ||
+        Store.Addr != Func.Entry ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0].Kind != MedVar::Reg ||
+        Store.Inputs[0].RegOff != TRI.StackPointer || !Func.ExceptionMetadata)
+      return false;
+    const auto &EH = *Func.ExceptionMetadata;
+    if (!EH.CodeRange.isValid() || EH.CodeRange.Begin != Func.Entry ||
+        EH.PrologueSize >= EH.CodeRange.size() ||
+        (EH.FunctionEntry && EH.FunctionEntry != Func.Entry) ||
+        EH.UnwindFlags || !EH.FragmentRanges.empty() ||
+        EH.Personality != ExceptionPersonality::None ||
+        EH.UnwindOperations.size() != 1)
+      return false;
+    const auto &Allocation = EH.UnwindOperations.front();
+    if (Allocation.Kind != UnwindOperationKind::AllocateSmall ||
+        Allocation.SlotCount != 1 || Allocation.OpInfo ||
+        Allocation.CodeOffset != EH.PrologueSize)
+      return false;
+    auto Layout = decodeX64UnwindFrame(EH, /*AllowFrameRegister=*/false);
+    if (!Layout) {
+      llvm::consumeError(Layout.takeError());
+      return false;
+    }
+    return Layout->AllocatedBytes == Bytes;
+  }
+
   /// The part of the frame slot at \p Slot, of \p Bytes, that holds the
   /// register's entry value from the entry block on (restoredResult).
   Origin savedResult(int64_t Slot, uint16_t Bytes) {
     const bool X86 = TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64;
-    const unsigned Width =
+    unsigned Width =
         X86 && Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Int
             ? Func.ReturnType->Size
             : 0;
@@ -655,6 +693,8 @@ private:
               Stored.SSAVer != 0 || Stored.Size != Bytes)
             return Origin::Definition;
           EntryStore = true;
+          if (Width == Bytes && allocatesResultSlot(Op, Slot, Bytes))
+            Width = sizeof(uint32_t);
         }
       }
     }
@@ -1774,7 +1814,15 @@ public:
       State &S = States[I];
       if (S.Declared)
         S.NoValue = *S.Declared;
-      else if (S.Settles)
+      // Neither a startup call's leftover R0 nor a scrubbed RAX
+      // establishes a result. Keep a shared subroutine's contract.
+      else if (S.Settles && S.Callers.empty() && S.PathCallers.empty() &&
+               ((S.Func->Entry == Img.Entry && isCortexMResetEntry(Img)) ||
+                S.Scrubbed) &&
+               !Img.functionHasBytePatch(S.Func->Entry)) {
+        S.NoValue = true;
+        S.Settles = false;
+      } else if (S.Settles)
         Candidates.push_back(static_cast<unsigned>(I));
       S.Assumed = S.Settles || handsBackNothing(S);
     }
@@ -1824,6 +1872,7 @@ private:
     /// Its place in the pipeline result.
     size_t Function = 0;
     FunctionFacts Facts;
+    bool Scrubbed = false;
     /// What its declaration says: true for none.
     std::optional<bool> Declared;
     /// The answer came only from the function name, not a typed definition.
@@ -1863,6 +1912,23 @@ private:
   std::vector<State> States;
   std::map<va_t, size_t> IndexOf;
   std::map<va_t, const LowFunc *> LowBodies;
+
+  // A register scrub must cover every return, and the whole sequence
+  // must belong to the returning block. A path can otherwise enter the
+  // tail after an ordinary definition of the register.
+  bool clearsEveryResult(const FunctionFacts &F) const {
+    if (Img.Arch != Arch::X64 || F.Returns.empty())
+      return false;
+    return llvm::all_of(F.Returns, [&](const FunctionFacts::ReturnSite &Site) {
+      const auto &Block = *Site.Block;
+      const auto &Last = Block.Ops.back();
+      if (Last.Opcode != NdOp::RETURN || !Site.Value ||
+          !Site.Value->isConst() || Site.Value->ConstVal != 0)
+        return false;
+      const auto Start = x64CallRegisterScrub(Img, Last.Addr);
+      return Start && Block.StartAddr <= *Start;
+    });
+  }
 
   /// The one body lifted at \p Entry, or null.
   const LowFunc *lowBody(va_t Entry) {
@@ -2297,6 +2363,7 @@ private:
     F.VoidCallClobbers.clear();
     F.RuntimeResults.clear();
     F.Phis = decltype(F.Phis)();
+    S.Scrubbed = S.Settles && clearsEveryResult(F);
     F.Returns = {};
   }
 
@@ -2943,6 +3010,11 @@ private:
       if (intrinsicReturnsSystemCallResult(Id)) {
         return Record(ReturnedValue::SystemCallResult);
       }
+      if (const auto E = spu::effect(Id))
+        return Record(E->ResultBytes &&
+                              spuEffectMedShapeIsValid(Op, Img.Arch, *E)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (const auto D = ppc::fixedPoint(Id)) {
         return Record(powerPCFixedPointMedShapeIsValid(Op, Img.Arch, *D)
                           ? ReturnedValue::Other

@@ -663,6 +663,9 @@ enum class Intrinsic : uint16_t {
   M68KLoadFieldByte = 18164,
   M68KStoreFieldByte = 18165,
 
+#define NEVERD_SPU_EFFECT(Id, Value, ...) Id = Value,
+#include "neverd/ir/intrinsics/SPU/Effects.def"
+
   _Count = 21000
 };
 

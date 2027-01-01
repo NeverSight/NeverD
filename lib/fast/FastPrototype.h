@@ -28,6 +28,12 @@ namespace neverd::fast {
 std::optional<ArgumentShape> statedArguments(const RegisterModel &Registers,
                                              const StatedFunction &Function);
 
+/// Byte offset of a stated stack argument within its word. Use the same
+/// position for the heading and a load at a call site.
+unsigned statedStackInset(const RegisterModel &Registers,
+                          const StatedFunction &Function, unsigned K,
+                          unsigned Bytes);
+
 /// Place an imported C prototype whose parameters need more than the
 /// catalog's counts. Retain the grouping of integer register pairs.
 std::optional<ArgumentShape>

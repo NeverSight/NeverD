@@ -305,6 +305,11 @@ HARNESS_ACTION(void, attachObjectReference,
 HARNESS_ACTION(void, attachSelection,
                (const QString &text, const QString &title, bool side),
                (text, title, side))
+HARNESS_ACTION(void, attachAnchoredPassage,
+               (const QVariantMap &anchor, const QString &title, bool side),
+               (anchor, title, side))
+HARNESS_ACTION(QVariantList, relatedChats, (), ())
+HARNESS_ACTION(QVariantMap, passageThread, (const QVariantMap &request), (request))
 HARNESS_ACTION(void, attachPassage,
                (const QString &text, const QString &title, bool side,
                 const QString &messageId, int start),

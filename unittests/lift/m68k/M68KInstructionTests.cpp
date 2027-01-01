@@ -12,6 +12,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
@@ -101,6 +102,62 @@ protected:
     return std::nullopt;
   }
 };
+
+TEST_F(M68KInstruction, AbsolutePushRequiresItsOwnUnrelocatedField) {
+  using P = ConstantAddressProvenance;
+  const auto Check = [&](llvm::ArrayRef<uint8_t> Bytes, uint32_t Bits, P Kind) {
+    DecodedInsn Insn;
+    ASSERT_EQ(Dec.decodeOne(Bytes.data(), Bytes.size(), PC, Insn),
+              Bytes.size());
+    auto Fields = instructionRelocations(Image, Insn);
+    const auto Read = [&](P Expected) {
+      Ops.clear();
+      Dec.liftToLow(Insn, Ops, Fields.Addresses, Fields.Scalars);
+      ASSERT_FALSE(Ops.empty());
+      ASSERT_EQ(Ops.back().Opcode, NdOp::STORE);
+      const auto &V = Ops.back().Inputs[1];
+      EXPECT_EQ(V.Size, 4);
+      EXPECT_EQ(V.Offset, Bits);
+      EXPECT_EQ(V.Provenance, Expected);
+    };
+    Read(Kind);
+    if (Kind != P::Scalar) {
+      EXPECT_TRUE(Fields.Scalars.empty());
+      return;
+    }
+    ASSERT_EQ(Fields.Scalars.size(), 1u);
+    auto &F = Fields.Scalars.front();
+    ++F.FieldVA;
+    Read(P::DataAddress);
+    --F.FieldVA;
+    ++F.Width;
+    Read(P::DataAddress);
+    --F.Width;
+    F.EncodedValue ^= 1;
+    Read(P::DataAddress);
+  };
+  Check({0x48, 0x78, 0xff, 0xf3}, 0xfffffff3, P::Scalar);
+  Check({0x48, 0x79, 0, 0, 0, 13}, 13, P::Scalar);
+  Check({0x48, 0x78, 0x20, 0}, Base, P::DataAddress);
+  Check({0x48, 0x7a, 0, 0x12}, PC + 20, P::DataAddress);
+  Image.UnappliedCodeRelocations.emplace(PC + 2, 2);
+  Check({0x48, 0x78, 0, 13}, 13, P::DataAddress);
+  Image.UnappliedCodeRelocations.clear();
+  Image.DataPtrRelocSlots.insert(PC + 2);
+  Check({0x48, 0x79, 0, 0, 0, 13}, 13, P::DataAddress);
+  Image.DataPtrRelocSlots.clear();
+  // An address field with no surviving owner still contradicts a
+  // classification as an unrelocated immediate.
+  Image.DataAddressRelocOperands[PC + 2] = {13, 13, 2, Base};
+  Check({0x48, 0x78, 0, 13}, 13, P::DataAddress);
+  Image.DataAddressRelocOperands.clear();
+  Image.IsRelocatable = true;
+  Check({0x48, 0x78, 0, 13}, 13, P::DataAddress);
+  Image.ObjectRelocationWriteBytes.emplace();
+  Check({0x48, 0x78, 0, 13}, 13, P::Scalar);
+  Image.ObjectRelocationWriteBytes->insert(PC + 3);
+  Check({0x48, 0x78, 0, 13}, 13, P::DataAddress);
+}
 
 TEST_F(M68KInstruction, LaterCoreSelectionIsExplicitForBothDecodePaths) {
   DecodedInsn Insn;

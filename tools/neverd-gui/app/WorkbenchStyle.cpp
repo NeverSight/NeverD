@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QLayoutItem>
 #include <QLineEdit>
+#include <QMargins>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -613,7 +614,8 @@ bool compactIconTool(const QToolButton &button) {
   const QSize icon = button.iconSize();
   return button.toolButtonStyle() == Qt::ToolButtonIconOnly &&
          button.popupMode() != QToolButton::MenuButtonPopup &&
-         !button.icon().isNull() && icon.width() < side && icon.height() < side;
+         !button.property("menuChevron").toBool() && !button.icon().isNull() &&
+         icon.width() < side && icon.height() < side;
 }
 
 /// Hover and selection use fills. A pointer click can also give a button
@@ -775,6 +777,18 @@ QRect tabContents(const QRect &tab) {
                       -config::kWorkbenchStyleTabPadding.bottom());
 }
 
+/// Distinguish the focused pane even when high contrast uses the same
+/// ink on every selected page. Keep the platform's reading size and any
+/// heavier weight already chosen for accessibility.
+QFont activeTabFont(QFont font) {
+  if (font.weight() < QFont::Bold) {
+    font.setStyleName({});
+    font.setWeight(font.weight() < QFont::DemiBold ? QFont::DemiBold
+                                                   : QFont::Bold);
+  }
+  return font;
+}
+
 /// A hovered tab gains contrast without reading as the current page.
 QColor tabText(const QStyleOptionTab &tab) {
   if (!(tab.state & QStyle::State_Enabled))
@@ -871,21 +885,31 @@ private:
   Qt::LayoutDirection direction_;
 };
 
-/// Extend only the leading hit area into the margin. The standard box
-/// still owns the button order, focus, and the trailing edge.
-class ResetRow final : public QWidgetItem {
+/// A single button moves intact. A button box expands at the leading edge
+/// only: the standard box still owns the order, focus and trailing actions.
+class LeadingCommandRow final : public QWidgetItem {
 public:
-  ResetRow(QDialogButtonBox &box, int inset)
-      : QWidgetItem(&box), inset_(inset) {}
+  LeadingCommandRow(QWidget &row, QPushButton &first) : QWidgetItem(&row) {
+    first.ensurePolished();
+    QStyleOptionButton option;
+    option.initFrom(&first);
+    const auto contents = first.style()->subElementRect(
+        QStyle::SE_PushButtonContents, &option, &first);
+    const int inset = contents.left();
+    margins_ = QMargins(inset, 0, &row == &first ? -inset : 0, 0);
+  }
 
   void setGeometry(const QRect &bounds) override {
-    QWidgetItem::setGeometry(
-        QStyle::visualRect(widget()->layoutDirection(), bounds,
-                           bounds.adjusted(-inset_, 0, 0, 0)));
+    // In high contrast the permanent outline, rather than the caption,
+    // is the first visible edge. Hover and focus must never move a button.
+    if (Theme::instance().highContrast())
+      return QWidgetItem::setGeometry(bounds);
+    QWidgetItem::setGeometry(QStyle::visualRect(
+        widget()->layoutDirection(), bounds, bounds.marginsAdded(margins_)));
   }
 
 private:
-  int inset_;
+  QMargins margins_;
 };
 
 class FilterEdit final : public QLineEdit {
@@ -917,6 +941,10 @@ protected:
 
 private:
   void reserveLens() {
+    // Keep the hint and the query next to the lens even when their
+    // script runs the other way. Clear fades out on the opposite edge.
+    setAlignment(QStyle::visualAlignment(layoutDirection(),
+                                         Qt::AlignLeading | Qt::AlignVCenter));
     // A leading QAction would intercept clicks meant for the editor.
     constexpr int room = ::neverd::limits::gui_config::kTitleBarLensSize +
                          ::neverd::limits::gui_config::kTitleBarLensGap;
@@ -949,6 +977,32 @@ void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
   painter.setPen(ink);
   // Mirror the keycap, not its chord (e.g. Command before F).
   painter.drawText(bounds, Qt::AlignCenter | Qt::TextForceLeftToRight, keys);
+}
+
+QSize keyHintsSize(const QFontMetrics &metrics, const QStringList &labels) {
+  QSize group(0, 0);
+  for (const auto &label : labels) {
+    const auto cap = keyHintSize(metrics, label);
+    if (group.width())
+      group.rwidth() += ::neverd::limits::gui_config::kKeyHintInset;
+    group.rwidth() += cap.width();
+    group.setHeight(cap.height());
+  }
+  return group;
+}
+
+void paintKeyHints(QPainter &painter, const QRect &bounds,
+                   const QStringList &labels, Qt::LayoutDirection direction,
+                   const QColor &ink) {
+  // Mirror the sequence of alternatives, not the chord on each cap.
+  const QFontMetrics metrics(painter.font());
+  auto origin = bounds.topLeft();
+  for (const auto &label : labels) {
+    const QRect cap(origin, keyHintSize(metrics, label));
+    paintKeyHint(painter, QStyle::visualRect(direction, bounds, cap), label,
+                 ink);
+    origin.rx() += cap.width() + ::neverd::limits::gui_config::kKeyHintInset;
+  }
 }
 
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
@@ -1039,6 +1093,11 @@ void styleCommandButton(QPushButton &button, const QIcon &symbol) {
   button.setFlat(true);
 }
 
+QLayoutItem *leadingCommandItem(QPushButton &button) {
+  button.setFlat(true);
+  return new LeadingCommandRow(button, button);
+}
+
 QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset) {
   const bool defaults =
       box.standardButton(&reset) == QDialogButtonBox::RestoreDefaults;
@@ -1064,11 +1123,7 @@ QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset) {
     reset.setIconSize(QSize(side + extra, side));
     reset.setIcon(QIcon(new ResetGlyph(reset)));
   }
-  QStyleOptionButton option;
-  option.initFrom(&reset);
-  const auto contents = reset.style()->subElementRect(
-      QStyle::SE_PushButtonContents, &option, &reset);
-  return new ResetRow(box, contents.left());
+  return new LeadingCommandRow(box, reset);
 }
 
 WorkbenchStyle::WorkbenchStyle()
@@ -1110,6 +1165,10 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_ListViewIconSize:
   case PM_ToolBarIconSize:
     return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  // A narrow window replaces the last commands with a menu. Reserve a
+  // whole tool face so the extension is not clipped to a partial arrow.
+  case PM_ToolBarExtensionExtent:
+    return ::neverd::limits::gui_config::kIconButtonFaceSize;
   // Give the two scroll buttons separate hit areas. A dock can inherit
   // wider native buttons than the space Fusion reserves for the pair.
   case PM_TabBarScrollButtonWidth:
@@ -1311,6 +1370,12 @@ void WorkbenchStyle::drawControl(ControlElement element,
         paintDeviceBox(
             *painter, tab->rect,
             DeviceBox{QColor(), chrome("TabActiveBorder"), 1, Qt::TopEdge});
+      else if (!selected && hover && Theme::instance().highContrast())
+        // Same paper and ink in high contrast. Leave the top edge for
+        // selection and the inset focus frame for keyboard navigation.
+        paintDeviceBox(
+            *painter, tab->rect,
+            DeviceBox{QColor(), chrome("TabSeparator"), 1, Qt::BottomEdge});
       return;
     }
     if (element == CE_TabBarTabLabel) {
@@ -1321,7 +1386,22 @@ void WorkbenchStyle::drawControl(ControlElement element,
                              tabText(*tab));
       // Qt's own label code would frame focus with the base style's frame.
       label.state &= ~State_HasFocus;
+      painter->save();
+      if (tab->state.testFlags(State_Enabled | State_Selected | State_Active) &&
+          !verticalTab(*tab)) {
+        painter->setFont(activeTabFont(painter->font()));
+        label.fontMetrics = painter->fontMetrics();
+        // A squeezed bar may have elided the title in the regular face.
+        // Fit the emphasized glyphs in the same slot, away from the cross.
+        if (const auto *bar = qobject_cast<const QTabBar *>(widget);
+            bar && bar->elideMode() != Qt::ElideNone) {
+          const int width = subElementRect(SE_TabBarTabText, tab, bar).width();
+          label.text = label.fontMetrics.elidedText(
+              label.text, bar->elideMode(), width, Qt::TextShowMnemonic);
+        }
+      }
       QProxyStyle::drawControl(element, &label, painter, widget);
+      painter->restore();
       if (tab->state & State_HasFocus) {
         QStyleOptionFocusRect focus;
         focus.QStyleOption::operator=(label);
@@ -1357,9 +1437,33 @@ void WorkbenchStyle::drawControl(ControlElement element,
   if (element == CE_HeaderSection && option) {
     const auto end =
         option->direction == Qt::RightToLeft ? Qt::LeftEdge : Qt::RightEdge;
-    paintDeviceBox(*painter, option->rect,
-                   DeviceBox{chrome("HeaderBackground"), chrome("Border"), 1,
-                             end | Qt::BottomEdge});
+    const auto *header = qobject_cast<const QHeaderView *>(widget);
+    const bool column = header && header->orientation() == Qt::Horizontal;
+    const bool clickable = column && header->sectionsClickable() &&
+                           (option->state & State_Enabled);
+    const bool pressed = clickable && (option->state & State_Sunken);
+    const bool hover = clickable && (option->state & State_MouseOver);
+    const auto fill = chrome(pressed ? "HeaderPressed"
+                             : hover ? "HeaderHover"
+                                     : "HeaderBackground");
+    if (!column || Theme::instance().highContrast()) {
+      DeviceBox box{fill, chrome("Border"), 1, end | Qt::BottomEdge};
+      if (hover || pressed)
+        box = DeviceBox{fill, chrome("Focus")};
+      paintDeviceBox(*painter, option->rect, box);
+      return;
+    }
+    // A short divider marks the resize grip, without boxing in every label.
+    const auto bounds = option->rect;
+    const auto border = chrome("Border");
+    paintDeviceBox(*painter, bounds,
+                   DeviceBox{fill, border, 1, Qt::BottomEdge});
+    const int inset = bounds.height() / 4;
+    const int x = end == Qt::LeftEdge ? bounds.left() : bounds.right();
+    fillDeviceLine(
+        *painter,
+        QRect(x, bounds.top() + inset, 1, bounds.height() - 2 * inset),
+        Qt::Vertical, border);
     return;
   }
   // A sorted heading's title shares its section with the chevron of the sort.
@@ -1372,6 +1476,9 @@ void WorkbenchStyle::drawControl(ControlElement element,
     if (heading && heading->orientation == Qt::Horizontal &&
         heading->sortIndicator != QStyleOptionHeader::None) {
       const auto drawBesideChevron = [&](auto title) {
+        if (title.state & State_Enabled)
+          title.palette.setColor(QPalette::ButtonText,
+                                 chrome("HeaderSortedText"));
         const int room = config::kWorkbenchStyleHeaderChevronRoom;
         if (title.direction == Qt::RightToLeft)
           title.rect.adjust(room, 0, 0, 0);
@@ -1409,9 +1516,8 @@ void WorkbenchStyle::drawControl(ControlElement element,
                         room.width(), line),
         upright ? Qt::Vertical : Qt::Horizontal, chrome("DockSeparator"),
         config::kDockingSeparatorHighlightWidth,
-        option->state & (State_MouseOver | State_Sunken)
-            ? chrome("DockSeparatorHover")
-            : QColor());
+        option->state & (State_MouseOver | State_Sunken) ? chrome("ResizeTrack")
+                                                         : QColor());
     return;
   }
   // The style paints a menu's items, so a shortcut can read quieter than its
@@ -1540,6 +1646,15 @@ QSize WorkbenchStyle::sizeFromContents(ContentsType type,
     if (!tab->icon.isNull())
       (verticalTab(*tab) ? size.rheight() : size.rwidth()) +=
           config::kWorkbenchStyleTabIconRoom;
+    // Reserve the wider title on every page. Selecting a tab or moving
+    // between panes must not move its neighbors or the close target.
+    if (widget && !verticalTab(*tab) && !tab->text.isEmpty()) {
+      const QFontMetrics active(activeTabFont(widget->font()), widget);
+      const auto title = [&](const QFontMetrics &font) {
+        return font.size(Qt::TextShowMnemonic, tab->text).width();
+      };
+      size.rwidth() += std::max(0, title(active) - title(tab->fontMetrics));
+    }
     const QMargins &padding = config::kWorkbenchStyleTabPadding;
     return size + QSize(padding.left() + padding.right() + 1,
                         padding.top() + padding.bottom() + 1);
@@ -1684,9 +1799,8 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_TitleBarMenuButton:
     return icon(QStringLiteral("app"));
   case SP_ToolBarHorizontalExtensionButton:
-    return icon(QStringLiteral("forward"));
   case SP_ToolBarVerticalExtensionButton:
-    return icon(QStringLiteral("down"));
+    return icon(QStringLiteral("overflow"));
   case SP_FileDialogStart:
     return icon(QStringLiteral("back"));
   case SP_FileDialogEnd:
@@ -1785,6 +1899,9 @@ void WorkbenchStyle::polish(QWidget *widget) {
   if (auto *header = qobject_cast<QHeaderView *>(widget)) {
     header->setTextElideMode(Qt::ElideRight);
     if (header->orientation() == Qt::Horizontal) {
+      // QHeaderView tracks the hovered section on the header itself, not
+      // just its viewport. Clickability still decides whether to paint it.
+      header->setAttribute(Qt::WA_Hover);
       // A heading starts where its column's text does and keeps its weight.
       // Qt centers a table's headings and draws them bold while a cell of
       // their column is selected, where a tree's stay left and plain, so one

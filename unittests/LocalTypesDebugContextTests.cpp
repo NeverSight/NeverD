@@ -880,6 +880,44 @@ TEST(LocalTypesDebugContext, NewTypesNoPrototypeReachesKeepABISignatures) {
   ASSERT_TRUE(Context.library().find("Unrelated"));
 }
 
+TEST(LocalTypesDebugContext, SourcePointerFieldsCoverTheWholeInterval) {
+  using namespace neverd;
+  types::TypeLibrary Library(types::DataModel::LLP64);
+  ASSERT_TRUE(types::parseCTypes(R"(
+    typedef void *Address;
+    struct Pair { unsigned tag; Address first; const char *second; };
+    struct Gap { void *a; int flags; void *b; };
+    struct Fixed { Address const a; void *b; };
+    struct Watched { Address a; volatile Address b; };
+    struct Bits { unsigned flag : 1; void *a; void *b; };
+    struct Array { Address data[2]; };
+    union Either { Address a; Address b; };
+    #pragma pack(push, 1)
+    struct Packed { void *a; void *b; };
+    #pragma pack(pop)
+  )",
+                                 Library)
+                  .ok());
+  const auto Fields = [&](const char *Name, uint64_t Size, uint64_t Offset,
+                          uint64_t Bytes = 16) {
+    return sdk::sourcePointerFields(Library, Name, Size, Offset, Bytes);
+  };
+  EXPECT_EQ(Fields("Pair", 24, 8),
+            (std::vector<std::string>{"first", "second"}));
+  EXPECT_TRUE(Fields("Pair", 24, 0).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 4).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 8, 12).empty());
+  EXPECT_TRUE(Fields("Pair", 24, 16).empty());
+  EXPECT_TRUE(Fields("Pair", 32, 8).empty());
+  EXPECT_TRUE(Fields("Gap", 24, 0, 24).empty());
+  EXPECT_TRUE(Fields("Bits", 24, 8).empty());
+  EXPECT_TRUE(Fields("Either", 8, 0, 8).empty());
+  for (const auto *Name : {"Fixed", "Watched", "Packed", "Array"}) {
+    ASSERT_TRUE(Library.find(Name)) << Name;
+    EXPECT_TRUE(Fields(Name, 16, 0).empty()) << Name;
+  }
+}
+
 TEST(LocalTypesDebugContext, SourceCallDeclarationsRetainCompleteValueLayouts) {
   using namespace neverd;
   types::TypeLibrary Library(types::DataModel::LP64);
@@ -1484,6 +1522,43 @@ TEST(LocalTypesDebugContext, HeaderPointerTypedefsKeepTheirOriginalIdentity) {
   }
 }
 
+TEST(LocalTypesDebugContext, AProgramsOwnCopyOfAHeadersTypedefIsTheHeaders) {
+  // Debug information describes glibc's pthread_mutexattr_t beside the
+  // program's own types.  A unit that only points to one, as a call of
+  // pthread_mutex_init does, has the typedef from <pthread.h>; one the program
+  // lays out otherwise is its own.
+  using namespace neverd;
+  const auto *Header = types::headerLibrary(types::HeaderLibrary::LinuxX64);
+  ASSERT_NE(Header, nullptr);
+  for (const bool Same : {true, false}) {
+    SCOPED_TRACE(Same);
+    auto Library = std::make_shared<types::TypeLibrary>(types::DataModel::LP64);
+    types::ParseOptions Stated;
+    Stated.Origin = types::TypeOrigin::DWARF;
+    ASSERT_TRUE(types::parseCTypes(
+                    Same ? "typedef union { char __size[4]; int __align; } "
+                           "pthread_mutexattr_t;"
+                         : "typedef union { char __size[8]; long __align; } "
+                           "pthread_mutexattr_t;",
+                    *Library, Stated)
+                    .ok());
+    types::mergeHeaderTypes(*Library, *Header);
+    NamesOnlyDebugContext Names;
+    sdk::LocalTypesDebugContext Context(Names, Library, {}, nullptr,
+                                        {types::HeaderLibrary::LinuxX64});
+    const auto Definitions = Context.definitions(
+        {NdType::makePtr(NdType::makeNamedRecord("pthread_mutexattr_t"))});
+    EXPECT_EQ(
+        llvm::is_contained(Definitions.HeaderTypedefs, "pthread_mutexattr_t"),
+        Same)
+        << Definitions.Text;
+    EXPECT_EQ(Definitions.Text.find("#include <") != std::string::npos, Same)
+        << Definitions.Text;
+    ASSERT_EQ(Definitions.Tags.count("pthread_mutexattr_t"), 1u);
+    EXPECT_TRUE(Definitions.Tags.at("pthread_mutexattr_t"));
+  }
+}
+
 TEST(LocalTypesDebugContext, TypesTheFunctionsDebugInformationLeavesUntyped) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>();
@@ -1801,6 +1876,51 @@ TEST(LocalTypesDebugContext, GivesTheDebugInformationsRecordsTheirMembers) {
   EXPECT_TRUE(Holder->FieldDisplayNames.empty());
   EXPECT_EQ(Own->FieldDisplayNames, std::vector<std::string>{"Theirs"});
   EXPECT_EQ(Own->FieldDisplayOffsets, std::vector<uint16_t>{0});
+}
+
+TEST(LocalTypesDebugContext, PointeeQualifiersBelongToTheIndividualView) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>();
+  ASSERT_TRUE(types::parseCTypes(R"(
+    struct Slot { unsigned serial; unsigned state; };
+    typedef const struct Slot ReadSlot;
+    struct Views {
+      const struct Slot *shown;
+      struct Slot *edit;
+      const volatile struct Slot *status;
+      ReadSlot *saved;
+      struct Slot *const fixed;
+    };
+  )",
+                                 *Library)
+                  .ok());
+  NamesOnlyDebugContext Names;
+  const TypeRef Record = NdType::makeNamedRecord("Views", 40);
+  {
+    sdk::LocalTypesDebugContext Context(Names, Library);
+    Context.completeType(Record);
+    ASSERT_EQ(Record->FieldDisplayTypes.size(), 5u);
+    for (const auto &Type : Record->FieldDisplayTypes) {
+      ASSERT_TRUE(Type && Type->Kind == NdTypeKind::Ptr);
+      ASSERT_TRUE(Type->Pointee);
+      EXPECT_EQ(Type->Pointee->SourceName, "Slot");
+    }
+    const auto &Views = Record->FieldDisplayTypes;
+    EXPECT_TRUE(Views[0]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[0]->DisplayPointeeVolatile);
+    EXPECT_FALSE(Views[1]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[1]->DisplayPointeeVolatile);
+    EXPECT_TRUE(Views[2]->DisplayPointeeConst);
+    EXPECT_TRUE(Views[2]->DisplayPointeeVolatile);
+    EXPECT_TRUE(Views[3]->DisplayPointeeConst);
+    EXPECT_FALSE(Views[4]->DisplayPointeeConst);
+    const auto Text = Context.definitions({Record}).Text;
+    EXPECT_NE(Text.find("const struct Slot *shown"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("const volatile struct Slot *status"),
+              std::string::npos)
+        << Text;
+  }
+  EXPECT_TRUE(Record->FieldDisplayTypes.empty());
 }
 
 TEST(LocalTypesDebugContext, MatchingNamesStillCompleteTheMemberTypes) {

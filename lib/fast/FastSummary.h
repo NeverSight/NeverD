@@ -315,7 +315,18 @@ struct CallFacts {
   LibraryRecords Records;
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
-  llvm::DenseMap<va_t, CalleeFacts> Slots;
+  /// Slot declarations owned by the image index outlive every reader.
+  /// A reading that refines a thunk must first take its own copy.
+  const llvm::DenseMap<va_t, CalleeFacts> *DeclaredSlots = nullptr;
+
+  CalleeFacts &editSlot(va_t Address) {
+    auto [At, New] = Slots.try_emplace(Address);
+    if (New && DeclaredSlots)
+      if (const auto *Known = lookup(*DeclaredSlots, Address))
+        At->second = *Known;
+    return At->second;
+  }
+
   /// A single view can consult the image's declarations on demand. Its
   /// own facts still take precedence over those declarations.
   llvm::function_ref<const CalleeFacts *(va_t)> Stated;
@@ -323,6 +334,9 @@ struct CallFacts {
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
   llvm::DenseSet<va_t> FloatingEnvironment;
+  /// Entries whose callers use the scalar SPU argument convention.
+  /// A body shown on its own can use extra words, a call cannot.
+  llvm::DenseSet<va_t> ScalarSPUCallees;
   /// The image's checks of a stack protector's cookie, by entry, ascending.
   /// One that returns leaves every register but its argument's and the flags
   /// as its caller had them, which its own reading comes to say as well: a
@@ -391,7 +405,10 @@ struct CallFacts {
     if (Dependencies)
       (ThroughSlot ? Dependencies->Slots : Dependencies->Functions)
           .insert(Target);
-    return ThroughSlot ? lookup(Slots, Target) : ofFunction(Target);
+    if (!ThroughSlot)
+      return ofFunction(Target);
+    const CalleeFacts *Known = lookup(Slots, Target);
+    return Known || !DeclaredSlots ? Known : lookup(*DeclaredSlots, Target);
   }
 
   /// The facts of the function at \p Entry where what is stated of it is
@@ -403,6 +420,8 @@ struct CallFacts {
   }
 
 private:
+  llvm::DenseMap<va_t, CalleeFacts> Slots;
+
   static const CalleeFacts *lookup(const llvm::DenseMap<va_t, CalleeFacts> &Map,
                                    va_t Target) {
     const auto Known = Map.find(Target);

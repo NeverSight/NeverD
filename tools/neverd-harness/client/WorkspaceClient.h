@@ -162,6 +162,8 @@ public:
   bool initialize(const QString &project, QString &error,
                   bool automaticTitles = false);
   bool connected() const { return Ready; }
+  bool supportsRelatedChats() const { return RelatedChats; }
+  bool supportsPassageThreads() const { return PassageThreads; }
   void captureDiagnostics();
   QString dataDirectory() const { return Directory; }
   int chatNameLimit() const;
@@ -348,6 +350,10 @@ public:
                                          bool side = false);
   Q_INVOKABLE void attachSelection(const QString &text, const QString &title,
                                    bool side = false);
+  Q_INVOKABLE void attachAnchoredPassage(const QVariantMap &anchor,
+                                         const QString &title, bool side);
+  Q_INVOKABLE QVariantList relatedChats();
+  Q_INVOKABLE QVariantMap passageThread(const QVariantMap &request);
   Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
                                  bool side, const QString &messageId,
                                  int start);
@@ -414,6 +420,7 @@ signals:
   void backupEncryptionFinished(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
+  void passageUpdated(const QVariantMap &thread);
   void advisorResolved(const QString &requestId, const QString &answer,
                        const QString &error);
   void modelListResolved(int requestId, const QVariantList &models,
@@ -447,6 +454,8 @@ private:
   qint64 RequestId = 0;
   qint64 PendingDraftId = 0;
   bool Ready = false;
+  bool RelatedChats = false;
+  bool PassageThreads = false;
   bool Initialized = false;
   bool ReplyReceived = false;
   bool ShowEvidence = true, ShowChat = true;

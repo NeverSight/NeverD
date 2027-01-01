@@ -438,6 +438,14 @@ void LibraryCodeView::readStackLayout(const QByteArray &bytes,
                              zero.value("end").toInteger(-1),
                              zero.value("offset").toInteger(-1),
                              zero.value("bytes").toInteger()});
+      const auto names = zero.value("pointers").toArray();
+      if (!names.isEmpty()) {
+        auto &fill = proof.Zeros.back();
+        fill.Slot = zero.value("slot").toString().toStdString();
+        fill.Record = zero.value("record").toString().toStdString();
+        for (const auto &name : names)
+          fill.Pointers.push_back(name.toString().toStdString());
+      }
     }
   }
   const auto plan = neverd::reading::stackLayout(
@@ -668,6 +676,20 @@ bool LibraryCodeView::unfoldSourceLine(int sourceLine) {
   if (changed)
     rebuild();
   return changed;
+}
+
+void LibraryCodeView::setSectionCaption(const QString &id,
+                                        const QString &caption) {
+  for (auto &region : regions_)
+    if (region.id == id && !region.library && region.available) {
+      if (region.details.value("display_name").toString() == caption)
+        return;
+      region.details.insert("display_name", caption);
+      region.summary = summaryText(caption);
+      if (folded_.contains(id))
+        rebuild();
+      return;
+    }
 }
 
 void LibraryCodeView::setRegionFolded(const QString &id, bool folded) {

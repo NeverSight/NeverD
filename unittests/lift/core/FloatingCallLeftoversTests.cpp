@@ -16,17 +16,20 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -161,12 +164,7 @@ TEST(FloatingCallLeftovers, OnlyEntirelyClobberedJoinsEndSpeculativeArguments) {
         }
 }
 
-TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
-  // The join holds an earlier call's XMM0 on one path and a constant on the
-  // other, which a callee nothing describes takes as a third argument.  A C
-  // library's variadic routine reads as many vector registers as AL counts:
-  // with AL zero, as `xor eax, eax` sets it before gawk's sscanf, XMM0 is no
-  // argument.  An unknown count bounds nothing.
+BinaryImage importStubImage(const char *Module, const char *Name) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Format = BinaryFormat::ELF;
@@ -179,11 +177,21 @@ TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
   Text.Data.assign(Text.Size, 0xCC);
   Image.Segments.push_back(std::move(Text));
   Import Imp;
-  Imp.Module = "libc.so.6";
-  Imp.Name = "__isoc23_sscanf";
+  Imp.Module = Module;
+  Imp.Name = Name;
   Imp.IATAddr = 0x5000;
   Image.Imports.push_back(std::move(Imp));
-  ASSERT_TRUE(Image.recordImportStub(0x3000, 0));
+  EXPECT_TRUE(Image.recordImportStub(0x3000, 0));
+  return Image;
+}
+
+TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
+  // The join holds an earlier call's XMM0 on one path and a constant on the
+  // other, which a callee nothing describes takes as a third argument.  A C
+  // library's variadic routine reads as many vector registers as AL counts:
+  // with AL zero, as `xor eax, eax` sets it before gawk's sscanf, XMM0 is no
+  // argument.  An unknown count bounds nothing.
+  auto Image = importStubImage("libc.so.6", "__isoc23_sscanf");
   for (const int Count : {-1, 0}) {
     SCOPED_TRACE(Count);
     auto F = joinedCall(Image.Arch, Image.Format, 1, false);
@@ -196,6 +204,111 @@ TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
     ASSERT_EQ(F.CallInfos.size(), 3u);
     EXPECT_EQ(F.CallInfos.back().Args.size(), Count < 0 ? 3u : 2u);
   }
+}
+
+TEST(FloatingCallLeftovers, AVariadicDefinitionBehindAStubUsesAL) {
+  // A call through the PLT borrows its argument layout from the definition.
+  // The local definition saves XMM arguments, the stub itself does not.
+  auto Image = importStubImage("", "emit_values");
+  constexpr va_t Definition = 0x3800;
+  const std::map<va_t, PointerVariableCallee> Slots{{0x5000, {"", Definition}}};
+  std::map<va_t, int> Registers{{Definition, 2}}, Total{{Definition, 2}};
+  std::map<va_t, bool> Variadic{{Definition, true}};
+  const std::set<va_t> VectorCallees{Definition};
+  for (const int Count : {-1, 0, 1}) {
+    SCOPED_TRACE(Count);
+    auto F = joinedCall(Image.Arch, Image.Format, 1, false);
+    MedOp &Call = F.Blocks.back().Ops[2];
+    ASSERT_EQ(Call.Opcode, NdOp::CALL);
+    Call.CalleeRegisterArgs = -1;
+    Call.VariadicVectorCount = Count;
+    recoverCallAbi(F, Image.Arch, Names, &Image, &Registers, &Total, nullptr,
+                   nullptr, nullptr, nullptr, &Variadic, nullptr, nullptr,
+                   nullptr, &VectorCallees, &Slots);
+    ASSERT_EQ(F.CallInfos.size(), 3u);
+    const auto &Recovered = F.CallInfos.back();
+    EXPECT_EQ(Recovered.TargetAddr, 0x3000u);
+    ASSERT_EQ(Recovered.Args.size(), Count == 0 ? 2u : 3u);
+    EXPECT_EQ(Recovered.Args[0], MedVar::makeConst(19, 8));
+    EXPECT_EQ(Recovered.Args[1], MedVar::makeConst(29, 8));
+    if (Count != 0)
+      EXPECT_EQ(Recovered.Args[2], F.Blocks.back().Phis[0].Output);
+  }
+}
+
+TEST(FloatingCallLeftovers, AVariadicStubTakesJoinedIntegerArguments) {
+  // AL rules out the floating bank. An extra integer can still be set
+  // before the join or in the block containing the call.
+  auto Image = importStubImage("", "emit_values");
+  constexpr va_t Definition = 0x3800;
+  const std::map<va_t, PointerVariableCallee> Slots{{0x5000, {"", Definition}}};
+  std::map<va_t, int> Registers{{Definition, 2}}, Total{{Definition, 2}};
+  const auto Args = getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format);
+  enum Setup { Joined, Missing, Clobbered, Local, Gap, LiveIn, AfterJoin };
+  for (bool Open : {false, true})
+    for (Setup How :
+         {Joined, Missing, Clobbered, Local, Gap, LiveIn, AfterJoin}) {
+      SCOPED_TRACE(testing::Message() << Open << '/' << How);
+      auto F = joinedCall(Image.Arch, Image.Format, 0, false);
+      auto &Join = F.Blocks.back();
+      auto Write = Join.Ops.front();
+      Join.Ops.erase(Join.Ops.begin(), Join.Ops.begin() + 2);
+      auto &Call = Join.Ops.front();
+      ASSERT_EQ(Call.Opcode, NdOp::CALL);
+      Call.NumInputs = 1;
+      Call.CalleeRegisterArgs = -1;
+      Call.CalleeStackArgs = -1;
+      Call.VariadicVectorCount = 0;
+      const bool HasJoin = How == Joined || How == Missing ||
+                           How == Clobbered || How == AfterJoin;
+      for (int I = 0; I != (HasJoin ? 3 : 2); ++I) {
+        auto &Phi = Join.Phis.emplace_back();
+        Phi.Output.Kind = MedVar::Reg;
+        Phi.Output.TheArch = Image.Arch;
+        Phi.Output.SSAVer = 1;
+        Phi.Output.RegOff = Args[I];
+        Phi.Output.Size = 8;
+        Phi.Output.Id = 30 + I;
+        Phi.Args = {{1, MedVar::makeConst(11 + I, 8)},
+                    {2, MedVar::makeConst(21 + I, 8)}};
+      }
+      if (How == Missing)
+        Join.Phis.back().Args.front().second =
+            MedVar::makeUnspecified(8, Image.Arch);
+      if (How == Clobbered) {
+        MedVar Value = Join.Phis.back().Output;
+        ++Value.SSAVer;
+        Join.Phis.back().Args.front().second = Value;
+        F.CallClobbers.push_back({Value, 2});
+      }
+      if (!HasJoin || How == AfterJoin) {
+        const int I = How == Gap || How == AfterJoin ? 3 : 2;
+        Write.Output.RegOff = Args[I];
+        Write.Output.Id = 30 + I;
+        if (How == LiveIn) {
+          Write.Inputs[0] = Write.Output;
+          Write.Inputs[0].SSAVer = 0;
+        }
+        Join.Ops.insert(Join.Ops.begin(), Write);
+      }
+      std::map<va_t, bool> Variadic{{Definition, Open}};
+      const std::set<va_t> VectorCallees =
+          Open ? std::set<va_t>{Definition} : std::set<va_t>{};
+      recoverCallAbi(F, Image.Arch, Names, &Image, &Registers, &Total, nullptr,
+                     nullptr, nullptr, nullptr, &Variadic, nullptr, nullptr,
+                     nullptr, &VectorCallees, &Slots);
+      ASSERT_EQ(F.CallInfos.size(), 3u);
+      const auto &Recovered = F.CallInfos.back();
+      const unsigned Extra = How == AfterJoin                ? 2
+                             : How == Joined || How == Local ? 1
+                                                             : 0;
+      ASSERT_EQ(Recovered.Args.size(), 2u + (Open ? Extra : 0u));
+      for (size_t I = 0;
+           I < std::min(Recovered.Args.size(), Join.Phis.size() - 1); ++I)
+        EXPECT_EQ(Recovered.Args[I], Join.Phis[I + 1].Output);
+      if (Open && (How == Local || How == AfterJoin))
+        EXPECT_EQ(Recovered.Args.back(), Write.Inputs[0]);
+    }
 }
 
 TEST(FloatingCallLeftovers, AProgramsOwnErrCallStaysAReturningCall) {

@@ -58,6 +58,20 @@ NEVERD_X64_VECTOR_INSTRUCTION(PANDN, 16, 16, false, Source, 0)
 // The fixed CPUID model makes no general SSE4.1 feature claim.
 NEVERD_X64_VECTOR_INSTRUCTION(PCMPEQQ, 16, 16, false, Source, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(PTEST, 16, 16, false, Source, 0)
+// SSE4.1 widening takes the low lanes from XMM or an unaligned short read.
+// The memory width is the encoded input size, not the XMM result size.
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXBW, 8, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXBD, 4, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXBQ, 2, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXWD, 8, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXWQ, 4, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVSXDQ, 8, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXBW, 8, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXBD, 4, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXBQ, 2, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXWD, 8, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXWQ, 4, 1, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PMOVZXDQ, 8, 1, false, Source, 0)
 #define NEVERD_X64_PACKED_SHIFT(Name, Count)                                   \
   NEVERD_X64_VECTOR_INSTRUCTION(Name, 16, 16, false, Count, 0)
 #include "X64PackedShiftInstructions.def"

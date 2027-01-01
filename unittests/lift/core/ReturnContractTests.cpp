@@ -44,6 +44,7 @@
 
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -316,11 +317,66 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
   EXPECT_FALSE(Ignored(Spill(3)));
   EXPECT_FALSE(Ignored(Spill(0)));
   EXPECT_FALSE(Ignored(Spill(4, 8)));
+
+  // A Win64 unwind record can identify the push as a fixed allocation.
+  // Without a declared return, the inferred width may include the local.
+  const auto Allocated = [&](unsigned At) {
+    auto F = Spill(At, 8);
+    F.FrameSize = 8;
+    auto &Ops = F.Blocks.front().Ops;
+    Ops[0].Addr = Ops[1].Addr = F.Entry;
+    for (size_t I = 2; I != Ops.size(); ++I)
+      Ops[I].Addr = F.Entry + I;
+    F.ExceptionMetadata = ExceptionFunction{};
+    auto &EH = *F.ExceptionMetadata;
+    EH.CodeRange = {F.Entry, F.Entry + 16};
+    EH.FunctionEntry = F.Entry;
+    EH.Encoding = ExceptionEncoding::X64UnwindV1;
+    EH.PrologueSize = EH.UnwindVersion = 1;
+    auto &Allocation = EH.UnwindOperations.emplace_back();
+    Allocation.Kind = UnwindOperationKind::AllocateSmall;
+    Allocation.CodeOffset = Allocation.SlotCount = 1;
+    Allocation.StackOffset = 8;
+    return F;
+  };
+  EXPECT_TRUE(Ignored(Allocated(4)));
+  EXPECT_FALSE(Ignored(Allocated(3)));
+  EXPECT_FALSE(Ignored(Allocated(0)));
+  EXPECT_FALSE(settle({Allocated(4)}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(settle({Allocated(4), callerRunning({})}).front());
+  MedFunc WrongSlot = Allocated(4);
+  WrongSlot.ExceptionMetadata->UnwindOperations.front().StackOffset = 16;
+  EXPECT_FALSE(Ignored(std::move(WrongSlot)));
+  MedFunc Later = Allocated(4);
+  ++Later.Blocks.front().Ops[1].Addr;
+  EXPECT_FALSE(Ignored(std::move(Later)));
+  MedFunc Saved = Allocated(4);
+  Saved.ExceptionMetadata->UnwindOperations.front().Kind =
+      UnwindOperationKind::PushNonVolatile;
+  EXPECT_FALSE(Ignored(std::move(Saved)));
+  MedFunc Short = Allocated(4);
+  Short.ExceptionMetadata->CodeRange.End = Short.Entry + 1;
+  EXPECT_FALSE(Ignored(std::move(Short)));
+  MedFunc Mismatch = Allocated(4);
+  Mismatch.ExceptionMetadata->UnwindOperations.front().OpInfo = 1;
+  EXPECT_FALSE(Ignored(std::move(Mismatch)));
+  MedFunc WithHandler = Allocated(4);
+  WithHandler.ExceptionMetadata->UnwindFlags = 1;
+  EXPECT_FALSE(Ignored(std::move(WithHandler)));
+  MedFunc Borrowed = Allocated(4);
+  Borrowed.CallInfos.emplace_back().Args.push_back(
+      Borrowed.Blocks.front().Ops.front().Output);
+  EXPECT_FALSE(Ignored(std::move(Borrowed)));
   EXPECT_FALSE(settle({Spill(4)}, BinaryFormat::COFF).front());
 
   MedFunc Reader = callerRunning(
       {operation(NdOp::STORE, {}, {MedVar::makeConst(0x8000, 8), rax(1)})});
   EXPECT_FALSE(settle({Spill(4), Reader}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(settle({Allocated(4), Reader}, BinaryFormat::COFF).front());
+  Reader.Entry = 0x3000;
+  EXPECT_FALSE(
+      settle({Allocated(4), Reader, callerRunning({})}, BinaryFormat::COFF)
+          .front());
 
   MedFunc Escaped = Spill(4);
   Escaped.CallInfos.emplace_back().Args.push_back(
@@ -331,9 +387,10 @@ TEST(ReturnContracts, ALocalAboveTheResultDoesNotDefineIt) {
   EXPECT_FALSE(Ignored(std::move(Incomplete)));
   const MedFunc Wrapper = function(
       CallerEntry, {block({callTo(CalleeEntry, 1), returning(rax(1))})});
-  Reader.Entry = 0x3000;
   Reader.Blocks.front().Ops.front() = callTo(CallerEntry, 1);
   EXPECT_FALSE(settle({Spill(4), Wrapper, Reader}, BinaryFormat::COFF).front());
+  EXPECT_FALSE(
+      settle({Allocated(4), Wrapper, Reader}, BinaryFormat::COFF).front());
 }
 
 /// A function that links an exception registration and returns with the link in
@@ -601,6 +658,63 @@ TEST(ReturnContracts, DefinitionsAndCallsUseTheSameRuntimePrototype) {
   MedFunc Scalar = function(CalleeEntry, {block({seed(), returning(rax(0))})});
   Scalar.Name = "malloc";
   EXPECT_EQ(settle({Scalar}), std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid) {
+  constexpr va_t Reset = 0x1080, Fault = 0x10c0;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Entry = Reset;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  llvm::support::endian::write32le(Text.Data.data(), 0x20008000);
+  llvm::support::endian::write32le(Text.Data.data() + 4, Reset | 1);
+  llvm::support::endian::write32le(Text.Data.data() + 12, Fault | 1);
+  Image.Segments.push_back(std::move(Text));
+
+  auto NoResult = [&](va_t Entry, const DebugContext *Debug = nullptr,
+                      bool Shared = false) {
+    auto R0 = inRegister(armreg::R0, 4, 0, 1);
+    R0.TheArch = Arch::ARM;
+    auto F = function(
+        Entry, {block({operation(NdOp::COPY, R0, {MedVar::makeConst(7, 4)}),
+                       returning(R0)})});
+    F.ReturnType = NdType::makeInt(4);
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(F));
+    if (Shared) {
+      auto Target =
+          MedVar::makeConst(Entry, 4, ConstantAddressProvenance::CodeAddress);
+      auto Caller = function(
+          CallerEntry,
+          {block({operation(NdOp::CALL, R0, {Target}), returning(R0)})});
+      Caller.ReturnType = NdType::makeInt(4);
+      Result.MedFuncs.push_back(std::move(Caller));
+    }
+    settleReturnContracts(Image, Result, Debug);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Reset, nullptr, /*Shared=*/true));
+  EXPECT_FALSE(NoResult(Fault));
+  DeclaringDebugContext Debug;
+  Debug.Returns[Reset] = NdType::makeInt(4);
+  EXPECT_FALSE(NoResult(Reset, &Debug));
+  Image.Entry = Fault;
+  EXPECT_FALSE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Fault));
+  Image.Entry = Reset;
+  Image.ARMMicrocontrollerProfile = false;
+  EXPECT_FALSE(NoResult(Reset));
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Segments.front().Data[4] &= ~1u;
+  EXPECT_FALSE(NoResult(Reset));
 }
 
 TEST(ReturnContracts, ItaniumConstructionNamesRespectTheTargetABI) {
@@ -4003,6 +4117,22 @@ TEST(ReturnContract, ReturnByteMergeUsesOnlyAnEstablishedNarrowResult) {
   }
 }
 
+// A function's entry copies each register it reads onto itself. That says
+// nothing of the register's bytes: a mask takes them all.
+TEST(ReturnContract, ARegisterAsEnteredHasNoZeroBytes) {
+  const MedVar Entered = inRegister(x86reg::RSI, 4, 2, 0), Kept = rax(1),
+               Output = temporary(8);
+  const auto Seed = operation(NdOp::COPY, Entered, {Entered}),
+             Masked = operation(NdOp::INT_AND, Output, {Kept, Entered});
+  MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
+  Demand.define(Seed);
+  Demand.define(Masked);
+  Demand.need(Output, 0xf);
+  Demand.settle();
+  EXPECT_EQ(Demand.zeroBytes(Entered), 0u);
+  EXPECT_EQ(Demand.bytesRead(Kept), 0xfu);
+}
+
 TEST(ReturnContract, UnalignedByteExtractionReadsBothSourceBytes) {
   const auto Input = rax(1), Output = temporary(8);
   const auto Read = [&](MedVar Count) {
@@ -4353,6 +4483,80 @@ int main(void) {
 )",
                             BranchOnZero ? "#define ON_ZERO 1\n"
                                          : "#define ON_ZERO 0\n");
+  }
+}
+
+TEST(ReturnContract, AWin32FilterHasNoSayInItsParentsSecondWord) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedVar High = inRegister(TRI.IntReturnReg2, 4, 1, 1);
+  High.TheArch = Arch::X86;
+  const auto Low = MedVar::makeConst(29, 4);
+  const auto Write = operation(NdOp::COPY, High, {MedVar::makeConst(17, 4)});
+  MedFunc F =
+      function(CalleeEntry, {block({Write, returning(Low)}),
+                             block({returning(MedVar::makeConst(1, 4))})});
+  const va_t Filter = F.Entry + 16;
+  F.Blocks[0].Ops.back().Addr = F.Entry + 4;
+  F.Blocks[1].Ops.back().Addr = Filter + 3;
+  auto &Chain = F.ExceptionMetadata.emplace().Registration.emplace();
+  Chain.Scopes.emplace_back().FilterVA = Filter;
+  auto &Display = F.RegistrationStates.emplace().Display.emplace();
+  auto &Code = Display.Stretches.emplace_back();
+  Code.Range = {Filter, Filter + 4};
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+  Code.Owner = Filter;
+  EXPECT_TRUE(returnsRegisterPairI64(F, TRI));
+  // A handler that shares the parent's exit still owes its second word.
+  Code.Owner = Filter + 8;
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+  Display.FinallyReturns.insert(Filter + 3);
+  EXPECT_TRUE(returnsRegisterPairI64(F, TRI));
+  // A callback writing EDX cannot establish the parent's result on its own.
+  Display.FinallyReturns.insert(F.Entry + 4);
+  EXPECT_FALSE(returnsRegisterPairI64(F, TRI));
+}
+
+TEST(ReturnContract, BothWordsReachTheWin32RegistrationEpilogue) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedVar Low = inRegister(TRI.IntReturnReg, 4, 1, 1);
+  MedVar High = inRegister(TRI.IntReturnReg2, 4, 2, 1);
+  High.TheArch = Low.TheArch = Arch::X86;
+  const auto First = MedVar::makeConst(0x89abcdef, 4);
+  const auto Second = MedVar::makeConst(0x12345678, 4);
+  for (bool Propagated : {false, true}) {
+    SCOPED_TRACE(Propagated);
+    auto Body = block({operation(NdOp::COPY, High, {Second})}, {}, {1});
+    if (!Propagated)
+      Body.Ops.push_back(operation(NdOp::COPY, Low, {First}));
+    Body.StartAddr = CalleeEntry;
+    auto Exit = block({returning(Propagated ? First : Low)}, {0});
+    Exit.Ops.back().Addr = Exit.StartAddr = CalleeEntry + 16;
+    MedFunc F = function(CalleeEntry, {Body, Exit});
+    F.Name = "return_words";
+    F.ExceptionMetadata.emplace().Registration.emplace();
+    F.RegistrationStates.emplace().Display.emplace();
+    ASSERT_TRUE(returnsRegisterPairI64(F, TRI));
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    Emitter.setPreserveUnknownSourceValues(true);
+    auto Module = Emitter.emit({F}, Context, "pair", Arch::X86, {}, nullptr,
+                               BinaryFormat::COFF);
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X86;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+    Out.flush();
+    Source += R"(
+int main(void) {
+  return return_words() != UINT64_C(0x1234567889abcdef);
+}
+)";
+    for (const char *Opt : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source, {Opt});
   }
 }
 
@@ -4754,6 +4958,64 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
   Decoder Decode;
   EXPECT_TRUE(Decode.init(Image));
   return CFGBuilder().build(Image, Decode, CalleeEntry);
+}
+
+TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
+  // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
+  // clears EAX before the x87 stack, not among the discarded registers.
+  for (bool ZeroResult : {false, true}) {
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Image.Entry = CalleeEntry;
+    Segment Code;
+    Code.VA = CalleeEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    auto &B = Code.Data;
+    B = {0x89, 0x37}; // *rdi = esi
+    if (ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xd9, 0xee}); // fldz
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
+    if (!ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(), {0x66, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 4; ++I)
+      B.insert(B.end(), {0x45, 0x31, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(),
+               {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    B.push_back(0xc3);
+    Code.Size = Code.FileSz = B.size();
+    auto Function = Symbol::makeFunc(CalleeEntry, B.size());
+    Function.Name = "set_value";
+    Image.Symbols.push_back(std::move(Function));
+    Image.Segments.push_back(std::move(Code));
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {CalleeEntry};
+    llvm::LLVMContext Context;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
+              !ZeroResult);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+  }
 }
 
 TEST(ReturnComputations, AResultMadeForAReturnAloneShowsAValue) {

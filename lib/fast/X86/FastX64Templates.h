@@ -12,33 +12,25 @@
 #ifndef NEVERD_LIB_FAST_X86_FASTX64TEMPLATES_H
 #define NEVERD_LIB_FAST_X86_FASTX64TEMPLATES_H
 
-#include "../FastOperation.h"
+#include "../FastTemplates.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/Support/Allocator.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
-#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
-#include <deque>
-#include <memory>
-#include <mutex>
-#include <new>
 #include <optional>
-#include <type_traits>
 
 namespace neverd::fast {
 
-struct RegisterModel;
 
 namespace x86detail {
 
@@ -116,114 +108,8 @@ constexpr bool dwordMove(uint64_t Word, uint8_t Opcode, bool Rex) {
 /// rebind its displacement and next PC. A register move can bind its
 /// immediate. A vector instruction, whose operations on the elements the walk
 /// has made one, matches whole. None of these forms use the x87 stack.
-class X64Templates {
+class X64Templates : public LiftTemplates {
 public:
-  struct VariableField {
-    uint8_t Bytes : 3 = 0;
-    uint8_t Operation : 5 = 0;
-    uint8_t Relative : 1 = false;
-    uint8_t Literal : 6 = 0;
-    uint8_t Immediate : 1 = false;
-  };
-  static_assert(limits::kMaxX64TemplateOps <= 32);
-
-  /// What the evaluation of an occurrence needs of a shared lift, in one line
-  /// of the cache: its operations, and what reading them backwards found.
-  /// The lifts lie in the order they were published in, so the ones that
-  /// recur most, which are met first, lie together.
-  struct alignas(64) Lift {
-    const WalkOp *Data = nullptr;
-    uint8_t Count = 0;
-    // Which operations nothing reads where the flags Out, of those the lift
-    // writes, are read after it (BlockEvaluator::markUnseen()): the flags In
-    // are read before it then, and Own are the cells it writes.
-    enum State : uint8_t { Empty, Filling, Ready };
-    std::atomic<State> Marked{Empty};
-    uint8_t Seen;
-    uint8_t Dead[limits::kMaxX64TemplateOps];
-    uint64_t Out;
-    uint64_t In;
-    uint64_t Own;
-
-    llvm::ArrayRef<WalkOp> ops() const { return {Data, Count}; }
-  };
-  static_assert(sizeof(Lift) == 64);
-
-  struct Entry {
-    uint64_t Bytes = 0;
-    // An exact encoding longer than Bytes needs no mask. Its last four
-    // bytes complete the comparison, overlapping the first word if needed.
-    union {
-      uint64_t Mask = 0;
-      uint32_t Tail;
-    };
-    enum State : uint8_t { Empty, Filling, Ready };
-    std::atomic<State> Status = Empty;
-    uint8_t Size = 0;
-    VariableField Field;
-    std::atomic<uint8_t> Candidate{0};
-    bool Floating : 1 = false;
-    bool CallsIndirectly : 1 = false;
-    bool Intrinsic : 1 = false;
-    bool WritesVector : 1 = false;
-    uint8_t Count = 0;
-    // The set of register cells its operations write (Storage::WriteSets).
-    uint8_t Writes = 0;
-    // One-based, among Storage::Lifts.
-    uint16_t Number = 0;
-
-    // Pack the bytes on either side of the displacement into the same
-    // word. Both the opcode and the complete literal participate in the
-    // comparison, including literal bytes beyond the first eight bytes.
-    static uint64_t withLiteral(uint64_t Word, const uint8_t *Code,
-                                unsigned Prefix, unsigned Offset,
-                                uint8_t Literal) {
-      const uint64_t Bits =
-          Literal == 1 ? Code[Offset]
-                       : llvm::support::endian::read32le(Code + Offset);
-      return (Word & (UINT64_MAX >> (64 - Prefix * 8))) |
-             (Bits << (Prefix * 8));
-    }
-
-    bool matches(uint64_t Word, const uint8_t *Code, size_t Available,
-                 int64_t &Delta) const {
-      if (!Size || Size > Available)
-        return false;
-      if (!Field.Bytes) {
-        if (Size <= sizeof(Word))
-          return (Word & Mask) == Bytes;
-        return Word == Bytes && llvm::support::endian::read32le(
-                                    Code + Size - sizeof(Tail)) == Tail;
-      }
-      if (Field.Literal)
-        Word = withLiteral(Word, Code, Size - Field.Literal - Field.Bytes,
-                           Size - Field.Literal, Field.Literal);
-      if ((Word & Mask) != Bytes)
-        return false;
-      const uint8_t *At = Code + Size - Field.Literal - Field.Bytes;
-      Delta = Field.Bytes == 1
-                  ? static_cast<int8_t>(*At)
-                  : static_cast<int32_t>(llvm::support::endian::read32le(At));
-      // A zero displacement can remove the address addition altogether.
-      // A zero immediate has the same COPY as any other dword.
-      return Delta != 0 || Field.Immediate;
-    }
-
-    void rebind(llvm::MutableArrayRef<WalkOp> Copy, va_t Next,
-                int64_t Delta) const {
-      WalkOp &Op = Copy[Field.Operation];
-      if (Field.Immediate)
-        Op.Inputs[0].Offset = static_cast<uint32_t>(Delta);
-      else
-        Op.Inputs[1].Offset = static_cast<uint64_t>(Delta);
-      Op.Bind = WalkOp::Binding::None;
-      if (Field.Relative) {
-        Copy.front().Inputs[0].Offset = Next;
-        Copy.front().Bind = WalkOp::Binding::None;
-      }
-    }
-  };
-
   // The direct transfer encodings never compete for scalar buckets.
   // Each conditional family has one encoding per condition code.
   enum X64ControlSlot : unsigned {
@@ -235,112 +121,19 @@ public:
     Conditional32 = Conditional8 + 16,
     X64ControlSlots = Conditional32 + 16
   };
-  static constexpr size_t ScalarLiftSlots =
-      (size_t{1} << limits::kX64TemplateIndexBits) * limits::kX64TemplateWays;
-  static constexpr size_t Slots = ScalarLiftSlots + X64ControlSlots;
-  static_assert(limits::kX86TemplateIndexBits <= limits::kX64TemplateIndexBits);
-  struct Storage {
-    Storage(bool Wide, bool BindImmediates, uint64_t CodeBytes)
-        : IndexBits(Wide ? indexBits(CodeBytes)
-                         : limits::kX86TemplateIndexBits),
-          Entries(std::make_unique<Entry[]>(scalarCount() + X64ControlSlots)),
-          Controls(Entries.get() + scalarCount()),
-          Lifts(static_cast<Lift *>(::operator new[](
-              slotCount() * sizeof(Lift), std::align_val_t(alignof(Lift))))),
-          KeptAtOnce(CodeBytes / limits::kX64TemplateCodeBytes <= scalarCount()
-                         ? slotCount()
-                         : slotCount() / limits::kX64TemplateOpenShare),
-          Wide(Wide), BindImmediates(BindImmediates) {}
-
-    size_t scalarCount() const {
-      return (size_t{1} << IndexBits) * limits::kX64TemplateWays;
-    }
-    size_t slotCount() const { return scalarCount() + X64ControlSlots; }
-
-    /// The operations of \p Slot, which is published.
-    llvm::ArrayRef<WalkOp> ops(const Entry &Slot) const {
-      return Lifts[Slot.Number - 1].ops();
-    }
-    // Every slot is filled once at most, and has room for its lift.
-    Lift &publish(Entry &Slot) {
-      const uint32_t Number = NumLifts.fetch_add(1, std::memory_order_relaxed);
-      assert(Number < slotCount());
-      Slot.Number = static_cast<uint16_t>(Number + 1);
-      return *new (&Lifts[Number]) Lift;
-    }
-    /// Whether the marks of the lifts are those of \p Registers, as they are
-    /// of the first model asked for: its cells are what they name.
-    bool marksFor(const RegisterModel &Registers) {
-      if (!MarkedFor)
-        MarkedFor = &Registers;
-      return MarkedFor == &Registers;
-    }
-
-    // A small image has few lifts to keep, and a table of every worker's
-    // first reading that is mostly left empty would still be written once.
-    static unsigned indexBits(uint64_t CodeBytes) {
-      const uint64_t Buckets = CodeBytes / (limits::kX64TemplateCodeBytes *
-                                            limits::kX64TemplateWays);
-      return std::clamp(static_cast<unsigned>(llvm::Log2_64_Ceil(Buckets | 1)),
-                        limits::kMinX64TemplateIndexBits,
-                        limits::kX64TemplateIndexBits);
-    }
-
-    // Lifts write few different sets of registers. An entry names its own by
-    // the place it has here; zero names none, for a set that found no place.
-    // An entry is published after its set was written, under the lock.
-    static constexpr uint8_t WritesNothing = 1;
-    uint8_t placeOf(uint64_t Cells) {
-      if (!Cells)
-        return WritesNothing;
-      constexpr unsigned First = WritesNothing + 1, Tries = 8;
-      const unsigned Places = static_cast<unsigned>(WriteSets.size()) - First;
-      std::lock_guard Hold(Lock);
-      unsigned At = (Cells * 0x9e3779b97f4a7c15ULL >> 32) % Places;
-      for (unsigned Try = 0; Try < Tries; ++Try, At = (At + 1) % Places) {
-        uint64_t &Set = WriteSets[First + At];
-        if (!Set)
-          Set = Cells;
-        if (Set == Cells)
-          return static_cast<uint8_t>(First + At);
-      }
-      return 0;
-    }
-
-    // A worker allocates from its own arena. The table retains all of
-    // them until the final reader releases its references.
-    std::mutex Lock;
-    std::deque<llvm::BumpPtrAllocator> Arenas;
-    const unsigned IndexBits;
-    std::unique_ptr<Entry[]> Entries;
-    Entry *const Controls;
-    // Room for as many as there are slots, which takes no memory until they
-    // are published.
-    struct FreeLifts {
-      void operator()(Lift *All) const {
-        static_assert(std::is_trivially_destructible_v<Lift>);
-        ::operator delete[](All, std::align_val_t(alignof(Lift)));
-      }
-    };
-    std::unique_ptr<Lift[], FreeLifts> Lifts;
-    std::atomic<uint32_t> NumLifts{0};
-    // How many are kept the first time they are seen: all of them where every
-    // instruction of the code can have a slot. A larger image fills its table,
-    // and what comes after the first of its lifts has to recur.
-    const size_t KeptAtOnce;
-    const RegisterModel *MarkedFor = nullptr;
-    const bool Wide;
-    const bool BindImmediates;
-    std::array<uint64_t, 256> WriteSets{};
-  };
-  using Table = std::shared_ptr<Storage>;
+  static_assert(ScalarLiftSlots + X64ControlSlots < UINT16_MAX);
 
   // The owner initializes shared storage under the walk storage lock.
   // A standalone explorer allocates its own table on its first walk.
   void enable(const BinaryImage &Image, const size_t *Budget,
               Table *Shared = nullptr,
-              std::optional<uint64_t> LocalBytes = std::nullopt) {
-    if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Budget ||
+              std::optional<uint64_t> LocalBytes = std::nullopt,
+              const RegisterModel *ViewModel = nullptr) {
+    // A budgeted walk may borrow the prepared viewer's table. It must
+    // never allocate its own or borrow one from a whole-program reading.
+    if (Budget && (!Shared || !*Shared || !(*Shared)->ForPages))
+      return;
+    if ((Image.Arch != Arch::X64 && Image.Arch != Arch::X86) ||
         Image.IsRelocatable || !Image.I386GOTPCFields.empty() ||
         !Image.AmbiguousI386GOTPCFields.empty() ||
         !Image.AmbiguousI386GOTOFFFields.empty())
@@ -350,78 +143,37 @@ public:
     // relocation. Keep its exact bytes in the template.
     const bool BindImmediates =
         Wide && Image.Format == BinaryFormat::COFF && !Image.LoadsAtLinkAddress;
-    Table &Owner = Shared ? *Shared : Local;
-    if (!Owner) {
-      uint64_t Bytes = codeBytes(Image);
+    uint64_t Bytes = 0;
+    if (!Shared || !*Shared) {
+      Bytes = codeBytes(Image);
       if (Wide && LocalBytes)
         Bytes = std::min(Bytes, *LocalBytes);
-      Owner = std::make_shared<Storage>(Wide, BindImmediates, Bytes);
     }
-    if (Owner->Wide != Wide || Owner->BindImmediates != BindImmediates)
+    open(Image.Arch, BindImmediates, X64ControlSlots, Shared, Bytes, ViewModel);
+  }
+
+  void rememberControl(Control C, const DecodedInsn &DI,
+                       llvm::ArrayRef<WalkOp> Lifted, uint64_t Writes) const {
+    const auto &[Slot, Target, Size, TargetBytes] = C;
+    (void)Slot;
+    if (DI.Size != Size || Lifted.empty() ||
+        Lifted.size() > limits::kMaxTemplateOps)
       return;
-    if (Cache != Owner.get())
-      LiftArena = nullptr;
-    Cache = Owner.get();
-    if (Shared)
-      Published = Owner;
-  }
-  /// Only workers of the same reading can retain operations by reference.
-  const Table &published() const { return Published; }
-  bool enabled() const { return Cache != nullptr; }
-
-  /// The operations of \p Slot; whether the cells they write are noted, and
-  /// which they are.
-  llvm::ArrayRef<WalkOp> ops(const Entry &Slot) const {
-    return Cache->ops(Slot);
-  }
-  static bool notesWrites(const Entry &Slot) { return Slot.Writes != 0; }
-  uint64_t writes(const Entry &Slot) const {
-    return Cache->WriteSets[Slot.Writes];
-  }
-
-  /// Each plain transfer opcode has one lift. Its only variable operand
-  /// is the destination of the final operation. Keep all control decisions
-  /// (function ownership, nonreturning calls) local to the new occurrence.
-  struct Control {
-    Entry *Slot = nullptr;
-    va_t Target = InvalidVA;
-    uint16_t Size = 0;
-    uint8_t TargetBytes = 8;
-
-    bool ready() const {
-      return Slot &&
-             Slot->Status.load(std::memory_order_acquire) == Entry::Ready;
+    const WalkOp &Last = Lifted.back();
+    if (Size == 1) {
+      if (Last.Opcode != NdOp::RETURN)
+        return;
+    } else if ((Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::BRANCH &&
+                Last.Opcode != NdOp::COND_BR) ||
+               !Last.NumInputs ||
+               Last.Inputs[0] != NdVar::cst(Target, TargetBytes)) {
+      return;
     }
-
-    void remember(const X64Templates &Owner, const DecodedInsn &DI,
-                  llvm::ArrayRef<WalkOp> Lifted, uint64_t Writes) const {
-      if (DI.Size != Size || Lifted.empty() ||
-          Lifted.size() > limits::kMaxX64TemplateOps)
+    for (const WalkOp &Op : Lifted)
+      if (Op.Inputs.More || (&Op != &Last && !Op.Output.isTemp()))
         return;
-      const WalkOp &Last = Lifted.back();
-      if (Size == 1) {
-        if (Last.Opcode != NdOp::RETURN)
-          return;
-      } else if ((Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::BRANCH &&
-                  Last.Opcode != NdOp::COND_BR) ||
-                 !Last.NumInputs ||
-                 Last.Inputs[0] != NdVar::cst(Target, TargetBytes)) {
-        return;
-      }
-      for (const WalkOp &Op : Lifted)
-        if (Op.Inputs.More || (&Op != &Last && !Op.Output.isTemp()))
-          return;
-      Entry::State Expected = Entry::Empty;
-      if (!Slot->Status.compare_exchange_strong(Expected, Entry::Filling,
-                                                std::memory_order_relaxed))
-        return;
-      auto Copy = Owner.copy(*Slot, Lifted);
-      if (Size != 1)
-        Copy.back().Bind = WalkOp::Binding::Target;
-      Slot->Writes = Owner.Cache->placeOf(Writes);
-      Slot->Status.store(Entry::Ready, std::memory_order_release);
-    }
-  };
+    C.publish(*this, Lifted, Writes);
+  }
 
   /// No prefixes, indirect operands or return adjustments. In particular,
   /// a call with displacement zero materializes the PC instead of calling.
@@ -564,24 +316,9 @@ public:
     const uint32_t Mixed = static_cast<uint32_t>(Key) * 0x9e3779b9u ^
                            static_cast<uint32_t>(Key >> 32) * 0x85ebca77u;
     const auto Probe = [&](uint32_t Hash) -> const Entry * {
-      const size_t Start =
-          (Hash >> (32 - Cache->IndexBits)) * limits::kX64TemplateWays;
-      llvm::MutableArrayRef<Entry> Choices(Cache->Entries.get() + Start,
-                                           limits::kX64TemplateWays);
-      Vacant = nullptr;
-      for (Entry &Slot : Choices) {
-        // No reader waits for a lift. Only a published entry can be
-        // inspected, and it stays immutable until every worker has joined.
-        const auto Status = Slot.Status.load(std::memory_order_acquire);
-        if (Status == Entry::Empty) {
-          Vacant = &Slot;
-          break;
-        }
-        if (Status == Entry::Ready &&
-            Slot.matches(Word, Code, Available, Delta))
-          return &Slot;
-      }
-      return nullptr;
+      return probe(Hash, Vacant, [&](const Entry &Slot) {
+        return Slot.matches(Word, Code, Available, Delta);
+      });
     };
     // Once a bucket fills it never empties. Probe a second bucket only
     // on a full miss, without growing the shared table or moving a lift.
@@ -597,7 +334,7 @@ public:
                 uint64_t Writes) const {
     if (DI.Size > sizeof(Word) + sizeof(Slot.Tail) ||
         (!Cache->Wide && DI.Size > sizeof(Word)) || Ops.empty() ||
-        Ops.size() > limits::kMaxX64TemplateOps ||
+        Ops.size() > limits::kMaxTemplateOps ||
         Calls != (DI.Id == X86_INS_CALL))
       return;
     // The lift of a vector instruction depends on nothing but its bytes,
@@ -846,18 +583,7 @@ public:
     const uint32_t Tail = Long ? llvm::support::endian::read32le(
                                      Code + DI.Size - sizeof(Slot.Tail))
                                : 0;
-    const uint8_t Hash = ((Bytes ^ Tail) * 0x9e3779b97f4a7c15ULL) >> 56;
-    const uint8_t Tag = Hash ? Hash : 1;
-    if (Cache->NumLifts.load(std::memory_order_relaxed) >= Cache->KeptAtOnce &&
-        Slot.Candidate.load(std::memory_order_relaxed) != Tag) {
-      Slot.Candidate.store(Tag, std::memory_order_relaxed);
-      return;
-    }
-    // The decoder may have raced another worker for this empty slot.
-    // The loser already has its own lift and needs nothing from the winner.
-    Entry::State Expected = Entry::Empty;
-    if (!Slot.Status.compare_exchange_strong(Expected, Entry::Filling,
-                                             std::memory_order_relaxed))
+    if (!claim(Slot, Bytes, Tail))
       return;
     if (Long)
       Slot.Tail = Tail;
@@ -975,42 +701,6 @@ private:
     }
     return Field;
   }
-
-  // Reserve storage once per published lift, including any operands
-  // beyond its inline pairs. Readers never touch the allocator.
-  llvm::MutableArrayRef<WalkOp> copy(Entry &Slot, llvm::ArrayRef<WalkOp> Ops,
-                                     size_t Extra = 0) const {
-    static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
-    static_assert(std::is_trivially_destructible_v<WalkOp> &&
-                  std::is_trivially_destructible_v<WalkVar>);
-    if (!LiftArena) {
-      std::lock_guard Hold(Cache->Lock);
-      LiftArena = &Cache->Arenas.emplace_back();
-    }
-    WalkOp *Data = LiftArena->Allocate<WalkOp>(Ops.size());
-    std::uninitialized_copy_n(Ops.begin(), Ops.size(), Data);
-    llvm::MutableArrayRef<WalkOp> Copy(Data, Ops.size());
-    if (Extra) {
-      WalkVar *Next = LiftArena->Allocate<WalkVar>(Extra);
-      for (WalkOp &Op : Copy) {
-        if (!Op.Inputs.More)
-          continue;
-        const size_t Count = Op.NumInputs - WalkOp::Operands::Inline;
-        std::uninitialized_copy_n(Op.Inputs.More, Count, Next);
-        Op.Inputs.More = Next;
-        Next += Count;
-      }
-    }
-    Slot.Count = static_cast<uint8_t>(Ops.size());
-    Lift &To = Cache->publish(Slot);
-    To.Data = Data;
-    To.Count = Slot.Count;
-    return Copy;
-  }
-
-  Table Local, Published;
-  mutable llvm::BumpPtrAllocator *LiftArena = nullptr;
-  Storage *Cache = nullptr;
 };
 
 } // namespace neverd::fast

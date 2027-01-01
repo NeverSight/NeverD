@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatReplay import Handler, Workspace, chat, response_item
@@ -42,6 +43,7 @@ def conversation(cli, home, context):
         send(command="initialize", protocol=1, mode="workbench", context=context)
         ready = until("ready")
         assert ready["modelControls"] is True
+        assert ready["passageThreads"] is True
         yield invoke, until, ready
         process.stdin.close()
         assert process.wait(timeout=10) == 0
@@ -83,6 +85,9 @@ def local_chats(cli, root, context):
         invoke("listChats")
         choices = until("chats")
         assert choices["active"] == "" and len(choices["items"]) == 1
+        assert ready["relatedChats"]
+        invoke("listRelatedChats")
+        assert until("chats")["items"] == []
         assert not (home / "workbench").exists()
         invoke("newChat", "")
         choices = until("chats")
@@ -135,6 +140,39 @@ def local_chats(cli, root, context):
         assert recovered["status"] == "interrupted" and recovered["usedTokens"] == 100
         assert recovered["pendingTokens"] == 0
     assert not (home / "config.json").exists()
+
+    # The preview reads the same links as the live writer but never
+    # publishes private captures, raw message IDs or a foreign draft.
+    state = next(home.glob("workbench/*/.nd-harness"))
+    source = state / "router" / "conversation.json"
+    target = state / "sessions" / second / "router" / "conversation.json"
+    item = dict(kind="selection", title="Context", text="private captured notes")
+    originals = {}
+    for path in (source, target):
+        saved = json.loads(path.read_bytes())
+        saved.update(draft="private draft", messages=[
+            dict(id=str(uuid4()), role="user", text="Notes", status="saved",
+                 objectId="", createdAt=date, context=[item]),
+        ])
+        originals[path] = json.dumps(saved).encode()
+        path.write_bytes(originals[path])
+    with conversation(cli, home, context) as (invoke, until, ready):
+        invoke("listRelatedChats")
+        result_set = until("chats")
+        assert result_set["active"] == second and len(result_set["items"]) == 1
+        hit = result_set["items"][0]
+        assert hit["id"] == "" and hit["count"] == 1
+        assert hit["detail"] == "Same workbench context"
+        assert hit["question"] and hit["question"].encode() not in originals[source]
+        assert "private" not in json.dumps(result_set)
+        assert all(path.read_bytes() == data for path, data in originals.items())
+        invoke("switchChat", second, "")
+        restored = until("messages", "chats")
+        assert restored["type"] == "messages" and restored["from"] == 0
+        assert restored["entries"][0]["passageId"] == hit["question"]
+        assert until("chats")["active"] == ""
+        invoke("listRelatedChats")
+        assert until("chats")["items"][0]["id"] == second
 
 
 def document(cli, root, server, context, attachment):
@@ -448,7 +486,7 @@ def run(cli, root, server, context, attachment):
     with conversation(cli, home, context) as (invoke, until, ready):
         assert "options" not in ready
         entries = until("messages")["entries"]
-        allowed = {"role", "text", "status", "runId", "editKey", "edited"}
+        allowed = {"role", "text", "status", "runId", "editKey", "edited", "passageId"}
         for entry in entries:
             if entry["role"] != "assistant":
                 assert entry["canResend"] and set(entry) <= allowed | {"canResend"}
@@ -473,6 +511,23 @@ def run(cli, root, server, context, attachment):
         question = next(row for row in entries if row["role"] == "user")
         original_count = len(server.requests)
         old_key = question["editKey"]
+        # The saved preview resolves an opaque handle, not the persistent
+        # row ID or the authority to edit. Draft changes are independent of
+        # the main transcript, and never prepare or request a model.
+        assert question["passageId"] and question["passageId"] != old_key
+        anchor = dict(messageId=question["passageId"], version=1,
+                      start=0, text=question["text"], prefix="", suffix="")
+
+        def passage(action, **fields):
+            return result(invoke, until, "passageThread", "",
+                          dict(action=action, anchor=anchor, **fields))
+
+        opened = passage("open")
+        assert not opened["history"] and not opened["draft"] and not opened["busy"]
+        assert passage("send", draft="Not prepared")["error"]
+        assert passage("save", id=opened["id"], draft="Clarify")["draft"] == "Clarify"
+        assert passage("open")["draft"] == "Clarify"
+        assert not passage("save", id=opened["id"], draft="")["draft"]
         invoke("editMessage", "", old_key, "Edited in the workbench")
         edited = until("messages")["entries"][0]
         assert edited["edited"] and edited["text"] == "Edited in the workbench"

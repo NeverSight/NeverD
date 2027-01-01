@@ -27,6 +27,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 
@@ -55,6 +56,14 @@ class MedDefSiteIndex;
 class MedEntryStackOffsets;
 class MedStackDeltaCache;
 class ValuesLeftByCalls;
+
+/// As resolveMedCallTarget, with a separate argument source if a writable
+/// GOT address prevents resolving the call. That source is never a target.
+std::optional<MedCallTarget>
+resolveABICallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
+                     size_t *WorkRemaining, Arch Architecture,
+                     const BinaryImage *Image,
+                     std::optional<va_t> *InitialCallback);
 
 /// Local ARM printf wrappers whose register save area feeds a verified
 /// UCRT vfprintf call through a local va_list forwarder.
@@ -192,9 +201,16 @@ struct CallSetupStackJoin {
   uint16_t Bytes;
   std::vector<std::pair<int, CallSetupStackValue>> Args;
 };
+/// A write whose address is available at the call. Its first byte may
+/// lie inside a word initialized on each incoming path.
+struct CallSetupStackReload {
+  MedVar Address;
+  uint16_t ByteOffset = 0;
+};
 struct CallSetupStackJoins {
   std::vector<CallSetupStackJoin> Nodes;
   std::map<int64_t, size_t> Slots;
+  std::map<int64_t, CallSetupStackReload> Reloads;
 };
 
 /// One complete slot from the closest wide store in the call's own block.
@@ -416,8 +432,18 @@ class MedDefSiteIndex {
 public:
   explicit MedDefSiteIndex(const MedFunc &Func) : Func(Func) {}
   MedDefSite find(const MedVar &V);
+  /// The argument setup walk distinguishes widths and ignores the unused
+  /// register field of temporaries. Its first matching PHI can differ from
+  /// the unique definition of the unqualified SSA value.
+  using ArgumentKey = std::tuple<int, int, int, uint64_t, uint16_t>;
+  static ArgumentKey argumentKey(const MedVar &V) {
+    return {static_cast<int>(V.Kind), V.Id, V.SSAVer,
+            V.Kind == MedVar::Reg ? V.RegOff : 0, V.Size};
+  }
+  const PhiNode *argumentPhi(const MedVar &V);
   void invalidate() {
     Sites.clear();
+    ArgumentPhis.reset();
     StackDeltas.clear();
     EntryOffsets.clear();
     Built = false;
@@ -457,12 +483,14 @@ public:
 private:
   using Identity = std::tuple<int, int, int, uint64_t>;
   using StackDeltaKey = std::pair<Identity, uint64_t>;
+  using PhiMap = llvm::DenseMap<ArgumentKey, const PhiNode *>;
   static Identity key(const MedVar &V) {
     return {static_cast<int>(V.Kind), V.Id, V.SSAVer, V.RegOff};
   }
 
   const MedFunc &Func;
   llvm::DenseMap<Identity, MedDefSite> Sites;
+  std::unique_ptr<PhiMap> ArgumentPhis;
   llvm::DenseMap<StackDeltaKey, StackDelta> StackDeltas;
   std::vector<std::unique_ptr<EntryStackOffsetProof>> EntryOffsets;
   bool Built = false;

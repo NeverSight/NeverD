@@ -71,6 +71,30 @@ TEST(SymParseLexer, NestedProductOperandsRespectSpellingAndDepth) {
   }
 }
 
+TEST(SymParseLexer, RepeatedScalesKeepTheirSignDelimiterAndDepth) {
+  const std::string Product = "x*y*(-17)*(17)*(-17)";
+  const auto Valid = Product + "*(17)*(-17)*(17)*(-17+1)*(-17#8)";
+  const auto Deeper = Product + "*((-17))";
+  const auto Invalid = Product + "*(-17]";
+  SymParseOptions Options;
+  Options.MaxNesting = 2;
+  for (const auto &Text : {Valid, Deeper, Invalid}) {
+    SymContext Plain, Reused;
+    const auto Expected = detail::Parser(Plain, Text, 97, Options, false).run();
+    const auto Actual = detail::Parser(Reused, Text, 97, Options).run();
+    ASSERT_EQ(Actual.ok(), Text == Valid);
+    ASSERT_EQ(Expected.ok(), Actual.ok());
+    if (Actual.ok()) {
+      EXPECT_EQ(Plain.toString(Expected.Root), Reused.toString(Actual.Root));
+    } else {
+      EXPECT_EQ(Expected.Error, Actual.Error);
+      EXPECT_EQ(Expected.ErrorOffset, Actual.ErrorOffset);
+      EXPECT_EQ(Actual.ErrorOffset,
+                Text == Deeper ? Text.rfind('-') : Text.find(']'));
+    }
+  }
+}
+
 TEST(SymParseLexer, EveryPunctuationPairKeepsMaximalMunchAndOffsets) {
   const std::string Punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~";
   const std::string_view Pairs[] = {
@@ -183,6 +207,89 @@ TEST(SymParseLexer, UnknownBytesAdvanceAndKeepParserDiagnostics) {
     auto Parsed = parseSymExpr(C, Text, 64);
     EXPECT_FALSE(Parsed.ok());
     EXPECT_EQ(Parsed.ErrorOffset, 4u) << Text;
+  }
+}
+
+TEST(SymParseLexer, ReusedBooleanProductHeadsKeepNamesDepthAndWidening) {
+  constexpr auto Limit =
+      neverd::limits::symbolic::kSymParseProductSpellingBytes;
+  const auto Prefix = "(src.0$lo^(" + std::string(Limit, ' ') + "field.$";
+  const auto A = Prefix + "1&gate))", B = Prefix + "2&gate))";
+  // Repeat the first parenthesized RHS immediately, then collide past the
+  // spelling window with a different identifier.
+  const auto Product = "k*" + A + "*" + A + "*" + B + "*" + B;
+  auto Check = [&](const std::string &Text, size_t Offset = std::string::npos) {
+    SCOPED_TRACE(Text);
+    SymParseOptions Options;
+    Options.MaxNesting = 2;
+    SymContext Plain, Reused;
+    const auto Expected = detail::Parser(Plain, Text, 8, Options, false).run();
+    const auto Actual = detail::Parser(Reused, Text, 8, Options).run();
+    ASSERT_EQ(Expected.ok(), Actual.ok());
+    ASSERT_EQ(Actual.ok(), Offset == std::string::npos);
+    ASSERT_EQ(Plain.numVars(), Reused.numVars());
+    if (!Actual.ok()) {
+      EXPECT_EQ(Expected.Error, Actual.Error);
+      EXPECT_EQ(Expected.ErrorOffset, Actual.ErrorOffset);
+      EXPECT_EQ(Actual.ErrorOffset, Offset);
+      return;
+    }
+    ASSERT_EQ(Reused.numVars(), 6u);
+    EXPECT_EQ(Reused.varInfo(2).Name, "field.$1");
+    EXPECT_EQ(Reused.varInfo(4).Name, "field.$2");
+    ASSERT_EQ(Reused.width(Actual.Root), 16u);
+    EXPECT_EQ(Plain.toString(Expected.Root), Reused.toString(Actual.Root));
+    // The 8-bit product wraps before the wide factor and the final A.
+    const uint64_t Values[] = {13, 2, 5, 255, 7, 257};
+    const unsigned Low = (13u * 7 * 7 * 5 * 5) & 255u;
+    EXPECT_EQ(Reused.evalU64(Actual.Root, Values), (Low * 257 * 7) & 65535u);
+  };
+  Check(Product + "*wide#16*" + A);
+  const auto Deeper = Product + "+(k*";
+  Check(Deeper + A + ")", Deeper.size() + A.find('(', 1));
+  const auto Changed = Product + "+k*" + Prefix + "1#16&gate))";
+  Check(Changed, Changed.rfind("field.$1"));
+  Check(Product + "#16", Product.size());
+  const auto Broken = Product + "+k*" + Prefix + "2&gate])";
+  Check(Broken, Broken.find(']'));
+}
+
+TEST(SymParseLexer, ReusedScalesLeaveTheFollowingTokenUntouched) {
+  constexpr auto Limit =
+      neverd::limits::symbolic::kSymParseProductSpellingBytes;
+  const auto Head = "(-" + std::string(Limit - 3, '7');
+  const auto Prefix = "x*y*" + Head + ")*" + Head + ")\t";
+  for (unsigned W : {64u, 65u}) {
+    auto Check = [W](const std::string &Text, size_t Depth,
+                     size_t Offset = std::string::npos) {
+      SCOPED_TRACE(Text);
+      SymParseOptions Options;
+      Options.MaxNesting = Depth;
+      SymContext Plain, Reused;
+      const auto Expected =
+          detail::Parser(Plain, Text, W, Options, false).run();
+      const auto Actual = detail::Parser(Reused, Text, W, Options).run();
+      ASSERT_EQ(Expected.ok(), Actual.ok());
+      ASSERT_EQ(Actual.ok(), Offset == std::string::npos);
+      if (Actual.ok()) {
+        EXPECT_EQ(Plain.toString(Expected.Root), Reused.toString(Actual.Root));
+      } else {
+        EXPECT_EQ(Expected.Error, Actual.Error);
+        EXPECT_EQ(Expected.ErrorOffset, Actual.ErrorOffset);
+        EXPECT_EQ(Actual.ErrorOffset, Offset);
+      }
+    };
+    // A closing delimiter just past the spelling window still parses normally.
+    Check(Prefix + "*" + Head + "9)*( +17)*(- 17)*(0x11)", 2);
+    Check(Prefix + "#8", 2, Prefix.size());
+    Check(Prefix + '\0', 2, Prefix.size());
+    for (const auto *Tail : {"*(", "*(-", "*(-17"}) {
+      const auto Incomplete = Prefix + Tail;
+      Check(Incomplete, 2, Incomplete.size());
+    }
+    const std::string Nested = "x*y*(17)*((17))";
+    Check(Nested, 1, Nested.rfind("(17)"));
+    Check(Nested, 0);
   }
 }
 

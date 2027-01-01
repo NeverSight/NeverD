@@ -24,10 +24,12 @@
 #include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
+#include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
@@ -946,9 +948,13 @@ bool HighCWriter::writeDeferredUnknownCopy(const HighStmt &Stmt, int Indent,
     // Availability changes when the value may be read, not its C carrier.
     // A typed call result still needs the destination's normal conversion.
     const TypeRef Declared = declaredTypeNamed(Name);
-    Payload =
-        assignedText(Declared ? Declared : Stmt.Dst->Type,
-                     SelectedAs ? *SelectedAs : *Stmt.Val, std::move(Payload));
+    const HighExpr &Given = SelectedAs ? *SelectedAs : *Stmt.Val;
+    // A carrier that is declared as the number it holds takes its bits.
+    if (auto Bits = reinterpretedBits(Declared, Given.Type, Payload))
+      Payload = std::move(*Bits);
+    else
+      Payload = assignedText(Declared ? Declared : Stmt.Dst->Type, Given,
+                             std::move(Payload));
   }
   // The zero is only an unavailable payload. It cannot become a recovered
   // machine value: every observation checks the accompanying availability.
@@ -1319,6 +1325,52 @@ void HighCWriter::writeActingParts(const HighExpr &E, int Indent) {
   }
 }
 
+// A set of allowed tags has one continuation and one rejection:
+// if (tag != A) { if (tag != B) return error; } use(tag);
+// Inspect the original tests so that each case keeps its source location.
+// A switch must not capture a break belonging to an enclosing loop.
+static llvm::SmallVector<const HighStmt *, 4>
+allowedTagTests(const HighStmt &First) {
+  llvm::SmallVector<const HighStmt *, 4> Tests;
+  const HighStmt *Test = &First;
+  const HighExpr *Key = nullptr;
+  std::set<uint64_t> Values;
+  while (Test && Test->Kind == StmtKind::If && Test->ElseBody.empty() &&
+         Test->Cond && Test->Cond->Kind == ExprKind::BinOp &&
+         Test->Cond->Op == NdOp::INT_NOTEQUAL &&
+         Test->Cond->Operands.size() == 2) {
+    const auto &L = Test->Cond->Operands[0];
+    const auto &R = Test->Cond->Operands[1];
+    if (!L || L->Kind != ExprKind::Var ||
+        (L->Var.Kind != MedVar::Temp && L->Var.Kind != MedVar::Reg &&
+         L->Var.Kind != MedVar::Param) ||
+        !L->Type || L->Type->Kind != NdTypeKind::Int || !L->Type->Size ||
+        L->Type->Size > sizeof(uint64_t) || (Key && !Key->structuralEq(*L)) ||
+        !R || R->Kind != ExprKind::Const || !R->Type ||
+        R->Type->Size != L->Type->Size ||
+        isAddressProvenance(R->ConstProvenance))
+      return {};
+    Key = L.get();
+    const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * L->Type->Size);
+    if (!Values.insert(R->ConstVal & Bits).second)
+      return {};
+    Tests.push_back(Test);
+    const auto &Body = Test->Body;
+    Test = nullptr;
+    for (const auto &Part : Body) {
+      if (Part.Kind == StmtKind::Nop ||
+          (Part.Kind == StmtKind::Block && Part.Body.empty()))
+        continue;
+      if (Test)
+        return {};
+      Test = &Part;
+    }
+  }
+  if (!Test || Test->Kind != StmtKind::Return || Tests.size() < 2)
+    return {};
+  return Tests;
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -1350,6 +1402,48 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         return "(uintptr_t)(" + Text + ")";
       return Text;
     };
+  };
+  // Discarding a call's primary result can leave an expression statement.
+  // Its other outputs still have the same definitions as in an assignment.
+  const auto WriteIntrinsic = [&](const HighExpr &Call,
+                                  const HighExpr *Primary) {
+    auto Name = [this](const MedVar &V) { return varName(V); };
+    auto Live = [this](const MedVar &V) {
+      return !Analysis.DeadVars.count(varName(V));
+    };
+    auto Rendered = renderMemoryIntrinsicStatement(
+        Opts.TheArch, Call, Primary, MemoryOperand(Call), Name,
+        [&](const MedVar &V) {
+          const bool OmittedPrimary = Primary &&
+                                      (Primary->Kind == ExprKind::Var ||
+                                       Primary->Kind == ExprKind::Phi) &&
+                                      Primary->Var == V &&
+                                      Analysis.OmittedCallResults.count(&Stmt);
+          return !OmittedPrimary && Live(V);
+        },
+        [this](const HighExpr &E, uint16_t Width) {
+          return isSameWidthUnsigned(E, Width);
+        },
+        Opts.Format == BinaryFormat::COFF,
+        [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
+          return disjointMemory(A, B, Bytes);
+        },
+        X86DivideErrorHelper);
+    if (Rendered.empty() && !Call.IntrinsicOutputs.empty()) {
+      Rendered = reconstructedStackMemoryStatement(Call);
+      if (Rendered.empty()) {
+        Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
+            Opts.TheArch, Call.IntrinsicId, Call.IntrinsicOutputs,
+            Call.Operands, [this](const HighExpr &E) { return exprStr(E); },
+            Name, Live);
+        if (!Rendered.empty())
+          HasCIntrinsics = true;
+      }
+    }
+    if (Rendered.empty())
+      return false;
+    writeCIndentedSnippet(OS, Rendered, Indent);
+    return true;
   };
   // C++ spells the Itanium runtime's rethrow of the caught exception.
   if (Opts.StructuredExceptionSyntax &&
@@ -1419,51 +1513,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       OS << ";\n";
       break;
     }
-    if (Stmt.Val->Kind == ExprKind::Call) {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.Val, Stmt.Dst.get(), MemoryOperand(*Stmt.Val),
-          [this](const MedVar &V) { return varName(V); },
-          [this, &Stmt](const MedVar &V) {
-            const bool OmittedPrimary =
-                Analysis.OmittedCallResults.count(&Stmt) && Stmt.Dst &&
-                (Stmt.Dst->Kind == ExprKind::Var ||
-                 Stmt.Dst->Kind == ExprKind::Phi) &&
-                Stmt.Dst->Var == V;
-            return !OmittedPrimary && !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
     if (Stmt.Val->Kind == ExprKind::Call &&
-        !Stmt.Val->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.Val);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.Val->IntrinsicId, Stmt.Val->IntrinsicOutputs,
-          Stmt.Val->Operands, [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+        WriteIntrinsic(*Stmt.Val, Stmt.Dst.get()))
+      break;
     if (Stmt.Val->Kind == ExprKind::Call &&
         (Stmt.Val->IntrinsicId == Intrinsic::Svc ||
          Stmt.Val->IntrinsicId == Intrinsic::ArmSvc)) {
@@ -1668,12 +1720,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (auto VA = constAddress(*Stmt.Dst->Operands[0]))
           ExactImageBytes = imageBackingAddress(*VA).has_value();
-      writeMemoryStore(Stmt.Dst->Type,
-                       addrStr(*Stmt.Dst->Operands[0], 0,
-                               Stmt.Dst->MemoryAddressSpace ==
-                                   NdMemoryAddressSpace::Default),
-                       Value, Stmt.Dst->MemoryOrdering,
-                       Stmt.Dst->MemoryAddressSpace, ExactImageBytes, Indent);
+      writeMemoryStore(
+          Stmt.Dst->Type,
+          memoryAddress(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace),
+          Value, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace,
+          ExactImageBytes, Indent);
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Var &&
@@ -1721,14 +1772,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       if (!DeclaredType)
         DeclaredType = Stmt.Dst->Type;
       // The local's declaration owns its C type: a call's pointer parameter
-      // types its assignments only as emitLocalDecls declared it.
+      // types its assignments only as emitLocalDecls declared it.  A name that
+      // a stack slot shares is declared as the slot, maybe an integer.
       const auto Declared = DeclaredCTypes.find(DestName);
       const bool DeclaredPointer = Declared != DeclaredCTypes.end() &&
                                    Declared->second &&
                                    Declared->second->Kind == NdTypeKind::Ptr;
+      const bool DeclaredInteger = Declared != DeclaredCTypes.end() &&
+                                   Declared->second &&
+                                   Declared->second->Kind == NdTypeKind::Int;
+      if (DeclaredInteger && DeclaredType &&
+          DeclaredType->Kind == NdTypeKind::Ptr)
+        DeclaredType = Declared->second;
       bool PointerTypeFromCall = false;
       if (auto It = PointerArgDestTypes.find(varName(Stmt.Dst->Var));
-          It != PointerArgDestTypes.end() && It->second &&
+          It != PointerArgDestTypes.end() && It->second && !DeclaredInteger &&
           (!DeclaredPointer ||
            typeToC(Declared->second) == typeToC(It->second)) &&
           (!DeclaredType || DeclaredType->Kind == NdTypeKind::Int ||
@@ -1746,7 +1804,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // assignments give as that pointer.
       bool PointerFromCallResult = false;
       if (const TypeRef Pointer = callResultPointerTypeNamed(DestName);
-          Pointer && (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
+          Pointer && !DeclaredInteger &&
+          (!DeclaredType || DeclaredType->Kind != NdTypeKind::Ptr)) {
         DeclaredType = Pointer;
         PointerFromCallResult = true;
       }
@@ -1775,7 +1834,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
         ProjectedValueType = Pointer;
       // So does an element of a typed pointer that is a pointer itself, as
-      // `((void**)v)[i]` is.
+      // `((void**)v)[i]` is, or whose member at its start is one, as
+      // `map->buckets[i].items` is.
       if ((!ProjectedValueType ||
            ProjectedValueType->Kind != NdTypeKind::Ptr) &&
           Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
@@ -1784,7 +1844,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 typedIndexAccess(*Stmt.Val->Operands[0],
                                  Stmt.Val->Type ? Stmt.Val->Type->Size : 0,
                                  accessClassOf(Stmt.Val.get()));
-            Element && Element->Member.empty() && Element->ElemType &&
+            Element && Element->ElemType &&
             Element->ElemType->Kind == NdTypeKind::Ptr)
           ProjectedValueType = Element->ElemType;
       const std::string AddressText =
@@ -1867,6 +1927,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                  ((ProjectedValueType &&
                    ProjectedValueType->Kind == NdTypeKind::Ptr) ||
                   printsPointer(*Stmt.Val, ValueText) ||
+                  printsPointerElement(*Stmt.Val, ValueText) ||
                   callPrintsPointer(*Stmt.Val)))
         OS << "(" << typeToC(IntegerDestination) << ")(uintptr_t)(" << ValueText
            << ")";
@@ -1925,6 +1986,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       OS << DestS << " = " << ValS;
     }
+    if (Stmt.IsPhiCopy)
+      OS << selectedAddressNote(*Stmt.Val);
     OS << ";\n";
     if (PointerInitializer == &Stmt)
       OS << "\n";
@@ -2037,25 +2100,23 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member = renderMemberAccess(*Stmt.StoreAddr,
-                                           Stmt.StoreVal && Stmt.StoreVal->Type
-                                               ? Stmt.StoreVal->Type->Size
-                                               : 0,
-                                           accessClassOf(Stmt.StoreVal.get()));
-          Member && !namedFrameSlot(*Stmt.StoreAddr)) {
+      if (auto Place = assignedPlace(*Stmt.StoreAddr,
+                                     Stmt.StoreVal && Stmt.StoreVal->Type
+                                         ? Stmt.StoreVal->Type->Size
+                                         : 0,
+                                     accessClassOf(Stmt.StoreVal.get()));
+          Place && !namedFrameSlot(*Stmt.StoreAddr)) {
         bool Overlayed = false;
         if (auto Overlay =
-                callOverlayIntegerMemberStore(*Member, *Stmt.StoreVal)) {
-          Member = std::move(Overlay);
+                callOverlayIntegerMemberStore(Place->Text, *Stmt.StoreVal)) {
+          Place->Text = std::move(*Overlay);
           Overlayed = true;
         }
         emitIndent(Indent);
-        OS << *Member << " = ";
+        OS << Place->Text << " = ";
         std::string Value = exprStr(*Stmt.StoreVal);
         const TypeRef StoredType = Stmt.StoreVal->Type;
-        const TypeRef MemberType =
-            typedMemberType(*Stmt.StoreAddr, StoredType ? StoredType->Size : 0,
-                            accessClassOf(Stmt.StoreVal.get()));
+        const TypeRef MemberType = Place->Type;
         // Prefer decimal for small values in ordinary word-sized members.
         // Narrow tags, masks and symbolic addresses keep their spelling.
         if (!Overlayed && MemberType && MemberType->Kind == NdTypeKind::Int &&
@@ -2102,8 +2163,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    StoredType->Kind != NdTypeKind::Float &&
                    (MemberType->Kind == NdTypeKind::Ptr ||
                     StoredType->Kind == NdTypeKind::Ptr) &&
-                   !isZeroConstant(*Stmt.StoreVal) &&
-                   memberOfDefinedRecord(*Stmt.StoreAddr)) {
+                   !isZeroConstant(*Stmt.StoreVal) && Place->Defined) {
           // A member the unit's definitions declare takes their type,
           // which C converts the stored bytes' type to only by a cast:
           // an address to a pointer of another type, or an integer.  An
@@ -2142,7 +2202,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                 }
             }
           if (!(ObjectMember && Untyped))
-            Value = "(__typeof__(" + *Member + "))(" + Value + ")";
+            Value = "(__typeof__(" + Place->Text + "))(" + Value + ")";
         } else if (const TypeRef Integer =
                        !Overlayed && MemberType && !MemberType->IsEnum &&
                                MemberType->Kind == NdTypeKind::Int
@@ -2251,13 +2311,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (auto VA = constAddress(*Stmt.StoreAddr))
         ExactImageBytes = imageBackingAddress(*VA).has_value();
-    writeMemoryStore(
-        Stmt.StoreVal->Type,
-        addrStr(*Stmt.StoreAddr, 0,
-                Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default),
-        storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
-                        Stmt.MemoryOrdering),
-        Stmt.MemoryOrdering, Stmt.MemoryAddressSpace, ExactImageBytes, Indent);
+    writeMemoryStore(Stmt.StoreVal->Type,
+                     memoryAddress(*Stmt.StoreAddr, Stmt.MemoryAddressSpace),
+                     storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
+                                     Stmt.MemoryOrdering),
+                     Stmt.MemoryOrdering, Stmt.MemoryAddressSpace,
+                     ExactImageBytes, Indent);
     break;
   }
 
@@ -2301,46 +2360,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // The ABI or the projected frame proves this check always passes.
     if (frameStorageAlignmentHolds(*Stmt.CallExpr))
       break;
-    {
-      auto Rendered = renderMemoryIntrinsicStatement(
-          Opts.TheArch, *Stmt.CallExpr, nullptr, MemoryOperand(*Stmt.CallExpr),
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          },
-          [this](const HighExpr &E, uint16_t Width) {
-            return isSameWidthUnsigned(E, Width);
-          },
-          Opts.Format == BinaryFormat::COFF,
-          [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
-            return disjointMemory(A, B, Bytes);
-          },
-          X86DivideErrorHelper);
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        break;
-      }
-    }
-    if (!Stmt.CallExpr->IntrinsicOutputs.empty()) {
-      if (std::string Stack = reconstructedStackMemoryStatement(*Stmt.CallExpr);
-          !Stack.empty()) {
-        writeCIndentedSnippet(OS, Stack, Indent);
-        break;
-      }
-      auto Rendered = MultiOutputRender{Opts.Format != BinaryFormat::COFF}(
-          Opts.TheArch, Stmt.CallExpr->IntrinsicId,
-          Stmt.CallExpr->IntrinsicOutputs, Stmt.CallExpr->Operands,
-          [this](const HighExpr &E) { return exprStr(E); },
-          [this](const MedVar &V) { return varName(V); },
-          [this](const MedVar &V) {
-            return !Analysis.DeadVars.count(varName(V));
-          });
-      if (!Rendered.empty()) {
-        writeCIndentedSnippet(OS, Rendered, Indent);
-        HasCIntrinsics = true;
-        break;
-      }
-    }
+    if (WriteIntrinsic(*Stmt.CallExpr, nullptr))
+      break;
     emitIndent(Indent);
     OS << callStatementText(*Stmt.CallExpr) << "\n";
     break;
@@ -2364,21 +2385,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                             MissingLocal(Stmt.RetVal->Var));
       if (IndirectReturnName.empty() && !InferredVoid && !Unknown) {
         const std::string Value = formatReturnExpr(*Stmt.RetVal);
-        if (Value.find("arguments") != std::string::npos) {
+        if (Value.find(VaListName) != std::string::npos) {
+          const std::string Result = MemoryIdentifiers.allocate("va_result");
           emitIndent(Indent);
           OS << "{\n";
           emitIndent(Indent + 1);
-          OS << declaredAs(FuncReturnType, "va_result") << " = " << Value
-             << ";\n";
+          OS << declaredAs(FuncReturnType, Result) << " = " << Value << ";\n";
           emitIndent(Indent + 1);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent + 1);
-          OS << "return va_result;\n";
+          OS << "return " << Result << ";\n";
           emitIndent(Indent);
           OS << "}\n";
         } else {
           emitIndent(Indent);
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
           OS << "return " << Value << ";\n";
         }
@@ -2386,7 +2407,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       }
       if (!InferredVoid || !Stmt.RetVal || !returnedCall(*Stmt.RetVal)) {
         emitIndent(Indent);
-        OS << "va_end(arguments);\n";
+        OS << "va_end(" << VaListName << ");\n";
       }
     }
     emitIndent(Indent);
@@ -2404,7 +2425,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << callStatementText(*Call) << "\n";
         emitIndent(Indent);
         if (currentVaStart()) {
-          OS << "va_end(arguments);\n";
+          OS << "va_end(" << VaListName << ");\n";
           emitIndent(Indent);
         }
       }
@@ -2462,6 +2483,40 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt &&
+        Stmt.Cond->Op == NdOp::INT_NOTEQUAL && !GoLowered &&
+        GotoTargets.empty() && GotoTargetUses.empty() && !FinallyTest &&
+        SEHLandings.empty() && ItaniumInvokes.empty() && MsvcInvokes.empty()) {
+      const auto Tags = allowedTagTests(Stmt);
+      if (!Tags.empty()) {
+        const auto &Key = *Stmt.Cond->Operands[0];
+        const auto Enum = enumTypeOfExpr(Key);
+        auto Selector = exprStr(Key);
+        if (printsPointer(Key, Selector))
+          Selector = "(uintptr_t)(" + Selector + ")";
+        OS << "switch (" << Selector << ") {\n";
+        for (auto *Test : Tags) {
+          const auto Value = Test->Cond->Operands[1]->ConstVal;
+          emitIndent(Indent);
+          writeObserved(*Test, [&] {
+            OS << "case ";
+            if (auto Name = enumeratorDisplay(Enum, Value))
+              OS << *Name;
+            else
+              OS << constStr(Value, Key.Type);
+            OS << ":\n";
+          });
+        }
+        emitIndent(Indent + 1);
+        OS << "break;\n";
+        emitIndent(Indent);
+        OS << "default:\n";
+        writeBracedBody(Tags.back()->Body, Indent + 1);
+        emitIndent(Indent);
+        OS << "}\n";
+        break;
+      }
+    }
     // Two small tests with the same bypass require just one level.
     // The second operand remains short-circuited and owns its source span.
     // A named comparison is still a short test through an integer
@@ -2482,6 +2537,41 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       const auto *R = unwrapIntegerView(Test->Operands[1].get());
       return Name(R) || (R && R->Kind == ExprKind::Const);
     };
+    // Keep a guard separate from the work it protects, e.g. checking a
+    // cursor before reading its sentinel. Each edge still exits the same
+    // loop. Do not split eager operators or duplicate a label.
+    if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
+        Stmt.Body.front().Kind == StmtKind::Break &&
+        !GotoTargets.count(Stmt.Body.front().Addr) && &Stmt != FinallyTest) {
+      const HighExpr *Test = Stmt.Cond.get();
+      const bool Negated = Test->Kind == ExprKind::UnaryOp &&
+                           Test->Op == NdOp::BOOL_NOT &&
+                           Test->Operands.size() == 1;
+      if (Negated)
+        Test = Test->Operands.front().get();
+      auto IndirectRead = [&](const ExprPtr &E) {
+        const auto *Load = peelIntegerViewOps(E.get());
+        return Load && Load->Kind == ExprKind::Load &&
+               Load->Operands.size() == 1 && Load->Operands[0] &&
+               Load->Operands[0]->Kind != ExprKind::Const;
+      };
+      if (Test && Test->Op == (Negated ? NdOp::BOOL_AND : NdOp::BOOL_OR) &&
+          highOperandMayBeSkipped(*Test, 1) && Test->Operands.size() == 2 &&
+          Test->Operands[0] && Test->Operands[1] &&
+          (IndirectRead(Test->Operands[1]) ||
+           llvm::any_of(Test->Operands[1]->Operands, IndirectRead))) {
+        auto ExitIf = [&](const HighExpr &C) {
+          OS << "if (" << (Negated ? invertCondStr(C) : condStr(C)) << ") {\n";
+          writeBracedBody(Stmt.Body, Indent + 1);
+          emitIndent(Indent);
+          OS << "}\n";
+        };
+        ExitIf(*Test->Operands[0]);
+        emitIndent(Indent);
+        ExitIf(*Test->Operands[1]);
+        break;
+      }
+    }
     // Choose the visible arm of each test before joining. A missing
     // true arm reverses just that test, never the evaluation order.
     const auto &Taken = HasBody ? Stmt.Body : Stmt.ElseBody;
@@ -2711,7 +2801,13 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (!Stmt.SwitchExpr)
       return;
     emitIndent(Indent);
-    OS << "switch (" << exprStr(*Stmt.SwitchExpr) << ") {\n";
+    // C switches on an integer; a pointer some numbers are told from, such as
+    // a signal's handler, is switched on by its address.
+    std::string Selector = exprStr(*Stmt.SwitchExpr);
+    if (printsPointer(*Stmt.SwitchExpr, Selector) ||
+        callPrintsPointer(*Stmt.SwitchExpr))
+      Selector = "(uintptr_t)(" + Selector + ")";
+    OS << "switch (" << Selector << ") {\n";
     // A body that already leaves the case needs no `break` after it.
     auto endsInJump = [&](const std::vector<HighStmt> &Body) {
       if (Body.empty() || Analysis.DeadStmts.count(&Body.back()))
@@ -2883,6 +2979,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << ";\n";
         break;
       }
+      if (Stmt.Val->Kind == ExprKind::Call &&
+          !Stmt.Val->IntrinsicOutputs.empty() &&
+          WriteIntrinsic(*Stmt.Val, nullptr))
+        break;
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
           Stmt.Val->SourceObservedLoad) {
         writeActingParts(*Stmt.Val, Indent);
@@ -2903,6 +3003,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
            riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCounterUpdate(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
+           Stmt.Val->IntrinsicId == Intrinsic::X87LoadConstant ||
            Stmt.Val->IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";
@@ -3263,8 +3364,224 @@ static bool loopHeaderInBody(const HighStmt &Loop) {
   return Found;
 }
 
-void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                             size_t End, size_t First) {
+bool HighCWriter::tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
+                                     int Indent) {
+  const auto &Test = Stmts[I];
+  if (Test.Kind != StmtKind::If || !Test.Cond || Test.Body.size() != 1 ||
+      Test.Cond->Kind != ExprKind::BinOp || Test.Cond->Operands.size() != 2 ||
+      GoLowered || !ItaniumInvokes.empty() || InCxxCleanupBody)
+    return false;
+  // Either the taken edge fails, or the taken edge returns and the
+  // fallthrough fails. Do not move work from either edge across the check.
+  const bool SuccessFirst = Test.Cond->Op == NdOp::INT_EQUAL;
+  const auto &Taken = Test.Body.front();
+  if (SuccessFirst) {
+    if (I + 1 == Stmts.size() || Taken.Kind != StmtKind::Return ||
+        !Taken.CxxContinuationReturnTargets.empty() ||
+        isLabelAddress(Taken.Addr) || stmtHiddenFromC(Taken))
+      return false;
+  } else if (Test.Cond->Op != NdOp::INT_NOTEQUAL)
+    return false;
+  const auto &Fail = SuccessFirst ? Stmts[I + 1] : Taken;
+  const auto *Call = stmtCallExpr(Fail);
+  if (!Call || !isNoreturnCallExpr(*Call) || Call->IsIndirectCall ||
+      Call->CallTarget != "__stack_chk_fail" || Call->SourceCallHint ||
+      !Call->Operands.empty() || isLabelAddress(Fail.Addr) ||
+      stmtHiddenFromC(Fail) ||
+      (Fail.Kind == StmtKind::Assign &&
+       (!Fail.Dst || Fail.Dst->Kind != ExprKind::Var)))
+    return false;
+  const auto ReadsGuard = [&](const ExprPtr &E) {
+    if (!E || E->Kind != ExprKind::Load || !E->Type ||
+        E->Operands.size() != 1 || !E->Operands[0])
+      return false;
+    const auto Offset = constAddress(*E->Operands[0]);
+    return Offset && isThreadStackGuardWord(Opts.TheArch, E->MemoryAddressSpace,
+                                            *Offset, E->Type->Size);
+  };
+  if (!llvm::any_of(Test.Cond->Operands, ReadsGuard))
+    return false;
+
+  // Keep the reload in the predicate, in place and evaluated once. The
+  // failure call and the comparison retain separate source positions.
+  writeMappedStmt(Test, [&] {
+    emitIndent(Indent);
+    writeMappedStmt(Fail, [&] { OS << StackCheckHelper; });
+    OS << "("
+       << (SuccessFirst ? condStr(*Test.Cond) : invertCondStr(*Test.Cond))
+       << ");\n";
+  });
+  if (SuccessFirst) {
+    writeStmt(Taken, Indent);
+    ++I;
+  }
+  return true;
+}
+
+static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
+  while (!Body.empty()) {
+    const auto &S = Body.back();
+    if (S.Kind != StmtKind::Nop &&
+        (S.Kind != StmtKind::Block || !S.Body.empty()))
+      return &S;
+    Body = Body.drop_back();
+  }
+  return nullptr;
+}
+
+// A predicated set/clear feeding one store is also a choice with an
+// empty join. Require complementary masks on the same integer. Do not
+// move an observable access or an address computation across the test.
+static bool isFlagUpdateChoice(const HighStmt &S) {
+  if (!S.StoreAddr || !S.StoreVal || S.ObservedStore ||
+      S.MemoryOrdering != NdMemoryOrdering::None ||
+      S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto &Choice = *S.StoreVal;
+  if (Choice.Kind != ExprKind::BinOp || Choice.Op != NdOp::SELECT ||
+      Choice.Operands.size() != 3 || !Choice.Operands[0] || !Choice.Type ||
+      Choice.Type->Kind != NdTypeKind::Int || !Choice.Type->Size ||
+      Choice.Type->Size > sizeof(uint64_t) || highEvaluationActs(Choice))
+    return false;
+  const auto &Addr = *S.StoreAddr;
+  if (Addr.Kind != ExprKind::Var &&
+      !(Addr.Kind == ExprKind::BinOp && Addr.Op == NdOp::INT_ADD &&
+        Addr.Operands.size() == 2 && Addr.Operands[0] && Addr.Operands[1] &&
+        Addr.Operands[0]->Kind == ExprKind::Var &&
+        Addr.Operands[1]->Kind == ExprKind::Const))
+    return false;
+  auto Arm = [&](const HighExpr *E) -> const HighExpr * {
+    auto Word = [&](const HighExpr *V) {
+      return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
+             V->Type->Size == Choice.Type->Size;
+    };
+    if (Word(E) && E->Kind == ExprKind::Cast && E->Operands.size() == 1)
+      E = E->Operands[0].get();
+    if (!Word(E) || E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
+        !Word(E->Operands[0].get()) || E->Operands[0]->Kind != ExprKind::Var ||
+        !Word(E->Operands[1].get()))
+      return nullptr;
+    return E;
+  };
+  const auto *Set = Arm(Choice.Operands[1].get());
+  const auto *Clear = Arm(Choice.Operands[2].get());
+  if (Set && Set->Op == NdOp::INT_AND)
+    std::swap(Set, Clear);
+  if (!Set || !Clear || Set->Op != NdOp::INT_OR || Clear->Op != NdOp::INT_AND ||
+      !Set->Operands[0]->structuralEq(*Clear->Operands[0]) ||
+      Set->Operands[1]->Kind != ExprKind::Const)
+    return false;
+  const auto Bit = Set->Operands[1]->ConstVal;
+  const auto Bits = llvm::maskTrailingOnes<uint64_t>(8 * Choice.Type->Size);
+  if (!llvm::isPowerOf2_64(Bit) || !(Bit & Bits))
+    return false;
+  const auto &Mask = *Clear->Operands[1];
+  if (Mask.Kind == ExprKind::Const)
+    return (Bits & ~Mask.ConstVal) == Bit;
+  return Mask.Kind == ExprKind::UnaryOp &&
+         (Mask.Op == NdOp::INT_NOT || Mask.Op == NdOp::INT_NEGATE) &&
+         Mask.Operands.size() == 1 && Mask.Operands[0] &&
+         Mask.Operands[0]->Kind == ExprKind::Const &&
+         Mask.Operands[0]->ConstVal == Bit;
+}
+
+const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
+  if (Body.empty() || Body.back().Kind != StmtKind::Return ||
+      !Body.back().CxxContinuationReturnTargets.empty())
+    return nullptr;
+  const auto *S = beforeAnchors(Body.drop_back());
+  if (S && S->Kind == StmtKind::Store && !Body.back().RetVal &&
+      isFlagUpdateChoice(*S))
+    return S;
+  if (!S || (S->Kind != StmtKind::If && S->Kind != StmtKind::IfElse &&
+             S->Kind != StmtKind::While && S->Kind != StmtKind::DoWhile &&
+             S->Kind != StmtKind::Switch))
+    return nullptr;
+  return S;
+}
+
+bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
+                                      const HighStmt &Ret, int Indent) {
+  if (!Choice.Cond || InferredVoid || !FuncReturnType ||
+      FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
+      Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
+    return false;
+
+  // A real object, a partial value or an intervening conversion must
+  // retain its assignment. A full integer local is just a result carrier.
+  const auto &Read = *Ret.RetVal;
+  const auto Name = varName(Read.Var);
+  const auto Word = [&](const TypeRef &T) {
+    return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
+           T->Size == FuncReturnType->Size;
+  };
+  if ((Read.Var.Kind != MedVar::Temp && Read.Var.Kind != MedVar::Reg) ||
+      !Word(Read.Type) || !Word(declaredTypeNamed(Name)) ||
+      AddressTakenNames.count(Name) || statedVariableTypeNamed(Name) ||
+      UnknownOnlyNames.count(Name) || DeferredUnknownFlags.count(Name) ||
+      CopyForward.count(Name) || FieldForward.count(Name) ||
+      ValueForward.count(Name) || placeVarText(Read, 0) ||
+      frameSlotVarText(Read))
+    return false;
+
+  // Check the entire tree before printing. An arm that inherits the
+  // result from an earlier definition still needs the join.
+  auto Defines = [&](auto &Self, const HighStmt *Last) -> bool {
+    if (!Last || stmtHiddenFromC(*Last) || Last->AbnormalExit ||
+        Last->LeavesTry || BitFieldStatements.count(Last))
+      return false;
+    if (Last->Kind == StmtKind::IfElse)
+      return Last->Cond && Self(Self, beforeAnchors(Last->Body)) &&
+             Self(Self, beforeAnchors(Last->ElseBody));
+    const auto &Set = *Last;
+    if (Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
+        Set.Dst->Kind != ExprKind::Var || !Word(Set.Dst->Type) ||
+        highSourceLocalIdentity(Set.Dst->Var) !=
+            highSourceLocalIdentity(Read.Var) ||
+        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef)
+      return false;
+    if (const auto *Call = returnedCall(*Set.Val);
+        Call && (knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
+                 Call->IntrinsicId != Intrinsic::None))
+      return false;
+    return true;
+  };
+  if (!Defines(Defines, &Choice))
+    return false;
+
+  // Emit the prefix on its own path and evaluate the RHS exactly where
+  // the original edge assigned it. Keep both instruction mappings.
+  auto Emit = [&](auto &Self, const HighStmt &S, int Level) -> void {
+    if (S.Kind == StmtKind::Assign) {
+      writeMappedStmt(Ret, [&] {
+        emitIndent(Level);
+        OS << "return ";
+        writeMappedStmt(S, [&] { OS << formatReturnExpr(*S.Val); });
+        OS << ";\n";
+      });
+      return;
+    }
+    auto Arm = [&](const std::vector<HighStmt> &Body) {
+      const auto *Last = beforeAnchors(Body);
+      writeStmtsIsolated(Body, Level + 1, false, Last - Body.data());
+      Self(Self, *Last, Level + 1);
+      emitIndent(Level);
+    };
+    writeMappedStmt(S, [&] {
+      emitIndent(Level);
+      OS << "if (" << condStr(*S.Cond) << ") {\n";
+      Arm(S.Body);
+      OS << "} else {\n";
+      Arm(S.ElseBody);
+      OS << "}\n";
+    });
+  };
+  Emit(Emit, Choice, Indent);
+  return true;
+}
+
+const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
+                                        int Indent, size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
   // A top-level continuation can print inside a call's success arm
   // or a try scope. Its unlocated steps still have no enclosing
@@ -3274,6 +3591,15 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                                   FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
+  const HighStmt *FinalJoin =
+      FunctionBody && !First && End == Stmts.size() && EmitFunctionWrapper &&
+              GotoTargetUses.empty() && GotoTargets.empty() &&
+              !currentVaStart() && IndirectReturnName.empty() &&
+              !FinallyReturns && !InCxxCleanupBody && !InEHClauseBody &&
+              !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
+              SEHLandings.empty()
+          ? finalJoinControl(Stmts)
+          : nullptr;
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
@@ -3855,6 +4181,38 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     }
     if (stmtHiddenFromC(S))
       continue;
+    if (!StackCheckHelper.empty() &&
+        tryWriteStackCheck(llvm::ArrayRef(Stmts).take_front(End), I, Indent)) {
+      AfterNoReturn = Closed = &Stmts[I] != &S;
+      continue;
+    }
+    if (FinalJoin && !EmittedLabel) {
+      if (&S == FinalJoin && S.Kind == StmtKind::Store && InferredVoid &&
+          !BitFieldStatements.count(&S) && !stmtSuppressedAsDead(S)) {
+        const auto &Ops = S.StoreVal->Operands;
+        writeMappedStmt(S, [&] {
+          emitIndent(Indent);
+          OS << "if (" << condStr(*Ops[0]) << ") {\n";
+          HighStmt Arm = S;
+          Arm.StoreVal = Ops[1];
+          writeStmtImpl(Arm, Indent + 1, Stmts.back().Addr);
+          emitIndent(Indent);
+          OS << "} else {\n";
+          Arm.StoreVal = Ops[2];
+          writeStmtImpl(Arm, Indent + 1, Stmts.back().Addr);
+          emitIndent(Indent);
+          OS << "}\n";
+        });
+        continue;
+      }
+      if (&S == FinalJoin && S.Kind == StmtKind::IfElse &&
+          tryWriteFinalChoice(S, Stmts.back(), Indent))
+        return nullptr;
+      // Falling through the closing brace returns from a void function.
+      // An early return, a call in result position or a cleanup cannot.
+      if (InferredVoid && &S == &Stmts.back() && !S.RetVal)
+        return &S;
+    }
     if (InCxxCleanupBody && S.Kind == StmtKind::Return)
       continue;
     if (InCxxCleanupBody && S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -4107,6 +4465,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
              (S.Kind == StmtKind::Return || S.Kind == StmtKind::Goto ||
               isNoReturnCallStmt(S));
   }
+  return nullptr;
 }
 
 void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
@@ -4927,6 +5286,11 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
   // Both load hiding and statement rendering must make the same decision.
   TypeRef DisplayType =
       typedMemberType(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  const auto Element =
+      DisplayType ? std::nullopt
+                  : declaredElement(*S.StoreAddr, Ty->Size, Ty->accessClass());
+  if (Element)
+    DisplayType = Element->Type;
   if (auto Disp = frameDisplacement(*S.StoreAddr)) {
     auto Slot = FrameSlots.find(*Disp);
     if (Slot != FrameSlots.end())
@@ -4938,7 +5302,7 @@ bool HighCWriter::isInplaceAddStore(const HighStmt &S, int64_t &Delta) const {
     return false;
   if (Ty->IsSigned &&
       (!DisplayType ||
-       (!namedFrameSlot(*S.StoreAddr) &&
+       (!Element && !namedFrameSlot(*S.StoreAddr) &&
         !typedMemberAccess(*S.StoreAddr, Ty->Size,
                            /*EnterNestedAtZero=*/true, Ty->accessClass()))))
     return false;
@@ -4992,16 +5356,22 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
   const std::string Imm = std::to_string(Abs);
   if (auto Member =
           typedMemberAccess(Addr, Ty ? Ty->Size : 0, /*EnterNestedAtZero=*/true,
-                            Ty ? Ty->accessClass() : NdAccessClass::Unknown);
+                            Ty ? Ty->accessClass() : NdAccessClass::Unknown,
+                            /*RenderChoice=*/nullptr, /*Store=*/true);
       Member && !namedFrameSlot(Addr))
     return *Member + Op + Imm;
+  if (const auto Element =
+          declaredIndexAccess(Addr, Ty ? Ty->Size : 0,
+                              Ty ? Ty->accessClass() : NdAccessClass::Unknown))
+    return Element->text() + Op + Imm;
   if (auto Slot = namedFrameSlot(Addr))
     return *Slot + Op + Imm;
   if (auto Member = frameRecordMember(Addr, Ty))
     return *Member + Op + Imm;
   if (!Ty)
     return {};
-  return "*(" + accessTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
+  return "*(" + accessTypeName(Ty) + " *)(" + memoryAddress(Addr) + ")" + Op +
+         Imm;
 }
 
 void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {

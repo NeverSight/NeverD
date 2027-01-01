@@ -40,6 +40,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -70,6 +71,14 @@ TypeRef decompilerTypeOf(const types::TypeLibrary &Library,
 /// pointees retain the ordinary display representation and need no value ABI.
 TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
                          const types::TypeExpr &Type);
+
+/// Named, assignable pointer fields covering exactly this byte range of
+/// a complete local record. Empty for partial fields, qualifiers, padding
+/// or a declaration whose natural layout does not match the stored one.
+std::vector<std::string> sourcePointerFields(const types::TypeLibrary &Library,
+                                             const std::string &Record,
+                                             uint64_t RecordBytes,
+                                             uint64_t Offset, uint64_t Bytes);
 
 /// \p Function's signature, named \p Name, as the decompiler's types
 /// describe it. Variadic declarations retain their fixed prefix and ellipsis.
@@ -133,8 +142,13 @@ public:
   /// prototype of the routine imported, under its name; at the image's
   /// entry point, the type its kind's specification gives it.
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
+  std::optional<FunctionSym> resolveCallee(va_t Entry) const override;
   /// The inner context's, but where a declaration is bound to the entry.
   std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
+
+  std::optional<FunctionSym> resolveCallSite(va_t Call) const override {
+    return Inner.resolveCallSite(Call);
+  }
 
   std::optional<std::string> functionName(va_t Addr) const override {
     return Inner.functionName(Addr);
@@ -249,9 +263,15 @@ public:
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override {
     return Inner.precedingDataSymbol(Addr);
   }
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override {
+    return Inner.sizedObjectBefore(Addr);
+  }
   bool hasInfo() const override {
     return Inner.hasInfo() || !Declarations.empty();
   }
+  std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+  unnamedUnions(const TypeRef &Record) const override;
 
   /// The signature the library gives \p Name: its return type and named
   /// parameters, the library that declares it and the declaration.  None
@@ -374,7 +394,8 @@ private:
                      const types::FunctionDef &Function) const;
 
   /// The function at \p Addr as the context gives it without a declaration.
-  std::optional<FunctionSym> undeclared(va_t Addr) const;
+  /// \p Called asks for it as a call knows it (resolveCallee).
+  std::optional<FunctionSym> undeclared(va_t Addr, bool Called = false) const;
 
   const DebugContext &Inner;
   UserFactReads *DeclarationReads = nullptr;

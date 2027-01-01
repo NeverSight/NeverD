@@ -159,6 +159,42 @@ TEST(CallStackRange, AlignmentCheckDoesNotEscapeTheIncomingVectorSlot) {
   EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
 }
 
+TEST(CallStackRange, X87ContextLoadsReadTheBytesOfTheirMemoryOperand) {
+  // At rsp+44 a float ends with argument five. A double or extended
+  // precision value also reads the next word. None exports the address.
+  for (const uint8_t Opcode : {0xD9, 0xDD, 0xDB}) {
+    SCOPED_TRACE(unsigned(Opcode));
+    auto Image = image();
+    Segment Code;
+    Code.VA = Image.Entry = 0x1000;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    const uint8_t ModRM = Opcode == 0xDB ? 0x6C : 0x44;
+    Code.Data = {Opcode, ModRM, 0x24, 0x2C, 0xDD, 0xD8, 0xC3};
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    auto Function = CFGBuilder().build(Image, Decode, Image.Entry);
+    ASSERT_TRUE(Function.hasCompleteLiftCoverage());
+    const auto Read = localRegisterEffect(Image, Function);
+    EXPECT_FALSE(Read.UnknownStackReads);
+    EXPECT_EQ(Read.StackArgs, Opcode == 0xD9 ? 5 : 6);
+    EXPECT_EQ(Read.StackWordsRead, Opcode == 0xD9 ? 1u : 3u);
+    // A malformed selector must not justify a bounded read.
+    bool Changed = false;
+    for (auto &Block : Function.Blocks)
+      for (auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 2 &&
+            Op.Inputs[0].isConst() &&
+            Op.Inputs[0].Offset == uint64_t(Intrinsic::X87ContextStep)) {
+          Op.Inputs[2].Size = 1;
+          Changed = true;
+        }
+    ASSERT_TRUE(Changed);
+    EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
+  }
+}
+
 TEST(CallStackRange, NarrowHomeSpillsDoNotInventIncomingArguments) {
   for (const unsigned Bytes : {1u, 2u, 4u, 8u}) {
     SCOPED_TRACE(Bytes);

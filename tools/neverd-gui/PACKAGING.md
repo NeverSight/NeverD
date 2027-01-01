@@ -185,6 +185,16 @@ user. Both targets reuse the tar.xz payload and write the native package to
 oldest supported distribution for each architecture. The native package declares
 that build host's glibc baseline.
 
+Nightly Debian packages for both amd64 and arm64 are named
+`neverd_<version>.nightly.<YYYYMMDD>_<arch>.deb`. The packager replaces hyphens
+in the release ID with dots and keeps the separate Debian revision `-1` in the
+package's control file. To package a cross-built Linux archive with the same
+naming, run:
+
+```sh
+python3 tools/neverd-gui/package_linux.py deb /path/to/neverd-<release-id>-linux-aarch64.tar.xz --version <release-id> --arch aarch64
+```
+
 Use the platform's engine/CLI filenames on Windows. Multi-config generators
 also require `--config Release` for both build and installation. Build the
 engine with `NEVERD_ENABLE_PYTHON_PLUGINS=OFF` for a package without Python.
@@ -201,7 +211,10 @@ not overwrite them.
 With the integrated Linux build, select the same Python major/minor interpreter
 and development library. The installer stages its standard-library modules and
 native extensions under `<engine-dir>/python/lib/pythonX.Y`, not site-packages
-or user startup hooks. The installed engine uses this private home. Windows
+or user startup hooks. The installed engine uses this private home and looks
+for its adjacent libraries before Linux's LD_LIBRARY_PATH. This keeps a
+development interpreter with the same SONAME but different built-in modules
+from overriding the packaged CPython. Windows
 uses the embeddable runtime's `._pth`. Both install `sdk/python` and
 `plugins/architectures/zenella` beside the engine. CPack rejects incomplete
 Python-enabled archives. To keep that runtime in a standalone CLI archive,
@@ -310,6 +323,24 @@ paths and records runtime dependencies relative to the application.
 From the new prefix, run
 `bin/neverd-harness --help` and `codesign --verify --deep --strict "NeverD Harness.app"`
 to check the CLI and its bundled runtime.
+
+To qualify a local macOS install, use an integrated Release build with
+`NEVERD_BUILD_GUI`, `NEVERD_ENABLE_PYTHON_PLUGINS`, `BUILD_TESTING` and
+`NEVERD_WORKER_REAL_ENGINE_TESTS` enabled. Run in a desktop session with
+Python 3.12 or newer:
+
+```sh
+python3 scripts/build.py build-release --target neverd-desktop neverd-gui-processor-tests --parallel 4
+python3 tools/neverd-worker/tests/installed_zenella.py build-release
+```
+
+This installs the `NeverDDesktop` component into a temporary prefix, moves
+it, verifies the ad-hoc signature, and launches the installed Cocoa app.
+It generates the synthetic sample with the installed Zenella example, checks
+CLI and worker detection without registration, and verifies the worker loads
+only the bundled Python framework even with a conflicting `PYTHONHOME`.
+The Qt test uses that worker for Open, disassembly, Space (CFG) and F5
+(pseudocode). This is a local check, not notarization or a release upload.
 
 The helper below produces the separate
 `NeverD.app` bundle. For an Harness-enabled build it includes the chat plugin and

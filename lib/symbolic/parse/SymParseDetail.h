@@ -96,6 +96,19 @@ public:
     }
     return {};
   }
+  // A scale often repeats even when the surrounding field changes. Stop
+  // at the first non-digit; do not scan the enclosing sum or nested calls.
+  llvm::StringRef coefficientSpelling(size_t Begin) const {
+    const auto Prefix =
+        from(Begin).take_front(limits::symbolic::kSymParseProductSpellingBytes);
+    const size_t First = Prefix.starts_with("(-") ? 2 : 1;
+    size_t I = First;
+    while (I < Prefix.size() && Prefix[I] >= '0' && Prefix[I] <= '9')
+      ++I;
+    if (I == First || I >= Prefix.size() || Prefix[I] != ')')
+      return {};
+    return Prefix.take_front(I + 1);
+  }
   llvm::StringRef from(size_t Begin) const { return Text.drop_front(Begin); }
   void skipSpelling(llvm::StringRef Spelling) {
     Pos = Spelling.end() - Text.begin();
@@ -302,7 +315,7 @@ private:
     Disabled,
     OutsideProduct,
     Factor,
-    SumFactor,
+    GroupedFactor,
     InsideCall,
     InsideGroup
   };

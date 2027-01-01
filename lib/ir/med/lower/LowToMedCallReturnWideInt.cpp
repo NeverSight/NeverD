@@ -153,8 +153,9 @@ std::set<va_t> callsWithoutPairResult(
   // Elsewhere the lift renames the registers of a call (SPARC and Xtensa
   // windows), or splits a word over two of them (AVR).
   if (Low.Entry != Func.Entry ||
-      (TheArch != Arch::ARM && TheArch != Arch::X86 && !isMIPSO32(TheArch) &&
-       (!isPowerPC(TheArch) || isPowerPC64(TheArch)) && !isRISCV32(TheArch)))
+      (TheArch != Arch::ARM && TheArch != Arch::X86 && TheArch != Arch::M68K &&
+       !isMIPSO32(TheArch) && (!isPowerPC(TheArch) || isPowerPC64(TheArch)) &&
+       !isRISCV32(TheArch)))
     return {};
   return unreadPairResultSites(TheArch, Low, TakesHigh);
 }

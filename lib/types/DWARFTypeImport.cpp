@@ -6,11 +6,12 @@
 
 #include "neverd/types/DWARFTypeImport.h"
 
+#include "neverd/types/DWARFArrayBound.h"
 #include "neverd/types/DWARFCallingConvention.h"
 #include "neverd/types/Limits.h"
 
-#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -829,25 +830,19 @@ private:
             Child.find(dw::DW_AT_upper_bound);
         // A bound only an expression or a variable gives, as a variable
         // length array's, is unknown, as is C's flexible array's -1.
-        if (Upper && Upper->isFormClass(llvm::DWARFFormValue::FC_Constant)) {
-          const int64_t Lower =
-              dw::toSigned(Child.find(dw::DW_AT_lower_bound), 0);
-          // A fixed-size form holds the bound's bits, -1 as all ones.
-          std::optional<int64_t> High =
-              Upper->getForm() == dw::DW_FORM_udata
-                  ? std::optional<int64_t>(
-                        int64_t(Upper->getAsUnsignedConstant().value_or(0)))
-                  : Upper->getAsSignedConstant();
-          if (High && *High >= Lower) {
-            // Subtract unsigned representations: even ordered signed bounds
-            // can have a difference greater than INT64_MAX.
-            const uint64_t Span = uint64_t(*High) - uint64_t(Lower);
-            if (Span == std::numeric_limits<uint64_t>::max()) {
-              Why = Refusal{"an array bound range that exceeds 64 bits"};
-              return nullptr;
-            }
-            Count = Span + 1;
+        const std::optional<int64_t> High =
+            Upper ? dwarfArrayBound(Child, *Upper) : std::nullopt;
+        const std::optional<int64_t> Lower =
+            High ? dwarfArrayLowerBound(Child) : std::nullopt;
+        if (Lower && *High >= *Lower) {
+          // Subtract unsigned representations: even ordered signed bounds
+          // can have a difference greater than INT64_MAX.
+          const uint64_t Span = uint64_t(*High) - uint64_t(*Lower);
+          if (Span == std::numeric_limits<uint64_t>::max()) {
+            Why = Refusal{"an array bound range that exceeds 64 bits"};
+            return nullptr;
           }
+          Count = Span + 1;
         }
       }
       Counts.push_back(Count);

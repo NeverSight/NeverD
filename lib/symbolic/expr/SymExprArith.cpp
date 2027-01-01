@@ -38,8 +38,10 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
     const auto Factors = operands(R).drop_front();
     if (Factors.size() == 1)
       return Factors.front();
-    llvm::SmallVector<SymRef, 4> Tail(Factors);
-    return mkMul(Tail);
+    // Dropping a leading coefficient leaves a flat, sorted product.
+    // Own the suffix before interning can relocate the operand pool.
+    llvm::SmallVector<SymRef, 16> Tail(Factors);
+    return intern(SymOp::Mul, W, Tail, 0);
   };
 
   // A literal and one already-canonical term need no coefficient map.
@@ -103,7 +105,15 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
     }
   }
 
-  llvm::APInt ConstTerm(W, 0);
+  // Most sums of products have no constant term. Do not allocate
+  // a zero word at the source width when only the bases are needed.
+  std::optional<llvm::APInt> ConstTerm;
+  auto AddLiteral = [&](SymRef R) {
+    if (ConstTerm)
+      *ConstTerm += constValue(R);
+    else
+      ConstTerm = constValue(R);
+  };
   // Small sums need no separately allocated tree nodes. Sort the completed
   // entries by base index before rebuilding, preserving canonical order.
   struct Addend {
@@ -152,7 +162,7 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
         continue;
       }
       if (Op == SymOp::Const) {
-        ConstTerm += constValue(R);
+        AddLiteral(R);
         continue;
       }
       if (!CollectedMasks && Op == SymOp::And && isConst(operand(R, 0))) {
@@ -172,8 +182,8 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
 
   llvm::SmallVector<SymRef, 8> Final;
   bool Recollect = false;
-  if (!ConstTerm.isZero())
-    Final.push_back(mkConst(ConstTerm));
+  if (ConstTerm && !ConstTerm->isZero())
+    Final.push_back(mkConst(*ConstTerm));
   auto OrderedTerms = Terms.takeVector();
   llvm::sort(OrderedTerms, llvm::less_first());
   for (const auto &[BaseIdx, Entry] : OrderedTerms) {
@@ -200,17 +210,17 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
     // A recovered nonconstant slice retains its mask, so the new base cannot
     // be a bare LShr and this collection cannot expose another such slice.
     OrderedTerms.clear();
-    ConstTerm = llvm::APInt(W, 0);
+    ConstTerm.reset();
     for (SymRef R : Final) {
       if (isConst(R)) {
-        ConstTerm += constValue(R);
+        AddLiteral(R);
         continue;
       }
       collect(R);
     }
     Final.clear();
-    if (!ConstTerm.isZero())
-      Final.push_back(mkConst(ConstTerm));
+    if (ConstTerm && !ConstTerm->isZero())
+      Final.push_back(mkConst(*ConstTerm));
     OrderedTerms = Terms.takeVector();
     llvm::sort(OrderedTerms, llvm::less_first());
     for (const auto &[BaseIdx, Entry] : OrderedTerms) {

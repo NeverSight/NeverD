@@ -273,15 +273,25 @@ With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
 `stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
 the function entry.
 
+In **Assembly only**, a direct branch to a verified instruction in this
+listing names a local label, such as loc_11EC5. Double-click the reference
+or press Enter on it to go to the definition. Back returns to the branch.
+Copying the function includes the definitions. A selection copies only the
+selected text. GNU templates use local names starting with .L. Rust uses
+directional numeric labels with the address name in a comment. Indirect
+jumps, calls, constants and unverified targets keep their operands.
+
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
 worker never links the test engine.
 
 ## Layout
 
-Choose **Review tools** in Quick Start or **View → Review tools** in the
-workbench. Each tool opens a dockable tab without replacing the current
-program. Closing the tab hides it. Use the same menu to return.
+Open **Review tools** above **Display at startup** in the Quick Start
+sidebar, or choose **View → Review tools** in the workbench. These tools
+are independent of the selected recent file. Each opens a dockable tab
+without replacing the current program. Close the tab to hide it and use
+the same menu to return.
 
 By default, local drops on Quick Start or the workbench open these tabs:
 
@@ -354,7 +364,8 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file. A short mark at the start of a row shows what Enter will do, even
-while the pointer is over another row. Keyboard focus has a thin outline.
+while the pointer is over another row. A thin outline shows keyboard
+focus. In high contrast it sits inside the selected row.
 In Dark+ and Light+, the line icons distinguish **New**
 (green), **Go** (blue) and **Previous** (apricot). Hover over an action
 or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
@@ -374,10 +385,11 @@ then choose **Clear history**. Only a file row offers actions on that file.
 Confirm to forget recent paths and opening times. **Cancel** is the default:
 pressing Enter or Esc when the question opens keeps the list. Files on disk
 and the separate jump history are unaffected.
-When the list is empty, **New** is the default. Drag files over Quick Start
-to see where they will open. **Display at startup** decides whether the next
-start shows it again; **File → Quick start** shows it any time, over the
-workbench, restoring the existing Quick Start window if one is already open.
+When the list is empty, Enter chooses **New**. The Enter hint marks the
+default action; hovering over another action does not move it. Drag files
+over Quick Start to see where they will open. **Display at startup** decides
+whether the next start shows it again; **File → Quick start** shows it any
+time, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
@@ -399,8 +411,9 @@ chooses the Stable or Nightly channel. Nightly is the default unless the
 install is stamped `stable` or Stable is requested. The startup check never
 downloads a package. When a newer release is found, the status bar shows
 **Update available**; click it or tab to it and press Space to open
-**Software Update**. Development
-builds leave the startup check off.
+**Software Update**. Short release notes expand to fit their wrapped lines.
+Longer notes scroll independently so the actions stay within reach.
+Development builds leave the startup check off.
 
 The command line uses the same check: `neverd --check-update` or
 `neverd update --check` prints the current release identity, install mode,
@@ -439,11 +452,13 @@ The workbench opens with the default desktop:
   close buttons; the workbench owns this chrome on macOS too;
 - the navigation band across the top: the whole address space colored by
   library functions, regular functions, instructions, data, unexplored bytes
-  and external symbols, with the current position in yellow. Hover to
-  preview an address and its legend key without moving the current position.
-  Hover over a legend key to underline the matching ranges in the strip.
-  Click or drag anywhere in the strip's row, including the space just above
-  and below it;
+  and external symbols. The yellow pointer marks the current position.
+  Hover to preview a location without moving there. Short marks above and
+  below the strip show the preview, and the matching legend key lights up.
+  With room beside the legend, the address stays visible as you drag. The
+  segment name gives way before the address does. Hover over a legend key
+  to underline the matching ranges. Click or drag anywhere in the strip's
+  row, including the space just above and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows. Ordinary functions use a quieter version of the
   tab's cube. A blue import arrow marks a thunk, and a recognized library
@@ -478,7 +493,9 @@ The workbench opens with the default desktop:
   A selected row in a list or table has a cool gray background, stronger
   than hover. The highlight runs through the tree indentation and across
   the columns. Icons keep their colors, including in the Functions pane
-  and focus-mode sidebar. High contrast outlines the selection.
+  and focus-mode sidebar. High contrast outlines the selection. In lists with
+  sortable columns, the sort arrow and its heading identify the active column.
+  Only interactive headings respond to hover and press.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -487,14 +504,18 @@ The workbench opens with the default desktop:
 - the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
   progress bar while busy), the search direction and free disk space. The
   file summary at the other end stays visible during temporary messages.
-  If the middle of a long summary is shortened, hover for the full text.
+  As the window narrows, the summary drops its icon first, then shortens
+  in the middle. Hover for the full text and input path. Hover over free
+  space to see which directory it refers to.
 
 In **Output**, click **NeverD** beside the command line to show command
-help. In a narrow pane only its terminal icon appears. **Clear output**
-at the other end clears the log. Both leave anything
-you are typing and the Up/Down history alone. Press Up to browse previous
-commands. The number at the end of the field shows your position when
-there is room. Escape or Down past the newest command restores your draft,
+help. In a narrow pane only its terminal icon appears. Select lines in the
+log and click **Copy** to copy just that text. A check mark confirms the copy.
+**Clear output** clears the log. None of these actions changes the command
+you are typing or its history. Press Up to browse previous commands.
+The number at the end of the field shows your position. If the pane is too
+narrow, hover over the field to see it. Escape or Down past the newest
+command restores your draft,
 including the cursor and selection. Echoed commands start with
 `>`. A warning has an amber triangle and an error a red cross. These marks
 stay beside the first line when scrolling horizontally and are not copied
@@ -519,17 +540,18 @@ right in right-to-left languages. A bar animates only while it is on screen and
 NeverD is the active application. Without idle-time analysis the indicator stays
 idle until a query builds the reference index.
 
-Every window is a dock: drag tabs to split, stack or float them. A short
-grip marks the middle of a divider on hover. Drag anywhere along the
-divider to resize the panes. Each group's
-current tab shares the page background. In light and dark themes, the focused
-pane's title has the strongest contrast, without a line under the tab. In
-high contrast, a line across the top identifies each group's current tab.
-A tab shows its close button while it is
-current or under the pointer. Docking tabs use the same workbench style and
-close-button dimensions on every desktop. When tabs get crowded, long
-titles keep both ends so you can still tell View-A from View-B. Hover
-over a shortened title to read it in full.
+Every window is a dock: drag tabs to split, stack or float them. Rest the
+pointer anywhere on a divider to highlight its full length. The line
+stays lit as you drag to resize the panes. The current tab shares the
+page background. Its title becomes bolder when the pane has focus.
+In high contrast, a line across the top marks each group's current tab.
+A tab shows its close button while it is current or under the pointer.
+Its cross stays centered as you hover and press. A neutral highlight
+distinguishes it from the red Close button on a window.
+Docking tabs use the same style and close-button dimensions on every
+desktop. When tabs get crowded, long titles keep both ends so you can
+still tell View-A from View-B. Hover over a shortened title to read it
+in full.
 Double-click a tab to float it. In **Strings**, double-click a row instead
 to jump to its address. Restoring a layout keeps floating sizes independent
 of the main window. If an old size exceeds the desktop, the pane opens at
@@ -796,6 +818,11 @@ is a step of the history, and is kept with the project like a source comment;
 a line the decompiler writes differently afterwards drops it.
 Changing a number's base, undoing it or redoing it updates that function's
 source view without restarting analysis or refreshing the function list.
+
+The F5 toolbar keeps the view selector at the start and the function lock
+at the end. Narrowing the pane hides the mode labels together. If even the
+icons do not fit beside the selector, the buttons move below it. Hover for
+a description or widen the pane to bring the labels back.
 
 In an F5 window, switch on **Assembly only** beside **Fast** to keep the
 function signature and replace the entire body with its recovered machine
@@ -1624,8 +1651,9 @@ choose from. In Python and in the model and baseline fields of Model
 Security Scan, use the file icon for one file and **Folder…** for a
 directory. These controls also work with the keyboard.
 
-The file chooser gives its sidebar room for common folder names when it
-opens. Drag the divider to make more room for folders or for the file list.
+The folder shortcuts in the file chooser have taller rows than the file
+list. The sidebar opens wide enough for common folder names. Drag the
+divider to give either side more room.
 Switching between list and detail views keeps the divider where you put it.
 
 In the Python and Lua windows, **Copy source** and **Export source…**
@@ -1696,8 +1724,12 @@ or press Esc to cancel.
 disassembly it searches the loaded lines, including visible addresses. In a
 code pane it searches the current function, including folded text. The result
 line keeps your position visible even when you reach either end with
-**Wrap around** off. In the field, press Down or Up to step through matches.
-Clicking **Previous** or **Next** also leaves the caret where you were typing.
+**Wrap around** off. Switching the interface language keeps the current
+match and translates the start or end message in place. In the field,
+press Down or Up to step through matches.
+Clicking **Previous**, **Next** or a search option keeps the caret and
+selection in the query. To toggle an option by keyboard, Tab to it and
+press Space.
 Return or F3 steps forward; add Shift to step back. If **Match case** or
 **Whole words** leaves no matches, **Clear filters** retries without those
 two restrictions. It keeps the text and **Wrap around** setting. Esc closes
@@ -1712,11 +1744,16 @@ x86 boot kernel, load its uncompressed vmlinux to read BTF.
 Local Types displays up to 256 rows at a time. When the results span
 several pages, the Previous and Next arrows flank the current page and
 page count below the list. You can also type a page number.
-The first row stays in place as you filter. Search, origin filters and
-column sorting apply to the entire library. Following a member's type or
-returning to an earlier selection locates its page automatically. The
-status line shows the match count, the displayed range for paged results
-and any skipped types. Hover for the first available import diagnostic.
+The first row stays in place as you filter. Matched text stands out in
+the name. Use Up, Down, Page Up or Page Down to preview a different
+type without leaving the filter. Keep typing to refine the results or
+press Tab to move into the list. A filter with no matches leaves your
+column widths intact, even when you filter only by origin.
+Search, origin filters and column sorting apply to the entire library.
+Following a member's type or returning to an earlier selection locates
+its page automatically. The status line shows the match count, the range
+for paged results and any skipped types. Hover for the first available
+import diagnostic.
 Toggle the **Type sources and data model** info button to see where the
 program's types came from. These source counts describe the program,
 even when the filter limits the results. Expanding the details leaves
@@ -1733,16 +1770,24 @@ tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
 The title-bar command center shows **Command palette** until you open a
 file, then shows the filename. The shortcut appears beside it when there
-is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
+is room. Click the command center or tab to it and press Return or Space
+to open the palette below it. The command center stays highlighted until
+you dismiss the palette. **Ctrl+Shift+P** opens the palette over the
+focused pane instead, even when the shortcut hint is hidden.
 In the palette and shortcut list, use Up, Down, Page Up or Page Down
-without leaving the search field. Matching words stand out in command
-names and, when there is space, their English aliases. The clear button
+without leaving the search field. In the palette, a short line beside the
+selected command (an outline in high contrast) shows what Return will run,
+even with the pointer over a different command. Matching words stand out in
+command names and, when there is space, their English aliases. If a shortcut
+doesn't fit beside its command, hover over the row to see both. The clear button
 removes the query without closing the list. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
+Adjacent key labels are alternatives. For example, either `;` or `/`
+opens the comment editor. A multi-stroke shortcut stays on one label.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter.
@@ -1753,7 +1798,9 @@ In a narrow window, the reminder about list commands moves above them.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
-to return to the typed expression. If an address or expression resolves
+to return to the typed expression. A short mark at the start of a row
+(an outline in high contrast) shows which match Return will use. Moving
+the pointer over another match does not change it. If an expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
 item to enable **Jump** when the field is empty. Long expressions keep
@@ -1790,8 +1837,9 @@ or selected Hex View bytes; without a selection it uses the current item.
 The dialog shows editable inclusive address bounds, hexadecimal text, a C string
 literal or C byte arrays. **Copy** is highlighted for text formats. For raw
 bytes, **Save as...** is highlighted instead and Copy is unavailable. Return
-in an address field triggers neither action. The status above the preview
-shows progress, the number of bytes ready or why the range cannot be read.
+in an address field triggers neither action. The status just above the preview
+shows progress, the byte count or why the range cannot be read. It is
+also the accessible description of the preview.
 Check the marked address label if a bound is invalid. Changing the format
 does not dismiss a range error. Changing the interface language keeps the
 current read and preview.
@@ -1827,7 +1875,9 @@ selection keeps it.
 
 **View → Calculator** (`?`) keeps your expression above its results.
 Copy hexadecimal, decimal, octal or signed decimal separately with the
-button next to the number. The copy contains only the displayed value,
+button next to the number. Tab to a copy button and press Return or Space
+to copy without closing the result. A check briefly marks the last value
+copied. The copy contains only the displayed value,
 including the trailing `h` for hexadecimal. The result stays open and
 Output keeps all four representations. If evaluation fails, the expression
 and the reason appear together instead of a set of values.
@@ -1944,8 +1994,9 @@ processor cannot be changed. Choosing **Binary file** expands the processor
 list and placement fields. Switching back hides them without discarding
 values typed into the fields. The optional ARM/Thumb modes field still
 appears for a 32-bit ARM image. If a value is invalid, the dialog marks
-the first field to fix and explains why **OK** is unavailable. Correcting
-the field clears the mark or moves it to the next error.
+the first field to fix and explains why **OK** is unavailable just below
+the fields, above **Analysis** and **Options**. Correcting the field clears
+the mark or moves it to the next error.
 
 **Plugins → Plugin manager… → Register processor…** adds a trusted Python
 [processor plugin](architecture-plugins.md#open-the-sample-in-the-workbench)
@@ -2059,7 +2110,10 @@ Opening a PE that names a PDB in its CodeView record asks **Load PDB file**, as
 IDA does, before the file loads and whether or not the PDB is on this computer.
 The dialog shows the path the linker recorded and where a copy with the same
 build identity is: at that path, beside the input, or in a directory or symbol
-store of the search path. **Yes** loads that copy; **No** opens the file without
+store of the search path. If the copy is elsewhere, the two paths line
+up for comparison. Hover to read a shortened path in full. The answer
+buttons' accessible descriptions include the full paths.
+**Yes** loads that copy; **No** opens the file without
 the PDB, which the project keeps, so reopening it does not load the PDB either.
 Projects, and files opened with **Load debug information** cleared, are not
 asked. With no matching copy, **Yes** downloads the PDB from the first symbol
@@ -2714,10 +2768,13 @@ Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
 The workbench displays known diagnostics in the interface language when
 opening files, restoring history, comparing versions and editing types,
-operands or patches. Switching languages updates an open patch preview
-without requesting another preview. Addresses, paths, tool output and
-unrecognized messages stay as received. Previously logged lines are not
-rewritten.
+operands or patches. Switching languages updates open F5 controls, Quick Start,
+the Jump dialog and patch previews in place. It does not request new code or a
+new preview, change the selected view or reset a typed jump. The F5 status
+and folded section captions follow the language without unfolding the code.
+Addresses, paths,
+tool output and unrecognized messages stay as received. Previously logged
+lines are not rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.
@@ -2744,8 +2801,9 @@ persistent change to the icon.
 on a short example listing, even with no file open. With the theme list
 open, hover or use the arrow keys to try a palette in the sample above it.
 **Esc** closes the list and restores the previous choice. General also previews
-the address prefixes and up to the three bytes in the longest example
-instruction. In **Options → Font**, **Appearance preview** shows the same
+the address prefixes and the width of the opcode byte column. A `+`
+marks omitted bytes. Shorter instructions leave space so the mnemonics
+line up. In **Options → Font**, **Appearance preview** shows the same
 listing at the selected typeface and size below the writing-system sample.
 Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.
@@ -2755,7 +2813,8 @@ functions and strings queries. Each row shows the query name, with its group
 and kind at the other end when space permits. Hover for the full details.
 The list gets focus first, so you can use the arrow keys right away.
 It widens to fit the commands when space permits. Drag the divider to
-choose your own width.
+choose your own width. Results use the workbench code font. Changing
+its size preserves the text selection.
 As the pane narrows, the toolbar shows just the icons, then moves commands
 that no longer fit into its overflow menu. **Import queries…** adds query
 definitions from a versioned JSON file.
@@ -2965,10 +3024,12 @@ Use **Plugins → Plugin manager…** to import a process manifest, change saved
 enablement, retry activation, inspect a diagnostic or uninstall a registration.
 Filter by name, ID or path. If only an ID or path matches, look for the
 matching text in the name column. Use Up, Down, Page Up and Page Down to
-browse the results while typing. The details keep the full version and
-path. If nothing matches, the previous details disappear and commands for
-that plugin are unavailable. Import remains available. Clear the filter to
-return to the last visible plugin, if it is still installed.
+browse the results while typing. Enable and Disable share a button, so
+the controls beside it stay in place. In a narrow window, commands for
+the selection move below Import and Register. The details keep the full
+version and path. If nothing matches, the previous details disappear and
+commands for that plugin are unavailable. You can still import. Clear the
+filter to return to the last visible plugin, if it is still installed.
 
 Widen the manager to read the list and details side by side. Narrow it to
 put the details below the list. Text selected in the details remains selected

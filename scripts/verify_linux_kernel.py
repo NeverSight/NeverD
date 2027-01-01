@@ -246,6 +246,77 @@ def check_memory_ops(request, arch):
     return counts
 
 
+def check_seq_file(request, arch):
+    """Check seq_file writers against the raw, in-memory guest layout."""
+    entries = {}
+    for name in ("seq_putc", "seq_write", "seq_puts", "__seq_puts"):
+        result = request("lookup", instance_id="core", symbol=name)
+        if result["found"]:
+            entries[name] = result["address"]
+    for name in ("seq_putc", "seq_write"):
+        require(name in entries, f"missing {name}")
+    require("seq_puts" in entries or "__seq_puts" in entries, "missing seq_puts and __seq_puts")
+    width = 4 if arch == "x86" else 8
+    counts = dict.fromkeys(entries, 0)
+
+    def word(value):
+        return value.to_bytes(width, "little")
+
+    def invoke(name, payload, offset, room):
+        # Guard bytes expose writes past the guest word or record.
+        size = offset + room
+        seq = bytearray(b"\xad" * width + bytes(width) + word(size) +
+                        word(int(offset != 0)) + word(offset) + b"\xcd" * 32)
+        data = bytearray(b"\x91" * (size + 19))
+        arguments = [{"buffer": 0, "offset": width}]
+        buffers = [{"size": len(seq), "input_hex": seq.hex(), "capture": True,
+                    "pointers": [{"at": width, "buffer": 1, "offset": 7}]},
+                   {"size": len(data), "input_hex": data.hex(), "capture": True}]
+        if name == "seq_putc":
+            arguments.append({"value": payload[0]})
+        else:
+            arguments.append({"buffer": 2})
+            buffers.append({"size": len(payload) + 16, "input_hex": payload.hex(),
+                            "capture": True})
+            if name == "seq_write":
+                arguments.append({"value": len(payload)})
+        request("invoke", invocation={"entry": entries[name], "abi": KERNEL_ABI[arch],
+                                      "arguments": arguments, "buffers": buffers})
+        event = request("run")
+        label = f"{name}({len(payload)} bytes, {offset} used, {room} free)"
+        if event.get("reason") != "invocation_complete":
+            raise ValueError(f"{label} stopped {event}")
+        result = event["invocation"]
+        head, dest, *source = result["buffers"]
+        seq[width:2 * width] = word(int(dest["address"], 16) + 7)
+        count = offset + min(room, len(payload))
+        seq[4 * width:5 * width] = word(count)
+        fits = len(payload) < room or (name == "seq_putc" and room == 1)
+        if fits:
+            data[7 + offset:7 + offset + len(payload)] = payload
+        if name == "seq_write":
+            value = int(result["value"], 16) & 0xffffffff
+            require(value == (0 if fits else 0xffffffff), f"{label} wrong return code")
+        require(bytes.fromhex(head["bytes_hex"]) == seq, f"{label} wrong seq_file fields")
+        require(bytes.fromhex(dest["bytes_hex"]) == data, f"{label} wrong destination")
+        if name != "seq_putc":
+            require(len(source) == 1 and bytes.fromhex(source[0]["bytes_hex"]) == payload + bytes(16),
+                    f"{label} changed the source")
+        counts[name] += 1
+
+    for name in entries:
+        if name == "seq_putc":
+            for offset in (0, 3, 31):
+                for room in (0, 1, 2):
+                    invoke(name, b"\xe5", offset, room)
+            continue
+        for size in (0, 1, 5, 32, 129):
+            payload = (bytes(range(size)) if name == "seq_write" else b"z" * size)
+            for room in sorted({0, max(0, size - 1), size, size + 1}):
+                invoke(name, payload, (size * 3) % 17, room)
+    return counts
+
+
 def check_calendar(request, arch):
     """Exercise time64 and the available RTC helpers without reading a host clock."""
     entries = {}
@@ -426,11 +497,12 @@ def call(cli, directory, options, arch, configured_hz):
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     paused = (options.parameters or options.ticks or options.edge_cases or
-              options.bit_counts or options.mount_options or options.memory_ops or options.calendar)
+              options.bit_counts or options.mount_options or options.memory_ops or
+              options.seq_file or options.calendar)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
-                                  options.memory_ops or options.calendar):
+                                  options.memory_ops or options.seq_file or options.calendar):
             config["environment"].update(current_task={"size": 16384},
                                          shadow_call_stack=True)
     for name, value in (("modules", modules), ("call", config)):
@@ -479,6 +551,8 @@ def call(cli, directory, options, arch, configured_hz):
                     checks["bit_counts"] = check_bit_counts(request, arch)
                 if options.memory_ops:
                     checks["memory_ops"] = check_memory_ops(request, arch)
+                if options.seq_file:
+                    checks["seq_file"] = check_seq_file(request, arch)
                 if options.calendar:
                     checks["calendar"] = check_calendar(request, arch)
                 if options.parameters:
@@ -656,6 +730,8 @@ def main():
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--seq-file", action="store_true",
+                        help="check seq_file writers, source bytes, counts and overflow")
     parser.add_argument("--calendar", action="store_true",
                         help="check time64 calendar conversions and available RTC functions")
     parser.add_argument("--bit-counts", action="store_true",
@@ -676,6 +752,8 @@ def main():
         parser.error("--edge-cases requires --backend")
     if args.memory_ops and not args.backend:
         parser.error("--memory-ops requires --backend")
+    if args.seq_file and not args.backend:
+        parser.error("--seq-file requires --backend")
     if args.calendar and not args.backend:
         parser.error("--calendar requires --backend")
     if args.bit_counts and not args.backend:

@@ -702,6 +702,7 @@
           "neverd decompile",
           "neverd decompile --archive-member",
           "neverd decompile --arm-function-mode",
+          "neverd decompile --asm-syntax",
           "neverd decompile --auto",
           "neverd decompile --callees",
           "neverd decompile --check-all",
@@ -714,6 +715,7 @@
           "neverd decompile --hello",
           "neverd decompile --hybrid-view",
           "neverd decompile --ida-database",
+          "neverd decompile --inline-asm",
           "neverd decompile --json",
           "neverd decompile --language",
           "neverd decompile --llvm",
@@ -2180,6 +2182,7 @@
           "Session.function_at",
           "Session.function_by_name",
           "Session.function_count",
+          "Session.function_disasm",
           "Session.functions",
           "Session.headers",
           "Session.hex_dump",
@@ -2766,13 +2769,37 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_keep_native_json_and_report_errors",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_reject_invalid_abi_arguments_before_dispatch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
           "neverd_ir_view_json"
         ],
-        "python": [],
+        "python": [
+          "Session.ir_view"
+        ],
         "cli": [],
         "json": [
           "neverd_ir_view_json"
@@ -29851,6 +29878,193 @@
         {
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.UnsignedProductsAndHighBitMasksUseUnsignedArithmetic",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReturningEitherComparedValueKeepsTheResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ComparedInputCanBeReturnedBesideATailCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AComparedWordAloneDoesNotForceATailResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.PushedAbsoluteWordsCanBeNumbersOrMappedAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalTailCallUsesTheIncomingWordsTheCallerReplaced",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsKeepOnlyTheWordsReleasedByTheCaller",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ACallerMayReleaseWordsAfterIndependentWork",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.SharedCleanupSeparatesEachCallsPushes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AReadOfASeparatelyAllocatedLocalIsNotAnArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.CallsCanShareAReleaseInTheirOnlySuccessor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ADeclaredCalleeCanReceiveUnmodifiedTailWords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.StatedBytesRespectTheActualStackAccess",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReloadingTheLowPartOfALocalKeepsItOutOfTheCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ATailPromotionKeepsUntouchedEarlierArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsNeedCompleteStoresAndAnExplicitRelease",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
           "filter": "FastMIPS.RunsTheInstructionAfterATransferBeforeIt",
           "platforms": [
@@ -31315,15 +31529,28 @@
         "riscv",
         "powerpc",
         "evm",
-        "sbf"
+        "sbf",
+        "jvm",
+        "dex",
+        "python",
+        "lua",
+        "luajit",
+        "luau",
+        "luastack",
+        "wasm",
+        "cil",
+        "avr",
+        "m68k",
+        "sparc",
+        "xtensa"
       ],
       "docs": [
         "docs/instruction-reference.md"
       ],
       "limitations": [
         "The reference answers from an architecture and a mnemonic; it reads no operand of the listing, so it explains what an instruction does, never whether a given instance is taken, aliased or faulting. It calls no model and executes no input code.",
-        "EVM and Solana SBF have entries for every opcode in the engine's tables. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. Some extension mnemonics outside that decoder vocabulary still need entries.",
-        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py (EVM, SBF). An example no emulator here can run (most of the PowerPC vector and RISC-V extension examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, the 32-bit-only x86 decimal-adjust instructions, SHA-NI and GFNI, AArch64 SM3, SM4 and most of SVE, and the EVM opcodes that need a chain state. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior.",
+        "EVM, Solana SBF and the bytecode families have entries for every opcode in the engine's tables or, for WebAssembly and CIL, in the reference inventory. AVR, M68000, SPARC and Xtensa have entries for every listing mnemonic in their inventories. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. Some extension mnemonics outside that decoder vocabulary still need entries.",
+        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py, scripts/isa_help_bytecode.py, scripts/isa_help_cpu_run.py and scripts/isa_help_cpu_more.py (EVM, SBF, the bytecode families, AVR, M68000, SPARC and Xtensa). An example no emulator here can run (most of the PowerPC vector and RISC-V extension examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, the 32-bit-only x86 decimal-adjust instructions, SHA-NI and GFNI, AArch64 SM3, SM4 and most of SVE, the EVM opcodes that need a chain state, and bytecode instructions whose example would need a runtime, a heap or a floating-point model. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior.",
         "Translations are written into the data ahead of time; the validator checks structure, scripts, preserved literals and English prose left in a shared result expression, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback."
       ],
       "tests": [

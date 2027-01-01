@@ -948,6 +948,69 @@ TEST(ConstantRegisterCall, DirectPredecessorsAndCachedBodiesShareTheProof) {
   EXPECT_EQ(constantRegisterCallTargets(F), Expected);
 }
 
+TEST(ConstantRegisterCall, BothArmsOfACompleteDirectForkInheritTheRegister) {
+  auto F = directEdgeCall();
+  auto &Other = F.Blocks.emplace_back();
+  auto &Head = F.Blocks.front();
+  auto &Taken = F.Blocks[1];
+  Other.Id = 2;
+  Other.StartAddr = Head.EndAddr;
+  Other.EndAddr = Other.StartAddr + 2;
+  Other.Preds = {Head.Id};
+  Other.Ops = Taken.Ops;
+  Other.Ops.front().Addr = Other.StartAddr;
+  Head.Succs.push_back(Other.Id);
+  auto &Edge = Head.InstructionBoundaries.back();
+  Edge.ControlFlags = LowInstructionControlFlag::Branch |
+                      LowInstructionControlFlag::Conditional;
+  auto &Jump = Head.Ops.back();
+  Jump.Opcode = NdOp::COND_BR;
+  Jump.addInput(NdVar::reg(48, 1));
+  F.DecodedInstructionCount = F.LiftedInstructionCount = 4;
+  const auto Targets = constantRegisterCallTargets(F);
+  ASSERT_EQ(Targets.size(), 2u);
+  for (const auto *Arm : {&Taken, &Other})
+    EXPECT_EQ(Targets.at(*sourceCallOccurrenceKey(Arm->Ops.front())),
+              0x140001040u);
+  std::reverse(Head.Succs.begin(), Head.Succs.end());
+  EXPECT_EQ(constantRegisterCallTargets(F), Targets);
+  Other.Preds.push_back(Taken.Id);
+  auto One = constantRegisterCallTargets(F);
+  ASSERT_EQ(One.size(), 1u);
+  EXPECT_EQ(One.begin()->first, sourceCallOccurrenceKey(Taken.Ops.front()));
+  Other.Preds.pop_back();
+  for (unsigned Change = 0; Change < 11; ++Change) {
+    SCOPED_TRACE(Change);
+    auto Bad = F;
+    auto &Pred = Bad.Blocks[0];
+    auto &Last = Pred.InstructionBoundaries.back();
+    if (Change == 0)
+      Pred.Succs.pop_back();
+    if (Change == 1)
+      Pred.Succs[0] = Pred.Succs[1];
+    if (Change == 2)
+      Pred.Succs[0] = 8;
+    if (Change == 3)
+      Last.Immediate = Other.StartAddr;
+    if (Change == 4)
+      Bad.Blocks[2].StartAddr++;
+    if (Change == 5)
+      Bad.Blocks[2].Preds.clear();
+    if (Change == 6)
+      Last.DelaySlot = LowDelaySlot{};
+    if (Change == 7)
+      Last.ControlFlags |= LowInstructionControlFlag::InstructionGuard;
+    if (Change == 8)
+      Pred.Ops.back().Opcode = NdOp::BRANCH;
+    if (Change == 9)
+      Pred.Ops.back().Inputs[0] = NdVar::cst(0x3010, 8);
+    if (Change == 10)
+      Bad.Blocks[2].Preds.resize(limits::ir::kConstantRegisterCallOperations,
+                                 1);
+    EXPECT_TRUE(constantRegisterCallTargets(Bad).empty());
+  }
+}
+
 TEST(ConstantRegisterCall,
      PredecessorProofRejectsAlternateStateAndStaleValues) {
   for (unsigned Mutation = 0; Mutation != 15; ++Mutation) {

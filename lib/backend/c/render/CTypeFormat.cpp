@@ -1545,6 +1545,62 @@ llvm::SmallVector<const char *, 3> getArchIntrinsicHeaders(Arch TheArch) {
   return Headers;
 }
 
+void emitTargetCHeader(llvm::raw_ostream &OS, Arch TheArch,
+                       llvm::StringRef Header) {
+  // The ARM header set also serves scalar ACLE calls on Cortex-M. GCC
+  // rejects even an unused NEON include on a soft-float target.
+  const bool Neon = TheArch == Arch::ARM && Header == "arm_neon.h";
+  if (Neon)
+    OS << "#if defined(__ARM_NEON)\n";
+  OS << "#include <" << Header << ">\n";
+  if (Neon)
+    OS << "#endif\n";
+  if (TheArch != Arch::ARM || Header != "arm_acle.h")
+    return;
+  // GCC's ARM ACLE header can omit the barrier macros. Keep each original
+  // immediate and the compiler memory barrier, including on Thumb targets.
+  OS << "#if defined(__GNUC__) && !defined(__clang__)\n";
+  for (const char *Mnemonic : {"dmb", "dsb", "isb"})
+    OS << "#ifndef __" << Mnemonic << "\n#define __" << Mnemonic
+       << "(option) __asm__ volatile(\"" << Mnemonic
+       << " %0\" :: \"i\"(option) : \"memory\")\n#endif\n";
+  // ARM32 uses the same typed exclusive expressions as Clang. GCC lacks
+  // the builtins. Keep the two instructions separate: a CAS retry loop
+  // would hide an observed store failure. Capture each operand once and
+  // prevent the status register from aliasing the input or the address.
+  OS << R"c(#if defined(__ARM_FEATURE_LDREX) && !defined(__cplusplus)
+#define __neverd_arm_exclusive(op, ptr, instruction) __extension__ ({ \
+    unsigned int __neverd_arm_out; \
+    _Static_assert(sizeof(*(ptr)) == 1 || sizeof(*(ptr)) == 2 || sizeof(*(ptr)) == 4, "exclusive width"); \
+    if (sizeof(*(ptr)) == 1) { instruction(op "b"); } \
+    else if (sizeof(*(ptr)) == 2) { instruction(op "h"); } \
+    else { instruction(op); } \
+    __neverd_arm_out; })
+#define __neverd_arm_load_exclusive(op) __asm__ volatile(op " %0, [%1]" : "=&r"(__neverd_arm_out) : "r"(__neverd_arm_ptr) : "memory")
+#define __neverd_arm_store_exclusive(op) __asm__ volatile(op " %0, %1, [%2]" : "=&r"(__neverd_arm_out) : "r"(__neverd_arm_in), "r"(__neverd_arm_ptr) : "memory")
+#define __neverd_arm_load_x(op, ptr) __extension__ ({ __auto_type __neverd_arm_ptr = (ptr); \
+    (__typeof__(*__neverd_arm_ptr))__neverd_arm_exclusive(op, __neverd_arm_ptr, __neverd_arm_load_exclusive); })
+#define __neverd_arm_store_x(op, value, ptr) __extension__ ({ unsigned int __neverd_arm_in = (value); __auto_type __neverd_arm_ptr = (ptr); \
+    __neverd_arm_exclusive(op, __neverd_arm_ptr, __neverd_arm_store_exclusive); })
+#define __builtin_arm_ldrex(ptr) __neverd_arm_load_x("ldrex", ptr)
+#define __builtin_arm_strex(value, ptr) __neverd_arm_store_x("strex", value, ptr)
+#define __builtin_arm_ldaex(ptr) __neverd_arm_load_x("ldaex", ptr)
+#define __builtin_arm_stlex(value, ptr) __neverd_arm_store_x("stlex", value, ptr)
+#define __builtin_arm_clrex __neverd_arm_clrex
+#define __neverd_arm_clrex() __asm__ volatile("clrex" ::: "memory")
+#endif
+)c";
+  OS << "#endif\n";
+}
+
+bool isIntrinsicVectorName(llvm::StringRef Name) {
+#define NEVERD_C_HEADER_VECTOR(HeaderName, Bits)                               \
+  if (Name == HeaderName)                                                      \
+    return true;
+#include "neverd/backend/c/dialect/CHeaderNames.def"
+  return false;
+}
+
 void emitCIndent(llvm::raw_ostream &OS, int Level) {
   for (int I = 0; I < Level; ++I)
     OS << "    ";

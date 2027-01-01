@@ -22,6 +22,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -677,7 +678,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       (WordBytes == 4 || isMIPS(TargetArch) || isAVR(TargetArch) ||
        ProvenPair) &&
       HighRegister && RetVal && RetVal->Type &&
-      RetVal->Type->Size == WordBytes) {
+      RetVal->Type->Size == WordBytes &&
+      !isRegistrationDisplayRuntimeReturn(Med, CurOp.Addr)) {
     // A call after the high register's last write leaves what its callee
     // put there, which this function computed none of.
     ExprPtr High;
@@ -786,6 +788,15 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       RetVal->Type->Kind == NdTypeKind::Int &&
       Func.ReturnType->Size < RetVal->Type->Size)
     RetVal = sourceBitSlice(RetVal, 0, Func.ReturnType->Size);
+
+  // So is a result whose declaration makes it narrower than the register: a
+  // `bool` in AL has what an earlier value left there above it.
+  if (!UsesFPReturnReg && !Med.FPReturnViaX87 && DeclaredResultBytes &&
+      RetVal->Type && RetVal->Type->Kind == NdTypeKind::Int &&
+      DeclaredResultBytes < RetVal->Type->Size) {
+    RetVal = sourceBitSlice(RetVal, 0, DeclaredResultBytes);
+    Func.ReturnType = NdType::makeInt(DeclaredResultBytes, false);
+  }
 
   if (Med.FPReturnViaX87 && RetVal && RetVal->Type && Func.ReturnType &&
       RetVal->Type->Kind == NdTypeKind::Float &&

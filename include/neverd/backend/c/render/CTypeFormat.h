@@ -310,6 +310,14 @@ std::string renderX86InterruptAsm(
 llvm::SmallVector<const char *, 3> getArchIntrinsicHeaders(Arch TheArch);
 llvm::SmallVector<const char *, 3> getX86IntrinsicHeaders();
 llvm::SmallVector<const char *, 3> getARMIntrinsicHeaders();
+/// Include a header with the target's feature guards and compiler spellings.
+void emitTargetCHeader(llvm::raw_ostream &OS, Arch TheArch,
+                       llvm::StringRef Header);
+
+/// Whether those headers have a type \p Name, which a vector register holds.
+/// A program's record of the name is another type: a unit spells it by its
+/// tag, beside the header's typedef.
+bool isIntrinsicVectorName(llvm::StringRef Name);
 
 /// Emits \p Level levels of indentation (4 spaces each) to \p OS.
 void emitCIndent(llvm::raw_ostream &OS, int Level);

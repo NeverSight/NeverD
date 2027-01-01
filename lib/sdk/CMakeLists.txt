@@ -113,7 +113,8 @@ endif()
 # The instruction reference (resources/isa), embedded so a lookup reads no file
 # at run time. common.json holds the labels, categories and spelling notes
 # every reply uses; each other document is one instruction-set family.
-set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf)
+set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf
+    jvm dex python lua luajit luau luastack wasm cil avr m68k sparc xtensa)
 set(NEVERD_ISA_HELP_DIR "${CMAKE_CURRENT_BINARY_DIR}/isa")
 set(NEVERD_ISA_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
@@ -315,7 +316,14 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         set(CMAKE_REQUIRED_LINK_OPTIONS "LINKER:-fatal_warnings,-delay-lm")
         check_cxx_source_compiles("int main() { return 0; }" NEVERD_LINKER_HAS_DELAY_INIT)
         cmake_pop_check_state()
-        if(NEVERD_LINKER_HAS_DELAY_INIT)
+        # ld also writes the install name into the delay helper. Unlike
+        # LC_LOAD_DYLIB this copy cannot be relocated by install_name_tool.
+        get_target_property(_neverd_python_library Python3::Python IMPORTED_LOCATION)
+        if(_neverd_python_library)
+            execute_process(COMMAND otool -D "${_neverd_python_library}"
+                OUTPUT_VARIABLE _neverd_python_id)
+        endif()
+        if(NEVERD_LINKER_HAS_DELAY_INIT AND _neverd_python_id MATCHES "\n@rpath/")
             set(CMAKE_CXX_LINK_LIBRARY_USING_neverd_delay_init_SUPPORTED TRUE)
             set(CMAKE_CXX_LINK_LIBRARY_USING_neverd_delay_init "LINKER:-delay_library,<LIBRARY>")
             set(_neverd_python_host "$<LINK_LIBRARY:neverd_delay_init,Python3::Python>")

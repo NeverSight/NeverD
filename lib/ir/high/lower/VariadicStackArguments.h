@@ -18,6 +18,8 @@
 #include "neverd/Common.h"
 #include "neverd/ir/med/MedIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -38,6 +40,15 @@ class HighEntryStackOffsets;
 /// every step of every walk.
 class FunctionLookups;
 std::shared_ptr<FunctionLookups> functionLookups(const MedFunc &Func);
+
+/// Whether an Itanium call-site row begins at \p Address. A row with no
+/// landing pad still separates the setup from the call.
+bool startsCallSite(FunctionLookups &Lookups, va_t Address);
+
+/// How many leading registers of \p Registers a protected call to \p Target
+/// sets in its immediate predecessor. The call itself starts the next block.
+unsigned protectedArgumentPrefix(FunctionLookups &Lookups, va_t Target,
+                                 llvm::ArrayRef<uint64_t> Registers);
 
 /// The value a stack slot holds: the bytes from \p Byte of \p Value, which a
 /// store wider than a slot writes across several.

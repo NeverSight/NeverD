@@ -51,6 +51,8 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -86,16 +88,6 @@ static llvm::ConstantInt *rawIntegerConstant(llvm::LLVMContext &Context,
 // the constant classifiers and getVar avoid a linear block scan per query.
 //===----------------------------------------------------------------------===//
 
-// Pack a non-const MedVar's identity (Kind, Id, SSAVer) into the per-function
-// definition-index key.  Lossless: the 32-bit Id and SSAVer share the int64
-// .first, the small Kind enum is .second (never DenseMap's int sentinel).
-static std::pair<int64_t, int> medVarDefKey(const MedVar &V) {
-  return {static_cast<int64_t>(
-              (static_cast<uint64_t>(static_cast<uint32_t>(V.Id)) << 32) |
-              static_cast<uint32_t>(V.SSAVer)),
-          static_cast<int>(V.Kind)};
-}
-
 void MedLLVMEmitter::ensureDefPhiIndex() const {
   if (DefPhiIndexFor == CurMedFunc)
     return;
@@ -116,7 +108,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     UniqueBlockIds &= UniqueBlockIndex.emplace(Blk.Id, &Blk).second;
     for (const MedOp &Op : Blk.Ops) {
       if (!Op.Output.isConst())
-        DefIndex.try_emplace(medVarDefKey(Op.Output), &Op);
+        DefIndex.try_emplace(ssaValueKey(Op.Output), &Op);
       if (Op.CallSiteId) {
         auto [It, Inserted] =
             CallOperationIndex.try_emplace(Op.CallSiteId, &Op);
@@ -127,12 +119,12 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
       // index the address result this owner can prove, not its count/flags.
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (x86RepConstantAddressOutput(Op, Output, TargetArch))
-          DefIndex.try_emplace(medVarDefKey(Output), &Op);
+          DefIndex.try_emplace(ssaValueKey(Output), &Op);
     }
     for (const PhiNode &P : Blk.Phis) {
       PhiBlocks.try_emplace(&P, &Blk);
       if (!P.Output.isConst())
-        PhiIndex.try_emplace(medVarDefKey(P.Output), &P);
+        PhiIndex.try_emplace(ssaValueKey(P.Output), &P);
     }
   }
   for (const MedCallClobber &Clobber : CurMedFunc->CallClobbers) {
@@ -143,7 +135,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     if (Clobber.Value.isConst())
       continue;
     auto [It, Inserted] = CallClobberIndex.try_emplace(
-        medVarDefKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
+        ssaValueKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
     if (!Inserted)
       It->second.Ambiguous = true;
   }
@@ -154,7 +146,7 @@ MedLLVMEmitter::lookupCallClobber(const MedVar &V, bool RequireUnique) const {
   if (V.isConst())
     return nullptr;
   ensureDefPhiIndex();
-  const auto It = CallClobberIndex.find(medVarDefKey(V));
+  const auto It = CallClobberIndex.find(ssaValueKey(V));
   return It == CallClobberIndex.end() || (RequireUnique && It->second.Ambiguous)
              ? nullptr
              : It->second.First;
@@ -206,7 +198,7 @@ const MedOp *MedLLVMEmitter::lookupDef(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = DefIndex.find(medVarDefKey(V));
+  auto It = DefIndex.find(ssaValueKey(V));
   return It == DefIndex.end() ? nullptr : It->second;
 }
 
@@ -214,7 +206,7 @@ const PhiNode *MedLLVMEmitter::lookupPhi(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = PhiIndex.find(medVarDefKey(V));
+  auto It = PhiIndex.find(ssaValueKey(V));
   return It == PhiIndex.end() ? nullptr : It->second;
 }
 
@@ -636,53 +628,46 @@ bool MedLLVMEmitter::occurrenceHasAddressFragmentTaint(const MedVar &V) const {
   return AddressFragmentTaint.count(addressProvenanceVarKey(V)) != 0;
 }
 
-bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
-    const MedVar &SlotAddr, uint16_t StoredSize) const {
-  const auto Slot = canonicalFrameSlotKey(SlotAddr);
-  if (!Slot || StoredSize == 0 || stackSlotAddressEscapes(SlotAddr))
-    return false;
+static bool frameRangesOverlap(int64_t LeftOffset, uint16_t LeftSize,
+                               int64_t RightOffset, uint16_t RightSize) {
+  if (LeftSize == 0 || RightSize == 0)
+    return true;
+  // Ordered signed endpoints can be subtracted in unsigned space without
+  // overflow: even INT64_MIN..INT64_MAX has the exact UINT64_MAX distance.
+  // This keeps the alias proof portable to MSVC, which has no __int128.
+  if (LeftOffset <= RightOffset)
+    return static_cast<uint64_t>(RightOffset) -
+               static_cast<uint64_t>(LeftOffset) <
+           LeftSize;
+  return static_cast<uint64_t>(LeftOffset) -
+             static_cast<uint64_t>(RightOffset) <
+         RightSize;
+}
 
-  auto overlaps = [](int64_t LeftOffset, uint16_t LeftSize, int64_t RightOffset,
-                     uint16_t RightSize) {
-    if (LeftSize == 0 || RightSize == 0)
-      return true;
-    // Ordered signed endpoints can be subtracted in unsigned space without
-    // overflow: even INT64_MIN..INT64_MAX has the exact UINT64_MAX distance.
-    // This keeps the alias proof portable to MSVC, which has no __int128.
-    if (LeftOffset <= RightOffset)
-      return static_cast<uint64_t>(RightOffset) -
-                 static_cast<uint64_t>(LeftOffset) <
-             LeftSize;
-    return static_cast<uint64_t>(LeftOffset) -
-               static_cast<uint64_t>(RightOffset) <
-           RightSize;
-  };
-  auto readMayAliasStoredSlot = [&](const MedVar &ReadAddr, uint16_t ReadSize) {
-    if (!varMayBeFrameAddress(ReadAddr))
-      return false;
-    const auto ReadSlot = canonicalFrameSlotKey(ReadAddr);
-    if (!ReadSlot || ReadSlot->first != Slot->first)
-      // An uncanonical frame address or a different live-in root may alias
-      // after an unmodelled stack adjustment.  Lack of proof is not evidence
-      // that a fragment cannot escape.
-      return true;
-    return overlaps(Slot->second, StoredSize, ReadSlot->second, ReadSize);
-  };
-
-  // The exemption is sound only when every reload of the slot has a complete
-  // all-path source proof.  Otherwise a fragment store on one branch and an
-  // uninitialized/partially-aliased path on another could make the may-flow
-  // disappear from the function-wide taint graph and escape after the join.
+template <typename Check>
+bool MedLLVMEmitter::checkFrameReads(bool IncludeEscapes, Check Visit) const {
   if (!CurMedFunc)
     return false;
+
+  // Only a plain LOAD can have a reaching-store proof. A null operation
+  // denotes another observer, including an atomic read or an escape.
+  const auto Observe = [&](const MedVar &Address, uint16_t Size,
+                           const MedOp *Load = nullptr) {
+    return !varMayBeFrameAddress(Address) ||
+           Visit(canonicalFrameSlotKey(Address), Size, Load);
+  };
+  if (IncludeEscapes)
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (const auto &Arg : Call.Args)
+        if (!Observe(Arg, 1))
+          return false;
   for (const MedBlock &Block : CurMedFunc->Blocks)
     for (const MedOp &Op : Block.Ops) {
-      if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
-        continue;
-      if (!readMayAliasStoredSlot(Op.Inputs[0], Op.Output.Size))
-        continue;
-      std::vector<MedVar> Sources;
-      if (!collectFrameReloadSources(Op, Sources) || Sources.empty())
+      if (IncludeEscapes && Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          !Observe(Op.Inputs[1], 1))
+        return false;
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs >= 1 &&
+          !Observe(Op.Inputs[0], Op.Output.Size, &Op))
         return false;
     }
   for (const MedBlock &Block : CurMedFunc->Blocks)
@@ -712,14 +697,76 @@ bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
         AccessSize = static_cast<uint16_t>(Op.Inputs[3].ConstVal);
       else if (*AddressInput == 1 && Op.NumInputs > 2 && Op.Inputs[2].isConst())
         AccessSize = static_cast<uint16_t>(Op.Inputs[2].ConstVal);
-      if (readMayAliasStoredSlot(Op.Inputs[*AddressInput], AccessSize))
-        // collectFrameReloadSources deliberately models plain LOAD only.  A
-        // read/modify/write or exclusive read of the same slot can observe the
-        // fragment, so do not exempt its STORE until atomic reaching-memory
-        // flow has an equally complete all-path proof.
+      if (!Observe(Op.Inputs[*AddressInput], AccessSize))
         return false;
     }
   return true;
+}
+
+bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
+    const MedVar &SlotAddr, uint16_t StoredSize) const {
+  const auto Slot = canonicalFrameSlotKey(SlotAddr);
+  if (!Slot || StoredSize == 0 || stackSlotAddressEscapes(SlotAddr))
+    return false;
+
+  // A different root or an unknown address may alias the fragment.
+  // Every possible read needs an all-path source proof.
+  return checkFrameReads(
+      false, [&](const auto &Read, uint16_t Size, const MedOp *Load) {
+        if (Read && Read->first == Slot->first &&
+            !frameRangesOverlap(Slot->second, StoredSize, Read->second, Size))
+          return true;
+        std::vector<MedVar> Sources;
+        return Load && collectFrameReloadSources(*Load, Sources) &&
+               !Sources.empty();
+      });
+}
+
+void MedLLVMEmitter::retainExclusiveFrameReads(
+    std::set<const MedOp *> &Loads) const {
+  if (Loads.empty())
+    return;
+  const auto Width = getTargetRegInfo(TargetArch).PointerSize;
+  std::map<med_llvm::SlotKey, const MedOp *> Slots;
+  for (auto *Load : Loads)
+    if (auto Slot = canonicalFrameSlotKey(Load->Inputs[0]))
+      Slots.try_emplace(*Slot, Load);
+  Loads.clear();
+  if (Slots.empty() ||
+      Slots.begin()->first.first != Slots.rbegin()->first.first)
+    return;
+
+  // Every candidate is one word on the same stack. Look up overlapping
+  // words in offset order. A second read at the same offset also removes
+  // the first, independently of the order in which they occur.
+  std::set<const MedOp *> Seen;
+  const auto Check = [&](const auto &Read, uint16_t Size, const MedOp *Load) {
+    if (!Read || !Size || Read->first != Slots.begin()->first.first)
+      return false;
+    const auto Overlaps = [&](const auto &Item) {
+      return frameRangesOverlap(Item.first.second, Width, Read->second, Size);
+    };
+    auto It = Slots.lower_bound(*Read);
+    while (It != Slots.begin() && Overlaps(*std::prev(It)))
+      --It;
+    while (It != Slots.end() && Overlaps(*It)) {
+      if (It->second != Load) {
+        It = Slots.erase(It);
+        continue;
+      }
+      Seen.insert(Load);
+      ++It;
+    }
+    return !Slots.empty();
+  };
+  if (!checkFrameReads(true, Check))
+    return;
+  for (const auto &[Slot, Load] : Slots) {
+    std::vector<MedVar> Sources;
+    if (Seen.count(Load) && collectFrameReloadSources(*Load, Sources) &&
+        !Sources.empty())
+      Loads.insert(Load);
+  }
 }
 
 bool MedLLVMEmitter::rejectEscapingAddressFragment(
@@ -788,7 +835,7 @@ MedLLVMEmitter::getPhiIncomingConstant(const MedVar &V, uint16_t OutputSize,
                                        llvm::IRBuilder<> &Builder) {
   assert(V.isConst() && "PHI constant materializer requires a constant");
   if (isExactAddressProvenance(V.Provenance))
-    return getVar(V, Builder);
+    return getVar(phiEdgeIdentity(V, OutputSize), Builder);
   return rawIntegerConstant(*Ctx, sizeToType(OutputSize), V.ConstVal);
 }
 

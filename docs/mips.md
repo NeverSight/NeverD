@@ -1515,13 +1515,33 @@ remains the default for r19 and r20 inputs.
   GOT import load retains its symbol through n32's sign extension. A static
   GNU GOT with a single GP and no TLS can supply the initial address of a
   writable callback object. The call reads the object's current pointer.
-  In n32 HighC, an indirect call through a mutable pointer can lose a
-  forwarded incoming integer argument when its prototype is unknown.
-  Retaining the DWARF caller and function-pointer types preserves that
-  argument in the tested Release 2, 3, 5 and 6 programs.
-  A local GOT cell can also contain a rounded 64 KiB page address outside
-  the mapped image. Source conversion reports a proved load of such a cell
-  when the page and its displacement lack relocatable storage identity.
+  On o32, n32 and n64, a retained R_MIPS_32 or R_MIPS_64 relocation
+  can identify a read-only word that holds the address of a callback
+  object. The word must name the defined object exactly and have a single
+  relocation. An initializer that identifies a local function then
+  supplies argument evidence for calls through the object or its fields.
+  The call still uses the pointer loaded at run time. On n32 the address
+  calculation applies the field displacement to the sign-extended word.
+  A writable local word in the primary dynamic GOT can initially point
+  to a relocated callback variable or a table of callbacks. A constant
+  nonzero displacement needs one ELF object covering the whole field.
+  The call passes at least the initial local routine's integer arguments.
+  Extra arguments prepared for a replacement routine survive.
+  Both loads remain in the program. A complete C unit can define local
+  GOT words beside the dynamic resolver when all accesses stay within
+  the separately identified objects. A table of adjacent callback words
+  retains shared storage when each word relocates to a known definition
+  or is a zero word without a relocation, import or runtime owner.
+  A later store can install a callback into an initially empty field.
+  Without a binding or a prototype, an indirect call through a mutable
+  pointer can lose a forwarded incoming integer argument in High or LLVM
+  source. Retaining the DWARF caller and function-pointer types preserves
+  that argument in the tested n32 Release 2, 3, 5 and 6 programs.
+  A local GOT cell in a static or dynamically linked image can also hold
+  a rounded 64 KiB page address outside the mapped image. After the two
+  reserved words a dynamic GOT's local range ends at `DT_MIPS_LOCAL_GOTNO`.
+  Source conversion reports a proved load of such a cell when the page
+  and its displacement lack relocatable storage identity.
   Scoped GP records cannot supply the image-wide GP proof.
 - On n32, a load or store through a sign-extended ELF32 symbol uses that
   symbol's 32-bit address when the program is relinked. Other uses of the
@@ -1742,9 +1762,20 @@ same low bits for the required alignment. For example, an aligned word at
 On MIPS64 the upper bits of a word operand must match its sign. A previous
 check of the same value, an explicit sign extension from a word or a scalar
 constant with those bits proves that condition. Calls and opaque intrinsics
-end the local proofs.
+end the local proofs. An unversioned register can yield a fresh unknown
+on each read and cannot carry a proof. HighIR and LLVM source emission
+share the word proof. Machine lifting still emits each check.
 
-At a join, HighIR checks every incoming value independently. Each must be
+A bitwise operation on proved words applies the same operation to bit
+31 and to every bit above it. This covers AND, OR, XOR and NOR. The
+result has its own address alignment. A full-width addition can carry
+out of the sign bit, so its result needs an independent check.
+
+The n32 epilogue may use `ADDIU` to restore SP. Its word check observes
+the bits of SP and leaves a private register save at `0(sp)` unobserved.
+An actual read of the saved bytes, even a narrower one, still counts.
+
+At a join, the proof checks each incoming value independently. Each must be
 a sign-extended scalar constant or the result of a sign extension in the
 matching predecessor, possibly copied into the destination register. This
 also covers a loop initialized with a word and updated by `ADDIU` on every
@@ -3957,6 +3988,14 @@ delay slots. It keeps loads and their possible faults. An earlier call, store,
 opaque effect, write to either register, or patch in either procedure prevents
 this inference. The final return must use the exact value produced by the
 transfer. A guessed entry or a synthetic fallthrough cannot establish it.
+
+For a conditional callback in an unframed classic ELF procedure, a delayed
+`jr $t9` can forward a full integer word when the call site has a fixed
+signature with register arguments. The jump captures `$t9` before the delay
+slot, while the callee sees arguments after the slot. The caller needs an
+independent function entry and unchanged SP and RA on every path. The check
+rejects a missing signature, a lost target snapshot or a narrowed return
+carrier. In particular, an n32 integer word still occupies eight bytes.
 
 Natural C record transport for o32, n32 and n64 is classified in
 `neverd/ir/MIPS/SourceRecordABI.h`. Each piece records its offset in the object,

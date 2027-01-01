@@ -515,12 +515,25 @@ TEST_P(MIPS16Pipeline,
               Options.SourceProjection = LLVM;
               Options.EmitDumpOutput = false;
               auto Result = Pipeline().run(*Image, Context, Options, &Debug);
-              if (Helper) {
-                EXPECT_FALSE(Result.Success);
-                EXPECT_NE(Result.Error.find("retain the native runtime helper"),
-                          std::string::npos)
-                    << Result.Error;
-                continue;
+              if (Closure || Helper) {
+                const auto Audit =
+                    llvm::find_if(Result.FunctionAudits, [](const auto &A) {
+                      return A.Entry == 0x101a0;
+                    });
+                ASSERT_NE(Audit, Result.FunctionAudits.end());
+                EXPECT_EQ(Audit->Disposition,
+                          PipelineFunctionDisposition::MedIRFailed);
+                EXPECT_TRUE(Audit->HasLowIR);
+                EXPECT_FALSE(Audit->HasMedIR);
+                EXPECT_FALSE(Audit->MedIRVerified);
+                EXPECT_NE(
+                    Audit->Diagnostic.find("retain the native runtime helper"),
+                    std::string::npos);
+                if (Helper) {
+                  EXPECT_FALSE(Result.Success);
+                  EXPECT_EQ(Audit->Diagnostic, Result.Error);
+                  continue;
+                }
               }
               if (BadHelper || FrameArgument || ExternalEscape ||
                   S == Surface::MachineLift) {
@@ -531,18 +544,6 @@ TEST_P(MIPS16Pipeline,
                   Result.CallEntryFloatingArguments.get().contains(0x10180));
               ASSERT_TRUE(Result.Success) << Result.Error;
               EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
-              if (Closure) {
-                const auto Audit =
-                    llvm::find_if(Result.FunctionAudits, [](const auto &A) {
-                      return A.Entry == 0x101a0;
-                    });
-                ASSERT_NE(Audit, Result.FunctionAudits.end());
-                EXPECT_EQ(Audit->Disposition,
-                          PipelineFunctionDisposition::MedIRFailed);
-                EXPECT_NE(
-                    Audit->Diagnostic.find("retain the native runtime helper"),
-                    std::string::npos);
-              }
               if (FloatingInput && Repeated) {
                 const auto CallerLow =
                     llvm::find_if(Result.LowFuncs, [](const auto &F) {

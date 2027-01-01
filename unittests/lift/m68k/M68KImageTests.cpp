@@ -20,6 +20,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/M68K/IntegerTrap.h"
 #include "neverd/lift/M68K/M68KRegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
@@ -155,6 +156,7 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
     ASSERT_NO_FATAL_FAILURE(render(R, Img, LLVM, Text));
     EXPECT_NE(Text.find(Expect.str()), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("no recovered semantics"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("neverd_m68k_load_field_byte"), std::string::npos)
         << Text;
     EXPECT_EQ(Text.find("neverd_m68k_store_field_byte"), std::string::npos)
@@ -166,7 +168,15 @@ void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
       EXPECT_EQ(Text.find("stack_storage"), std::string::npos) << Text;
       EXPECT_EQ(Text.find("frame_base"), std::string::npos) << Text;
     }
-    EXPECT_EQ(Text.find(">> 32"), std::string::npos) << Text;
+    // The callees in these examples return one word. A 64-bit shift
+    // elsewhere can be part of a memory bit-field operation.
+    for (const auto &Block : R.MedFuncs.front().Blocks)
+      for (const auto &Op : Block.Ops)
+        if (!Op.Dead &&
+            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL))
+          EXPECT_EQ(Op.Output.Size,
+                    getTargetRegInfo(Img.Arch).integerReturnWordBytes())
+              << Text;
     EXPECT_EQ(Text.find("(uint32_t)((uint64_t)(uintptr_t)"), std::string::npos)
         << Text;
     if (!Driver.empty()) {
@@ -348,7 +358,124 @@ TEST(M68KObject, StackArgumentsAndCalleeSavesSurviveTheCallLoop) {
   EXPECT_EQ(Regs.IntReturnReg2, m68k::data(1));
   EXPECT_EQ(Regs.integerReturnWordOffset(0), 4u);
   EXPECT_TRUE(Regs.isCallPreserved(m68k::data(2), 4));
-  verifySource(*Img, 0, 1, "next(");
+  const auto Driver = R"c(
+typedef __typeof__(SUBJECT(0)) word;
+word next(word accumulator, uint32_t remaining) {
+    return accumulator * remaining;
+}
+int main(void) {
+    uint32_t expected = 1;
+    for (unsigned n = 0; n <= 12; ++n) {
+        if (n) expected *= n;
+        if ((uint32_t)SUBJECT(n) != expected) return 1;
+    }
+    return 0;
+}
+)c";
+  verifySource(*Img, 0, 1, "next(", false, GuardCheck::None, Driver);
+}
+
+TEST(M68KObject, LoopCallsRequireEveryTargetRegisterToSurviveTheBody) {
+  // The preheader loads A3 = turn and A2 = flip. Each iteration passes
+  // the result of turn to flip, then repeats with the new word in D0.
+  // Replacing ROL.L #7,D0 with MOVEA.L D0,A2 changes even the first
+  // target of JSR (A2), despite A2 normally being callee-saved.
+  // MOVEA.L D0,A3 instead changes the target on the backedge. Without
+  // the selected leaves neither address has a preservation proof.
+  const auto Check = [](llvm::StringRef Word, bool Raw,
+                        bool CallerOnly = false) {
+    const bool Unproven = CallerOnly || Word != "ef98";
+    SCOPED_TRACE(Word.str());
+    SCOPED_TRACE(CallerOnly);
+    SCOPED_TRACE(Raw);
+    const auto YAML = llvm::formatv(R"(--- !ELF
+FileHeader: {{ Class: ELFCLASS32, Data: ELFDATA2MSB, Type: ET_EXEC, Machine: EM_68K, Entry: 0x1014 }
+ProgramHeaders:
+  - {{ Type: PT_LOAD, Flags: [ PF_R, PF_X ], VAddr: 0x1000, FirstSec: .text, LastSec: .text }
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    Address: 0x1000
+    AddressAlign: 2
+    Content: "202f00040a80812345674e75202f0004{0}4e7548e73030202f0014760fc6af0018671e740047f90000100c45f9000010002f004e932f004e925282508fb68266f04cdf0c0c4e75"
+Symbols:
+  - {{ Name: flip, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1000, Size: 12 }
+  - {{ Name: turn, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x100c, Size: 8 }
+  - {{ Name: start, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1014, Size: 52 }
+)",
+                                    Word)
+                          .str();
+    auto Img = loadObject(YAML);
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    if (Raw) {
+      // Use exactly the linked bytes, with the same entry points and ABI
+      // but no ELF container, symbols or relocation records.
+      constexpr size_t Bytes = 12 + 8 + 52;
+      const auto *Code = Img->readVA(0x1000, Bytes);
+      ASSERT_NE(Code, nullptr);
+      RawLoadOptions RawOptions;
+      RawOptions.TheArch = Arch::M68K;
+      RawOptions.Platform = BinaryFormat::ELF;
+      RawOptions.Base = 0x1000;
+      RawOptions.Entry = 0x1014;
+      RawOptions.AdditionalEntries = {0x1000, 0x100c};
+      Img =
+          RawLoader(RawOptions)
+              .loadBuffer(llvm::MemoryBufferRef(
+                  llvm::toStringRef(llvm::ArrayRef(Code, Bytes)), "loop.bin"));
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    }
+    for (bool LLVM : {false, true}) {
+      if (LLVM && Unproven)
+        continue;
+      SCOPED_TRACE(LLVM);
+      PipelineOptions Options;
+      if (CallerOnly)
+        Options.OnlyFunctionEntries = {0x1014};
+      Options.LiftMode = LLVM;
+      Options.SourceProjection = true;
+      Options.EmitDumpOutput = false;
+      llvm::LLVMContext Ctx;
+      auto R = Pipeline().run(*Img, Ctx, Options);
+      ASSERT_TRUE(R.Success) << R.Error;
+      unsigned Direct = 0, Indirect = 0;
+      for (const auto &F : R.MedFuncs)
+        if (F.Entry == 0x1014)
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (!Op.Dead) {
+                Direct += Op.Opcode == NdOp::CALL;
+                Indirect += Op.Opcode == NdOp::INDIR_CALL;
+              }
+      ASSERT_EQ(Direct + Indirect, 2u);
+      if (Unproven) {
+        EXPECT_EQ(Direct, 0u);
+        continue;
+      }
+      ASSERT_EQ(Direct, 2u);
+      std::string Text;
+      ASSERT_NO_FATAL_FAILURE(render(R, *Img, LLVM, Text));
+      source_call_execution_test::compileAndRun(Text + R"c(
+int main(void) {
+    uint32_t x = UINT32_C(0x9ABCDEF0), y = x;
+    for (unsigned i = 0; i < 32; ++i) {
+        if ((uint32_t)start(x, i) != y)
+            return 1;
+        y = (i & 15) == 15 ? x : ((y << 7) | (y >> 25)) ^ UINT32_C(0x81234567);
+    }
+    return 0;
+}
+)c",
+                                                {"-O2"});
+    }
+  };
+  for (bool Raw : {false, true}) {
+    Check("ef98", Raw);
+    Check("2440", Raw);
+    Check("2640", Raw);
+    Check("ef98", Raw, /*CallerOnly=*/true);
+  }
 }
 
 TEST(M68KObject, CallerRecoversThreeStackWordsAroundDirectTransfer) {
@@ -652,6 +779,30 @@ int main(void) {
                Driver);
 }
 
+TEST(M68KObject, TrapPredicateAcceptsOnlyAnArchitecturalFlag) {
+  MedOp Guard;
+  Guard.Opcode = NdOp::INTRINSIC;
+  Guard.addInput(MedVar::makeConst(uint64_t(Intrinsic::M68KTrapOverflow),
+                                   sizeof(Intrinsic)));
+  MedVar Flag;
+  Flag.Kind = MedVar::Flag;
+  Flag.TheArch = Arch::M68K;
+  Flag.RegOff = m68k::V;
+  Flag.Size = 1;
+  Guard.addInput(Flag);
+  EXPECT_TRUE(m68k::validTrap(Guard, Arch::M68K));
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::X86));
+
+  Guard.Inputs[1].RegOff = m68k::data(0);
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+  Guard.Inputs[1] = Flag;
+  Guard.Inputs[1].TheArch = Arch::X86;
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+  Guard.Inputs[1] = Flag;
+  Guard.Inputs[1].Size = 2;
+  EXPECT_FALSE(m68k::validTrap(Guard, Arch::M68K));
+}
+
 TEST(M68KObject, BoundsAndOverflowGuardsReachBothCOutputs) {
   // CHK.W D1,D0 and TRAPV after ADD.W D1,D0. Both functions return D0.
   for (bool Bounds : {false, true}) {
@@ -745,7 +896,26 @@ TEST(M68KObject, VariableMemoryFieldsReachBothSourceRoutes) {
   Options.Base = 0x1000;
   auto Img = RawLoader(Options).loadBuffer(buffer(Code));
   ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
-  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::StackOnly);
+  // A field confined to its first byte needs no target-width address
+  // arithmetic, so this also runs with a 64-bit host pointer.
+  const auto Driver = R"c(
+int main(void) {
+    for (unsigned width = 1; width <= 8; ++width) {
+        unsigned shift = 8 - width;
+        for (unsigned value = 0; value <= UINT8_MAX; ++value) {
+            uint8_t bytes[] = {0x52, value, 0x71};
+            uint8_t changed = value ^ (UINT8_MAX << shift);
+            uint32_t field = SUBJECT(bytes + 1, width);
+            if (field != (uint32_t)(changed >> shift) ||
+                bytes[0] != 0x52 || bytes[1] != changed || bytes[2] != 0x71)
+                return 1;
+        }
+    }
+    return 0;
+}
+)c";
+  verifySource(*Img, Options.Base, 2, "arg1", true, GuardCheck::StackOnly,
+               Driver);
 }
 
 TEST(M68KObject, CompareSwapKeepsAnAtomicUpdateAndTheObservedByte) {
@@ -924,6 +1094,77 @@ TEST(M68KRaw, ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots) {
                       [&](const Symbol &S) { return S.Addr == Base + Offset; }),
         1);
   }
+}
+
+TEST(M68KRaw, ExplicitEntryOutlivesTheTrialDecode) {
+  // A short main followed by a separate straight-line function whose RTS
+  // lies beyond the trial decode used for speculative function starts.
+  std::vector<uint8_t> Code = {0x70, 0x01, 0x4e, 0x75};
+  constexpr unsigned Adds = 512;
+  for (unsigned I = 0; I < Adds; ++I)
+    Code.insert(Code.end(), {0x52, 0x80}); // ADDQ.L #1,D0
+  Code.insert(Code.end(), {0x4e, 0x75});
+
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Base = 0x1000;
+  const va_t Other = Options.Base + 4;
+  Options.AdditionalEntries = {Other};
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+
+  PipelineOptions Opts;
+  Opts.DeferMedIR = true;
+  Opts.EmitDumpOutput = false;
+  auto Entry =
+      std::find_if(Img->Symbols.begin(), Img->Symbols.end(),
+                   [&](const auto &S) { return S.IsFunc && S.Addr == Other; });
+  ASSERT_NE(Entry, Img->Symbols.end());
+  ASSERT_FALSE(Entry->IsBoundaryGuess);
+  for (bool Guess : {false, true}) {
+    SCOPED_TRACE(Guess);
+    if (Guess)
+      Entry->IsBoundaryGuess = true;
+    llvm::LLVMContext Ctx;
+    auto Result = Pipeline().run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    auto Found =
+        std::find_if(Result.FunctionAudits.begin(), Result.FunctionAudits.end(),
+                     [&](const auto &A) { return A.Entry == Other; });
+    if (Guess) {
+      EXPECT_EQ(Found, Result.FunctionAudits.end());
+      continue;
+    }
+    ASSERT_NE(Found, Result.FunctionAudits.end());
+    EXPECT_EQ(Found->Disposition, PipelineFunctionDisposition::Accepted);
+    EXPECT_EQ(Found->LiftedInstructions, Adds + 1);
+    EXPECT_TRUE(Found->HasLowIR);
+  }
+}
+
+TEST(M68KRaw, StatedEntryStillNeedsACompleteInstruction) {
+  // MOVE.L #imm,D0 with neither word of the immediate mapped.
+  const uint8_t Code[] = {0x70, 0x01, 0x4e, 0x75, 0x20, 0x3c};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Base = 0x1000;
+  const va_t Other = Options.Base + 4;
+  Options.AdditionalEntries = {Other};
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  PipelineOptions Opts;
+  Opts.DeferMedIR = true;
+  Opts.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto Result = Pipeline().run(*Img, Ctx, Opts);
+  auto Found =
+      std::find_if(Result.FunctionAudits.begin(), Result.FunctionAudits.end(),
+                   [&](const auto &A) { return A.Entry == Other; });
+  ASSERT_NE(Found, Result.FunctionAudits.end());
+  EXPECT_EQ(Found->Disposition,
+            PipelineFunctionDisposition::RejectedIncomplete);
+  EXPECT_EQ(Found->DecodeFailures, std::vector<va_t>{Other});
+  EXPECT_FALSE(Found->HasLowIR);
 }
 
 TEST(M68KRaw, InvalidVectorsAndExplicitEntriesNeverFallBackToCode) {

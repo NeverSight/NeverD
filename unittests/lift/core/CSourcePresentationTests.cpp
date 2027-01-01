@@ -7,6 +7,7 @@
 /// Source presentation retains storage widths and decodes image text.
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/backend/c/OriginalImageSlotNotes.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -29,6 +30,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -663,6 +665,7 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
     Image.Arch = Architecture;
     Image.Format = BinaryFormat::ELF;
     Image.Bits = Bitness::Bits64;
+    Image.LoadsAtLinkAddress = true;
     Segment Data;
     Data.VA = 0x2000;
     // A one-character C string followed immediately by another string.
@@ -2912,6 +2915,44 @@ TEST(CSourcePresentation, WindowsOmittedWrapperReadsOnlyTheImportABI) {
   }
 }
 
+TEST(CSourcePresentation, OnlyTheWholeReturnedEnumTypesAnExtractedLocal) {
+  WindowsCallDebug Debug;
+  Debug.FS.Name = "readMode";
+  Debug.FS.ReturnType = NdType::makeNamedRecord("Mode", 4, true);
+  Debug.FS.ReturnType->FieldDisplayNames = {"Disabled", "Enabled"};
+  Debug.FS.ReturnType->FieldDisplayOffsets = {0, 1};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  for (const auto &[Offset, Width] :
+       {std::pair{0u, 4u}, std::pair{0u, 2u}, std::pair{1u, 4u}}) {
+    SCOPED_TRACE(::testing::Message() << Offset << "/" << Width);
+    auto Call = HighExpr::makeCall(Debug.FS.Name, Debug.FS.Addr, {});
+    Call->Type = NdType::makeInt(8, false);
+    auto Part = HighExpr::makeBinop(NdOp::SUBBYTES, Call,
+                                    HighExpr::makeConst(Offset, 4));
+    Part->Type = NdType::makeInt(Width, false);
+    HighFunc F;
+    F.Name = "report";
+    F.Entry = 0x1000;
+    F.ReturnType = NdType::makeVoid();
+    F.Body = {flowAssign(flowWord(2, Width), Part),
+              forwardingCall("report_value", 0x4000, {flowWord(2, Width)})};
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options, &Debug));
+    EXPECT_EQ(Source.find("    Mode t2;") != std::string::npos,
+              Offset == 0 && Width == 4)
+        << Source;
+    EXPECT_NE(Source.find("report_value(t2);"), std::string::npos) << Source;
+  }
+}
+
 TEST(CSourcePresentation, WindowsWrapperUsesDeclaredEnumNotAnIntegerGuess) {
   WindowsCallDebug Debug;
   auto Mode = NdType::makeNamedRecord("Mode", 4, true);
@@ -3760,6 +3801,90 @@ TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
     }
 }
 
+TEST(CSourcePresentation, APartialCodeSlotCanFitTheNextImageRange) {
+  constexpr va_t Slot = 0x8000;
+  constexpr unsigned Word = 8;
+  constexpr va_t Reach =
+      va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords;
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Section Table;
+  Table.VA = Slot - Reach;
+  Table.Size = Table.FileSz = Reach + 2 * Word;
+  Table.Flags = SegmentFlags::Readable;
+  Img.Sections.push_back(Table);
+  Segment Data;
+  Data.VA = Table.VA;
+  Data.Size = Data.FileSz = Table.Size;
+  Data.Flags = Table.Flags;
+  Data.Data.resize(Data.Size);
+  writePtr(Data.Data.data() + Reach, 0x1000, true);
+  writePtr(Data.Data.data() + Reach + Word, 0x2000, true);
+  Img.Segments.push_back(std::move(Data));
+  Img.CodePtrRelocSlots = {Slot, Slot + Word};
+  Symbol Next;
+  Next.Addr = Slot + Word;
+  Img.Symbols.push_back(Next);
+
+  const std::map<va_t, std::string> Definitions = {{0x1000, "visit_table"},
+                                                   {0x2000, "other_table"}};
+  const va_t Start = Table.VA;
+  EXPECT_TRUE(originalImageCodeSlotsNote(
+                  Img, nullptr, {Start, Start + Word - 1}, Word, Definitions)
+                  .empty());
+  // The third range holds exactly the first slot. The fourth would also
+  // include the second, but another object starts there.
+  EXPECT_EQ(originalImageCodeSlotsNote(
+                Img, nullptr,
+                {Start, Start + Word - 1, Start + Word, Start + 2 * Word}, Word,
+                Definitions),
+            "/* neverd.image-code: 0x8000=visit_table */\n");
+  // A final address near the top must not wrap the search window and
+  // hide the boundary between these objects.
+  Img.CodePtrRelocSlots.insert(InvalidVA - Word);
+  EXPECT_EQ(originalImageCodeSlotsNote(Img, nullptr,
+                                       {Start + 2 * Word, InvalidVA - Word},
+                                       Word, Definitions),
+            "/* neverd.image-code: 0x8000=visit_table */\n");
+
+  Img.CodePtrRelocSlots.erase(InvalidVA - Word);
+
+  // Both slots now fit. A section label can be skipped, but a first
+  // non-function symbol shadows any later function at the same address.
+  Symbol First = Symbol::makeFunc(0x1000, Word);
+  First.Name = "first_choice";
+  Symbol Marker = First;
+  Marker.Name = "section_label";
+  Marker.IsSection = true;
+  Symbol Alias = First;
+  Alias.Name = "later_choice";
+  Symbol Second = Symbol::makeFunc(0x2000, Word);
+  Second.Name = "second_choice";
+  Symbol Object;
+  Object.Addr = Second.Addr;
+  Img.Symbols = {Marker, First, Alias, Object, Second};
+  EXPECT_EQ(originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+            "/* neverd.image-code: 0x8000=first_choice */\n");
+  Img.Symbols = {Second, Marker, First, Alias};
+  EXPECT_EQ(
+      originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+      "/* neverd.image-code: 0x8000=first_choice 0x8008=second_choice */\n");
+  EXPECT_EQ(originalImageCodeSlotsNote(
+                Img, nullptr, {Slot}, Word,
+                {{First.Addr, ""}, {Second.Addr, "override_name"}}),
+            "/* neverd.image-code: 0x8008=override_name */\n");
+  // A relocation word can also contain a value at the top of the
+  // address space. Look it up like any other target.
+  First.Addr = InvalidVA - 1;
+  writePtr(Img.Segments.front().Data.data() + Reach, First.Addr, true);
+  Img.Symbols = {Second, First};
+  EXPECT_EQ(
+      originalImageCodeSlotsNote(Img, nullptr, {Slot}, Word),
+      "/* neverd.image-code: 0x8000=first_choice 0x8008=second_choice */\n");
+}
+
 TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   // A unit hands the runtime an object of the original image storage, a
   // Rust payload's vtable that `panic_with_hook` calls through: its unit
@@ -4337,9 +4462,14 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       Options.LLVMSources = &Sources;
       bool SawCodeIdentifier = false;
       Options.RecordDefinitions = [&](const std::vector<TypeRef> &Types) {
+        // This unit requests only spelled names. Each must reach the
+        // callback once, in lexical order, with or without a source map.
+        std::string Previous;
         for (auto Type : Types) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
+          EXPECT_LT(Previous, Type->SourceName);
+          Previous = Type->SourceName;
           SawCodeIdentifier |= Type->SourceName == "real_identifier";
           EXPECT_NE(Type->SourceName, "read_value");
           EXPECT_NE(Type->SourceName, "comment_record");

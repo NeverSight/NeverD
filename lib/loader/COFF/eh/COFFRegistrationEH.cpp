@@ -289,6 +289,12 @@ decodeDirectRegistrationLayout(const BinaryImage &Img,
     Site.Range.Begin += 2;
   }
   const bool IsCxx = Site.Identity.CxxFuncInfoVA != 0;
+  if (!IsCxx) {
+    size_t Work = 0;
+    if (auto Layout = registration_detail::decodeRealignedEH3RegistrationLayout(
+            Img, Site, Work))
+      return Layout;
+  }
   if (IsCxx)
     if (auto Layout =
             registration_detail::decodeFixedCxxRegistrationLayout(Img, Site))
@@ -601,8 +607,9 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
   // scope-table pointer for a function.  The thunks are code of the function
   // that installed the record, as FuncDetector treats them: a guess goes, and
   // a stated symbol stays as a label.
-  const std::set<va_t> Thunks = Img.ExceptionMetadata.registrationScopeThunks();
   const auto PointerRoles = getCheckedX86RegistrationPointerRoles(Img);
+  const auto Thunks = Img.ExceptionMetadata.registrationScopeThunks(
+      PointerRoles ? &PointerRoles->OutOfLineCallbacks : nullptr);
   llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
     return Sym.IsFunc && Sym.Origin == NameOrigin::Synthesized &&
            (Thunks.count(Sym.Addr) ||

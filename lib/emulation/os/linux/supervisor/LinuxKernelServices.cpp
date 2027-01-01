@@ -141,8 +141,28 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "kmalloc_large_node" || Name == "__kmalloc_large_node_noprof";
   const bool Large = Ordered || LargeNode || Name == "kmalloc_large" ||
                      Name == "__kmalloc_large_noprof";
-  if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+  const bool Spin = Name.starts_with("_raw_spin_") || isRWSpin(Name);
+  const bool Completion = Name == "complete" || Name == "complete_all" ||
+                          Name == "try_wait_for_completion" ||
+                          Name == "completion_done" || isCompletionWait(Name);
+  const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
+                       Name == "__seq_puts" || Name == "seq_putc";
+  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
+                      Name == "skb_pull" || Name == "skb_trim";
+  const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
+  const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
+  const bool Queue =
+      Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head" ||
+      Name == "__wake_up" || Name == "__wake_up_sync" ||
+      Name == "__wake_up_sync_key" || Name == "add_wait_queue" ||
+      Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
+      Name == "add_wait_queue_priority_exclusive" ||
+      Name == "remove_wait_queue" || Name == "init_wait_entry" ||
+      Name == "prepare_to_wait_event" || Name == "finish_wait";
+  if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
+      !KernelURBs::handles(Name) && Name != "seq_write" &&
+      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -190,6 +210,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "acpi_dev_get_first_match_dev",
                    "acpi_dev_get_next_match_dev"},
                   true)
+           .Cases({"__mutex_init", "mutex_init_generic", "mutex_lock",
+                   "mutex_unlock", "mutex_trylock", "mutex_is_locked",
+                   "mutex_lock_interruptible", "mutex_lock_killable"},
+                  true)
            .Cases({"__init_rwsem", "x86_match_cpu", "si_meminfo",
                    "acpi_walk_namespace", "kmem_cache_create",
                    "__kmem_cache_create", "kmem_cache_destroy",
@@ -219,16 +243,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "xa_destroy",
                    "idr_destroy",
                    "xa_find",
-                   "xa_find_after",
-                   "_raw_spin_lock",
-                   "_raw_spin_trylock",
-                   "_raw_spin_unlock",
-                   "_raw_read_lock",
-                   "_raw_read_trylock",
-                   "_raw_read_unlock",
-                   "_raw_write_lock",
-                   "_raw_write_trylock",
-                   "_raw_write_unlock"},
+                   "xa_find_after"},
                   true)
            .Cases({"debugfs_initialized", "debugfs_lookup",
                    "debugfs_lookup_and_remove", "debugfs_remove",
@@ -283,10 +298,12 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
         DriverPolicy->FirmwareDriversOnly)
       return Return(*DriverPolicy->FirmwareDriversOnly);
   }
+  if (Name == "seq_write")
+    return Return(appendSeqFile(*this, CPU, ABI, Name));
   // These helpers return void. In particular, do not publish a byte count.
-  if (DeviceLog || Name == "___drm_dbg" || Name == "__drm_dev_dbg" ||
-      Name == "seq_printf" || Name == "seq_puts" || Name == "__seq_puts" ||
-      Name == "seq_putc")
+  if (SeqText)
+    return appendSeqFile(*this, CPU, ABI, Name).takeError();
+  if (DeviceLog || Name == "___drm_dbg" || Name == "__drm_dev_dbg")
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
@@ -294,7 +311,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||
-      Name == "sysfs_emit_at" || Name == "seq_write")
+      Name == "sysfs_emit_at")
     return Return(print(CPU, ABI, Name));
   uint64_t Args[3];
   for (unsigned I = 0; I != 3; ++I) {
@@ -627,36 +644,29 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return rwsemCall(CPU, Info, Name, Args[0]);
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
-  if (Name == "skb_put" || Name == "skb_push" || Name == "skb_pull" ||
-      Name == "skb_trim") {
+  if (Packet) {
     auto Result = socketBufferCall(CPU, Name, Args[0], uint32_t(Args[1]));
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));
   }
-  if (Name == "skb_queue_head" || Name == "skb_queue_tail")
+  if (Enqueue)
     return socketQueueCall(CPU, Name, Args[0], Args[1]).takeError();
   if (Name == "skb_unlink")
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
-  if (Name == "skb_dequeue" || Name == "skb_dequeue_tail")
+  if (Dequeue)
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
-  if (Name == "complete" || Name == "complete_all" ||
-      Name == "try_wait_for_completion" || Name == "completion_done" ||
-      isCompletionWait(Name))
+  if (Completion)
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
-  if (Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head" ||
-      Name == "__wake_up" || Name == "__wake_up_sync" ||
-      Name == "__wake_up_sync_key" || Name == "add_wait_queue" ||
-      Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
-      Name == "add_wait_queue_priority_exclusive" ||
-      Name == "remove_wait_queue") {
-    auto Result = waitQueueCall(CPU, Name, Args[0], Args[1]);
-    if (Name == "add_wait_queue_priority_exclusive" ||
+  if (Queue) {
+    auto Result = waitQueueCall(CPU, Name, Args[0], Args[1], uint32_t(Args[2]));
+    if (Name == "prepare_to_wait_event" ||
+        Name == "add_wait_queue_priority_exclusive" ||
         (Name == "__wake_up" && WaitQueue && WaitQueue->WakeReturnsCount))
       return Return(std::move(Result));
     return Result.takeError();
   }
-  if (Name.starts_with("_raw_spin_") || isRWSpin(Name))
+  if (Spin)
     return spinCall(CPU, ABI, Name, Args[0]);
   if (Name == "ida_alloc_range" || Name == "ida_free" ||
       Name == "ida_destroy" || Name == "xa_destroy" || Name == "idr_destroy") {

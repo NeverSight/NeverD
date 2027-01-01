@@ -179,19 +179,48 @@ void StatedFunctions::add(va_t Entry, StatedFunction Function) {
     return;
   for (StatedArgument &Argument : Function.Arguments)
     Argument.Name = Argument.Name.copy(Names);
-  const auto [Known, New] =
-      Index.try_emplace(Entry, static_cast<uint32_t>(Functions.size()));
-  if (New)
+  const auto [Known, New] = Index.try_emplace(Entry);
+  if (New || Known->second.Shared) {
+    Known->second = {static_cast<uint32_t>(Functions.size())};
     Functions.push_back(std::move(Function));
-  else
-    Functions[Known->second] = std::move(Function);
+  } else {
+    Functions[Known->second.Slot] = std::move(Function);
+  }
+}
+
+bool StatedFunctions::share(va_t Entry, va_t Source) {
+  if (!isAddressKey(Entry) || !isAddressKey(Source))
+    return false;
+  const auto Known = Index.find(Source);
+  if (Known == Index.end() || Index.contains(Entry))
+    return false;
+  // Growing the index can invalidate Known.
+  Known->second.Shared = true;
+  const Location From = Known->second;
+  Index.try_emplace(Entry, From);
+  return true;
 }
 
 const StatedFunction *StatedFunctions::find(va_t Entry) const {
   if (!isAddressKey(Entry))
     return nullptr;
   const auto Known = Index.find(Entry);
-  return Known == Index.end() ? nullptr : &Functions[Known->second];
+  return Known == Index.end() ? nullptr : &Functions[Known->second.Slot];
+}
+
+unsigned fast::statedStackInset(const RegisterModel &Registers,
+                                const StatedFunction &Function, unsigned K,
+                                unsigned Bytes) {
+  const unsigned Inset = Registers.lowStackInset(Bytes);
+  if (!Inset)
+    return 0;
+  const uint64_t At = Registers.StackArgumentsAtEntry +
+                      uint64_t(K) * Registers.stackWord() + Inset;
+  for (const auto &Argument : Function.Arguments)
+    if (Argument.In == Place::Stack && Argument.At == At &&
+        Argument.Bytes == Bytes)
+      return Inset;
+  return 0;
 }
 
 std::optional<ArgumentShape>
@@ -214,7 +243,10 @@ fast::statedArguments(const RegisterModel &Registers,
         return std::nullopt;
       const uint32_t From = Argument.At - Registers.StackArgumentsAtEntry;
       const uint32_t K = From / Word;
-      if (From % Word != 0 || Argument.Bytes > Word || K >= 32 ||
+      if ((From % Word != 0 &&
+           (!llvm::isPowerOf2_32(Argument.Bytes) ||
+            From % Word != Registers.lowStackInset(Argument.Bytes))) ||
+          Argument.Bytes > Word || K >= 32 ||
           K >= fast::limits::kMaxStackArguments || ((Words >> K) & 1))
         return std::nullopt;
       Words |= uint32_t(1) << K;

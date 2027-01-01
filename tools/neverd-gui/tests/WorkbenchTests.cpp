@@ -69,6 +69,7 @@
 #include "TypeLibrariesView.h"
 #include "TypePickerDialog.h"
 #include "WindowFrame.h"
+#include "WorkbenchStyle.h"
 #include "WorkerCodes.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -140,6 +141,8 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyle>
+#include <QStyleOptionButton>
 #include <QStyleOptionViewItem>
 #include <QSysInfo>
 #include <QTabBar>
@@ -819,10 +822,10 @@ void checkOpenTypeView(QWidget &view, const QString &name, auto check) {
   const auto previous = theme.choice();
   const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
   const auto captures = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
-  for (const auto mode :
-       {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
-        Theme::Mode::HighContrastDark}) {
-    theme.setMode(mode);
+  for (const auto choice :
+       {Theme::Choice::Light, Theme::Choice::Dark, Theme::Choice::System,
+        Theme::Choice::HighContrastLight, Theme::Choice::HighContrastDark}) {
+    theme.setChoice(choice);
     check(theme);
     if (!captures.isEmpty()) {
       QCoreApplication::processEvents();
@@ -4083,6 +4086,10 @@ private slots:
       QVERIFY(field && list);
       auto *label = list->viewport()->findChild<QLabel *>();
       QVERIFY(label && label->property("emptyState").toBool());
+      auto *position = dialog->findChild<QLabel *>("commandPosition");
+      auto *description = dialog->findChild<QLabel *>("commandDescription");
+      if (palette)
+        QVERIFY(position && description);
       QVERIFY(!label->isVisible());
       field->setText(QStringLiteral("z_no_matching_command_9817"));
       QTRY_VERIFY(label->isVisible());
@@ -4090,13 +4097,16 @@ private slots:
       QVERIFY(label->testAttribute(Qt::WA_TransparentForMouseEvents));
       if (palette) {
         QVERIFY(!list->currentIndex().isValid());
+        QVERIFY(!position->isVisible() && !description->isVisible());
         QTest::keyClick(field, Qt::Key_Return);
         QVERIFY(dialog && dialog->isVisible());
       }
       field->clear();
       QTRY_VERIFY(!label->isVisible());
-      if (palette)
+      if (palette) {
         QVERIFY(list->currentIndex().isValid());
+        QVERIFY(position->isVisible() && description->isVisible());
+      }
       dialog->reject();
     }
   }
@@ -4175,7 +4185,7 @@ private slots:
     QTRY_COMPARE(commands->count(), 1);
     QTRY_VERIFY(palette->height() < full);
     QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
-    QVERIFY(commands->viewport()->height() >= row);
+    QTRY_COMPARE(commands->viewport()->height(), row);
     filter->clear();
     QTRY_COMPARE(palette->height(), full);
     QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
@@ -4259,6 +4269,8 @@ private slots:
     QCOMPARE(commands->verticalScrollBar()->maximum(), 0);
     // A translated or plugin title must not put a scrollbar over row 5.
     last->setText(QStringLiteral("Studio<Item>") + QString(96, 'W'));
+    const auto shortcut = QStringLiteral("Ctrl+Shift+9");
+    last->setData(SecondaryTextDelegate::SecondaryTextRole, shortcut);
     commands->doItemsLayout();
     QCOMPARE(commands->horizontalScrollBar()->maximum(), 0);
     QCOMPARE(commands->verticalScrollBar()->maximum(), 0);
@@ -4267,6 +4279,7 @@ private slots:
                     commands->viewport()->mapToGlobal(point));
     QApplication::sendEvent(commands->viewport(), &help);
     QTRY_VERIFY(QToolTip::text().contains("Studio&lt;Item&gt;"));
+    QVERIFY(QToolTip::text().contains(shortcut));
     QToolTip::hideText();
     QTest::keyClick(filter, Qt::Key_Up);
     QCOMPARE(commands->currentItem(), last);
@@ -4299,20 +4312,33 @@ private slots:
     QVERIFY(dialog);
     auto *commands = dialog->findChild<QListWidget *>();
     QVERIFY(commands && commands->currentIndex().isValid());
-    const auto selectedFill = [commands] {
-      const auto row = commands->visualRect(commands->currentIndex());
+    const auto margin = [commands](int index, bool leading) {
+      const auto row = commands->visualItemRect(commands->item(index));
       const auto image = commands->viewport()->grab().toImage();
-      // Sample the margin past the shortcut, not its glyphs.
-      const QPoint point(row.right() - 4, row.center().y());
+      const auto point = QStyle::visualPos(
+          commands->layoutDirection(), row,
+          QPoint(leading ? row.left() + 3 : row.right() - 4, row.center().y()));
       return image.pixelColor(point * image.devicePixelRatio());
     };
-    QCOMPARE(selectedFill(), theme.chrome("ListSelection"));
+    const auto mark = theme.chrome("RowIconNavigation");
+    // The pointer may highlight a second command. Return still runs the
+    // selected one, even before the list itself receives keyboard focus.
+    QTest::mouseMove(commands->viewport(),
+                     commands->visualItemRect(commands->item(1)).center());
+    QCOMPARE(margin(0, false), theme.chrome("ListSelection"));
+    QCOMPARE(margin(0, true), mark);
+    QVERIFY(margin(1, true) != mark);
     QCOMPARE(commands->palette().highlightedText().color(),
              theme.chrome("ListSelectionText"));
     commands->setFocus();
     QTest::keyClick(commands, Qt::Key_Down);
     QCOMPARE(commands->currentRow(), 1);
-    QCOMPARE(selectedFill(), theme.chrome("ListSelection"));
+    QCOMPARE(margin(1, false), theme.chrome("ListSelection"));
+    QCOMPARE(margin(1, true), mark);
+    QVERIFY(margin(0, true) != mark);
+    commands->setLayoutDirection(Qt::RightToLeft);
+    QTRY_COMPARE(margin(1, true), mark);
+    QCOMPARE(margin(1, false), theme.chrome("ListSelection"));
     QCOMPARE(qApp->palette().color(QPalette::Highlight),
              QColor(dark ? "#04395E" : "#0060C0"));
     dialog->reject();
@@ -4330,6 +4356,12 @@ private slots:
         QStringLiteral("commandCenter"));
     if (!center)
       QSKIP("This window draws no command center.");
+    const auto held = [center] {
+      const auto image = center->grab().toImage();
+      return image.pixelColor(QPoint(6, center->height() / 2) *
+                              image.devicePixelRatio()) ==
+             Theme::instance().chrome("TitleBarPressed");
+    };
     auto *bar = center->parentWidget();
     auto *assembly = bench.window->disassembly();
     QVERIFY(activateTestWindow(assembly->window()));
@@ -4338,6 +4370,9 @@ private slots:
     QTest::mouseClick(center, Qt::LeftButton);
     QPointer<QDialog> palette = visibleDialog("commandPalette");
     QVERIFY(palette);
+    QTest::mouseMove(palette, palette->rect().center());
+    QVERIFY(!center->isDown());
+    QVERIFY(held());
     const QRect dropped = palette->geometry();
     QCOMPARE(dropped.top(), bar->mapToGlobal(QPoint(0, bar->height())).y());
     QVERIFY(dropped.width() >= center->width());
@@ -4351,12 +4386,14 @@ private slots:
                    std::max(area.left(), area.right() + 1 - dropped.width())));
     palette->reject();
     QTRY_VERIFY(!palette);
+    QVERIFY(!held());
     QVERIFY(activateTestWindow(assembly->window()));
     assembly->focusContent();
     QTRY_VERIFY(assembly->listing()->hasFocus());
     bench.action(ActionId::OptionsPalette)->trigger();
     palette = visibleDialog("commandPalette");
     QVERIFY(palette);
+    QVERIFY(!held());
     auto *pane = bench.dockFor(assembly)->widget();
     QCOMPARE(palette->geometry().center(),
              pane->mapToGlobal(pane->rect().center()));
@@ -4841,6 +4878,39 @@ private slots:
         QDir().mkpath(captures);
         QVERIFY(dialog->grab().save(captures + "/shortcuts.png"));
       }
+      const auto index = tree->currentIndex().siblingAtColumn(1);
+      QCOMPARE(index.data().toString(), QStringLiteral(";, /"));
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES")) {
+        checkOpenTypeView(*dialog, "shortcuts", [](const Theme &) {});
+        dialog->setLayoutDirection(Qt::RightToLeft);
+        checkOpenTypeView(*dialog, "shortcuts-rtl", [](const Theme &) {});
+      }
+      // The punctuation binds two alternatives, not a single chord.
+      QStyleOptionViewItem option;
+      option.initFrom(tree);
+      option.widget = tree;
+      const auto size =
+          tree->itemDelegateForIndex(index)->sizeHint(option, index);
+      QVERIFY(size.width() > keyHintSize(option.fontMetrics, ";").width() +
+                                 keyHintSize(option.fontMetrics, "/").width());
+      QCOMPARE(index.data(Qt::ToolTipRole).toString(), index.data().toString());
+
+      // A scrolled column may have room for two caps while the viewport
+      // only shows one. Only then should a tooltip repeat the bindings.
+      const auto showHint = [&] {
+        const auto point =
+            option.rect.intersected(tree->viewport()->rect()).center();
+        QHelpEvent event(QEvent::ToolTip, point,
+                         tree->viewport()->mapToGlobal(point));
+        return tree->itemDelegateForIndex(index)->helpEvent(&event, tree,
+                                                            option, index);
+      };
+      option.rect = QRect(QPoint(), size);
+      QVERIFY(!showHint());
+      option.rect.moveLeft(tree->viewport()->width() - size.width() / 2);
+      QVERIFY(showHint());
+      QTRY_COMPARE(QToolTip::text(), index.data(Qt::ToolTipRole).toString());
+      QToolTip::hideText();
     });
     answer.start(10);
     bench.action(ActionId::OptionsShortcuts)->trigger();
@@ -5547,7 +5617,17 @@ private slots:
     const auto &theme = Theme::instance();
     QCOMPARE(status->palette().color(QPalette::WindowText),
              theme.chrome("FilterMatch"));
-    wrap->setChecked(false);
+    // Keep even a backwards selection ready to replace while adjusting a
+    // query with the pointer. Keyboard operation still belongs to the option.
+    const auto clickOption = [&](QAbstractButton *button) {
+      input->setSelection(1, -1);
+      QTest::mouseClick(button, Qt::LeftButton);
+      QVERIFY(input->hasFocus());
+      QCOMPARE(input->selectedText(), input->text().left(1));
+      QCOMPARE(input->cursorPosition(), 0);
+    };
+    QTRY_VERIFY(input->hasFocus());
+    clickOption(wrap);
     QTest::keyClick(input, Qt::Key_Return);
     QCOMPARE(status->text(), QStringLiteral("1 of 1"));
     auto *boundary = dialog->findChild<QLabel *>("findInViewBoundary");
@@ -5560,21 +5640,60 @@ private slots:
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QCOMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(boundary->text(), QStringLiteral("Start of search range"));
+    QVERIFY(input->accessibleDescription().contains(status->text()));
+    QVERIFY(input->accessibleDescription().contains(boundary->text()));
     dialog->layout()->activate();
-    QVERIFY(boundary->width() >= boundary->minimumSizeHint().width());
-    QVERIFY(!boundary->geometry().intersects(status->geometry()));
     QCOMPARE(previous->geometry(), buttonRow);
-    wrap->setChecked(true);
+    const auto direction = dialog->layoutDirection();
+    for (auto layout : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog->setLayoutDirection(layout);
+      const auto name =
+          dialog->isRightToLeft() ? "find-start-rtl" : "find-start";
+      checkOpenTypeView(*dialog, name, [&](const Theme &palette) {
+        dialog->layout()->activate();
+        QVERIFY(boundary->isVisible());
+        QCOMPARE(boundary->palette().color(QPalette::WindowText),
+                 palette.chrome("IconSearch"));
+        QCOMPARE(status->palette().color(QPalette::WindowText),
+                 palette.chrome("FilterMatch"));
+        QVERIFY(boundary->width() >= boundary->minimumSizeHint().width());
+        QVERIFY(!boundary->geometry().intersects(status->geometry()));
+        QCOMPARE(boundary->x() < status->x(), dialog->isRightToLeft());
+        // The count stays beside the leading margin even when the text
+        // itself reads in the other direction.
+        QVERIFY(status->width() <= status->sizeHint().width());
+        const auto leading = [dialog](QWidget *widget) {
+          return dialog->isRightToLeft() ? widget->geometry().right()
+                                         : widget->x();
+        };
+        QCOMPARE(leading(status), leading(caseSensitive));
+        if (palette.highContrast()) {
+          QCOMPARE(leading(close), leading(status));
+          return;
+        }
+        QStyleOptionButton option;
+        option.initFrom(close);
+        const auto caption =
+            close->style()
+                ->subElementRect(QStyle::SE_PushButtonContents, &option, close)
+                .translated(close->pos());
+        QCOMPARE(dialog->isRightToLeft() ? caption.right() : caption.left(),
+                 leading(status));
+      });
+    }
+    dialog->setLayoutDirection(direction);
+    clickOption(wrap);
     QVERIFY(!boundary->isVisible());
+    QVERIFY(!input->accessibleDescription().contains("Start of search range"));
     input->setText("V7");
     QTRY_VERIFY(status->text().contains(" of "));
-    caseSensitive->setChecked(true);
+    clickOption(caseSensitive);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
     QCOMPARE(status->palette().color(QPalette::WindowText),
              theme.chrome("IconSearch"));
     input->setText("int32");
     QTRY_VERIFY(status->text().contains(" of "));
-    words->setChecked(true);
+    clickOption(words);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
     // Broaden a failed search without clearing the query or changing wrap.
     wrap->setChecked(false);
@@ -5595,7 +5714,13 @@ private slots:
     input->setText("missing_term_exclusive_to_this_test");
     QTRY_COMPARE(status->text(), QStringLiteral("No matches"));
     QVERIFY(!relax->isVisible());
-    words->setChecked(true);
+    clickOption(words);
+    QVERIFY(relax->isVisible());
+    clickOption(relax);
+    QVERIFY(!relax->isVisible());
+    words->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(words, Qt::Key_Space);
+    QVERIFY(words->hasFocus());
     QVERIFY(relax->isVisible());
     input->clear();
     QVERIFY(!relax->isVisible());
@@ -5607,7 +5732,13 @@ private slots:
     input->setText("if (");
     QTRY_COMPARE(status->text(), QStringLiteral("1 of 1"));
     QCOMPARE(code->selectedText(), QStringLiteral("if ("));
-    close->setFocus(Qt::TabFocusReason);
+    auto *next = dialog->findChild<QPushButton *>("findInViewNext");
+    QVERIFY(next);
+    for (auto *button : {previous, close}) {
+      button->setFocus(Qt::TabFocusReason);
+      QVERIFY(button->hasFocus());
+      QVERIFY(next->isDefault());
+    }
     QTest::keyClick(close, Qt::Key_Return);
     QVERIFY(!dialog->isVisible());
   }
@@ -7150,12 +7281,22 @@ private slots:
     QVERIFY(fast->isEnabled());
     QVERIFY(!fast->isChecked());
     QTRY_VERIFY(optimization->isVisible());
-    // The toggles wait until they are on to take their command colors.
-    QCOMPARE(fast->icon().cacheKey(), toolIcon("source_fast").cacheKey());
-    QCOMPARE(layout->icon().cacheKey(), toolIcon("type_struct").cacheKey());
+    auto *assembly = view->findChild<QToolButton *>("codeAssemblyMode");
+    QVERIFY(assembly && assembly->isVisible() && !assembly->isChecked());
+    // The four peers share one resting ink. A checked glyph regains its
+    // command color without changing the padlock or any menu action.
+    for (const auto &[button, name] : {std::pair{fast, "source_fast"},
+                                       {assembly, "source_assembly"},
+                                       {layout, "source_stack"},
+                                       {optimization, "source_optimize"}}) {
+      const auto glyph = button->icon();
+      QVERIFY(!glyph.isNull());
+      QCOMPARE(glyph.cacheKey(), icon(name, IconUse::Mode).cacheKey());
+      const auto on = glyph.pixmap(16, QIcon::Normal, QIcon::On).toImage();
+      QCOMPARE(on, icon(name).pixmap(16).toImage());
+      QVERIFY(on != glyph.pixmap(16).toImage());
+    }
     QCOMPARE(lock->icon().cacheKey(), toolIcon("lock_open").cacheKey());
-    QCOMPARE(optimization->icon().cacheKey(),
-             icon("source_optimize").cacheKey());
     const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
     if (!captures.isEmpty())
       QVERIFY(fast->parentWidget()->grab().save(captures + "/code-tools.png"));
@@ -7423,6 +7564,9 @@ private slots:
 
 #ifdef TEST_REAL_WORKER
   void assemblyOnlyInTheOpenPseudocodeWindow() {
+    const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
+    QTranslator language;
+    const auto qm = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
     QTemporaryDir directory;
     QFile image(directory.filePath(QStringLiteral("assembly-only.bin")));
     QVERIFY(image.open(QIODevice::WriteOnly));
@@ -7460,11 +7604,45 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
     const auto source = code->allText();
     QVERIFY2(source.contains("return "), qPrintable(source));
+    if (!captures.isEmpty() && !qm.isEmpty()) {
+      // Exercise a live language change with an actual open F5 document.
+      const auto version = code->documentVersion();
+      QVERIFY(language.load(qm));
+      QVERIFY(QCoreApplication::installTranslator(&language));
+      QTRY_COMPARE(mode->text(), CodeView::tr("Assembly only"));
+      QCOMPARE(code->documentVersion(), version);
+      QCOMPARE(code->allText(), source);
+    }
+    const auto capture = [&](const QString &name) {
+      if (captures.isEmpty())
+        return;
+      bench.window->resize(1800, 900);
+      auto *bar = mode->parentWidget();
+      auto &theme = Theme::instance();
+      const auto previous = theme.choice();
+      const auto reset = qScopeGuard([&] { theme.setChoice(previous); });
+      for (auto choice :
+           {Theme::Choice::Dark, Theme::Choice::Light,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        theme.setChoice(choice);
+        theme.apply();
+        QCoreApplication::processEvents();
+        QVERIFY(bar->grab().save(captures + "/" + name + "-" +
+                                 Theme::choiceName(choice) + ".png"));
+        if (name == "code-tools")
+          QVERIFY(bench.window->grab().save(captures + "/f5-workbench-" +
+                                            Theme::choiceName(choice) +
+                                            ".png"));
+      }
+    };
+    capture("code-tools");
     QTest::mouseClick(mode, Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(
         code->complete() && code->representation() == "asm", OpenTimeoutMs);
     QVERIFY(!fast->isEnabled());
     QVERIFY(!CodeView::isSource(code->representation()));
+    capture("code-asm");
     QVERIFY2(code->allText().contains("__asm {"), qPrintable(code->allText()));
     QVERIFY(!code->allText().contains("return "));
     code->selectAddress(0x1000);
@@ -7541,6 +7719,100 @@ private slots:
     QVERIFY(code->cursorLineText().contains("effects unknown"));
     QVERIFY(code->allText().contains("mov eax, esi"));
     QVERIFY(!code->allText().contains("return;"));
+  }
+
+  void inlineAssemblyLabelsNavigateAndCopy() {
+    QTemporaryDir directory;
+    QFile image(directory.filePath(QStringLiteral("local-branch.bin")));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    // Only the jump, not the same number loaded into EAX, names the RET.
+    const auto bytes = QByteArray::fromHex("b80b10000085ff7402ffc0c3");
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    auto &defaults = SourceDefaults::instance();
+    const auto before = defaults.assemblySyntax();
+    const bool fast = defaults.fast();
+    const QScopeGuard restore([&] {
+      defaults.setAssemblySyntax(before);
+      defaults.setFast(fast);
+    });
+    defaults.setAssemblySyntax("intel");
+    defaults.setFast(false);
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    LoadOptions options;
+    options.loader = "binary";
+    options.processor = "x86_64";
+    options.platform = "windows";
+    options.entry = options.base = 0x1000;
+    bench.session.open(image.fileName(), options);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly();
+    listing->navigate(0x1000);
+    QTRY_COMPARE_WITH_TIMEOUT(listing->currentFunction(),
+                              std::optional<Address>(0x1000), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.codeView("source"), OpenTimeoutMs);
+    auto *view = bench.codeView("source");
+    auto *code = view->text();
+    QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+    const auto source = code->allText();
+    auto *mode =
+        view->findChild<QToolButton *>(QStringLiteral("codeAssemblyMode"));
+    QVERIFY(mode);
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm", OpenTimeoutMs);
+    const auto assembly = code->allText();
+    QVERIFY2(assembly.contains(
+                 "je loc_100B\n        inc eax\n    loc_100B:\n        ret"),
+             qPrintable(assembly));
+    QCOMPARE(assembly.count("loc_100B:"), 1);
+    bench.window->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(bench.window.get()));
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    code->selectAddress(0x1000);
+    QVERIFY(code->cursorLineText().contains("mov eax, 0x100b"));
+    QVERIFY(!code->addressLabel(QStringLiteral("loc_100B")));
+    QVERIFY(code->findText(QStringLiteral("loc_100B"), true));
+    QCOMPARE(code->currentToken(), QStringLiteral("loc_100B"));
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x1007));
+    const int branch = code->cursorLine();
+    const auto label = code->addressLabel(code->currentToken());
+    QVERIFY(label);
+    QCOMPARE(label->first, Address(0x100B));
+    QCOMPARE(label->second, branch + 2);
+    QCOMPARE(code->copyText(), QStringLiteral("loc_100B"));
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x1007));
+    QTest::keyClick(code, Qt::Key_Return);
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x100B));
+    QCOMPARE(code->cursorLine(), label->second);
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x100B));
+    QVERIFY(code->currentAddresses().isEmpty());
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x1007));
+    QTRY_COMPARE(code->cursorLine(), branch);
+    code->selectAddress(0x100B);
+    QCOMPARE(code->cursorLineText().trimmed(), QStringLiteral("ret"));
+    code->selectAll();
+    QCOMPARE(code->selectedText(), assembly.trimmed());
+
+    defaults.setAssemblySyntax("att");
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm-att", OpenTimeoutMs);
+    code->setCursorLine(0);
+    QVERIFY(code->findText(QStringLiteral(".Lloc_100B"), true));
+    QCOMPARE(code->currentToken(), QStringLiteral(".Lloc_100B"));
+    QTest::mouseDClick(code->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       code->cursorViewportRect().center());
+    QTRY_VERIFY(code->cursorLineText().contains(".Lloc_100B:"));
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x100B));
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "source", OpenTimeoutMs);
+    QCOMPARE(code->allText(), source);
+    QVERIFY(!code->addressLabel(QStringLiteral(".Lloc_100B")));
   }
 
   void fastOnUnmarkedArmMachO() {
@@ -7846,11 +8118,19 @@ private slots:
 
   void aSkippedFunctionDiscardsItsFastPreview() {
     QTemporaryDir directory;
+    bool preparing = false;
     Session session(QString::fromLocal8Bit(TEST_WORKER));
+    connect(&session, &Session::message, this, [&](const QString &text, int) {
+      if (text.contains(QLatin1String("fixture fast view preparing")))
+        preparing = true;
+    });
     session.setFastViews(true);
     const auto path = writeFixture(directory, "fast-preview.bin");
     session.open(path);
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // Wait for the replica to reach the fixture gate. Otherwise the exact
+    // page can arrive first and legitimately suppress the preview.
+    QTRY_VERIFY_WITH_TIMEOUT(preparing, OpenTimeoutMs);
     CodeText code(session);
     QSignalSpy declined(&code, &CodeText::fastDeclined);
     code.load(Base + 48, "fast");
@@ -8128,8 +8408,31 @@ private slots:
     QVERIFY(direction && disk && file);
     QTRY_VERIFY(!disk->text().isEmpty());
     QTRY_VERIFY(!file->text().isEmpty());
-    QVERIFY(!file->toolTip().isEmpty());
     const auto summary = file->text();
+    checkOpenTypeView(*bench.window, "workbench", [&](const Theme &theme) {
+      QCOMPARE(file->text(), summary);
+      QVERIFY(file->toolTip().contains("status-labels.bin"));
+      QVERIFY(
+          disk->toolTip().contains(QDir::toNativeSeparators(directory.path())));
+      QCOMPARE(direction->palette().color(QPalette::WindowText),
+               theme.chrome("StatusBarText"));
+      QCOMPARE(disk->palette().color(QPalette::WindowText),
+               theme.chrome("SecondaryText"));
+      QVERIFY(direction->font().weight() >= QFont::Medium);
+      QCOMPARE(direction->font().pointSizeF(), disk->font().pointSizeF());
+
+      // The short rule belongs to the capacity text, never a loose item
+      // that can outlive it while the bar displays a message.
+      for (auto layout : {Qt::LeftToRight, Qt::RightToLeft}) {
+        disk->setLayoutDirection(layout);
+        const auto pixels = disk->grab().toImage();
+        const int leading = disk->isRightToLeft() ? disk->width() - 1 : 0;
+        const int x = qRound(leading * pixels.devicePixelRatio());
+        QCOMPARE(pixels.pixelColor(x, pixels.height() / 2),
+                 theme.chrome("Separator"));
+      }
+      disk->unsetLayoutDirection();
+    });
     bar->showMessage("Saving");
     QTRY_VERIFY(!direction->isVisible() && !disk->isVisible());
     QVERIFY(file->isVisible());
@@ -15941,6 +16244,7 @@ private slots:
 
   void quickStartSharesWorkbenchReviewActions() {
     Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    Theme::instance().apply();
     bench.window->showQuickStart();
     QTRY_VERIFY(visibleQuickStart());
     auto *start = visibleQuickStart();
@@ -15950,6 +16254,11 @@ private slots:
     QVERIFY(menu && menu->parentWidget() == button);
     QCOMPARE(menu->actions(),
              bench.window->actions().menu("ReviewTools")->actions());
+    auto *source = bench.window->actions().menu("ReviewTools");
+    const auto title = source->title();
+    source->setTitle(QStringLiteral("Review files"));
+    QCOMPARE(button->accessibleName(), source->title());
+    source->setTitle(title);
     for (auto id : {ActionId::ViewObjectInspector, ActionId::FilePackageReview,
                     ActionId::FileCompare, ActionId::FileLineage}) {
       QVERIFY(menu->actions().contains(bench.action(id)));
@@ -18117,6 +18426,9 @@ private slots:
     const auto geometry = list->geometry();
     list->setCurrentRow(1);
     QTRY_VERIFY(pickFile->isVisible());
+    auto *missing = buttonNamed(&start, QStringLiteral("&Previous"));
+    QVERIFY(missing);
+    QCOMPARE(missing->accessibleDescription(), pickFile->text());
     QCOMPARE(list->geometry(), geometry);
     QVERIFY(!pickFile->accessibleName().isEmpty());
     QCOMPARE(pickFile->icon().cacheKey(), rowIcon("open").cacheKey());
@@ -18165,11 +18477,14 @@ private slots:
     auto *newFile = buttonNamed(&empty, QStringLiteral("&New"));
     auto *total = empty.findChild<QLabel *>(QStringLiteral("quickStartCount"));
     QVERIFY(history && newFile && total);
+    QCOMPARE(history->focusPolicy(), Qt::StrongFocus);
     QTest::keyClick(history, Qt::Key_Delete);
     QCOMPARE(total->text(), empty.locale().toString(1));
     QTest::keyClick(history, Qt::Key_Delete);
     QVERIFY(total->text().isEmpty());
     QVERIFY(newFile->isDefault());
+    QCOMPARE(history->focusPolicy(), Qt::NoFocus);
+    QVERIFY(!history->accessibleDescription().isEmpty());
   }
 
   void checkForUpdatesReopensAfterClosingTheModelessWindow() {
@@ -18309,24 +18624,18 @@ private slots:
         return {};
       }
     } french;
-    QCoreApplication::installTranslator(&french);
-    const auto restore =
-        qScopeGuard([&] { QCoreApplication::removeTranslator(&french); });
-    const auto pick = [](QWidget *) { return QString(); };
-
-    QuickStartDialog ignored(pick);
-    ignored.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&ignored));
-    QVERIFY(activateTestWindow(&ignored));
-    QTest::keyClick(&ignored, Qt::Key_G);
-    QVERIFY(ignored.isVisible());
-    QCOMPARE(ignored.start(), QuickStartDialog::Start::None);
-
-    QuickStartDialog dialog(pick);
+    QuickStartDialog dialog([](QWidget *) { return QString(); });
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     QVERIFY(activateTestWindow(&dialog));
-    QVERIFY(buttonNamed(&dialog, QStringLiteral("&Continuer")));
+    QVERIFY(buttonNamed(&dialog, QStringLiteral("&Go")));
+    QCoreApplication::installTranslator(&french);
+    const auto restore =
+        qScopeGuard([&] { QCoreApplication::removeTranslator(&french); });
+    QTRY_VERIFY(buttonNamed(&dialog, QStringLiteral("&Continuer")));
+    QTest::keyClick(&dialog, Qt::Key_G);
+    QVERIFY(dialog.isVisible());
+    QCOMPARE(dialog.start(), QuickStartDialog::Start::None);
     QTest::keyClick(&dialog, Qt::Key_C);
     QVERIFY(!dialog.isVisible());
     QCOMPARE(dialog.start(), QuickStartDialog::Start::Go);
@@ -18835,6 +19144,8 @@ private slots:
       auto *assembly = dialog->findChild<QComboBox *>("optionsInlineAssembly");
       auto *channel = dialog->findChild<QComboBox *>("optionsUpdateChannel");
       QVERIFY(theme && bytes && prefix && assembly && channel);
+      if (!qEnvironmentVariableIsEmpty("NEVERD_GUI_TEST_CAPTURES"))
+        checkOpenTypeView(*dialog, "general", [](const Theme &) {});
       for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
         dialog->setLayoutDirection(direction);
         dialog->resize(1, 1);
@@ -18930,6 +19241,10 @@ private slots:
         auto *sample = dialog->findChild<QWidget *>("appearancePreview");
         QVERIFY(sample && sample->isVisible());
         QVERIFY(!sample->accessibleName().isEmpty());
+        const auto directory = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+        if (!accept && !directory.isEmpty())
+          QVERIFY(dialog->grab().save(directory + "/options-" +
+                                      QTest::currentDataTag() + ".png"));
         if (!general) {
           const auto labels = dialog->findChildren<QLabel *>();
           QVERIFY(std::any_of(
@@ -19018,6 +19333,20 @@ private slots:
           const int original = bytes->value();
           bytes->setValue(original ? 0 : 3);
           QVERIFY(sample->grab().toImage() != addressed);
+          // The longest instruction has three bytes, but a wider column
+          // still moves the code in the listing.
+          bytes->setValue(3);
+          const auto three = sample->grab().toImage();
+          QTest::keyClick(bytes, Qt::Key_Up);
+          QCOMPARE(bytes->value(), 4);
+          QVERIFY(sample->grab().toImage() != three);
+          QTest::keyClick(bytes, Qt::Key_Down);
+          QCOMPARE(sample->grab().toImage(), three);
+          bytes->setValue(bytes->maximum());
+          const auto widest = sample->grab().toImage();
+          QTest::keyClick(bytes, Qt::Key_Down);
+          QVERIFY(sample->grab().toImage() != widest);
+          QCOMPARE(listing->opcodeBytes(), original);
           bytes->setValue(original);
           QVERIFY(!listing->showsPrefixes());
         }
@@ -19051,6 +19380,70 @@ private slots:
     input.show();
     QVERIFY(QTest::qWaitForWindowExposed(&input));
     QVERIFY2(input.width() >= 420, qPrintable(QString::number(input.width())));
+  }
+
+  void localTypeFilterKeepsFocusWhileBrowsing() {
+    Theme::instance().apply();
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "local-types.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.action(ActionId::ViewLocalTypes)->trigger();
+    auto *types = bench.window->findChild<LocalTypesView *>();
+    QVERIFY(types);
+    auto *filter = types->findChild<QLineEdit *>("localTypesFilter");
+    auto *list = types->findChild<QTreeView *>("localTypesList");
+    QVERIFY(filter && list);
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QTRY_VERIFY(filter->hasFocus());
+
+    const int width = list->columnWidth(2) + 24;
+    list->setColumnWidth(2, width);
+    filter->setText(QStringLiteral("list"));
+    QTRY_COMPARE(list->model()->rowCount(), 1);
+    checkOpenTypeView(*types, "local-types-match", [](const Theme &) {});
+    filter->setText(QStringLiteral("no_matching_type"));
+    QTRY_COMPARE(list->model()->rowCount(), 0);
+    checkOpenTypeView(*types, "local-types-empty", [](const Theme &) {});
+    auto *empty = list->viewport()->findChild<QLabel *>("localTypesNoMatch");
+    QVERIFY(empty && empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY(empty->testAttribute(Qt::WA_TransparentForMouseEvents));
+    QTest::keyClick(filter, Qt::Key_Down);
+    QVERIFY(filter->hasFocus() && !list->currentIndex().isValid());
+
+    filter->clear();
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QVERIFY(!empty->isVisible());
+    QTRY_COMPARE(list->currentIndex().row(), 0);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(list->currentIndex().row(), 1);
+    QCOMPARE(types->currentType(),
+             list->model()->index(1, 1).data().toString());
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(list->currentIndex().row(), 0);
+    QVERIFY(filter->hasFocus());
+    QTest::keyClicks(filter, QStringLiteral("list"));
+    QTRY_COMPARE(list->model()->rowCount(), 1);
+    QCOMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
+    QVERIFY(!empty->isVisible());
+    QCOMPARE(list->columnWidth(2), width);
+    QCOMPARE(filter->accessibleName(), filter->placeholderText());
+
+    // Filtering only by origin is still a search, not a file without types.
+    auto *origin = types->findChild<QComboBox *>("localTypesOrigin");
+    QVERIFY(origin);
+    filter->clear();
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    const int declared = origin->findData(QStringLiteral("user"));
+    QVERIFY(declared > 0);
+    origin->setCurrentIndex(declared);
+    QTRY_VERIFY(empty->isVisible());
+    QCOMPARE(list->model()->rowCount(), 0);
+    origin->setCurrentIndex(0);
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QVERIFY(!empty->isVisible());
+    QTest::keyClick(filter, Qt::Key_Tab);
+    QTRY_VERIFY(list->hasFocus());
   }
 
   void localTypesPageAndLocateBeyondTheFirstPage() {
@@ -19494,6 +19887,9 @@ private slots:
     QVERIFY(selected.contains("_LIST_ENTRY"));
     QVERIFY(evidence->topLevelItemCount() > 0);
     const QPersistentModelIndex first(evidence->model()->index(0, 0));
+    // Keep a width chosen by the reader while the palette changes.
+    const int bytesWidth = evidence->columnWidth(2) + 12;
+    evidence->setColumnWidth(2, bytesWidth);
     checkOpenTypeView(picker, "type-picker", [&](const Theme &theme) {
       QVERIFY(first.isValid());
       QCOMPARE(preview->text(), selected);
@@ -19503,7 +19899,16 @@ private slots:
           evidence->topLevelItem(evidence->topLevelItemCount() - 1);
       QCOMPARE(last->foreground(0).color(), theme.color(ColorRole::FitOutside));
       QCOMPARE(last->foreground(4).color(), theme.color(ColorRole::FitOutside));
+      QCOMPARE(evidence->columnWidth(2), bytesWidth);
+      // The high-contrast outline must not truncate the access or member.
+      for (int column : {3, 4}) {
+        const auto cell = evidence->indexFromItem(last, column);
+        QVERIFY(evidence->columnWidth(column) >=
+                evidence->sizeHintForIndex(cell).width());
+      }
     });
+    QVERIFY(list->property("readPanel").toBool());
+    QVERIFY(evidence->property("readPanel").toBool());
     filter->setText("no-such-type");
     QVERIFY(!apply->isEnabled());
     // First Return submits the pending search. A second one cannot apply
@@ -20333,6 +20738,7 @@ private slots:
         choices->viewport()->rect().intersects(choices->visualItemRect(uefi)));
     QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
     capture("rtl");
+    QVERIFY(choices->property("readPanel").toBool());
     QTest::keyClick(filter, Qt::Key_Return);
     QTRY_VERIFY(!dialog);
     QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
@@ -22182,6 +22588,26 @@ private slots:
         QCOMPARE(band.size(), size);
         QTest::mouseClick(&band, Qt::LeftButton, {}, swatch);
         QCOMPARE(jumps.size(), 0);
+        // A position preview identifies a class under the pointer, not a
+        // second selection. Even directly over the current position it
+        // has room for feedback in the lower gutter.
+        move({kNavigationBandMargin, kNavigationBandRowHeight / 2});
+        const auto cursor = band.grab().toImage();
+        const int tick = qRound(kNavigationBandMargin * ratio);
+        QCOMPARE(cursor.pixelColor(tick, gutter), theme.chrome("Text"));
+        QCOMPARE(cursor.pixelColor(tick, middle),
+                 before.pixelColor(tick, middle));
+        QCOMPARE(jumps.size(), 0);
+        if (const auto captures =
+                qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+            !captures.isEmpty()) {
+          const auto stem = captures + "/track-" + Theme::choiceName(choice) +
+                            (band.isRightToLeft() ? "-rtl" : "-ltr");
+          QVERIFY(before.save(stem + ".png"));
+          QVERIFY(preview.save(stem + "-legend.png"));
+          move({band.width() / 2, kNavigationBandRowHeight / 2});
+          QVERIFY(band.grab().save(stem + "-preview.png"));
+        }
         move(swatch);
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(&band, &leave);
@@ -24425,6 +24851,11 @@ private slots:
     auto *preview = dialog.findChild<ListingView *>("jumpPreview");
     QVERIFY(status && box && panes && preview);
     QCOMPARE(status->text(), QStringLiteral("1 / 1"));
+    QEvent language(QEvent::LanguageChange);
+    QApplication::sendEvent(&dialog, &language);
+    QCOMPARE(box->button(QDialogButtonBox::Ok)->text(), JumpDialog::tr("Jump"));
+    QCOMPARE(matches->currentRow(), 0);
+    QCOMPARE(target->text(), displayAddress(Base + 0x40, 16));
     QVERIFY(!input->toolTip().isEmpty());
     QCOMPARE(input->accessibleDescription(), input->toolTip());
     // At the width of a small dock the address and its position stay
@@ -24432,6 +24863,9 @@ private slots:
     for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       dialog.setLayoutDirection(direction);
       dialog.resize(340, 360);
+      QCOMPARE(status->alignment(),
+               QStyle::visualAlignment(direction,
+                                       Qt::AlignTrailing | Qt::AlignVCenter));
       QTRY_COMPARE(panes->orientation(), Qt::Vertical);
       QTRY_COMPARE(preview->width(), panes->width());
       QVERIFY(preview->height() > 0 && matches->height() > 0);
@@ -24466,6 +24900,9 @@ private slots:
     const auto height = [&] {
       return matches->visualItemRect(matches->currentItem()).height();
     };
+    const auto captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(dialog.grab().save(captures + "/jump-target.png"));
     panes->setSizes({520, 360});
     QTRY_VERIFY(matches->width() > 460);
     const int wide = height();
@@ -24561,7 +24998,9 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
-    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible(),
+    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible() &&
+                                 hint->text() ==
+                                     JumpDialog::tr("No destination found"),
                              OpenTimeoutMs);
     QVERIFY(!target->isVisible());
     // A valid address needs no matching name.
@@ -25498,19 +25937,35 @@ private slots:
       edit->setText(text);
       input->accept();
     };
-    const auto expression = QStringLiteral("0xFFFFFFFFFFFFFFFF");
+    const auto expression =
+        QStringLiteral("0xFFFF000000000000 | 0x0000FFFF00000000 | "
+                       "0x00000000FFFF0000 | 0x000000000000FFFF");
     evaluate(expression);
     QTRY_VERIFY(visibleDialog("calculatorResultDialog"));
-    auto *dialog = visibleDialog("calculatorResultDialog");
+    QPointer<QDialog> dialog = visibleDialog("calculatorResultDialog");
     QVERIFY(!dialog->isModal());
+    QVERIFY(QTest::qWaitForWindowActive(dialog));
     auto *formula = dialog->findChild<QLabel *>("calculatorExpression");
     QVERIFY(formula);
     QCOMPARE(formula->accessibleName(), expression);
+    QCOMPARE(formula->toolTip(), expression);
+    QVERIFY(formula->minimumSizeHint().width() <= formula->width());
     auto *feedback = dialog->findChild<QLabel *>("calculatorFeedback");
     QVERIFY(feedback && feedback->text().isEmpty());
     const auto maximum = std::numeric_limits<quint64>::max();
-    int right = -1;
-    const auto check = [&](const QString &id, const QString &value) {
+    struct CopyCase {
+      QString id;
+      QString value;
+      Qt::Key key;
+    };
+    const CopyCase cases[] = {
+        {"Hex", "FFFFFFFFFFFFFFFFh", Qt::Key_Space},
+        {"Decimal", QString::number(maximum), Qt::Key_Return},
+        {"Octal", QString::number(maximum, 8), Qt::Key_Enter},
+        {"Signed", "-1", Qt::Key_Return}};
+    int edge = -1;
+    QToolButton *last = nullptr;
+    for (const auto &[id, value, key] : cases) {
       auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
       auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
       QVERIFY(label && copy && !copy->accessibleName().isEmpty());
@@ -25519,19 +25974,46 @@ private slots:
       QVERIFY(copy->iconSize().width() <=
               ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize);
       QCOMPARE(label->text(), value);
-      if (right < 0)
-        right = label->geometry().right();
-      QCOMPARE(label->geometry().right(), right);
+      const int trailing = dialog->isRightToLeft() ? label->geometry().left()
+                                                   : label->geometry().right();
+      if (edge < 0)
+        edge = trailing;
+      QCOMPARE(trailing, edge);
       QVERIFY(!copy->geometry().intersects(label->geometry()));
-      QTest::keyClick(copy, Qt::Key_Space);
+      const auto position = copy->geometry();
+      const auto command = copy->accessibleName();
+      copy->setFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(copy->hasFocus());
+      QTest::keyClick(copy, key);
+      QVERIFY(dialog && dialog->isVisible());
       QCOMPARE(clipboardText(), value);
       QVERIFY(feedback->accessibleName().contains(value));
-      QVERIFY(dialog->isVisible());
-    };
-    check("Hex", "FFFFFFFFFFFFFFFFh");
-    check("Decimal", QString::number(maximum));
-    check("Octal", QString::number(maximum, 8));
-    check("Signed", "-1");
+      QCOMPARE(copy->accessibleName(), command);
+      QVERIFY(!copy->accessibleDescription().isEmpty());
+      QCOMPARE(copy->toolTip(), copy->accessibleDescription());
+      if (last) {
+        QVERIFY(last->accessibleDescription().isEmpty());
+        QCOMPARE(last->toolTip(), last->accessibleName());
+      }
+      dialog->layout()->activate();
+      QCOMPARE(copy->geometry(), position);
+      last = copy;
+    }
+    QVERIFY(last);
+    auto *octal = dialog->findChild<QToolButton *>("calculatorCopyOctal");
+    QVERIFY(octal);
+    checkOpenTypeView(*dialog, "calculator", [&](const Theme &) {
+      QTest::mouseClick(octal, Qt::LeftButton);
+      QCOMPARE(clipboardText(), QString::number(maximum, 8));
+      QVERIFY(last->accessibleDescription().isEmpty());
+      QVERIFY(!octal->accessibleDescription().isEmpty());
+      QVERIFY(octal->icon().pixmap(octal->iconSize()).toImage() !=
+              last->icon().pixmap(last->iconSize()).toImage());
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(octal->accessibleDescription().isEmpty(), 3000);
+    QCOMPARE(octal->toolTip(), octal->accessibleName());
+    QCOMPARE(octal->icon().pixmap(octal->iconSize()).toImage(),
+             last->icon().pixmap(last->iconSize()).toImage());
     auto *output = bench.window->findChild<OutputWindow *>();
     QVERIFY(output);
     QTRY_VERIFY(output->findChild<QPlainTextEdit *>()->toPlainText().contains(
@@ -26316,10 +26798,23 @@ private slots:
     QVERIFY(empty && empty->isVisible());
     QCOMPARE(empty->text(), result->accessibleDescription());
     QVERIFY(result->toPlainText().isEmpty());
+    const auto hintFont = empty->font();
     result->setPlainText(QStringLiteral("{}"));
     QVERIFY(!empty->isVisible());
-    result->clear();
-    QVERIFY(empty->isVisible());
+    result->selectAll();
+    {
+      auto &theme = Theme::instance();
+      const auto font = theme.codeFont();
+      const auto restore = qScopeGuard([&] { theme.setCodeFont(font); });
+      theme.zoomCodeFont(3);
+      QCOMPARE(result->font().pointSizeF(), theme.codeFont().pointSizeF());
+      QCOMPARE(result->textCursor().selectedText(), QStringLiteral("{}"));
+      QVERIFY(result->accessibleDescription().isEmpty());
+      result->clear();
+      QVERIFY(empty->isVisible());
+      QCOMPARE(empty->font(), hintFont);
+      QCOMPARE(result->accessibleDescription(), empty->text());
+    }
     splitter->setSizes({160, 800});
     QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
     for (auto *action : bar->actions()) {

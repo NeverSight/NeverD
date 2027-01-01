@@ -824,10 +824,19 @@ RegistrationDisplay::filterValue(const std::vector<HighStmt> &Body, va_t Root,
   Frame.Frames = &Frames;
   Frame.PointersSlot = exceptionPointersSlot();
   Frame.IsPrivate = [&](int64_t Slot, const HighExpr &Written) {
-    if (isFilterTemporary(Slot, Root, false))
+    const uint64_t Size = Written.Type ? Written.Type->Size : Written.Var.Size;
+    const auto Private = [&](bool OrExceptArms) {
+      if (!Size || Size > UINT16_MAX || !llvm::isInt<32>(Slot))
+        return false;
+      for (unsigned I = 0; I < Size; ++I)
+        if (!isFilterTemporary(Slot + I, Root, OrExceptArms))
+          return false;
       return true;
-    if (!callsNamed(&Written, kExceptionCode) ||
-        !isFilterTemporary(Slot, Root, true))
+    };
+    if (Private(false))
+      return true;
+    if (Size != sizeof(uint32_t) || !callsNamed(&Written, kExceptionCode) ||
+        !Private(true))
       return false;
     Codes.insert(Slot);
     return true;
@@ -923,6 +932,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
   std::vector<StackRead> Read;
   const HighStmt *Reader = nullptr;
   bool HasStackVariable = false;
+  bool UnresolvedLoad = false;
   std::optional<int64_t> Lowest;
   bool FrameEscapes = false;
   size_t MostArguments = 0;
@@ -939,6 +949,7 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
         Read.push_back({*Word, *Word + Size, Reader});
         return;
       }
+      UnresolvedLoad = true;
     } else if (E->Kind != ExprKind::Const) {
       if (const auto Word = AddressOf(E)) {
         // A pointer reaches up from where it points, and the frame's own
@@ -1055,6 +1066,19 @@ void dropUnreadRegistrationStackWrites(HighFunc &Func,
       const int64_t Size = S.StoreVal->Type->Size;
       if (!Budget)
         break;
+      // A handler can restore the same local base as the protected path.
+      // After the two definitions join, AddressOf can miss the load.
+      // Keep every byte the installer saw read through either base, even
+      // if all other reads are covered by a later write in a finally.
+      if (UnresolvedLoad) {
+        const int64_t Slot = *Word - Frame;
+        if (Slot != static_cast<int32_t>(Slot))
+          continue;
+        const auto It =
+            Facts.FrameReads.lower_bound(static_cast<int32_t>(Slot));
+        if (It != Facts.FrameReads.end() && It->first < Slot + Size)
+          continue;
+      }
       if (!IsUnread(*Word, *Word + Size)) {
         if (&List == &Func.Body && ReusedInFinally(I, *Word))
           Dropped.insert(&S);

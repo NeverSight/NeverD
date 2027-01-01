@@ -777,6 +777,15 @@ static void trapArmsAsGuardClausesNested(std::vector<HighStmt> &Body,
 void invertSkipGotos(HighFunc &Func) { invertSkipGotos(Func, {}); }
 
 void invertSkipGotos(HighFunc &Func, const std::set<va_t> &DispatcherEntries) {
+  // A straight-line list has no arms to rewrite. Check every child list
+  // before omitting the label and variable-reader indexes.
+  if (std::all_of(Func.Body.begin(), Func.Body.end(), [](const HighStmt &S) {
+        return S.Kind != StmtKind::If && S.Kind != StmtKind::IfElse &&
+               S.Kind != StmtKind::Goto && S.Body.empty() &&
+               S.ElseBody.empty() && S.Cases.empty() && S.DefaultBody.empty() &&
+               S.EHClauseBodies.empty();
+      }))
+    return;
   const DispatcherEntryScope Dispatched(Func.Body, DispatcherEntries);
   const FunctionLabelScope Labels(Func.Body);
   // Exception wrap builds try bodies after structureIfElse. Drop sibling

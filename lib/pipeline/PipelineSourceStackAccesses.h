@@ -87,12 +87,12 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
 /// leaving it out (PipelineOptions::OmitRefusedFunctions).
 bool refusalFailsRun(const PipelineOptions &Options);
 
-/// Leave each refused function, by its index in Result.LowFuncs and
-/// Result.MedFuncs (which later stages pair by index), out of the run. Its
-/// audit records MedIRFailed with the diagnostic, which whole-unit output
-/// names; the other functions continue.
-void omitRefusedFunctions(PipelineResult &Result,
-                          const std::map<size_t, std::string> &Refused);
+/// Record each MedIR refusal by index in the paired LowFuncs and MedFuncs.
+/// A strict selection fails with the first diagnostic and keeps the LowIR.
+/// Otherwise omit the refused functions from both lists and continue.
+bool applyMedIRRefusals(PipelineResult &Result,
+                        const std::map<size_t, std::string> &Refused,
+                        bool FailsRun);
 
 /// Expose authenticated Go register/stack results through the caller-owned
 /// frame in the C routes. A stripped, ambiguous call is refused.

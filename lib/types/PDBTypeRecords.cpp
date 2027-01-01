@@ -120,7 +120,8 @@ uint32_t recordSize(const uint8_t *Record) {
 } // namespace
 
 PDBTypeRecords::PDBTypeRecords(const llvm::pdb::TpiStream &Tpi)
-    : First(Tpi.TypeIndexBegin()), Count(Tpi.getNumTypeRecords()) {
+    : First(Tpi.TypeIndexBegin()) {
+  const uint32_t Count = Tpi.getNumTypeRecords();
   const llvm::BinaryStreamRef Stream = Tpi.typeArray().getUnderlyingStream();
   // The file scatters the stream over its blocks.  A record that lies in one
   // piece is read where it is, and the stream puts the others together and
@@ -197,6 +198,7 @@ void PDBTypeRecords::readNamed() {
       Record.UniqueName = At.text();
     if (!At.ok())
       continue;
+    Record.Index = cv::TypeIndex(First + I);
     NamedRecords.push_back(Record);
     NamedPlaces[I] = static_cast<uint32_t>(NamedRecords.size());
   }

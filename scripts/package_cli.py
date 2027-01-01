@@ -704,16 +704,57 @@ def copy_python_runtime(destination_bin: Path, libraries: list[Path]) -> None:
         if framework and framework.is_dir():
             dest = destination_bin / framework.name
             if not dest.exists():
+                # The CLI embeds CPython. Tcl/Tk and tkinter are unused, and
+                # the python.org Tcl framework cannot be ad-hoc signed because
+                # it carries unsigned scripts beside the Mach-O image.
                 shutil.copytree(
                     framework, dest, symlinks=True,
                     ignore=shutil.ignore_patterns(
                         "test", "tests", "idlelib", "tkinter", "turtledemo",
-                        "__pycache__", "*.pyc"))
+                        "__pycache__", "*.pyc", "Tcl.framework", "Tk.framework",
+                        "_tkinter*"))
             continue
         if library.suffix in {".dylib", ".so"} or "python" in library.name.lower():
             target = destination_bin / library.name
             if not target.exists():
                 shutil.copy2(library, target)
+
+
+def macos_architectures(path: Path) -> list[str]:
+    lipo = shutil.which("lipo")
+    if not lipo:
+        return []
+    result = subprocess.run([lipo, "-archs", str(path)], capture_output=True, text=True)
+    if result.returncode:
+        return []
+    return result.stdout.split()
+
+
+def thin_macos_python_runtime(framework: Path, arch: str) -> None:
+    """Keep only the CLI target slice and drop images that cannot run on it."""
+    if not framework.is_dir():
+        return
+    lipo = shutil.which("lipo")
+    if not lipo:
+        raise SystemExit("lipo is required to thin the macOS Python runtime")
+    for path in sorted(framework.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        archs = macos_architectures(path)
+        if not archs:
+            continue
+        if arch not in archs:
+            path.unlink()
+            continue
+        if archs == [arch]:
+            continue
+        temporary = path.with_name(path.name + ".thin")
+        subprocess.run([lipo, "-thin", arch, str(path), "-output", str(temporary)],
+                       check=True, capture_output=True)
+        temporary.replace(path)
+    for path in sorted(framework.rglob("*"), reverse=True):
+        if path.is_symlink() and not path.exists():
+            path.unlink()
 
 
 def copy_python_support(prefix: Path, payload: Path) -> None:
@@ -805,8 +846,20 @@ def rewrite_linux(binary: Path) -> None:
     needed = run_text(["patchelf", "--print-needed", str(binary)]).split()
     if all(is_system_library(name) for name in needed):
         return
-    subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(binary)],
-                   check=False, capture_output=True)
+    # Preserve the desktop engine's private interpreter lookup order.
+    private = binary.name == "libneverd.so" and (binary.parent / "python/lib").is_dir()
+    priority = ["--force-rpath"] if private else []
+    subprocess.run(["patchelf", *priority, "--set-rpath", "$ORIGIN", str(binary)],
+                   check=private, capture_output=True)
+
+
+def runnable_on_host(binary: Path) -> bool:
+    """Cross-built ELF programs cannot run on a host with another machine type."""
+    identity = elf_identity(binary)
+    host = elf_host_machine()
+    if identity is None or host is None:
+        return True
+    return identity[1] == host
 
 
 def verify_standalone(payload: Path, platform_id: str) -> None:
@@ -820,6 +873,9 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
             raise SystemExit(f"packaged CLI is missing {program}")
     if (payload / "signature").exists() or (payload / "bin" / "signature").exists():
         raise SystemExit("CLI package must not include signature/")
+    for path in payload.rglob("*"):
+        if path.name in {"Tcl.framework", "Tk.framework"} or path.name.startswith("_tkinter"):
+            raise SystemExit(f"CLI package must not include unused Python GUI runtime {path}")
     banned_names = HARNESS_NAMES | {"neverd-gui", "neverd-gui.exe",
                                     "neverd-harness-gui", "neverd-harness-gui.exe",
                                     "NeverD.app"}
@@ -846,7 +902,8 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
             # neverd itself may use @loader_path in LC_LOAD_DYLIB without LC_RPATH.
             if not any("@loader_path" in dep or dep.startswith("@rpath/") for dep in deps):
                 pass
-    if platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK):
+    if (platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK)
+            and runnable_on_host(binary)):
         env = os.environ.copy()
         env.pop("DYLD_LIBRARY_PATH", None)
         env.pop("LD_LIBRARY_PATH", None)
@@ -945,6 +1002,8 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
     if python_libs:
         copy_python_runtime(dest_bin, python_libs)
+        if platform_id == "macos-arm64":
+            thin_macos_python_runtime(dest_bin / "Python.framework", "arm64")
     if python_libs or (source_bin / "sdk").is_dir() or (prefix / license).is_file():
         copy_python_support(prefix, payload)
 

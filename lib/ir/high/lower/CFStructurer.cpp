@@ -16,10 +16,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "CompareTreeSwitch.h"
-#include "MIPSAccessChecks.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
 #include "neverd/ir/med/MedDispatchSlots.h"
 

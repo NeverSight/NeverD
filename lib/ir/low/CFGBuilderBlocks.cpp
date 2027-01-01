@@ -19,6 +19,7 @@
 #include "X86/RegistrationSEHControl.h"
 #include "X86/RegistrationTryLevel.h"
 
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFCxxEpilogue.h"
@@ -39,6 +40,8 @@
 namespace neverd {
 
 static va_t runtimeFallthrough(const BinaryImage *Image, va_t PhysicalEnd) {
+  if (Image && Image->Arch == Arch::SPU && PhysicalEnd == spu::kLocalStoreBytes)
+    return 0;
   if (Image)
     if (const auto &Kernel = Image->AArch64LinuxKernel)
       if (const auto At = Kernel->ReplacementContinuations.find(PhysicalEnd);
@@ -127,6 +130,9 @@ void CFGBuilder::splitBlocks() {
       if (Insns.count(Addr + Rec.Size))
         BlockStarts.insert(Addr + Rec.Size);
     }
+    if (Rec.IsRet && !Rec.IsCond && !CurrentLandingPadRanges.empty() &&
+        unwindsIntoCurrentLandingPadBefore(Addr))
+      splitLandingPadRestore(Addr);
     // A link-producing transfer can publish the next instruction as a code
     // pointer. Like a conditional fallthrough, it needs a block identity.
     if ((Rec.IsBranch && Rec.IsCond) ||

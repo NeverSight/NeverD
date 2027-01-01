@@ -16,6 +16,14 @@ inline void makeRowShrinkable(QWidget &row) {
   row.setSizePolicy(QSizePolicy::Ignored, row.sizePolicy().verticalPolicy());
 }
 
+/// Between the tab strip and a document, use the same surface as the
+/// headings between a tab strip and a table.
+inline void makeDocumentHeader(QWidget &row) {
+  makeRowShrinkable(row);
+  row.setProperty("documentHeader", true);
+  row.setAttribute(Qt::WA_StyledBackground);
+}
+
 /// Makes \p label the status line under a docked view: a shrinkable row that
 /// the theme style sheet draws in the secondary text color, so the position it
 /// describes stays quieter than the view itself.

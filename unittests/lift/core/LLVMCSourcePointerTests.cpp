@@ -14,7 +14,9 @@
 
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/CSourceMap.h"
+#include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -24,6 +26,7 @@
 #include "llvm/Support/SourceMgr.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -53,6 +56,702 @@ public:
   }
   bool hasInfo() const override { return true; }
 };
+
+TEST(LLVMCSourcePointers, ConstructorAddressUsesTheFinalNestedMemberRead) {
+  // Projecting the constructor argument during declaration planning can
+  // precede the name of the snapshot taken before the field is cleared.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Ticket_ctor(i64, i64)
+    define i64 @fill_ticket(ptr %owner, i64 %slot) {
+      %child_at = getelementptr i8, ptr %owner, i64 8
+      %child = load i64, ptr %child_at
+      store i64 0, ptr %child_at
+      %base_at = add i64 %child, 8
+      %base_ptr = inttoptr i64 %base_at to ptr
+      %base = load i64, ptr %base_ptr
+      %offset = shl i64 %slot, 3
+      %address = add i64 %offset, %base
+      %ignored = call i64 @Ticket_ctor(i64 %address, i64 13)
+      ret i64 %slot
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Fn = Module->getFunction("fill_ticket");
+  rewrite_source::setOriginalVA(*Fn, 0x1000);
+
+  PointerContext Debug;
+  auto Word = NdType::makeInt(8, false);
+  auto Page = NdType::makeNamedRecord("Page", 16);
+  Page->FieldDisplayNames = {"first"};
+  Page->FieldDisplayOffsets = {8};
+  Page->FieldDisplayTypes = {Word};
+  auto Shelf = NdType::makeNamedRecord("Shelf", 16);
+  Shelf->FieldDisplayNames = {"page"};
+  Shelf->FieldDisplayOffsets = {8};
+  Shelf->FieldDisplayTypes = {NdType::makePtr(Page)};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "fill_ticket";
+  Signature.Params = {{"this", NdType::makePtr(Shelf)}, {"slot", Word}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.EmitIncludes = false;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, &Debug, nullptr, Fn));
+  EXPECT_NE(Text.find("->first"), std::string::npos) << Text;
+  std::string Program = R"c(
+#include <stdint.h>
+#define __fastcall
+typedef struct { uint64_t pad, first; } Page;
+typedef struct { uint64_t pad, page; } Shelf;
+)c" + Text + R"c(
+static uintptr_t address;
+void *Ticket_ctor(Ticket *p, ...) {
+  address = (uintptr_t)p;
+  return p;
+}
+int main(void) {
+  uint64_t data[4];
+  Page page = {0, (uintptr_t)data};
+  for (uint64_t i = 0; i < 4; ++i) {
+    Shelf shelf = {0, (uintptr_t)&page};
+    if (fill_ticket(&shelf, i) != i || shelf.page ||
+        address != (uintptr_t)&data[i]) return 1;
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program,
+                                              {Level, "-Werror=uninitialized"});
+}
+
+TEST(LLVMCSourcePointers, VariadicDebugParametersKeepTheMachineTail) {
+  // A call can be lifted with a concrete type for every occupied register.
+  // Only the named parameter precedes the ellipsis. The negative word must
+  // still reach va_arg as an entire machine word, not a default int.
+  for (bool Fixed : {false, true}) {
+    SCOPED_TRACE(Fixed);
+    llvm::LLVMContext Context;
+    llvm::Module Module("debug-tail", Context);
+    auto *I32 = llvm::Type::getInt32Ty(Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Signature = Fixed
+                          ? llvm::FunctionType::get(I64, {I32, I64, I64}, false)
+                          : llvm::FunctionType::get(I64, {I32}, true);
+    auto *Reader = llvm::Function::Create(
+        Signature, llvm::GlobalValue::ExternalLinkage, "read_tail", Module);
+    auto *Forward = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "forward_words", Module);
+    rewrite_source::setOriginalVA(*Reader, 0x2000);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Forward));
+    Builder.CreateRet(
+        Builder.CreateCall(Reader, {Builder.getInt32(7), Forward->getArg(0),
+                                    Builder.getInt64(-1)}));
+    PointerContext Debug;
+    auto &Function = Debug.Functions[0x2000];
+    Function.Addr = 0x2000;
+    Function.Name = "read_tail";
+    Function.Params = {{"tag", NdType::makeInt(4, false)}};
+    Function.ReturnType = NdType::makeInt(8, false);
+    Function.IsVariadic = true;
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("read_tail(uint32_t, ...)"), std::string::npos)
+        << Source;
+    const std::string Program = Source + R"c(
+#include <stdarg.h>
+uint64_t read_tail(uint32_t tag, ...) {
+  va_list ap;
+  va_start(ap, tag);
+  uint64_t first = va_arg(ap, uint64_t);
+  uint64_t last = va_arg(ap, uint64_t);
+  va_end(ap);
+  return tag == 7 && last == UINT64_MAX ? first : 0;
+}
+int main(void) {
+  uint64_t word = UINT64_C(0x100000003);
+  return forward_words(word) != word;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
+TEST(LLVMCSourcePointers, VariadicHintsCannotEraseMachineParameters) {
+  enum class Form { Preserve, Missing, NonPlatform, Empty, Definition };
+  for (Form F : {Form::Preserve, Form::Missing, Form::NonPlatform, Form::Empty,
+                 Form::Definition}) {
+    SCOPED_TRACE(static_cast<unsigned>(F));
+    llvm::LLVMContext Context;
+    llvm::Module Module("machine-tail", Context);
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Reader = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64, I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "read_pair", Module);
+    rewrite_source::setOriginalVA(*Reader, 0x2000);
+    const bool Defined = F == Form::Definition;
+    if (Defined) {
+      llvm::IRBuilder<> Body(
+          llvm::BasicBlock::Create(Context, "entry", Reader));
+      Body.CreateRet(Reader->getArg(1));
+    }
+    auto *Forward = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "forward_pair", Module);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Forward));
+    Builder.CreateRet(
+        Builder.CreateCall(Reader, {Builder.getInt64(1), Forward->getArg(0)}));
+    PointerContext Debug;
+    auto &Function = Debug.Functions[0x2000];
+    Function.Addr = 0x2000;
+    Function.Name = "read_pair";
+    Function.ReturnType = NdType::makeInt(8, false);
+    Function.IsVariadic = true;
+    Function.PlatformConvention = F != Form::NonPlatform;
+    if (F != Form::Empty)
+      Function.Params.emplace_back("tag", Function.ReturnType);
+    if (F == Form::Missing) {
+      Function.Params.emplace_back("word", Function.ReturnType);
+      Function.Params.emplace_back("more", Function.ReturnType);
+    }
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    Options.PreserveLLVMFunctionTypes = F == Form::Preserve;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    if (!Defined) {
+      EXPECT_NE(Source.find("read_pair(uint64_t, uint64_t)"), std::string::npos)
+          << Source;
+      Source += R"c(
+uint64_t read_pair(uint64_t tag, uint64_t word) { return word; }
+)c";
+    }
+    Source += R"c(
+int main(void) {
+  uint64_t word = UINT64_C(0x100000003);
+  return forward_pair(word) != word;
+}
+)c";
+    source_call_execution_test::compileAndRun(Source, {"-O2"});
+  }
+}
+
+TEST(LLVMCSourcePointers, CheckedPrototypeOutranksASyntheticMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Envelope_assign(i64, i64)
+    define void @copy_payload(i64 %dst, i64 %src) {
+      %r = call i64 @Envelope_assign(i64 %dst, i64 %src)
+      ret void
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x2000];
+  auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Payload", 8));
+  Signature.Name = "Envelope_assign";
+  Signature.Params = {{"this", Pointer}, {"from", Pointer}};
+  Signature.ReturnType = Pointer;
+  Signature.PrototypeLibrary = "fixture-api";
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_EQ(Source.find("Envelope*"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+struct Payload { uint64_t word; };
+Payload *Envelope_assign(Payload *dst, Payload *src) {
+  dst->word = src->word;
+  return dst;
+}
+int main(void) {
+  Payload dst = {0}, src = {42};
+  copy_payload((uintptr_t)&dst, (uintptr_t)&src);
+  return dst.word != 42;
+}
+)c";
+  source_call_execution_test::compileAndRun(
+      Program, {"-O2", "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCSourcePointers, LiveMachineResultOutranksASyntheticVoidMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Parcel_dtor(ptr)
+    define i64 @pick_word(ptr %storage, i32 %enabled) {
+    entry:
+      %test = icmp ne i32 %enabled, 0
+      br i1 %test, label %read, label %done
+    read:
+      %word = call i64 @Parcel_dtor(ptr %storage)
+      br label %done
+    done:
+      %chosen = phi i64 [ %word, %read ], [ 0, %entry ]
+      %high = and i64 %chosen, -256
+      %result = or i64 %high, 7
+      ret i64 %result
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Drop = Module->getFunction("Parcel_dtor");
+  rewrite_source::setOriginalVA(*Drop, 0x2000);
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x2000];
+  Signature.Addr = 0x2000;
+  Signature.Name = "Parcel_dtor";
+  Signature.Params = {{"this", NdType::makePtr()}};
+  Signature.ReturnType = NdType::makeVoid();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (bool WithDebug : {false, true}) {
+    SCOPED_TRACE(WithDebug);
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options,
+                                    WithDebug ? &Debug : nullptr));
+    EXPECT_NE(Source.find("uint64_t Parcel_dtor("), std::string::npos)
+        << Source;
+    const std::string Program = Source + R"c(
+static int calls;
+uint64_t Parcel_dtor(void *p) {
+  ++calls;
+  return *(uint64_t *)p;
+}
+int main(void) {
+  uint64_t word = UINT64_C(0x1000000fe);
+  if (pick_word(&word, 0) != 7 || calls != 0) return 1;
+  return pick_word(&word, 1) != UINT64_C(0x100000007) || calls != 1;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Program, {Level});
+  }
+}
+
+TEST(LLVMCSourcePointers, AStoreThroughAConstRecordViewKeepsTheReadType) {
+  // The object is writable, but its owner exposes only a read-only view.
+  // Only the machine store needs a writable address. The other member
+  // remains readable through the original pointer.
+  auto Word = NdType::makeInt(8, false);
+  auto Slot = NdType::makeNamedRecord("Slot", 16);
+  Slot->FieldDisplayNames = {"serial", "state"};
+  Slot->FieldDisplayOffsets = {0, 8};
+  Slot->FieldDisplayTypes = {Word, Word};
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  auto View = NdType::makePtr(Slot);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "update_slot";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Slot { uint64_t serial, state; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Slot *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Slot", false}, {"Window", false}};
+      return Definitions;
+    };
+    enum class Access { Direct, Forwarded, Increment, LLVM };
+    for (Access Mode :
+         {Access::Direct, Access::Forwarded, Access::Increment, Access::LLVM}) {
+      SCOPED_TRACE(static_cast<int>(Mode));
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      if (Mode == Access::LLVM) {
+        llvm::LLVMContext Context;
+        llvm::SMDiagnostic Error;
+        auto Module = llvm::parseAssemblyString(R"(
+        target datalayout = "e-p:64:64"
+        define i64 @update_slot(ptr %window) {
+          %field = getelementptr i8, ptr %window, i64 8
+          %shown = load ptr, ptr %field
+          %state = getelementptr i8, ptr %shown, i64 8
+          store i64 29, ptr %state
+          %again = load ptr, ptr %field
+          %serial = load i64, ptr %again
+          ret i64 %serial
+        }
+      )",
+                                                Error, Context);
+        ASSERT_TRUE(Module) << Error.getMessage().str();
+        rewrite_source::setOriginalVA(*Module->getFunction("update_slot"),
+                                      0x1000);
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+      } else {
+        HighFunc Function;
+        Function.Name = Signature.Name;
+        Function.Entry = Signature.Addr;
+        Function.Params = {{"arg0", Word}};
+        Function.ReturnType = Word;
+        MedVar Arg;
+        Arg.Kind = MedVar::Param;
+        Arg.Id = 0;
+        Arg.Size = 8;
+        Arg.TheArch = Arch::X64;
+        auto Field =
+            HighExpr::makeBinop(NdOp::INT_ADD, HighExpr::makeVar(Arg, Word),
+                                HighExpr::makeConst(8, 8));
+        auto Shown = HighExpr::makeLoad(Field, Word);
+        auto Base = Shown;
+        if (Mode == Access::Forwarded) {
+          MedVar Cursor;
+          Cursor.Kind = MedVar::Temp;
+          Cursor.Id = 1;
+          Cursor.Size = 8;
+          Cursor.TheArch = Arch::X64;
+          Base = HighExpr::makeVar(Cursor, Word);
+          HighStmt Read;
+          Read.Kind = StmtKind::Assign;
+          Read.Dst = Base;
+          Read.Val = Shown;
+          Function.Body.push_back(std::move(Read));
+        }
+        HighStmt Store;
+        Store.Kind = StmtKind::Store;
+        Store.StoreAddr =
+            HighExpr::makeBinop(NdOp::INT_ADD, Base, HighExpr::makeConst(8, 8));
+        if (Mode == Access::Increment)
+          Store.StoreVal = HighExpr::makeBinop(
+              NdOp::INT_ADD, HighExpr::makeLoad(Store.StoreAddr, Word),
+              HighExpr::makeConst(21, 8));
+        else
+          Store.StoreVal = HighExpr::makeConst(29, 8);
+        Function.Body.push_back(std::move(Store));
+        HighStmt Return;
+        Return.Kind = StmtKind::Return;
+        Return.RetVal = HighExpr::makeLoad(Shown, Word);
+        Function.Body.push_back(std::move(Return));
+        ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+      }
+      EXPECT_NE(Source.find(Qualifiers + "struct Slot *shown;"),
+                std::string::npos)
+          << Source;
+      if (View->DisplayPointeeConst)
+        EXPECT_EQ(Source.find("->shown->state"), std::string::npos) << Source;
+      else
+        EXPECT_NE(Source.find("->shown->state"), std::string::npos) << Source;
+      if (View->DisplayPointeeConst && View->DisplayPointeeVolatile)
+        EXPECT_NE(Source.find("volatile Slot*"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("->shown->serial"), std::string::npos) << Source;
+      const std::string Program = Source + R"c(
+int main(void) {
+  struct Slot slot = {13, 8};
+  struct Window window = {1, &slot};
+  uint64_t result = update_slot(&window);
+  return result != 13 || slot.state != 29 || slot.serial != 13 ||
+         window.shown != &slot || window.count != 1;
+}
+)c";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(Program, {Level});
+    }
+  }
+}
+
+TEST(LLVMCSourcePointers, APrototypeParameterCannotHideALaterTypeName) {
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PointerContext Debug;
+    auto &Signature = Debug.Functions[0x2000];
+    auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Tile", 8));
+    auto Word = NdType::makeInt(8, false);
+    Signature.Name = "join_tiles";
+    Signature.Params = {{"Tile", Pointer}, {"Tile_2", Pointer}};
+    Signature.ReturnType = Word;
+    Signature.PrototypeLibrary = "fixture-api";
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    if (LLVM) {
+      llvm::LLVMContext Context;
+      llvm::SMDiagnostic Error;
+      auto Module = llvm::parseAssemblyString(R"(
+        target datalayout = "e-p:64:64"
+        declare i64 @join_tiles(i64, i64)
+        define i64 @try_tiles() {
+          %r = call i64 @join_tiles(i64 0, i64 0)
+          ret i64 %r
+        }
+      )",
+                                              Error, Context);
+      ASSERT_TRUE(Module) << Error.getMessage().str();
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    } else {
+      Signature.Addr = 0x2000;
+      HighFunc Function;
+      Function.Name = "try_tiles";
+      Function.Entry = 0x1000;
+      Function.ReturnType = Word;
+      HighStmt Return;
+      Return.Kind = StmtKind::Return;
+      Return.RetVal = HighExpr::makeCall(
+          Signature.Name, Signature.Addr,
+          {HighExpr::makeConst(0, 8), HighExpr::makeConst(0, 8)});
+      Return.RetVal->Type = Word;
+      Function.Body.push_back(std::move(Return));
+      ASSERT_TRUE(HighCEmitter().emit({Function}, OS, Options, &Debug));
+    }
+    EXPECT_NE(Source.find("join_tiles(Tile*"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("Tile* Tile,"), std::string::npos) << Source;
+    const std::string Program = Source + R"c(
+uint64_t join_tiles(Tile *left, Tile *right) {
+  return left == 0 && right == 0 ? UINT64_C(0x100000005) : 0;
+}
+int main(void) { return try_tiles() != UINT64_C(0x100000005); }
+)c";
+    source_call_execution_test::compileAndRun(Program, {"-O2"});
+  }
+}
+
+TEST(LLVMCSourcePointers, SyntheticMemberPointersReturnThroughTheMachineWord) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Crate_ctor(ptr)
+    declare i64 @Crate_assign(ptr, ptr)
+    define i64 @select_crate(ptr %slot, ptr %other, i32 %action) {
+    entry:
+      %test = icmp eq i32 %action, 0
+      br i1 %test, label %create, label %copy
+    create:
+      %created = call i64 @Crate_ctor(ptr %slot)
+      br label %done
+    copy:
+      %assigned = call i64 @Crate_assign(ptr %slot, ptr %other)
+      br label %done
+    done:
+      %chosen = phi i64 [ %created, %create ], [ %assigned, %copy ]
+      ret i64 %chosen
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("void* Crate_ctor("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("void* Crate_assign("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+struct Crate { uint64_t item; };
+static int calls;
+void *Crate_ctor(Crate *p, ...) {
+  ++calls; p->item = 5; return p;
+}
+void *Crate_assign(Crate *p, Crate *other) {
+  ++calls; p->item = other->item; return p;
+}
+int main(void) {
+  Crate first = {0}, second = {42};
+  if (select_crate(&first, &second, 0) != (uintptr_t)&first ||
+      first.item != 5 || calls != 1) return 1;
+  return select_crate(&first, &second, 1) != (uintptr_t)&first ||
+         first.item != 42 || second.item != 42 || calls != 2;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=int-conversion"});
+}
+
+TEST(LLVMCSourcePointers, AFieldAddressPassedToASyntheticConstructor) {
+  auto Word = NdType::makeInt(8, false);
+  auto Crate = NdType::makeNamedRecord("Crate", 16);
+  Crate->FieldDisplayNames = {"serial", "stock"};
+  Crate->FieldDisplayOffsets = {0, 8};
+  Crate->FieldDisplayTypes = {Word, Word};
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Name = "fill_crate";
+  Signature.Addr = 0x1000;
+  Signature.Params = {{"crate", NdType::makePtr(Crate)}};
+  Signature.ReturnType = Word;
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @Crate_ctor(ptr)
+    define i64 @fill_crate(ptr %crate) {
+      %first = getelementptr i8, ptr %crate, i64 0
+      %object = call i64 @Crate_ctor(ptr %first)
+      %serial = load i64, ptr %crate
+      ret i64 %serial
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("fill_crate"), 0x1000);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Crate { uint64_t serial, stock; };\n";
+    Definitions.Records = Definitions.Tags = {{"Crate", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_NE(Source.find("void* Crate_ctor("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void *Crate_ctor(struct Crate *p, ...) {
+  p->serial = 42;
+  return p;
+}
+int main(void) {
+  struct Crate crate = {7, 9};
+  return fill_crate(&crate) != 42 || crate.stock != 9;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program, {Level, "-Werror=incompatible-pointer-types"});
+}
+
+TEST(LLVMCSourcePointers, ASelectedMemberBodyOwnsItsDeclaration) {
+  for (bool Selected : {true, false}) {
+    SCOPED_TRACE(Selected);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"(
+      target datalayout = "e-p:64:64"
+      define void @Crate_dtor(ptr %item) {
+        store i64 29, ptr %item
+        ret void
+      }
+      define i64 @close_crate(ptr %item) {
+        call void @Crate_dtor(ptr %item)
+        %after = load i64, ptr %item
+        ret i64 %after
+      }
+    )",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    Module->getFunction("Crate_dtor")->addFnAttr(LLVMSourceBody);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    auto *Only = Selected ? Module->getFunction("close_crate") : nullptr;
+    ASSERT_TRUE(
+        LLVMCEmitter().emit(*Module, OS, Options, nullptr, nullptr, Only));
+    EXPECT_EQ(llvm::StringRef(Source).count("static void Crate_dtor("), 2u)
+        << Source;
+    const std::string Program = Source + R"(
+      int main(void) {
+        uint64_t item = 7;
+        return close_crate(&item) != 29 || item != 29;
+      }
+    )";
+    for (const char *Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-Werror=incompatible-pointer-types"});
+  }
+}
+
+TEST(LLVMCSourcePointers, TestTheRecordPointerBeforeReadingItsFirstMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @score(ptr %candidate) {
+      %absent = icmp eq ptr %candidate, null
+      br i1 %absent, label %skip, label %read
+    skip:
+      ret i64 17
+    read:
+      %value = load i64, ptr %candidate
+      ret i64 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Read = Module->getFunction("score");
+  rewrite_source::setOriginalVA(*Read, 0x1000);
+  PointerContext Debug;
+  const auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Result", 16);
+  Record->FieldDisplayNames = {"points", "round"};
+  Record->FieldDisplayOffsets = {0, 8};
+  Record->FieldDisplayTypes = {Word, Word};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "score";
+  Signature.Params = {{"candidate", NdType::makePtr(Record)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Types;
+    Types.Tags["Result"] = Types.Records["Result"] = false;
+    Types.Text = "struct Result { uint64_t points, round; };\n";
+    return Types;
+  };
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Read));
+  EXPECT_NE(Text.find("candidate->points"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("&candidate->points"), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + R"(
+    int main(void) {
+      Result present = {51, 6};
+      return score(0) != 17 || score(&present) != 51;
+    }
+  )",
+      {"-O2", "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
 
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
@@ -86,6 +785,8 @@ TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
     CEmitterOptions Options;
     Options.TheArch = Arch::X64;
     Options.RecordSourceName = [&](llvm::StringRef Tag) -> std::string {
+      // Only the containing record needs a type lookup for self->vtable.
+      EXPECT_NE(Tag, "vtable");
       if (Tag != "Box")
         return {};
       return Which == OtherSpecialization ? "fixture::Box<Other>"
@@ -129,6 +830,176 @@ TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
     )",
                                               {"-O2", "-fno-strict-aliasing"});
   }
+}
+
+// A program of list nodes that prints as C with its records defined.
+struct NodeProgram {
+  llvm::LLVMContext Context;
+  std::unique_ptr<llvm::Module> Module;
+  PointerContext Debug;
+  TypeRef Word = NdType::makeInt(8, true);
+  TypeRef Node = NdType::makeNamedRecord("Node", 16);
+  TypeRef State = NdType::makeNamedRecord("State", 16);
+  static constexpr const char *Definitions =
+      "struct Node { struct Node *next; int64_t value; };\n"
+      "struct State { struct State *global; struct Node *open; };\n";
+
+  explicit NodeProgram(const char *Assembly) {
+    llvm::SMDiagnostic Error;
+    Module = llvm::parseAssemblyString(Assembly, Error, Context);
+    EXPECT_TRUE(Module) << Error.getMessage().str();
+    Node->FieldDisplayNames = {"next", "value"};
+    Node->FieldDisplayOffsets = {0, 8};
+    Node->FieldDisplayTypes = {NdType::makePtr(Node), Word};
+    State->FieldDisplayNames = {"global", "open"};
+    State->FieldDisplayOffsets = {0, 8};
+    State->FieldDisplayTypes = {NdType::makePtr(State), NdType::makePtr(Node)};
+  }
+  ~NodeProgram() {
+    // The records name themselves.
+    Node->FieldDisplayTypes.clear();
+    State->FieldDisplayTypes.clear();
+  }
+
+  // The C of the function, declared to take one pointer and return a word.
+  std::string print(const char *Name, const char *Parameter, TypeRef Pointer) {
+    llvm::Function *Function = Module->getFunction(Name);
+    rewrite_source::setOriginalVA(*Function, 0x1000);
+    FunctionSym &Signature = Debug.Functions[0x1000];
+    Signature.Addr = 0x1000;
+    Signature.Name = Name;
+    Signature.Params = {{Parameter, std::move(Pointer)}};
+    Signature.ReturnType = Word;
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Written;
+      Written.Text = Definitions;
+      Written.Records = {{"Node", false}, {"State", false}};
+      Written.Tags = {{"Node", false}, {"State", false}};
+      return Written;
+    };
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr));
+    return Text;
+  }
+
+  static void run(const std::string &Program) {
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-fno-strict-aliasing", "-Werror=int-conversion",
+                    "-Werror=incompatible-pointer-types"});
+  }
+};
+
+// Behind a pointer to a record's pointer lies that pointer. It is no member
+// of the record, which would be read one pointer too early.
+TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @first_value(ptr %link) {
+      %node = load ptr, ptr %link
+      %address = getelementptr i8, ptr %node, i64 8
+      %value = load i64, ptr %address
+      store ptr null, ptr %link
+      ret i64 %value
+    }
+  )");
+  const std::string Text = Program.print(
+      "first_value", "link", NdType::makePtr(NdType::makePtr(Program.Node)));
+  EXPECT_EQ(Text.find("link->"), std::string::npos) << Text;
+  NodeProgram::run(Text + R"(
+    int main(void) {
+      Node only = {0, 73}, *list = &only;
+      return first_value(&list) != 73 || list;
+    }
+  )");
+}
+
+// A value that every way before it reads from one member prints as that read.
+// The member is a pointer, the value the integer the loads gave.
+TEST(LLVMCSourcePointers, AMemberReadOnEveryWayKeepsItsLoadsType) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    declare void @note(i64)
+    define i64 @last_value(ptr %state) {
+    entry:
+      %global = load i64, ptr %state
+      %base = inttoptr i64 %global to ptr
+      %place = getelementptr i8, ptr %base, i64 8
+      %same = icmp eq ptr %base, %state
+      store ptr null, ptr %state
+      br i1 %same, label %own, label %other
+    own:
+      call void @note(i64 1)
+      %first = load i64, ptr %place
+      br label %join
+    other:
+      call void @note(i64 2)
+      %second = load i64, ptr %place
+      br label %join
+    join:
+      %open = phi i64 [ %first, %own ], [ %second, %other ]
+      br label %walk
+    walk:
+      %node = phi i64 [ %open, %join ], [ %next, %walk ]
+      %pointer = inttoptr i64 %node to ptr
+      %next = load i64, ptr %pointer
+      %end = icmp eq i64 %next, 0
+      br i1 %end, label %done, label %walk
+    done:
+      %address = add i64 %node, 8
+      %field = inttoptr i64 %address to ptr
+      %value = load i64, ptr %field
+      ret i64 %value
+    }
+  )");
+  const std::string Text =
+      Program.print("last_value", "state", NdType::makePtr(Program.State));
+  EXPECT_NE(Text.find("->open"), std::string::npos) << Text;
+  NodeProgram::run(Text + R"(
+    static int64_t noted;
+    void note(uint64_t which) { noted = noted * 10 + which; }
+    int main(void) {
+      struct Node last = {0, 73}, first = {&last, 5};
+      State own = {&own, &first}, other = {&own, 0};
+      if (last_value(&other) != 73 || noted != 2)
+        return 1;
+      return last_value(&own) != 73 || noted != 21;
+    }
+  )");
+}
+
+// The bytes of a frame print as an array, whose address C converts to void *
+// alone. A header's parameter may point to anything.
+TEST(LLVMCSourcePointers, AHeadersPointerTakesTheBytesOfAFrame) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    declare double @strtod(ptr, ptr)
+    define i64 @number_length(ptr %text) {
+      %whole = alloca [8 x i8], align 8
+      %parts = alloca [16 x i8], align 8
+      %one = call double @strtod(ptr %text, ptr %whole)
+      %end = load i64, ptr %whole
+      %rest = inttoptr i64 %end to ptr
+      %second = getelementptr i8, ptr %parts, i64 8
+      %two = call double @strtod(ptr %rest, ptr %second)
+      %last = load i64, ptr %second
+      %begin = ptrtoint ptr %text to i64
+      %length = sub i64 %last, %begin
+      ret i64 %length
+    }
+  )");
+  const std::string Text = Program.print(
+      "number_length", "text", NdType::makePtr(NdType::makeInt(1, true)));
+  NodeProgram::run(Text + R"(
+    int main(void) {
+      static char text[] = "12.5 -7e1x";
+      return number_length((void *)text) != 9;
+    }
+  )");
 }
 
 TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {

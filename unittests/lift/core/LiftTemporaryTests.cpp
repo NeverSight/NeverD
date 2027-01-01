@@ -13,8 +13,12 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/symbolic/SymExec.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <algorithm>
 #include <array>
+#include <capstone/capstone.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -171,6 +175,160 @@ TEST(LiftTemporary, RefusesImplicitWritesWithoutDefinedValues) {
     std::vector<LowOp> Ops;
     EXPECT_THROW(D.liftForControlFlow(Unit, Ops), UnliftedInstruction);
     EXPECT_TRUE(Ops.empty());
+  }
+}
+
+TEST(LiftTemporary, X86ControlProbeLeavesFlagsToTheOrdinaryLift) {
+  constexpr uint8_t Cases[][2] = {
+      {0x01, 0xc8}, // add eax, ecx
+      {0x39, 0xc8}, // cmp eax, ecx
+      {0x85, 0xc0}, // test eax, eax
+      {0x31, 0xc0}, // xor eax, eax
+      {0xff, 0xc0}, // inc eax
+  };
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    D.setStrict(true);
+    for (const auto &Bytes : Cases) {
+      SCOPED_TRACE(Bytes[0]);
+      DecodedExecutionUnit Unit;
+      ASSERT_EQ(D.decodeUnitForLift(Bytes, sizeof(Bytes), 0x1000, Unit),
+                sizeof(Bytes));
+      std::vector<LowOp> Full, Probe, Again;
+      D.liftUnitToLow(Unit, Full);
+      D.liftForControlFlow(Unit, Probe);
+      D.liftUnitToLow(Unit, Again);
+      ASSERT_FALSE(Probe.empty());
+      ASSERT_LT(Probe.size(), Full.size());
+      EXPECT_EQ(Probe.front(), Full.front());
+      const auto WritesZF = [](const LowOp &Op) {
+        return Op.Output == NdVar::reg(x86reg::ZF, 1);
+      };
+      EXPECT_TRUE(std::any_of(Full.begin(), Full.end(), WritesZF));
+      EXPECT_FALSE(std::any_of(Probe.begin(), Probe.end(), WritesZF));
+      EXPECT_EQ(Full, Again);
+    }
+  }
+}
+
+TEST(LiftTemporary, X86ControlProbeKeepsTransferInputsAndStackEffects) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder Full, Probe;
+    ASSERT_TRUE(Full.init(A));
+    ASSERT_TRUE(Probe.init(A));
+    Full.setStrict(true);
+    Probe.setStrict(true);
+    const auto Check = [&](llvm::ArrayRef<uint8_t> Bytes, NdOp Transfer) {
+      SCOPED_TRACE(Bytes.front());
+      DecodedExecutionUnit Original, Trial;
+      ASSERT_EQ(
+          Full.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Original),
+          Bytes.size());
+      ASSERT_EQ(
+          Probe.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Trial),
+          Bytes.size());
+      std::vector<LowOp> Expected, Actual;
+      Full.liftUnitToLow(Original, Expected);
+      Probe.liftForControlFlow(Trial, Actual);
+      const auto Match = [&](const LowOp &Op) { return Op.Opcode == Transfer; };
+      ASSERT_EQ(std::count_if(Expected.begin(), Expected.end(), Match), 1);
+      ASSERT_EQ(std::count_if(Actual.begin(), Actual.end(), Match), 1);
+      EXPECT_EQ(*std::find_if(Expected.begin(), Expected.end(), Match),
+                *std::find_if(Actual.begin(), Actual.end(), Match));
+      EXPECT_EQ(Full.getX86RetPopBytes(), Probe.getX86RetPopBytes());
+    };
+    Check({0x75, 0x04}, NdOp::COND_BR);
+    Check({0xe8, 0x40, 0, 0, 0}, NdOp::CALL);
+    Check({0xff, 0x15, 0x20, 0, 0, 0}, NdOp::INDIR_CALL);
+    Check({0xff, 0xe0}, NdOp::INDIR_BR);
+    Check({0xc2, 0x10, 0}, NdOp::RETURN);
+    EXPECT_EQ(Probe.getX86RetPopBytes(), 16);
+  }
+}
+
+TEST(LiftTemporary, PackedByteProbesKeepBothReadsAndTheOrdinaryLift) {
+  const std::vector<std::vector<uint8_t>> Cases = {
+      {0x0f, 0xf6, 0xc1},             // psadbw mm0, mm1
+      {0x66, 0x0f, 0xf6, 0xc1},       // psadbw xmm0, xmm1
+      {0x66, 0x0f, 0xe0, 0xc1},       // pavgb xmm0, xmm1
+      {0x66, 0x0f, 0x38, 0x04, 0xc1}, // pmaddubsw xmm0, xmm1
+      {0x66, 0x0f, 0xf6, 0x08}};      // psadbw xmm1, [eax/rax]
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    D.setStrict(true);
+    for (const auto &Bytes : Cases) {
+      SCOPED_TRACE(testing::PrintToString(Bytes));
+      DecodedExecutionUnit Unit;
+      ASSERT_EQ(D.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Unit),
+                static_cast<int>(Bytes.size()));
+      std::vector<LowOp> Full, Probe, Again;
+      D.liftUnitToLow(Unit, Full);
+      D.liftForControlFlow(Unit, Probe);
+      D.liftUnitToLow(Unit, Again);
+      EXPECT_EQ(Full, Again);
+      ASSERT_LT(Probe.size(), Full.size());
+      std::vector<NdVar> Sources;
+      for (const LowOp &Op : Probe) {
+        if (Op.Opcode != NdOp::SUBBYTES)
+          continue;
+        ASSERT_EQ(Op.NumInputs, 2u);
+        EXPECT_EQ(Op.Output.Size, 1);
+        Sources.push_back(Op.Inputs[0]);
+        EXPECT_TRUE(std::any_of(Full.begin(), Full.end(), [&](const LowOp &F) {
+          return F.Opcode == Op.Opcode && F.NumInputs == Op.NumInputs &&
+                 F.Inputs[0] == Op.Inputs[0] && F.Inputs[1] == Op.Inputs[1];
+        }));
+      }
+      ASSERT_EQ(Sources.size(), 2u);
+      EXPECT_NE(Sources[0], Sources[1]);
+      for (const LowOp &Op : Full)
+        if (Op.Opcode == NdOp::LOAD)
+          EXPECT_NE(std::find(Probe.begin(), Probe.end(), Op), Probe.end());
+
+      ASSERT_NE(Unit.Head.Raw, nullptr);
+      ASSERT_NE(Unit.Head.Raw->detail, nullptr);
+      auto &X = Unit.Head.Raw->detail->x86;
+      ASSERT_EQ(X.op_count, 2);
+      for (auto *Operand : {&X.operands[0], &X.operands[1]}) {
+        if (Operand->type != X86_OP_REG)
+          continue;
+        const auto Saved = Operand->reg;
+        Operand->reg = X86_REG_INVALID;
+        const auto Original = Probe;
+        EXPECT_THROW(D.liftForControlFlow(Unit, Probe), UnliftedInstruction);
+        EXPECT_EQ(Probe, Original);
+        Operand->reg = Saved;
+      }
+    }
+  }
+}
+
+TEST(LiftTemporary, X86ControlProbeRollsBackAnUnmappedInput) {
+  constexpr uint8_t Bytes[] = {0x39, 0xc8}; // cmp eax, ecx
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    DecodedExecutionUnit Unit;
+    ASSERT_EQ(D.decodeUnitForLift(Bytes, sizeof(Bytes), 0x1000, Unit),
+              sizeof(Bytes));
+    ASSERT_NE(Unit.Head.Raw, nullptr);
+    ASSERT_NE(Unit.Head.Raw->detail, nullptr);
+    auto &X = Unit.Head.Raw->detail->x86;
+    ASSERT_EQ(X.op_count, 2);
+    ASSERT_EQ(X.operands[1].type, X86_OP_REG);
+    X.operands[1].reg = X86_REG_INVALID;
+    std::vector<LowOp> Ops(1);
+    Ops.front().Addr = 0x800;
+    const auto Original = Ops;
+    for (bool Strict : {false, true}) {
+      D.setStrict(Strict);
+      EXPECT_THROW(D.liftForControlFlow(Unit, Ops), UnliftedInstruction);
+      EXPECT_EQ(Ops, Original);
+      EXPECT_THROW(D.liftUnitToLow(Unit, Ops), UnliftedInstruction);
+      EXPECT_EQ(Ops, Original);
+    }
   }
 }
 

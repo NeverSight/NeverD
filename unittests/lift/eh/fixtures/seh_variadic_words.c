@@ -24,6 +24,9 @@ extern Word outer_words(unsigned Unused, Word A, Word B, Word C, Word D,
 extern Word branch_words(unsigned Choose);
 extern Word overwriting(unsigned Choose);
 extern Word varying(unsigned Choose);
+extern Word joined_word(unsigned Choose);
+extern Word patch_word(unsigned Choose, Word Initial);
+extern Word merge_patch(unsigned Choose, unsigned Patch);
 
 NOINLINE Word sum(unsigned Count, List Words) {
   Word Value = 0;
@@ -99,6 +102,18 @@ int main(void) {
   Word Shorter = varying(0);
   printf("%u %u %u %u\n", (unsigned)Longer, (unsigned)(Longer >> 32),
          (unsigned)Shorter, (unsigned)(Shorter >> 32));
+  Word Placed = joined_word(1);
+  Word Sent = joined_word(0);
+  printf("%u %u %u %u\n", (unsigned)Placed, (unsigned)(Placed >> 32),
+         (unsigned)Sent, (unsigned)(Sent >> 32));
+  Word Changed = patch_word(1, 0x12340000001dULL);
+  Word Kept = patch_word(0, 0x12340000001dULL);
+  printf("%u %u %u %u\n", (unsigned)Changed, (unsigned)(Changed >> 32),
+         (unsigned)Kept, (unsigned)(Kept >> 32));
+  Word A = merge_patch(1, 0xa1b2);
+  Word B = merge_patch(0, 0xc3d4);
+  printf("%u %u %u %u\n", (unsigned)A, (unsigned)(A >> 32), (unsigned)B,
+         (unsigned)(B >> 32));
   return 0;
 }
 

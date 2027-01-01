@@ -22,7 +22,14 @@ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+  # Collect the redistributable list without installing it yet. CMake 3.28
+  # misses the VS 2026 v145 CRT, and an ARM64 redist folder can contain an
+  # x64 vcruntime140_1.dll.
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_NO_WARNINGS TRUE)
   include(InstallRequiredSystemLibraries)
+  include("${CMAKE_CURRENT_LIST_DIR}/NeverDMsvcRuntime.cmake")
+  neverd_install_msvc_runtime()
   foreach(program neverd neverd-gui neverd-harness neverd-harness-gui neverd-harness-tui neverd-worker neverd-mcp
                   neverd-plugin-host neverd-harness-ui neverd_shared)
     if(TARGET ${program})
@@ -140,7 +147,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     execute_process(COMMAND \"${Python3_EXECUTABLE}\" -I -S
       \"${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-gui/stage_linux_python.py\"
       \"${_neverd_python_version}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
-      \"${_neverd_resource_dir}\" COMMAND_ERROR_IS_FATAL ANY)
+      \"${_neverd_resource_dir}\" \"${CMAKE_SYSTEM_PROCESSOR}\" COMMAND_ERROR_IS_FATAL ANY)
   ")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

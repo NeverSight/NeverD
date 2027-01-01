@@ -98,7 +98,10 @@ llvm::Error buildSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
           "elf: invalid section alignment", llvm::inconvertibleErrorCode());
     Sec.Alignment =
         SH.sh_addralign ? static_cast<uint32_t>(SH.sh_addralign) : 1;
-    Sec.Flags = elfSHFlagsToNd(SH.sh_flags);
+    uint64_t Flags = SH.sh_flags;
+    if (Img.Arch == Arch::SPU && Name == kSPUIdentifierSection)
+      Flags &= ~uint64_t(SHF_EXECINSTR);
+    Sec.Flags = elfSHFlagsToNd(Flags);
     if (Sec.Size > InvalidVA - Sec.VA)
       return llvm::make_error<llvm::StringError>(
           "elf: section virtual address range overflows",

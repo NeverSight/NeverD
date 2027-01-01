@@ -29,13 +29,37 @@ namespace neverd::sdk::instruction_help {
 /// The instruction sets the reference describes. Architectures that share an
 /// instruction set share a family: x86 and x86_64, every MIPS and PowerPC
 /// variant, RISC-V of either width.
-enum class Family { X86, ARM64, ARM, MIPS, RISCV, PPC, EVM, SBF };
+enum class Family {
+  X86,
+  ARM64,
+  ARM,
+  MIPS,
+  RISCV,
+  PPC,
+  EVM,
+  SBF,
+  JVM,
+  DEX,
+  Python,
+  Lua,
+  LuaJIT,
+  Luau,
+  LuaStack,
+  Wasm,
+  CIL,
+  AVR,
+  M68K,
+  SPARC,
+  Xtensa
+};
 
 /// The family of an architecture, spelled as NeverD names it
 /// (`neverd_session_architecture`: `x86_64`, `aarch64`, `mips64el`,
 /// `riscv64-lp64d`, `powerpc64le`, `evm`, `sbf`, ...) or as it is commonly
-/// written (`amd64`, `arm64`, `ppc64`). Empty for an architecture the
-/// reference does not cover.
+/// written (`amd64`, `arm64`, `ppc64`, `java`, `dalvik`, `cpython`,
+/// `webassembly`, `msil`, `avr`, `m68k`, `sparc`, `sparcv9`, `xtensa`,
+/// `xtensa-call0`). Empty for an architecture the reference does not
+/// cover.
 std::optional<Family> familyOf(llvm::StringRef Architecture);
 
 /// The languages the reference is written in, by the workbench's codes.

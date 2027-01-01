@@ -998,6 +998,54 @@ bool mayHaveComplements(const SymContext &Ctx, llvm::ArrayRef<uint32_t> Roots,
   return false;
 }
 
+// A lone hidden sum of variables has neither a complementary partner
+// nor a weighted input. Its only possible aliases are variables. In a
+// product of Boolean words only the ordinary (not the arithmetic) reading
+// reaches each factor. In a sum of such products the arithmetic consumer
+// sees the products themselves, never the variables inside. Check the
+// actual independent body: rebuilding it may have removed a product.
+size_t unusedProductAliasWork(const SymContext &Ctx, SymRef Hidden,
+                              SymRef Body) {
+  if (Ctx.op(Hidden) != SymOp::Add || Ctx.numOperands(Hidden) != 2 ||
+      (Ctx.op(Body) != SymOp::Mul && Ctx.op(Body) != SymOp::Add) ||
+      Ctx.numOperands(Body) != 2)
+    return 0;
+  for (SymRef Term : Ctx.operands(Hidden))
+    if (!Ctx.isVar(Term) && !Ctx.isConst(Term))
+      return 0;
+
+  // Count both roots, the hidden summands and each inspected operand.
+  size_t Work = 4;
+  auto Literal = [&](SymRef R) {
+    if (Ctx.op(R) == SymOp::Not) {
+      ++Work;
+      R = Ctx.operand(R, 0);
+    }
+    return Ctx.isVar(R);
+  };
+  auto Product = [&](SymRef R) {
+    if (Ctx.op(R) != SymOp::Mul || Ctx.numOperands(R) != 2)
+      return false;
+    for (SymRef F : Ctx.operands(R)) {
+      ++Work;
+      if (Literal(F))
+        continue;
+      if (!isBitwise(Ctx.op(F)) || Ctx.numOperands(F) != 2)
+        return false;
+      for (SymRef Input : Ctx.operands(F)) {
+        ++Work;
+        if (!Literal(Input))
+          return false;
+      }
+    }
+    return true;
+  };
+  if (Ctx.op(Body) == SymOp::Mul)
+    return Product(Body) ? Work : 0;
+  Work += 2;
+  return llvm::all_of(Ctx.operands(Body), Product) ? Work : 0;
+}
+
 /// Recover arithmetic uses of bases from exact hidden affine relations.
 /// Subtracting a candidate may fold -(-x) to x, or flatten a+(a+b) to 2*a+b.
 /// Reabstracting those forms must not forget the relation to the hidden input.
@@ -1015,6 +1063,13 @@ SymRef restoreAffineRelations(SymContext &Ctx, SymRef Body,
   if (ForcedAtoms.empty())
     return Body;
   AffineResources Resources(Budget, MaxBytes);
+  if (AllowProducts && ForcedAtoms.size() == 1) {
+    SymRef Hidden(*ForcedAtoms.begin());
+    if (size_t Work = unusedProductAliasWork(Ctx, Hidden, Body)) {
+      Resources.charge(Work);
+      return Body;
+    }
+  }
   llvm::SmallVector<uint32_t, 4> Roots;
   for (uint32_t Index : OriginalOrder) {
     if (!Resources.charge(1))

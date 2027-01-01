@@ -134,6 +134,7 @@ SheetDialog {
         binding(files, qsTranslate("SourceBar", "Word wrap"), "Alt+Z"),
         binding(files, qsTranslate("SourceBar", "Copy file location"), "Ctrl+Shift+C"),
         binding(main, qsTranslate("Main", "Search projects and conversations"), "Ctrl+K"),
+        binding(main, qsTranslate("ChatTranscript", "Conversation map"), "Ctrl+Shift+L"),
         binding(main, qsTranslate("ConversationPicker", "Needs approval"), "Ctrl+Alt+A"),
         binding(main, qsTranslate("Main", "Pin conversation"), "Ctrl+Alt+P"),
         binding(main, qsTr("Next conversation"), physical + "Tab"),

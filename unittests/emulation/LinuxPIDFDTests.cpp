@@ -679,6 +679,28 @@ TEST_P(LinuxPIDFDProcess, ExtentSeeksFollowTrackedPages) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, FileTransfersRespectOffsetsAndOpenDescriptions) {
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('c', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, RenameAt2MovesBothNamesAndRetainsTheReplacedInode) {
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('r', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, UnlinkLeavesOldDescriptorsIndependentOfNameReuse) {
   Options.LinuxFiles = fileCreationTestInput();
   Options.LinuxTime.emplace().Clocks[0] = {100, 123};

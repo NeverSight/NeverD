@@ -25,8 +25,6 @@ TEST(GraphCycles, GroupsNodesThatReachEachOther) {
   EXPECT_NE(Component[0], Component[1]);
   EXPECT_NE(Component[3], Component[1]);
   EXPECT_NE(Component[4], Component[5]);
-  EXPECT_EQ(nodesOnCycles(Succs),
-            (std::vector<bool>{false, true, true, false, true, false}));
 }
 
 TEST(GraphCycles, DistinguishesActiveFromCompletedSuccessors) {
@@ -36,8 +34,6 @@ TEST(GraphCycles, DistinguishesActiveFromCompletedSuccessors) {
                                                   {2},    {4}, {1, 4}};
   EXPECT_EQ(stronglyConnectedComponents(Succs),
             (std::vector<size_t>{1, 0, 1, 2, 3, 4}));
-  EXPECT_EQ(nodesOnCycles(Succs),
-            (std::vector<bool>{true, false, true, false, true, false}));
 }
 
 TEST(GraphCycles, HandlesAChainDeeperThanTheCallStack) {
@@ -47,13 +43,11 @@ TEST(GraphCycles, HandlesAChainDeeperThanTheCallStack) {
   for (size_t I = 0; I + 1 < N; ++I)
     Succs[I] = {I + 1};
   Succs[N - 1] = {0};
-  const std::vector<bool> Closed = nodesOnCycles(Succs);
-  EXPECT_TRUE(Closed.front());
-  EXPECT_TRUE(Closed.back());
+  const std::vector<size_t> Closed = stronglyConnectedComponents(Succs);
+  EXPECT_EQ(Closed.front(), Closed.back());
   Succs[N - 1].clear();
-  const std::vector<bool> Open = nodesOnCycles(Succs);
-  EXPECT_FALSE(Open.front());
-  EXPECT_FALSE(Open.back());
+  const std::vector<size_t> Open = stronglyConnectedComponents(Succs);
+  EXPECT_NE(Open.front(), Open.back());
 }
 
 } // namespace

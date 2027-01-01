@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.162"
+  version: "1.168"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish default actions from hover, preserve meaningful suffixes in tabs and jump history, and make navigation and command previews reversible."
+  changelog: "Center tab crosses in their hit areas. Keep filters usable through a miss, and file paths and type evidence readable when the theme changes."
 ---
 # Qt UI Design
 
@@ -23,10 +23,17 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
-Check what Return will do while hovering a different row. In narrow panes,
+Check what Return will do while hovering a different row. Follow a
+popup from hover to open to dismissal. If it takes window activation,
+its origin should still be legible. Check the shortcut against the
+field behind it, not the window. In narrow panes,
 compare two long titles that differ only at the end. After browsing a
 preview and backing out, check the original cursor and selection, not
 just the text.
+With two panes open, move focus without changing tabs. Can you see
+which pane will receive a key, even in high contrast? Watch for title
+and close-button movement. Change the language without closing F5 and
+check the controls and folded heading together, not just the tab.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Find the main command in each group without reading the tooltip. Compare
 the same tool in the menu, normal and focus toolbars, then disable it,
@@ -54,7 +61,11 @@ addresses shorten. Filter two names with the same long prefix. Can you see
 the hit, tell the endings apart and still copy the full value? Press Down
 once in a jump filter and keep typing. Check the row and the caret. Turn
 wrapping off, reach the last match and press Next. Can you still see your
-position? In a short settings list, expand a confirmation on the last row,
+position? Change language there. The count and the range message should
+stay distinct, even in a mirrored window. Compare two alternative keys
+with a single chord. At large type, check the last line of a wrapped
+paragraph and the last visible item, not just the height of the panel.
+In a short settings list, expand a confirmation on the last row,
 then cancel it by keyboard. Check which button has focus and where it is
 on screen. Open references on a line that uses the same variable twice.
 Can you distinguish the two uses even after narrowing the code column?
@@ -148,8 +159,9 @@ actions. Compare the folder with a warning and with a directory list.
 Compare Quick Start with a full history, an empty one and a missing file.
 Sweep the three actions, stop halfway and press. Does the shortcut
 identify the action without flashing? Compare a full toolbar with an
-idle one. Check a splitter in Jump and drag the Harness sidebar by its
-ends, not only over the short grip. Check reduced motion separately.
+idle one. Check that a workbench divider lights from end to end. Drag
+near the ends of both a splitter and the Harness sidebar; the latter
+keeps its short grip. Check reduced motion separately.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.

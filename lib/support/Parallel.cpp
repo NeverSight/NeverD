@@ -14,8 +14,14 @@
 
 #include "neverd/support/StackSizeMain.h"
 
+#include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <exception>
+
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 // A sanitizer follows a thread's stack by its own means and would have to be
 // told of every change of it.
@@ -55,15 +61,56 @@ thread_local constinit StackRange KnownStack;
 
 } // namespace
 
-bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context) {
 #if defined(NEVERD_SWITCHES_STACKS)
-  // One page below the stack faults, as below a thread's.
+namespace {
+
+/// At most one idle mapping for synchronous requests. Clear the pages
+/// nearest the top and discard the rest before handing it to another caller.
+struct PipelineStackSlot {
+  std::atomic<void *> Idle{nullptr};
+
+  ~PipelineStackSlot() {
+    if (void *Room = Idle.load())
+      ::munmap(Room, static_cast<size_t>(::sysconf(_SC_PAGESIZE)) +
+                         kDecompilerMainStackSize);
+  }
+
+  bool release(void *Room, size_t Page) {
+    // Idle virtual memory also counts against these per-process limits.
+    // Leave the entire mapping to the host when it has set either one.
+    struct rlimit Limit;
+    if (Idle.load() || ::getrlimit(RLIMIT_AS, &Limit) != 0 ||
+        Limit.rlim_cur != RLIM_INFINITY ||
+        ::getrlimit(RLIMIT_DATA, &Limit) != 0 ||
+        Limit.rlim_cur != RLIM_INFINITY)
+      return false;
+    constexpr size_t DeepBytes =
+        kDecompilerMainStackSize - kDecompilerWarmStackBytes;
+    auto *Stack = static_cast<char *>(Room) + Page;
+    if (DeepBytes % Page || ::madvise(Stack, DeepBytes, MADV_DONTNEED) != 0)
+      return false;
+    std::memset(Stack + DeepBytes, 0, kDecompilerWarmStackBytes);
+    void *Empty = nullptr;
+    return Idle.compare_exchange_strong(Empty, Room);
+  }
+};
+
+bool runGuarded(size_t Bytes, void (*Body)(void *), void *Context,
+                PipelineStackSlot *Slot) {
   const size_t Page = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
-  void *const Room =
-      ::mmap(nullptr, Page + Bytes, PROT_READ | PROT_WRITE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-  if (Room == MAP_FAILED)
-    return false;
+  void *Room = Slot ? Slot->Idle.exchange(nullptr) : nullptr;
+  if (!Room) {
+    Room =
+        ::mmap(nullptr, Page + Bytes, PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (Room == MAP_FAILED)
+      return false;
+    // One page below the stack faults, as below a thread's.
+    if (::mprotect(Room, Page, PROT_NONE) != 0) {
+      ::munmap(Room, Page + Bytes);
+      return false;
+    }
+  }
   struct Switch {
     void (*Body)(void *);
     void *Context;
@@ -73,7 +120,7 @@ bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context) {
   // A new context takes no pointer of its own.
   static thread_local constinit Switch *Starting = nullptr;
   char *const Stack = static_cast<char *>(Room) + Page;
-  if (::mprotect(Room, Page, PROT_NONE) != 0 || ::getcontext(&Run.On) != 0) {
+  if (::getcontext(&Run.On) != 0) {
     ::munmap(Room, Page + Bytes);
     return false;
   }
@@ -96,10 +143,19 @@ bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context) {
   Starting = &Run;
   const bool Ran = ::swapcontext(&Run.Before, &Run.On) == 0;
   KnownStack = Before;
-  ::munmap(Room, Page + Bytes);
+  if (!Ran || !Slot || !Slot->release(Room, Page))
+    ::munmap(Room, Page + Bytes);
   if (Run.Failure)
     std::rethrow_exception(Run.Failure);
   return Ran;
+}
+
+} // namespace
+#endif
+
+bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context) {
+#if defined(NEVERD_SWITCHES_STACKS)
+  return runGuarded(Bytes, Body, Context, nullptr);
 #else
   (void)Bytes;
   (void)Body;
@@ -121,7 +177,6 @@ bool runOnNewStack(size_t Bytes, void (*Body)(void *), void *Context) {
 #include <intrin.h>
 #endif
 #if defined(__linux__)
-#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
@@ -341,11 +396,16 @@ void neverd::runTaskWorkers(unsigned Count, void (*Body)(void *),
 
 void neverd::runWithPipelineStack(void (*Body)(void *), void *Context) {
 #if NEVERD_USE_TBB && defined(NEVERD_SWITCHES_STACKS)
-  // Only the outer caller can lend a stack. Keep the native path when it
-  // has room already or when a stack switch cannot be made.
-  if (!InPipelineTask && !hasSpareWorkerStack() &&
-      runOnNewStack(kDecompilerMainStackSize, Body, Context))
-    return;
+  // The initial thread's native stack can grow or change limits. Asking
+  // glibc for its current bounds can scan the process mappings at every
+  // batch. Give the whole request one known range instead. A nested
+  // request already on that stack still checks its remaining headroom.
+  if (!InPipelineTask &&
+      ((!KnownStack.Bytes && onInitialThread()) || !hasSpareWorkerStack())) {
+    static PipelineStackSlot Slot;
+    if (runGuarded(kDecompilerMainStackSize, Body, Context, &Slot))
+      return;
+  }
 #endif
   Body(Context);
 }

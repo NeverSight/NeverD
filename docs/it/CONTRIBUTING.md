@@ -1,6 +1,6 @@
 **Lingue**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # Contribuire a NeverD
 
@@ -79,6 +79,15 @@ dipendenza integrata. La prima build richiede in genere 30–60 minuti; le
 successive sono incrementali. `CMakePresets.json` definisce anche i preset di
 configurazione/build `release`, `relwithdebinfo` e `debug`, ma sopra vengono
 usate directory esplicite per rendere visibile l’abilitazione dei test.
+
+Gli archivi della versione desktop per Windows includono le DLL del CRT di
+MSVC per l’architettura di destinazione, comprese quelle ridistribuibili di
+Visual Studio 2026. I pacchetti ARM64 mantengono solo le DLL di runtime ARM64.
+Per superare il controllo dei percorsi in fase di rilascio, le build con MSVC
+rimuovono da `__FILE__` anche i prefissi dei percorsi delle directory di checkout
+e di compilazione. Se gli script del kit Qt che avviano gli strumenti dell’host
+puntano ancora alla macchina su cui è stato compilato Qt e non funzionano, la
+compilazione incrociata per ARM64 li reindirizza a `QT_HOST_PATH`.
 
 Per il debug a livello sorgente usa una directory separata, invece di
 riconfigurare l’albero Release:

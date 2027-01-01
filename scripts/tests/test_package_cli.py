@@ -119,6 +119,66 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def test_macos_cli_python_runtime_drops_tcl_tk_and_keeps_arm64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            framework = root / "Python.framework" / "Versions" / "3.13"
+            tcl = framework / "Frameworks" / "Tcl.framework"
+            tk = framework / "Frameworks" / "Tk.framework"
+            tcl.mkdir(parents=True)
+            tk.mkdir(parents=True)
+            (tcl / "tclConfig.sh").write_text("unused\n", encoding="utf-8")
+            (tk / "tkConfig.sh").write_text("unused\n", encoding="utf-8")
+            dynload = framework / "lib" / "python3.13" / "lib-dynload"
+            dynload.mkdir(parents=True)
+            (dynload / "_tkinter.cpython-313-darwin.so").write_bytes(b"tkinter")
+            (framework / "Python").write_bytes(b"python")
+            universal = framework / "lib" / "libssl.3.dylib"
+            intel = framework / "bin"
+            intel.mkdir()
+            helper = intel / "python3.13-intel64"
+            compiler = shutil.which("cc") or shutil.which("clang")
+            self.assertTrue(compiler, "a C compiler is required to build the Mach-O fixture")
+            source = root / "empty.c"
+            source.write_text("int neverd_cli_python_fixture(void) { return 0; }\n", encoding="utf-8")
+            built = subprocess.run(
+                [compiler, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib",
+                 str(source), "-o", str(universal)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            intel_only = subprocess.run(
+                [compiler, "-arch", "x86_64", "-dynamiclib", str(source), "-o", str(helper)],
+                capture_output=True, text=True)
+            self.assertEqual(intel_only.returncode, 0, intel_only.stdout + intel_only.stderr)
+            (intel / "python3-intel64").symlink_to(helper.name)
+
+            destination = root / "payload" / "bin"
+            destination.mkdir(parents=True)
+            pack.copy_python_runtime(destination, [framework / "Python"])
+            pack.thin_macos_python_runtime(destination / "Python.framework", "arm64")
+
+            copied = destination / "Python.framework"
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tcl.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tk.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so").exists())
+            self.assertEqual(
+                subprocess.check_output(["lipo", "-archs", str(copied / "Versions/3.13/lib/libssl.3.dylib")],
+                                        text=True).split(),
+                ["arm64"])
+            self.assertFalse((copied / "Versions/3.13/bin/python3.13-intel64").exists())
+            self.assertFalse((copied / "Versions/3.13/bin/python3-intel64").exists())
+            self.assertTrue((copied / "Versions/3.13/Python").is_file())
+
+    def test_verify_rejects_unused_macos_python_gui_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            write_exe(payload / "bin" / "neverd")
+            tcl = payload / "bin" / "Python.framework" / "Tcl.framework"
+            tcl.mkdir(parents=True)
+            with mock.patch.object(pack.os, "access", return_value=False):
+                with self.assertRaisesRegex(SystemExit, "unused Python GUI runtime"):
+                    pack.verify_standalone(payload, "macos-arm64")
+
     def test_cli_keeps_desktop_python_runtime_with_the_processor(self):
         for platform, folder, files in (
                 ("windows-x64", "bin", ("python312.dll", "python312.zip",
@@ -593,6 +653,23 @@ class PackageCliTests(unittest.TestCase):
                 pack.verify_standalone(payload, "linux-x86_64")
 
 
+    def test_verify_skips_running_cross_built_linux_binaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            (payload / "bin").mkdir(parents=True)
+            for name in ("neverd", "neverd-cli"):
+                write_elf(payload / "bin" / name, machine=183)
+                (payload / "bin" / name).chmod(0o755)
+            with mock.patch.object(pack, "elf_host_machine", return_value=62), \
+                    mock.patch.object(pack.subprocess, "run") as run:
+                pack.verify_standalone(payload, "linux-arm64")
+            run.assert_not_called()
+            with mock.patch.object(pack, "elf_host_machine", return_value=183), \
+                    mock.patch.object(pack.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                pack.verify_standalone(payload, "linux-arm64")
+            run.assert_called_once()
+
 def write_elf(path: Path, machine: int = 62) -> None:
     """Write a minimal ELF64 little-endian header with the given e_machine."""
     header = bytearray(64)
@@ -626,6 +703,22 @@ class LinuxDependencyTests(unittest.TestCase):
                     mock.patch.object(pack.subprocess, "run") as run:
                 pack.rewrite_linux(Path("bin/neverd"))
                 self.assertEqual(run.called, searched)
+
+    def test_only_engine_with_private_python_prioritizes_packaged_libraries(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(pack, "is_elf", return_value=True), \
+                mock.patch.object(pack.shutil, "which", return_value="/usr/bin/patchelf"), \
+                mock.patch.object(pack, "run_text", return_value="libpython3.12.so.1.0"), \
+                mock.patch.object(pack.subprocess, "run") as run:
+            root = Path(folder)
+            engine = root / "libneverd.so"
+            pack.rewrite_linux(engine)
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
+            (root / "python/lib").mkdir(parents=True)
+            pack.rewrite_linux(engine)
+            self.assertIn("--force-rpath", run.call_args.args[0])
+            pack.rewrite_linux(root / "neverd-worker")
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
 
     def test_system_library_check_keeps_libpython(self):
         for path in ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0",

@@ -1685,6 +1685,7 @@ private:
   /// function's landing pads and its call-site range goes on past \p Next.
   /// The unwinder finds the range from the return address less one.
   bool unwindsIntoCurrentLandingPadBefore(va_t Next) const;
+  void splitLandingPadRestore(va_t Return);
   bool isCurrentOwnedFragment(va_t Address) const;
   bool isCurrentOwnedCode(va_t Address) const;
   /// An instruction starting in sized ownership must fit wholly inside it.

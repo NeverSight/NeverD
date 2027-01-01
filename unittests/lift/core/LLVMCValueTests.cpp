@@ -186,6 +186,79 @@ __attribute__((noreturn, force_align_arg_pointer)) void _start(void) {
   ASSERT_EQ(Result, 0) << Error << '\n' << Source;
 }
 
+TEST(LLVMCValues, PublicObjectsInsideAMirrorKeepTheirLinkage) {
+  using namespace neverd;
+  struct CounterDebug : NullDebugContext {
+    DataObjectSym Counter{"steps", 0x2008, 4, false, NdType::makeInt(4)};
+    std::optional<DataObjectSym> resolveDataObject(va_t VA) const override {
+      return VA == Counter.Addr ? std::optional(Counter) : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  };
+  enum Case { Public, Local, Unknown, Oversized, InvalidName, FunctionName };
+  for (Case C :
+       {Public, Local, Unknown, Oversized, InvalidName, FunctionName}) {
+    SCOPED_TRACE(C);
+    CounterDebug Debug;
+    Debug.Counter.HasLinkerName = C != Local;
+    if (C == Unknown)
+      Debug.Counter.Type.reset();
+    if (C == Oversized) {
+      Debug.Counter.Size = 8;
+      Debug.Counter.Type = NdType::makeInt(8);
+    }
+    if (C == InvalidName)
+      Debug.Counter.Name = "steps\nextra";
+    if (C == FunctionName)
+      Debug.Counter.Name = "advance";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+@__nd_codeptr_2000 = linkonce_odr global <{ i64, i32 }> <{ i64 1, i32 7 }>, align 8
+define void @advance(i32 %n) {
+  %p = getelementptr i8, ptr @__nd_codeptr_2000, i64 8
+  %v = load i32, ptr %p
+  %sum = add i32 %v, %n
+  store i32 %sum, ptr %p
+  ret void
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Symbol Data;
+    Data.Name = Debug.Counter.Name;
+    Data.Addr = Debug.Counter.Addr;
+    Image.Symbols.push_back(Data);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, &Debug, &Image));
+    if (C != Public) {
+      EXPECT_EQ(Source.find(".globl "), std::string::npos) << Source;
+      continue;
+    }
+    const std::string Driver = R"(
+extern unsigned steps;
+void advance(unsigned);
+int main(void) {
+  if (steps != 7) return 1;
+  steps = 12;
+  advance(3);
+  return steps != 15;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      compileAndRun(Source, Level, {}, false, false, {}, Driver);
+  }
+}
+
 TEST(LLVMCValues, DebugNamedCallbackSlotsKeepTheirLoadedTargets) {
   using namespace neverd;
   constexpr va_t Address = 0x140003000;
@@ -10361,6 +10434,54 @@ int main(void) {
     compileAndRun(Source, Level, {}, true);
 }
 
+TEST(LLVMCValues, AMaskedMissingWordTrapsOnlyOnTheObservingPath) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @observe_mask(i32 %take, ptr %out) {
+entry:
+  %word = call i32 @missing()
+  %masked = and i32 %word, -16
+  %skip = icmp eq i32 %take, 0
+  br i1 %skip, label %done, label %write
+write:
+  store i32 %masked, ptr %out, align 4
+  br label %done
+done:
+  ret i32 37
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("no recovered machine state"), std::string::npos)
+      << Source;
+  Source += R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void expected_trap(int code) { (void)code; _Exit(0); }
+int main(void) {
+  uint32_t value = 19;
+  if (observe_mask(0, &value) != 37 || value != 19) return 1;
+  if (signal(SIGILL, expected_trap) == SIG_ERR) return 2;
+#ifdef SIGTRAP
+  if (signal(SIGTRAP, expected_trap) == SIG_ERR) return 3;
+#endif
+  (void)observe_mask(1, &value);
+  return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
+}
+
 // Three ways to one join: the first test's true arm, and two arms of the test
 // in its else. The last of them is laid out behind the join, so that test
 // jumps to it. Before, nothing printed it, and its label was missing.
@@ -11491,6 +11612,47 @@ TEST(LLVMCValues, SelectedFunctionKeeps32BitSynthesizedTableStorage) {
 #else
   GTEST_SKIP() << "32-bit scalar C execution requires Linux i386 support";
 #endif
+}
+
+TEST(LLVMCValues, ZeroLengthStorageKeepsItsAddressWithoutAnElement) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+%Row = type { i32 }
+@empty_rows = internal constant [0 x %Row] zeroinitializer
+@__nd_data_3000.data = internal global [0 x i8] zeroinitializer
+@two_words = internal global [2 x i32] zeroinitializer
+define i64 @row_address() {
+  ret i64 ptrtoint (ptr @empty_rows to i64)
+}
+define i64 @byte_address() {
+  ret i64 ptrtoint (ptr @__nd_data_3000.data to i64)
+}
+define i32 @read_word(i32 %index) {
+  %at = getelementptr [2 x i32], ptr @two_words, i32 0, i32 %index
+  %word = load i32, ptr %at
+  ret i32 %word
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
+  Source += R"c(
+_Static_assert(sizeof(empty_rows) == 0, "record storage");
+_Static_assert(sizeof(unk_3000) == 0, "image storage");
+int main(void) {
+  return row_address() != (uintptr_t)empty_rows ||
+         byte_address() != (uintptr_t)unk_3000 ||
+         read_word(0) || read_word(1);
+}
+)c";
+  compileAndRun(Source, "-O2", {}, true, false, {}, {},
+                {"-Werror=excess-initializers"});
 }
 
 TEST(LLVMCValues, SelectedGlobalInitializersKeepForwardStorageAndProviders) {

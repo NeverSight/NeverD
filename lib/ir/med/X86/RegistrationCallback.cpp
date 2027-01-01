@@ -6,6 +6,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 
@@ -270,11 +271,7 @@ registrationCallbackRegion(const MedFunc &Func, va_t Entry) {
           return std::nullopt;
         Exit = true;
       } else if (Op.Opcode == NdOp::CALL && Op.DoesNotReturn) {
-        const auto *Call = State.callFrameEffect(Op.Addr, Op.OriginSeq);
-        if (!State.CallFrameEffectsComplete || !Call || !Call->DoesNotReturn ||
-            Call->EndAddress <= Op.Addr || Call->EndAddress > Block.EndAddr ||
-            Op.NumInputs != 1 || !Op.Inputs[0].isConst() ||
-            Op.Inputs[0].ConstVal != Call->Target)
+        if (!registrationCallABI(Func, Block, Op, Work))
           return std::nullopt;
         // The decoded block can include unreachable padding after a newly
         // proved noreturn call. MedIR has already removed its fallthrough;

@@ -226,6 +226,16 @@ void analyzeUnusedAssigns(HighCAnalysisState &State, const HighFunc &Func,
   // use. Start from the expressions C actually evaluates, then follow the
   // definitions of their locals. Counting every RHS as a root would retain
   // the unused result-register PHIs of a void call indefinitely.
+  // A body can retain effects and a return after the last local definition
+  // disappears. No rendered read in such a body can keep an assignment alive.
+  bool HasAssignment = false;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && !State.DeadStmts.count(&S))
+      HasAssignment = true;
+  });
+  if (!State.RecordVariableUses && !HasAssignment)
+    return;
+
   std::map<std::string, std::set<std::string>> Dependencies;
   std::set<std::string> Live;
   std::vector<const HighStmt *> Candidates;
@@ -268,18 +278,12 @@ void analyzeUnusedAssigns(HighCAnalysisState &State, const HighFunc &Func,
 
 void analyzeUnusedCallResults(HighCAnalysisState &State, const HighFunc &Func,
                               VarNameFn VarFn, CallArgLimitFn ArgLimit) {
-  std::map<std::string, TypeRef> Used;
+  llvm::SmallVector<const HighStmt *> Candidates;
+  bool HasClauseBodies = false;
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S))
-      return;
-    forEachPrintedRhsExpr(State, S, [&](const HighExpr &E) {
-      collectRenderedUses(State, E, Used, VarFn, ArgLimit);
-    });
-  });
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (State.DeadStmts.count(&S) || State.OmittedCallResults.count(&S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
+    HasClauseBodies |= !S.EHClauseBodies.empty();
+    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
+        State.DeadStmts.count(&S) || State.OmittedCallResults.count(&S))
       return;
     if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
       return;
@@ -290,10 +294,25 @@ void analyzeUnusedCallResults(HighCAnalysisState &State, const HighFunc &Func,
     if (!Call || isNoreturnCallExpr(*Call) ||
         (Call != S.Val.get() && Call->IntrinsicId != Intrinsic::None))
       return;
-    if (Used.count(VarFn(S.Dst->Var)))
-      return;
-    State.OmittedCallResults.insert(&S);
+    Candidates.push_back(&S);
   });
+
+  if (State.RecordVariableUses || !Candidates.empty()) {
+    std::map<std::string, TypeRef> Used;
+    walkStmts(Func.Body, [&](const HighStmt &S) {
+      if (State.DeadStmts.count(&S))
+        return;
+      forEachPrintedRhsExpr(State, S, [&](const HighExpr &E) {
+        collectRenderedUses(State, E, Used, VarFn, ArgLimit);
+      });
+    });
+    for (const HighStmt *S : Candidates)
+      if (!Used.count(VarFn(S->Dst->Var)))
+        State.OmittedCallResults.insert(S);
+  }
+
+  if (!HasClauseBodies)
+    return;
 
   // HighC prints cleanup `call();` and drops the trailing `return dest`.
   // The dest is still "used" by that skipped return, so omit it here.

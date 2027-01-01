@@ -172,8 +172,8 @@ Esc      戻る</translation>
       <translation>Enter 適用   Esc キャンセル</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N 改行</translation>
+      <source>%1 New line</source>
+      <translation>%1 改行</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

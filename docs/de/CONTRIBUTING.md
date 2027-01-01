@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # Zu NeverD beitragen
 
@@ -79,6 +79,15 @@ gebaut. Der erste Build dauert üblicherweise 30–60 Minuten; spätere Builds s
 inkrementell. `CMakePresets.json` definiert außerdem die Konfigurations- und
 Build-Presets `release`, `relwithdebinfo` und `debug`. Oben werden explizite
 Build-Verzeichnisse verwendet, damit die aktivierte Testoption sichtbar ist.
+
+Die Windows-Desktoparchive enthalten die MSVC-CRT-DLLs für die Zielarchitektur,
+einschließlich der weiterverteilbaren Dateien von Visual Studio 2026. ARM64-Pakete
+enthalten nur ARM64-Laufzeit-DLLs. Bei MSVC-Builds werden auch die Pfadpräfixe
+des Checkout- und des Build-Verzeichnisses aus `__FILE__` entfernt, damit die
+Pfadprüfung für die Veröffentlichung erfolgreich ist. Verweisen die Wrapper
+für die Hostwerkzeuge im Qt-Kit noch auf den Rechner, auf dem Qt gebaut wurde,
+leitet der ARM64-Cross-Build diese nicht funktionierenden Wrapper auf
+`QT_HOST_PATH` um.
 
 Nutzen Sie für das Debugging auf Quellcodeebene ein separates Verzeichnis,
 anstatt den Release-Baum neu zu konfigurieren:

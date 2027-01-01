@@ -42,6 +42,7 @@ constexpr uint64_t ContextBase = CallShadowBase + 2 * PageSize;
 constexpr uint64_t ArmPerCPUBase =
     ContextBase + limits::emulation::kLinuxKernelMaxTaskBytes + PageSize;
 constexpr std::pair<llvm::StringRef, KernelMutexLayout> MutexLayouts[] = {
+    {"ilp32-osq", KernelMutexLayout::ILP32OSQ},
     {"lp64-osq", KernelMutexLayout::LP64OSQ},
     {"lp64-osq-clear-oem", KernelMutexLayout::LP64OSQClearOEM}};
 constexpr std::pair<llvm::StringRef, KernelRWSemLayout> RWSemLayouts[] = {
@@ -124,6 +125,7 @@ struct Configuration {
   bool QRWLocks = false;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
+  std::optional<KernelWaitEvent> WaitEvent;
   KernelImports Imports;
   LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
@@ -277,6 +279,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "rwlock_layout",
                          "xarray_mark_shift",
                          "waitqueue_abi",
+                         "wait_event",
                          "sk_buff_layout",
                          "usb_urb_size",
                          "import_kinds",
@@ -567,6 +570,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "x86_cpu",
                            "rwsem_layout",
                            "rwsem_reader_release",
+                           "mutex_layout",
                            "mutex_owner",
                            "heap",
                            "import_kinds",
@@ -584,9 +588,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "i2c",
                            "smbus",
                            "usb_control",
+                           "usb_urb_size",
                            "x86_cpuid",
+                           "sk_buff_layout",
                            "spinlock_layout",
                            "rwlock_layout",
+                           "waitqueue_abi",
+                           "wait_event",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -597,8 +605,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "kernel_warnings",
                            "driver_policy"}))
       return std::move(E);
-    if (C.DriverPolicy && C.DriverPolicy->ExpireCompletionTimeouts)
-      return failure("completion_timeouts requires LP64");
     if (C.DriverPolicy && C.DriverPolicy->DRMDebug.value_or(0) > UINT32_MAX)
       return failure("driver_policy.drm_debug exceeds i386 unsigned long");
     if (C.Entry.value_or(0) > UINT32_MAX ||
@@ -849,8 +855,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto Size = number(V, "usb_urb_size");
     if (!Size)
       return Size.takeError();
-    if (*Size != 184 && *Size != 192 && *Size != 216 && *Size != 224)
-      return failure("unsupported LP64 usb_urb_size");
+    if (I386 ? *Size != 124 && *Size != 132
+             : *Size != 184 && *Size != 192 && *Size != 216 && *Size != 224)
+      return failure(I386 ? "unsupported i386 usb_urb_size"
+                          : "unsupported LP64 usb_urb_size");
     if (!C.HeapSize)
       return failure("usb_urb_size requires heap");
     C.URBSize = *Size;
@@ -858,7 +866,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (const auto *Layout = O->get("sk_buff_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("sk_buff_layout requires a module without kernel_id");
-    auto Fields = KernelSocketBufferLayout::decode(*Layout);
+    auto Fields = KernelSocketBufferLayout::decode(*Layout, I386 ? 4 : 8);
     if (!Fields)
       return Fields.takeError();
     C.SocketBuffer = *Fields;
@@ -879,12 +887,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     for (auto [Label, Mode] : MutexLayouts)
       if (Layout->getAsString() == Label)
         C.MutexLayout = Mode;
-    if (!C.MutexLayout)
-      return failure("mutex_layout requires lp64-osq or lp64-osq-clear-oem");
+    if (!C.MutexLayout ||
+        (*C.MutexLayout == KernelMutexLayout::ILP32OSQ) != I386)
+      return failure(
+          I386 ? "i386 mutex_layout requires ilp32-osq"
+               : "mutex_layout requires lp64-osq or lp64-osq-clear-oem");
   }
   if (const auto *Owner = O->get("mutex_owner")) {
-    if (I386 && !C.RWSemLayout)
-      return failure("i386 mutex_owner requires rwsem_layout");
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("mutex_owner requires a module without kernel_id");
     if (Owner->getAsString() == "current_task") {
@@ -901,6 +910,19 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                        "identity consistent with current_task");
       C.MutexOwner = *N;
     }
+  }
+  if (const auto *V = O->get("wait_event")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty() || !C.QSpinlocks ||
+        O->get("kernel_thread"))
+      return failure("wait_event requires a standalone module with qspinlock "
+                     "and a single caller");
+    auto Event =
+        KernelWaitEvent::decode(*V, ISA, ContextBase, C.CurrentTask.size());
+    if (!Event)
+      return Event.takeError();
+    if (C.MutexOwner && Event->Task != *C.MutexOwner)
+      return failure("wait_event task conflicts with mutex_owner");
+    C.WaitEvent = std::move(*Event);
   }
   if (const auto *Policy = O->get("rwsem_reader_release")) {
     if (!C.RWSemLayout || !C.MutexOwner)
@@ -1297,6 +1319,8 @@ struct Observation {
           j::Object{{"priority_flag", ABI->PriorityFlag},
                     {"wake_returns_count", ABI->WakeReturnsCount},
                     {"separate_exclusive", ABI->SeparateExclusive}};
+    if (Services.WaitEvent)
+      O["wait_event"] = Services.WaitEvent->report();
     if (Services.SocketBuffer)
       O["sk_buff_layout"] = Services.SocketBuffer->report();
     if (Services.RWSemLayout)
@@ -1548,6 +1572,22 @@ public:
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
     State->Services.WaitQueue = Config.WaitQueue;
+    if (Config.WaitEvent) {
+      State->Services.WaitEvent = Config.WaitEvent;
+      auto &Event = *State->Services.WaitEvent;
+      Event.Current = Config.EL0;
+      for (const auto &[PC, Gate] : State->Layout->Imports)
+        if (Gate.Name == "autoremove_wake_function") {
+          auto Address = PC;
+          if (Event.Wake && Event.Wake != Address)
+            return failure(
+                "wait_event wake_function conflicts with module import");
+          Event.Wake = Address;
+        }
+      if (!Event.Wake)
+        return failure("wait_event requires wake_function or an "
+                       "autoremove_wake_function import");
+    }
     State->Services.SocketBuffer = Config.SocketBuffer;
     State->Services.URBs.Size = Config.URBSize;
     State->Services.RandomBytes = std::move(Config.RandomBytes);
@@ -1992,7 +2032,7 @@ public:
           return dispatchThread(CPU, *Action);
         return llvm::Error::success();
       }
-      // __wake_up can replace argument zero with its result on arm64.
+      // __wake_up can replace argument zero with its result on arm64 or i386.
       std::optional<uint64_t> Wake;
       if (T && T->waitingForWake() && Name == "__wake_up") {
         auto Queue = CPU.readRegister(ABI.info().Arguments[0]);

@@ -19,7 +19,9 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Instructions.h"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -331,6 +334,182 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectBaseLitTable(
     Cond = Builder.CreateICmpNE(
         Cond, llvm::ConstantInt::get(Cond->getType(), 0), "litselc");
   return Builder.CreateSelect(Cond, PT, PF, "litselptr");
+}
+
+bool MedLLVMEmitter::isBoundEntryWord(const MedVar &V) const {
+  if ((V.Kind != MedVar::Param && !(V.Kind == MedVar::Reg && V.SSAVer == 0)) ||
+      V.TheArch != TargetArch || V.RegOff == kNoParamReg ||
+      V.Size != getTargetRegInfo(TargetArch).PointerSize || lookupPhi(V) ||
+      lookupCallClobber(V))
+    return false;
+  const auto It = ParamRegoffMap.find(V.RegOff);
+  if (It == ParamRegoffMap.end() || !llvm::isa<llvm::Argument>(It->second))
+    return false;
+  auto *Ty = It->second->getType();
+  if (!Ty->isPointerTy() && !Ty->isIntegerTy(V.Size * 8))
+    return false;
+  const MedOp *Def = lookupDef(V);
+  return !Def ||
+         (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+          addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V) &&
+          addressProvenanceVarKey(Def->Inputs[0]) ==
+              addressProvenanceVarKey(V));
+}
+
+const MedVar *MedLLVMEmitter::returnedWordSource(const MedVar &V) const {
+  const MedVar *Word = &V;
+  llvm::SmallPtrSet<const MedOp *, 4> Seen;
+  while (!Word->isConst()) {
+    if (lookupCallClobber(*Word))
+      return nullptr;
+    const auto *Def = lookupDef(*Word);
+    if (const auto *Phi = lookupPhi(*Word))
+      return !Def && !Phi->ExceptionalEntry &&
+                     addressProvenanceVarKey(Phi->Output) ==
+                         addressProvenanceVarKey(*Word)
+                 ? Word
+                 : nullptr;
+    if (!Def || Def->Opcode != NdOp::COPY || isBoundEntryWord(*Word))
+      break;
+    if (!Seen.insert(Def).second ||
+        addressProvenanceVarKey(Def->Output) !=
+            addressProvenanceVarKey(*Word) ||
+        !pointerPreservingInput(*Def) || Def->Inputs[0].Size != V.Size)
+      return nullptr;
+    Word = &Def->Inputs[0];
+  }
+  return Word;
+}
+
+bool MedLLVMEmitter::isPointerSizedCallResult(const MedVar &V,
+                                              const MedOp *Def) const {
+  return Def && !Def->Dead && !Def->DoesNotReturn && !Def->IsTailCall &&
+         (Def->Opcode == NdOp::CALL || Def->Opcode == NdOp::INDIR_CALL) &&
+         Def->NumInputs && V.Size == getTargetRegInfo(TargetArch).PointerSize &&
+         addressProvenanceVarKey(Def->Output) == addressProvenanceVarKey(V);
+}
+
+bool MedLLVMEmitter::isRuntimeReturnWord(const MedVar &Source) const {
+  if (isBoundEntryWord(Source))
+    return true;
+  const auto *Def = lookupDef(Source);
+  if (isPointerSizedCallResult(Source, Def))
+    return true;
+  if (!Def || Def->Opcode != NdOp::LOAD || Def->NumInputs != 1 ||
+      Def->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Def->MemoryOrdering != NdMemoryOrdering::None ||
+      Def->RegistrationRoot != MedOp::RegistrationRootKind::None ||
+      Def->ReturnAddressRead || Def->Dead ||
+      Source.Size != getTargetRegInfo(TargetArch).PointerSize ||
+      addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(Source))
+    return false;
+  // Check the origin of the slot. Keep the SSA value of the load, as
+  // another store or a call may have replaced the contents by the join.
+  const auto *Slot = returnedWordSource(Def->Inputs[0]);
+  if (!Slot || !Slot->isConst())
+    return Slot && isBoundEntryWord(*Slot);
+
+  // The program can also save the pointer in a mutable image cell. Require
+  // a single shared mirror and no initial pointer (including partial loader
+  // fixups). A preinitialized cell may still contain original-image bits.
+  uint64_t VA, Owner;
+  if (!Img || Slot->Size != Source.Size || !Source.Size ||
+      Source.Size != Img->getPointerSize() ||
+      !resolveMaterializableDataAddress(*Slot, VA, &Owner) ||
+      VA > InvalidVA - Source.Size || Img->isCodeAddress(VA) ||
+      isReadOnlyAfterReloc(Img->getSegmentFor(VA)))
+    return false;
+  const auto Run = completePointerMirrorRun(VA);
+  if (!Run || (Owner != InvalidVA && completePointerMirrorRun(Owner) != Run))
+    return false;
+  const va_t First = VA >= Source.Size ? VA - (Source.Size - 1) : 0;
+  if (hasRelocationProvenanceIn(*Img, First, VA + Source.Size) ||
+      overlapsRuntimeCallablePointerSlot(*Img, VA, Source.Size))
+    return false;
+  ensureImportStorageSnapshot();
+  return isProgramFilledPointerSlot(VA);
+}
+
+// One incoming edge returns a runtime pointer or a call result. A second
+// edge returns a deferred read-only address. Replacing the bits of the
+// merged integer cannot tell these apart when the bits happen to match.
+MedLLVMEmitter::ReturnedDataPhi
+MedLLVMEmitter::planReturnedDataPhi(const MedBlock &Block, const PhiNode &Phi) {
+  const auto &Out = Phi.Output;
+  if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA || Phi.ExceptionalEntry ||
+      Out.Size != Img->getPointerSize() || Phi.Args.size() < 2 ||
+      !Block.ExceptionalPreds.empty() ||
+      Block.Preds.size() != Phi.Args.size() ||
+      !CurFunc->getReturnType()->isIntegerTy(Out.Size * 8) ||
+      usesOriginalImageStorage())
+    return {};
+  const auto At = VarAllocs.find({Out.Id, Out.SSAVer});
+  if (At == VarAllocs.end() ||
+      At->second->getAllocatedType() != CurFunc->getReturnType())
+    return {};
+  llvm::SmallVector<llvm::LoadInst *, 2> Loads;
+  for (auto *User : At->second->users()) {
+    auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
+    if (!Load || !Load->isSimple() ||
+        Load->getType() != CurFunc->getReturnType())
+      return {};
+    if (Load->hasOneUse() && llvm::isa<llvm::ReturnInst>(*Load->user_begin()))
+      Loads.push_back(Load);
+  }
+  if (Loads.empty() || lookupPhi(Out) != &Phi || phiIsSelfRecurrent(Phi))
+    return {};
+  const auto *Blocks = uniqueBlocksById();
+  if (!Blocks)
+    return {};
+  std::set<int> Remaining(Block.Preds.begin(), Block.Preds.end());
+  std::map<int, const MedVar *> Static;
+  bool Runtime = false;
+  for (const auto &[Pred, Arg] : Phi.Args) {
+    if (!Remaining.erase(Pred) || Arg.Size != Out.Size)
+      return {};
+    const auto From = Blocks->find(Pred);
+    if (From == Blocks->end() ||
+        !llvm::is_contained(From->second->Succs, Block.Id) ||
+        llvm::any_of(From->second->ExceptionalSuccs, [&](const auto &Edge) {
+          return Edge.BlockId == Block.Id;
+        }))
+      return {};
+    const auto *C = returnedWordSource(Arg);
+    if (!C)
+      return {};
+    if (isRuntimeReturnWord(*C)) {
+      Runtime = true;
+      continue;
+    }
+    if (!C->isConst())
+      return {};
+    if (!C->ConstVal && C->Provenance == ConstantAddressProvenance::Scalar)
+      continue;
+    if (C->Provenance != ConstantAddressProvenance::Address ||
+        Img->isCodeAddress(C->ConstVal) || !addrInCodePtrMirrorRun(C->ConstVal))
+      return {};
+    Static.emplace(Pred, C);
+  }
+  if (!Runtime || Static.empty())
+    return {};
+  ReturnedDataPhi Result;
+  auto *Ty = CurFunc->getReturnType();
+  for (const auto &[Pred, C] : Static) {
+    auto *Address = tryResolveReadOnlyDataOccurrence(*C, C->ConstVal, 0);
+    if (!Address)
+      return {};
+    Result.Addresses.emplace(Pred,
+                             llvm::ConstantExpr::getPtrToInt(Address, Ty));
+  }
+  // Keep all other uses of the original PHI in their own address model.
+  // The edge copies below already have the exact dynamic value available.
+  auto &Entry = CurFunc->getEntryBlock();
+  llvm::IRBuilder<> Builder(&Entry, Entry.begin());
+  Result.Original = At->second;
+  Result.Slot = Builder.CreateAlloca(Ty, nullptr, "returned.address");
+  for (auto *Load : Loads)
+    Load->setOperand(0, Result.Slot);
+  return Result;
 }
 
 llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
@@ -1922,6 +2101,10 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
         return std::nullopt;
       --Budget;
       const MedOp *Def = V.isConst() ? nullptr : findDef(V);
+      // The audit treats a live-in's identity copy as a leaf. Following
+      // the same edge here would exhaust the budget on a valid argument.
+      if (Def && Def->Opcode == NdOp::COPY && isBoundEntryWord(V))
+        Def = nullptr;
       if (Def)
         if (auto Input = pointerPreservingInput(*Def))
           return plan(*Input, Depth + 1);
@@ -1942,6 +2125,11 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
           return std::nullopt;
         Plan.push_back(
             {SelectionNode::Selection, V, Condition, 0, *True, *False});
+      } else if (V.isConst() && V.Size == PointerSize && !V.ConstVal &&
+                 V.Provenance == ConstantAddressProvenance::Scalar) {
+        // Rebuild the image arm only. The null alternative has no image
+        // owner and must remain zero when the segment moves.
+        Plan.push_back({SelectionNode::Runtime, V});
       } else if (V.isConst()) {
         if ((V.Provenance != ConstantAddressProvenance::Address &&
              V.Provenance != ConstantAddressProvenance::DataAddress) ||
@@ -1949,7 +2137,10 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
           return std::nullopt;
         Plan.push_back({SelectionNode::Static, V, {}, V.ConstVal});
       } else {
-        if (findPhi(V) || (Def && Def->Opcode != NdOp::LOAD) ||
+        // The result of a call is already a runtime value. Get its SSA
+        // value below without replaying the call or relocating its bits.
+        const bool CallResult = isPointerSizedCallResult(V, Def);
+        if (findPhi(V) || (Def && Def->Opcode != NdOp::LOAD && !CallResult) ||
             walk(V, 0, {}) != BaseProof::NoBase || AuditIncomplete ||
             SawInvalidPointerExpression || SawUnprovedFrameReload)
           return std::nullopt;

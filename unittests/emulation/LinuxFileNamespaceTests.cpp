@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Both LP64 ABIs share exact dirent64 bytes, user-copy and open descriptions.
+#include "LinuxFileTestMetadata.h"
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxServices.h"
 
@@ -172,6 +173,73 @@ TEST_P(LinuxFileNamespace, StatxRejectsMixedPermissionsWithoutWritingAPrefix) {
   EXPECT_FALSE(call(ServiceKind::Statx, uint64_t(-100), Base, 0, 0x7ff,
                     Base + 8192 - 128));
   EXPECT_EQ(bytes(Base + 8192 - 128, 128), Before);
+}
+
+TEST_P(LinuxFileNamespace, FileTransferPublishesBothOffsetsAfterLateFault) {
+  trackWrites();
+  const auto In = open("/files/data"), Out = open("/files/data", 2);
+  constexpr uint64_t Src = Base + 4096, Dst = Base + 512;
+  llvm::cantFail(cpu().writeInteger(Src, 0, 8));
+  llvm::cantFail(cpu().writeInteger(Dst, 4, 8));
+  llvm::cantFail(
+      cpu().addressSpace()->protect(Src, 4096, Read | UserAccessible));
+
+  // The copy succeeds before the failed offset store. The second explicit
+  // cursor still advances, while the open descriptions retain their offsets.
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, Src, Out, Dst, 2),
+            uint64_t(-14));
+  EXPECT_EQ(llvm::support::endian::read64le(bytes(Dst, 8).data()), 6u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 8, 0), 6u);
+  EXPECT_EQ(bytes(Base + 64, 6),
+            (std::vector<uint8_t>{'a', 'b', 'c', 0, 'a', 'b'}));
+
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 6, 0), 6u);
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, Src, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 7u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 1, 6), 1u);
+  EXPECT_EQ(bytes(Base + 64, 1)[0], 'a');
+
+  // Only sendfile writes an explicit offset back after a zero result or
+  // descriptor error. Both services must reject a failed input fetch.
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, Src, 0), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, 99, Src, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, Src, Out, 0, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, 99, 1, Out, 0, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 1, Out, 0, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, 99, 1, 1), uint64_t(-14));
+}
+
+TEST_P(LinuxFileNamespace, FileTransferChecksOverlapAndReservationBeforeWrite) {
+  const auto In = open("/files/data"), Out = open("/files/data", 2);
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 1, 0), 1u);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 1u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 8191, 0), 8191u);
+  EXPECT_FALSE(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 8191u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 8, 0), 3u);
+  EXPECT_EQ(bytes(Base + 64, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
+TEST_P(LinuxFileNamespace, FileTransferTreatsCrossDeviceCopiesSeparately) {
+  Options.LinuxFiles->Files["/files/input"] = {'x', 'y'};
+  auto M = Options.LinuxFiles->Metadata.at("/files/data");
+  ++M.Device;
+  ++M.Inode;
+  M.Size = 2;
+  Options.LinuxFiles->Metadata["/files/input"] = M;
+  const auto In = open("/files/input"), Out = open("/files/data", 2);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2), uint64_t(-18));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, 0, 2), 2u);
+  EXPECT_EQ(call(ServiceKind::PRead, Out, Base + 64, 8, 0), 3u);
+  EXPECT_EQ(bytes(Base + 64, 3), (std::vector<uint8_t>{'x', 'y', 'c'}));
 }
 
 TEST_P(LinuxFileNamespace, RenamePreservesOpenObjectIdentityAndLiveNamespace) {
@@ -345,6 +413,126 @@ TEST_P(LinuxFileNamespace, RenameRefusalsPreserveBothNamesAndGuestBytes) {
     path("/files/moved");
     EXPECT_EQ(call(ServiceKind::Access, Base, 0),
               mode == 3 ? 0u : uint64_t(-2));
+  }
+}
+
+TEST_P(LinuxFileNamespace, RenameAt2ChecksBothNamesBeforePublishingTheMove) {
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  llvm::cantFail(linux_model::validateFileOptions(*Options.LinuxFiles));
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  auto A = open("/fixture/data", 2);
+  auto B = open("/fixture/moved", 2);
+  auto Dir =
+      open("/fixture", GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000);
+  auto put = [&](unsigned Offset, llvm::StringRef Name) {
+    std::vector<uint8_t> Value(Name.begin(), Name.end());
+    Value.push_back(0);
+    llvm::cantFail(cpu().write(Base + Offset, Value));
+  };
+  auto move = [&](uint64_t Flags) {
+    return call(ServiceKind::RenameAt2, Dir, Base, Dir, Base + 128, Flags);
+  };
+  auto inode = [&](const char *Name) {
+    auto FD = open(Name);
+    uint64_t N = llvm::support::endian::read64le(stat(FD).data() + 8);
+    EXPECT_EQ(call(ServiceKind::Close, FD), 0u);
+    return N;
+  };
+  put(0, "data");
+  put(128, "moved");
+  const auto Source = stat(A), Destination = stat(B), Parent = stat(Dir);
+  // The flags argument is an unsigned int, even for the raw LP64 syscall.
+  EXPECT_EQ(move(0x100000001ULL), uint64_t(-17));
+  for (unsigned Flags : {3u, 6u, 7u, 8u, 0x80000000u})
+    EXPECT_EQ(move(Flags), uint64_t(-22));
+  EXPECT_EQ(stat(A), Source);
+  EXPECT_EQ(stat(B), Destination);
+  EXPECT_EQ(stat(Dir), Parent);
+  put(128, "absent");
+  EXPECT_EQ(move(2), uint64_t(-2));
+  put(0, "absent");
+  put(128, "data");
+  for (unsigned Flags : {0u, 1u, 2u})
+    EXPECT_EQ(move(Flags), uint64_t(-2));
+  put(0, "data");
+  EXPECT_EQ(move(1), uint64_t(-17));
+  EXPECT_EQ(move(2), 0u);
+  EXPECT_EQ(stat(A), Source);
+  put(128, "moved");
+  ASSERT_EQ(move(2), 0u);
+  EXPECT_EQ(inode("/fixture/data"), 43u);
+  EXPECT_EQ(inode("/fixture/moved"), 42u);
+  EXPECT_EQ(llvm::support::endian::read64le(stat(Dir).data() + 48), 80u);
+  for (auto FD : {A, B}) {
+    const auto Status = stat(FD);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 88), 5u);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 104), 100u);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 112), 123u);
+  }
+  put(0, "moved");
+  put(128, "data");
+  ASSERT_EQ(move(0), 0u);
+  EXPECT_EQ(inode("/fixture/data"), 42u);
+  EXPECT_EQ(openResult("/fixture/moved"), uint64_t(-2));
+  EXPECT_EQ(llvm::support::endian::read64le(stat(Dir).data() + 48), 60u);
+  const unsigned Links = GetParam() == GuestArchitecture::X64 ? 16 : 20;
+  EXPECT_EQ(llvm::support::endian::read32le(stat(A).data() + Links), 1u);
+  EXPECT_EQ(llvm::support::endian::read32le(stat(B).data() + Links), 0u);
+  // Both successful mutations used one reservation. Neither rejection
+  // nor a same-name no-op consumed one.
+  put(0, "data");
+  put(128, "moved");
+  EXPECT_FALSE(move(1));
+  EXPECT_NE(Report.Diagnostic.find("reservation exhausted"), std::string::npos);
+}
+
+TEST_P(LinuxFileNamespace, ReplacementRefusalsLeaveBothInodesUnchanged) {
+  for (unsigned Mode = 0; Mode < 8; ++Mode) {
+    SCOPED_TRACE(Mode);
+    Options.LinuxFiles = fileReplacementTestInput();
+    Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+    auto &F = *Options.LinuxFiles;
+    auto &Dest = F.Metadata.at("/fixture/moved");
+    if (Mode == 0)
+      F.FileRenames->ReplaceExisting = false;
+    if (Mode == 1)
+      F.TrackWriteMetadata.erase("/fixture/moved");
+    if (Mode == 2)
+      Dest.LinkCount = 2;
+    if (Mode == 3)
+      Dest.Device = 8;
+    if (Mode == 4) {
+      auto &Parent = F.DirectoryCreation->Parents.at("/fixture");
+      Parent.Mode = 0041777;
+      Parent.UID = 123;
+      Dest.UID = 456;
+    }
+    if (Mode == 5)
+      Options.LinuxTime.reset();
+    llvm::cantFail(linux_model::validateFileOptions(F));
+    Kernel = std::make_unique<linux_model::LinuxServices>(
+        cpu(), Layout, Base + 8192, Options, Report);
+    auto A = open("/fixture/data"), B = open("/fixture/moved");
+    auto Dir = open("/fixture",
+                    GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000);
+    if (Mode == 6)
+      ASSERT_EQ(call(ServiceKind::Getdents64, Dir, Base + 2048, 24), 24u);
+    const auto S = stat(A), T = stat(B), D = stat(Dir);
+    path("data");
+    llvm::cantFail(cpu().write(Base + 128, {'m', 'o', 'v', 'e', 'd', 0}));
+    const auto Before = bytes(Base, 8192);
+    EXPECT_FALSE(call(ServiceKind::RenameAt2, Dir, Base, Dir, Base + 128,
+                      Mode == 7  ? 4
+                      : Mode % 2 ? 2
+                                 : 0));
+    EXPECT_EQ(bytes(Base, 8192), Before);
+    EXPECT_EQ(stat(A), S);
+    EXPECT_EQ(stat(B), T);
+    EXPECT_EQ(stat(Dir), D);
+    EXPECT_EQ(stat(open("/fixture/data")), S);
+    EXPECT_EQ(stat(open("/fixture/moved")), T);
   }
 }
 

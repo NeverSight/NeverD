@@ -172,8 +172,8 @@ Esc      Zurück</translation>
       <translation>Enter Übernehmen   Esc Abbrechen</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N Neue Zeile</translation>
+      <source>%1 New line</source>
+      <translation>%1 Neue Zeile</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

@@ -252,6 +252,11 @@ public:
   EmbeddedC render(llvm::ArrayRef<const LocalType *> Roots) const;
   std::string typeName(llvm::StringRef SourceName) const;
   std::string sourceTypeName(llvm::StringRef Identifier) const;
+  /// Whether the system's headers name \p Type, one of the library's, by a
+  /// typedef alone and lay it out as the program does.  A unit that only
+  /// points to it has the name from its header too: a declaration of its own
+  /// would contradict the header's.
+  bool namedByHeader(const LocalType &Type) const;
   /// How the C spells enumerator \p Index of \p Enum, one of the library's:
   /// C has one name for all its enumerations' enumerators, so that all but
   /// one that share a name are named after their enumerations too.

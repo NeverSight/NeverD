@@ -37,6 +37,7 @@
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
 #include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
+#include "neverd/backend/llvm/LLVMFloatingCall.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceCallValue.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
@@ -784,6 +785,15 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
         continue;
       }
       const auto Scalar = Func.FPParamScalarBytes.find(P.RegOff);
+      // A declared Win64 placeholder has no physical vector read. Pass its
+      // scalar unchanged, including when a wrapper merely forwards it.
+      if (TargetArch == Arch::X64 && TargetFormat == BinaryFormat::COFF &&
+          P.Id == -1 && Scalar != Func.FPParamScalarBytes.end() &&
+          Scalar->second == P.Size &&
+          (P.Size == sizeof(float) || P.Size == sizeof(double))) {
+        ParamTypes.push_back(floatingCallElementType(*Ctx, P.Size));
+        continue;
+      }
       ParamTypes.push_back(
           fpAbiType((TargetArch == Arch::AArch64 || isMIPS(TargetArch)) &&
                             Scalar != Func.FPParamScalarBytes.end()
@@ -1347,6 +1357,10 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
   if (PortableBody) {
     Mod_->setTargetTriple(llvm::Triple(PortableOutputTriple));
     Mod_->setDataLayout(Mod_->getTargetTriple().computeDataLayout());
+  } else if (TheArch == Arch::SPU) {
+    // LLVM has no SPU TargetMachine. Keep the ABI layout during IR
+    // analysis without borrowing another processor's instruction set.
+    Mod_->setDataLayout("E-p:32:32-i64:64-i128:128-v128:128-n32-S128");
   } else if (const char *Triple = llvmEmitTriple(TheArch, Fmt)) {
     Mod_->setTargetTriple(llvm::Triple(Triple));
     // Address folding, aggregate layout and C projection run before native
@@ -1365,7 +1379,7 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
                                 ? (isRISCV32(TheArch) ? "ilp32d" : "lp64d")
                                 : (isRISCV32(TheArch) ? "ilp32" : "lp64")));
   Img = Img_;
-  RelocatedEntryProofs.reset();
+  ImageFunctions.reset();
   ImportStorageSnapshotImage = nullptr;
   EffectiveImportStorageSlots.clear();
   ConflictingImportStorageSlots.clear();
@@ -1967,6 +1981,8 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
     FatalCodePointerResolution |= CodeRefused;
     FatalDataPointerResolution |= DataRefused;
   }
+  if (!finalizeImageFunctionDeclarations())
+    return nullptr;
   ActiveCxxContinuationPlan.reset();
   finalizeCxxContinuationPlans();
   finalizeSourceMsvcCxx();

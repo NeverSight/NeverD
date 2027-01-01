@@ -22,6 +22,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/DebugInfo/BTF/BTF.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
@@ -30,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -94,6 +96,11 @@ struct Entry {
   }
   bool enumeration() const {
     return Kind == BTF_KIND_ENUM || Kind == BTF_KIND_ENUM64;
+  }
+  // GCC can emit an incomplete enum in a callback prototype. Its ID and
+  // tag are meaningful, but its storage width is unknown.
+  bool forwardEnum() const {
+    return Kind == BTF_KIND_ENUM && !Value && !Count && !Flag && !Name.empty();
   }
 };
 
@@ -237,8 +244,12 @@ protected:
     return true;
   }
 
-  bool valid(const Entry &T, size_t End) {
-    const auto Ref = [&](uint32_t ID) { return ID < End; };
+  bool valid(const Entry &T, size_t End, bool StandaloneModule = false) {
+    // Only pointers and prototype declarations can name an incomplete
+    // enum directly. Require a complete type for storage and aliases.
+    const auto Ref = [&](uint32_t ID) {
+      return ID < End && (!StandaloneModule || !Types[ID].forwardEnum());
+    };
     switch (T.Kind) {
     case BTF_KIND_INT: {
       const auto Bits = T.word(0);
@@ -248,6 +259,9 @@ protected:
     case BTF_KIND_ARRAY:
       return T.word(0) && Ref(T.word(0)) && Ref(T.word(4));
     case BTF_KIND_ENUM:
+      if (StandaloneModule && T.forwardEnum())
+        return true;
+      [[fallthrough]];
     case BTF_KIND_ENUM64:
       return T.Value <= 8 && integer(T.Value, T.Flag).has_value();
     case BTF_KIND_STRUCT:
@@ -264,10 +278,12 @@ protected:
     case BTF_KIND_FUNC_PROTO:
       for (unsigned I = 0; I < T.Count; ++I) {
         const auto ID = T.word(I * BTFParamSize + 4);
-        if (!Ref(ID) || (!ID && I + 1 != T.Count))
+        if (ID >= End || (!ID && I + 1 != T.Count))
           return false;
       }
-      return Ref(T.Value);
+      return T.Value < End;
+    case BTF_KIND_PTR:
+      return T.Value < End;
     case BTF_KIND_DATASEC:
       for (unsigned I = 0; I < T.Count; ++I)
         if (!Ref(T.word(I * BTFDataSecVarSize)))
@@ -1223,6 +1239,233 @@ private:
 };
 
 namespace {
+// A distilled base is a dictionary of named kernel types. Its IDs and
+// string offsets precede the module's own ranges. Resolve the dictionary
+// once, then translate only reference fields in a private type stream.
+// The ordinary split reader validates the combined graph before publishing.
+class DistilledIndex : private TableIndex {
+  size_t FirstLocal = 0;
+  std::vector<uint32_t> IDs;
+  llvm::DenseMap<uint32_t, uint32_t> Strings;
+
+  static uint32_t nameOffset(const Entry &T) {
+    return readLE<uint32_t>(T.Payload - CommonTypeSize);
+  }
+
+  // Only a record stored by value fixes the kernel record's size. A pointer
+  // breaks the chain, including through qualified typedefs and arrays.
+  bool markEmbedded(uint32_t ID, llvm::BitVector &Embedded) const {
+    for (unsigned D = 0; D < limits::types::kBTFMaxDepth; ++D) {
+      if (ID < FirstLocal) {
+        Embedded.set(ID);
+        return true;
+      }
+      const auto &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+        ID = T.Value;
+        break;
+      case BTF_KIND_ARRAY:
+        ID = T.word(0);
+        break;
+      default:
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // A name can belong to several C namespaces and several translation
+  // units. Keep ambiguous matches distinct from missing ones. In particular,
+  // never choose the first of two definitions with the same name and size.
+  struct Match {
+    uint32_t ID = 0;
+    bool Ambiguous = false;
+    void add(uint32_t Value) {
+      Ambiguous = ID != 0;
+      ID = Value;
+    }
+  };
+
+  using Key = std::tuple<llvm::StringRef, unsigned, uint32_t, uint32_t>;
+  static Key exact(const Entry &T) {
+    if (T.Kind == BTF_KIND_FWD)
+      return {T.Name, T.Kind, 0, T.Flag};
+    // Distillation stores both enumeration kinds as sized ENUMs.
+    unsigned Kind = T.enumeration() ? unsigned(BTF_KIND_ENUM) : T.Kind;
+    return {T.Name, Kind, T.Value, T.Kind == BTF_KIND_INT ? T.word(0) : 0};
+  }
+  static Key unsized(const Entry &T) { return {T.Name, T.Kind, 0, 1}; }
+
+  llvm::Error match(llvm::ArrayRef<Entry> Kernel,
+                    const llvm::BitVector &Embedded) {
+    llvm::DenseMap<Key, Match> Wanted;
+    for (uint32_t I = 1; I < FirstLocal; ++I) {
+      const auto &T = Types[I];
+      Wanted.try_emplace(exact(T));
+      if (T.record() && !Embedded[I])
+        Wanted.try_emplace(unsized(T));
+    }
+    auto Add = [&](Key K, uint32_t I) {
+      auto It = Wanted.find(K);
+      if (It != Wanted.end())
+        It->second.add(I);
+    };
+    for (uint32_t I = 1; I < Kernel.size(); ++I) {
+      const auto &T = Kernel[I];
+      if (T.Name.empty())
+        continue;
+      Add(exact(T), I);
+      if (T.record()) {
+        Add(unsized(T), I);
+        Add({T.Name, BTF_KIND_FWD, 0, T.Kind == BTF_KIND_UNION}, I);
+      }
+    }
+
+    IDs.resize(Types.size());
+    for (uint32_t I = 1; I < FirstLocal; ++I) {
+      const auto &T = Types[I];
+      Match M = Wanted.lookup(exact(T));
+      if (T.record() && !Embedded[I]) {
+        auto Any = Wanted.lookup(unsized(T));
+        if (!Any.Ambiguous)
+          M = Any;
+      }
+      if (!M.ID || M.Ambiguous)
+        return llvm::createStringError(
+            "distilled type relocation: %s kernel type %u (%s)",
+            M.Ambiguous ? "ambiguous" : "missing", I, T.Name.str().c_str());
+      IDs[I] = M.ID;
+      Strings.try_emplace(nameOffset(T), nameOffset(Kernel[M.ID]));
+    }
+    for (uint32_t I = FirstLocal; I < Types.size(); ++I)
+      IDs[I] = Kernel.size() + (I - FirstLocal);
+    return llvm::Error::success();
+  }
+
+  bool rewrite(const Entry &T, uint8_t *Header, size_t KernelStrings) const {
+    auto Name = [&](uint8_t *At) {
+      uint32_t Offset = readLE<uint32_t>(At);
+      if (!Offset)
+        return true;
+      if (Offset < Input.Strings.size()) {
+        Offset = Strings.lookup(Offset);
+        if (!Offset)
+          return false;
+      } else {
+        uint64_t Local = Offset - Input.Strings.size();
+        if (Local >= LocalStrings)
+          return false;
+        Offset = KernelStrings + Local;
+      }
+      llvm::support::endian::write32le(At, Offset);
+      return true;
+    };
+    auto Type = [&](uint8_t *At) {
+      llvm::support::endian::write32le(At, IDs[readLE<uint32_t>(At)]);
+    };
+    if (!Name(Header))
+      return false;
+    uint8_t *P = Header + CommonTypeSize;
+    switch (T.Kind) {
+    case BTF_KIND_ARRAY:
+      Type(P);
+      Type(P + 4);
+      break;
+    case BTF_KIND_STRUCT:
+    case BTF_KIND_UNION:
+    case BTF_KIND_FUNC_PROTO: {
+      if (T.Kind == BTF_KIND_FUNC_PROTO)
+        Type(Header + 8);
+      const auto Step = T.record() ? BTFMemberSize : BTFParamSize;
+      for (unsigned I = 0; I < T.Count; ++I, P += Step) {
+        if (!Name(P))
+          return false;
+        Type(P + 4);
+      }
+      break;
+    }
+    case BTF_KIND_ENUM:
+    case BTF_KIND_ENUM64:
+      for (unsigned I = 0; I < T.Count; ++I) {
+        if (!Name(P))
+          return false;
+        P += T.Kind == BTF_KIND_ENUM ? BTFEnumSize : BTFEnum64Size;
+      }
+      break;
+    case BTF_KIND_DATASEC:
+      for (unsigned I = 0; I < T.Count; ++I, P += BTFDataSecVarSize)
+        Type(P);
+      break;
+    case BTF_KIND_INT:
+    case BTF_KIND_FLOAT:
+    case BTF_KIND_FWD:
+      break;
+    default:
+      Type(Header + 8);
+      break;
+    }
+    return true;
+  }
+
+  size_t LocalStrings = 0;
+
+public:
+  explicit DistilledIndex(const Table &Input) : TableIndex(Input) {}
+
+  llvm::Expected<std::vector<uint8_t>>
+  relocate(Table Split, llvm::ArrayRef<Entry> Kernel, size_t KernelStrings) {
+    size_t Fields = 0;
+    if (!index(Input.Types, Fields))
+      return llvm::createStringError("invalid distilled base type stream");
+    FirstLocal = Types.size();
+    for (uint32_t I = 1; I < FirstLocal; ++I) {
+      const Entry &T = Types[I];
+      if (T.Name.empty() || T.Count ||
+          !(T.record() || T.Kind == BTF_KIND_INT || T.Kind == BTF_KIND_ENUM ||
+            T.Kind == BTF_KIND_FLOAT || T.Kind == BTF_KIND_FWD) ||
+          !valid(T, FirstLocal))
+        return llvm::createStringError(
+            "distilled type relocation requires named base descriptors");
+    }
+    LocalStrings = Split.Strings.size();
+    if (LocalStrings > UINT32_MAX - Input.Strings.size() ||
+        LocalStrings > UINT32_MAX - KernelStrings ||
+        !index(Split.Types, Fields, Split.Strings) ||
+        Kernel.size() + (Types.size() - FirstLocal) >
+            limits::types::kBTFMaxTypes + 1)
+      return llvm::createStringError("invalid distilled split BTF table");
+
+    // Validate the original reference space before following any chain.
+    for (uint32_t I = FirstLocal; I < Types.size(); ++I)
+      if (!valid(Types[I], Types.size()))
+        return llvm::createStringError("invalid split reference at type %u", I);
+    llvm::BitVector Embedded(FirstLocal);
+    for (uint32_t I = FirstLocal; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      if (T.record())
+        for (unsigned J = 0; J < T.Count; ++J)
+          if (!markEmbedded(T.word(J * BTFMemberSize + 4), Embedded))
+            return llvm::createStringError("invalid embedded BTF type chain");
+    }
+    if (auto E = match(Kernel, Embedded))
+      return std::move(E);
+    std::vector<uint8_t> Copy(Split.Types.begin(), Split.Types.end());
+    for (uint32_t I = FirstLocal; I < Types.size(); ++I) {
+      const Entry &T = Types[I];
+      size_t At = T.Payload - Split.Types.data() - CommonTypeSize;
+      if (!rewrite(T, Copy.data() + At, KernelStrings))
+        return llvm::createStringError(
+            "invalid distilled BTF string reference");
+    }
+    return Copy;
+  }
+};
+
 class Reader : private TableIndex {
   TypeLibrary &Library;
   BTFTypeImportStats Stats;
@@ -1358,6 +1601,17 @@ class Reader : private TableIndex {
       return memberRecord(T, Depth, Extension);
     case BTF_KIND_ENUM:
     case BTF_KIND_ENUM64:
+      if (T.forwardEnum()) {
+        // Do not let a complete definition with the same spelling give
+        // this declaration a width, even if that definition occurs later.
+        std::string Tag = T.Name.str();
+        if (Names.contains(Tag) || Library.find(Tag)) {
+          Tag += "__btf_" + std::to_string(TypeID);
+          if (Names.contains(Tag) || Library.find(Tag))
+            return {};
+        }
+        return makeNamed(std::move(Tag), TypeKind::Enum);
+      }
       return enumeration(T, Extension);
     case BTF_KIND_ARRAY:
       if (auto E = expression(T.word(0), Depth + 1))
@@ -1417,12 +1671,23 @@ public:
   Reader(const Table &Input, TypeLibrary &Library)
       : TableIndex(Input), Library(Library) {}
 
-  llvm::Expected<BTFTypeImportStats> run(std::optional<Table> Module = {}) {
+  llvm::Expected<BTFTypeImportStats> run(std::optional<Table> Module = {},
+                                         bool StandaloneModule = false,
+                                         std::optional<Table> Distilled = {}) {
     size_t Fields = 0;
     if (!index(Input.Types, Fields))
       return llvm::createStringError("invalid or oversized BTF type stream");
     BaseEnd = Types.size();
+    std::vector<uint8_t> Relocated;
     if (Module) {
+      if (Distilled) {
+        auto Stream = DistilledIndex(*Distilled)
+                          .relocate(*Module, Types, Input.Strings.size());
+        if (!Stream)
+          return Stream.takeError();
+        Relocated = std::move(*Stream);
+        Module->Types = Relocated;
+      }
       ModuleStrings = Module->Strings;
       if (ModuleStrings.size() > UINT32_MAX - Input.Strings.size() ||
           !index(Module->Types, Fields, ModuleStrings))
@@ -1436,7 +1701,7 @@ public:
       const Entry &T = Types[I];
       // A base reference must be valid even without the module. Appending
       // a module must never make a dangling kernel reference resolve.
-      if (!valid(T, I < BaseEnd ? BaseEnd : Types.size()))
+      if (!valid(T, I < BaseEnd ? BaseEnd : Types.size(), StandaloneModule))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
       // Prefer the full record for unqualified layout queries, even if
@@ -1447,7 +1712,7 @@ public:
     }
     for (uint32_t I = 1; I < Types.size(); ++I) {
       const Entry &T = Types[I];
-      if (T.enumeration() && !T.Name.empty())
+      if (T.enumeration() && T.Value && !T.Name.empty())
         declare(I, TypeKind::Enum);
     }
     for (uint32_t I = 1; I < Types.size(); ++I) {
@@ -1748,12 +2013,15 @@ llvm::Expected<BTFTypeImportStats> importModuleBTFTypes(Bytes Module,
   // can belong to the kernel, so never interpret it as a local graph.
   if (tableAt(Module, true))
     return BTFTypeImportStats{};
-  return importBTFTypes(Module, Into, false);
+  auto Input = tableAt(Module);
+  if (!Input)
+    return llvm::createStringError("invalid .BTF header");
+  return Reader(*Input, Into).run({}, /*StandaloneModule=*/true);
 }
 
-llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,
-                                                       TypeLibrary &Into,
-                                                       bool FlatImage) {
+static llvm::Expected<BTFTypeImportStats>
+readSplitTables(Bytes Base, Bytes Module, TypeLibrary &Into, bool FlatImage,
+                std::optional<Table> Distilled) {
   auto Input = baseTable(Base, FlatImage);
   if (!Input)
     return Input.takeError();
@@ -1762,7 +2030,23 @@ llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,
   auto Split = tableAt(Module, true);
   if (!Split)
     return llvm::createStringError("invalid or unsupported split .BTF header");
-  return Reader(**Input, Into).run(Split);
+  return Reader(**Input, Into).run(Split, false, Distilled);
+}
+
+llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,
+                                                       TypeLibrary &Into,
+                                                       bool FlatImage) {
+  return readSplitTables(Base, Module, Into, FlatImage, std::nullopt);
+}
+
+llvm::Expected<BTFTypeImportStats>
+importDistilledBTFTypes(Bytes Base, Bytes Distilled, Bytes Module,
+                        TypeLibrary &Into, bool FlatImage) {
+  auto Dictionary = tableAt(Distilled);
+  if (!Dictionary || Dictionary->Strings.end() !=
+                         reinterpret_cast<const char *>(Distilled.end()))
+    return llvm::createStringError("invalid .BTF.base header");
+  return readSplitTables(Base, Module, Into, FlatImage, Dictionary);
 }
 
 } // namespace neverd::types

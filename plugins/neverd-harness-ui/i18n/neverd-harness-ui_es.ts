@@ -158,6 +158,22 @@
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 ms</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Preguntar aparte</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Preguntas de seguimiento</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Seguimiento: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>Continuar borrador de seguimiento</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -764,6 +780,14 @@
     <message>
         <source>Copy</source>
         <translation>Copiar</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Chats relacionados</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>Ningún otro chat comparte estas referencias</translation>
     </message>
 </context>
 <context>
@@ -1476,6 +1500,64 @@
     <message>
         <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
         <translation>El objetivo alcanzó su presupuesto o su límite de rondas. Modifique primero los ajustes del objetivo.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>Preguntar sobre este fragmento…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>Cerrar (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>Solo se envían la cita y el seguimiento. El chat principal queda aparte.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>Original no disponible · Cita guardada</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>Citar la última respuesta en el chat principal</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>Enviar pregunta de seguimiento</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Detener seguimiento</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>Respondiendo…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Usar esta selección</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>Cita siguiente</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>Cita anterior</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>Quitar cita</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>Mostrar pasaje original</translation>
     </message>
 </context>
 </TS>

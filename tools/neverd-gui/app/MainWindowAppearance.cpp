@@ -92,12 +92,18 @@ public:
   }
 
   QSize sizeHint() const override {
-    // Size at the normal reading size. Trying a large face must not move
-    // the dialog buttons out of reach.
-    const QFontMetrics metrics(Theme::defaultCodeFont());
-    return {config::kMainWindowInputDialogWidth,
-            4 * metrics.lineSpacing() +
-                2 * config::kWorkbenchStyleDialogSpacing};
+    // Leave room to see even the last step of the byte spin box. Use
+    // the normal face: trying a large font must not resize the dialog.
+    const QFontMetricsF metrics(Theme::defaultCodeFont());
+    constexpr int padding = 2 * config::kWorkbenchStyleDialogSpacing;
+    const qreal width =
+        metrics.horizontalAdvance(QStringLiteral("…1000  ")) +
+        byteCells(::neverd::limits::gui::kMainWindowMaxOpcodeBytes) *
+            metrics.horizontalAdvance(QLatin1Char(' ')) +
+        metrics.horizontalAdvance(longestInstruction());
+    return {std::max(config::kMainWindowInputDialogWidth,
+                     int(std::ceil(width)) + padding),
+            4 * int(std::ceil(metrics.lineSpacing())) + padding};
   }
 
 protected:
@@ -140,16 +146,20 @@ protected:
     paintDeviceBox(painter, current,
                    DeviceBox{color(Role::ListingCurrentLine),
                              color(Role::ListingCurrentLineBorder)});
-    // Give the instruction first claim on the row. Keep as many whole
-    // bytes as fit, then the changing end of the address and its gap.
-    const auto instruction = QStringLiteral("  imul  eax, esi");
+    // Give the instruction first claim on the row. As in the listing,
+    // short instructions still reserve the chosen byte column. Don't let
+    // the padding crowd out the changing end of the address.
+    const auto instruction = longestInstruction();
     const int available = width() - 2 * inset;
     const qreal room = available - metrics.horizontalAdvance(instruction);
     const qreal space = metrics.horizontalAdvance(QLatin1Char(' '));
-    int byteColumns = std::min(bytes_, 3);
-    while (byteColumns && (3 * byteColumns + 1) * space > room)
+    const qreal byteRoom =
+        prefixes_ ? room - metrics.horizontalAdvance(QStringLiteral("…00  "))
+                  : room;
+    int byteColumns = bytes_;
+    while (byteColumns && byteCells(byteColumns) * space > byteRoom)
       --byteColumns;
-    const int byteWidth = byteColumns ? 3 * byteColumns + 1 : 0;
+    const int byteWidth = byteCells(byteColumns);
     const qreal prefixWidth = room - (byteWidth + 2) * space;
     const bool compact = room < 0;
     int ascent = int(std::ceil(metrics.ascent()));
@@ -188,9 +198,12 @@ protected:
         if (!prefix.isEmpty())
           write(prefix + QStringLiteral("  "), Role::PrefixRegularFunction);
       }
-      if (byteColumns)
-        write(bytes.left(byteColumns * 3).leftJustified(byteWidth),
-              Role::ListingOpcodeBytes);
+      if (byteColumns) {
+        auto shown = bytes.left(byteColumns * 3 - 1);
+        if (shown.size() < bytes.size())
+          shown += QLatin1Char('+');
+        write(shown.leftJustified(byteWidth), Role::ListingOpcodeBytes);
+      }
     };
     const auto operands = [&](const QString &source, bool selected) {
       // At the largest sizes even the instruction alone can be too wide.
@@ -224,6 +237,12 @@ protected:
   }
 
 private:
+  static QString longestInstruction() {
+    return QStringLiteral("  imul  eax, esi");
+  }
+
+  static int byteCells(int count) { return count ? 3 * count + 1 : 0; }
+
   Theme::Choice previewChoice() const {
     if (!themes_)
       return Theme::instance().choice();

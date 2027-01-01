@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from prepare_linux_process import process_options, unique_object
 from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
-from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_layouts, driver_types,
+from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
 from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
@@ -2184,6 +2184,36 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "usb_urb_size"):
                 module_options(self.kernel, self.module, {"environment": bad})
 
+        usb = dict(usb_urb_size="btf", heap=env["heap"])
+        kernel, module = images("x86")[0], dict(self.module, arch="x86")
+        names = driver_types(usb, "x86", lambda: dict(arch="x86", imports=imports[:1]))
+        self.assertEqual(driver_btf_types(names, "x86", module_btf=True),
+                         ["urb", "usb_iso_packet_descriptor", "kref"])
+        with self.assertRaisesRegex(ValueError, "direct"):
+            driver_types(usb, "x86", lambda: dict(arch="x86", imports=imports[1:]))
+        for size in (124, 132):
+            urb = record("urb", size,
+                         field("kref", 0, 4, "struct kref"),
+                         field("urb_list", 20, 8, "struct list_head"),
+                         field("anchor_list", 28, 8, "struct list_head"),
+                         field("iso_frame_desc", size, 0, "struct usb_iso_packet_descriptor [0]"))
+            records = [urb, ref, packet]
+            layout = driver_layouts(records, names, i386=True)
+            self.assertEqual(layout, {"usb_urb_size": size})
+            opts = module_options(kernel, module, {"environment": usb}, driver_reader=lambda: layout,
+                                  driver_objects=lambda env: None)
+            self.assertEqual(opts["environment"]["usb_urb_size"], size)
+            with self.assertRaises(ValueError):
+                driver_layouts(records, names)
+            for item in urb["members"]:
+                item["offset"] += 4
+                with self.assertRaises(ValueError):
+                    driver_layouts(records, names, i386=True)
+                item["offset"] -= 4
+        for bad in (dict(usb, usb_urb_size=184), dict(usb_urb_size=132)):
+            with self.assertRaisesRegex(ValueError, "usb_urb_size"):
+                module_options(kernel, module, {"environment": bad})
+
     def test_serial_registration_matches_guest_word_width(self):
         row = dict(uart_driver="serial", driver_name="uart", dev_name="ttyDemo",
                    major=240, minor=12, nr=2, state=0x35000000, tty_driver=0x35100000, errno=0)
@@ -3170,7 +3200,17 @@ class ModuleImageTests(unittest.TestCase):
             names = driver_types(setting, arch, lambda: self.fail("layout query should not read imports"))
             if arch == "x86":
                 self.assertEqual(names, [])
-                result = {}
+                self.assertEqual(driver_btf_types(names, arch, environment=setting), [])
+                requested = driver_btf_types(names, arch, module_btf=True, environment=setting)
+                self.assertCountEqual(requested, [t["name"] for t in [outer, *inner]])
+                result = driver_layouts([outer, *inner], requested, i386=True)
+                self.assertEqual(result, setting)
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(outer, size=4), *inner], requested, i386=True)
+                with self.assertRaisesRegex(ValueError, "conflicts with rwlock_layout"):
+                    module_options(kernel, module, {"environment": setting},
+                                   driver_reader=lambda: dict(rwlock_layout="unknown"),
+                                   driver_objects=lambda env: None)
             else:
                 self.assertCountEqual(names, [t["name"] for t in [outer, *inner]])
                 result = driver_layouts([outer, *inner], names)
@@ -3195,6 +3235,71 @@ class ModuleImageTests(unittest.TestCase):
             self.assertNotIn("spinlock_layout", config["environment"])
             with self.assertRaisesRegex(ValueError, "requires qrwlock"):
                 module_options(kernel, module, {"environment": dict(rwlock_layout="qspinlock")})
+
+    def test_mutex_initializer_checks_guest_words_and_explicit_oem_writes(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            layout = "ilp32-osq" if word == 4 else "lp64-osq"
+            env = dict(mutex_layout=layout, mutex_owner="0xff800100")
+            size = 3 * word + 8
+            lock = [("owner", 0, word, "atomic_long_t"),
+                    ("wait_lock", word, 4, "raw_spinlock_t"),
+                    ("osq", word + 4, 4, "struct optimistic_spin_queue"),
+                    ("wait_list", word + 8, 2 * word, "struct list_head")]
+            helpers = [self.table("optimistic_spin_queue", 4, [("tail", 0, 4, "struct atomic_t")]),
+                       self.table("raw_spinlock", 4, [("raw_lock", 0, 4, "arch_spinlock_t")]),
+                       self.table("list_head", 2 * word, [("next", 0, word, "struct list_head *"),
+                                                          ("prev", word, word, "struct list_head *")])]
+
+            def query(calls):
+                return driver_types(env, arch, lambda: dict(arch=arch, imports=calls))
+
+            def prepare(options, btf=None):
+                readers = {} if btf is None else dict(driver_reader=lambda: btf, driver_objects=lambda e: None)
+                return module_options(kernel, module, {"environment": options}, **readers)["environment"]
+
+            row = dict(name="__mutex_init", kind="function", branches=1)
+            generic = dict(row, name="mutex_init_generic")
+            names = query([row])
+            self.assertEqual(names, query([generic]))
+            self.assertEqual(names, query([row, generic]))
+            self.assertEqual(driver_btf_types(names, arch, module_btf=True), names)
+            if arch == "x86":
+                fixed = ["work_struct", "timer_list"]
+                self.assertEqual(driver_btf_types(fixed, arch), [])
+                work = ["work_struct", "list_head", "timer_list", "hlist_node"]
+                self.assertEqual(driver_btf_types(fixed, arch, module_btf=True), work)
+                self.assertEqual(driver_btf_types([*names, *fixed], arch, module_btf=True),
+                                 list(dict.fromkeys([*names, *work])))
+                with self.assertRaisesRegex(ValueError, "i386 driver BTF"):
+                    driver_btf_types([*names, "unrecognized"], arch)
+            for bad in ([], [dict(row, branches=0)], [generic, dict(row, kind="object")]):
+                with self.assertRaisesRegex(ValueError, "direct"):
+                    query(bad)
+            record = self.table("mutex", size, lock)
+            checked = driver_layouts([record, *helpers], names, mutex_layout=layout)
+            self.assertEqual(checked["mutex"], size)
+            self.assertEqual(prepare(env, checked)["mutex_layout"], layout)
+            self.assertEqual(prepare(dict(mutex_owner=8))["mutex_owner"], 8)
+            for bad in ("lp64-osq" if word == 4 else "ilp32-osq", None, "debug"):
+                with self.assertRaisesRegex(ValueError, "mutex_layout"):
+                    prepare(dict(env, mutex_layout=bad))
+            for bad in (dict(record, size=size + 4), self.table("mutex", size, lock[:-1]),
+                        self.table("mutex", size, [("owner", 0, word, "int"), *lock[1:]])):
+                with self.assertRaises(ValueError):
+                    driver_layouts([bad, *helpers], names, mutex_layout=layout)
+            oem = dict(env, mutex_layout="lp64-osq-clear-oem")
+            with self.assertRaisesRegex(ValueError, "mutex_layout"):
+                prepare(oem, checked)
+            if word == 8:
+                android = self.table("mutex", 48, [*lock, ("android_oem_data1", 32, 16, "u64 [2]")])
+                extended = driver_layouts([android, *helpers], names, mutex_layout=layout)
+                for choice in (env, oem):
+                    self.assertEqual(prepare(choice, extended)["mutex_layout"], choice["mutex_layout"])
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(record, size=48), *helpers], names, mutex_layout=layout)
 
     def test_rwsem_operations_validate_owner_and_reader_release(self):
         for arch in ("x86", "x86_64", "aarch64"):
@@ -3263,6 +3368,30 @@ class ModuleImageTests(unittest.TestCase):
             if arch == "x86":
                 self.assertEqual(query([row]), [])
                 self.assertEqual(prepare(layouts[0], {}), layouts[0])
+                env = dict(rwsem_layout=layouts[0])
+                names = driver_btf_types([], arch, module_btf=True, environment=env)
+                self.assertEqual(names, ["rw_semaphore", "optimistic_spin_queue", "raw_spinlock", "list_head"])
+                combined = driver_btf_types(["mutex"], arch, module_btf=True, environment=env)
+                self.assertCountEqual(combined, ["mutex", *names])
+                fields = [("count", 0, 4, "atomic_long_t"), ("owner", 4, 4, "atomic_long_t"),
+                          ("osq", 8, 4, "struct optimistic_spin_queue"), ("wait_lock", 12, 4, "raw_spinlock_t"),
+                          ("wait_list", 16, 8, "struct list_head")]
+                sem = self.table("rw_semaphore", 24, fields)
+                links = self.table("list_head", 8, [("next", 0, 4, "struct list_head *"),
+                                                     ("prev", 4, 4, "struct list_head *")])
+                records = [sem, *helpers[:2], links]
+                btf = driver_layouts(records, names, i386=True)
+                self.assertEqual(btf, dict(rw_semaphore=24))
+                self.assertEqual(prepare(layouts[0], btf), layouts[0])
+                with self.assertRaisesRegex(ValueError, "conflicts with rwsem_layout"):
+                    prepare(layouts[0], dict(rw_semaphore=40))
+                for member in [*sem["members"], *links["members"]]:
+                    member["offset"] += 4
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records, names, i386=True)
+                    member["offset"] -= 4
+                with self.assertRaises(ValueError):
+                    driver_layouts([self.table("rw_semaphore", 40, base), *helpers], names, i386=True)
                 with self.assertRaisesRegex(ValueError, "rwsem_layout"):
                     prepare(layouts[1])
                 continue
@@ -3711,9 +3840,8 @@ class ModuleImageTests(unittest.TestCase):
             args = dict(environment=dict(driver_policy=dict(completion_timeouts="expire")))
             with self.assertRaisesRegex(ValueError, "completion_timeouts"):
                 module_options(kernel, module, args)
-            if arch != "x86":
-                args["environment"]["spinlock_layout"] = "qspinlock"
-                module_options(kernel, module, args)
+            args["environment"]["spinlock_layout"] = "qspinlock"
+            module_options(kernel, module, args)
 
     def test_trace_array_checks_both_signatures_and_handle_lifetime(self):
         first = dict(system="guest", enable=True, errno=0)
@@ -3745,6 +3873,44 @@ class ModuleImageTests(unittest.TestCase):
                           dict(irq_fwnode="node", node=row["instance"])):
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     prepare([row, other])
+
+    def test_irq_actions_validate_both_request_abis_and_guest_widths(self):
+        primary = dict(irq_action="sensor", irq=17, flags="0x2081", dev_id_symbol="cookie",
+                       handler="status_irq", thread_fn="sample_irq", errno=0)
+        managed = dict(irq_action="second", irq=17, flags=8321, dev_id="0x42000400",
+                       device="0x41000400", thread_fn="sample_irq", errno=12)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                env = dict(driver_registrations=[primary, row])
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            env = prepare(managed)
+            self.assertEqual(env["driver_registrations"], [primary, managed])
+            prepare(dict(managed, irq=0, dev_id=0, flags=0x2000))
+            imports = [dict(name=name, kind="function", branches=1)
+                       for name in ("request_threaded_irq", "devm_request_threaded_irq")]
+
+            def check(rows):
+                return driver_types(env, arch, lambda: {"arch": arch, "imports": rows})
+
+            self.assertEqual(check(imports), [])
+            for missing in imports:
+                with self.assertRaisesRegex(ValueError, missing["name"]):
+                    check([i for i in imports if i != missing])
+            limit = 1 << (32 if arch == "x86" else 64)
+            for invalid in (dict(managed, flags=0x80080), dict(managed, flags=0x40000),
+                            dict(managed, flags=0x44080), dict(managed, flags=0x10000),
+                            dict(managed, irq=1 << 31), dict(managed, errno=4096),
+                            dict(managed, device=0), dict(managed, dev_id=0),
+                            dict(managed, dev_id=limit - 1), dict(managed, device=limit),
+                            dict(managed, thread_fn=""), dict(managed, handler=False),
+                            dict(managed, dev_id_symbol="cookie"), dict(managed, flags=True),
+                            {k: v for k, v in managed.items() if k != "thread_fn"}):
+                with self.subTest(arch=arch, row=invalid), self.assertRaisesRegex(ValueError, "irq_action"):
+                    prepare(invalid)
 
     def test_irq_domain_uses_an_earlier_named_node_and_live_driver_data(self):
         node = dict(irq_fwnode="vector", node="0x4d001000")
@@ -3856,6 +4022,47 @@ class ModuleImageTests(unittest.TestCase):
                         prepare(work=bad)
                 with self.assertRaisesRegex(ValueError, "delayed_work_timer_fn"):
                     prepare(import_kinds={"delayed_work_timer_fn": "opaque"})
+
+    def test_i386_module_btf_checks_work_timers_and_four_byte_aligned_owners(self):
+        item = dict(work="poll", function="read_status", container=dict(type="radio", pool_shift=5))
+        env = dict(jiffies=100, deferred_work=[item],
+                   module_timers=dict(poison_delta=0, items=[dict(delayed_work="poll", initial="initialized")]))
+        expected = ["work_struct", "list_head", "timer_list", "hlist_node", "delayed_work", "radio"]
+        names = driver_btf_types(driver_types(env, "x86", self.fail), "x86", module_btf=True, environment=env)
+        self.assertEqual(names, expected)
+        tables = [
+            self.table("work_struct", 16, [("data", 0, 4, "atomic_long_t"), ("entry", 4, 8, "struct list_head"),
+                                           ("func", 12, 4, "work_func_t")]),
+            self.table("list_head", 8, [("next", 0, 4, "struct list_head *"), ("prev", 4, 4, "struct list_head *")]),
+            self.table("timer_list", 20, [("entry", 0, 8, "struct hlist_node"), ("expires", 8, 4, "uint32_t"),
+                                          ("function", 12, 4, "void (*)(struct timer_list *)"),
+                                          ("flags", 16, 4, "u32")]),
+            self.table("hlist_node", 8, [("next", 0, 4, "struct hlist_node *"),
+                                         ("pprev", 4, 4, "struct hlist_node **")]),
+            self.table("delayed_work", 44, [("work", 0, 16, "struct work_struct"),
+                                            ("timer", 16, 20, "struct timer_list"),
+                                            ("wq", 36, 4, "struct workqueue_struct *"), ("cpu", 40, 4, "int32_t")]),
+            self.table("radio", 60, [("poll", 12, 44, "struct delayed_work")])]
+
+        def layouts():
+            return driver_layouts(tables, names, i386=True, work_members=[("radio", "poll")])
+
+        kernel, _ = images("x86")
+        result = module_options(kernel, dict(self.module, arch="x86"), {"environment": env},
+                                driver_reader=layouts, driver_objects=lambda e: None)["environment"]
+        self.assertEqual(result["module_timers"]["size"], 20)
+        self.assertEqual(result["deferred_work"][0]["container"],
+                         dict(size=60, offset=12, member_size=44, pool_shift=5))
+        for table in tables:
+            for field in table["members"]:
+                with self.subTest(table=table["name"], field=field["name"]):
+                    field["bitOffset"] += 8
+                    with self.assertRaisesRegex(ValueError, "layout"):
+                        layouts()
+                    field["bitOffset"] -= 8
+        tables[-1]["members"][0].update(offset=10, bitOffset=80)
+        with self.assertRaisesRegex(ValueError, "offset"):
+            layouts()
 
     def test_embedded_work_uses_the_exact_member_and_android_reserves(self):
         def reserved(start, prefix="android_kabi"):
@@ -4206,6 +4413,51 @@ class ModuleImageTests(unittest.TestCase):
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
 
+    def test_wait_event_validates_guest_identity_and_btf_task_state(self):
+        for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            event = dict(task="current_task" if current else "0x60000000",
+                         wake_function="0x51000200",
+                         prepare=[dict(state=1), dict(state=2), dict(state=258, interrupted=True)])
+            field = dict(name="__state", type="uint32_t", offset=offset, bitOffset=8 * offset,
+                         size=4, kind="field")
+            record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                          members=[field])
+
+            def options(item, task=record, **extra):
+                env = dict(current, wait_event=item, **extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=lambda: [task], queue_reader=lambda: "qspinlock")
+
+            with self.subTest(arch=arch):
+                result = options(event)["environment"]["wait_event"]
+                self.assertEqual(result, dict(event, state_offset=offset, state_size=4))
+                self.assertNotIn("state_offset", event)
+                for patch in (dict(state_offset=8), dict(state_size=8), dict(task=1),
+                              dict(wake_function=0), dict(prepare=[]), dict(extra=1),
+                              dict(prepare=[dict(state=1)] * 257),
+                              dict(prepare=[dict(state=2, interrupted=True)]),
+                              dict(prepare=[dict(state=1, interrupted=1)]),
+                              dict(prepare=[dict(state=0x4000)])):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, **patch))
+                for members in ([], [field, field], [dict(field, size=8)],
+                                [dict(field, bitOffset=0)], [dict(field, type="void *")]):
+                    with self.assertRaises(ValueError):
+                        options(event, dict(record, members=members))
+                if arch == "x86":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, task=1 << 32))
+                if arch == "aarch64":
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, wake_function=7))
+                if arch == "x86_64":
+                    old = dict(field, size=8, name="state", type="int64_t")
+                    legacy = options(event, dict(record, members=[old]))
+                    self.assertEqual(legacy["environment"]["wait_event"]["state_size"], 8)
+
     def test_queue_requires_links_and_a_complete_qspinlock_chain(self):
         def field(name, spelling, offset, width):
             return dict(kind="field", name=name, type=spelling, size=width, offset=offset,
@@ -4317,6 +4569,54 @@ class ModuleImageTests(unittest.TestCase):
         self.assertEqual(prepared["environment"]["waitqueue_abi"], abi)
         self.assertEqual(prepared["environment"]["spinlock_layout"], "qspinlock")
 
+        small = types[2:] + [alias("raw_spinlock_t", "raw_spinlock"),
+                             record("list_head", 8, field("next", "struct list_head *", 0, 4),
+                                    field("prev", "struct list_head *", 4, 4)),
+                             record("wait_queue_head", 12, field("lock", "spinlock_t", 0, 4),
+                                    field("head", "struct list_head", 4, 8)),
+                             record("wait_queue_entry", 20, field("flags", "uint32_t", 0, 4),
+                                    field("private", "void *", 4, 4), field("func", "wait_queue_func_t", 8, 4),
+                                    field("entry", "struct list_head", 12, 8)),
+                             record("swait_queue_head", 12, field("lock", "raw_spinlock_t", 0, 4),
+                                    field("task_list", "struct list_head", 4, 8)),
+                             record("completion", 16, field("done", "uint32_t", 0, 4),
+                                    field("wait", "struct swait_queue_head", 4, 12))]
+
+        def read_small():
+            return queue_layout(small, wait=True, completion=True, arch="x86")
+
+        kernel, _ = images("x86")
+        module = dict(self.module, arch="x86")
+        env = dict(waitqueue_abi=abi, driver_policy=dict(completion_timeouts="expire"),
+                   kernel_thread=dict(function="threadfn", data=0, node=-1, errno=0,
+                                      name="worker", wake_queue="ready", stop_check=2))
+        out = module_options(kernel, module, {"environment": env}, queue_reader=read_small)
+        self.assertEqual(out["environment"]["spinlock_layout"], "qspinlock")
+        for key, value in env.items():
+            self.assertEqual(out["environment"][key], value)
+        with self.assertRaisesRegex(ValueError, "wait_queue_head"):
+            queue_layout(small, wait=True)
+        with self.assertRaisesRegex(ValueError, "completion"):
+            queue_layout(swait + [completion], completion=True, arch="x86")
+        small_links = [field("next", "struct sk_buff *", 0, 4), field("prev", "struct sk_buff *", 4, 4)]
+        small_packet = record("sk_buff", 192, *small_links)
+        small_head = record("sk_buff_head", 16, *small_links, field("qlen", "uint32_t", 8, 4),
+                            field("lock", "spinlock_t", 12, 4))
+        packet_types = [small_head, small_packet] + types[2:]
+        self.assertEqual(queue_layout(packet_types, skb=True, arch="x86"), "qspinlock")
+        with self.assertRaises(ValueError):
+            queue_layout(types, skb=True, arch="x86")
+        with self.assertRaises(ValueError):
+            queue_layout(packet_types, skb=True, arch="aarch64")
+        with self.assertRaises(ValueError):
+            queue_layout([head, small_packet] + types[2:], skb=True, arch="x86")
+        for bad in (None, {}, dict(abi, wake_returns_count=0), dict(abi, priority_flag=17),
+                    dict(abi, more=True), dict(abi, separate_exclusive=True),
+                    dict(abi, priority_flag=16, separate_exclusive=True)):
+            with self.subTest(abi=bad), self.assertRaisesRegex(ValueError, "waitqueue_abi"):
+                module_options(kernel, module, {"environment": dict(env, waitqueue_abi=bad)},
+                               queue_reader=read_small)
+
     def test_softirqs_require_an_aligned_x64_preemption_counter(self):
         kernel, _ = images("x86_64")
         module = dict(self.module, arch="x86_64")
@@ -4400,6 +4700,31 @@ class ModuleImageTests(unittest.TestCase):
             module_options(images("x86_64")[0], None, {}, task_reader=lambda: self.fail())
         with self.assertRaisesRegex(ValueError, "module"):
             module_options(self.kernel, None, {}, gki_from_image=True)
+
+    def test_i386_packet_cursors_are_four_byte_pointers(self):
+        offsets = dict(len=84, data_len=88, tail=160, end=164, head=168, data=172)
+        alias = dict(name="sk_buff_data_t", origin="btf", kind="typedef", target="uint8_t *", size=4)
+        fields = [dict(kind="field", name=k, offset=v, bitOffset=v * 8, size=4,
+                       type="sk_buff_data_t" if k in ("tail", "end") else
+                       "uint8_t *" if k in ("head", "data") else "uint32_t") for k, v in offsets.items()]
+        packet = dict(self.record, size=192, members=fields)
+        layout = socket_buffer_layout([packet, alias], arch="x86")
+        self.assertEqual(layout, dict(offsets, size=192))
+        kernel, _ = images("x86")
+        result = module_options(kernel, dict(self.module, arch="x86"), {}, layout_reader=lambda: layout)
+        self.assertEqual(result["environment"]["sk_buff_layout"], layout)
+        module = dict(self.module, arch="x86")
+        self.assertEqual(module_options(kernel, module, result, layout_reader=lambda: layout), result)
+        with self.assertRaisesRegex(ValueError, "sk_buff_layout"):
+            module_options(kernel, module, result, layout_reader=lambda: dict(layout, size=196))
+        for bad in ([packet], [packet, dict(alias, size=8)], [packet, dict(alias, target="uint32_t")],
+                    [packet, dict(alias, kind="struct")], [self.record]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                socket_buffer_layout(bad, arch="x86")
+        fields[2]["type"] = fields[3]["type"] = "uint8_t *"
+        self.assertEqual(socket_buffer_layout([packet], arch="x86"), layout)
+        with self.assertRaises(ValueError):
+            socket_buffer_layout([packet], arch="x86_64")
 
     def test_no_layout_from_ambiguous_incomplete_or_wrong_width_types(self):
         fields = self.record["members"]

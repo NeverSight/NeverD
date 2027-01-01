@@ -427,6 +427,7 @@ TEST(ExecutionJSON, InvocationResultAndProgressRetainUnsignedAndBinaryValues) {
       UINT64_MAX, UINT64_MAX, 4, 5, 6, {{UINT64_MAX, {0, 128, 255}}, {0, {}}}};
   S.Invocation =
       GuestInvocationProgress{{1, 2, 3, 4, 5, 6}, 7, 8, 9, 10, 11, 12};
+  S.InvocationBufferAddresses = {UINT64_MAX, 0x20};
   auto V = parsed(executionRunSnapshotJSON(S));
   const auto *O = V.getAsObject();
   ASSERT_TRUE(O);
@@ -446,6 +447,16 @@ TEST(ExecutionJSON, InvocationResultAndProgressRetainUnsignedAndBinaryValues) {
   ASSERT_TRUE(P);
   EXPECT_EQ(P->getString("remaining_events"), "0xB");
   EXPECT_EQ(P->getObject("frame")->getString("return_stack_pointer"), "0x6");
+  const auto *Addresses = P->getArray("buffer_addresses");
+  ASSERT_TRUE(Addresses);
+  ASSERT_EQ(Addresses->size(), 2u);
+  EXPECT_EQ((*Addresses)[0].getAsString(), "0xFFFFFFFFFFFFFFFF");
+  EXPECT_EQ((*Addresses)[1].getAsString(), "0x20");
+  S.InvocationBufferAddresses.resize(65);
+  rejected(executionRunSnapshotJSON(S));
+  S.InvocationBufferAddresses.resize(1);
+  S.Invocation.reset();
+  rejected(executionRunSnapshotJSON(S));
 }
 TEST(ExecutionJSON, ReportRejectsInvalidUtf8InsteadOfReplacingIdentities) {
   ExecutionRunEvent E;

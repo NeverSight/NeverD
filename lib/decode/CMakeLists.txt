@@ -14,8 +14,10 @@ add_neverd_component_library(NeverDDecode
   ARM/ARMNativeOperands.cpp
   AVR/AVRDecoder.cpp
   M68K/M68KDecoder.cpp
+  M68K/M68KInstructionRelocations.cpp
   MIPS/MIPSDecoder.cpp
   PowerPC/PowerPCInstructionRelocations.cpp
+  SPU/SPUDecoder.cpp
   X86/X86Decoder.cpp
   X86/X86MpxDecoder.cpp
   X86/X86InstructionRelocations.cpp

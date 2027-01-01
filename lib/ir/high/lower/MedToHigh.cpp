@@ -1035,7 +1035,7 @@ ExprPtr MedToHighConverter::sourceScalarValue(const MedVar &Value,
   return HighExpr::makeBitCast(Bits, Type);
 }
 
-ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
+ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E, InlineUse Use) {
   struct DepthGuard {
     int &D;
     int &N;
@@ -1062,14 +1062,33 @@ ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
     auto Key = varKey(E->Var);
     if (auto Definition = inlineableDefinition(Key))
       if (Definition.get() != E.get())
-        return forceInlineExpr(Definition);
+        return forceInlineExpr(Definition, Use);
   }
-  auto Result = std::make_shared<HighExpr>(*E);
-  for (size_t I = 0; I < Result->Operands.size(); ++I)
-    Result->Operands[I] = forceInlineExpr(Result->Operands[I]);
-  if (Result->IndirectTarget)
-    Result->IndirectTarget = forceInlineExpr(Result->IndirectTarget);
-  if (ExpressionCloneObserver)
+  // A frame query reads the same substitutions in the same order, including
+  // the depth and node bounds. Only a changed child needs a new parent.
+  // These temporary expressions never appear in the emitted function.
+  ExprPtr Result;
+  if (Use == InlineUse::Output)
+    Result = std::make_shared<HighExpr>(*E);
+  const auto Expand = [&](const ExprPtr &Child) {
+    auto Value = forceInlineExpr(Child, Use);
+    if (!Result && Value != Child)
+      Result = std::make_shared<HighExpr>(*E);
+    return Value;
+  };
+  for (size_t I = 0; I < E->Operands.size(); ++I) {
+    auto Value = Expand(E->Operands[I]);
+    if (Result)
+      Result->Operands[I] = std::move(Value);
+  }
+  if (E->IndirectTarget) {
+    auto Target = Expand(E->IndirectTarget);
+    if (Result)
+      Result->IndirectTarget = std::move(Target);
+  }
+  if (!Result)
+    return E;
+  if (Use == InlineUse::Output && ExpressionCloneObserver)
     ExpressionCloneObserver(E, Result);
   return Result;
 }

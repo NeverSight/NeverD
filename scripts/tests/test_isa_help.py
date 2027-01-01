@@ -4,9 +4,9 @@ Run from the repository root:
 
     python3 -m unittest scripts.tests.test_isa_help -v
 
-Nothing here needs an emulator: the EVM and SBF examples are reproduced by the
-reference evaluators `scripts/isa_help.py` carries, and the rest is the
-validator the data must satisfy.
+Nothing here needs an emulator: the EVM, SBF, bytecode and later CPU examples
+are reproduced by the reference evaluators, and the rest is the validator the
+data must satisfy.
 """
 import argparse
 import contextlib
@@ -196,6 +196,15 @@ class RecordedExamples(unittest.TestCase):
 
     def test_sbf_examples_are_reproduced(self):
         self.check_family("sbf")
+
+    def test_bytecode_examples_are_reproduced(self):
+        for family in ("jvm", "dex", "python", "lua", "luajit", "luau",
+                       "luastack", "wasm", "cil"):
+            self.check_family(family)
+
+    def test_cpu_examples_are_reproduced(self):
+        for family in ("avr", "m68k", "sparc", "xtensa"):
+            self.check_family(family)
 
 
 class LabelDetection(unittest.TestCase):

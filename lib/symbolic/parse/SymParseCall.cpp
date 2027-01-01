@@ -208,7 +208,7 @@ SymRef Parser::parseCall(const Token &Name) {
   DepthGuard Guard(*this, Name.Offset);
   if (Failed)
     return {};
-  if ((Reuse != CallReuse::Factor && Reuse != CallReuse::SumFactor) ||
+  if ((Reuse != CallReuse::Factor && Reuse != CallReuse::GroupedFactor) ||
       Name.Text == "concat")
     return parseCallArguments(Name);
   // Read the two field calls inside a concatenation independently. Each

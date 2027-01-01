@@ -84,6 +84,28 @@ bool isMinimalLeafExpression(const SymContext &Ctx, SymRef E,
     return A != B && MaxAtoms >= 2;
   if (Ctx.isVar(A))
     std::swap(A, B);
+  if (Op == SymOp::Or && MaxAtoms >= 2 && Ctx.width(E) >= 3) {
+    // X | ~Y needs both independent inputs. A shorter reading has one
+    // binary operation. Only division gives -1 at (0,0), but either
+    // operand order gives 0 or -1 at (0,1), not ~1.
+    if (Ctx.isVar(B) && Ctx.op(A) == SymOp::Not) {
+      const auto Y = Ctx.operand(A, 0);
+      return Ctx.isVar(Y) && B != Y;
+    }
+    // For 1 | (X + Y), setting either input to zero still leaves the
+    // other observable. Below five printed nodes there is no literal:
+    // one binary operation and at most one unary sign or complement.
+    // At (0,0) the only such words giving 1 are U - ~V, -(U / V)
+    // and signed (~U) / V, with U,V either ordering of X,Y. At
+    // U=0,V=1 they give 2, 0 and -1, not 1. A widened comparison
+    // cannot give 1 at all three of (0,0), (1,0), (0,1); a select
+    // needs a predicate. Check only an inline literal in this leaf gate.
+    if (Ctx.width(E) <= 64 && Ctx.isConst(A) && Ctx.node(A).Aux == 1 &&
+        Ctx.op(B) == SymOp::Add && Ctx.numOperands(B) == 2) {
+      const auto X = Ctx.operand(B, 0), Y = Ctx.operand(B, 1);
+      return Ctx.isVar(X) && Ctx.isVar(Y) && X != Y;
+    }
+  }
   // A difference of a free word and a bitwise operation on two other free
   // words requires three leaves and two operations. A select would need an
   // additional predicate to branch on a word wider than one bit.
@@ -1333,6 +1355,83 @@ SymRef foldZeroProduct(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 
 } // namespace
 
+// Recognize a negative polynomial witness before allocating either
+// abstraction. A variable right shift is one opaque atom in this
+// reading. For U*G + V*H, the two distinct shifts U,V occur nowhere
+// in the gates. Set both gates to all ones: enabling U alone or both
+// U and V gives the two nonzero values 1 and 2. A single weighted
+// product on the minterm basis cannot have both values at corners.
+// In the linear reading each product is hidden as a single input.
+// Their sum already has two leaves and one operation. Splitting it
+// cannot expose either gate. The arithmetic reading sees four
+// different factors, all opaque, with no common factor or scale.
+// These are facts about the readings, not independence of the actual
+// shifts. Preserve bottom-up shift, product-slice and structural work.
+static bool separateShiftColumns(const SymContext &Ctx, SymRef E,
+                                 const MBAOptions &Opts, WorkBudget &Budget) {
+  if (Ctx.op(E) != SymOp::Add || Ctx.numOperands(E) != 2 || Ctx.width(E) < 3 ||
+      Ctx.width(E) > 64 || Opts.AllowGrowth)
+    return false;
+  // Six sum and product edges and the two distinctness checks.
+  size_t Work = 8;
+  bool Hidden = false;
+  auto Gate = [&](SymRef G) {
+    if (Ctx.isVar(G))
+      return true;
+    const auto Op = Ctx.op(G);
+    if ((Op != SymOp::Or && Op != SymOp::And) || Ctx.numOperands(G) != 2)
+      return false;
+    auto L = Ctx.operand(G, 0), R = Ctx.operand(G, 1);
+    Work += 2;
+    if (Ctx.isVar(L) && Ctx.isVar(R))
+      return true;
+    if (Op != SymOp::Or)
+      return false;
+    // One freely settable sum and one literal mask are hidden.
+    // Its variable aliases have no direct arithmetic consumer.
+    if (Ctx.isConst(L) && Ctx.op(R) == SymOp::Add && Ctx.numOperands(R) == 2 &&
+        !Hidden) {
+      Hidden = true;
+      Work += 2;
+      return Ctx.isVar(Ctx.operand(R, 0)) && Ctx.isVar(Ctx.operand(R, 1));
+    }
+    if (!Ctx.isVar(L))
+      std::swap(L, R);
+    ++Work;
+    return Ctx.isVar(L) && Ctx.op(R) == SymOp::Not &&
+           Ctx.isVar(Ctx.operand(R, 0));
+  };
+  auto Shift = [&](SymRef X) {
+    return Ctx.op(X) == SymOp::AShr || Ctx.op(X) == SymOp::LShr;
+  };
+  SymRef Prev, Other;
+  for (auto T : Ctx.operands(E)) {
+    if (Ctx.op(T) != SymOp::Mul || Ctx.numOperands(T) != 2)
+      return false;
+    auto X = Ctx.operand(T, 0), G = Ctx.operand(T, 1);
+    if (!Shift(X))
+      std::swap(X, G);
+    if (!Shift(X) || !Ctx.isVar(Ctx.operand(X, 1)) || X == Prev || G == Other)
+      return false;
+    Work += 2;
+    auto V = Ctx.operand(X, 0);
+    if (Ctx.op(V) == SymOp::Not) {
+      ++Work;
+      V = Ctx.operand(V, 0);
+    }
+    if (!Ctx.isVar(V) || !Gate(G))
+      return false;
+    Prev = X;
+    Other = G;
+  }
+  // At most two inputs per gate and one atom for each shift.
+  // Respect configurations which would reject the region as too wide.
+  if (!Budget.canConsume(Work) || resolveLimits(Opts).MaxSynthesisAtoms < 6)
+    return false;
+  Budget.consume(Work);
+  return true;
+}
+
 SymRef solveExpandedProducts(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
                              WorkBudget &Budget, SolveReport &Rep) {
   // An allocation-free frontier hint keeps ordinary linear regions on their
@@ -1374,7 +1473,7 @@ SymRef solveExpandedProducts(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     Products += Factors.size() == 2 || Factors.size() == 3;
   };
   Inspect(Inspect, Sum, 0);
-  if (Products < 2)
+  if (Products < 2 || separateShiftColumns(Ctx, E, Opts, Budget))
     return E;
   if (!Budget.consume(Ctx.dagSize(E))) {
     Rep.BudgetExhausted = true;
@@ -1506,6 +1605,10 @@ SymRef foldProductParity(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 static SymRef solveOneRegionImpl(SymContext &Ctx, SymRef E,
                                  const MBAOptions &Opts, WorkBudget &Budget,
                                  SolveReport &Rep) {
+  if (separateShiftColumns(Ctx, E, Opts, Budget)) {
+    Rep.Outcome = MBAOutcome::AlreadyShortest;
+    return E;
+  }
   SolveReport ArithmeticRep;
   SymRef Arithmetic = solveArithmetic(Ctx, E, Opts, Budget, ArithmeticRep);
   if (Budget.exhausted() || Ctx.isConst(Arithmetic) ||

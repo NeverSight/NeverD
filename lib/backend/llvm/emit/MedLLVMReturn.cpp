@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/IR/Constants.h"
@@ -88,13 +89,49 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   // An immutable table can share a run with unrelated arrays. Its
   // original addresses survive until a consumer proves which storage
   // they name. A return can be that consumer, even behind a copy.
-  const auto ReadOnlyReturn = [&](const MedVar &Returned) -> llvm::Value * {
+  const auto ReadOnlyReturn = [&](MedVar &Returned) -> llvm::Value * {
     if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
         usesOriginalImageStorage() || Returned.Size != Img->getPointerSize() ||
-        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()) ||
-        summarizeConstantProvenance(Returned).Model !=
-            ConstantProvenanceSummary::ValueModel::Address)
+        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()))
       return nullptr;
+    using Model = ConstantProvenanceSummary::ValueModel;
+    const auto Source = summarizeConstantProvenance(Returned);
+    if (Source.Model != Model::Address) {
+      // A runtime pointer selected against a static default has mixed
+      // provenance. The runtime word can stay as it is.
+      // Arithmetic on it may already carry an address bias.
+      if (Source.Model != Model::Mixed || Source.SawAddressFragment)
+        return nullptr;
+      const auto *Choice = returnedWordSource(Returned);
+      if (!Choice)
+        return nullptr;
+      if (lookupPhi(*Choice)) {
+        // Let planReturnedDataPhi see the return load of the original
+        // join. Copies used for arithmetic still read the raw integer.
+        if (RetTy->isIntegerTy())
+          Returned = *Choice;
+        return nullptr;
+      }
+      const MedOp *Select = lookupDef(*Choice);
+      if (!Select || Select->NumInputs != 3 ||
+          !selectPreservesPointerValues(*Select) ||
+          addressProvenanceVarKey(Select->Output) !=
+              addressProvenanceVarKey(*Choice))
+        return nullptr;
+      const auto &L = Select->Inputs[1];
+      const auto &R = Select->Inputs[2];
+      const auto FromRuntime = [&](const MedVar &Arm) {
+        const auto *Word = returnedWordSource(Arm);
+        return Word && isRuntimeReturnWord(*Word);
+      };
+      if ((FromRuntime(L) &&
+           summarizeConstantProvenance(R).Model == Model::Address) ||
+          (FromRuntime(R) &&
+           summarizeConstantProvenance(L).Model == Model::Address))
+        return tryResolveSelectMergeTable(*Choice, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
+      return nullptr;
+    }
     MedVar V = Returned;
     std::set<const MedOp *> Seen;
     while (!V.isConst()) {
@@ -126,7 +163,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             (Def->Opcode == NdOp::INT_ADD && Deferred(Def->Inputs[1])))
           return tryResolveIndexedGlobalPtr(V, /*SizeHint=*/0,
                                             /*FailClosed=*/false, Builder);
-        return nullptr;
+        // A row address or a choice of arrays need not itself have a
+        // constant identity. Audit the full expression so that every base
+        // and the direction of each offset survive relocation together.
+        if (Def->Inputs[0].Size != V.Size || Def->Inputs[1].Size != V.Size ||
+            summarizeConstantProvenance(V).SawAddressFragment)
+          return nullptr;
+        return tryResolveSelectMergeTable(V, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
       }
       const auto From = pointerPreservingInput(*Def);
       if (!From)
@@ -144,9 +188,10 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     if (llvm::Value *Code =
             tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder))
       return Code;
-    if (llvm::Value *Sym = ReadOnlyReturn(V))
+    MedVar Returned = V;
+    if (llvm::Value *Sym = ReadOnlyReturn(Returned))
       return RetTy->isPointerTy() ? Sym : Builder.CreatePtrToInt(Sym, RetTy);
-    return getVar(V, Builder);
+    return getVar(Returned, Builder);
   };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
     if (Idx >= Op.NumInputs)
@@ -498,7 +543,11 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return;
   }
 
-  llvm::Value *RetVal = nullptr;
+  // The temporary parent signature also covers the filter blocks until
+  // SEH recovery splits them out. No part of EDX belongs to a filter.
+  llvm::Value *RetVal = FilterResult && RetTy->isIntegerTy(64)
+                            ? Builder.CreateZExt(FilterResult, RetTy)
+                            : nullptr;
   // A Thumb catch returns a mode-tagged address in R0. Its source bridge
   // dispatches on the numeric continuation proved for this particular
   // return. A surviving MOVW/MOVT pair must not override that projection.
@@ -584,9 +633,20 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
       const bool I386Pair = WantPair && TargetArch == Arch::X86 &&
                             TargetFormat == BinaryFormat::ELF;
-      const bool FollowPair =
-          I386Pair || (WantPair && TargetArch == Arch::ARM &&
-                       TargetFormat == BinaryFormat::ELF);
+      // Removing a Win32 registration record can separate a pair from
+      // its return. Follow the reaching words through that epilogue only
+      // for the parent. A filter has its own scalar result in EAX.
+      const bool ParentPair =
+          WantPair && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::COFF && !CurMedFunc->SkippedSSA &&
+          CurMedFunc->ExceptionMetadata &&
+          CurMedFunc->ExceptionMetadata->Registration &&
+          CurMedFunc->RegistrationStates &&
+          CurMedFunc->RegistrationStates->Display &&
+          !isRegistrationDisplayRuntimeReturn(*CurMedFunc, Op.Addr);
+      const bool FollowPair = I386Pair || ParentPair ||
+                              (WantPair && TargetArch == Arch::ARM &&
+                               TargetFormat == BinaryFormat::ELF);
       bool CanInheritPair = FollowPair;
       std::set<int> Seen;
       size_t End = RetVar           ? 0
@@ -716,8 +776,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // A shared exit can join just EDX. EAX is then the single SSA
       // operand of RETURN, not a local write or a second PHI. Recover it
       // before combining the pair, not in the later scalar fallback.
-      if (I386Pair && HiVar && !SawReturnView && !RetVar && CanInheritPair &&
-          !CurMedFunc->SkippedSSA &&
+      if ((I386Pair || ParentPair) && HiVar && !SawReturnView && !RetVar &&
+          CanInheritPair && !CurMedFunc->SkippedSSA &&
           hasExplicitIntegerReturnValue(Op, TargetArch, WordBytes)) {
         const MedVar &Low = Op.Inputs[0];
         if (hasPropagatedIntegerReturnWord(Op, TargetArch) ||

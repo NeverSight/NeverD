@@ -1,4 +1,4 @@
-//===- linux_kernel_skb_queue.c - LP64 guest packet queues ----------------===//
+//===- linux_kernel_skb_queue.c - Guest packet queues ---------------------===//
 //
 // NeverD Decompiler
 //
@@ -20,8 +20,9 @@ struct Packet {
   struct Links links;
   Word cookie;
 };
-_Static_assert(sizeof(struct Queue) == 24, "LP64 queue header");
-_Static_assert(__builtin_offsetof(struct Queue, lock) == 20, "qspinlock");
+_Static_assert(sizeof(struct Queue) == 2 * sizeof(Word) + 8, "queue header");
+_Static_assert(__builtin_offsetof(struct Queue, lock) == 2 * sizeof(Word) + 4,
+               "qspinlock");
 
 extern void skb_queue_head(struct Queue *, struct Links *);
 extern void skb_queue_tail(struct Queue *, struct Links *);
@@ -49,6 +50,9 @@ static Word interrupt_mask(void) {
   Word value;
 #if defined(__x86_64__)
   __asm__ volatile("pushfq; popq %0" : "=r"(value) : : "memory");
+  return value & (1UL << 9);
+#elif defined(__i386__)
+  __asm__ volatile("pushfl; popl %0" : "=r"(value) : : "memory");
   return value & (1UL << 9);
 #elif defined(__aarch64__)
   __asm__ volatile("mrs %0, daif" : "=r"(value) : : "memory");

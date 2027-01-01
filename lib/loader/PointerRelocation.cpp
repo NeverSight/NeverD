@@ -150,9 +150,12 @@ public:
       if (!Sym.IsFunc)
         continue;
       const va_t Start = normalize(Sym.Addr);
-      Starts.push_back(Start);
+      // A nonempty extent already claims its start, including for a pool
+      // that overlaps only the first byte.
       if (Sym.Size != 0 && Sym.Size <= InvalidVA - Start)
-        Ranges.emplace_back(Start, Start + Sym.Size);
+        addRange(Start, Start + Sym.Size);
+      else
+        Starts.push_back(Start);
     }
     for (va_t Start : Img.RuntimeFunctionAddrs)
       Starts.push_back(normalize(Start));
@@ -160,20 +163,34 @@ public:
       Starts.push_back(normalize(Start));
     if (Img.Entry != 0)
       Starts.push_back(normalize(Img.Entry));
+    const size_t SymbolEnd = Ranges.size();
     for (const auto &[Begin, End] : Img.KnownCodeRanges)
-      Ranges.emplace_back(Begin, End);
+      addRange(Begin, End);
+    const size_t KnownEnd = Ranges.size();
     for (const ExceptionFunction &Function : Img.ExceptionMetadata.Functions)
-      Ranges.emplace_back(Function.CodeRange.Begin, Function.CodeRange.End);
+      addRange(Function.CodeRange.Begin, Function.CodeRange.End);
     // A load limited to some functions keeps the rest of .pdata compact.
     for (const BinaryImage::COFFPDataRecord &Record : Img.COFFPDataRecords)
       if (Record.EndRVA <= InvalidVA - Img.Base)
-        Ranges.emplace_back(Img.Base + Record.BeginRVA,
-                            Img.Base + Record.EndRVA);
+        addRange(Img.Base + Record.BeginRVA, Img.Base + Record.EndRVA);
     sortUnique(Starts);
-    // Overlapping and nested ranges merge into the code they cover together.
-    llvm::erase_if(
-        Ranges, [](const auto &Range) { return Range.first >= Range.second; });
-    llvm::sort(Ranges);
+    // Each source often supplies an ordered run. Check each after all
+    // additions, since an overlap can move the start of the previous range.
+    const auto Earlier = [](const auto &A, const auto &B) {
+      return A.first < B.first;
+    };
+    auto First = Ranges.begin();
+    for (size_t End : {SymbolEnd, KnownEnd, Ranges.size()}) {
+      auto Last = Ranges.begin() + End;
+      if (First == Last)
+        continue;
+      if (!std::is_sorted(First, Last, Earlier))
+        std::sort(First, Last, Earlier);
+      if (First != Ranges.begin() && Earlier(*First, *std::prev(First)))
+        std::inplace_merge(Ranges.begin(), First, Last, Earlier);
+      First = Last;
+    }
+    // The ordered ranges now coalesce across sources as well.
     size_t Count = 0;
     for (const auto &Range : Ranges) {
       if (Count != 0 && Range.first <= Ranges[Count - 1].second)
@@ -216,6 +233,21 @@ public:
   }
 
 private:
+  // A run of adjacent functions often comes in address order. Fold it
+  // before sorting, keeping exactly the same union and its outside ends.
+  void addRange(va_t Begin, va_t End) {
+    if (Begin >= End)
+      return;
+    if (!Ranges.empty() && Begin <= Ranges.back().second &&
+        End >= Ranges.back().first) {
+      auto &[Lo, Hi] = Ranges.back();
+      Lo = std::min(Lo, Begin);
+      Hi = std::max(Hi, End);
+      return;
+    }
+    Ranges.emplace_back(Begin, End);
+  }
+
   va_t normalize(va_t Addr) const {
     return normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
   }
@@ -374,6 +406,13 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
     return 0;
   // Built for the first target that lies in data: most images have none.
   std::optional<CodeMetadata> Code;
+  const auto IsData = [&](va_t Target) {
+    // Once indexed, code can rule out a target without consulting the
+    // debug reader. The first data candidate still needs both checks.
+    if (Code)
+      return !Code->claims(Target) && InData(Target);
+    return InData(Target) && !Code.emplace(Img).claims(Target);
+  };
   std::vector<Effect> Effects;
   for (va_t Slot : Img.CodePtrRelocSlots) {
     const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
@@ -381,11 +420,7 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
       continue;
     const va_t Target = static_cast<va_t>(
         readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)));
-    if (!InData(Target))
-      continue;
-    if (!Code)
-      Code.emplace(Img);
-    if (Code->claims(Target))
+    if (!IsData(Target))
       continue;
     // The relocation as it would have been recorded had the target's section
     // kept data only.  The slot stays the data it was recorded as, though

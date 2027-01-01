@@ -2,6 +2,9 @@
 
 from typing import Final
 
+# include/neverd/sdk/Limits.h: kMaxCodeViewPageLines
+MAX_CODE_VIEW_PAGE_LINES: Final[int] = 2048
+
 # include/neverd/sdk/Limits.h: kMaxSourcePatchInputBytes
 MAX_SOURCE_PATCH_INPUT_BYTES: Final[int] = 67108864
 

@@ -14,6 +14,7 @@
 #include "../X86/RegistrationRoots.h"
 #include "../X86/SEHFrame.h"
 #include "../X86/SEHSourceRoots.h"
+#include "../X86/X64LandingPadReads.h"
 #include "MedHandlerResumes.h"
 
 #include "neverd/Limits.h"
@@ -116,6 +117,48 @@ isClosingFrameRestore(const LowFunc &Low, const BinaryImage *Image,
   });
 }
 
+// Once the entry search has missed a block, root one representative of
+// each source SCC of the real graph. A downstream join can have a smaller
+// block number than either of its sources. Its number alone cannot make it
+// an independent entry.
+static void addSourceRoots(llvm::ArrayRef<std::vector<int>> Succs,
+                           llvm::ArrayRef<std::vector<int>> Preds,
+                           llvm::ArrayRef<int> FinishOrder,
+                           std::vector<int> &Roots) {
+  const int N = static_cast<int>(FinishOrder.size());
+  std::vector<int> SccOf(N, -1);
+  std::vector<int> Representatives;
+  llvm::SmallVector<int> Worklist;
+  for (int Start : llvm::reverse(FinishOrder)) {
+    if (SccOf[Start] != -1)
+      continue;
+    const int Scc = static_cast<int>(Representatives.size());
+    int First = Start;
+    Worklist.push_back(Start);
+    SccOf[Start] = Scc;
+    while (!Worklist.empty()) {
+      const int B = Worklist.pop_back_val();
+      First = std::min(First, B);
+      for (int P : Preds[B])
+        if (P >= 0 && P < N && SccOf[P] == -1) {
+          SccOf[P] = Scc;
+          Worklist.push_back(P);
+        }
+    }
+    Representatives.push_back(First);
+  }
+
+  std::vector<bool> HasIncoming(Representatives.size(), false);
+  for (int B = 0; B < N; ++B)
+    for (int S : Succs[B])
+      if (S >= 0 && S < N && SccOf[B] != SccOf[S])
+        HasIncoming[SccOf[S]] = true;
+  // Block zero is always an entry, even with incoming edges.
+  for (size_t I = 0; I < Representatives.size(); ++I)
+    if (!HasIncoming[I] && Representatives[I] != 0)
+      Roots.push_back(Representatives[I]);
+}
+
 void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   if (Func.Blocks.empty())
     return;
@@ -161,66 +204,56 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     for (int S : FlowSuccs[B])
       FlowPreds[S].push_back(B);
 
-  // Root one representative of every source SCC in the real CFG, plus the
-  // architectural function entry even if malformed input gives it an incoming
-  // edge.  Choosing the first merely-unreached block is order-dependent: a
-  // downstream SCC can have a smaller block id than its true source and would
-  // then acquire a fictitious independent-entry role.
-  std::vector<int> FinishOrder;
-  std::vector<bool> VisitedForSCC(N, false);
-  for (int Start = 0; Start < N; ++Start) {
-    if (VisitedForSCC[Start])
-      continue;
-    std::vector<std::pair<int, size_t>> Worklist;
-    VisitedForSCC[Start] = true;
-    Worklist.push_back({Start, 0});
-    while (!Worklist.empty()) {
-      const int B = Worklist.back().first;
-      size_t &Next = Worklist.back().second;
-      if (Next < FlowSuccs[B].size()) {
+  // If entry reaches every block, its SCC is the only source. Its
+  // postorder is already the real-block part of the dominator walk.
+  auto &Roots = FlowSuccs[VirtualRoot];
+  Roots.push_back(0);
+  std::vector<bool> IsRoot(N, false);
+  llvm::SmallVector<int> RPO;
+  {
+    std::vector<bool> Visited(N, false);
+    llvm::SmallVector<std::pair<int, size_t>> Worklist;
+    auto Visit = [&](int Start) {
+      if (Visited[Start])
+        return;
+      Visited[Start] = true;
+      Worklist.emplace_back(Start, 0);
+      while (!Worklist.empty()) {
+        auto &[B, Next] = Worklist.back();
+        if (Next == FlowSuccs[B].size()) {
+          RPO.push_back(B);
+          Worklist.pop_back();
+          continue;
+        }
         const int S = FlowSuccs[B][Next++];
-        if (S >= 0 && S < N && !VisitedForSCC[S]) {
-          VisitedForSCC[S] = true;
-          Worklist.push_back({S, 0});
+        if (S >= 0 && S < N && !Visited[S]) {
+          Visited[S] = true;
+          Worklist.emplace_back(S, 0);
         }
-        continue;
       }
-      FinishOrder.push_back(B);
-      Worklist.pop_back();
+    };
+    Visit(0);
+    if (RPO.size() != Func.Blocks.size()) {
+      for (int B = 1; B < N; ++B)
+        Visit(B);
+      addSourceRoots(FlowSuccs, FlowPreds, RPO, Roots);
+      // The discovery walk can precede a real source with its join.
+      // Walk again in source order for dominance and liveness.
+      RPO.clear();
+      std::fill(Visited.begin(), Visited.end(), false);
+      for (int Root : Roots)
+        Visit(Root);
     }
   }
-
-  std::vector<int> SccOf(N, -1);
-  std::vector<std::vector<int>> SccBlocks;
-  for (auto It = FinishOrder.rbegin(); It != FinishOrder.rend(); ++It) {
-    const int Start = *It;
-    if (SccOf[Start] != -1)
-      continue;
-    const int Scc = static_cast<int>(SccBlocks.size());
-    SccBlocks.emplace_back();
-    std::vector<int> Worklist{Start};
-    SccOf[Start] = Scc;
-    while (!Worklist.empty()) {
-      const int B = Worklist.back();
-      Worklist.pop_back();
-      SccBlocks[Scc].push_back(B);
-      for (int P : FlowPreds[B])
-        if (P >= 0 && P < N && SccOf[P] == -1) {
-          SccOf[P] = Scc;
-          Worklist.push_back(P);
-        }
-    }
+  for (int Root : Roots) {
+    IsRoot[Root] = true;
+    FlowPreds[Root].push_back(VirtualRoot);
   }
+  RPO.push_back(VirtualRoot);
+  std::reverse(RPO.begin(), RPO.end());
 
-  std::vector<bool> SccHasIncoming(SccBlocks.size(), false);
-  for (int B = 0; B < N; ++B)
-    for (int S : FlowSuccs[B])
-      if (S >= 0 && S < N && SccOf[B] != SccOf[S])
-        SccHasIncoming[SccOf[S]] = true;
-
-  std::vector<int> Roots;
   // Variables some root other than the entry reads on arrival.
-  std::vector<std::set<int>> PhiLiveIn(N);
+  std::vector<std::set<int>> PhiLiveIn;
   std::set<int> NonEntryRootLiveIns;
   // How many leading ops of the function entry are its live-in copies.
   size_t EntrySeedPrefix = 0;
@@ -230,62 +263,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     uint64_t Bytes;
   };
   std::map<int, llvm::SmallVector<SharedFrame, 2>> SharedStackFrames;
-  std::vector<bool> IsRoot(N, false);
-  auto AddRoot = [&](int Root) {
-    if (Root < 0 || Root >= N || IsRoot[Root])
-      return;
-    IsRoot[Root] = true;
-    Roots.push_back(Root);
-  };
-  AddRoot(0);
-  for (size_t Scc = 0; Scc < SccBlocks.size(); ++Scc) {
-    if (SccHasIncoming[Scc] || SccBlocks[Scc].empty())
-      continue;
-    AddRoot(*std::min_element(SccBlocks[Scc].begin(), SccBlocks[Scc].end()));
-  }
-
-  for (int Root : Roots)
-    AddFlowEdge(VirtualRoot, Root);
-  for (auto &Preds : FlowPreds)
-    Preds.clear();
-  for (int B = 0; B < GraphN; ++B)
-    for (int S : FlowSuccs[B])
-      FlowPreds[S].push_back(B);
 
   // Reverse post-order + immediate dominators (Cooper-Harvey-Kennedy), computed
   // up front because both the live-in analysis (Step 0) and the dominance
   // frontiers (Step 2) need them.
-  std::vector<int> RPO;
   std::vector<int> RPONum(GraphN, -1);
-  {
-    std::vector<bool> Visited(GraphN, false);
-    std::vector<std::pair<int, size_t>> Stk;
-    Stk.reserve(GraphN);
-    Visited[VirtualRoot] = true;
-    Stk.push_back({VirtualRoot, 0});
-    while (!Stk.empty()) {
-      int B = Stk.back().first;
-      size_t I = Stk.back().second;
-      auto &Succs = FlowSuccs[B];
-      if (I < Succs.size()) {
-        Stk.back().second = I + 1;
-        int S = Succs[I];
-        if (S < 0 || S >= GraphN)
-          continue;
-        if (!Visited[S]) {
-          Visited[S] = true;
-          Stk.push_back({S, 0});
-        }
-      } else {
-        RPO.push_back(B);
-        Stk.pop_back();
-      }
-    }
-    std::reverse(RPO.begin(), RPO.end());
-
-    for (int I = 0; I < static_cast<int>(RPO.size()); ++I)
-      RPONum[RPO[I]] = I;
-  }
+  for (int I = 0; I < static_cast<int>(RPO.size()); ++I)
+    RPONum[RPO[I]] = I;
 
   std::vector<int> IDom(GraphN, -1);
   IDom[VirtualRoot] = VirtualRoot;
@@ -334,8 +318,11 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       auto AddReg = [&](const MedVar &V) {
         if ((V.Kind != MedVar::Reg && V.Kind != MedVar::Flag) || V.Id < 0)
           return;
-        RegOffToIds[V.RegOff].insert(V.Id);
-        RegVarOfId.emplace(V.Id, V);
+        // Keep the first view of each id. Repeated uses of the same view
+        // have also populated the reverse index already.
+        const auto [It, New] = RegVarOfId.try_emplace(V.Id, V);
+        if (New || It->second.RegOff != V.RegOff)
+          RegOffToIds[V.RegOff].insert(V.Id);
       };
       // Flags have no implicit source-call argument role. Retain only views
       // with an explicit reader, so dead arithmetic flags add no call work.
@@ -733,6 +720,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           SEHFuncletTrackedIds.insert(Id);
   }
 
+  X64LandingPadReads PadReads;
+  if (UseItaniumExceptionalFlow && TargetArch == Arch::X64)
+    PadReads.collect(Func, TRI, TargetFormat);
+
   // Step 0: Insert implicit definitions for live-in variables in the entry
   // block.  A variable is live-in to the function when some path from entry
   // uses it before any definition — exactly the values the caller supplies.
@@ -745,16 +736,19 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // Per-block upward-exposed uses (read before any local definition) and
     // kills (definitions, alias-expanded), plus a representative MedVar per Id
     // for materialising the self-copy.
-    std::vector<std::set<int>> UEVar(N), VarKill(N);
+    std::vector<std::set<int>> UEVar(N);
+    // Live-ins are visited in id order for seeding. The kills only
+    // answer membership queries as uses cross definitions.
+    std::vector<llvm::SmallDenseSet<int>> VarKill(N);
     std::map<int, MedVar> VarOfId;
     for (int B = 0; B < N; ++B) {
-      std::set<int> &Kill = VarKill[B];
+      auto &Kill = VarKill[B];
       for (auto &Op : Func.Blocks[B].Ops) {
         for (uint8_t I = 0; I < Op.NumInputs; ++I) {
           const auto &Inp = Op.Inputs[I];
           if (Inp.Id >= 0 && !Kill.count(Inp.Id)) {
             UEVar[B].insert(Inp.Id);
-            VarOfId.emplace(Inp.Id, Inp);
+            VarOfId.try_emplace(Inp.Id, Inp);
           }
         }
         // A physical x86 CALL reads SP to write its return slot, even when
@@ -772,7 +766,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                 const auto &View = RegVarOfId.at(Id);
                 if (IsFullStackPointer(View) && !Kill.count(Id)) {
                   UEVar[B].insert(Id);
-                  VarOfId.emplace(Id, View);
+                  VarOfId.try_emplace(Id, View);
                 }
               }
         }
@@ -790,7 +784,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                       It->second.RegOff, It->second.Size, TargetFormat));
           if (Prefix > 0 && Prefix < It->second.Size && !Kill.count(Id)) {
             UEVar[B].insert(Id);
-            VarOfId.emplace(Id, It->second);
+            VarOfId.try_emplace(Id, It->second);
           }
         }
         if (Op.Output.Id >= 0 && Op.Output.Size > 0) {
@@ -832,7 +826,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           for (const ProtectedPart &Part : Parts)
             if (Part.Filter && !VarKill[Part.Block].count(Id)) {
               UEVar[Part.Block].insert(Id);
-              VarOfId.emplace(Id, V);
+              VarOfId.try_emplace(Id, V);
             }
       }
 
@@ -856,8 +850,17 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         Pending.pop();
         for (int P : FlowPreds[B]) {
           // The synthetic root joins dominance, not machine-entry values.
-          if (P != VirtualRoot && !VarKill[P].count(Id) &&
-              LiveIn[P].insert(Id).second)
+          if (P == VirtualRoot)
+            continue;
+          // A write after the first fault kills only the ordinary live-in.
+          if (VarKill[P].count(Id)) {
+            if (PadReads.empty() || !IsExceptionalTarget[B])
+              continue;
+            const auto *Read = PadReads.read(P, B, Id);
+            if (!Read || Read->DefinedBefore || Read->Ambiguous)
+              continue;
+          }
+          if (LiveIn[P].insert(Id).second)
             Pending.emplace(P, Id);
         }
       }
@@ -1414,7 +1417,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       // each identity copy's version from it; a later copy is a real write.
       if (Root == 0) {
         const auto &Entry = Func.Blocks.front();
-        if (LinuxCalls && SourceReturnProjectionEnabled &&
+        if ((TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
             Entry.isFunctionEntry(Func.Entry) && Entry.Preds.empty() &&
             Entry.ExceptionalPreds.empty())
           bindX86EntryHighBytes(InitOps, [&](uint64_t Reg) {
@@ -1443,6 +1446,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
 
   // Step 2: Compute dominance frontiers
   std::vector<std::set<int>> DF(GraphN);
+  bool HasFrontier = false;
   for (int B = 0; B < N; ++B) {
     // A root's implicit machine-entry edge has no MedBlock predecessor from
     // which a PHI argument could be emitted.  Preserve the existing entry
@@ -1459,6 +1463,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       int Runner = P;
       while (Runner != IDom[B] && Runner != -1) {
         DF[Runner].insert(B);
+        HasFrontier = true;
         Runner = IDom[Runner];
       }
     }
@@ -1477,17 +1482,43 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     if (Defs.Blocks.empty() || Defs.Blocks.back() != B)
       Defs.Blocks.push_back(B);
   };
-  for (int B = 0; B < N; ++B) {
-    for (const auto &Op : Func.Blocks[B].Ops) {
-      if (Op.Output.Id >= 0 && Op.Output.Size > 0)
-        recordDef(B, Op.Output.Id, &Op.Output);
-      for (const MedVar &Aux : Op.IntrinsicOutputs)
-        if (Aux.Id >= 0 && Aux.Size > 0)
-          recordDef(B, Aux.Id, &Aux);
-      for (int Id : CallClobberedIds(Op))
-        recordDef(B, Id);
+  // Ordinary definitions place PHIs only through the dominance
+  // frontier. With no frontier, even a large block needs no index of
+  // those definitions. Handler PHIs below still get their runtime input.
+  if (HasFrontier) {
+    for (int B = 0; B < N; ++B) {
+      for (const auto &Op : Func.Blocks[B].Ops) {
+        if (Op.Output.Id >= 0 && Op.Output.Size > 0)
+          recordDef(B, Op.Output.Id, &Op.Output);
+        for (const MedVar &Aux : Op.IntrinsicOutputs)
+          if (Aux.Id >= 0 && Aux.Size > 0)
+            recordDef(B, Aux.Id, &Aux);
+        for (int Id : CallClobberedIds(Op))
+          recordDef(B, Id);
+      }
     }
   }
+
+  // Even a single predecessor has two outgoing values when the fault
+  // precedes a write. Give the pad its own definition so ordinary users
+  // continue to see the last write of the block.
+  if (!PadReads.empty())
+    for (int B = 0; B < N; ++B) {
+      if (!IsExceptionalTarget[B])
+        continue;
+      for (int Id : PhiLiveIn[B]) {
+        if (!llvm::any_of(FlowPreds[B],
+                          [&](int P) { return PadReads.read(P, B, Id); }))
+          continue;
+        PhiNode Phi;
+        Phi.Output = RegVarOfId.at(Id);
+        for (int P : FlowPreds[B])
+          if (P != VirtualRoot)
+            Phi.Args.emplace_back(P, Phi.Output);
+        Func.Blocks[B].Phis.push_back(std::move(Phi));
+        recordDef(B, Id);
+      }
+    }
 
   // Step 3b: at a handler block ordinary flow also enters, each RAX view is
   // a PHI of the ordinary predecessors' values that takes the exception code
@@ -1531,8 +1562,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   // already present above. Keep the original FIFO order of definition blocks.
   std::vector<int> LastVisitedVariable(N, -1);
   llvm::SmallVector<int, 16> Worklist;
-  const bool HasHandlerDefs =
-      !SharedHandlerCodes.empty() || !SharedSourceSPRoots.empty();
+  const bool HasHandlerDefs = !SharedHandlerCodes.empty() ||
+                              !SharedSourceSPRoots.empty() || !PadReads.empty();
   for (const auto &[VarId, Defs] : VarDefs) {
     const auto Reg = RegVarOfId.find(VarId);
     const MedVar *Var =
@@ -1576,8 +1607,15 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   }
 
   // Step 5: SSA renaming (assign version numbers)
-  llvm::DenseMap<int, int> VarCounter;
-  llvm::DenseMap<int, std::vector<int>> VarStack;
+  // Sibling subtrees see the same reaching versions, but each definition
+  // needs its own number. Save the replaced versions in traversal order
+  // so leaving a block restores its inputs without a stack per variable.
+  struct Versions {
+    int Next = 0;
+    int Current = -1;
+  };
+  llvm::DenseMap<int, Versions> ById;
+  llvm::SmallVector<std::pair<int, int>> Saved;
   // Output version of the function entry's identity copy of this id. A root
   // other than the entry can make that version nonzero. An id with no entry
   // here has no seed: its first write, even version 0, belongs to one path.
@@ -1587,17 +1625,20 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   // renamed, so its definitions start at 1 instead of taking version 0 and
   // becoming what that root reads.
   for (int Id : NonEntryRootLiveIns)
-    VarCounter[Id] = std::max(VarCounter[Id], 1);
+    ById[Id].Next = 1;
 
-  auto GetVersion = [&](int VarId) -> int {
-    if (VarStack[VarId].empty())
-      return 0;
-    return VarStack[VarId].back();
+  const auto CurrentVersion = [&](int Id) {
+    const auto It = ById.find(Id);
+    return It == ById.end() ? -1 : It->second.Current;
   };
-  auto NewVersion = [&](int VarId) -> int {
-    int V = VarCounter[VarId]++;
-    VarStack[VarId].push_back(V);
-    return V;
+  const auto GetVersion = [&](int Id) {
+    return std::max(0, CurrentVersion(Id));
+  };
+  const auto NewVersion = [&](int Id) {
+    Versions &State = ById[Id];
+    Saved.emplace_back(Id, State.Current);
+    State.Current = State.Next++;
+    return State.Current;
   };
 
   std::vector<std::vector<int>> DomChildren(GraphN);
@@ -1658,8 +1699,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   struct Frame {
     int B;
     size_t ChildIdx;
-    /// The variables this block pushed a version of, once per push.
-    std::vector<int> Pushed;
+    size_t SavedOnEntry;
   };
   std::vector<Frame> Stk;
   Stk.reserve(N);
@@ -1694,7 +1734,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     auto &Blk = Func.Blocks[F.B];
     for (auto &Phi : Blk.Phis) {
       Phi.Output.SSAVer = NewVersion(Phi.Output.Id);
-      F.Pushed.push_back(Phi.Output.Id);
     }
     if (SEHProtectedBlocks.count(F.B))
       for (int Id : SEHTrackedIds)
@@ -1703,8 +1742,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // definition unless it is live into the function.
     if (SEHFuncletBlocks.count(F.B))
       for (int Id : SEHFuncletTrackedIds)
-        SEHFuncletEntryVersions[F.B][Id] =
-            VarStack[Id].empty() ? -1 : VarStack[Id].back();
+        SEHFuncletEntryVersions[F.B][Id] = CurrentVersion(Id);
+    auto *Fault = PadReads.empty() ? nullptr : PadReads.source(F.B);
     const auto Restores = SharedStackFrames.find(F.B);
     const size_t RestoreCount =
         Restores == SharedStackFrames.end() ? 0 : Restores->second.size();
@@ -1717,6 +1756,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           Op.NumInputs == 1 && Op.Output.Kind == MedVar::Reg &&
           Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].Id == Op.Output.Id &&
           Op.Inputs[0].RegOff == Op.Output.RegOff;
+      if (Fault && !EntryIdentity && Op.Addr == Fault->First) {
+        for (auto &[Id, Read] : Fault->Reads)
+          if (const int Current = CurrentVersion(Id);
+              !Read.Ambiguous && Current >= 0)
+            Read.Version = Current;
+        Fault = nullptr;
+      }
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
           CxxThrowingCalls.count({F.B, Op.Addr}))
         for (int Id : SEHTrackedIds)
@@ -1735,7 +1781,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (TargetArch == Arch::X86 && I == 0 && Op.Opcode == NdOp::SUBBYTES &&
             Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
             Op.Inputs[1].ConstVal && In.Kind == MedVar::Reg &&
-            TRI.isGeneralReg(In.RegOff) && VarStack[In.Id].empty())
+            TRI.isGeneralReg(In.RegOff) && CurrentVersion(In.Id) < 0)
           In = MedVar::makeUnspecified(In.Size, TargetArch);
         else
           In.SSAVer = GetVersion(In.Id);
@@ -1744,7 +1790,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         Op.Output.SSAVer = NewVersion(Op.Output.Id);
         if (EntryIdentity)
           EntrySeedVersion[Op.Output.Id] = Op.Output.SSAVer;
-        F.Pushed.push_back(Op.Output.Id);
         if (Func.HasUnresolvedSEHFrame && Op.Addr == InvalidVA &&
             SEHProtectedBlocks.count(F.B) && SEHTrackedIds.count(Op.Output.Id))
           SEHEntryVersions[F.B][Op.Output.Id] = Op.Output.SSAVer;
@@ -1754,7 +1799,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (Aux.Id < 0 || Aux.Size == 0)
           continue;
         Aux.SSAVer = NewVersion(Aux.Id);
-        F.Pushed.push_back(Aux.Id);
         NoteTrackedWrite(F.B, Op, Aux.Id, Aux.SSAVer);
       }
       for (int Id : CallClobberedIds(Op)) {
@@ -1775,7 +1819,6 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           }
         }
         int Version = NewVersion(Id);
-        F.Pushed.push_back(Id);
         NoteTrackedWrite(F.B, Op, Id, Version);
         if (It != RegVarOfId.end()) {
           MedVar Clobber = It->second;
@@ -1794,6 +1837,14 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           [](const PhiEdgeArg &E, int Pred) { return E.Pred < Pred; });
       for (auto It = First; It != EdgeArgs.end() && It->Pred == F.B; ++It) {
         MedVar &Arg = Func.Blocks[S].Phis[It->Phi].Args[It->Arg].second;
+        if (!PadReads.empty() && IsExceptionalTarget[S])
+          if (const auto *Read = PadReads.read(F.B, S, Arg.Id)) {
+            if (Read->Version)
+              Arg.SSAVer = *Read->Version;
+            else
+              Arg = MedVar::makeUnspecified(Arg.Size, TargetArch);
+            continue;
+          }
         // A PHI can be placed for a register that no instruction reads on
         // this edge. With no reaching definition, version zero may name a
         // sibling's first write; publishing it would let propagation borrow
@@ -1808,17 +1859,18 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         // calls with an argument in a register, which no root certifies.
         // Nothing the function reads leaves its own local unwind's block
         // without a definition there.
-        if (VarStack[Arg.Id].empty() && TargetArch != Arch::X86 &&
+        const int Current = CurrentVersion(Arg.Id);
+        if (Current < 0 && TargetArch != Arch::X86 &&
             SEHHandlerRoots.count(RootOf[F.B]) &&
             (UnwinderSets(Arg) || Blk.Role == MedBlockRole::HandlerResume)) {
           Arg = UnwinderValue(RootOf[F.B], Arg);
-        } else if (VarStack[Arg.Id].empty()) {
+        } else if (Current < 0) {
           auto HoldsEntry = [&](int Id) {
-            if (VarStack[Id].empty())
+            const int Alias = CurrentVersion(Id);
+            if (Alias < 0)
               return true;
             const auto Seed = EntrySeedVersion.find(Id);
-            return Seed != EntrySeedVersion.end() &&
-                   VarStack[Id].back() == Seed->second;
+            return Seed != EntrySeedVersion.end() && Alias == Seed->second;
           };
           bool AliasWritten = Arg.Kind != MedVar::Reg;
           if (!AliasWritten)
@@ -1834,23 +1886,25 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           else
             Arg.SSAVer = -1;
         } else
-          Arg.SSAVer = GetVersion(Arg.Id);
+          Arg.SSAVer = Current;
       }
     }
   };
 
-  Stk.push_back({VirtualRoot, 0, {}});
+  Stk.push_back({VirtualRoot, 0, 0});
   ProcessBlock(Stk.back());
   while (!Stk.empty()) {
     auto &F = Stk.back();
     auto &Children = DomChildren[F.B];
     if (F.ChildIdx < Children.size()) {
       int C = Children[F.ChildIdx++];
-      Stk.push_back({C, 0, {}});
+      Stk.push_back({C, 0, Saved.size()});
       ProcessBlock(Stk.back());
     } else {
-      for (int VId : F.Pushed)
-        VarStack[VId].pop_back();
+      while (Saved.size() > F.SavedOnEntry) {
+        const auto [Id, Previous] = Saved.pop_back_val();
+        ById[Id].Current = Previous;
+      }
       Stk.pop_back();
     }
   }
@@ -2351,6 +2405,8 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       Low.RegistrationStates->Display)
     settleRegistrationDisplayJoins(Func);
   foldSEHHandlerResumeJoins(Func);
+  if (!PadReads.empty())
+    PadReads.lowerSingleInputs(Func);
 }
 
 } // namespace neverd

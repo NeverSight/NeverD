@@ -662,7 +662,9 @@ QVariantMap HarnessController::selectedObject() const {
 }
 
 QVariantList HarnessController::messages() const {
-  return visibleMessages(activeConversation(), false);
+  return visibleMessages(activeConversation(), WorkbenchClient
+                                                   ? TranscriptView::Workbench
+                                                   : TranscriptView::Main);
 }
 
 bool HarnessController::flush(QString &error) {
@@ -688,6 +690,8 @@ ShutdownStatus HarnessController::prepareShutdown() {
     channel->stopAgent();
   cancelSubscriptionLogin();
   cancelAdvisor(AdvisorId);
+  for (const auto &id : PassageRuns.keys())
+    cancelPassage(id);
   discardInactiveCompactions(true);
   cancelModelContext();
   cancelModelList();
@@ -871,6 +875,9 @@ void HarnessController::releaseSessions(const QString &projectId) {
 }
 
 void HarnessController::releaseSession(const SessionKey &session) {
+  for (const auto &id : PassageRuns.keys())
+    if (PassageRuns.value(id).Session == session)
+      cancelPassage(id);
   if (auto *channel = Channels.value(session.ProjectId))
     channel->leave(session.Id);
   if (auto *board = WorkBoards.value(session.ProjectId))

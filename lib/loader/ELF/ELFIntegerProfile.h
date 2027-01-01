@@ -24,10 +24,15 @@
 
 namespace llvm::object {
 class ObjectFile;
-}
+template <typename ELFT> class ELFFile;
+} // namespace llvm::object
 namespace neverd {
 struct BinaryImage;
 namespace elf_loader {
+
+/// The SPU linker marks the identifier as executable alongside .text.
+inline constexpr llvm::StringLiteral kSPUIdentifierSection(".SpuGUID");
+
 struct PPC64LinkageTables {
   va_t Address = 0;
   uint64_t Size = 0;
@@ -42,7 +47,10 @@ struct PPC64LinkageTables {
 /// NeverD reads.
 llvm::Expected<avr::Profile>
 readAVRProfile(const llvm::object::ObjectFile &Object);
-llvm::Error readIntegerProfile(const llvm::object::ObjectFile &Object, Arch &A,
+template <typename ELFT>
+llvm::Error readIntegerProfile(const llvm::object::ELFFile<ELFT> &File,
+                               typename ELFT::ShdrRange Sections,
+                               llvm::StringRef SectionNames, Arch &A,
                                RISCVProfile &Profile,
                                PPC64LinkageTables *Linkage = nullptr);
 llvm::Error readRISCVLinkage(BinaryImage &Image,

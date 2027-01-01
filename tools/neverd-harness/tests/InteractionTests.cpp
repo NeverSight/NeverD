@@ -13,6 +13,8 @@
 #include "common/binary/ResourceLimits.h"
 #include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
+#include "project/ConversationInput.h"
+#include "project/EvidenceStore.h"
 #include "project/ProjectStore.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
@@ -731,6 +733,240 @@ private slots:
     QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
              "First question");
     QVERIFY(workspace.prepareClose());
+  }
+
+  void relatedChatsKeepEvidenceBoundToItsObject() {
+    QTemporaryDir dir;
+    QString error;
+    const auto folder = dir.filePath("project");
+    auto project = ProjectStore::create(folder, "Reading", error);
+    QVERIFY2(project, qPrintable(error));
+    const auto uuid = [] {
+      return QUuid::createUuid().toString(QUuid::WithoutBraces);
+    };
+    const AnalysisObject first{uuid(), "Notes", "a", QString(64, 'a')};
+    const AnalysisObject second{uuid(), "Notes", "b", QString(64, 'b')};
+    project->Objects = {first, second};
+    QVERIFY(ProjectStore::save(*project, error));
+    SessionIndex index;
+    const auto same = uuid();
+    index.Ids.append({same, uuid(), uuid()});
+    const auto missing = uuid();
+    for (const auto &session : index.Ids) {
+      const auto &object = session == index.Ids.at(2) ? second : first;
+      const auto address = session == index.Ids.last() ? "0x24" : "0x20";
+      auto record = EvidenceStore::descriptor(
+          *project, object, uuid(), "sample", {{"address", address}}, {});
+      QVERIFY(EvidenceStore::save(*project, record, "private content", error));
+      const auto prompt =
+          ConversationInput::capture("Question", object.Id).message();
+      // Each capture has a different ID. The other link has the same
+      // spelling in all sessions, but there is no such evidence on disk.
+      const auto text = QString("[1](nd-evidence://%1) [2](nd-evidence://%2)")
+                            .arg(record["id"].toString(), missing);
+      auto reply =
+          ConversationInput::capture(text, object.Id).message("succeeded");
+      reply["role"] = "assistant";
+      QJsonObject chat;
+      QVERIFY(ProjectStore::readConversation(*project, chat, error, session));
+      chat["messages"] = QJsonArray{prompt, reply};
+      QVERIFY(ProjectStore::saveConversation(*project, chat, error, session));
+    }
+    QVERIFY(index.save(*project, error));
+    WorkspaceClient workspace(dir.filePath("home"));
+    QVERIFY2(workspace.initialize(folder, error), qPrintable(error));
+    const auto matches = workspace.relatedChats();
+    QCOMPARE(matches.size(), 1);
+    const auto hit = matches.first().toMap();
+    QCOMPARE(hit["id"].toString(), same);
+    QVERIFY(hit["detail"].toString().contains("0x20"));
+    QVERIFY(workspace.evidence().isEmpty());
+  }
+
+  void relatedChatsUseConfirmedReferencesOnly() {
+    QTemporaryDir dir;
+    ModelServer server;
+    WorkspaceClient workspace(dir.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", dir.filePath("project")));
+    const auto project = workspace.activeId();
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    QVERIFY(workspace.updateMemorySettings(true, false));
+    const auto send = [&](const QString &excerpt) {
+      const auto next = server.Requests.size() + 1;
+      workspace.attachSelection(excerpt, "Note", false);
+      workspace.setDraft("What changed?");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), next);
+      server.respond(next - 1, ModelProtocol::Responses, "Private reply");
+      QTRY_VERIFY(!workspace.running());
+    };
+    send("Room A");
+    send("Room B");
+    const auto question = workspace.messages().at(2).toMap()["id"];
+    QVERIFY(workspace.renameSession(project, "", "", "Original"));
+    QVERIFY(workspace.createSession(project));
+    send("Room B annex");
+    workspace.attachSelection("Room B", "Draft", false);
+    QVERIFY(workspace.relatedChats().isEmpty());
+    QVERIFY(workspace.createSession(project));
+    const auto current = workspace.activeProject()["sessionId"].toString();
+    send("Room B");
+    send("Room B");
+    workspace.setDraft("Unsent note");
+    const auto matches = workspace.relatedChats();
+    QCOMPARE(matches.size(), 1);
+    const auto hit = matches.first().toMap();
+    QCOMPARE(hit["id"].toString(), QString{});
+    QCOMPARE(hit["title"].toString(), QString("Original"));
+    QCOMPARE(hit["question"], question);
+    QCOMPARE(hit["count"].toInt(), 1);
+    QVERIFY(!QJsonDocument::fromVariant(matches).toJson().contains(
+        "Private reply"));
+    QCOMPARE(workspace.activeProject()["sessionId"].toString(), current);
+    QCOMPARE(workspace.draft(), QString("Unsent note"));
+    QCOMPARE(server.Requests.size(), 5);
+    QVERIFY(workspace.archiveSession(project, ""));
+    QVERIFY(workspace.relatedChats().isEmpty());
+  }
+
+  void independentPassagesStayWithAnswerVersions() {
+    QTemporaryDir dir;
+    ModelServer server;
+    const auto home = dir.filePath("home");
+    const auto project = dir.filePath("project");
+    const auto protocol = ModelProtocol::Responses;
+    QString error;
+    QVariantMap original;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      workspace.setDraft("Private main question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      server.respond(0, protocol,
+                     "Sensitive prefix. Round down. Private suffix.");
+      QTRY_VERIFY(!workspace.running());
+      const auto row = [&] { return workspace.messages().at(1).toMap(); };
+      const auto id = row()["id"].toString();
+      original = {{"messageId", id},
+                  {"version", 1},
+                  {"start", 18},
+                  {"text", "Round down."},
+                  {"prefix", "Sensitive prefix. "},
+                  {"suffix", " Private suffix."}};
+      const auto thread = [&](const QString &action,
+                              const QString &draft = QString{}) {
+        return workspace.passageThread(
+            {{"action", action}, {"anchor", original}, {"draft", draft}});
+      };
+      const auto opened = thread("open");
+      QVERIFY2(!opened["id"].toString().isEmpty(),
+               qPrintable(opened["error"].toString()));
+      QCOMPARE(server.Requests.size(), 1);
+      workspace.setDraft("Unsent main draft");
+      QVERIFY(!thread("save", "Why?").contains("error"));
+      QCOMPARE(thread("open")["draft"].toString(), "Why?");
+      QTRY_VERIFY(row()["hasFollowUpDraft"].toBool());
+      QSignalSpy updates(&workspace, &WorkspaceClient::passageUpdated);
+      const auto started = thread("send", "Why?");
+      QVERIFY2(started["busy"].toBool(),
+               qPrintable(started["error"].toString()));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!workspace.running());
+      const auto request = server.Requests.at(1);
+      const auto body = QJsonDocument(request).toJson();
+      QVERIFY(body.contains("Round down.") && body.contains("Why?"));
+      QVERIFY(!body.contains("Sensitive prefix") &&
+              !body.contains("Private suffix"));
+      QVERIFY(!body.contains("Private main question") &&
+              !body.contains("Unsent main draft"));
+      QVERIFY(!request.contains("previous_response_id"));
+      QVERIFY(request["tools"].toArray().isEmpty());
+      QVERIFY(thread("open")["busy"].toBool());
+      server.respond(1, protocol, "Only in this thread.");
+      QTRY_VERIFY(!updates.isEmpty() &&
+                  !updates.last().at(0).toMap()["busy"].toBool());
+      QTRY_COMPARE(row()["followUpCount"].toInt(), 1);
+      QCOMPARE(workspace.messages().size(), 2);
+      QCOMPARE(workspace.draft(), "Unsent main draft");
+      QVERIFY(workspace.sideChats().isEmpty());
+      const auto answered = thread("open");
+      QCOMPARE(answered["id"], opened["id"]);
+      QCOMPARE(
+          answered["history"].toList().first().toMap()["answer"].toString(),
+          "Only in this thread.");
+      QCOMPARE(answered["draft"].toString(), QString{});
+      // Explicitly quote back. No surrounding text should be in the main
+      // prompt.
+      workspace.attachAnchoredPassage(original, "Quote", false);
+      QTRY_COMPARE(workspace.draftContext().size(), 1);
+      QCOMPARE(workspace.draftContext()
+                   .first()
+                   .toMap()["passage"]
+                   .toMap()["prefix"]
+                   .toString(),
+               "Sensitive prefix. ");
+      workspace.setDraft("Continue the main answer");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      const auto main = QJsonDocument(server.Requests.at(2)).toJson();
+      QVERIFY(!main.contains("Only in this thread.") && !main.contains("Why?"));
+      QVERIFY(!main.contains("passage") && !main.contains("messageId"));
+      // Independent transport: cancelling the follow-up must not cancel the
+      // main question.
+      QVERIFY(thread("send", "Give an example")["busy"].toBool());
+      QTRY_COMPARE(server.Requests.size(), 4);
+      QVERIFY(QJsonDocument(server.Requests.at(3))
+                  .toJson()
+                  .contains("Only in this thread."));
+      QCOMPARE(thread("cancel")["draft"].toString(), "Give an example");
+      QVERIFY(workspace.running());
+      server.respond(2, protocol, "Main answer is done.");
+      QTRY_VERIFY(!workspace.running());
+      QVERIFY(workspace.regenerateAnswer(id, false));
+      QTRY_COMPARE(server.Requests.size(), 5);
+      server.respond(4, protocol, "Round down.");
+      QTRY_VERIFY(!workspace.running());
+      QTRY_COMPARE(row()["replyVersion"].toInt(), 2);
+      QVERIFY(!row().contains("followUpCount"));
+      QVERIFY(thread("open").contains("error"));
+      QVERIFY(workspace.selectReplyVersion(row()["id"].toString(), 0, false));
+      QTRY_COMPARE(row()["followUpCount"].toInt(), 1);
+      QCOMPARE(thread("open")["draft"].toString(), "Give an example");
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    const auto saved =
+        reopened.passageThread({{"action", "open"}, {"anchor", original}});
+    QCOMPARE(saved["history"].toList().size(), 1);
+    QCOMPARE(saved["draft"].toString(), "Give an example");
+    QCOMPARE(server.Requests.size(), 5);
+
+    // A rejected request is not an answer. Preserve both the old answer
+    // and the current question; do not replay it on the user's behalf.
+    QSignalSpy rejected(&reopened, &WorkspaceClient::passageUpdated);
+    const auto retry = reopened.passageThread({{"action", "send"},
+                                               {"anchor", original},
+                                               {"id", saved["id"]},
+                                               {"draft", saved["draft"]}});
+    QVERIFY(retry["busy"].toBool());
+    QTRY_COMPARE(server.Requests.size(), 6);
+    server.sendJson(5, {{"error", QJsonObject{{"message", "denied"}}}}, 400);
+    QTRY_VERIFY(!rejected.isEmpty() &&
+                !rejected.last().at(0).toMap()["busy"].toBool());
+    const auto errorState = rejected.last().at(0).toMap();
+    QVERIFY(!errorState["error"].toString().isEmpty());
+    QCOMPARE(errorState["draft"], saved["draft"]);
+    QCOMPARE(errorState["history"], saved["history"]);
+    QCOMPARE(server.Requests.size(), 6);
+    QVERIFY(reopened.prepareClose());
   }
 
   void editTranscript_data() {

@@ -95,6 +95,17 @@ bool advertises(const QJsonObject &request, const QString &name) {
       return true;
   return false;
 }
+QJsonObject decompilationViews(const QJsonObject &request) {
+  for (const auto &entry : request["tools"].toArray()) {
+    const auto tool = entry.toObject();
+    if (tool["name"] == "read_decompilation")
+      return tool["parameters"]
+          .toObject()["properties"]
+          .toObject()["representation"]
+          .toObject();
+  }
+  return {};
+}
 class Server : public QObject {
   Q_OBJECT
 public:
@@ -1564,19 +1575,11 @@ private slots:
     QVERIFY2(output["evidence_complete"].toBool(), qPrintable(result));
     QVERIFY2(!output.contains("error") && !output["isError"].toBool(),
              qPrintable(result));
-    // The connected engine has its reading pseudocode beside the exact
-    // source, and the source stays the default.
-    for (const auto &entry : server.Requests[step]["tools"].toArray()) {
-      const auto tool = entry.toObject();
-      if (tool["name"] != "read_decompilation")
-        continue;
-      const auto representation = tool["parameters"]
-                                      .toObject()["properties"]
-                                      .toObject()["representation"]
-                                      .toObject();
-      QVERIFY(representation["enum"].toArray().contains("fast"));
-      QCOMPARE(representation["default"].toString(), "source");
-    }
+    // The connected engine offers reading views beside the default source.
+    const auto views = decompilationViews(server.Requests[step]);
+    for (const auto *mode : {"fast", "asm", "asm-att", "asm-c", "asm-c-att"})
+      QVERIFY2(views["enum"].toArray().contains(mode), mode);
+    QCOMPARE(views["default"].toString(), "source");
     const auto firstTools = server.Requests.first()["tools"].toArray();
     qsizetype totalBytes = 0;
     for (const auto &request : server.Requests)
@@ -1595,6 +1598,60 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  void nativeWorkerKeepsAssemblyLabelsInModelContext() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to read with the engine.");
+    const auto image = QFINDTESTDATA("../../../unittests/Inputs/source-patch/"
+                                     "neverc-linux/x64/original-callback.elf");
+    Server server;
+    QTemporaryDir directory;
+    const auto file = directory.filePath("sample.elf");
+    QVERIFY(QFile::copy(image, file));
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Labels", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY2(ProjectStore::addObject(*project, ProjectStore::fingerprint(file),
+                                     error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Read main in assembly",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests[0], "read_decompilation"));
+    server.respond(
+        0,
+        response({toolCall("read_decompilation", "code",
+                           {{"address", "main"}, {"representation", "asm"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 30000);
+    QString result;
+    for (const auto &item : server.Requests[1]["input"].toArray()) {
+      const auto row = item.toObject();
+      if (row["type"] == "function_call_output" && row["call_id"] == "code")
+        result = row["output"].toString();
+    }
+    // Check the actual model input, not just the list of supported modes.
+    QVERIFY2(result.contains("jle loc_401200"), qPrintable(result.left(1200)));
+    QCOMPARE(result.count("loc_401200:"), 1);
+    const auto output = QJsonDocument::fromJson(result.toUtf8()).object();
+    const QJsonArray findings{
+        QJsonObject{{"claim", "Main contains a local branch."},
+                    {"evidence_ids", QJsonArray{output["evidence_id"]}}}};
+    server.respond(
+        1, response({submission("final", "Main contains a local branch.",
+                                findings)}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+  }
+
   // A file the engine cannot load is still the object's bytes.
   void nativeWorkerReadsAFileItCannotLoad() {
     const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
@@ -3272,8 +3329,8 @@ private slots:
   void sameTurnDecompilationReuse_data() {
     QTest::addColumn<QString>("different");
     QTest::newRow("reuse complete source with prelude") << QString{};
-    for (const auto *mode : {"range", "offset", "representation", "revision",
-                             "intervening engine read"})
+    for (const auto *mode : {"range", "offset", "representation", "fast", "asm",
+                             "asm-att", "revision", "intervening engine read"})
       QTest::newRow(mode) << QString(mode);
   }
 
@@ -3416,22 +3473,21 @@ private slots:
                            project->Objects.first().Id, {}, error),
              qPrintable(error));
     QTRY_COMPARE(server.Requests.size(), 1);
+    const auto initial = decompilationViews(server.Requests[0]);
+    QCOMPARE(initial["default"].toString(), "source");
+    for (const auto *mode : {"fast", "asm", "asm-att", "asm-c", "asm-c-att"})
+      QVERIFY2(initial["enum"].toArray().contains(mode), mode);
+    const auto help = initial["description"].toString();
+    QVERIFY(help.contains("source:") && help.contains("fast:") &&
+            help.contains("asm:"));
+    QVERIFY(help.contains("read-only") && help.contains("source_options"));
     server.respond(0, response({toolCall("find_string_references", "probe",
                                          {{"filter", "anchors"}})}));
     QTRY_COMPARE(server.Requests.size(), 2);
-    QJsonArray representations;
-    for (const auto &entry : server.Requests[1]["tools"].toArray()) {
-      const auto tool = entry.toObject();
-      if (tool["name"] == "read_decompilation") {
-        representations = tool["parameters"]
-                              .toObject()["properties"]
-                              .toObject()["representation"]
-                              .toObject()["enum"]
-                              .toArray();
-        break;
-      }
-    }
-    QCOMPARE(representations, (QJsonArray{"source", "c"}));
+    const auto discovered = decompilationViews(server.Requests[1]);
+    QCOMPARE(discovered["enum"].toArray(), (QJsonArray{"source", "c"}));
+    QVERIFY(!discovered["description"].toString().contains("fast"));
+    QVERIFY(!discovered["description"].toString().contains("asm"));
     runtime.cancel();
     QTRY_VERIFY(!runtime.running());
   }
@@ -3478,6 +3534,8 @@ private slots:
       args["offset"] = 1;
     if (different == "representation")
       args["representation"] = "high";
+    if (different == "fast" || different == "asm" || different == "asm-att")
+      args["representation"] = different;
     if (different == "revision")
       args["expected_revision"] = "function-r2";
 

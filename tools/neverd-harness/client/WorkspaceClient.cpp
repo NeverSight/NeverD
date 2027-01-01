@@ -403,9 +403,12 @@ void WorkspaceClient::fail(const QString &error) {
 void WorkspaceClient::receive(const QJsonObject &message) {
   const auto type = message.value("type").toString();
   if (type == "ready") {
-    if (message.value("protocol").toInt() == wire::kVersion)
+    if (message.value("protocol").toInt() == wire::kVersion) {
+      // A standalone terminal may be paired with an older installed CLI.
+      RelatedChats = message.value("relatedChats").toBool();
+      PassageThreads = message.value("passageThreads").toBool();
       Ready = true;
-    else
+    } else
       fail(tr("Incompatible NeverD Harness CLI protocol."));
     return;
   }
@@ -493,6 +496,8 @@ void WorkspaceClient::notify() {
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "passage_updated")
+      emit passageUpdated(event.value("thread").toObject().toVariantMap());
     else if (type == "advisor_resolved")
       emit advisorResolved(event.value("requestId").toString(),
                            event.value("answer").toString(), text);

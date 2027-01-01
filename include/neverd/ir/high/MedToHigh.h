@@ -272,6 +272,11 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func,
 /// address reaches nothing but call arguments, and no saved parameter is read
 /// elsewhere.
 void recognizeVaStartForwarder(HighFunc &Func, Arch Architecture);
+
+/// The prologue store that copies an unnamed System V parameter into its
+/// own va_list register slot. Saving it does not consume a variable argument.
+const HighStmt *variadicIntegerRegisterSave(const HighFunc &Func,
+                                            Arch Architecture, size_t Index);
 /// `if (a) {..} else { ..; jump; X: S.. }` followed by `if (c) goto X;`
 /// becomes `while (c) { S.. }` in place of the test.
 bool loopifyTrailingArmBodies(std::vector<HighStmt> &Body,
@@ -382,6 +387,9 @@ public:
   void setSymbolicSimplification(bool Enabled) {
     SymbolicSimplification = Enabled;
   }
+  /// How many low bytes of the integer result register the declaration of the
+  /// function converted next makes its result, or 0 where the body decides.
+  void setDeclaredResultBytes(uint16_t Bytes) { DeclaredResultBytes = Bytes; }
 
   /// The caller proves the original full-width register occurrence and the
   /// debug location's scope. Attach its declaration only to a surviving use
@@ -575,7 +583,9 @@ private:
   ExprPtr sourceFloatValue(const MedVar &Value, uint16_t Bytes);
   ExprPtr sourceScalarValue(const MedVar &Value, const TypeRef &Type);
   ExprPtr inlineableDefinition(VarKey Key) const;
-  ExprPtr forceInlineExpr(const ExprPtr &E);
+  /// Address checks borrow unchanged nodes and leave no source occurrences.
+  enum class InlineUse { Output, FrameAddress };
+  ExprPtr forceInlineExpr(const ExprPtr &E, InlineUse Use = InlineUse::Output);
   /// Like \ref forceInlineExpr, but a unique Load / add / copy may inline
   /// even when the dest is a memory-read output.  Used for `INDIR_CALL`
   /// callees so HighC prints `(*(*p))(...)` instead of an undeclared temp.
@@ -611,11 +621,9 @@ private:
   unsigned importFixedArgCount(size_t CallIdx, const std::vector<MedOp> &Ops,
                                va_t ResolvedSlot) const;
 
-  /// How many leading register parameters of the function being converted
-  /// call \p CallIdx of \p Ops may pass on, positions of \p ParamRegs from
-  /// the first: every one it has where the call is a jump to an import that
-  /// no summary, source binding, declaration or C library table describes,
-  /// under a convention whose arguments the register scan recovers; else 0.
+  /// Leading parameters a jump to an unprototyped import can pass through
+  /// unchanged. A returning call also needs a matching explicit setup at a
+  /// different call to that import.
   int forwardedParameterCount(size_t CallIdx, const std::vector<MedOp> &Ops,
                               llvm::ArrayRef<uint64_t> ParamRegs) const;
 
@@ -793,6 +801,7 @@ private:
   unsigned SemanticThreadLimit =
       ::neverd::limits::ir::kMedToHighSemanticThreadLimit;
   bool SymbolicSimplification = false;
+  uint16_t DeclaredResultBytes = 0;
 };
 
 } // namespace neverd

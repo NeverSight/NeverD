@@ -619,7 +619,14 @@ bool recoverHighSourceRegions(HighFunc &Function,
     return false;
 
   const auto &EH = Function.ExceptionMetadata;
-  const bool Plain = !EH || isPlainSourceUnwind(*EH);
+  // EXIDX_CANTUNWIND is a barrier to unwinding through the frame. It
+  // supplies no handler entry *within* the frame. This is a property of
+  // the ordinary source graph, not permission to unwind or drop the record.
+  const bool Plain =
+      !EH || isPlainSourceUnwind(*EH) ||
+      (EH->Encoding == ExceptionEncoding::ARMEHABICantUnwind && EH->ARMEHABI &&
+       EH->ARMEHABI->Kind == ARMEHABIEntryKind::CantUnwind &&
+       EH->describesUnwindOnly());
   std::set<va_t> Entries;
   if (!Dispatchers.empty()) {
     if (!EH || !EH->Itanium || !EH->Itanium->IsCallSiteAddressForm ||
@@ -701,12 +708,20 @@ bool recoverHighSourceRegions(HighFunc &Function,
     }
     return Recover({Function.Body, End});
   }
+  auto Rewrite = [&](unsigned Depth) {
+    auto Graph = buildHighRegionGraph(Function);
+    if (!HighRegions(Graph, BeforeMove).rewrite(Function, Depth))
+      return false;
+    // A complete ordinary plan has consumed the jumps. Both a jump and
+    // a deep choice can leave a new exit at the head of a loop.
+    recoverHighLoopTests(Function, BeforeMove);
+    return true;
+  };
   auto Layout = [&] {
     if (HasJump) {
       if (Count >= limits::ir::kHighSourceFlowMaxNodes)
         return false;
-      auto Graph = buildHighRegionGraph(Function);
-      return HighRegions(Graph, BeforeMove).rewrite(Function);
+      return Rewrite(0);
     }
     // Local loop tests need no control graph, even for long runs
     // of independent retries.
@@ -727,14 +742,16 @@ bool recoverHighSourceRegions(HighFunc &Function,
       return Changed;
     if (Depth <= limits::ir::kSourceRegionSectionDepth)
       return Changed;
-    auto Graph = buildHighRegionGraph(Function);
-    return HighRegions(Graph, BeforeMove).rewrite(Function, Depth) || Changed;
+    return Rewrite(Depth) || Changed;
   };
   bool Changed = Layout();
   // No branch can enter between the transfer and the return. In an
   // unfinished plan even the last statement can still be a target.
-  if (HasCopies && (!HasJump || Changed) && !Function.ReturnsNoValue)
-    Changed |= foldHighExitCopies(Function);
+  if (!HasJump || Changed) {
+    Changed |= flattenHighFailureGuards(Function);
+    if (HasCopies && !Function.ReturnsNoValue)
+      Changed |= foldHighExitCopies(Function);
+  }
   return Changed;
 }
 

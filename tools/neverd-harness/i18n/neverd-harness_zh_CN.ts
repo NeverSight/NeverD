@@ -1122,6 +1122,42 @@
         <source>Could not resend this question.</source>
         <translation>未能重新发送这个问题。</translation>
     </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>会话导航</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>独立追问</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追问：%1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>相关会话</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>其他会话中还没有相同的引用</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>共同证据 · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>相同位置 · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>相同的工作台上下文</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>相同摘录 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -2923,6 +2959,10 @@ Analysis revision %3 · %4</source>
         <source>Copy file path</source>
         <translation>复制文件路径</translation>
     </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>追问这段内容</translation>
+    </message>
 </context>
 <context>
     <name>MemoryView</name>
@@ -3732,6 +3772,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Ask in side chat</source>
         <translation>侧边追问</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>单独追问</translation>
     </message>
 </context>
 <context>
@@ -4660,6 +4704,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
         <translation>完整对话仍可查看。模型上下文空间不足，未包含较早的消息。</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>会话选段</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>未能保存追问。</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>未能保存这份草稿。</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>这次追问未收到完整回答。</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>追问内容已超出模型的上下文窗口。</translation>
     </message>
 </context>
 <context>
@@ -8400,6 +8464,29 @@ Install with: %2</source>
     <message>
         <source>Unsupported, animated or oversized image: %1</source>
         <translation>不支持此格式、动图或超大图片：%1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>追问这段内容</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>未能保存这份草稿。</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>仅发送这段引文和相关追问，不调用工具。</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>停止追问</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>改用当前选段</translation>
     </message>
 </context>
 </TS>

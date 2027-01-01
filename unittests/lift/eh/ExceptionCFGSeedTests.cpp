@@ -772,7 +772,7 @@ TEST(ExceptionCFGEdge, TerminatesOnAnActionChainThatPointsAtItself) {
 ///   16 \p Exit
 std::vector<va_t> raisingBlocks(ExceptionPersonality Personality,
                                 const std::vector<uint8_t> &Exit, va_t Begin,
-                                va_t End) {
+                                va_t End, std::vector<va_t> *Ends = nullptr) {
   BinaryImage Img = makeImage(Arch::X64, BinaryFormat::ELF);
   std::vector<uint8_t> &Text = Img.Segments.front().Data;
   Text = {0x53, 0x48, 0x89, 0xfb, 0xe8, 0x37, 0,    0,    0, 0x85, 0xc0,
@@ -803,6 +803,8 @@ std::vector<va_t> raisingBlocks(ExceptionPersonality Personality,
     EXPECT_EQ(Edges, (std::vector<std::pair<ExceptionalEdgeKind, va_t>>{
                          {ExceptionalEdgeKind::ItaniumCleanupPad, Pad}}));
     Sources.push_back(Block.StartAddr - kEntry);
+    if (Ends)
+      Ends->push_back(Block.EndAddr - kEntry);
   }
   std::sort(Sources.begin(), Sources.end());
   return Sources;
@@ -819,6 +821,37 @@ TEST(ExceptionCFGEdge, AnItaniumRowRetainsFaultsBesideCalls) {
   // in it, or else to all of it.
   EXPECT_EQ(raisingBlocks(P, Pop, 9, 0x11), (std::vector<va_t>{0xd}));
   EXPECT_EQ(raisingBlocks(P, Pop, 9, 0xd), (std::vector<va_t>{9}));
+}
+
+TEST(ExceptionCFGEdge, AGuardedFaultKeepsTheFrameBeforeItsReturn) {
+  constexpr auto P = ExceptionPersonality::GxxPersonalityV0;
+  for (const std::vector<uint8_t> &Fault :
+       {std::vector<uint8_t>{0x89, 0x03},    // mov [rbx], eax
+        std::vector<uint8_t>{0x8b, 0x03},    // mov eax, [rbx]
+        std::vector<uint8_t>{0xf7, 0xf1}}) { // div ecx
+    std::vector<uint8_t> Exit = Fault;
+    Exit.insert(Exit.end(),
+                {0x89, 0xf0, 0x5b, 0xc3}); // mov eax, esi; pop rbx; ret
+    std::vector<va_t> Ends;
+    EXPECT_EQ(raisingBlocks(P, Exit, 0x16, 0, &Ends),
+              (std::vector<va_t>{0x16}));
+    EXPECT_EQ(Ends, (std::vector<va_t>{0x18}));
+  }
+}
+
+TEST(ExceptionCFGEdge, OnlyTheReleasedBytesLeaveTheProtectedBlock) {
+  constexpr auto P = ExceptionPersonality::GxxPersonalityV0;
+  for (uint8_t Offset : {0, 1}) {
+    SCOPED_TRACE(Offset);
+    // mov [rbx], eax; mov rsi, [rsp + Offset]; pop rbx; ret
+    // Only the first read fits in the eight bytes released by pop.
+    const std::vector<uint8_t> Exit{0x89, 0x03,   0x48, 0x8b, 0x74,
+                                    0x24, Offset, 0x5b, 0xc3};
+    std::vector<va_t> Ends;
+    EXPECT_EQ(raisingBlocks(P, Exit, 0x16, 0, &Ends),
+              (std::vector<va_t>{0x16}));
+    EXPECT_EQ(Ends, (std::vector<va_t>{Offset ? 0x1du : 0x18u}));
+  }
 }
 
 TEST(ExceptionCFGEdge, LinksWhatMayFaultWhereAFaultRaises) {

@@ -18,6 +18,7 @@
 #include "SymMBADetail.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -814,6 +815,107 @@ recoverCubicProduct(const HigherCoefficients &Higher, unsigned NumAtoms,
                                 : std::nullopt;
 }
 
+// At a 0/-1 corner a product of two Boolean words takes only
+// the values 0 and its coefficient. Two distinct nonzero readings
+// rule it out before building minterm tables. Work in the abstract
+// variables only. Cofactor extraction starts at degree three, so a bare
+// quadratic must be recovered as one product;
+// no other degree or independent remainder can absorb it here.
+static bool incompatibleCorners(const SymContext &Ctx,
+                                llvm::ArrayRef<PolyTerm> Terms,
+                                WorkBudget &Budget) {
+  if (Terms.size() != 2 || Terms[0].Factors.size() != 2 ||
+      Terms[1].Factors.size() != 2 || Terms[0].Coeff.isZero() ||
+      Terms[1].Coeff.isZero())
+    return false;
+  llvm::SmallVector<SymRef, 4> A, B;
+  llvm::SmallVector<SymRef, 2> KeepA, KeepB;
+  auto Variables = [&](const PolyTerm &T, auto &Input, auto &Keep) {
+    for (auto X : T.Factors) {
+      if (Ctx.isVar(X)) {
+        Input.push_back(X);
+        continue;
+      }
+      if (Ctx.numOperands(X) != 2)
+        return false;
+      if (Ctx.op(X) == SymOp::Or) {
+        // A positive arm suffices to keep the gate at all ones.
+        // Clearing it does NOT prove the gate is zero. It must never
+        // be used as the reason a product vanishes.
+        auto L = Ctx.operand(X, 0), R = Ctx.operand(X, 1);
+        if (!Ctx.isVar(L))
+          std::swap(L, R);
+        if (!Ctx.isVar(L) || (!Ctx.isVar(R) && (Ctx.op(R) != SymOp::Not ||
+                                                !Ctx.isVar(Ctx.operand(R, 0)))))
+          return false;
+        Keep.push_back(L);
+        continue;
+      }
+      if (Ctx.op(X) != SymOp::And)
+        return false;
+      for (auto Y : Ctx.operands(X)) {
+        if (!Ctx.isVar(Y))
+          return false;
+        Input.push_back(Y);
+      }
+    }
+    return true;
+  };
+  if (!Variables(Terms[0], A, KeepA) || !Variables(Terms[1], B, KeepB))
+    return false;
+  // All abstract inputs at -1 enable both products. Clear just one
+  // required input of R, preserving every witness of L, including
+  // the chosen arm of each OR. Failure to isolate proves nothing.
+  auto CanIsolate = [](const auto &L, const auto &R, const auto &Keep) {
+    return llvm::any_of(R, [&](SymRef V) {
+      return !llvm::is_contained(L, V) && !llvm::is_contained(Keep, V);
+    });
+  };
+  const bool OnlyA = CanIsolate(A, B, KeepA), OnlyB = CanIsolate(B, A, KeepB);
+  const auto &K = Terms[0].Coeff, &Q = Terms[1].Coeff;
+  if (!OnlyA && !OnlyB)
+    return false;
+  if ((K + Q).isZero() && !(OnlyA && OnlyB && K != Q))
+    return false;
+  // Include both arm inspections and the retained witness per OR.
+  const unsigned Work =
+      4 + A.size() + B.size() + 3 * (KeepA.size() + KeepB.size());
+  return Budget.canConsume(Work) && Budget.consume(Work);
+}
+
+// For A times an independent binary gate there is a minterm common
+// to both factors. Its diagonal fixes the unit coefficient. Its row
+// gives every other minterm's membership count (0, 1 or 2 at width
+// above one). Among singletons an edge means opposite sides. Thus
+// quadratic recovery can only reproduce these factors up to exchange.
+// The optimal recipes for a variable and a two-input AND/OR with at
+// most one inverted input also reproduce the original spelling.
+static bool canonicalGateProduct(const SymContext &Ctx, SymRef Body,
+                                 const SolverLimits &Limits,
+                                 WorkBudget &Budget) {
+  if (Ctx.op(Body) != SymOp::Mul || Ctx.numOperands(Body) != 2 ||
+      Ctx.width(Body) < 2 || Limits.MaxOptimalSynthesisAtoms < 2 ||
+      Limits.SynthesisWork < bitwiseSynthesisWork(2))
+    return false;
+  auto A = Ctx.operand(Body, 0), Gate = Ctx.operand(Body, 1);
+  if (!Ctx.isVar(A))
+    std::swap(A, Gate);
+  if (!Ctx.isVar(A) || Ctx.numOperands(Gate) != 2 ||
+      (Ctx.op(Gate) != SymOp::Or && Ctx.op(Gate) != SymOp::And))
+    return false;
+  auto B = Ctx.operand(Gate, 0), C = Ctx.operand(Gate, 1);
+  if (!Ctx.isVar(B))
+    std::swap(B, C);
+  const bool Inverted = Ctx.op(C) == SymOp::Not;
+  if (Inverted)
+    C = Ctx.operand(C, 0);
+  if (!Ctx.isVar(B) || !Ctx.isVar(C) || A == B || A == C || B == C)
+    return false;
+  // One visit per node and the three independence comparisons.
+  const size_t Work = 5 + unsigned(Inverted) + 3;
+  return Budget.canConsume(Work) && Budget.consume(Work);
+}
+
 std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
                                       llvm::ArrayRef<uint32_t> AtomIds,
                                       llvm::ArrayRef<SymRef> Atoms,
@@ -830,6 +932,8 @@ std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
   const std::optional<size_t> Corners = cornerCount(NumAtoms);
   if (!Corners)
     return std::nullopt;
+  if (NumAtoms == 3 && canonicalGateProduct(Ctx, Body, Limits, Budget))
+    return Body;
 
   std::optional<llvm::SmallVector<PolyTerm, 8>> Terms =
       splitIntoTerms(Ctx, Body);
@@ -843,6 +947,8 @@ std::optional<SymRef> solvePolynomial(SymContext &Ctx, SymRef Body,
     return std::nullopt;
 
   const uint32_t Width = Ctx.width(Body);
+  if (Width <= 64 && incompatibleCorners(Ctx, *Terms, Budget))
+    return std::nullopt;
   // A product contributes monomials of exactly its own degree. Split before
   // expansion so a degree's minterm basis contains only its own inputs. A
   // linear opaque mask otherwise doubles every factor's table and multiplies

@@ -751,6 +751,12 @@ void HighCWriter::writeMsvcInvokeCall(const HighStmt &Stmt,
   OS << "__builtin_trap(); /* a continuation the tables do not give */\n";
   emitIndent(Indent);
   OS << "}\n";
+  // A caught exception has already transferred to its continuation.
+  // Only a normal return from the thunk could reach this point.
+  if (isNoReturnCallStmt(Stmt)) {
+    emitIndent(Indent);
+    OS << "__builtin_unreachable();\n";
+  }
 }
 
 } // namespace neverd

@@ -35,6 +35,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/NativeFormatting.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -219,8 +220,7 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
     return false;
   }
   View.Pages = std::move(Pages);
-  View.NeedsWhole.clear();
-  View.NextMiss = 0;
+  View.NeedsWhole = {};
   View.ByEntry.clear();
   View.LineStarts.clear();
   View.Complete = true;
@@ -284,18 +284,109 @@ emptyFastPage(va_t Entry, llvm::StringRef Status,
   return dupStr(Buf);
 }
 
+struct FastTextRange {
+  size_t Total, Begin, End;
+  size_t TextBegin, TextEnd;
+  bool Repeated;
+};
+
+FastTextRange fastTextRange(FastFunctionsView &View, size_t Index, bool Local,
+                            llvm::StringRef Text, size_t Offset, size_t Limit) {
+  // A prepared view can expose every function in the image. When the
+  // whole text fits, count its lines without retaining an offset for each
+  // one. A final newline ends a line but never starts another.
+  if (View.Complete && !Local && !Offset &&
+      Text.size() <= ::neverd::limits::kMaxViewPageBytes &&
+      !View.LineStarts.count(Index)) {
+    const size_t Lines = Text.empty() ? 0 : 1 + Text.drop_back().count('\n');
+    if (Lines <= Limit)
+      return {Lines, 0, Lines, 0, Text.size(), false};
+  }
+
+  auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
+  const auto &Windows = View.Windows;
+  const bool Repeated =
+      !Starts.empty() && Windows.Page == Index && Windows.Local == Local;
+  if (Starts.empty() && !Text.empty()) {
+    Starts.push_back(0);
+    for (size_t I = 0; I + 1 < Text.size(); ++I)
+      if (Text[I] == '\n')
+        Starts.push_back(I + 1);
+  }
+  const size_t Total = Starts.size();
+  const size_t Begin = std::min(Offset, Total);
+  const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
+  // Bound the text before collecting instruction anchors. A page that
+  // cannot hold even its first line must not send the same offset back.
+  const auto Position = [&](size_t I) {
+    return I < Total ? Starts[I] : Text.size();
+  };
+  const size_t TextBegin = Position(Begin);
+  size_t End = Begin;
+  while (End < RequestedEnd &&
+         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
+    ++End;
+  return {Total, Begin, End, TextBegin, Position(End), Repeated};
+}
+
+/// Instruction positions are in address order. Lines can run backwards
+/// and recur, so keep an enclosing interval and still check each line.
+template <typename Fn>
+void visitPageInstructions(const fast::FastViewPages &Pages,
+                           FastPageWindows &Windows, bool Repeated,
+                           size_t Total, size_t Begin, size_t End, Fn Visit) {
+  if (Begin == End)
+    return;
+  constexpr size_t Width = kFastViewLinesPerGroup;
+  if (!Repeated || Total < kMinFastViewIndexedLines || End - Begin > Width)
+    return Pages.forEachInstruction(Windows.Page, Visit);
+
+  if (Windows.Groups.empty()) {
+    std::vector<FastPageWindows::Span> Groups(1 + (Total - 1) / Width);
+    size_t I = 0;
+    Pages.forEachInstruction(Windows.Page, [&](va_t Address, uint32_t Line) {
+      if (Line < Total) {
+        auto &G = Groups[Line / Width];
+        G.First = std::min(G.First, I);
+        G.End = I + 1;
+      }
+      ++I;
+      Visit(Address, Line);
+    });
+    Windows.Groups = std::move(Groups);
+    return;
+  }
+
+  FastPageWindows::Span Range;
+  for (size_t I = Begin / Width; I <= (End - 1) / Width; ++I) {
+    const auto &G = Windows.Groups[I];
+    Range.First = std::min(Range.First, G.First);
+    Range.End = std::max(Range.End, G.End);
+  }
+  if (Range.First < Range.End)
+    Pages.forEachInstruction(Windows.Page, Range.First, Range.End, Visit);
+}
+
 void writeFastRow(llvm::json::OStream &J, size_t Line,
                   llvm::ArrayRef<va_t> Addresses) {
-  J.object([&] {
-    J.attributeArray("addresses", [&] {
-      for (va_t Address : Addresses)
-        J.value(vaHex(Address));
-    });
-    J.attribute("kind", Addresses.empty() ? "text" : "statement");
-    J.attribute("line", static_cast<int64_t>(Line));
-    J.attribute("mapping_status",
-                Addresses.empty() ? "unmapped" : "instruction_anchor");
-    J.attribute("object_id", static_cast<int64_t>(Line));
+  // Rows contain only fixed schema strings and numbers. Keep the source
+  // text and all other strings on the normal JSON escaping path.
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << R"({"addresses":[)";
+    for (auto [I, Address] : llvm::enumerate(Addresses)) {
+      if (I)
+        OS << ',';
+      OS << '"';
+      llvm::write_hex(OS, Address, llvm::HexPrintStyle::PrefixUpper);
+      OS << '"';
+    }
+    OS << (Addresses.empty() ? R"(],"kind":"text","line":)"
+                             : R"(],"kind":"statement","line":)")
+       << Line
+       << (Addresses.empty()
+               ? R"(,"mapping_status":"unmapped","object_id":)"
+               : R"(,"mapping_status":"instruction_anchor","object_id":)")
+       << Line << '}';
   });
 }
 
@@ -408,14 +499,18 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     const auto &Cached = View.Local.Output.Functions;
     if (!View.LocalIsPreview || Cached.empty() ||
         Cached.front().Entry != Entry) {
+      if (View.PreviewMisses.contains(Entry))
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
       auto Page =
           runWithPipelineStack([&] { return reader(S, View).preview(Entry); });
       if (!Page) {
         S.setError(llvm::toString(Page.takeError()));
         return nullptr;
       }
-      if (!*Page)
+      if (!*Page) {
+        View.PreviewMisses.remember(Entry);
         return emptyFastPage(Entry, "needs_full_fast_analysis");
+      }
       View.Local = {};
       View.Local.Output.Functions.push_back(std::move(**Page));
       View.LocalLineStarts.clear();
@@ -425,7 +520,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     if (!readLocalFastView(S, View, Entry))
       return nullptr;
   } else if (!View.Complete && !View.ByEntry.count(Entry)) {
-    if (View.Listed.size() > 1 && !llvm::is_contained(View.NeedsWhole, Entry) &&
+    if (View.Listed.size() > 1 && !View.NeedsWhole.contains(Entry) &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
       auto Single =
@@ -450,13 +545,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
       } else {
         // An empty result, unlike an error, answers the same question for
         // every requested line. A whole view can still supply the page.
-        if (View.NeedsWhole.size() ==
-            fast::limits::kMaxIndependentViewFunctions) {
-          View.NeedsWhole[View.NextMiss] = Entry;
-          View.NextMiss = (View.NextMiss + 1) % View.NeedsWhole.size();
-        } else {
-          View.NeedsWhole.push_back(Entry);
-        }
+        View.NeedsWhole.remember(Entry);
       }
     }
     if (!View.ByEntry.count(Entry)) {
@@ -492,47 +581,36 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   llvm::StringRef Text = Function.Text;
   while (Text.ends_with("\n\n"))
     Text = Text.drop_back();
-  auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
-  if (Starts.empty() && !Text.empty()) {
-    Starts.push_back(0);
-    for (size_t I = 0; I + 1 < Text.size(); ++I)
-      if (Text[I] == '\n')
-        Starts.push_back(I + 1);
-  }
-  const size_t Total = Starts.size();
-  const size_t Begin = std::min(Offset, Total);
-  const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
-  // Bound the text before collecting instruction anchors. A page that
-  // cannot hold even its first line must not send the same offset back.
-  const auto Position = [&](size_t I) {
-    return I < Total ? Starts[I] : Text.size();
-  };
-  const size_t TextBegin = Position(Begin);
-  size_t End = Begin;
-  while (End < RequestedEnd &&
-         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
-    ++End;
+  const auto [Total, Begin, End, TextBegin, TextEnd, Repeated] =
+      fastTextRange(View, Index, Local, Text, Offset, Limit);
+  auto &Windows = View.Windows;
+  if (!Repeated)
+    Windows = {Index, Local, {}};
   if (End == Begin && Begin < Total) {
     S.setError("a fast view line exceeds the page byte limit");
     return nullptr;
   }
-  const size_t TextEnd = Position(End);
   // The statement's own instruction first, then the others placed there.
-  std::vector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
+  llvm::SmallVector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
   Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {
     Into[Line - Begin].push_back(Address);
   });
-  Pages.forEachInstruction(Index, [&](va_t Address, uint32_t Line) {
-    if (Line < Begin || Line >= End)
-      return;
-    auto &At = Into[Line - Begin];
-    if (!At.empty() && At.front() != Address)
-      At.push_back(Address);
-  });
+  visitPageInstructions(Pages, Windows, Repeated, Total, Begin, End,
+                        [&](va_t Address, uint32_t Line) {
+                          if (Line < Begin || Line >= End)
+                            return;
+                          auto &At = Into[Line - Begin];
+                          if (!At.empty() && At.front() != Address)
+                            At.push_back(Address);
+                        });
 
   // Write directly from the cached text and the anchors on this page.
   std::string Buf;
+  Buf.reserve(kFastViewEnvelopeReserveBytes + (TextEnd - TextBegin) +
+              (End - Begin) * kFastViewRowReserveBytes);
   llvm::raw_string_ostream OS(Buf);
+  // Coalesce the short writes for each anchor and line number.
+  OS.SetBuffered();
   llvm::json::OStream J(OS);
   J.object([&] {
     J.attribute("address", vaHex(Entry));
@@ -548,6 +626,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     else
       J.attribute("next_offset", static_cast<int64_t>(End));
     J.attribute("offset", static_cast<int64_t>(Offset));
+    if (Function.Partial)
+      J.attribute("partial", true);
     J.attribute("provenance_complete", false);
     J.attribute("representation", "fast");
     J.attributeArray("rows", [&] {

@@ -309,6 +309,41 @@ std::string neverd::cxxSourceName(llvm::StringRef Name) {
   }
 }
 
+std::string neverd::microsoftScopedName(llvm::StringRef Name) {
+  if (symbolScheme(Name) != SymbolScheme::Microsoft)
+    return {};
+  if (Name.starts_with("_?"))
+    Name = Name.drop_front();
+  using namespace llvm::ms_demangle;
+  std::string_view Remaining = Name;
+  Demangler D;
+  const SymbolNode *Node = D.parse(Remaining);
+  if (D.Error || !Remaining.empty() || !Node || !Node->Name)
+    return {};
+  std::string Text = Node->Name->toString(OF_NoTagSpecifier);
+  switch (Node->kind()) {
+  case NodeKind::Md5Symbol:
+  case NodeKind::EncodedStringLiteral:
+    return {};
+  case NodeKind::SpecialTableSymbol:
+    // A class has a table for each base that has virtual functions.
+    if (const auto *Bases =
+            static_cast<const SpecialTableSymbolNode *>(Node)->TargetNames)
+      Text += "{for `" + Bases->toString(OF_NoTagSpecifier) + "'}";
+    break;
+  case NodeKind::VariableSymbol:
+    // A type's descriptor has the type where other objects have their scope.
+    if (const TypeNode *Type =
+            static_cast<const VariableSymbolNode *>(Node)->Type;
+        Type && llvm::StringRef(Text).starts_with("`RTTI Type Descriptor"))
+      Text = Type->toString(OF_NoTagSpecifier) + "::" + Text;
+    break;
+  default:
+    break;
+  }
+  return simplifyCxxText(Text);
+}
+
 bool neverd::isItaniumConstructorOrDestructor(llvm::StringRef Name) {
   if (symbolScheme(Name) != SymbolScheme::Itanium)
     return false;

@@ -12,6 +12,7 @@ NEVERD_FAST_TARGET(X86, x86RegisterModel)
 NEVERD_FAST_TARGET(AArch64, aarch64RegisterModel)
 NEVERD_FAST_TARGET(ARM, armRegisterModel)
 NEVERD_FAST_TARGET(M68K, m68kRegisterModel)
+NEVERD_FAST_TARGET(SPU, spuRegisterModel)
 #define NEVERD_MIPS_TARGET(Id, Spelling, Triple)                               \
   NEVERD_FAST_TARGET(Id, mipsRegisterModel)
 #include "neverd/MIPSTargets.def"

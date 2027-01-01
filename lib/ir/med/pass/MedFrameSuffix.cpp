@@ -33,6 +33,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -318,7 +319,8 @@ public:
   }
 
   bool within(const MedVar &Address, const MedVar &Base, uint64_t Last,
-              unsigned Width, BufferAccess &Access, bool AllowIndex = true) {
+              unsigned Width, BufferAccess &Access,
+              uint64_t *FixedOffset = nullptr) {
     // A register-backed parameter may be consumed as the incoming register.
     // Version zero alone is not proof: a first real write can use it too.
     const auto IsBase = [&](const MedVar &V) {
@@ -336,6 +338,8 @@ public:
     };
     const auto Ptr = lowWord(Address, TRI.PointerSize);
     if (IsBase(Ptr)) {
+      if (FixedOffset)
+        *FixedOffset = 0;
       Access.note(Width, 0);
       return true;
     }
@@ -344,10 +348,12 @@ public:
       return false;
     const auto &Offset = Add->Inputs[1];
     if (scalar(Offset)) {
+      if (FixedOffset)
+        *FixedOffset = Offset.ConstVal;
       Access.note(Width, Offset.ConstVal);
       return Offset.ConstVal <= Last;
     }
-    if (!AllowIndex)
+    if (FixedOffset)
       return false;
     const auto *Mul = operation(Offset, NdOp::INT_MULT);
     if (Mul) {
@@ -438,11 +444,19 @@ struct FixedAccess {
   BufferAccess Minimum;
   unsigned Element = 0;
   bool Seen = false;
+  bool WithinWord = true;
+  // Starts are offsets in the original region. Each needs a full scalar
+  // access of its own; a copy count or the distance to its neighbour
+  // cannot supply a type.
+  std::map<int64_t, bool> Words;
 
-  void note(unsigned Width, uint64_t Displacement) {
+  void note(unsigned Width, int64_t Displacement) {
     Minimum.note(Width, Displacement);
     Element = Seen && Width != Element ? 0 : Width;
     Seen = true;
+    if (Width == sizeof(uint64_t))
+      if (auto It = Words.find(Displacement); It != Words.end())
+        It->second = true;
   }
 };
 
@@ -464,6 +478,15 @@ uint64_t copyExtent(const MedOp &Op, unsigned I, const BinaryImage &Image,
                                                               : 0;
 }
 
+bool boundInputs(const MedOp &Op, llvm::ArrayRef<MedVar> Args) {
+  if (Op.NumInputs != Args.size() + 1)
+    return false;
+  for (size_t I = 0; I < Args.size(); ++I)
+    if (Op.Inputs[I + 1] != Args[I] || Op.Inputs[I + 1].Size != Args[I].Size)
+      return false;
+  return true;
+}
+
 const MedOp *borrowCall(const MedFunc &F, const MedCallInfo &Call) {
   if (Call.SourceCallHint || Call.ArgumentsInCalleeRegisterOrder ||
       Call.VarArgFixedCount >= 0 || Call.FloatingRegisterArgCount > 0 ||
@@ -480,13 +503,8 @@ const MedOp *borrowCall(const MedFunc &F, const MedCallInfo &Call) {
   if (Op.Opcode == NdOp::CALL && !Call.IsIndirect &&
       !Call.ArgumentsFromPrototype)
     return &Op;
-  if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != Call.Args.size() + 1)
-    return nullptr;
-  for (size_t I = 0; I < Call.Args.size(); ++I)
-    if (Op.Inputs[I + 1] != Call.Args[I] ||
-        Op.Inputs[I + 1].Size != Call.Args[I].Size)
-      return nullptr;
-  return &Op;
+  return Op.Opcode == NdOp::INDIR_CALL && boundInputs(Op, Call.Args) ? &Op
+                                                                     : nullptr;
 }
 
 bool onlyByteCalls(const MedFunc &Body, const BinaryImage &Image,
@@ -520,7 +538,7 @@ bool privateStack(const MedFunc &Body, const BinaryImage &Image,
 }
 
 bool fixedBorrow(const MedFunc &Body, unsigned Arg, uint64_t Bytes,
-                 uint64_t Displacement, const BinaryImage &Image,
+                 int64_t Displacement, const BinaryImage &Image,
                  const TargetRegInfo &TRI, size_t &Work, FixedAccess &Access,
                  std::optional<MedByteDemand> &Demand) {
   if (!ordinaryBody(Body) || !boundParameter(Body, Arg, TRI, Image.abiFormat()))
@@ -562,11 +580,13 @@ bool fixedBorrow(const MedFunc &Body, unsigned Arg, uint64_t Bytes,
     const unsigned Width = I ? 0 : memoryBytes(Op);
     const uint64_t Size = I ? copyExtent(Op, I, Image, Uses) : Width;
     BufferAccess Local;
+    uint64_t Offset;
     if (!Size || Size > Bytes ||
         !Uses.within(Op.Inputs[I], Param, Bytes - Size, Width ? Width : 1,
-                     Local, /*AllowIndex=*/false) ||
+                     Local, &Offset) ||
         !Local.Alignment)
       return false;
+    Access.WithinWord &= Offset + Size <= TRI.PointerSize;
     if (Width)
       Access.note(Width, Displacement);
     Seen = true;
@@ -646,31 +666,103 @@ const FrameRegion *readingRegion(const MedFunc &Func,
   return &R;
 }
 
-// A variadic call may carry its bindings only in CallInfos. In that
-// case require the actual, last full-width register definitions since
-// the previous call. A prototype alone is not an argument binding.
+// Require an exact imported function, not a recovered display name. Direct
+// transfers need a real executable import veneer, never an address in its
+// neighbourhood. Only the two known call shapes can omit operand bindings.
 using RegisterWrites = std::array<const MedOp *, 4>;
 
-bool formatArguments(const MedOp &Op, const MedCallInfo &Call,
-                     const RegisterWrites &Writes) {
-  if (Call.VarArgFixedCount != 3 ||
-      (Call.Args.size() != 3 && Call.Args.size() != 4) ||
-      (Op.NumInputs != 1 && Op.NumInputs != Call.Args.size() + 1))
+bool kernelBorrowCall(const MedOp &Op, const MedCallInfo &Call,
+                      const RegisterWrites &Writes, const BinaryImage &Image) {
+  const size_t Regs = std::min(Writes.size(), Call.Args.size());
+  if (Op.Dead || Op.IsTailCall || Op.SourceCallHint || Call.SourceCallHint ||
+      Call.ArgumentsInCalleeRegisterOrder ||
+      Call.FloatingRegisterArgCount > 0 ||
+      (Call.IntegerRegisterArgCount >= 0 &&
+       size_t(Call.IntegerRegisterArgCount) != Regs) ||
+      Call.IndirectResultArgument || Call.Args.empty() || !Op.NumInputs ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != Call.TargetAddr ||
+      Op.Opcode != (Call.IsIndirect ? NdOp::INDIR_CALL : NdOp::CALL))
     return false;
-  for (unsigned I = 0; I < Call.Args.size(); ++I) {
+  const auto *Import = Call.IsIndirect
+                           ? Image.findImportAt(Call.TargetAddr)
+                           : Image.findImportStubAt(Call.TargetAddr);
+  const bool Format = Call.TargetName == "_snwprintf";
+  const bool Vector = Call.TargetName == "HalGetInterruptVector";
+  if (!Import || (Call.IsIndirect && Import->IATAddr != Call.TargetAddr) ||
+      Import->IsDelayImport || Import->Name != Call.TargetName ||
+      !llvm::StringRef(Import->Module)
+           .equals_insensitive(Vector ? "hal.dll" : "ntoskrnl.exe") ||
+      importCalleeName(Image, Call.TargetAddr) != Import->Name ||
+      Call.VarArgFixedCount != (Format ? 3 : -1))
+    return false;
+  if (Format &&
+      (Call.Args.size() < 3 || Call.Args.size() > 4 ||
+       llvm::any_of(Call.Args, [](const MedVar &V) { return V.Size != 8; })))
+    return false;
+  if (boundInputs(Op, Call.Args))
+    return true;
+  if (Op.NumInputs != 1 || (!Format && !Vector))
+    return false;
+  // An implicit register argument must be the last full-width definition
+  // since the previous call in this block. A prototype alone isn't a binding.
+  for (size_t I = 0; I < Regs; ++I) {
     const auto &Arg = Call.Args[I];
-    if (Arg.Size != 8)
-      return false;
-    if (Op.NumInputs != 1) {
-      if (Op.Inputs[I + 1] != Arg || Op.Inputs[I + 1].Size != Arg.Size)
-        return false;
-      continue;
-    }
     const auto *Def = Writes[I];
-    if (!Def || Def->Output.Size != Arg.Size ||
+    if (Arg.Size != 8 || !Def || Def->Output.Size != Arg.Size ||
         (Def->Output != Arg &&
          (Def->Opcode != NdOp::COPY || Def->Inputs[0] != Arg ||
           Def->Inputs[0].Size != Arg.Size)))
+      return false;
+  }
+  return true;
+}
+
+// The carrier of an outgoing address isn't a second object. Account for
+// the exact hidden store, including its value, width and position relative
+// to the actual SP at this call. An intervening overwrite kills the proof.
+bool fixedStackInputs(const MedBlock &Block, const MedCallInfo &Call,
+                      const IntegerArgumentLayout &Layout, int64_t SP,
+                      int64_t Begin, EntryStackOffsetProof &Entry,
+                      std::set<const MedOp *> *Carriers, size_t &Work) {
+  const size_t Regs = Layout.Registers.size();
+  const size_t Count = Call.Args.size() - Regs;
+  const bool Implicit = !Call.IsIndirect && Call.StackArgumentOffsets.empty();
+  if (Call.StackArgumentOffsets.size() != (Implicit ? 0 : Count) ||
+      SP > Begin - Layout.CallStackBase - int64_t(Count) * Layout.SlotBytes)
+    return false;
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &Arg = Call.Args[Regs + I];
+    const int64_t Offset = int64_t(I) * Layout.SlotBytes;
+    if (!Implicit && Call.StackArgumentOffsets[I] != Offset)
+      return false;
+    const int64_t Slot = SP + Layout.CallStackBase + Offset;
+    bool Bound = false;
+    for (int K = Call.OpIdx; K > 0;) {
+      if (!Work)
+        return false;
+      --Work;
+      const auto &Op = Block.Ops[--K];
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        break;
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      const auto At = Entry.offset(Op.Inputs[0]);
+      const auto Width = memoryBytes(Op);
+      if (!At || !Width)
+        return false;
+      if (*At >= Slot + Layout.SlotBytes || *At <= Slot - Width)
+        continue;
+      if (!Op.PrologueSave || *At != Slot || Width != Arg.Size ||
+          Width > Layout.SlotBytes || Op.Inputs[1] != Arg)
+        return false;
+      if (Carriers)
+        Carriers->insert(&Op);
+      Bound = true;
+      break;
+    }
+    if (!Bound)
       return false;
   }
   return true;
@@ -777,13 +869,10 @@ std::map<uint64_t, uint64_t> sourceFrameZeroRuns(const MedFunc &Func,
 
 std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
                                                   const BinaryImage &Image) {
-  // Model straight-line, register-only borrows. Require real import slots,
-  // not the display name of a user function or a prototype annotation.
-  if (Func.Blocks.size() != 1 || !Func.Blocks.front().Succs.empty() ||
-      !Func.Blocks.front().Phis.empty() || Func.CallInfos.empty() ||
-      Func.CC != CallingConv::Win64 || Image.Format != BinaryFormat::COFF ||
+  if (Func.CC != CallingConv::Win64 || Image.Format != BinaryFormat::COFF ||
       llvm::none_of(Func.CallInfos, [](const MedCallInfo &C) {
-        return C.IsIndirect && C.TargetName == "RtlInitUnicodeString";
+        return C.TargetName == "RtlInitUnicodeString" ||
+               C.TargetName == "HalGetInterruptVector";
       }))
     return {};
   const auto *Region = readingRegion(Func, Image);
@@ -791,7 +880,7 @@ std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
     return {};
   const auto [Begin, End] = *Region;
   const auto &TRI = getTargetRegInfo(Image.Arch);
-  const auto Registers = TRI.integerParamRegs(Image.abiFormat());
+  const auto Layout = TRI.integerArgumentLayout(Image.abiFormat());
   size_t Work = limits::ir::kSourceFrameBorrowWork;
   AddressUses Uses(Func, TRI, Work);
   if (!Uses.index())
@@ -810,119 +899,187 @@ std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
   struct Object {
     Kind Type;
     int64_t Required;
+    const MedCallInfo &Origin;
     bool Terminated = true;
     bool Scanned = false;
+
+    // In a forward CFG, an earlier call here or in the entry block
+    // dominates this use. A sibling's initialization does not.
+    bool ready(const MedBlock &Block, const MedOp &Op) const {
+      return Origin.BlockId == Block.Id ? &Block.Ops[Origin.OpIdx] < &Op
+                                        : Origin.BlockId == 0;
+    }
   };
   std::map<int64_t, Object> Objects;
-  const auto &Block = Func.Blocks.front();
-  std::vector<const MedCallInfo *> Calls(Block.Ops.size());
-  for (const auto &Call : Func.CallInfos) {
-    if (Call.BlockId != Block.Id || size_t(Call.OpIdx) >= Calls.size() ||
-        Calls[Call.OpIdx] || !Call.IsIndirect || Call.SourceCallHint ||
-        Call.ArgumentsInCalleeRegisterOrder ||
-        Call.FloatingRegisterArgCount > 0 ||
-        !Call.StackArgumentOffsets.empty() || Call.IndirectResultArgument)
-      return {};
-    Calls[Call.OpIdx] = &Call;
-  }
+  const auto Observe = [&](const MedBlock &Block, const MedOp &Op,
+                           const MedCallInfo &Call) {
+    const auto &Args = Call.Args;
+    const auto &Name = Call.TargetName;
+    const auto External = [&](const MedVar &V) { return !Uses.derived(V); };
+    if (llvm::all_of(Args, External))
+      return Call.ArgumentsFromPrototype && Op.NumInputs == Args.size() + 1;
+    const auto Known = [&](std::optional<int64_t> At, Kind Type) -> Object * {
+      if (!At)
+        return nullptr;
+      const auto It = Objects.find(*At);
+      if (It == Objects.end() || It->second.Type != Type ||
+          !It->second.ready(Block, Op))
+        return nullptr;
+      return &It->second;
+    };
+    const auto Output = [&](unsigned Index, Kind Type, int64_t Width) {
+      const auto At = Position(Args[Index]);
+      return At && Objects.emplace(*At, Object{Type, Width, Call}).second;
+    };
+    if (Name == "HalGetInterruptVector")
+      return Args.size() == 6 &&
+             std::all_of(Args.begin(), Args.begin() + 4, External) &&
+             Output(4, Kind::ByteOutput, 1) && Output(5, Kind::Word, 8);
+    if (Name == "IoCreateDevice")
+      return Args.size() == 7 && External(Args[0]) && External(Args[1]) &&
+             Known(Position(Args[2]), Kind::UnicodeString) &&
+             std::all_of(Args.begin() + 3, Args.begin() + 6, External) &&
+             Output(6, Kind::PointerOutput, 8);
 
-  RegisterWrites Writes{};
-  for (size_t I = 0; I < Block.Ops.size(); ++I) {
-    const auto &Op = Block.Ops[I];
-    const auto *Call = Calls[I];
-    if (!Call) {
-      if (Op.Dead)
-        continue;
-      // Opaque operations can have additional register outputs or
-      // effects that are not part of this straight-line argument proof.
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::BRANCH ||
-          Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::INDIR_BR)
-        return {};
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.Size)
-        for (size_t R = 0; R < Writes.size(); ++R)
-          if (Op.Output.RegOff / TRI.PointerSize ==
-              Registers[R] / TRI.PointerSize)
-            Writes[R] = Op.Output.RegOff == Registers[R] ? &Op : nullptr;
-      continue;
-    }
-    if (Op.Dead || Op.Opcode != NdOp::INDIR_CALL || Op.IsTailCall ||
-        Op.SourceCallHint || !Op.NumInputs || !Op.Inputs[0].isConst() ||
-        Op.Inputs[0].ConstVal != Call->TargetAddr || Call->Args.empty())
-      return {};
-    const auto *Import = Image.findImportAt(Call->TargetAddr);
-    if (!Import || Import->IATAddr != Call->TargetAddr ||
-        Import->IsDelayImport ||
-        !llvm::StringRef(Import->Module).equals_insensitive("ntoskrnl.exe") ||
-        Import->Name != Call->TargetName ||
-        importCalleeName(Image, Call->TargetAddr) != Import->Name)
-      return {};
-    const auto First = Position(Call->Args[0]);
+    const auto First = Position(Args[0]);
     if (!First)
+      return false;
+    if (Name == "_snwprintf") {
+      const auto &Count = Args[1];
+      const auto Max = maximumWideOutput(Call, Image, Work);
+      return Max && scalar(Count) && Count.ConstVal &&
+             Count.ConstVal <= uint64_t(End - *First) / 2 &&
+             (Args.size() == 3 || External(Args[3])) &&
+             Objects
+                 .emplace(*First,
+                          Object{Kind::WideBuffer, int64_t(Count.ConstVal * 2),
+                                 Call, *Max < Count.ConstVal})
+                 .second;
+    }
+    if (Name == "IoDeleteSymbolicLink")
+      return Args.size() == 1 && Known(First, Kind::UnicodeString);
+    if (Args.size() != 2)
+      return false;
+    if (Name == "RtlInitUnicodeString") {
+      // Buffer retains the same address for the life of the descriptor.
+      auto *Buffer = Known(Position(Args[1]), Kind::WideBuffer);
+      if (!Buffer || Uses.resultRead(Op))
+        return false;
+      Buffer->Scanned = true;
+      return Output(0, Kind::UnicodeString, 16);
+    }
+    if (!Known(First, Kind::UnicodeString))
+      return false;
+    if (Name == "IoCreateSymbolicLink")
+      return Known(Position(Args[1]), Kind::UnicodeString) != nullptr;
+    return (Name == "IoCreateNotificationEvent" ||
+            Name == "IoCreateSynchronizationEvent") &&
+           Output(1, Kind::Handle, 8);
+  };
+
+  std::map<const MedOp *, const MedCallInfo *> Calls;
+  for (const auto &Call : Func.CallInfos) {
+    if (size_t(Call.BlockId) >= Func.Blocks.size())
       return {};
-    if (Import->Name == "_snwprintf") {
-      if (!formatArguments(Op, *Call, Writes) ||
-          (Call->Args.size() == 4 && Uses.derived(Call->Args[3])))
-        return {};
-      const auto &Count = Call->Args[1];
-      const auto Max = maximumWideOutput(*Call, Image, Work);
-      if (!Max || !scalar(Count) || !Count.ConstVal ||
-          Count.ConstVal > uint64_t(End - *First) / 2 ||
-          !Objects
-               .emplace(*First,
-                        Object{Kind::WideBuffer, int64_t(Count.ConstVal * 2),
-                               *Max < Count.ConstVal})
-               .second)
-        return {};
-    } else {
-      if (Call->Args.size() != 2 || borrowCall(Func, *Call) != &Op)
-        return {};
-      const auto Second = Position(Call->Args[1]);
-      if (!Second)
-        return {};
-      if (Import->Name == "RtlInitUnicodeString") {
-        // Buffer retains the *same* address for the life of the descriptor.
-        const auto Buffer = Objects.find(*Second);
-        if (Buffer == Objects.end() ||
-            Buffer->second.Type != Kind::WideBuffer || Uses.resultRead(Op) ||
-            !Objects.emplace(*First, Object{Kind::UnicodeString, 16}).second)
+    const auto &Ops = Func.Blocks[Call.BlockId].Ops;
+    if (size_t(Call.OpIdx) >= Ops.size() ||
+        !Calls.emplace(&Ops[Call.OpIdx], &Call).second)
+      return {};
+  }
+  std::set<const MedOp *> Carriers;
+  std::optional<std::map<const MedOp *, MedVar>> Stacks;
+  for (const auto &Block : Func.Blocks) {
+    if (Block.Ops.empty() || Block.Preds.empty() != (Block.Id == 0) ||
+        llvm::any_of(Block.Preds, [&](int Id) { return Id >= Block.Id; }) ||
+        llvm::any_of(Block.Succs, [&](int Id) { return Id <= Block.Id; }))
+      return {};
+    RegisterWrites Writes{};
+    for (const auto &Op : Block.Ops) {
+      const auto It = Calls.find(&Op);
+      if (It == Calls.end()) {
+        if (Op.Dead)
+          continue;
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR ||
+            (Op.Opcode == NdOp::BRANCH && Block.Succs.size() != 1) ||
+            (Op.Opcode == NdOp::COND_BR && Block.Succs.size() != 2))
           return {};
-        Buffer->second.Scanned = true;
-      } else if (Import->Name == "IoCreateNotificationEvent" ||
-                 Import->Name == "IoCreateSynchronizationEvent") {
-        const auto Name = Objects.find(*First);
-        if (Name == Objects.end() || Name->second.Type != Kind::UnicodeString ||
-            !Objects.emplace(*Second, Object{Kind::Handle, 8}).second)
+        if (Op.Output.Kind == MedVar::Reg && Op.Output.Size)
+          for (size_t R = 0; R < Writes.size(); ++R)
+            if (Op.Output.RegOff / TRI.PointerSize ==
+                Layout.Registers[R] / TRI.PointerSize)
+              Writes[R] =
+                  Op.Output.RegOff == Layout.Registers[R] ? &Op : nullptr;
+        continue;
+      }
+      const auto &Call = *It->second;
+      if (!kernelBorrowCall(Op, Call, Writes, Image))
+        return {};
+      if (Call.Args.size() > Layout.Registers.size()) {
+        // The verified HAL veneer has a fixed six-argument contract
+        // even when no prototype supplied a stack count.
+        if (!Call.StackArgumentsCounted &&
+            (Call.IsIndirect || !Call.StackArgumentOffsets.empty() ||
+             Call.TargetName != "HalGetInterruptVector"))
           return {};
-      } else {
+        if (!Stacks)
+          Stacks = sourceCallStackPointers(Func, Image.Arch, Work);
+        const auto SP = Stacks->find(&Op);
+        if (SP == Stacks->end())
+          return {};
+        const auto At = Entry.offset(SP->second);
+        if (!At || !fixedStackInputs(Block, Call, Layout, *At, Begin, Entry,
+                                     &Carriers, Work))
+          return {};
+      } else if (!Call.StackArgumentOffsets.empty()) {
         return {};
       }
+      if (!Observe(Block, Op, Call))
+        return {};
+      Writes = {};
     }
-    Writes = {};
   }
 
-  // Every other stack use must be an ordinary complete null initialization
-  // of a handle. In particular no descriptor field, pointer difference,
-  // outgoing slot, partial write or later read can escape this inventory.
-  if (!Uses.check([&](const MedBlock &, const MedOp &Op, unsigned I) {
-        if (Op.Opcode == NdOp::INDIR_CALL)
-          return I != 0; // All live call bindings were checked above.
-        if (I || Op.Opcode != NdOp::STORE)
-          return false;
+  // All other stack accesses must be accounted for, including hidden
+  // stores of outgoing addresses and full-width reads of proved outputs.
+  std::set<int64_t> Saved;
+  if (!Uses.check([&](const MedBlock &Block, const MedOp &Op, unsigned I) {
+        if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::CALL)
+          return I != 0; // All live bindings were checked above.
+        if (I)
+          return Carriers.contains(&Op);
         const auto Width = memoryBytes(Op);
         const auto At = Entry.offset(Op.Inputs[0]);
         if (!Width || !At)
           return false;
+        if (*At >= End && *At <= -int64_t(Width) && Width == TRI.PointerSize) {
+          if (Op.Opcode == NdOp::LOAD)
+            return Saved.contains(*At);
+          if (!Block.Id && Op.PrologueSave &&
+              Op.Inputs[1].Kind == MedVar::Reg && !Op.Inputs[1].SSAVer &&
+              !Uses.derived(Op.Inputs[1]))
+            Saved.insert(*At);
+        }
         if (Op.PrologueSave)
-          return *At >= End || (*At < Begin && uint64_t(Begin - *At) >= Width);
+          return *At >= End ||
+                 (Op.Opcode == NdOp::STORE && *At <= Begin - Width);
         const auto Slot = Objects.find(*At);
-        return Slot != Objects.end() && Slot->second.Type == Kind::Handle &&
-               Width == TRI.PointerSize && scalar(Op.Inputs[1]) &&
+        if (Slot == Objects.end() || Width != Slot->second.Required)
+          return false;
+        const auto &O = Slot->second;
+        if (Op.Opcode == NdOp::LOAD)
+          return (O.Type == Kind::PointerOutput || O.Type == Kind::ByteOutput ||
+                  O.Type == Kind::Word) &&
+                 O.ready(Block, Op);
+        return O.Type == Kind::Handle && scalar(Op.Inputs[1]) &&
                Op.Inputs[1].ConstVal == 0;
       }) ||
-      !Work || Objects.size() < 2 || Objects.begin()->first != Begin)
+      !Work || Objects.size() < 2)
     return {};
 
+  // A region can start before the first borrowed object. No use in that
+  // prefix passed the checks above. Keep offsets relative to the original
+  // region; only the reader can verify it is declared as unused padding.
   // The next independently justified start bounds the storage, not the
   // formatter's count. A scan that may exceed this count must keep all
   // following wide storage contiguous. Never cut it at the next writer.
@@ -933,8 +1090,13 @@ std::vector<SourceFrameObject> sourceFrameObjects(const MedFunc &Func,
     const auto Next = std::next(It);
     const auto Size = (Next == Objects.end() ? End : Next->first) - Start;
     const bool Wide = O.Type == Kind::WideBuffer;
-    if (Size < O.Required || (Wide ? Size % 2 != 0 : Size != O.Required) ||
-        (Start - Begin) % (Wide ? 2 : 8) || (SharedTail && !Wide))
+    const bool Byte = O.Type == Kind::ByteOutput;
+    if (Size < O.Required ||
+        (Wide ? Size % 2 != 0 : Size != O.Required && !(Byte && Size == 8)) ||
+        (Start - Begin) % (Wide   ? 2
+                           : Byte ? 1
+                                  : 8) ||
+        (SharedTail && !Wide))
       return {};
     Result.push_back({SharedTail ? Kind::WideView : O.Type, Start - Begin});
     SharedTail |= O.Scanned && !O.Terminated;
@@ -965,16 +1127,16 @@ bool sourceBufferByteCopies(const MedFunc &Func, const BinaryImage &Image) {
 
 std::optional<SourceFrameAlignment>
 sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
-                     llvm::function_ref<const MedFunc *(va_t)> Lookup) {
-  if (!Func.ObjectRegions || Func.ObjectRegions->Regions.size() != 1 ||
-      Func.ObjectRegions->ByNumber || Func.ObjectRegions->ReturnsAgain ||
-      Func.ObjectRegions->Indexed || Func.CallInfos.empty() ||
-      !ordinaryBody(Func) || !supportedABI(Func, Image) ||
-      Func.CC != CallingConv::Win64)
+                     llvm::function_ref<const MedFunc *(va_t)> Lookup,
+                     std::vector<SourceFrameObject> *Words) {
+  if (Words)
+    Words->clear();
+  if (Func.CallInfos.empty() || Func.CC != CallingConv::Win64)
     return std::nullopt;
-  const auto [Begin, End] = Func.ObjectRegions->Regions.front();
-  if (End > 0 || Begin >= End || Begin < -Func.FrameSize)
+  const auto *Region = readingRegion(Func, Image);
+  if (!Region)
     return std::nullopt;
+  const auto [Begin, End] = *Region;
   const auto Format = Image.abiFormat();
   const auto &TRI = getTargetRegInfo(Image.Arch);
   const auto Layout = TRI.integerArgumentLayout(Format);
@@ -984,6 +1146,7 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
     return std::nullopt;
   EntryStackOffsetProof Entry(Func, Image.Arch, Format);
   FixedAccess Access;
+  int64_t DirectEnd = Begin;
   std::map<const MedOp *, const MedCallInfo *> Calls;
   struct Transport {
     const MedBlock *Block;
@@ -1009,10 +1172,13 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
       if (!At || *At < Begin || *At >= End || Arg.Size != TRI.PointerSize)
         return std::nullopt;
       const uint64_t Bytes = End - *At;
+      if (Words)
+        Access.Words.try_emplace(*At - Begin, false);
       if (Op->Opcode == NdOp::INDIR_CALL) {
         const auto Size = copyExtent(*Op, I + 1, Image, Uses);
         if (!Size || Size > Bytes)
           return std::nullopt;
+        Access.WithinWord &= Size <= TRI.PointerSize;
         continue;
       }
       if (I < Layout.Registers.size()) {
@@ -1078,12 +1244,46 @@ sourceFrameAlignment(const MedFunc &Func, const BinaryImage &Image,
         if (*At < Begin || *At > End - Width)
           return false;
         Access.note(Width, *At - Begin);
+        DirectEnd = std::max(DirectEnd, *At + Width);
         return true;
       });
   if (!Safe || !Slots.empty() || !Work || !Access.Minimum.Alignment)
     return std::nullopt;
-  return SourceFrameAlignment{End - Begin, Access.Minimum.Alignment,
-                              Access.Element};
+  const SourceFrameAlignment Whole{End - Begin, Access.Minimum.Alignment,
+                                   Access.Element};
+  // A separate partition needs more than naturally aligned scalar accesses.
+  // Every consumer must stay in its own word, and every outgoing address
+  // must still be in its actual argument slot. Keep the full unused suffix.
+  if (!Words || !Access.WithinWord || Access.Words.size() < 2 ||
+      Whole.Bytes % TRI.PointerSize)
+    return Whole;
+  int64_t Next = 0;
+  for (const auto &[Offset, Full] : Access.Words) {
+    if (!Full || Offset != Next || Whole.Bytes - Offset < TRI.PointerSize)
+      return Whole;
+    Next += TRI.PointerSize;
+  }
+  if (DirectEnd - Begin > Next)
+    return Whole;
+  for (const auto &[Op, Call] : Calls) {
+    if (Op->Opcode != NdOp::CALL)
+      continue;
+    const auto Args = llvm::ArrayRef(Call->Args);
+    const auto Regs = Layout.Registers.size();
+    if (!boundInputs(*Op, Args.take_front(std::min(Regs, Args.size()))))
+      return Whole;
+    if (Args.size() <= Regs)
+      continue;
+    if (!Call->StackArgumentsCounted || !Stacks || !Stacks->contains(Op))
+      return Whole;
+    const auto SP = Entry.offset(Stacks->at(Op));
+    if (!SP || !fixedStackInputs(Func.Blocks[Call->BlockId], *Call, Layout, *SP,
+                                 Begin, Entry, nullptr, Work))
+      return Whole;
+  }
+  for (const auto &Entry : Access.Words)
+    Words->push_back({SourceFrameObject::Kind::Word, Entry.first});
+  return Whole;
 }
 
 std::optional<SourceFrameSuffix>
