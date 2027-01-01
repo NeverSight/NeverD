@@ -133,6 +133,19 @@ if(NEVERD_DESKTOP_PYTHON_RUNTIME)
   if(NOT EXISTS "${NEVERD_DESKTOP_PYTHON_RUNTIME}/LICENSE.txt")
     message(FATAL_ERROR "The CPython runtime must include its LICENSE.txt")
   endif()
+  # Reject an embeddable runtime built for another architecture, such as the
+  # x64 package supplied to an ARM64 build.
+  set(_neverd_python_target "${CMAKE_SYSTEM_PROCESSOR}")
+  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+    set(_neverd_python_target "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+  endif()
+  execute_process(COMMAND "${Python3_EXECUTABLE}" -I
+    "${CMAKE_CURRENT_LIST_DIR}/../scripts/stage_windows_python_dll.py"
+    --target "${_neverd_python_target}" --verify-dir "${NEVERD_DESKTOP_PYTHON_RUNTIME}"
+    RESULT_VARIABLE _neverd_python_runtime_result)
+  if(NOT _neverd_python_runtime_result EQUAL 0)
+    message(FATAL_ERROR "NEVERD_DESKTOP_PYTHON_RUNTIME does not match the ${_neverd_python_target} target")
+  endif()
   # Supply the embedded C API and its stdlib without replacing the separately
   # configured Python interpreter used by process plugins.
   install(DIRECTORY "${NEVERD_DESKTOP_PYTHON_RUNTIME}/" DESTINATION bin

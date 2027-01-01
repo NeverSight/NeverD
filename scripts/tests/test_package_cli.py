@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -871,6 +872,32 @@ class LinuxDependencyTests(unittest.TestCase):
             self.assertFalse({n for n in names if "icu" in n}, names)
             self.assertFalse(names & {"neverd-harness", "ndh"}, names)
 
+    def test_windows_cli_rejects_python_runtime_for_another_architecture(self):
+        def pe(machine):
+            dos = bytearray(b"MZ" + b"\0" * 62)
+            struct.pack_into("<I", dos, 0x3C, 64)
+            coff = b"PE\0\0" + struct.pack("<HHIIIHH", machine, 0, 0, 0, 0, 240, 0x2022)
+            optional = bytearray(240)
+            struct.pack_into("<H", optional, 0, 0x20B)
+            return bytes(dos) + coff + bytes(optional)
+
+        for platform, target, other in (("windows-arm64", 0xAA64, 0x8664),
+                                        ("windows-x64", 0x8664, 0xAA64)):
+            for name in ("python312.dll", "_ctypes.pyd"):
+                with self.subTest(platform=platform, file=name), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    prefix = root / "stage"
+                    write_exe(prefix / "bin" / "neverd.exe", pe(target))
+                    write_exe(prefix / "bin" / "python312.dll", pe(target))
+                    write_exe(prefix / "bin" / "python312._pth", b"python312.zip\n.\n")
+                    write_exe(prefix / "bin" / "python312.zip", b"PK")
+                    write_exe(prefix / "bin" / "_ctypes.pyd", pe(target))
+                    write_exe(prefix / "share/neverd/licenses/CPython/LICENSE.txt", b"PSF")
+                    pack.stage_payload(prefix, root / "ok", platform)
+                    write_exe(prefix / "bin" / name, pe(other))
+                    with self.assertRaisesRegex(SystemExit, name.replace(".", "\\.") + " has PE machine"):
+                        pack.stage_payload(prefix, root / "bad", platform)
 
 if __name__ == "__main__":
     unittest.main()
