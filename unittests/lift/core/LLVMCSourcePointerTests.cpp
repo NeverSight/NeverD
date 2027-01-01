@@ -66,6 +66,114 @@ public:
   bool hasInfo() const override { return true; }
 };
 
+TEST(LLVMCSourcePointers, ConstantPointerStorageKeepsWritableTargets) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    @left_count = internal global i32 3
+    @right_count = internal global i32 5
+    @pinned_slot = internal constant ptr @left_count
+    @pointer_table = internal constant [2 x ptr] [ptr @left_count, ptr @right_count]
+    @moving_slot = internal global ptr @right_count
+    define ptr @read_slot() {
+      %p = load ptr, ptr @pinned_slot
+      ret ptr %p
+    }
+    define ptr @read_table(i64 %i) {
+      %a = getelementptr [2 x ptr], ptr @pointer_table, i64 0, i64 %i
+      %p = load ptr, ptr %a
+      ret ptr %p
+    }
+    define ptr @read_moving() {
+      %p = load ptr, ptr @moving_slot
+      ret ptr %p
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  const auto Program = Source + R"c(
+_Static_assert(__builtin_types_compatible_p(__typeof__(&pinned_slot),
+                                            void *const *), "constant slot");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&pointer_table[0]),
+                                            void *const *), "constant entries");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&moving_slot),
+                                            void **), "writable slot");
+int main(void) {
+  if (read_slot() != read_table(0) || read_moving() != read_table(1)) return 1;
+  *(uint32_t *)read_slot() = 9;
+  moving_slot = read_table(0);
+  return *(uint32_t *)read_moving() != 9 || *(uint32_t *)read_table(1) != 5;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program,
+        {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+}
+
+TEST(LLVMCSourcePointers, ConstantObjectAddressesCrossOpaquePointerUses) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    %stamp = type { i32, ptr }
+    @end_stamp = internal constant %stamp { i32 8, ptr null }
+    @empty_range = internal constant [0 x %stamp] zeroinitializer
+    @stamp_table = internal constant [2 x %stamp] [
+      %stamp { i32 4, ptr @end_stamp }, %stamp { i32 5, ptr @empty_range }]
+    @first_stamp = internal constant %stamp { i32 3, ptr @stamp_table }
+    @tiny_tag = internal constant [3 x i8] c"ok\00"
+    @saved_text = internal constant ptr @tiny_tag
+    @saved_stamp = internal constant ptr @first_stamp
+    declare ptr @observe_stamp(ptr)
+    define ptr @read_stamp() {
+      %p = call ptr @observe_stamp(ptr @first_stamp)
+      ret ptr %p
+    }
+    define ptr @get_tag() {
+      %p = load ptr, ptr @saved_text
+      ret ptr %p
+    }
+    define ptr @last_stamp() {
+      ret ptr @end_stamp
+    }
+    define ptr @saved_address() {
+      %p = load ptr, ptr @saved_stamp
+      ret ptr %p
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  const auto Program = Source + R"c(
+_Static_assert(__builtin_types_compatible_p(__typeof__(&first_stamp),
+                                            const __typeof__(first_stamp) *),
+               "the object itself stays constant");
+static unsigned visits;
+void *observe_stamp(void *p) {
+  ++visits;
+  return p;
+}
+int main(void) {
+  if (read_stamp() != &first_stamp || visits != 1) return 1;
+  if (saved_address() != &first_stamp) return 2;
+  if (first_stamp.field_1 != stamp_table || get_tag() != tiny_tag) return 3;
+  if (stamp_table[1].field_1 != empty_range) return 4;
+  return stamp_table[0].field_1 != last_stamp() || last_stamp() != &end_stamp;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Program,
+        {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+}
+
 TEST(LLVMCSourcePointers, ConstructorAddressUsesTheFinalNestedMemberRead) {
   // Projecting the constructor argument during declaration planning can
   // precede the name of the snapshot taken before the field is cleared.

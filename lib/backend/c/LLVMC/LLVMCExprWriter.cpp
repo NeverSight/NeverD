@@ -1309,9 +1309,16 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     // An LLVM global value is an address in initializers and expressions.
     // Only object declarations and direct loads/stores use the bare C name.
     if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(GV);
-        Global && !Global->getValueType()->isArrayTy() &&
-        !ExternalDataIdentifiers.count(Global))
-      return "&" + Name;
+        Global && !ExternalDataIdentifiers.count(Global)) {
+      // C gives the address the qualifiers of the storage. Represent
+      // the opaque LLVM pointer value explicitly, including in aggregate
+      // initializers. The object itself stays const at its declaration.
+      const bool Array = Global->getValueType()->isArrayTy();
+      if (Global->isConstant() && Global->getAddressSpace() == 0)
+        return (Array ? "(void *)" : "(void *)&") + Name;
+      if (!Array)
+        return "&" + Name;
+    }
     return Name;
   }
 
