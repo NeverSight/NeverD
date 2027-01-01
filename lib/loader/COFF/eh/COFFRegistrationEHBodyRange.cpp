@@ -23,12 +23,13 @@
 namespace neverd::coff_loader::registration_detail {
 namespace {
 
-std::optional<va_t> checkBodyRange(const BinaryImage &Img,
-                                   const ExceptionAddressRange &Range,
-                                   const std::vector<va_t> &Roots, size_t &Work,
-                                   std::optional<va_t> RequiredInstruction,
-                                   IndexedPE32CodeBytes *CodeBytes = nullptr,
-                                   bool JumpsMayLeave = false) {
+std::optional<va_t>
+checkBodyRange(const BinaryImage &Img, const ExceptionAddressRange &Range,
+               const std::vector<va_t> &Roots, size_t &Work,
+               std::optional<va_t> RequiredInstruction,
+               IndexedPE32CodeBytes *CodeBytes = nullptr,
+               bool JumpsMayLeave = false,
+               std::map<va_t, va_t> *CodeTargets = nullptr) {
   if (Img.Arch != Arch::X86 || Img.Bits != Bitness::Bits32 ||
       Img.Format != BinaryFormat::COFF || !Range.isValid() ||
       Range.End > uint64_t(UINT32_MAX) + 1 || Roots.empty() ||
@@ -78,8 +79,21 @@ std::optional<va_t> checkBodyRange(const BinaryImage &Img,
         const bool Direct =
             X86.op_count == 1 && X86.operands[0].type == X86_OP_IMM;
         auto &Operands = AbsoluteOperands[Begin];
-        if (!Call && !Jump && X86.encoding.imm_size == 4)
-          Operands.push_back(Begin + X86.encoding.imm_offset);
+        if (!Call && !Jump && X86.encoding.imm_size == 4) {
+          const auto Field = Begin + X86.encoding.imm_offset;
+          Operands.push_back(Field);
+          // Only an immediate in an instruction we reached can name a
+          // separate body. The immutable reads below verify its fixup
+          // and the target against the encoded bytes.
+          if (CodeTargets && (Instruction->id == X86_INS_PUSH ||
+                              Instruction->id == X86_INS_MOV)) {
+            const auto It = Img.CodeAddressRelocOperands.find(Field);
+            if (It != Img.CodeAddressRelocOperands.end() &&
+                It->second.EncodedValue == It->second.TargetVA)
+              CodeTargets->try_emplace(It->second.TargetVA,
+                                       It->second.TargetOwnerVA);
+          }
+        }
         if (X86.encoding.disp_size == 4 && (!(Call || Jump) || !Direct))
           Operands.push_back(Begin + X86.encoding.disp_offset);
       }
@@ -140,6 +154,64 @@ checkedRegistrationRangeEnd(const BinaryImage &Img,
                             const ExceptionAddressRange &Range,
                             const std::vector<va_t> &Roots, size_t &Work) {
   return checkBodyRange(Img, Range, Roots, Work, std::nullopt);
+}
+
+std::optional<ExceptionAddressRange>
+checkedRegistrationFilterGap(const BinaryImage &Img,
+                             const ExceptionAddressRange &Range,
+                             const std::vector<va_t> &Roots,
+                             const RegistrationChainInfo &Chain, size_t &Work) {
+  // A guessed handler extent can reach the filter even when the
+  // compiler put an ordinary address-taken routine between them.
+  if (!Range.contains(Chain.ChainInstallVA))
+    return std::nullopt;
+  va_t Filter = Range.End;
+  for (const auto &Scope : Chain.Scopes)
+    if (Scope.FilterVA && Range.contains(Scope.FilterVA))
+      Filter = std::min(Filter, Scope.FilterVA);
+  if (Filter == Range.End || Filter <= Chain.ChainInstallVA)
+    return std::nullopt;
+  std::vector<va_t> Parent, Outlined;
+  va_t Last = Chain.ChainInstallVA;
+  for (auto Root : Roots) {
+    if (Root < Filter) {
+      Parent.push_back(Root);
+      Last = std::max(Last, Root);
+    } else {
+      Outlined.push_back(Root);
+    }
+  }
+  // Most frames only reference the CRT handler. Do not build a fixup
+  // index without a possible target between the two parts.
+  auto It = Img.CodeAddressRelocOperands.lower_bound(Range.Begin);
+  const auto EndFields = Img.CodeAddressRelocOperands.lower_bound(Filter);
+  for (; It != EndFields; ++It) {
+    if (Work >= limits::kMaxRegistrationEHStateWork)
+      return std::nullopt;
+    ++Work;
+    if (Last < It->second.TargetVA && It->second.TargetVA < Filter)
+      break;
+  }
+  if (It == EndFields)
+    return std::nullopt;
+
+  // A gap requires independent closed code on both sides. In particular
+  // an edge back from the filter into the gap invalidates the split.
+  IndexedPE32CodeBytes Code(Img, Work, limits::kMaxRegistrationEHStateWork);
+  std::map<va_t, va_t> Targets;
+  auto End = checkBodyRange(Img, {Range.Begin, Filter}, Parent, Work,
+                            Chain.ChainInstallVA, &Code, false, &Targets);
+  if (!End || *End >= Filter)
+    return std::nullopt;
+  const auto At = Targets.lower_bound(*End);
+  if (At == Targets.end() || At->first >= Filter ||
+      !Img.hasExecutableCodeOwnerAt(At->second) ||
+      !Img.relocatedTargetBelongsToOwner(At->first, At->second) ||
+      !checkBodyRange(Img, {At->first, Filter}, {At->first}, Work, At->first,
+                      &Code) ||
+      !checkBodyRange(Img, {Filter, Range.End}, Outlined, Work, Filter, &Code))
+    return std::nullopt;
+  return ExceptionAddressRange{*End, Filter};
 }
 
 std::optional<std::vector<RegistrationFrameWord>>

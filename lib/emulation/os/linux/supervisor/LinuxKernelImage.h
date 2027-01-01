@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Support/JSON.h"
 
+#include <array>
 #include <memory>
 #include <set>
 
@@ -342,6 +343,26 @@ llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
 
+/// Clock calls carry validated argument words and the reference counts
+/// that become visible only after a successful replay of each call.
+struct KernelClocks {
+  struct Counts {
+    size_t Live = 0, Prepared = 0, Enabled = 0;
+  } Current;
+  struct Transaction {
+    std::string Function;
+    std::optional<std::string> Connection;
+    std::array<uint64_t, 3> Arguments{};
+    unsigned Count = 1;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelClocks> decodeClocks(const llvm::json::Value &Input,
+                                          bool I386);
+
 /// One GPIO consumer call. Descriptor values are opaque guest identities,
 /// scoped to the acquisition and release operations in this stream.
 struct GPIOTransaction {
@@ -593,6 +614,7 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
   std::vector<RegmapTransaction> Regmap;
@@ -674,6 +696,8 @@ struct KernelServices {
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
                                          uint64_t Entry, uint32_t State);
+  llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                        llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,

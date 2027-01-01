@@ -1029,6 +1029,48 @@ int main(void) {
   compileAndRun(Inherited + Check);
 }
 
+TEST(HighValueForward, AZeroTestSelectsTheIntegerLiteralAtTheJoin) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Choice = when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true),
+                     {assign(local(3, Word), constant(37))});
+  Choice.Kind = StmtKind::IfElse;
+  Choice.ElseBody = {assign(local(3, Word), constant(42))};
+  Choice.Body.front().Addr = 0x1020;
+  Choice.ElseBody.front().Addr = 0x1030;
+  const auto Value = op(NdOp::INT_ADD, local(3, Word), constant(1));
+  auto F = function("picked", {Choice, result(Value)});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1020, 1}, Choice.Body.front()),
+      observeHighStatement(F.Entry, {0x1030, 1}, Choice.ElseBody.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto Question = C.find(" ? ");
+  const auto Colon = C.find(" : ", Question);
+  EXPECT_NE(Question, std::string::npos) << C;
+  EXPECT_NE(Colon, std::string::npos) << C;
+  bool Yes = false, No = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences) {
+      Yes |= Occurrence.Address == 0x1020 && A.Span.Begin > Question &&
+             A.Span.End <= Colon;
+      No |= Occurrence.Address == 0x1030 && A.Span.Begin > Colon;
+    }
+  EXPECT_TRUE(Yes && No);
+  compileAndRun(C + R"(
+int main(void) {
+  return picked(0) != 43 || picked(1) != 38 || picked(UINT64_MAX) != 38;
+}
+)");
+  F.Body.front().ElseBody.front().Val = HighExpr::makeLoad(input(), Word);
+  EXPECT_EQ(emit({F}).find(" ? "), std::string::npos);
+  // With -1 and an unsigned 32-bit literal a conditional could first
+  // convert -1 to UINT32_MAX, then extend the wrong value to the carrier.
+  F.Body.front().Body.front().Val = constant(0x80000000);
+  F.Body.front().ElseBody.front().Val = constant(UINT64_MAX);
+  EXPECT_EQ(emit({F}).find(" ? "), std::string::npos);
+}
+
 TEST(HighValueForward, ALogicalDiamondMaterializesOneTruthValue) {
   const auto Word = NdType::makeInt(8, false);
   auto Nonzero = [](ExprPtr X) {

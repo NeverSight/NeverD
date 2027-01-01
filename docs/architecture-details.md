@@ -14049,6 +14049,16 @@ redecode the member ABI and check actual scalar arguments alongside the receiver
 chunks without claiming intervening cleanup relays. Canonical metadata schema
 11 and semantic-token schema 2 bind all code ranges. Cleanup relays retain their
 separate ABI and ordinary-entry conflicts remain explicit.
+
+An EH3 or EH4 handler can sit before a separate function followed by
+the parent's filter. A merged range may split before the filter if a
+reached `push` or `mov` has a current code relocation to a body in the
+gap. Verify the field and its executable owner. Decode the parent and
+handlers, the referenced body and the trailing filter entries within
+their own bounds. Each needs an immutable, closed instruction graph.
+The filter remains a fragment of the parent. The intervening function
+still needs its own calling convention and stack checks.
+
 `RegistrationReachability` removes only exact source-proven dead blocks before
 SSA, after authenticating no-return fallthrough removal. Independent entries,
 incomplete state or live incoming edges prevent that removal. This keeps an
@@ -17653,6 +17663,13 @@ advances. A byte load or store through that cursor can refine the input to
 a byte pointer. A wider access, conflicting field, exceptional entry or
 ambiguous seed does not supply this proof. Neither a byte pointer nor a
 unit stride proves NUL termination, array bounds or the original typedef.
+
+An indexed byte scan can keep its base and a narrower zero-based index
+in separate frame slots. Check the full parameter spill, both reloads
+at the first loop test, an unscaled sign or zero extension, and a unit
+update of that same index on the back edge. Only the first visit proves
+the base came from the parameter. A call on a later trip can change
+memory, so keep every reload rather than forwarding the entry value.
 
 When a stack argument advances in its own incoming slot, use the ABI's
 mutable home and entry-SP offsets. Require the very same reload to supply
@@ -26358,6 +26375,10 @@ A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces. If the loop is just a positive test with
 work and a retry on success and a break on failure, the predicate is
 already the header. Keep the work, including copies, on successful trips.
+A nonzero entry guard and a unit countdown ending at one can share a
+single loop test. When an inner scan retries, keep the decrement on
+the consuming path only. The scan and retry must leave the count
+alone, and a failed retry must reach the same bare exit as exhaustion.
 When a trailing choice retries on just one arm, keep the final break
 on the other arm and the step after it. Do not move the test across a
 prefix that runs on the last trip.
@@ -26497,8 +26518,11 @@ nested branches. HighIR never evaluates the guarded operand eagerly.
 When both arms of a logical AND or OR merely assign the complementary
 constants zero and one to the same integer temporary, HighC assigns the
 truth value directly. The load on the right stays conditional and both
-definitions remain navigable. A different constant or destination keeps
-the decision explicit.
+definitions remain navigable. Keep other logical choices explicit.
+A zero test on a name can instead select two distinct integer literals
+with `?:`. Map each literal to its defining instruction. Both must fit
+the nonnegative signed range of the shared carrier: a negative operand
+could otherwise convert to an unsigned type before widening.
 
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.

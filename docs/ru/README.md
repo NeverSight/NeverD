@@ -1,6 +1,6 @@
 **Языки**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
+<!-- i18n-source: 92a6eae814662ca7fd9228d76b70c9244d1d27659ccd858f86c85461b949d97a -->
 
 [← Проект NeverD](project.md)
 
@@ -8,7 +8,14 @@
 
 Обзор проекта, сборка и CLI — в README репозитория. Ссылки по архитектуре и тестированию для участников собраны здесь.
 
-Установите или обновите автономный CLI в Linux или macOS командой `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. В Windows PowerShell используйте `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Закрепите `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`, затем выполните `neverd update`. Пакет CLI для macOS не подписан; если Gatekeeper блокирует `neverd`, выполните `xattr -dr com.apple.quarantine ~/.neverd`.
+Установите или обновите автономный CLI в Linux или macOS командой `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. В Windows PowerShell используйте `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Закрепите `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`, затем выполните `neverd update`. Начиная с nightly `v3389.0.1-nightly.20270101`, автономный CLI для macOS подписан с помощью Developer ID и нотаризован Apple. Установщик `curl ... | sh` использует `neverd-<version>-cli-macos-arm64.tar.xz`, а `neverd-<version>-cli-macos-arm64.zip` можно скачать вручную. После установки через `curl ... | sh` CLI работает сразу, а для ZIP, скачанного вручную через браузер, `xattr` больше не требуется, поскольку при первом запуске macOS проверит нотаризацию онлайн. Пакеты CLI ни на одной платформе не содержат базу сигнатур; она скачивается по мере необходимости.
+
+**Установка настольной версии.** Скачайте пакеты настольной версии со страницы [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Начиная с nightly `v3389.0.1-nightly.20270101`, для macOS доступны два пакета настольной версии:
+
+- **Подписанный и нотаризованный (рекомендуется):** `neverd-<version>-macos-arm64.pkg` подписан с помощью Developer ID и нотаризован Apple. Устанавливайте его напрямую: предупреждений Gatekeeper не будет, а `xattr` выполнять не нужно. Большая база сигнатур в этот пакет не входит. При первом применении сигнатур настольная рабочая среда предложит скачать базу с GitHub в `~/Library/Application Support/NeverD/signature`; для этого требуется подключение к интернету. Если `NEVERD_SIGNATURE_DIR` указывает на каталог с существующей базой сигнатур, NeverD может читать её оттуда.
+- **Неподписанный:** `neverd-<version>-macos-arm64.tar.xz` не подписан, но содержит базу сигнатур, поэтому работает без подключения к интернету. Перед первым запуском выполните `xattr -dr com.apple.quarantine <path>`.
+
+В Linux и Windows полные пакеты настольной версии по-прежнему содержат базу сигнатур.
 
 **Мобильные платформы (экспериментальная CLI):** `neverd mobile` восстанавливает Java из APK, DEX и smali [Android](android.md), а также нативный C и поддерживаемый Objective-C/Swift из IPA, `.app` и Mach-O [iOS](ios.md). JSON-отчёты описывают результаты и покрытие. Начните с [мобильного обзора](mobile.md), затем изучите команды и ограничения в руководствах платформ.
 

@@ -2383,6 +2383,25 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
     }
 }
 
+static MedFunc checkedMedFunction(llvm::Expected<MedFunc> Result) {
+  if (!Result)
+    throw LowToMedConversionError(llvm::toString(Result.takeError()));
+  return std::move(*Result);
+}
+
+llvm::Expected<MedFunc>
+LowToMedConverter::tryConvert(const LowFunc &Low, Arch TheArch,
+                              BinaryFormat Fmt,
+                              const FixedIntegerCallArguments *BoundEntry) {
+  try {
+    return convertWithUnwindFallback(Low, TheArch, Fmt, BoundEntry,
+                                     /*ForCallSignature=*/false);
+  } catch (const LowToMedConversionError &Error) {
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Error.what());
+  }
+}
+
 MedFunc LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                                    BinaryFormat Fmt) {
   return convert(SourceLow, TheArch, Fmt, nullptr);
@@ -2392,25 +2411,30 @@ MedFunc
 LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                            BinaryFormat Fmt,
                            const FixedIntegerCallArguments *BoundEntry) {
-  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
-                                   /*ForCallSignature=*/false);
+  return checkedMedFunction(
+      convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
+                                /*ForCallSignature=*/false));
 }
 
 MedFunc LowToMedConverter::convertCallSignature(const LowFunc &Low,
                                                 Arch TheArch,
                                                 BinaryFormat Fmt) {
-  return convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
-                                   /*ForCallSignature=*/true);
+  return checkedMedFunction(
+      convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
+                                /*ForCallSignature=*/true));
 }
 
-MedFunc LowToMedConverter::convertWithUnwindFallback(
+llvm::Expected<MedFunc> LowToMedConverter::convertWithUnwindFallback(
     const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
     const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   SEHLocalUnwindExitsEnabled = true;
   ModeledSEHLocalUnwindExits = false;
   try {
-    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry,
-                           ForCallSignature);
+    auto Result =
+        convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
+    if (Result || !ModeledSEHLocalUnwindExits)
+      return Result;
+    llvm::consumeError(Result.takeError());
   } catch (const LowToMedConversionError &) {
     if (!ModeledSEHLocalUnwindExits)
       throw;
@@ -2419,7 +2443,7 @@ MedFunc LowToMedConverter::convertWithUnwindFallback(
   return convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
 }
 
-MedFunc LowToMedConverter::convertFunction(
+llvm::Expected<MedFunc> LowToMedConverter::convertFunction(
     const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
     const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   TargetArch = TheArch;
@@ -3439,6 +3463,7 @@ MedFunc LowToMedConverter::convertFunction(
   llvm::SmallVector<va_t, 2> LinuxWideSites;
   std::optional<std::map<const LowOp *, uint64_t>> XenSelectors;
   auto ShadowAccess = ShadowStack.begin();
+  Func.Blocks.reserve(Low.Blocks.size());
   for (const auto &LB : Low.Blocks) {
     CallSetupState CallSetup =
         TrackDispatchArgs ? CallSetupIn[LowBlockIndex] : CallSetupState{};
@@ -3452,7 +3477,9 @@ MedFunc LowToMedConverter::convertFunction(
     MB.ExceptionalSuccs = LB.ExceptionalSuccs;
     MB.ExceptionalPreds = LB.ExceptionalPreds;
 
-    // MB only grows while its operations are converted.
+    // Most operations have one MedIR instruction. Expansion can still
+    // grow the block, so no reference may survive an insertion.
+    MB.Ops.reserve(LB.Ops.size());
     PreSSAMedCallTargets CallTargets(TheArch, Image);
     std::optional<m68k::LoopTargets> LoopTargets;
     size_t BoundaryIndex = 0;
@@ -5353,8 +5380,10 @@ MedFunc LowToMedConverter::convertFunction(
               Op.NumInputs -= SavedMIPSFPRs.size();
       }
       if (!MIPSReturnsQualified)
-        throw LowToMedConversionError("MIPS source return target is not proven "
-                                      "to preserve the incoming link and mode");
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "MIPS source return target is not proven to preserve the incoming "
+            "link and mode");
       if (RecordEntry || Func.ExplicitMIPSRecordResult)
         for (auto &Block : Func.Blocks)
           for (auto &Op : Block.Ops)

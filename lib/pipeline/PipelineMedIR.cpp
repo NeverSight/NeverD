@@ -2290,10 +2290,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::set<va_t> ConfinedCallees, PrivateStackLeaves;
   // The shape of a LowIR CFG is not a converted body. Publishing empty
   // blocks here would let a source emitter invent a default return value.
-  auto RefuseConversion = [&](size_t I, const char *Reason) {
+  auto RefuseConversion = [&](size_t I, std::string Reason) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
-    ConversionErrors[I] = Reason;
+    ConversionErrors[I] = std::move(Reason);
   };
   const auto BoundEntries = Opts.usesSourceDeclarations() && Dbg &&
                                     Img.Arch == Arch::AArch64 &&
@@ -2381,8 +2381,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         if (auto It = BoundArguments.find(Low.Entry);
             It != BoundArguments.end())
           BoundEntry = &It->second;
-      Result.MedFuncs[I] =
-          Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      auto Attempt =
+          Local.tryConvert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      if (!Attempt) {
+        RefuseConversion(I, llvm::toString(Attempt.takeError()));
+        return;
+      }
+      Result.MedFuncs[I] = std::move(*Attempt);
       if (Thumb != ThumbFrames.end() && !BoundEntry)
         Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =

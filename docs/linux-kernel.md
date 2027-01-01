@@ -1856,6 +1856,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
@@ -4711,6 +4712,72 @@ Omit `event` for the whole system. Each match returns the negative of
 undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
+
+### Replay clock consumer calls
+
+A standalone module can use `clocks` to replay a driver’s
+[clock calls](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)
+in order. Load `I386-clocks-O2.ko`, `X64-clocks-O2.ko` or `AArch64-clocks-O2.ko`
+as `demo`. The example fails `clk_enable` with `-EIO`. The driver drops its
+prepare reference and releases the handle. It returns `0x2E` with all eight
+calls consumed and no live handles.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_clocks",
+    "arguments": ["0x1230"],
+    "clocks": {
+      "transactions": [
+        {"op":"devm_clk_get_optional","device":"0x1230","connection":"bus","clock":33},
+        {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+        {"op":"clk_set_rate","clock":33,"rate":24000000},
+        {"op":"clk_get_rate","clock":33,"rate":24000000},
+        {"op":"clk_prepare","clock":33},
+        {"op":"clk_enable","clock":33,"errno":5},
+        {"op":"clk_unprepare","clock":33},
+        {"op":"devm_clk_put","device":"0x1230","clock":33}
+      ]
+    }
+  }
+}
+```
+
+Supply 1 to 4096 `transactions` with the exact imported name in `op`.
+The report shows the total, `consumed`, `live`, `prepared` and `enabled`.
+The last two count references. A mismatch stops before consuming that call.
+
+- `clk_get` and `clk_get_optional` take a `device` and an optional `connection`
+  string of up to 256 bytes. Omit the string for a null argument. The
+  [managed forms](https://github.com/torvalds/linux/blob/v6.12/drivers/clk/clk-devres.c)
+  use `devm_` and require a nonzero device. They also support `_prepared`,
+  `_enabled` and `devm_clk_get_optional_enabled_with_rate`. The last takes
+  `rate` in Hz. Record the actual import when the caller inlines an optional
+  wrapper. A successful call supplies a unique live `clock` handle. Use
+  zero for an absent optional clock. For a failed call, supply `errno`
+  from 1 to 4095 and omit the handle.
+- `clk_prepare`, `clk_enable` and `clk_set_rate` accept an optional `errno`.
+  Successful enablement requires preparation. Balance explicit references
+  using `clk_disable` and `clk_unprepare`. `clk_put` releases an unmanaged
+  acquisition. `devm_clk_put` requires the same `device` and also drops the
+  acquisition’s automatic references.
+- `clk_get_rate` reports `rate`. `clk_set_rate` and `clk_round_rate` check
+  the requested `rate` against a guest unsigned long. Rounding requires
+  a nonnegative guest long `result` on success or an `errno` on failure.
+  Supply each observed rate independently.
+- For a caller that already holds clocks, set `clocks.initial` to an array
+  of up to 4096 borrowed handles, for example
+  `[{"clock":7,"prepared":1,"enabled":1}]`. Both counts default to zero and
+  are bounded by 4096. Borrowed handles cannot be put. `clk_is_match`
+  compares `clock` with `other`. Set the same positive `core` on distinct
+  handles to represent a shared provider. Otherwise the handle identifies
+  its own provider.
+
+This checks the consumer’s reference counts and arguments. No host clock,
+provider callbacks, frequency propagation or automatic device teardown runs.
 
 ### Replay a GPIO consumer
 
@@ -8099,6 +8166,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--tty-baud` with `--backend` to call the image's
+[`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c).
+The image must provide this symbol. The `tty_baud` result counts 31 standard
+rates from B0 through B4000000 and 15 edge cases. The checks cover separate
+input and output rates, zero output speed, rounding, exact speeds with BOTHER
+and unsigned 32-bit values. Each call compares the control flags and both
+numeric speeds in the [44-byte `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h),
+and checks that all other bytes and both guards stay intact.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 Use `--calendar` with `--backend` to call the kernel's

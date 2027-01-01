@@ -21365,6 +21365,10 @@ attributes and argument-read ordering. The continuation fixture also checks
 that a helper immediately following a closed registration body does not
 inherit its EH ownership. `RegistrationInstructionRange.*` covers all runtime
 roots, unresolved/escaping edges, overlapping instructions and budget refusal.
+`AFilterCanFollowAnIndependentCallee` checks the handler, an intervening
+callee named by an immediate and the outlying filter. Keep the original
+range if an edge crosses the proposed split, a second handler owns the
+target, the operand is unreachable or the fixup and its field disagree.
 Use `--runtime-root` with the captured `runtime-libs` directory to bind SEH and
 jump imports to the authenticated Microsoft x86 CRT. This is required under
 Wine for the retired-inner-scope case: Wine 9's builtin CRT unwinds below the

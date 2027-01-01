@@ -2506,6 +2506,43 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放时钟消费者调用
+
+独立模块可用 `clocks` 按顺序回放驱动调用的[时钟接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)。把 `I386-clocks-O2.ko`、`X64-clocks-O2.ko` 或 `AArch64-clocks-O2.ko` 作为模块 `demo`。下例让 `clk_enable` 返回 `-EIO`，驱动随后撤销准备操作并释放句柄。函数返回 `0x2E`，8 条记录全部消费，存活句柄和引用计数均为零。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_clocks",
+    "arguments": ["0x1230"],
+    "clocks": {
+      "transactions": [
+        {"op":"devm_clk_get_optional","device":"0x1230","connection":"bus","clock":33},
+        {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+        {"op":"clk_set_rate","clock":33,"rate":24000000},
+        {"op":"clk_get_rate","clock":33,"rate":24000000},
+        {"op":"clk_prepare","clock":33},
+        {"op":"clk_enable","clock":33,"errno":5},
+        {"op":"clk_unprepare","clock":33},
+        {"op":"devm_clk_put","device":"0x1230","clock":33}
+      ]
+    }
+  }
+}
+```
+
+`transactions` 接受 1 至 4096 条记录，`op` 使用实际导入的函数名。报告显示总数 `transactions`、已消费数 `consumed`、存活句柄数 `live`、准备引用数 `prepared` 和启用引用数 `enabled`。调用与记录不符时停止，保留当前记录。
+
+- `clk_get` 和 `clk_get_optional` 接受 `device` 和最多 256 字节的 `connection`。省略连接名表示传入空指针。[托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/clk/clk-devres.c) 使用 `devm_` 前缀且要求设备非零，还支持 `_prepared`、`_enabled` 和带有参数 `rate`（赫兹）的 `devm_clk_get_optional_enabled_with_rate`。若可选接口被内联，请记录实际导入名。成功时给出唯一的存活句柄 `clock`，可选时钟缺失时填零。失败时省略句柄，填写 1 至 4095 的 `errno`。
+- `clk_prepare`、`clk_enable` 和 `clk_set_rate` 可指定 `errno`。启用成功前必须已准备时钟。用 `clk_disable` 和 `clk_unprepare` 对应释放显式引用。`clk_put` 释放非托管句柄，`devm_clk_put` 要求 `device` 与获取时相同，并释放获取时自动增加的引用。
+- `clk_get_rate` 返回 `rate`。`clk_set_rate` 和 `clk_round_rate` 核对请求的 `rate`，其范围为客体的 `unsigned long`。取整成功时填非负的客体 `long` 值 `result`，失败时填 `errno`。每次读取的速率分别指定。
+- 调用者预先持有的句柄写入 `clocks.initial`，最多 4096 个，例如 `[{"clock":7,"prepared":1,"enabled":1}]`。两个引用计数默认均为零，上限均为 4096。借用句柄不能通过 `put` 释放。`clk_is_match` 比较 `clock` 和 `other`，不同句柄可用相同的正数 `core` 表示同一个时钟源，省略时默认使用句柄值。
+
+模型核对消费者的引用和实参，不操作宿主时钟，不运行提供方回调、频率传播或设备自动拆除。
+
 ### 回放 GPIO 消费者调用
 
 i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 GPIO 调用。下面的 `gpio-O2.ko` 样例中，`guest_gpio` 先收到可选线路缺失的 `NULL`，再收到必选线路缺失的 `ERR_PTR(-ENOENT)`，最后返回 44。
@@ -4816,6 +4853,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。

@@ -141,6 +141,51 @@ class PackagedKernelTests(unittest.TestCase):
         self.assertFalse(selected[0].exists())
 
 
+class TTYBaudTests(unittest.TestCase):
+    def test_requires_a_backend_and_the_kernel_encoder(self):
+        with (mock.patch.object(sys, "argv", ["verify", "--tty-baud", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+              self.assertRaises(SystemExit) as exit_code):
+            verify_cli.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn("--tty-baud requires --backend", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "missing tty_termios_encode_baud_rate"):
+            verify_cli.check_tty_baud(lambda *a, **kw: {"found": False}, "x86")
+
+    def test_checks_guest_layout_and_returned_bytes(self):
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "tty_termios_encode_baud_rate"})
+                return {"found": True, "address": "0x2000"}
+            if op == "invoke":
+                args = kw["invocation"]
+                self.assertEqual((args["abi"], args["entry"]), (abi, "0x2000"))
+                self.assertEqual(args["arguments"], [{"buffer": 0, "offset": 8},
+                                                     {"value": 0}, {"value": 0}])
+                buf, = args["buffers"]
+                self.assertTrue(buf["capture"])
+                data[:] = bytes.fromhex(buf["input_hex"])
+                self.assertEqual((buf["size"], len(data)), (60, 60))
+                self.assertEqual(struct.unpack_from("<I", data, 16), (0x4b0,))
+                return
+            self.assertEqual(op, "run")
+            if index is None:
+                return {"reason": "timeout"}
+            struct.pack_into("<II", data, 44, 0, 0)
+            data[index] ^= 1
+            return {"reason": "invocation_complete",
+                    "invocation": {"buffers": [{"bytes_hex": data.hex()}]}}
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            for index in (None, 7, 8, 16, 43, 44, 48, 52):
+                with self.subTest(arch=arch, index=index):
+                    data = bytearray()
+                    reason = "stopped" if index is None else "wrong ktermios or guard"
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify_cli.check_tty_baud(request, arch)
+
+
 class DeviceTreeTests(unittest.TestCase):
     def test_tree_manifest_tracks_wrapped_offsets_and_root_names(self):
         first, second = device_tree(), tree_overlay()
@@ -3459,6 +3504,49 @@ class ModuleImageTests(unittest.TestCase):
                 module_options(kernel, None, {"environment": env})
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
+    def test_clock_observations_match_lifetime_and_guest_word_size(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = (1 << (32 if arch == "x86" else 64)) - 1
+            get = dict(op="devm_clk_get_optional_enabled_with_rate", device=7, connection="aux",
+                       clock=hex(word - 4095), rate=hex(word), core=41)
+            put = dict(op="devm_clk_put", device="0x7", clock=word - 4095)
+            match = dict(op="clk_is_match", clock=2, other=get["clock"])
+            start = dict(op="clk_prepare", clock=2)
+            enable = dict(op="clk_enable", clock=2)
+            stop = dict(op="clk_unprepare", clock=2)
+            initial = [dict(clock=2, core=41)]
+            rows = [get, match, start, dict(enable, errno=5), enable,
+                    dict(op="clk_get_rate", clock=2, rate=hex(word)),
+                    dict(op="clk_round_rate", clock=2, rate=9, result=word // 2),
+                    dict(op="clk_disable", clock=2), stop, put,
+                    dict(op="clk_get_optional", device=0, clock=0),
+                    dict(op="clk_get_rate", clock=0, rate=0)]
+            clocks = dict(initial=initial, transactions=rows)
+            env = {"clocks": clocks}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["clocks"], clocks)
+            with self.assertRaisesRegex(ValueError, "clocks"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+            for invalid in ([], [get, get], [put], [get, put, match], [get, dict(put, device=1)],
+                            [get, dict(put, op="clk_put")], [get, dict(stop, clock=get["clock"])],
+                            [dict(get, rate=hex(word + 1))], [dict(get, clock=word - 4094)],
+                            [dict(get, connection="bad\0name")], [dict(get, errno=517)],
+                            [dict(get, op="devm_clk_get_enabled")],
+                            [dict(op="clk_put", clock=2)], [enable], [stop], [start, enable, stop],
+                            [dict(op="clk_get_rate", clock=0, rate=20)],
+                            [dict(op="clk_round_rate", clock=2, rate=1, result=word // 2 + 1)],
+                            [dict(op="clk_round_rate", clock=2, rate=1, result=0, errno=22)]):
+                with self.subTest(arch=arch, transactions=invalid), self.assertRaisesRegex(
+                        ValueError, "clocks"):
+                    module_options(kernel, module, {"environment": {
+                        "clocks": dict(clocks, transactions=invalid)}})
+            for invalid in (None, [False], initial * 2, [dict(clock=0)], [dict(clock=2, enabled=1)]):
+                with self.assertRaisesRegex(ValueError, "clocks"):
+                    module_options(kernel, module, {"environment": {
+                        "clocks": dict(clocks, initial=invalid)}})
 
     def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
         for arch in ("x86", "x86_64", "aarch64"):

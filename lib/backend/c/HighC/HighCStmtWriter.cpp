@@ -1383,6 +1383,71 @@ static bool plainIntegerCarrier(HighCWriter &W, const HighExpr &E,
          !W.placeVarText(E, 0) && !W.frameSlotVarText(E);
 }
 
+// Both arms define one scalar and neither has another action. Keep each
+// source definition on its operand, or on the common truth assignment.
+static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
+  const auto &Test = *Choice.Cond;
+  if (Test.Kind != ExprKind::BinOp || !W.GotoTargets.empty() ||
+      !W.GotoTargetUses.empty() || !W.ItaniumInvokes.empty() ||
+      !W.MsvcInvokes.empty())
+    return false;
+  const bool Logical = Test.Op == NdOp::BOOL_AND || Test.Op == NdOp::BOOL_OR;
+  if (!Logical &&
+      ((Test.Op != NdOp::INT_EQUAL && Test.Op != NdOp::INT_NOTEQUAL) ||
+       Test.Operands[0]->Kind != ExprKind::Var ||
+       Test.Operands[1]->Kind != ExprKind::Const || Test.Operands[1]->ConstVal))
+    return false;
+  auto SetsLiteral = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Val->Type &&
+           S.Val->Kind == ExprKind::Const && !S.Val->Type->IsEnum &&
+           S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
+           !S.LeavesTry && !S.AbnormalExit && !W.stmtHiddenFromC(S) &&
+           !W.stmtSuppressedAsDead(S) &&
+           plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size);
+  };
+  const auto &Yes = Choice.Body.front();
+  const auto &No = Choice.ElseBody.front();
+  if (!SetsLiteral(Yes) || !SetsLiteral(No) ||
+      Yes.Val->ConstVal == No.Val->ConstVal ||
+      highSourceLocalIdentity(Yes.Dst->Var) !=
+          highSourceLocalIdentity(No.Dst->Var) ||
+      W.varName(Yes.Dst->Var) != W.varName(No.Dst->Var))
+    return false;
+  auto &OS = W.OS;
+  const auto Name = W.varName(Yes.Dst->Var);
+  const bool Bits = Yes.Val->ConstVal <= 1 && No.Val->ConstVal <= 1;
+  if (Logical && Bits) {
+    // C logical operators already produce exactly zero or one.
+    const auto Predicate = W.condStr(Test);
+    W.writeObserved(Yes, [&] {
+      W.writeObserved(No, [&] {
+        OS << Name << " = "
+           << (Yes.Val->ConstVal ? Predicate : "!(" + Predicate + ")") << ";\n";
+      });
+    });
+    return true;
+  }
+  // A conditional applies the usual arithmetic conversions before
+  // assignment. Do not change a negative literal through an unsigned arm.
+  const auto Type = W.declaredTypeNamed(Name);
+  if (Logical || Bits || !Type->Size ||
+      !llvm::isUIntN(Type->Size * 8 - 1, Yes.Val->ConstVal | No.Val->ConstVal))
+    return false;
+  auto Literal = [&](const HighStmt &Set) {
+    W.writeMappedStmt(Set, [&] {
+      OS << W.assignedText(Type, *Set.Val, W.exprStr(*Set.Val));
+      if (Set.IsPhiCopy)
+        OS << W.selectedAddressNote(*Set.Val);
+    });
+  };
+  OS << Name << " = (" << W.condStr(Test) << ") ? ";
+  Literal(Yes);
+  OS << " : ";
+  Literal(No);
+  OS << ";\n";
+  return true;
+}
+
 // A sentinel check and a predicate guard the same retry. Keep the argument
 // read and the call sequenced *inside* the second operand: neither may run
 // on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
@@ -2568,40 +2633,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
-    // C's logical operators already produce precisely zero or one. A
-    // materialized truth value needs neither another branch nor a ternary.
-    // Keep both edge definitions mapped to the resulting assignment.
     if (HasElse && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
-        PlainArm(Stmt.ElseBody) && GotoTargets.empty() &&
-        GotoTargetUses.empty() && ItaniumInvokes.empty() &&
-        MsvcInvokes.empty() && Stmt.Cond->Kind == ExprKind::BinOp &&
-        (Stmt.Cond->Op == NdOp::BOOL_AND || Stmt.Cond->Op == NdOp::BOOL_OR)) {
-      auto SetsBit = [&](const HighStmt &S) {
-        return S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Val->Type &&
-               S.Val->Kind == ExprKind::Const && S.Val->ConstVal <= 1 &&
-               S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
-               !S.LeavesTry && !S.AbnormalExit && !stmtHiddenFromC(S) &&
-               !stmtSuppressedAsDead(S) &&
-               plainIntegerCarrier(*this, *S.Dst, S.Val->Type->Size);
-      };
-      const auto &Yes = Stmt.Body.front();
-      const auto &No = Stmt.ElseBody.front();
-      if (SetsBit(Yes) && SetsBit(No) &&
-          Yes.Val->ConstVal != No.Val->ConstVal &&
-          highSourceLocalIdentity(Yes.Dst->Var) ==
-              highSourceLocalIdentity(No.Dst->Var) &&
-          varName(Yes.Dst->Var) == varName(No.Dst->Var)) {
-        const auto Predicate = condStr(*Stmt.Cond);
-        writeObserved(Yes, [&] {
-          writeObserved(No, [&] {
-            OS << varName(Yes.Dst->Var) << " = "
-               << (Yes.Val->ConstVal ? Predicate : "!(" + Predicate + ")")
-               << ";\n";
-          });
-        });
-        break;
-      }
-    }
+        PlainArm(Stmt.ElseBody) && writeLiteralChoice(*this, Stmt))
+      break;
     if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt &&
         Stmt.Cond->Op == NdOp::INT_NOTEQUAL && !GoLowered &&
         GotoTargets.empty() && GotoTargetUses.empty() && !FinallyTest &&

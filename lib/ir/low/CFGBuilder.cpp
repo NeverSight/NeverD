@@ -34,6 +34,7 @@
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
+#include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/ImportCallee.h"
@@ -3439,7 +3440,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     }
     InsnRecord Stub;
     Stub.Addr = Entry;
-    Stub.Size = 1;
+    Stub.Size = kTailCallStubSpan;
     Stub.Mode = *Mode;
     Stub.BranchTarget = Entry;
     rewriteAsTailCall(Stub);
@@ -3448,7 +3449,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
     // Low-to-Med lowering; sequence zero would falsely bind the call/return to
     // an original operation in the callee.
     for (auto &Op : Stub.Ops)
-      Op.Seq = -1;
+      Op.Seq = kTailCallStubSequence;
     Insns[Entry] = std::move(Stub);
     ExploredAddrs.insert(Entry);
   }
