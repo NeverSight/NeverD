@@ -1585,6 +1585,12 @@ remains the default for r19 and r20 inputs.
   the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
+  On 32-bit o32, n32 and n64, a leaf may spill an argument in its own
+  frame and reload it into `v0`. All memory accesses must stay within
+  the active frame, and every return must restore the stack pointer.
+  Each byte read from a spill needs a reaching store on every path.
+  The same origin checks apply to the stored values and to branch
+  conditions. A private slot alone does not establish what it contains.
   On n32 and n64, a direct call with an unknown stack argument count can
   still leave the caller's saved frame pointer private. The original leaf
   must have closed control flow. All loads and stores must fit between its
