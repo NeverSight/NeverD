@@ -5072,7 +5072,26 @@ void HighCWriter::collectValueForward(
   // reaches the result only through operators that print each operand once
   // and always evaluate it, so the call runs once, where it ran.
   auto callResultTestedNext = [&](const HighStmt &Def, const Site &Info) {
-    const HighExpr &Call = *Def.Val;
+    // A lifted integer result can arrive as the low word of a wider
+    // call. Keep that slice (and its capture conversion) in the test;
+    // only look through it for the call-contract checks below.
+    const auto &Value = *Def.Val;
+    const auto &Dst = Def.Dst->Type;
+    const bool LowWord =
+        Value.Kind == ExprKind::BinOp && Value.Op == NdOp::SUBBYTES &&
+        Value.Operands.size() == 2 &&
+        Value.Operands[1]->Kind == ExprKind::Const &&
+        !Value.Operands[1]->ConstVal && Value.Type &&
+        Value.Type->Kind == NdTypeKind::Int && !Value.Type->IsEnum && Dst &&
+        Dst->Kind == NdTypeKind::Int && !Dst->IsEnum &&
+        Dst->Size == Value.Type->Size && Value.Operands[0]->Type &&
+        Value.Operands[0]->Type->Kind == NdTypeKind::Int &&
+        Value.Operands[0]->Type->Size > Dst->Size &&
+        !isSourceBooleanType(Dst) && Value.IntrinsicId == Intrinsic::None &&
+        Value.IntrinsicOutputs.empty() &&
+        Value.MemoryOrdering == NdMemoryOrdering::None &&
+        Value.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+    const auto &Call = LowWord ? *Value.Operands[0] : Value;
     if (Call.Kind != ExprKind::Call || Info.Cleanup || Info.Handler ||
         Def.Dst->Var.Kind == MedVar::Stack ||
         Call.IntrinsicId != Intrinsic::None || !Call.IntrinsicOutputs.empty() ||
