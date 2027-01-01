@@ -98,6 +98,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/Raw/CortexM.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -1812,7 +1813,15 @@ public:
       State &S = States[I];
       if (S.Declared)
         S.NoValue = *S.Declared;
-      else if (S.Settles)
+      // Reset takes the PC from the vector table, not from a call.
+      // A final call or constructor loop can leave a live value in R0
+      // without a caller to take it. Don't change a shared subroutine.
+      else if (S.Settles && S.Func->Entry == Img.Entry && S.Callers.empty() &&
+               S.PathCallers.empty() && isCortexMResetEntry(Img) &&
+               !Img.functionHasBytePatch(Img.Entry)) {
+        S.NoValue = true;
+        S.Settles = false;
+      } else if (S.Settles)
         Candidates.push_back(static_cast<unsigned>(I));
       S.Assumed = S.Settles || handsBackNothing(S);
     }

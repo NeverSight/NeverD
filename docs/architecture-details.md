@@ -7341,6 +7341,14 @@ return is not in the compare's block. A real 32-bit write is a
 definition, and the zeros it writes are the high bits. High bits no write
 produced are not invented. Whether the function returns a value at all stays
 with the return contracts (`settleReturnContracts`).
+
+On Cortex-M the initial PC can come from the reset vector, not a call.
+If a validated table names the image entry as Reset, a value left in R0
+by a startup call is not an integer result. This applies only to an
+unpatched entry with no known callers and no stronger declaration. A
+different handler or a Thumb entry alone does not establish the contract.
+The return instruction and any calls on the path still execute.
+
 The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the
