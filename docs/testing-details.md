@@ -27550,8 +27550,17 @@ after normal returns and faults at all three levels.
 Another case reloads a local pointer for a byte store on each path and
 a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
 checks the recorded offsets of the pointer and its target. A partial
-overwrite, a filter write into the pointer, a change after activation
-or a later use of the address by a call or handler prevents conversion.
+overwrite, a filter write into the pointer, an unproved change after
+activation or a later use of the address by a call or handler prevents
+conversion.
+
+`X86SEHDisplay.AProtectedCallCanReplaceAPrivatePointer` checks a
+whole pointer store through a pair of borrowed arguments in either
+order. Track the written word and both possible destinations. Reject
+a second store, a leaked address and an access outside either local.
+`SEHSourceRuns.AHandlerFollowsTheReplacedPointer` compares the two
+words on success and after faults before and after the call, at all
+three optimization levels on both C routes.
 
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,

@@ -403,6 +403,17 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
   }
 }
 
+TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_replaced_pointer.c"},
+                                "normal 5566cd88112233ab\nbefore "
+                                "5566778811a53344\nafter 55a57788112233ab",
+                                Level,
+                                Machine::X86});
+  }
+}
+
 TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);

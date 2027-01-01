@@ -33489,9 +33489,14 @@ Before activating the first scope, the installer can save the address
 of a local in a separate private word. The body and handlers can reload
 that word into EAX or ECX for one adjacent access at a fixed displacement.
 Record the bytes at the destination as well as the read of the pointer.
-The word must stay intact across calls and filters. Check both normal
-successors and handler entries for a use of the address before a full
-register overwrite, including implicit arguments and return values.
+A protected call can pass the address of this word and another private
+address to a checked leaf. The leaf may replace the whole pointer with
+the other argument once. Reject any other interference with that word,
+including a partial write or a read by the leaf. Check bounds and record
+accesses through both possible targets because a fault can occur on
+either side of the store. Check both normal successors and handler
+entries for a use of the address before a full register overwrite,
+including implicit arguments and return values.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
