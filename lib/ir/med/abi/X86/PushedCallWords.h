@@ -70,7 +70,8 @@ public:
   PushedCallWords &operator=(const PushedCallWords &) = delete;
 
   /// A Win32 call can read its target from a local just above its arguments.
-  /// Return that word's entry-relative position only for a load by the call.
+  /// Return its entry-relative position for a load by the call or a
+  /// verified reload into the target register during argument setup.
   std::optional<int64_t> frameTarget(const MedBlock &Block, size_t Index,
                                      int64_t CallStack) const;
 

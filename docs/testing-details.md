@@ -31336,6 +31336,13 @@ the local immediately above three pushes. ECX and EDX hold two of the
 pushed words in reverse order. The call must also receive the zero-extended
 byte in the third word. `FreeingAFrameSlotKeepsAnIndependentReceiver`
 uses the same frame reset with a separate receiver in ECX.
+`ARegisterCanReloadItsCallTargetAboveTheArguments` reloads the target
+before the last outgoing store. Both C routes must exclude the private
+word, keep an explicit argument with the same value, and keep the third
+word when the caller overwrites the slot, changes the target or uses an
+outgoing word to supply it. Check argument counts in the emitted C as
+well as offsets in MedIR. `AReloadedTargetCanHaveAnIndependentReceiver`
+runs a separate push and an ECX receiver through the same register call.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either

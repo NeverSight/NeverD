@@ -31,18 +31,61 @@ std::optional<int64_t> PushedCallWords::frameTarget(const MedBlock &Block,
   if (!Win32Image || !Index || Index >= Block.Ops.size())
     return std::nullopt;
   const auto &Call = Block.Ops[Index];
-  const auto &Load = Block.Ops[Index - 1];
-  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 || Load.Dead ||
-      Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
-      Load.Addr != Call.Addr || Load.Output != Call.Inputs[0] ||
-      Load.Output.Size != Word ||
-      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Load.MemoryOrdering != NdMemoryOrdering::None)
+  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+      Call.Inputs[0].Size != Word)
     return std::nullopt;
-  const auto Slot = Deltas.query(Load.Inputs[0]);
+  const MedOp *Load = &Block.Ops[Index - 1];
+  const bool Reload = Load->Addr != Call.Addr;
+  if (Reload) {
+    if (Func.SkippedSSA || !Func.CompleteLiftCoverage ||
+        Call.Inputs[0].isConst())
+      return std::nullopt;
+    const auto Site = Deltas.definitions().find(Call.Inputs[0]);
+    if (Site.Ambiguous || Site.Phi || !Site.Op || Site.Block != &Block ||
+        Site.Op->Addr >= Call.Addr)
+      return std::nullopt;
+    Load = Site.Op;
+  }
+  if (Load->Dead || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+      Load->Output != Call.Inputs[0] || Load->Output.Size != Word ||
+      Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load->MemoryOrdering != NdMemoryOrdering::None)
+    return std::nullopt;
+  const auto Slot = Deltas.query(Load->Inputs[0]);
   if (!Slot || *Slot <= CallStack || *Slot > -Word)
     return std::nullopt;
-  return Slot;
+  if (!Reload)
+    return Slot;
+
+  // A call through a register can reload its target before the last
+  // outgoing stores. Require a local addressed from the earlier stack
+  // pointer and follow the exact SSA value used as the target.
+  if ((*Slot - CallStack) % Word ||
+      !addressedBelowItsStackPointer(Func, TRI, Load->Inputs[0],
+                                     &Deltas.definitions()))
+    return std::nullopt;
+  bool Stored = false;
+  const auto Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+  for (size_t I = Index; I > Index - Window;) {
+    const MedOp &Op = Block.Ops[--I];
+    if (&Op == Load)
+      return Stored ? Slot : std::nullopt;
+    if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
+      return std::nullopt;
+    if (Op.Output.Kind == MedVar::Temp &&
+        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_ZEXT ||
+         Op.Opcode == NdOp::COPY))
+      continue;
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+        Op.Inputs[1].Size != Word)
+      return std::nullopt;
+    const auto At = Deltas.query(Op.Inputs[0]);
+    if (!At || *At < CallStack || *At >= *Slot || (*At - CallStack) % Word)
+      return std::nullopt;
+    Stored = true;
+  }
+  return std::nullopt;
 }
 
 void PushedCallWords::record(const MedBlock &Block, size_t Index,
