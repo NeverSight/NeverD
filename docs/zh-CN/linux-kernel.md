@@ -1455,6 +1455,8 @@ i386、x86-64 和 arm64 的 `rwsem-O2.ko` 均会检查字段与周围字节，�
   共写入 64 字节，仅适用于 LP64。示例中同时改用 `"arguments": [1]`。
 
 `--driver-layouts` 会检查导入，在 LP64 上还会核对配套内核的 BTF。
+i386 加上 `--module-btf` 可用模块类型校验 24 字节的信号量和 8 字节的等待链表头。
+不加该选项时，缺少 BTF 的 i386 内核仍可使用固定布局。
 即使结构大小都是 64 字节，初始化函数也可能保留 Android 扩展字段，需要核对实际代码。
 来宾地址须对齐且整段可写，检查失败时不写入。此处不处理调试锁、lockdep、RT、
 `first_waiter` 布局。
@@ -3701,7 +3703,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 }
 ```
 
-独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 使用明确指定的同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
+独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 加上 `--module-btf` 可用模块类型核对相同字段。i386 使用同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
 - i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。

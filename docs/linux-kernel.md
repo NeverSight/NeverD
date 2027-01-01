@@ -3044,7 +3044,10 @@ returns `0x2A` on i386, x86-64 and arm64.
   Use `"arguments": [1]` for this fixture.
 
 With `--driver-layouts` the preparation script checks the import and,
-on LP64, the paired kernel's BTF. A 64-byte type alone cannot tell
+on LP64, the paired kernel's BTF. For i386, add `--module-btf` to check
+the 24-byte semaphore and its eight-byte list head against the module
+types. Without that option the fixed i386 layout remains available
+on kernels without BTF. A 64-byte type alone cannot tell
 whether the initializer clears the Android fields. Check the target
 function before selecting this option. The entire range must be
 aligned and writable before any field changes. Debug locks, lockdep,
@@ -6479,8 +6482,9 @@ with an exclusive writer. It returns `0x2A`.
 Use `rwlock_layout` for a standalone module that imports the
 [raw read and write helpers](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h).
 On LP64, `--driver-layouts` checks the target's `rwlock_t`, counter and
-wait lock in kernel BTF. On i386 the setting explicitly selects the
-same eight-byte, four-byte-aligned
+wait lock in kernel BTF. On i386, add `--module-btf` to validate the
+same fields from the module types. The setting selects an eight-byte,
+four-byte-aligned
 [queued lock](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29).
 A spinlock or a sleeping `rw_semaphore` uses a different layout.
 

@@ -3200,7 +3200,17 @@ class ModuleImageTests(unittest.TestCase):
             names = driver_types(setting, arch, lambda: self.fail("layout query should not read imports"))
             if arch == "x86":
                 self.assertEqual(names, [])
-                result = {}
+                self.assertEqual(driver_btf_types(names, arch, environment=setting), [])
+                requested = driver_btf_types(names, arch, module_btf=True, environment=setting)
+                self.assertCountEqual(requested, [t["name"] for t in [outer, *inner]])
+                result = driver_layouts([outer, *inner], requested, i386=True)
+                self.assertEqual(result, setting)
+                with self.assertRaises(ValueError):
+                    driver_layouts([dict(outer, size=4), *inner], requested, i386=True)
+                with self.assertRaisesRegex(ValueError, "conflicts with rwlock_layout"):
+                    module_options(kernel, module, {"environment": setting},
+                                   driver_reader=lambda: dict(rwlock_layout="unknown"),
+                                   driver_objects=lambda env: None)
             else:
                 self.assertCountEqual(names, [t["name"] for t in [outer, *inner]])
                 result = driver_layouts([outer, *inner], names)
@@ -3357,6 +3367,30 @@ class ModuleImageTests(unittest.TestCase):
             if arch == "x86":
                 self.assertEqual(query([row]), [])
                 self.assertEqual(prepare(layouts[0], {}), layouts[0])
+                env = dict(rwsem_layout=layouts[0])
+                names = driver_btf_types([], arch, module_btf=True, environment=env)
+                self.assertEqual(names, ["rw_semaphore", "optimistic_spin_queue", "raw_spinlock", "list_head"])
+                combined = driver_btf_types(["mutex"], arch, module_btf=True, environment=env)
+                self.assertCountEqual(combined, ["mutex", *names])
+                fields = [("count", 0, 4, "atomic_long_t"), ("owner", 4, 4, "atomic_long_t"),
+                          ("osq", 8, 4, "struct optimistic_spin_queue"), ("wait_lock", 12, 4, "raw_spinlock_t"),
+                          ("wait_list", 16, 8, "struct list_head")]
+                sem = self.table("rw_semaphore", 24, fields)
+                links = self.table("list_head", 8, [("next", 0, 4, "struct list_head *"),
+                                                     ("prev", 4, 4, "struct list_head *")])
+                records = [sem, *helpers[:2], links]
+                btf = driver_layouts(records, names, i386=True)
+                self.assertEqual(btf, dict(rw_semaphore=24))
+                self.assertEqual(prepare(layouts[0], btf), layouts[0])
+                with self.assertRaisesRegex(ValueError, "conflicts with rwsem_layout"):
+                    prepare(layouts[0], dict(rw_semaphore=40))
+                for member in [*sem["members"], *links["members"]]:
+                    member["offset"] += 4
+                    with self.assertRaises(ValueError):
+                        driver_layouts(records, names, i386=True)
+                    member["offset"] -= 4
+                with self.assertRaises(ValueError):
+                    driver_layouts([self.table("rw_semaphore", 40, base), *helpers], names, i386=True)
                 with self.assertRaisesRegex(ValueError, "rwsem_layout"):
                     prepare(layouts[1])
                 continue
