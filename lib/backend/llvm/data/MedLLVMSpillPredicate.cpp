@@ -1904,6 +1904,26 @@ std::optional<uint64_t> MedLLVMEmitter::traceValueVA(const MedVar &V,
   return Eval(V);
 }
 
+const MedOp *MedLLVMEmitter::frameWordReload(const MedVar &V) const {
+  if (!CurMedFunc || CurMedFunc->SkippedSSA || CurMedFunc->FrameSize <= 0)
+    return nullptr;
+  const auto Width = getTargetRegInfo(TargetArch).PointerSize;
+  const auto *Op = Width && V.Size == Width ? lookupDef(V) : nullptr;
+  if (!Op || Op->Dead || Op->Opcode != NdOp::LOAD || Op->NumInputs != 1 ||
+      Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op->MemoryOrdering != NdMemoryOrdering::None ||
+      addressProvenanceVarKey(Op->Output) != addressProvenanceVarKey(V))
+    return nullptr;
+  // An incoming argument or a caller's home space can be observed
+  // after this function returns even without another local read.
+  const auto Slot =
+      canonicalFrameSlotKey(Op->Inputs[0], /*RequireEntryStackPointer=*/true);
+  if (!Slot || Slot->second < -CurMedFunc->FrameSize ||
+      Slot->second > -static_cast<int64_t>(Width))
+    return nullptr;
+  return Op;
+}
+
 // An unoptimized selection may first spill each arm to a common slot
 // and then copy the selected word to a separate return slot. Bind the
 // actual STORE to the final LOAD, leaving all other stores as local uses.
@@ -1911,7 +1931,6 @@ MedLLVMEmitter::FrameReturnCopy MedLLVMEmitter::findFrameReturnCopy() const {
   if (!CurMedFunc || CurMedFunc->SkippedSSA || CurMedFunc->FrameSize <= 0 ||
       FeasibleEdgeState != FeasibleEdgeCacheState::Ready)
     return {};
-  const auto Width = getTargetRegInfo(TargetArch).PointerSize;
   const MedOp *Return = nullptr;
   for (const auto &Block : CurMedFunc->Blocks)
     for (const auto &Op : Block.Ops)
@@ -1920,31 +1939,17 @@ MedLLVMEmitter::FrameReturnCopy MedLLVMEmitter::findFrameReturnCopy() const {
           return {};
         Return = &Op;
       }
-  auto reload = [&](const MedVar &V) -> const MedOp * {
-    const auto *Op = Width && V.Size == Width ? lookupDef(V) : nullptr;
-    if (!Op || Op->Opcode != NdOp::LOAD || Op->NumInputs != 1 ||
-        Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Op->MemoryOrdering != NdMemoryOrdering::None ||
-        addressProvenanceVarKey(Op->Output) != addressProvenanceVarKey(V))
-      return nullptr;
-    // An incoming argument or a caller's home space can be observed
-    // after this function returns even without another local read.
-    const auto Slot =
-        canonicalFrameSlotKey(Op->Inputs[0], /*RequireEntryStackPointer=*/true);
-    if (!Slot || Slot->second < -CurMedFunc->FrameSize ||
-        Slot->second > -static_cast<int64_t>(Width))
-      return nullptr;
-    return Op;
-  };
-  const auto *Last = Return ? reload(Return->Inputs[0]) : nullptr;
+  const auto *Last = Return ? frameWordReload(Return->Inputs[0]) : nullptr;
   std::vector<MedVar> Sources;
   if (!Last || !collectFrameReloadSources(*Last, Sources) ||
       Sources.size() != 1)
     return {};
-  const auto *First = reload(Sources.front());
-  if (!First || First == Last ||
-      !frameSlotHasProvenReads(First->Inputs[0], Width, First) ||
-      !frameSlotHasProvenReads(Last->Inputs[0], Width, Last))
+  const auto *First = frameWordReload(Sources.front());
+  if (!First || First == Last)
+    return {};
+  std::set<const MedOp *> Reads{First, Last};
+  retainExclusiveFrameReads(Reads);
+  if (Reads.size() != 2)
     return {};
   const auto Dest = canonicalFrameSlotKey(Last->Inputs[0]);
   const MedOp *Store = nullptr;
@@ -1997,6 +2002,25 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
   auto useKey = [](const MedVar &V) {
     return UseKey{static_cast<int>(V.Kind), V.Id, V.SSAVer};
   };
+  // For a formatted call, only the indicated pointer operand can carry
+  // an address rebuilt by the store. Keep the target, integer arguments
+  // and width-changing copies on the local path.
+  const auto PassedPointer = [&](const MedOp &Call,
+                                 unsigned I) -> const MedOp * {
+    if (!I || I > limits::kMaxBoundSourceCallArgs || Call.Dead ||
+        !Call.ExactArguments ||
+        (Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL))
+      return nullptr;
+    const uint64_t Mask = uint64_t{1} << (I - 1);
+    if (!(Call.ExactPointerInputs & Mask) || (Call.ExactFloatInputs & Mask))
+      return nullptr;
+    return frameWordReload(Call.Inputs[I]);
+  };
+  // Match each candidate to the argument actually recovered for this
+  // call. Looking up CallInfos linearly at each call would be quadratic.
+  using ArgumentSite = std::tuple<int, size_t, size_t>;
+  std::map<ArgumentSite, const MedVar *> Unmatched;
+  std::map<UseKey, const MedOp *> Passed;
   std::map<UseKey, std::vector<UseKey>> ForwardedFrom;
   std::set<UseKey> UsedLocally;
   std::set<UseKey> OtherUses;
@@ -2015,8 +2039,7 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
         if (Op.Opcode == NdOp::SUBBYTES &&
             !(Op.NumInputs >= 2 && Op.Inputs[1].isConst() &&
               Op.Inputs[1].ConstVal == 0)) {
-          if (Transfer.Store)
-            OtherUses.insert(useKey(Op.Inputs[0]));
+          OtherUses.insert(useKey(Op.Inputs[0]));
           continue;
         }
         ForwardedFrom[useKey(Op.Output)].push_back(useKey(Op.Inputs[0]));
@@ -2025,8 +2048,17 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
       if (Op.Opcode == NdOp::RETURN)
         continue;
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
-        if (!Op.Inputs[I].isConst() && (&Op != Transfer.Store || I != 1))
-          UsedLocally.insert(useKey(Op.Inputs[I]));
+        if (!Op.Inputs[I].isConst() && (&Op != Transfer.Store || I != 1)) {
+          const UseKey Key = useKey(Op.Inputs[I]);
+          if (const auto *Load = PassedPointer(Op, I)) {
+            const size_t Index = &Op - Block.Ops.data();
+            Unmatched.emplace(ArgumentSite{Block.Id, Index, I - 1u},
+                              &Op.Inputs[I]);
+            Passed.try_emplace(Key, Load);
+          } else {
+            UsedLocally.insert(Key);
+          }
+        }
     }
   auto propagate = [&](std::set<UseKey> &Uses) {
     std::vector<UseKey> Work(Uses.begin(), Uses.end());
@@ -2039,19 +2071,47 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
             Work.push_back(Input);
     }
   };
-  if (Transfer.Store) {
-    // A PHI input or call argument need not occur in an operation's
-    // inputs. Its use disqualifies this transfer without changing the
-    // escape classification of an unrelated slot.
-    for (const auto &Call : CurMedFunc->CallInfos)
-      for (const auto &Arg : Call.Args)
-        if (!Arg.isConst())
-          OtherUses.insert(useKey(Arg));
+  // A PHI input need not occur in an operation's inputs. It disqualifies
+  // either escape, including when reached through a forwarding copy.
+  if (Transfer.Store || !Passed.empty())
     for (const auto &Block : CurMedFunc->Blocks)
       for (const auto &Phi : Block.Phis)
         for (const auto &[Pred, Value] : Phi.Args)
           if (!Value.isConst())
             OtherUses.insert(useKey(Value));
+  if (!Passed.empty()) {
+    // Call metadata can also contain a use with no explicit operand.
+    // Mismatched, missing or additional uses retain the original value.
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (size_t I = 0; I < Call.Args.size(); ++I) {
+        const MedVar &Arg = Call.Args[I];
+        if (Arg.isConst())
+          continue;
+        auto It = Unmatched.find({Call.BlockId, Call.OpIdx, I});
+        if (It == Unmatched.end() || addressProvenanceVarKey(Arg) !=
+                                         addressProvenanceVarKey(*It->second))
+          OtherUses.insert(useKey(Arg));
+        else
+          Unmatched.erase(It);
+      }
+    for (const auto &[Site, Value] : Unmatched)
+      OtherUses.insert(useKey(*Value));
+    propagate(OtherUses);
+    std::set<const MedOp *> Reads;
+    for (const auto &[Arg, Load] : Passed)
+      if (!OtherUses.count(Arg) && !UsedLocally.count(Arg))
+        Reads.insert(Load);
+    retainExclusiveFrameReads(Reads);
+    for (const auto &[Arg, Load] : Passed)
+      if (!Reads.count(Load))
+        UsedLocally.insert(Arg);
+  }
+  if (Transfer.Store) {
+    // The transfer to the return slot also excludes use by a call.
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (const auto &Arg : Call.Args)
+        if (!Arg.isConst())
+          OtherUses.insert(useKey(Arg));
     propagate(OtherUses);
     const auto Source = useKey(Transfer.Store->Inputs[1]);
     if (OtherUses.count(Source))
