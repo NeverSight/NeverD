@@ -25,6 +25,14 @@ namespace neverd::c_memory {
 
 using ScalarPointerSpelling = CEmitterOptions::ScalarPointerSpelling;
 
+/// An unmapped literal zero used as a machine address. A C null constant
+/// lets compilers discard the access or even replace the stored value.
+/// Read one volatile array element for the address. GCC can still fold a
+/// scalar compound literal when a copy stages its address in a temporary.
+/// The target's access width, ordering and value stay unchanged.
+inline constexpr llvm::StringLiteral ZeroAddress =
+    "(*(volatile uintptr_t[]){0})";
+
 /// Whether the C of \p A and \p Format moves eight bytes as a pair of
 /// registers, and takes a pointer to them for a multiple of eight.
 inline bool movesAlignedPairs(Arch A, BinaryFormat Format) {
