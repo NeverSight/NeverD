@@ -27585,6 +27585,14 @@ also checks paired saves and restores, unused loads, unknown or repeated
 targets, writes overlapping the slot and reads of EDX before a complete
 overwrite, including a possible two-word return.
 
+`X86SEHDisplay.TheParentCanTestWhichPointerTheCallInstalled` checks a
+direct comparison after the protected call. It accepts equality with
+either target and checks that only the pointer word is read. It rejects
+an escaping difference and addresses still live on either return path.
+The final run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
+returns this decision in the low word and the first object's value
+after the handler in the high word.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

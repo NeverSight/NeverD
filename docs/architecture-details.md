@@ -33551,6 +33551,13 @@ and handler entries for a read before a full overwrite. Account for
 implicit arguments and the high return word in EDX on handler paths.
 A filter returns just one scalar.
 
+The parent may also reload the word and compare it with the address
+of a possible target. A CMP can expose only the zero flag. When SUB
+writes EAX, require SETE or SETNE into AL followed immediately by
+MOVZX into EAX to discard the remaining bytes. Check the lifetimes
+of both address registers on ordinary and handler paths. The reload
+reads the pointer word even if the parent never follows the pointer.
+
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

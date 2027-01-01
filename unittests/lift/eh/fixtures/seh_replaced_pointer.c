@@ -83,6 +83,23 @@ __declspec(noinline) Word compared(volatile unsigned *Early,
   return ((Word)Second.Low << 32) | First.Low;
 }
 
+__declspec(noinline) Word selected(volatile unsigned *Early,
+                                   volatile unsigned *Late) {
+  __declspec(align(8)) volatile Parts First;
+  __declspec(align(8)) volatile Parts Second;
+  First.Low = 0x11223344;
+  Second.Low = 0x55667788;
+  volatile Parts *volatile Current = &First;
+  __try {
+    First.Low = read_word(Early);
+    replace(&Current, &Second);
+    Second.Low = read_word(Late);
+  } __except (1) {
+    ((volatile unsigned char *)&First)[2] = 0xa5;
+  }
+  return ((Word)First.Low << 32) | (Current == &Second);
+}
+
 int main(void) {
   unsigned A = 0xab;
   unsigned B = 0xcd;
@@ -99,6 +116,9 @@ int main(void) {
   ChoseSecond = 2;
   printf("compare %llx\n", compared(&A, Bad));
   printf("chosen %u\n", ChoseSecond);
+  printf("select normal %llx\n", selected(&A, &B));
+  printf("select before %llx\n", selected(Bad, &B));
+  printf("select after %llx\n", selected(&A, Bad));
   return 0;
 }
 
