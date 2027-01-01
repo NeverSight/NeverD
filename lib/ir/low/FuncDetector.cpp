@@ -2069,16 +2069,17 @@ void FuncDetector::scanCallTargets(
       llvm::sort(Direct);
       Out.insert(Direct.begin(), Direct.end());
     }
-    // In an unlabelled gap a directly called body can test a register,
-    // or a byte loaded through an argument, before saving LR. The test
-    // skips the save. An independent call or label still owns its entry.
+    // In an unlabelled gap a directly called body can test an input before
+    // saving LR. Prove the prefix and the edge past the save together.
+    // An independent call or label still owns its entry.
     const auto FollowsCalledTest = [&](va_t Entry) {
       if (!A64->Kernel || Entry < 8 || A64Entries.DirectTargets.contains(Entry))
         return false;
-      const bool Load = !A64Entries.DirectTargets.contains(Entry - 4);
-      if (Load && (Entry < 12 || !A64Entries.DirectTargets.contains(Entry - 8)))
+      const bool Setup = !A64Entries.DirectTargets.contains(Entry - 4);
+      if (Setup &&
+          (Entry < 12 || !A64Entries.DirectTargets.contains(Entry - 8)))
         return false;
-      const va_t Start = Entry - (Load ? 8 : 4);
+      const va_t Start = Entry - (Setup ? 8 : 4);
       const auto &Starts = A64->Kernel->EmbeddedTextStarts;
       const auto Next = llvm::lower_bound(Starts, Start);
       if (Next != Starts.end() && *Next <= Entry)
@@ -2092,18 +2093,30 @@ void FuncDetector::scanCallTargets(
           !(branch::A64CompareBranch.matches(Head) ||
             branch::A64TestBranch.matches(Head)))
         return false;
-      if (Load) {
-        // LDRB Wt, [X0-X7] followed by CBZ/CBNZ Wt.
-        const auto Read = readLE<uint32_t>(Bytes + 4);
-        if ((Read & 0xffffff00u) != 0x39400000u ||
-            !branch::A64CompareBranch.matches(Head) || (Head >> 31) ||
-            (Read & 31) == 31 || (Read & 31) != (Head & 31))
-          return false;
-      }
       const auto Delta = branch::a64ConditionalBranchDisplacement(Head);
-      return Delta && *Delta > 4 &&
-             static_cast<va_t>(*Delta) <= InvalidVA - (Entry - 4) &&
-             Img.hasExecutableCodeOwnerRange(Entry - 4 + *Delta, 4);
+      if (!Delta || *Delta <= 4 ||
+          static_cast<va_t>(*Delta) > InvalidVA - (Entry - 4))
+        return false;
+      const va_t Exit = Entry - 4 + *Delta;
+      if (!Img.hasExecutableCodeOwnerRange(Exit, 4) ||
+          (Next != Starts.end() && *Next <= Exit))
+        return false;
+      if (!Setup)
+        return true;
+      if (!branch::A64CompareBranch.matches(Head))
+        return false;
+      const auto First = readLE<uint32_t>(Bytes + 4);
+      // LDRB Wt, [X0-X7] followed by CBZ/CBNZ Wt.
+      if ((First & 0xffffff00u) == 0x39400000u)
+        return !(Head >> 31) && (First & 31) != 31 &&
+               (First & 31) == (Head & 31);
+      // STR WZR/XZR, [X0-X7] initializes an output without defining
+      // the tested register. Require a test of an incoming argument and
+      // a direct return with the original (unsigned) link register.
+      if ((First & 0xbfffff1fu) != 0xb900001fu || (Head & 31) >= 8)
+        return false;
+      const auto *Return = Img.readVA(Exit, 4);
+      return Return && readLE<uint32_t>(Return) == 0xd65f03c0; // ret x30
     };
     auto &Markers = A64Entries.EntryCandidates;
     if (Markers.empty())

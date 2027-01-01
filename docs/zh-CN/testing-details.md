@@ -1751,6 +1751,10 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 参数个数、传输方向和版本。加载 P0 后若实际执行 `WRFFR P1`，不得赋予来宾恢复
 接口；HighC 和 LLVMC（含 O0）须保留原分支和 P1 操作数，Fast 也不能改用 P0。
 
+`AArch64FunctionDiscovery.KernelCalledOutputClearGuardsTheFrameSave`
+分别改变写入输出参数的指令、被测寄存器和分支目标。用配套 ELF 的函数范围
+核对扁平 EFI 入口：清零输出并检查提前返回条件之后的 PAC 不是第二个入口。
+
 `NeverDAArch64DecodeValidityTests` 的 `AArch64GuardCoverage.RepeatedField*`
 对照直接改写和只改数据的替换指令。在汇合前的一条路径、寄存器复制前或
 绕行块中改写来源时，不能沿用原比较推出四项跳转表。只改写已不使用的寄存器

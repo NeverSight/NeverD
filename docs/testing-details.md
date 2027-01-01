@@ -33322,6 +33322,10 @@ The kernel fixture checks a directly called CBZ or TBNZ before a frame
 save. Give the save an independent call or label, remove the first call
 or move the test target out of executable code to retain the save as a candidate.
 Also check a labelled prefix with a fallthrough predecessor.
+`KernelCalledOutputClearGuardsTheFrameSave` varies the output store,
+tested register and branch destination independently. Compare flat EFI
+entries against the corresponding ELF function extents: a PAC after the
+output clear and early exit test is not another callable entry.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 

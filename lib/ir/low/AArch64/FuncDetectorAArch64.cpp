@@ -161,25 +161,13 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
     if (!followsLinkReturn(Img, Marker))
       Standalone = InvalidVA;
   }
-  va_t Begin = Next == Starts.begin() ? InvalidVA : *std::prev(Next);
-  // EFI stub functions may be absent from kallsyms. A direct callee
-  // can start with a guard (optionally after loading the tested value)
-  // and branch over the frame setup to a frame-free return.
-  bool CalledGuard = false;
-  if (Scan && Marker >= 4 && Begin != Marker - 4) {
-    for (unsigned Offset : {4u, 8u}) {
-      if (Offset > Marker || Begin == Marker - Offset)
-        break;
-      if (Scan->DirectTargets.contains(Marker - Offset)) {
-        Begin = Marker - Offset;
-        CalledGuard = true;
-        break;
-      }
-    }
-  }
+  // Unlabelled callees have a separate instruction proof
+  // (FollowsCalledTest). A nearby BL target is not a text label: even
+  // a test of an unrelated register could otherwise hide a real entry.
+  const va_t Begin = Next == Starts.begin() ? InvalidVA : *std::prev(Next);
   if (Begin == InvalidVA)
     return Standalone;
-  if (Scan && !CalledGuard && Next != Starts.end() &&
+  if (Scan && Next != Starts.end() &&
       switchLookupPAC(Img, Begin, Marker, *Next, MarkerWord))
     return InvalidVA;
   const auto Size = Marker - Begin;
@@ -193,13 +181,6 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
   if (const auto Data = Img.DataInCode.lower_bound(Begin);
       Data != Img.DataInCode.end() && *Data < Marker)
     return Standalone;
-  if (CalledGuard) {
-    const auto Delta = branch::a64ConditionalBranchDisplacement(
-        readLE<uint32_t>(Bytes + Size - 4));
-    if (!Delta || *Delta <= 4 ||
-        (Next != Starts.end() && uint64_t(*Delta) >= *Next - (Marker - 4)))
-      return Standalone;
-  }
   // BTI j is an indirect jump landing pad, not a separate call entry.
   if (readLE<uint32_t>(Bytes + Size - 4) == JumpLanding)
     return InvalidVA;
@@ -232,7 +213,7 @@ va_t kernelMarkerEntry(const BinaryImage &Img, va_t Marker, uint32_t MarkerWord,
       RecoverPrefix = false;
     }
   }
-  if (RecoverPrefix && !CalledGuard && MarkerWord != aarch64::kBTI_C)
+  if (RecoverPrefix && MarkerWord != aarch64::kBTI_C)
     return Begin;
   return Conditional ? InvalidVA : Standalone;
 }

@@ -581,6 +581,31 @@ TEST(AArch64FunctionDiscovery, KernelTestOfLoadedArgumentOwnsTheFrameSave) {
   EXPECT_TRUE(Detect(Load, 0x34001008).contains(20)); // beyond mapping
 }
 
+TEST(AArch64FunctionDiscovery, KernelCalledOutputClearGuardsTheFrameSave) {
+  // A flat EFI entry can clear an output parameter before testing a
+  // different input. The taken path returns without signing the link.
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto Detect = [&](uint32_t Clear, uint32_t Test, uint32_t Exit = kRet,
+                          uint32_t Second = kNop) {
+    return rawImageEntries({bl(0, 12), Second, kRet, Clear, Test, kPaciasp,
+                            kMovX0One, kAutiasp, Exit, kRet},
+                           0, Kernel);
+  };
+  constexpr uint32_t Clear = 0xB90000DF; // str wzr, [x6]
+  constexpr uint32_t Test = 0xB4000082;  // cbz x2, 32
+  const auto Entries = Detect(Clear, Test);
+  EXPECT_TRUE(Entries.contains(12));
+  EXPECT_FALSE(Entries.contains(20));
+  EXPECT_FALSE(Detect(0xF900001F, 0x35000087).contains(20)); // str xzr; cbnz
+  EXPECT_TRUE(Detect(0xB90000C2, Test).contains(20));        // stores w2
+  EXPECT_TRUE(Detect(0xB900011F, Test).contains(20));        // clears [x8]
+  EXPECT_TRUE(Detect(Clear, Test + 6).contains(20));         // tests x8
+  EXPECT_TRUE(Detect(Clear, Test, kNop).contains(20));
+  EXPECT_TRUE(Detect(Clear, Test, kRet, bl(4, 20)).contains(20));
+  Kernel->EmbeddedTextStarts = {20};
+  EXPECT_TRUE(Detect(Clear, Test).contains(20));
+}
+
 TEST(AArch64FunctionDiscovery, DirectCallToInteriorSwitchPrologue) {
   auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
   Kernel->EmbeddedTextStarts = {0, 16};

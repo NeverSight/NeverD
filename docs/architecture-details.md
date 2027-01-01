@@ -39442,6 +39442,13 @@ Edits to the site, storage or table invalidate this evidence. In a flat
 Image where code shares a page with kallsyms, the original arm is also
 instruction evidence, but only within the validated patch interval.
 
+An unlabelled direct callee can test an argument before saving LR.
+Proximity to the call target is not proof that the save belongs to it.
+For a byte load, the test must read the loaded W register. For a zero
+store through an argument, the test must read an incoming argument and
+jump straight to a plain link-register return. Neither pattern consumes
+an independently called or labelled save, or a BTI call landing pad.
+
 When a source selection omits an unnamed callee, a verified direct BL
 can request the same bounded body read as a named call. For a replacement
 instruction, match its physical offset and relocated target to the current
