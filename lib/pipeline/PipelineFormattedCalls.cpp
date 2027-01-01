@@ -682,9 +682,12 @@ staticPrintfArguments(const BinaryImage &Img, va_t Format) {
 
 // These are source hints only. The absence of other direct callers does
 // not establish an internal ABI, or exclude calls through function pointers.
-ObservedArguments observeDirectArguments(const BinaryImage &Img,
-                                         const std::vector<LowFunc> &Bodies,
-                                         const std::set<va_t> &Targets) {
+static std::set<va_t> observeDirectCalls(
+    const BinaryImage &Img, const std::vector<LowFunc> &Bodies,
+    const std::set<va_t> &Targets,
+    llvm::function_ref<bool(const LowFunc &, const LowBlock &, const LowOp &,
+                            const FamilyConstants &)>
+        Accept) {
   if (Targets.empty() || Img.Arch != Arch::X64 || !Img.isELF() ||
       Img.ExceptionMetadata.GoModule)
     return {};
@@ -748,7 +751,7 @@ ObservedArguments observeDirectArguments(const BinaryImage &Img,
     return {};
   Dec.readsWholeFunctions();
   CFGBuilder Builder;
-  ObservedArguments Result;
+  std::set<va_t> Result;
   for (auto &[Owner, Frame] : Pending) {
     auto &Sites = Frame.Sites;
     // An encoded displacement can be data inside another instruction.
@@ -769,12 +772,10 @@ ObservedArguments observeDirectArguments(const BinaryImage &Img,
                         !Op.NumInputs || !Op.Inputs[0].isConst() ||
                         Op.Inputs[0].Offset != Match->second)
                       return;
-                    auto &Values = Result[Match->second].emplace_back();
-                    for (uint64_t Reg : getTargetRegInfo(Img.Arch).IntParamRegs)
-                      if (auto Key = formatRegister(Img.Arch, Reg))
-                        if (const auto It = Constants.find(*Key);
-                            It != Constants.end() && It->second.size() == 1)
-                          Values.emplace(Reg, *It->second.begin());
+                    if (Accept(F, B, Op, Constants))
+                      Result.insert(Match->second);
+                    else
+                      Rejected.insert(Match->second);
                     Sites.erase(Match);
                   });
       }
@@ -789,6 +790,76 @@ ObservedArguments observeDirectArguments(const BinaryImage &Img,
   for (va_t Callee : Rejected)
     Result.erase(Callee);
   return Result;
+}
+
+// Keep this local to the first instruction. Later uses, implicit operands
+// and another call would all require more than a fall-through observation.
+static bool replacesResult(const LowFunc &F, const LowBlock &B,
+                           const LowOp &Call) {
+  if (!B.ExceptionalSuccs.empty())
+    return false;
+  llvm::ArrayRef<LowOp> Next =
+      llvm::ArrayRef(B.Ops).drop_front(&Call - B.Ops.data() + 1);
+  if (Next.empty() && B.Succs.size() == 1) {
+    const int Id = B.Succs.front();
+    if (static_cast<unsigned>(Id) >= F.Blocks.size() ||
+        F.Blocks[Id].StartAddr != B.EndAddr)
+      return false;
+    Next = F.Blocks[Id].Ops;
+  }
+  for (const auto &Op : Next) {
+    if (Op.Addr <= Call.Addr || Op.Addr != Next.front().Addr)
+      return false;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::LOAD:
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_SEXT:
+    case NdOp::INT_ADD:
+      break;
+    default:
+      return false;
+    }
+    for (unsigned I = 0; I < Op.NumInputs; ++I)
+      if (Op.Inputs[I].isReg() &&
+          gprFamilyOf(Arch::X64, Op.Inputs[I].Offset) == x86reg::RAX / 8)
+        return false;
+    if (Op.Output.isReg() && Op.Output.Offset == x86reg::RAX)
+      // EAX writes zero the whole upper half too.
+      return Op.Output.Size == 4 || Op.Output.Size == 8;
+  }
+  return false;
+}
+
+std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
+                                        const std::vector<LowFunc> &Bodies,
+                                        const std::set<va_t> &Targets) {
+  return observeDirectCalls(
+      Img, Bodies, Targets,
+      [](const LowFunc &F, const LowBlock &B, const LowOp &Op,
+         const FamilyConstants &) { return replacesResult(F, B, Op); });
+}
+
+ObservedArguments observeDirectArguments(const BinaryImage &Img,
+                                         const std::vector<LowFunc> &Bodies,
+                                         const std::set<va_t> &Targets) {
+  ObservedArguments Observed;
+  auto Complete = observeDirectCalls(
+      Img, Bodies, Targets,
+      [&](const LowFunc &, const LowBlock &, const LowOp &Op,
+          const FamilyConstants &Constants) {
+        auto &Values = Observed[Op.Inputs[0].Offset].emplace_back();
+        for (uint64_t Reg : getTargetRegInfo(Img.Arch).IntParamRegs)
+          if (auto Key = formatRegister(Img.Arch, Reg))
+            if (const auto It = Constants.find(*Key);
+                It != Constants.end() && It->second.size() == 1)
+              Values.emplace(Reg, *It->second.begin());
+        return true;
+      });
+  std::erase_if(Observed, [&](const auto &Pair) {
+    return !Complete.contains(Pair.first);
+  });
+  return Observed;
 }
 
 void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F) {

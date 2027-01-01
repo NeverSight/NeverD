@@ -34,6 +34,12 @@ address computed from the PC. The CFG builder also checks the producer in
 the current block before emitting a direct tail call. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
+In ARM state, a comparison immediately followed by `ldrls pc, [pc, Rn, lsl #2]`
+or `addls pc, pc, Rn, lsl #2` can select cases from an inline table. The first
+reads addresses as data. The second jumps to branch instructions. NeverD
+checks the comparison, default branch and every slot in fixed cartridge
+bytes before resolving these cases.
+
 The [Game Pak I/O port](https://rust-console.github.io/gbatek-gbaonly/#gba-cart-io-port-gpio)
 can override data reads at `0x080000c4` through `0x080000c9`. The file bytes
 remain available for inspection and instruction decoding. A read overlapping
@@ -62,6 +68,10 @@ For a recognized cartridge or multiboot image, both C backends and the fast
 listing keep accesses to known device addresses `volatile`. This includes
 reads whose results are discarded and consecutive reads at the same address.
 For example, two samples of `KEYINPUT` at `0x04000130` can differ.
+An access to an entire known register retains the numeric address alongside
+a name such as `REG_KEYINPUT` or `REG_FIFO_A`. A word spanning both
+`KEYINPUT` and `KEYCNT`, a mode-dependent serial data register or a
+dynamic selection between registers keeps only its address expression.
 
 The address check covers the I/O register block, internal memory control
 and its mirrors, the BIOS interrupt flag and handler words in on-chip work
@@ -69,12 +79,14 @@ RAM, cartridge GPIO in all three ROM windows, and the 64 KiB save window
 at `0x0e000000`. These ranges follow the
 [GBATEK memory map and register descriptions](https://rust-console.github.io/gbatek-gbaonly/).
 
-The check follows a single chain of 32-bit constants, copies, constant
-offsets and aligned reads from immutable literal pools. An unknown pointer
-or a load from writable RAM alone cannot identify a device. The fast listing
-uses constant addresses from its own evaluator. Each read is a separate
-statement, even if its result is unused. The target environment supplies the
-device behavior.
+The check follows constants, copies, masked offsets, shifts and aligned reads
+from immutable literal pools. When the high address byte is known and the
+possible byte range overlaps a device, the access remains observable. For
+example, a word load at `0x040000a0 + (r0 & 7)` can select either of two
+registers. Its address stays dynamic. An unknown pointer or a load from
+writable RAM alone cannot identify a device. Each read is a separate statement,
+even if its result is unused. The target environment supplies the device
+behavior.
 
 ## Multiboot programs in work RAM
 

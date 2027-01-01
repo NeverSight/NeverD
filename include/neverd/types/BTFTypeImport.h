@@ -110,6 +110,9 @@ llvm::Expected<std::shared_ptr<const BTFIntegerCallIndex>>
 indexEmbeddedBTFIntegerCalls(llvm::ArrayRef<uint8_t> Image,
                              unsigned PointerBytes);
 
+/// Includes duplicate FUNC names and external declarations.
+bool btfHasFunction(const BTFIntegerCallIndex &Index, llvm::StringRef Name);
+
 /// Number of ID slots in this validated table, including void at zero.
 size_t btfTypeCount(const BTFIntegerCallIndex &Index);
 

@@ -235,6 +235,8 @@ protected:
   void checkNestedMutex();
   void checkMutexRefusals();
   void checkPacketCursors();
+  void checkPacketCopy();
+  void checkPacketAttributes();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
@@ -306,6 +308,7 @@ protected:
   void checkX86CPUIds();
   void checkBitmapImports();
   void checkStringLengths();
+  void checkAttributeCopies();
   void checkListUpdates();
   void checkBrokenLists();
   void checkIdleTimers();
@@ -9782,6 +9785,46 @@ void LinuxKernelExecution::checkStringLengths() {
   }
 }
 
+TEST_P(LinuxKernelExecution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributeCopiesRespectExplicitLength) {
+  checkAttributeCopies();
+}
+
+void LinuxKernelExecution::checkAttributeCopies() {
+  const std::string Options =
+      R"(,"symbol":"guest_attribute_copies","arguments":[)";
+  for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_memcpy"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_strscpy"), "0x4");
+    EXPECT_EQ(Calls->getString("nla_strlcpy"), "0x3");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "negative nla_memcpy"},
+                           {"3", "kernel warning"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "destination is not writable"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("strings-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+}
+
 TEST_P(LinuxKernelExecution, StringHelpersUseKernelByteAndPointerRules) {
   for (auto Fixture : {"strings-O0.ko", "strings-O2.ko"}) {
     SCOPED_TRACE(Fixture);
@@ -10042,6 +10085,79 @@ void LinuxKernelExecution::checkPacketCursors() {
   }
 }
 
+TEST_P(LinuxKernelExecution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+TEST_P(LinuxI386Execution, PacketCopyUsesHeadroomAndTheLinearPrefix) {
+  checkPacketCopy();
+}
+
+void LinuxKernelExecution::checkPacketCopy() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene =
+        create(Fixture, std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                            R"(,"symbol":"guest_packet","arguments":[9])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    // Three full headers, three length-only checks and 11 bytes each way.
+    EXPECT_EQ(O.getString("helper_bytes"), Small ? "0x6A" : "0x82");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("skb_copy_bits"), "0x6");
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+void LinuxKernelExecution::checkPacketAttributes() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  auto Options = std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                 R"(,"symbol":"guest_attributes","arguments":[)";
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_put"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_put_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_put_nohdr"), "0x2");
+    EXPECT_EQ(Calls->getString("nla_reserve"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_reserve_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_reserve_nohdr"), "0x1");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "attribute length"},
+                           {"3", "source is not readable"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "linear sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketCursorRejectsIncompleteOrInvalidState) {
   checkPacketCursorRefusals();
 }
@@ -10059,7 +10175,12 @@ void LinuxKernelExecution::checkPacketCursorRefusals() {
                            {"5", "linear sk_buff"},
                            {"6", "length overflow"},
                            {"7", "invalid sk_buff address"},
-                           {"8", "data_len exceeds len"}}) {
+                           {"8", "data_len exceeds len"},
+                           {"10", "headroom"},
+                           {"11", "fragmented data"},
+                           {"12", "nonnegative int lengths"},
+                           {"13", "overlapping skb_copy_bits"},
+                           {"14", "destination is not writable"}}) {
     SCOPED_TRACE(Mode);
     auto Scene =
         create("skb-O2.ko",

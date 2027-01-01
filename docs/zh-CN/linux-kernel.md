@@ -45,12 +45,14 @@ i386 的内核导出表可能没有函数长度。对[软件位计数函数](htt
 普通 `headers --json` 在 `linux_config.features` 中摘要列出架构、内存页、模块和调试相关选项。没有记录时省略 `linux_config`，损坏时返回 `linux_config.error`，不影响其他头信息。提取器验证标记、gzip 完整性、架构和存储方式，支持平坦的 arm64 镜像、ELF 的只读 `.rodata` 节，以及自报名称为 `configs` 且 `CONFIG_IKCONFIG=m` 的模块。压缩前后各限 2 MiB，选项上限为 65,536。该查询独立于装载和解码，也不会自动切换进程模型。
 
 - Android 启动镜像需包含 `ANDROID!` 标记、版本 0 到 4 的头和完整的非空内核。装载器忽略 ramdisk，不验证 AVB，不拆分 `vendor_boot`，也不把缺少内核的 `init_boot` 作为内核。
-- x86 的 bzImage 需有 Linux setup 头、加载到高地址的标志，以及 2.08 或更新的启动协议。装载器按协议提取内部 ELF，并根据装载段和可执行节把物理入口换算为虚拟地址。
+- x86 的 bzImage 需有 Linux setup 头、加载到高地址的标志，以及 2.08 或更新的启动协议。装载器按协议提取内部 ELF，并根据装载段和可执行节把物理入口换算为虚拟地址。一个可执行段可能同时映射只读数据。i386 和 x86-64 的填充边界与数据指针扫描会核对代码节，跳过已有函数符号、导入桩或展开记录覆盖的范围。
 - [统一内核镜像 UKI](https://uapi-group.org/specifications/specs/unified_kernel_image/) 需要唯一的、由文件提供的 `.linux` 节。装载器检查节范围和内核架构，支持独立或嵌套的 [arm64 EFI zboot](https://github.com/torvalds/linux/blob/v7.0/drivers/firmware/efi/libstub/zboot-header.S)。`linux_boot` 按实际层次给出 `unified_kernel_image` 和 `efi_zboot`。载荷偏移从原文件开头计算。装载器不运行固件、不验证签名、不挂载 initrd。
 - arm64 支持平坦的 Image 和带 EFI 入口的 Image。原始镜像地址、从 kallsyms 恢复的链接地址与设备启动后的实际地址需分开看。`headers --json` 在验证 Image 头后给出 `linux_arm64_image`，包括整数形式的 `text_offset`、`image_size`、`flags` 和解读后的 `endianness`、`near_dram_base`。仅在明确声明页大小时返回 `page_size`，值为 4096、16384 或 65536 字节。Android 启动头里的对齐值只描述外层容器。
 - 支持 gzip、bzip2、Linux 旧式 LZ4、Zstandard、XZ 和旧式 LZMA。[arm64 的 Image.bz2](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/boot/Makefile) 直接使用压缩流。[x86 的 bzImage](https://github.com/torvalds/linux/blob/v6.12/arch/x86/boot/compressed/Makefile) 采用 bzip2 时，还会核对 Kbuild 追加的解压长度。bzip2 要求可链接进共享库的静态库，配置时加 `-DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON` 可禁用。Zstandard、XZ 和旧式 LZMA 依赖构建时可用的库。仅使用 LLVM 的 Zstandard 解码路径需要已知解压长度。独立的压缩文件必须能识别为 arm64 Image 或带 Linux 模块元数据的可重定位 ELF。解压结果最多 512 MiB，解码器工作内存上限为 128 MiB。
 
 JSON 的 `linux_boot` 或 `linux_module` 给出压缩类型、存储载荷在原文件中的偏移和长度、解压后字节数及 SHA-256。原文件的 SHA-256 继续标识输入。分析和按虚拟地址读取使用内部镜像，不能按解压后的偏移直接修改外层文件。
+
+去掉符号表的 i386 和 x86-64 内核还可以通过 kallsyms 和只读 `.BTF` 节识别函数。名称在 kallsyms 中只能出现一次，类型须为 `T` 或 `t`，地址须位于文件提供的可执行 `.text` 节，BTF 中也须有唯一的同名函数定义。这能识别某些 GKI 版本中缺少跟踪标记的局部函数，例如 `put_dec_full8`。弱符号、重名标签、仅有声明的记录或损坏的表都不能提供这项证据。装载器保留原地址，不推断函数长度，也不增加模块导出。
 
 对于内含 ELF 的 x86 启动镜像和压缩内核模块，调试信息查找使用内层 ELF 的 DWARF、构建标识和 `.gnu_debuglink`。采用内嵌 DWARF 前，NeverD 会分别核对外层文件和解码后字节与加载时记录的摘要。分离调试文件可提供名称与行号，不能单独证明镜像内对象的范围。加上 `--no-debug` 可以跳过调试信息查找。
 
@@ -3963,7 +3965,7 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 ### 调整数据包缓冲区
 
-独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)只读写来宾内存中的 `struct sk_buff`。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。i386 的这四个字段都直接存放 32 位指针。遇到 `sk_buff_data_t` 时，准备脚本还会核对其底层类型。三种架构的配置中都填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
+独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)读写来宾内存中的 `struct sk_buff` 和线性数据。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。i386 的这四个字段都直接存放 32 位指针。遇到 `sk_buff_data_t` 时，准备脚本还会核对其底层类型。三种架构的配置中都填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
 
 下面的布局适用于仓库生成的 `X64-skb-O2.ko` 和 `AArch64-skb-O2.ko`。任选一份绑定为 `demo`。`guest_packet` 会核对返回指针、相邻字节、超长请求和带分片缓冲区的线性前缀，成功时返回 `0x2A`。
 
@@ -3988,7 +3990,34 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 换成 `I386-skb-O2.ko` 时，将 `size` 设为 192，其余字段按上例顺序依次填入 84、88、160、164、168 和 172。其他模块需按各自的构建核对。
 
-报告包含布局、调用次数和计入预算的头部字节数。字段关系不一致、空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。助手仅移动游标，不复制负载、不管理分片存储，也不发送网络数据。
+将上例的 `arguments` 改为 `[9]` 可检查 [`skb_copy_bits`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2776-L2866)。该用例从线性数据和头部预留区复制到单独的来宾缓冲区。偏移是相对 `data` 的有符号整数，负偏移最远可到 `head`。非空复制的结束位置最多到 `tail`。范围超过数据包总长时返回 `-EFAULT`，不写入目标。范围有效且长度为零时不访问负载。成功返回零，保留原有游标。
+
+报告包含布局、调用次数和计入预算的头部字节数。每复制一字节负载，计一次读取和一次写入。字段关系不一致、游标空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。读取分片内容、源与目标重叠、读取 `head` 之前的字节或长度超出非负有符号 32 位范围时也会停止执行。所有读写都限定在来宾内存中。
+
+### 追加 Netlink 属性
+
+在[数据包缓冲区示例](#调整数据包缓冲区)中改用 `"symbol":"guest_attributes"` 和 `"arguments":[0]`，即可在 i386、x86-64 和 arm64 上核对六个[属性函数](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)。用例验证数据包长度、尾部位置、标志、填充和剩余容量，成功时返回 42。
+
+| 导入函数 | 成功时的结果 | 空间不足 |
+| --- | --- | --- |
+| `nla_put`、`nla_put_64bit` | 将负载复制到属性头后，返回零 | `-EMSGSIZE` |
+| `nla_put_nohdr` | 直接复制负载，返回零 | `-EMSGSIZE` |
+| `nla_reserve`、`nla_reserve_64bit` | 写入属性头，保留原有负载字节，返回属性头地址 | 空指针 |
+| `nla_reserve_nohdr` | 清零整个预留区，返回起始地址 | 空指针 |
+
+属性头由两个小端 16 位字段组成，依次是包含头部的长度和类型的低 16 位。每次追加都按四字节对齐并清零填充区。[x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig) 和 [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig) 都选择 `HAVE_EFFICIENT_UNALIGNED_ACCESS`，因此 [64 位负载变体](https://github.com/torvalds/linux/blob/v6.12/include/net/netlink.h) 使用相同的对齐方式。
+
+带分片的包按零剩余空间处理。空间不足时不改包，也不读取源负载。零字节无头追加要求线性包。不支持的长度、输入与输出重叠或无法访问的内存会使调用停止。元数据与属性字节一起提交，只在来宾内存中构造消息。
+
+### 读取 Netlink 属性
+
+用 `I386-strings-O2.ko`、`X64-strings-O2.ko` 或 `AArch64-strings-O2.ko` 调用 `guest_attribute_copies`，参数为零。用例检查二进制和字符串复制，成功返回 42。这些独立模块导入函数读取来宾四字节 `nlattr` 头中的长度，无需配置包布局。
+
+- [`nla_memcpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L779-L798) 取负载长度和请求字节数的较小值进行复制，返回实际复制的字节数，不计补零部分。
+- [`nla_strscpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L716-L755) 成功时返回源长度，截断或容量为零时返回 `-E2BIG`。容量超过 65,535 时，在内核会发出警告的位置停止执行。
+- 旧版 [`nla_strlcpy`](https://github.com/torvalds/linux/blob/v5.10/lib/nlattr.c#L670-L697) 在容量不足时仍返回源长度。
+
+两个字符串函数只扣除一个末尾 NUL，保留中间的 NUL。容量大于零时会留出终止字节。三个函数都会把目标区域的剩余部分补零。长度无效、负载与目标重叠、内存不可访问或助手字节预算耗尽时，调用停止。
 
 ### 将缓冲区加入和移出队列
 
@@ -5134,6 +5163,13 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
 ```
 
+同时指定 `--backend` 和 `--decimal`，脚本会在 i386、x86-64 或 arm64 镜像中按名称调用 `num_to_str`。24 个无符号 64 位输入覆盖十进制每八位分组和 32 位边界附近的数值。每个输入搭配六种容量和字段宽度组合，逐字节核对前导空格、数字、两侧保护区和返回长度，并检查末尾未写入 NUL。容量不足时必须返回零且缓冲区保持原样。`decimal.num_to_str` 统计全部 144 次调用。缺少该符号时检查失败。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --decimal /images/kernel
+```
+
 同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
 
 ```sh
@@ -5160,8 +5196,10 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd --decompile --backend unicorn Image boot.img vmlinuz
 ```
 
-`--decompile` 会比较按导出名和地址生成的 `int_sqrt` 控制流图，在 `cfg_blocks` 中报告基本块数，并检查普通、LLVM 和 Fast 输出是否都有单参数的 `int_sqrt` 定义和值返回语句。`decompile_bytes`、`llvm_bytes` 和 `fast-decompile_bytes` 分别记录输出字节数。这些源码检查不能证明算术结果等价。`--backend unicorn` 在 64 位来宾中调用 `int_sqrt(1764)` 并校验结果为 42。只做静态检查或分析 i386 镜像时，省略 `--backend`。
+`--decompile` 会比较按导出名和地址生成的 `int_sqrt` 控制流图，在 `cfg_blocks` 中报告基本块数，并检查普通、LLVM 和 Fast 输出是否都有单参数的 `int_sqrt` 定义和值返回语句。`decompile_bytes`、`llvm_bytes` 和 `fast-decompile_bytes` 分别记录输出字节数。这些源码检查不能证明算术结果等价。`--backend` 在来宾中调用 `int_sqrt(1764)` 并校验结果为 42。i386 使用 `--backend unicorn`。只做静态检查时省略 `--backend`。
+
+执行 arm64 镜像时，`shadow_call_stack` 报告是否启用影子调用栈。内嵌配置有 `CONFIG_SHADOW_CALL_STACK=y` 时，脚本提供独立影子栈并检查 X18 在返回时是否恢复。其他内核可能把 X18 当作临时寄存器。若已知目标启用了影子栈但镜像缺少这项配置，可在 `--backend` 后加上 `--shadow-call-stack`。显式禁用影子栈的镜像和其他架构会拒绝此选项。
 
 使用 `--mount-options --backend unicorn` 时，脚本在来宾内存里建立独立的选项表，调用镜像中的 `match_token` 和 `match_int`。两个符号都要能按名称解析。检查包括三个子串的起止地址、匹配到一半时留下的范围、默认标记，以及子串边界外多出的数字。`mount_options.match_int` 记录有符号返回码。对比 `bytes_23` 和 `bytes_24` 可以看到第 24 字节是否使转换返回 `-ERANGE`（`-34`）。如果五次都返回 `-ENOMEM`（`-12`），脚本会核对输出区保持原样。这只说明隔离调用无法完成分配，不能据此判断设备启动后的可用内存。
 
-若目标镜像能按名称解析 `kstrtoull`、`kstrtoint`、`kstrtobool`，可在 `--backend unicorn` 后加上 `--parameters`。脚本会调用真实函数，核对返回码及输出缓冲区内的全部 16 个字节。`parameters.boolean_inputs` 分别报告目标是否接受 `true`、`false`、`enable`、`disable`。arm64 探针使用 16 KiB 全零任务区和独立影子栈。
+若目标镜像能按名称解析 `kstrtoull`、`kstrtoint`、`kstrtobool`，可在 `--backend unicorn` 后加上 `--parameters`。脚本会调用真实函数，核对返回码及输出缓冲区内的全部 16 个字节。`parameters.boolean_inputs` 分别报告目标是否接受 `true`、`false`、`enable`、`disable`。arm64 探针使用 16 KiB 全零任务区。

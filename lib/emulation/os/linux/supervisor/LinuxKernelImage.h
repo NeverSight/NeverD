@@ -813,8 +813,9 @@ struct KernelServices {
                              llvm::StringRef Name, uint64_t Address,
                              uint64_t Timeout);
   llvm::Expected<uint64_t> socketBufferCall(ExecutionBackend &CPU,
+                                            const IntegerABI &ABI,
                                             llvm::StringRef Name,
-                                            uint64_t Address, uint32_t Count);
+                                            llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> socketQueueCall(ExecutionBackend &CPU,
                                            llvm::StringRef Name, uint64_t Head,
                                            uint64_t Packet);

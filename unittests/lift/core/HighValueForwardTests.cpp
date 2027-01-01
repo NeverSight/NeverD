@@ -1406,6 +1406,109 @@ int main(void) {
   EXPECT_EQ(llvm::StringRef(Print(F)).count("neverd_check_stack_guard("), 0u);
 }
 
+TEST(HighValueForward, RangeChecksKeepTheLoadBehindTheFirstTest) {
+  auto Base = HighExpr::makeLoad(input(), NdType::makeInt(8, true));
+  auto F = function("checked_end",
+                    {when(op(NdOp::INT_EQUAL, input(), constant(0), true),
+                          {result(constant(-1))}),
+                     assign(local(1), Base),
+                     assign(local(2), op(NdOp::INT_ADD, local(1), constant(7))),
+                     when(op(NdOp::INT_LESS, constant(60), local(2), true),
+                          {result(constant(-1))}),
+                     result(op(NdOp::INT_XOR, local(1), local(2)))});
+  HighSourceMap Sources;
+  for (unsigned I = 0; I < 4; ++I) {
+    auto &S = F.Body[I];
+    S.Addr = 0x1000 + 4 * I;
+    Sources.push_back(observeHighStatement(F.Entry, {S.Addr, 1}, S));
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto Source = emit({F}, Arch::X64, &Map);
+  for (unsigned I = 0; I < 4; ++I) {
+    bool Found = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &O : A.Occurrences)
+        Found |= O.Address == F.Body[I].Addr && A.Span.End > A.Span.Begin;
+    EXPECT_TRUE(Found) << I;
+  }
+  const auto At = Source.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  const auto Body = Source.substr(At);
+  SCOPED_TRACE(Body);
+  EXPECT_NE(Body.find(" || "), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(Body).count("if ("), 1u);
+  compileAndRun(Source + R"(
+int main(void) {
+  uint64_t v = 54;
+  if (checked_end(0) != (uint64_t)-1) return 1;
+  if (checked_end((uintptr_t)&v) != (uint64_t)-1) return 2;
+  v = 53;
+  return checked_end((uintptr_t)&v) != (53 ^ 60);
+}
+)");
+  F.Body[1].KeepsName = true;
+  EXPECT_EQ(emit({F}).find(" || ", At), std::string::npos);
+  F.Body[1].KeepsName = false;
+  F.Body[3].Body.front().RetVal = constant(-2);
+  EXPECT_EQ(emit({F}).find(" || ", At), std::string::npos);
+}
+
+TEST(HighValueForward, AFixedWalkKeepsTheLastSlotResult) {
+  auto Arr = local(1), Cur = local(2), Next = local(3), Value = local(4);
+  auto Step = assign(Next, op(NdOp::INT_ADD, Cur, constant(8)));
+  auto Read = assign(Value, HighExpr::makeLoad(Cur, NdType::makeInt(8, true)));
+  auto Update =
+      when(op(NdOp::INT_NOTEQUAL, Value, constant(0), true),
+           {assign(Value, op(NdOp::INT_ADD, Value, constant(1))),
+            store(op(NdOp::INT_SUB, Next, constant(8)), constant(0))});
+  auto Exit = when(
+      op(NdOp::INT_EQUAL, Next, op(NdOp::INT_ADD, Arr, constant(24)), true),
+      {result(Value)});
+  auto F = function("walk", {assign(Arr, input()), assign(Cur, Arr),
+                             loop(constant(1), {Step, Read, Update, Exit,
+                                                assign(Cur, Next)})});
+  F.Body.back().Body[3].Addr = 0x1010;
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1010, 1}, F.Body.back().Body[3])};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto At = C.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  SCOPED_TRACE(C.substr(At));
+  const auto Header = C.find("for (", At);
+  EXPECT_NE(Header, std::string::npos);
+  bool Mapped = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences)
+      Mapped |= Occurrence.Address == 0x1010 && A.Span.Begin <= Header &&
+                A.Span.End > Header;
+  EXPECT_TRUE(Mapped);
+  compileAndRun(C + R"(
+int main(void) {
+  int64_t slots[] = {1, 0, 9, 41};
+  if (walk((uintptr_t)slots) != 10 || slots[0] || slots[2] || slots[3] != 41) return 1;
+  slots[1] = 8;
+  return walk((uintptr_t)slots) != 0 || slots[1] || slots[3] != 41;
+}
+)");
+  auto &Body = F.Body.back().Body;
+  auto &Action = Body[2].Body;
+  Action.front().Dst = Next;
+  EXPECT_EQ(emit({F}).find("for (", At), std::string::npos);
+  Action.front().Dst = Value;
+  const auto Saved = Action.front().Val;
+  Action.front().Val = HighExpr::makeCall("i", 0x3000, {Value});
+  Action.front().Val->Type = Value->Type;
+  EXPECT_EQ(emit({F}).find("for (", At), std::string::npos);
+  Action.front().Val = Saved;
+  auto &Test = Body[3];
+  Test.Cond =
+      op(NdOp::INT_EQUAL, Next, op(NdOp::INT_ADD, Arr, constant(25)), true);
+  EXPECT_EQ(emit({F}).find("for (", At), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

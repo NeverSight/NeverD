@@ -7776,6 +7776,16 @@ at every normal return. An unknown exit, a byte patch or a different
 return value prevents the proof. It applies only to the forwarding
 transfer, not to ordinary calls, and adds no function to the selection.
 
+For a guarded call the two incoming values can instead be the zero
+that skipped the call and the zero that stopped its callee. Require
+a tested zero-extended load on the bypass and a complete, tested
+call result at the other definition's sole exit. A comparison of just
+part of that result is insufficient. Infer no source result only when
+there are direct callers and all the observed sites replace the whole
+register before reading it. An export, evidence of a read, a typed
+result or an unresolved site prevents that inference. This does not
+prove a private ABI or change the native result.
+
 On that same route, a function returning the result of a single imported
 routine on every path can inherit its declared 32-bit integer result.
 The return register is wider than the value it carries. Require direct
@@ -27065,6 +27075,20 @@ Likewise, show a timeout separately from a masked status test on an
 already captured sample. Keep the read in place, even on the timeout path.
 Never split an eager bitwise operator this way.
 
+HighC can join two checks that return the same literal status around
+a load and a scalar update. Keep both assignments in order on the right
+of `||`: their names can still be read after the second check. A failed
+first check must not touch memory. Keep separate tests for distinct
+return values, addressable storage, alternate entries or exception paths.
+
+For a postincrement walk over fixed-width slots, a final equality with
+base plus a constant span can establish a trip count. Require a positive
+exact multiple of the slot width, a private invariant base and an
+unchanged step. Compute each slot address at the original unsigned width,
+including wraparound. Keep reads, updates and any clearing store on their
+original paths, and return the last value even when the final slot is
+empty. Do not introduce a loop index that shadows an existing name.
+
 At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
@@ -33062,6 +33086,13 @@ ellipsis occupies a separate record with type ID zero. A test of an
 incoming register outside those arguments rules out the declaration.
 This includes a test just after a landing pad or an access that preserves
 all argument registers.
+An arm64 KVM host name can share its address with a linker alias.
+Accept exactly two strong text labels, the host and `__kvm_nvhe_`
+followed by the same name. Both spellings must occur only there.
+Only the host may have a BTF function, and it must pass the usual
+scalar declaration and entry checks. Apply the type at that address
+after other bindings, without using it to type additional bodies.
+
 An unused parameter alone gives no such evidence. The complete byte type
 `signed char` keeps its explicit sign in older tables without encoding
 flags. Pointers carry no inferred record layout. MedIR expands these

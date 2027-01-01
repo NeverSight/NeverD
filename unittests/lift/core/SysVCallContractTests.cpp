@@ -656,6 +656,167 @@ TEST(SysVCallContract, TheMessageAndItsSubstitutionHaveSeparateEvidence) {
   }
 }
 
+TEST(SysVCallContract, AGuardedDrainNeedsItsCallersToDiscardTheResult) {
+  enum Case {
+    Ignored,
+    Observed,
+    Uncalled,
+    Exposed,
+    Partial,
+    Literal,
+    Nonzero,
+    Mixed,
+    Spilled,
+    OtherSlot,
+    NarrowTest,
+    Selected
+  };
+  constexpr va_t Guard = Text + 0x40, Drain = Text + 0x80, Step = Text + 0xC0;
+  for (auto Kind : {Ignored, Observed, Uncalled, Exposed, Partial, Literal,
+                    Nonzero, Mixed, Spilled, OtherSlot, NarrowTest, Selected}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    std::vector<uint8_t> Code(0x100, 0xCC);
+    std::vector<uint8_t> Body = {0x55, 0x48, 0x89, 0xE5, 0x0F, 0xB6, 0x05};
+    llvm::append_range(Body, rel32(Guard + 11, Text + 0xf0));
+    llvm::append_range(
+        Body, std::initializer_list<uint8_t>{0x84, 0xC0, 0x74, 5, 0xE8});
+    llvm::append_range(Body, rel32(Guard + 20, Drain));
+    llvm::append_range(Body, std::initializer_list<uint8_t>{0x5D, 0xC3});
+    put(Code, Guard, Body);
+    if (Kind == Literal)
+      put(Code, Drain, {0x31, 0xC0, 0xC3});
+    else {
+      Body = {0x55, 0x48, 0x89, 0xE5, 0xE8};
+      llvm::append_range(Body, rel32(Drain + 9, Step));
+      if (Kind == Spilled || Kind == OtherSlot) {
+        uint8_t Offset = Kind == Spilled ? 0xF8 : 0xF0;
+        llvm::append_range(Body, std::initializer_list<uint8_t>{
+                                     0x48, 0x89, 0x45, 0xF8, // mov [rbp-8],rax
+                                     0x48, 0x83, 0x7D, Offset,
+                                     0, // cmp [rbp+offset],0
+                                     0x75, 0xF0, 0x5D, 0xC3});
+      } else {
+        uint8_t Jump = Kind == Nonzero ? 0x74 : 0x75;
+        uint8_t Prefix = Kind == NarrowTest ? 0x90 : 0x48;
+        llvm::append_range(
+            Body, std::initializer_list<uint8_t>{Prefix, 0x85, 0xC0, Jump, 0xF6,
+                                                 0x5D, 0xC3});
+      }
+      put(Code, Drain, Body);
+    }
+    put(Code, Step, {0x48, 0x89, 0xf8, 0xC3});
+    std::vector<std::pair<va_t, va_t>> Ranges;
+    if (Kind != Uncalled)
+      for (unsigned I = 0; I < 2; ++I) {
+        va_t Caller = Text + I * 0x20;
+        Body = {0x55, 0xE8};
+        llvm::append_range(Body, rel32(Caller + 6, Guard));
+        if (Kind == Observed && I)
+          llvm::append_range(Body, std::initializer_list<uint8_t>{0x84, 0xC0});
+        if (Kind == Partial && I)
+          llvm::append_range(Body, std::initializer_list<uint8_t>{0xB0, 1});
+        else
+          llvm::append_range(Body,
+                             std::initializer_list<uint8_t>{0xB8, 1, 0, 0, 0});
+        llvm::append_range(Body, std::initializer_list<uint8_t>{0x5D, 0xC3});
+        put(Code, Caller, Body);
+        if (Kind != Mixed || !I)
+          Ranges.emplace_back(Caller, Caller + Body.size());
+      }
+    auto Img = makeImportImage(
+        std::move(Code), {{Guard, "guard"}, {Drain, "drain"}, {Step, "step"}},
+        {});
+    if (Kind == Exposed)
+      Img.Exports.emplace_back().Addr = Guard;
+    for (auto [Begin, End] : Ranges) {
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.Encoding = ExceptionEncoding::DwarfFDE;
+      EH.CodeRange = {Begin, End};
+    }
+    Img.ExceptionMetadata.rebuildIndex();
+    EmptyDebug Debug;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Guard};
+    if (Kind == Selected)
+      Options.OnlyFunctionEntries.insert(Drain);
+    const auto R = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), Kind == Selected ? 2u : 1u);
+    const auto It = llvm::find_if(
+        R.MedFuncs, [&](const MedFunc &F) { return F.Entry == Guard; });
+    ASSERT_NE(It, R.MedFuncs.end());
+    EXPECT_EQ(It->ReturnsNoValue,
+              Kind == Ignored || Kind == Spilled || Kind == Selected);
+  }
+}
+
+TEST(SysVCallContract, ComparedByteNeedsCallerExtension) {
+  enum Example {
+    DistinctBytes,
+    WideInput,
+    UnknownInput,
+    SameByte,
+    ExtendInBody,
+    Unobserved
+  };
+  for (Example Kind : {DistinctBytes, WideInput, UnknownInput, SameByte,
+                       ExtendInBody, Unobserved}) {
+    SCOPED_TRACE(int(Kind));
+    constexpr va_t Compare = Text + 0x90;
+    std::vector<uint8_t> Code(0xC0, 0xCC);
+    std::vector<uint8_t> Body = {0x40, 0x38, 0x37,  // cmp [rdi],sil
+                                 0x0F, 0x94, 0xC0,  // sete al
+                                 0x0F, 0xB6, 0xC0}; // movzx eax,al
+    if (Kind == ExtendInBody)
+      llvm::append_range(Body, std::initializer_list<uint8_t>{
+                                   0x40, 0x0F, 0xBE, 0xCE, // movsx ecx,sil
+                                   0x01, 0xC8});           // add eax,ecx
+    Body.push_back(0xC3);
+    put(Code, Compare, Body);
+    std::vector<std::pair<va_t, va_t>> Ranges;
+    if (Kind != Unobserved)
+      for (unsigned I = 0; I < 2; ++I) {
+        va_t Caller = Text + 0x20 * I;
+        Body = {0x48, 0x83, 0xEC, 8};
+        if (!I || Kind != UnknownInput) {
+          uint8_t Value = !I || Kind == SameByte ? 0x7C : 0xFD;
+          uint8_t High = I && Kind == WideInput;
+          llvm::append_range(
+              Body, std::initializer_list<uint8_t>{0xBE, Value, High, 0, 0});
+        }
+        Body.push_back(0xE8);
+        llvm::append_range(Body, rel32(Caller + Body.size() + 4, Compare));
+        llvm::append_range(
+            Body, std::initializer_list<uint8_t>{0x48, 0x83, 0xC4, 8, 0xC3});
+        put(Code, Caller, Body);
+        Ranges.emplace_back(Caller, Caller + Body.size());
+      }
+    auto Img =
+        makeImportImage(std::move(Code), {{Compare, "compares_byte"}}, {});
+    for (auto [Begin, End] : Ranges) {
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.Encoding = ExceptionEncoding::DwarfFDE;
+      EH.CodeRange = {Begin, End};
+    }
+    Img.ExceptionMetadata.rebuildIndex();
+    EmptyDebug Debug;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Compare};
+    auto R = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.HighFuncs.size(), 1u);
+    const auto &F = R.HighFuncs.front();
+    ASSERT_EQ(F.Params.size(), 2u);
+    ASSERT_TRUE(F.Params[1].Type);
+    EXPECT_EQ(F.Params[1].Type->Kind, NdTypeKind::Int);
+    EXPECT_EQ(F.Params[1].Type->Size, Kind == DistinctBytes ? 1u : 4u);
+  }
+}
+
 TEST(SysVCallContract, LinuxSyscallImportsKeepTheirStackArgumentWhenRead) {
   class Declared final : public NullDebugContext {
     std::optional<FunctionSym>

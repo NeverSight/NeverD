@@ -171,8 +171,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
-  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
-                      Name == "skb_pull" || Name == "skb_trim";
+  const bool Packet =
+      llvm::StringSwitch<bool>(Name)
+          .Cases(
+              {"skb_put", "skb_push", "skb_pull", "skb_trim", "skb_copy_bits"},
+              true)
+          .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
+                  "nla_reserve_64bit", "nla_reserve_nohdr"},
+                 true)
+          .Default(false);
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
@@ -199,6 +206,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "memcmp",     "strcmp",   "strncmp",        "memchr",
                    "memchr_inv", "strrchr",  "check_signature"},
                   true)
+           .Cases({"nla_memcpy", "nla_strscpy", "nla_strlcpy"}, true)
            .Cases({"rcu_barrier", "mmu_notifier_synchronize",
                    "vga_switcheroo_unregister_handler"},
                   true)
@@ -672,7 +680,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
   if (Packet) {
-    auto Result = socketBufferCall(CPU, Name, Args[0], uint32_t(Args[1]));
+    auto Result = socketBufferCall(CPU, ABI, Name, Args);
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));

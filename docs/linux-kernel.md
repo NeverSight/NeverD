@@ -83,7 +83,10 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   Linux setup header, high-load flag and boot protocol 2.08 or later. The
   protected payload's own offset and length select the ELF stream. Physical
   entry addresses are translated using the loaded segments and executable
-  section evidence.
+  section evidence. A single executable segment may also map read-only
+  data. On i386 and x86-64, padding and data-pointer scans check the code
+  section and skip ranges already claimed by function symbols, import
+  stubs or unwind records.
 * [Unified Kernel Images](https://uapi-group.org/specifications/specs/unified_kernel_image/)
   can supply a single file-backed `.linux` section. The loader validates
   its bounds and the inner architecture. It also accepts an
@@ -869,8 +872,17 @@ File patch overlays on the wrapper are rejected.
 
 Stripped x86 ELF recovery checks kallsyms token, index, marker, address and
 name streams together. Validated exports and independent instruction and
-section evidence distinguish callable entries from objects. Kernel exports
-come from ordered `__ksymtab` and `__ksymtab_gpl` records. For arm64 flat
+section evidence distinguish callable entries from objects. A stripped
+i386 or x86-64 kernel can also identify a function through one `T` or `t`
+label in file-backed executable `.text` and exactly one matching function
+definition in a read-only `.BTF` section. This covers local names such as
+`put_dec_full8` on GKI builds without profiling markers. Weak or repeated
+labels, declarations and malformed tables supply no such evidence. The
+loader keeps the original address and does not infer a body length or
+publish a new export.
+
+Kernel exports come from ordered `__ksymtab` and `__ksymtab_gpl` records.
+For arm64 flat
 images recovered boundary symbols locate those tables and their CRC arrays
 inside read-only storage. Some Linux 6.1 and later kernels include only
 text kallsyms. When the kernel version and read-only interval are known,
@@ -1873,7 +1885,9 @@ functions never service a call.
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
-| `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
+| `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
@@ -7067,10 +7081,72 @@ module, check the layout against its own build.
 * `skb_trim` shortens a linear buffer. A length at least as large as
   the current length leaves the buffer unchanged.
 
+To check [`skb_copy_bits`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2776-L2866)
+with the same fixture, change `arguments` to `[9]`. This copies from the
+linear prefix and from headroom into a separate guest buffer. The signed
+offset is relative to `data`. Negative offsets may reach `head`. A nonempty
+copy must end by `tail`, even when the packet has fragments. A range
+beyond the total length returns `-EFAULT` without touching the destination.
+An in-range zero-length call returns zero without accessing the payload.
+A successful copy returns zero and preserves both cursors.
+
 The report includes the supplied layout, call counts and charged header
-bytes. Invalid geometry, insufficient room, length overflow and shrinking
-a fragmented buffer stop the call. These helpers move cursors only. They
-do not copy payloads, manage fragment storage or send network traffic.
+bytes. Each copied payload byte costs one read and one write. Invalid
+geometry, insufficient cursor space, length overflow and shrinking a
+fragmented buffer stop the call. Copying fragment bytes, overlapping
+source and destination ranges, reading before `head` and lengths outside
+the nonnegative signed 32-bit range also stop execution. These helpers
+operate only on guest RAM.
+
+### Append Netlink attributes
+
+Use the [packet buffer example](#adjust-a-packet-buffer) with
+`"symbol":"guest_attributes"` and `"arguments":[0]`. The fixture exercises
+six [attribute helpers](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)
+on i386, x86-64 and arm64. It returns 42 after checking the packet length,
+tail, flags, padding and remaining capacity.
+
+| Import | Success | Insufficient room |
+| --- | --- | --- |
+| `nla_put`, `nla_put_64bit` | Copy the payload after the header and return zero | `-EMSGSIZE` |
+| `nla_put_nohdr` | Copy a raw payload and return zero | `-EMSGSIZE` |
+| `nla_reserve`, `nla_reserve_64bit` | Write the header, preserve the payload bytes and return the header address | Null |
+| `nla_reserve_nohdr` | Clear the entire reservation and return its start | Null |
+
+The four-byte header contains the little-endian length including the
+header, then the low 16 bits of the type. Each append rounds up to four
+bytes and clears padding. The [64-bit payload variants](https://github.com/torvalds/linux/blob/v6.12/include/net/netlink.h)
+use the same alignment because both [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig)
+and [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig)
+select `HAVE_EFFICIENT_UNALIGNED_ACCESS`.
+
+A fragmented packet has zero tailroom. A failed capacity check leaves the
+packet unchanged and does not read the source. A zero-byte raw append
+requires a linear packet. Unsupported lengths, overlapping input and output
+and inaccessible memory stop the call. Metadata and attribute bytes commit
+together. The guest only builds the message in memory.
+
+### Read a Netlink attribute
+
+Run `guest_attribute_copies` with argument zero in `I386-strings-O2.ko`,
+`X64-strings-O2.ko` or `AArch64-strings-O2.ko`. It returns 42 after
+checking binary and string copies. These standalone imports use the
+length in the guest's four-byte `nlattr` header and need no packet layout.
+
+* [`nla_memcpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L779-L798)
+  copies the smaller of the payload length and the requested count. It
+  returns the number copied, excluding any zero padding.
+* [`nla_strscpy`](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L716-L755)
+  returns the source length on success and `-E2BIG` on truncation or zero
+  capacity. A size over 65,535 stops execution at the kernel warning path.
+* The older [`nla_strlcpy`](https://github.com/torvalds/linux/blob/v5.10/lib/nlattr.c#L670-L697)
+  returns the source length even when the destination is too small.
+
+The string helpers exclude one trailing NUL from the source length,
+preserve embedded NULs and reserve space for a terminator whenever the
+capacity is positive. All three helpers zero-fill unused destination bytes.
+Invalid lengths, overlapping payload and destination ranges, inaccessible
+memory and an exhausted helper budget stop the call.
 
 ### Queue packet buffers
 
@@ -8608,10 +8684,16 @@ the block count in `cfg_blocks` and checks normal, LLVM and Fast output.
 Each must define `int_sqrt` with one parameter and return a value. The
 `decompile_bytes`, `llvm_bytes` and `fast-decompile_bytes` fields give the
 output sizes. These source checks do not establish arithmetic equivalence.
-With `--backend` it checks that a 64-bit guest returns 42 for
-`int_sqrt(1764)`. Omit `--backend` for
-static checks, including i386. The command exits unsuccessfully if any input
-fails.
+With `--backend` it checks that the guest returns 42 for `int_sqrt(1764)`.
+Use `--backend unicorn` on i386. Omit `--backend` for static checks.
+The command exits unsuccessfully if any input fails.
+
+For arm64 execution the verifier reports `shadow_call_stack`. It supplies
+private X18 stacks and checks their balance when the embedded configuration
+has `CONFIG_SHADOW_CALL_STACK=y`. Other builds may use X18 as a scratch
+register. If the build uses shadow stacks but the setting is missing, add
+`--shadow-call-stack` with `--backend`. An explicit disabled setting or a
+different architecture rejects this flag.
 
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd --decompile --backend unicorn Image boot.img vmlinuz
@@ -8645,6 +8727,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--decimal` with `--backend` to call `num_to_str` by name on i386,
+x86-64 or arm64. The verifier passes 24 unsigned 64-bit inputs, including
+values around multiples of eight decimal digits and the 32-bit boundary.
+For each input it checks six combinations of buffer size and field width.
+The comparison covers the return length, leading spaces, digits, untouched
+bytes on both sides and the absence of a trailing NUL. A short buffer must
+remain unchanged and return zero. `decimal.num_to_str` counts all 144 calls.
+An unresolved symbol fails the check.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --decimal /images/kernel
 ```
 
 Use `--tty-baud` with `--backend` to call the image's
@@ -8696,7 +8792,7 @@ three to be available by name. Each call checks the status and all 16
 bytes of an output buffer, including untouched bytes. The
 `parameters.boolean_inputs` result reports acceptance of `true`, `false`,
 `enable` and `disable` independently. The arm64 probe supplies a zeroed
-16 KiB current-task block and private shadow stacks.
+16 KiB current-task block.
 
 With `--mount-options --backend unicorn` the script builds a private guest
 table and calls the image's own `match_token` and `match_int`. Both symbols

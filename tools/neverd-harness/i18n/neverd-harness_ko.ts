@@ -8396,6 +8396,10 @@ Notes, scripts and reports appear here.</source>
         <translation>업데이트를 확인하는 중…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>NeverD 업데이트를 시작할 수 없습니다. 기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>받은 패키지: %1

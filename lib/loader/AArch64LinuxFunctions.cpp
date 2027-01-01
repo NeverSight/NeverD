@@ -123,6 +123,7 @@ struct DefinitionIndex {
     // Accepted directly from a unique strong text definition, before
     // applying any range-derived signature or following a public slot.
     bool Direct = false;
+    bool NVHEPair = false;
     uint32_t ID = 0;
   };
   std::shared_ptr<const types::BTFIntegerCallIndex> Types;
@@ -153,6 +154,7 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
   // share a prototype, never a FUNC. Use the dense ID for the first
   // text occurrence, leaving the read-only BTF index unchanged.
   std::vector<size_t> First(types::btfTypeCount(**Index), Count);
+  llvm::SmallDenseMap<uint32_t, size_t, 16> Aliases;
   const auto RecordUntyped = [&](size_t At, llvm::StringRef Text, bool Global) {
     const auto Entry = Kernel.EmbeddedTextStarts[At];
     const auto [Low, High] = Symbols.CFIJumpTable;
@@ -170,6 +172,21 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       uint32_t ID;
       const auto Name = types::btfDefinitionName(**Index, Text, &ID);
       if (!ID) {
+        // KVM_NVHE_ALIAS defines a prefixed linker symbol for a host
+        // function. A separate FUNC under that name rules out this proof,
+        // even if duplicates or linkage prevent using it as a definition.
+        auto Host = Text;
+        if (Host.consume_front("__kvm_nvhe_") && !Host.empty() &&
+            !Host.starts_with("__kvm_nvhe_") &&
+            !types::btfHasFunction(**Index, Text)) {
+          uint32_t HostID;
+          types::btfDefinitionName(**Index, Host, &HostID);
+          if (HostID) {
+            auto [It, Added] = Aliases.try_emplace(HostID, I);
+            if (!Added)
+              It->second = Count;
+          }
+        }
         RecordUntyped(I, Text, Global);
         return false;
       }
@@ -177,7 +194,7 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       if (Prior == Count) {
         Prior = I;
         if (Definitions[I].Name.empty())
-          Definitions[I] = {Name, Global, false, ID};
+          Definitions[I] = {Name, Global, false, false, ID};
       } else if (Prior != I) {
         // The repeated spelling no longer selects a BTF definition.
         // A sole global at either address still qualifies for the same
@@ -204,6 +221,10 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       return false;
     });
   }
+  for (const auto &[ID, At] : Aliases)
+    if (At != Count && First[ID] == At && Definitions[At].ID == ID &&
+        Kernel.EmbeddedTextNames->nvhePair(At, Definitions[At].Name))
+      Definitions[At].NVHEPair = true;
   return {std::move(*Index), std::move(Definitions), {}};
 }
 
@@ -2619,7 +2640,8 @@ public:
     if (!Cold || !Cold->Size || Cold->Size % 4 ||
         Cold->Size > InvalidVA - Cold->Addr || Image.IsRelocatable)
       return;
-    const auto [Name, Global, Direct, ID] = Definitions.Entries[Index - 1];
+    const auto [Name, Global, Direct, NVHEPair, ID] =
+        Definitions.Entries[Index - 1];
     const auto At = Definitions.ByAddress.find(Cold->Addr);
     const auto Limit = Kernel.EmbeddedTextStarts[Index];
     const auto End = Cold->Addr + Cold->Size;
@@ -3934,7 +3956,8 @@ public:
         !Region.Storage.empty() ||
         (!Region.Patches.empty() && Region.Patches.back().Site >= Entry - 4))
       return;
-    const auto [Name, Global, Direct, ID] = Definitions.Entries[Index];
+    const auto [Name, Global, Direct, NVHEPair, ID] =
+        Definitions.Entries[Index];
     const auto At = Entry - 4;
     if ((!Name.empty() && !Global && !E.Kernel.LocalTextStarts[Index]) ||
         E.reserved(At, Region) || Image.DataInCode.contains(At))
@@ -6379,6 +6402,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<LocalCall> LocalCalls;
   llvm::StringMap<DestinationReturn> Destinations;
   auto Definitions = embeddedDefinitions(Image, Symbols, Kernel, Copies);
+  ScalarDefinitions HostAliases;
   const auto CFI = Symbols.CFIJumpTable;
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
@@ -6652,6 +6676,17 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           const auto ID = readLE<uint32_t>(Image.readVA(Entry - 4, 4));
           KCFI.Consumers.emplace_back(ID, I);
         }
+      }
+      if (Binding.NVHEPair && Binding.Name == S.Name && FlatImage &&
+          !Implementation && !Image.IsRelocatable &&
+          Image.BytePatchRanges.empty() &&
+          S.Name.find_first_of(".$") == std::string::npos &&
+          !isSyscallWrapper(S.Name)) {
+        auto D = types::btfScalarDefinitionByID(*Definitions.Types, Binding.ID,
+                                                /*RegisterCount=*/8);
+        if (D && !contradictsEntryTest(Image, Kernel, I, First,
+                                       D->Parameters.size()))
+          HostAliases.emplace_back(Entry, std::move(*D));
       }
       if (Binding.Global && Binding.Name == S.Name &&
           isSyscallWrapper(S.Name)) {
@@ -6941,6 +6976,22 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         Masks, Evidence, Kernel, Symbols, Definitions, Declared, Groups,
         llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount),
         DataPatches);
+  // These declarations are local to their shared address. They must
+  // never establish types for other bodies or override prior evidence.
+  if (!HostAliases.empty()) {
+    auto &D = Kernel.ScalarDefinitions;
+    const size_t Before = D.size();
+    for (auto &Pair : HostAliases) {
+      auto Known = llvm::ArrayRef(D).take_front(Before);
+      auto It = llvm::lower_bound(
+          Known, Pair.first,
+          [](const auto &Row, va_t Address) { return Row.first < Address; });
+      if ((It == Known.end() || It->first != Pair.first) &&
+          !Kernel.RoutineABIs.contains(Pair.first))
+        D.push_back(std::move(Pair));
+    }
+    mergeDefinitions(D, Before);
+  }
   Splits.apply(Image);
   for (const auto &[Index, Size] : DeferredSizes)
     Image.Symbols[Index].Size = Size;

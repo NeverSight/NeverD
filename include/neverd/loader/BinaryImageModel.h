@@ -1342,6 +1342,10 @@ struct BinaryImage {
   /// even when file bytes are also available at the same address.
   bool mayAccessDeviceMemory(va_t Addr, uint64_t Width) const;
 
+  /// The register covered exactly by this access, or empty if the device,
+  /// width or register identity is unknown. This is a display name only.
+  llvm::StringRef deviceRegisterName(va_t Addr, uint64_t Width) const;
+
   /// Whether the \p Width bytes at \p Addr keep, once loading is done, what
   /// the loader left there: they lie in a read-only segment, in one the
   /// format makes read-only once relocated (Segment::ReadOnlyAfterRelocations),

@@ -17,6 +17,7 @@
 #include "neverd/lift/ARM/ARMLifter.h"
 
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <cstring>
 #include <optional>
@@ -32,9 +33,14 @@ namespace {
 bool needsAlignment(const ARMLifter &L, const cs_arm_op &Mem, unsigned Size) {
   if (!L.usesARM7DataAccesses() || Size == 1)
     return false;
-  // Literal loads use an already word-aligned PC.
-  return Mem.mem.base != ARM_REG_PC || Mem.mem.index != ARM_REG_INVALID ||
-         (static_cast<uint32_t>(Mem.mem.disp) & (Size - 1));
+  // The literal PC is word aligned. An index scaled by the access
+  // width preserves that alignment, including LDRLS pc,[pc,Rn,LSL #2].
+  if (Mem.mem.base != ARM_REG_PC ||
+      (static_cast<uint32_t>(Mem.mem.disp) & (Size - 1)))
+    return true;
+  return Mem.mem.index != ARM_REG_INVALID &&
+         (Mem.shift.type != ARM_SFT_LSL ||
+          Mem.shift.value < llvm::Log2_32(Size));
 }
 
 NdVar alignedAddress(ARMLifter::LiftState &S, NdVar Address, unsigned Size) {

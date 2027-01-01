@@ -237,6 +237,18 @@ class LightEntry(unittest.TestCase):
             # both ARM reads or both Thumb writes still hit a single port.
             ("10309fe5 011000e2 010093e7 013093e7 030040e0 1eff2fe1", 0x040000a1, 2),
             ("01208fe2 12ff2fe1 034b0121 01405a22 58525a52 03207047", 0x080000c4, 2),
+            # These masked offsets can select more than one bus address.
+            # Keep both reads or stores without choosing a register for them.
+            ("10309fe5 071000e2 010093e7 013093e7 030040e0 1eff2fe1", 0x040000a0, 2),
+            ("0c309fe5 071000e2 012093e7 0900a0e3 1eff2fe1", 0x040000a0, 1),
+            ("01208fe2 12ff2fe1 034b0321 01405a22 58525a52 03207047", 0x080000c4, 2),
+            ("10309fe5 071000e2 010093e7 013093e7 030040e0 1eff2fe1", 0x02000088, 0),
+            # Scaled ARM index across ordinary ROM and GPIO, then Thumb
+            # stores selected by the upper three bits of the argument.
+            ("10309fe5 011000e2 010193e7 012193e7 020050e0 1eff2fe1", 0x080000c0, 2),
+            ("01208fe2 12ff2fe1 034b410f 58503322 5a500520 7047c046", 0x040000a0, 2),
+            # A register alone does not identify the address space.
+            ("000091e5 1eff2fe1", 0x040000a0, 0),
             # Ordinary work RAM and the gap between the interrupt words.
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x02000088, 0),
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x03007ffa, 0),
@@ -251,6 +263,41 @@ class LightEntry(unittest.TestCase):
                     self.assertEqual(status, 0)
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
+
+    def test_cartridge_register_names_match_the_bus_access(self):
+        image = self.root / "register.bin"
+        read = "0c309fe5 b000d3e1 b010d3e1 010050e0 1eff2fe1"
+        word = "0c309fe5 000093e5 001093e5 010050e0 1eff2fe1"
+        for body, port, name, count in (
+            (read, 0x04000130, b"REG_KEYINPUT", 2),
+            ("0c309fe5 f000d3e1 f010d3e1 010050e0 1eff2fe1",
+             0x04000130, b"REG_KEYINPUT", 2),  # signed halfword reads
+            ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x04000006, b"REG_VCOUNT", 1),
+            ("0c309fe5 b000c3e1 b010c3e1 b000d3e1 1eff2fe1",
+             0x04000000, b"REG_DISPCNT", 3),
+            ("01208fe2 12ff2fe1 024b1860 19601868 7047c046",
+             0x040000a0, b"REG_FIFO_A", 3),
+            ("01208fe2 12ff2fe1 024b1880 19801888 7047c046",
+             0x0a0000c6, b"REG_GPIO_DIRECTION", 3),
+            # The bus reads the aligned word despite the odd input pointer.
+            (word, 0x040000d5, b"REG_DMA3SAD", 2),
+            (word, 0x04000130, None, 2),  # KEYINPUT and KEYCNT together
+            (read, 0x0400012a, None, 2),  # mode-dependent serial data
+            (read, 0x040003fe, None, 2),  # no known register
+            ("10309fe5 071000e2 010093e7 013093e7 030040e0 1eff2fe1",
+             0x040000a0, None, 2),  # either FIFO
+        ):
+            image.write_bytes(cartridge(bytes.fromhex(body) + port.to_bytes(4, "little")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(port=hex(port), args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0, text)
+                    self.assertEqual(text.count(b"volatile"), count, text)
+                    self.assertEqual(text.count(b"REG_"), count if name else 0, text)
+                    if name:
+                        self.assertEqual(text.count(name), count, text)
 
     def test_cartridge_signed_halfword_access(self):
         image = self.root / "signed.gba"
@@ -323,6 +370,44 @@ class LightEntry(unittest.TestCase):
                 self.assertNotIn(b"sub_80000d8", text.lower())
                 self.assertNotIn(b"0x80000d9", text.lower())
                 self.assertIn(b"80000c4", text.lower())
+
+    def test_cartridge_guarded_arm_tables(self):
+        # Only case zero reaches the BL, cases one and two share a target.
+        image = self.root / "cases.gba"
+        for jump, slots in [
+            ("00f19f97", "e8000008 f4000008 f4000008"),  # ldrls pc,[pc,r0,lsl #2]
+            ("00f18f90", "010000ea 030000ea 020000ea"),  # addls pc,pc,r0,lsl #2
+        ]:
+            data = cartridge(bytes.fromhex(
+                f"020050e3 {jump} 070000ea {slots} "
+                "10402de9 040000eb 1080bde8 140080e2 1eff2fe1 "
+                "0300a0e3 1eff2fe1 2a00a0e3 1eff2fe1"
+            ))
+            image.write_bytes(data)
+            with self.subTest(jump=jump):
+                status, text, _, _ = self.both("funcs", "--json", image)
+                self.assertEqual(status, 0)
+                self.assertIn(0x08000104, {int(f["addr"], 16) for f in json.loads(text)})
+            for command in [("fast-decompile",), ("decompile", "--language=c"),
+                            ("decompile", "--language=c", "--llvm")]:
+                with self.subTest(jump=jump, command=command):
+                    status, text, _, _ = self.both(*command, image)
+                    self.assertEqual(status, 0, text)
+                    self.assertIn(b"sub_8000104", text.lower())
+                    self.assertNotIn(b"__builtin_trap", text)
+                    self.assertNotIn(b"not followed", text)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertRegex(text.lower(), rb"return (0x2a|42);")
+
+            # A branch at 0xcc can enter the transfer with unrelated flags.
+            data[:4] = (0xea000031).to_bytes(4, "little")
+            data[0xcc:0xd0] = (0x0a000000).to_bytes(4, "little")
+            image.write_bytes(data)
+            with self.subTest(bypass=jump):
+                status, text, _, _ = self.both("fast-decompile", image)
+                self.assertEqual(status, 0, text)
+                self.assertNotIn(b"switch (", text)
+                self.assertIn(b"not followed", text)
 
     def test_cartridge_rotated_function_pointer(self):
         # ldr r3,[pc,#-23] loads the word at 0xc0 rotated right by 8.

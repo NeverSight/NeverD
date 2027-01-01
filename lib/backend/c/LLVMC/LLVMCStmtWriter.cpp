@@ -2270,6 +2270,22 @@ void LLVMCWriter::writeInstructionImpl(
     OS << "}\n";
     return;
   }
+  auto NoteRegister = [&](const llvm::Value *Address, llvm::Type *Type,
+                          std::string &Text) {
+    if (!Opts.EmitComments || !Opts.Image || !Opts.Image->ARMGameBoyAdvance ||
+        !Type->isIntegerTy())
+      return;
+    const auto *Cast = llvm::dyn_cast<llvm::ConstantExpr>(Address);
+    if (!Cast || Cast->getOpcode() != llvm::Instruction::IntToPtr)
+      return;
+    const auto *At = llvm::dyn_cast<llvm::ConstantInt>(Cast->getOperand(0));
+    if (!At || At->getValue().getActiveBits() > 64)
+      return;
+    const auto Bytes = CurMod->getDataLayout().getTypeStoreSize(Type);
+    const auto Reg = Opts.Image->deviceRegisterName(At->getZExtValue(), Bytes);
+    if (!Reg.empty())
+      Text += " /* " + Reg.str() + " */";
+  };
   // A scalar store through a pointer can be a fault-observable touch or the
   // write half of a machine bit update. Dropping volatile on the latter lets
   // the compiler narrow the write even if the load remained volatile.
@@ -2305,6 +2321,7 @@ void LLVMCWriter::writeInstructionImpl(
         OS << "*(" << Type << " volatile*)(";
       else
         OS << "*(volatile " << Type << "*)(";
+      NoteRegister(Address, Stored->getType(), AddressText);
       OS << AddressText << ") = " << integerPointerOperandStr(Stored) << ";\n";
       return;
     }
@@ -2379,6 +2396,8 @@ void LLVMCWriter::writeInstructionImpl(
          << ";\n";
       return;
     }
+    if (!Load->isAtomic())
+      NoteRegister(Address, Load->getType(), AddressText);
     const std::string Pointer = "(" + Type +
                                 (Load->isVolatile() ? " volatile" : "") +
                                 "*)(" + AddressText + ")";

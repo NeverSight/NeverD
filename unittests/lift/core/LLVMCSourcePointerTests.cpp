@@ -675,6 +675,113 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, HighCOrdersPointerLocalsAndMembersAsAddresses) {
+  // The record holds a pointer, but the comparison orders machine words.
+  // The earlier value must survive a call which changes the member.
+  const auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Reading", 16);
+  Record->FieldDisplayNames = {"count", "current"};
+  Record->FieldDisplayOffsets = {0, 8};
+  const auto Pointer = NdType::makePtr(NdType::makeInt(4));
+  Record->FieldDisplayTypes = {Word, Pointer};
+  PointerContext Debug;
+  auto &Advance = Debug.Functions[0x5000];
+  Advance.Addr = 0x5000;
+  Advance.Name = "advance_reading";
+  Advance.Params = {{"reading", NdType::makePtr(Record)}};
+  Advance.ReturnType = NdType::makeVoid();
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, bool Reverse,
+                     bool Capture, bool Narrow = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = Advance.Params;
+    Signature.Params.push_back({"limit", Word});
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = Entry;
+    F.Params = {{"arg0", Word}, {"arg1", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Field =
+        HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(8, 8));
+    auto Left = HighExpr::makeLoad(Field, Word);
+    Arg.Id = 1;
+    auto Right = HighExpr::makeVar(Arg, Word);
+    HighStmt Step, Return;
+    Step.Kind = StmtKind::Call;
+    Step.CallExpr = HighExpr::makeCall(Advance.Name, Advance.Addr, {Owner});
+    if (Capture) {
+      MedVar Saved = Arg;
+      Saved.Kind = MedVar::Temp;
+      HighStmt Save;
+      Save.Kind = StmtKind::Assign;
+      Save.Dst = HighExpr::makeVar(Saved, Pointer);
+      Save.Val = Left;
+      F.Body.push_back(Save);
+      Left = HighExpr::makeVar(Saved, Narrow ? NdType::makeInt(4) : Word);
+    }
+    if (Reverse)
+      std::swap(Left, Right);
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Step);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text =
+        "struct Reading { uint64_t count; int32_t *current; };\n";
+    Definitions.Records = Definitions.Tags = {{"Reading", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("below", 0x1000, NdOp::INT_LESS, false, true),
+       Compare("at_least", 0x2000, NdOp::INT_LESSEQUAL, true, false),
+       Compare("above_signed", 0x3000, NdOp::INT_SLESS, true, true),
+       Compare("at_most_signed", 0x4000, NdOp::INT_SLESSEQUAL, false, false),
+       Compare("low_word", 0x6000, NdOp::INT_SLESS, false, true, true)},
+      OS, Options, &Debug));
+  ASSERT_NE(Source.find("reading->current"), std::string::npos) << Source;
+  ASSERT_NE(Source.find("int32_t* t1"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void advance_reading(struct Reading *r) {
+  r->current = (int32_t *)~(uintptr_t)r->current;
+  ++r->count;
+}
+int main(void) {
+  const uint64_t words[] = {0, 1, UINT32_MAX, INT64_MAX, UINT64_C(1) << 63, UINT64_MAX};
+  for (unsigned i = 0; i < sizeof(words) / sizeof(*words); ++i) {
+    uint64_t a = words[i];
+    for (unsigned j = 0; j < sizeof(words) / sizeof(*words); ++j) {
+      uint64_t b = words[j];
+      struct Reading r = {0, (int32_t *)(uintptr_t)a};
+      if (below(&r, b) != (a < b) || at_least(&r, b) != (b <= a) ||
+          above_signed(&r, b) != ((int64_t)b < (int64_t)a) ||
+          at_most_signed(&r, b) != ((int64_t)a <= (int64_t)b) ||
+          low_word(&r, b) != ((uint32_t)a < (int64_t)b) || r.count != 5)
+        return 1;
+    }
+  }
+  return 0;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
 TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
   auto Word = NdType::makeInt(8, false);
   auto Slot = NdType::makeNamedRecord("Slot", 16);

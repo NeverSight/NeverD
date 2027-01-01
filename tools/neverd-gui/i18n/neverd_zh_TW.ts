@@ -7217,6 +7217,20 @@ After:
         <translation>有可用更新</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD 更新</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>下載的安裝程式未通過 SHA-256 驗證。已取消更新，現有安裝未變更。</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>無法啟動 NeverD 更新：%1
+現有安裝未變更。</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>更新</translation>
     </message>
@@ -17092,6 +17106,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>下載的檔案與 SHA256SUMS 不符。</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>下載的安裝程式未通過 SHA-256 驗證。已取消更新，現有安裝未變更。</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>無法驗證軟體套件簽章：%1</translation>
     </message>
@@ -17122,6 +17140,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Windows 可攜封存</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows 安裝套件</translation>
     </message>
     <message>
         <source>Linux portable archive</source>

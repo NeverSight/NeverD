@@ -7223,6 +7223,20 @@ Después:
         <translation>Actualización disponible</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Actualización de NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>La suma de comprobación SHA-256 del instalador descargado no coincide con el valor esperado. Se canceló la actualización y no se modificó la instalación actual.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>No se pudo iniciar la actualización de NeverD: %1
+No se modificó la instalación actual.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Actualizaciones</translation>
     </message>
@@ -17129,6 +17143,10 @@ Las arquitecturas registradas aparecen en «Abrir archivo». El procesador propo
         <translation>El archivo descargado no coincide con SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>La suma de comprobación SHA-256 del instalador descargado no coincide con el valor esperado. Se canceló la actualización y no se modificó la instalación actual.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>No se pudo verificar la firma del paquete: %1</translation>
     </message>
@@ -17159,6 +17177,10 @@ Las arquitecturas registradas aparecen en «Abrir archivo». El procesador propo
     <message>
         <source>Windows portable archive</source>
         <translation>Archivo portable de Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Paquete de instalación para Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>

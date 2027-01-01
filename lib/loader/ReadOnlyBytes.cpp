@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <iterator>
 #include <mutex>
 #include <set>
 
@@ -229,6 +230,36 @@ ReadOnlyBytesScope::ReadOnlyBytesScope(const ReadOnlyBytesIndex &Prepared)
 }
 
 ReadOnlyBytesScope::~ReadOnlyBytesScope() { ActiveVectorFixups = Previous; }
+
+llvm::StringRef BinaryImage::deviceRegisterName(va_t Addr,
+                                                uint64_t Width) const {
+  if (!ARMGameBoyAdvance)
+    return {};
+  if (Addr >= gba::kIOBase && Addr - gba::kIOBase < gba::kIOBytes) {
+    switch (Addr - gba::kIOBase) {
+#define NEVERD_GBA_REGISTER(Offset, Bytes, Name)                               \
+  case Offset:                                                                 \
+    return Width == Bytes ? llvm::StringRef("REG_" #Name) : llvm::StringRef();
+#include "neverd/loader/Raw/RawFingerprints.def"
+    default:
+      return {};
+    }
+  }
+  if (Addr >= gba::kBase && Addr < gba::kSRAMBase &&
+      Width == sizeof(uint16_t)) {
+    // The same three GPIO registers can overlay each cartridge window.
+    constexpr llvm::StringLiteral Ports[] = {
+        "REG_GPIO_DATA", "REG_GPIO_DIRECTION", "REG_GPIO_CONTROL"};
+    static_assert(std::size(Ports) * sizeof(uint16_t) == gba::kGPIOBytes);
+    const auto InROM = (Addr - gba::kBase) % gba::kROMBytes;
+    if (InROM >= gba::kGPIOOffset) {
+      const auto Offset = InROM - gba::kGPIOOffset;
+      if (Offset < gba::kGPIOBytes && Offset % sizeof(uint16_t) == 0)
+        return Ports[Offset / sizeof(uint16_t)];
+    }
+  }
+  return {};
+}
 
 bool BinaryImage::mayAccessDeviceMemory(va_t Addr, uint64_t Width) const {
   if (!ARMGameBoyAdvance || !Width)
