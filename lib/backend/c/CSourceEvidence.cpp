@@ -141,10 +141,24 @@ ExceptionAddressRange exceptionAnnotationCodeRange(const BinaryImage *Image,
                                                   va_t Entry,
                                                   const ExceptionFunction &EH) {
   ExceptionAddressRange Range = EH.CodeRange;
-  if (!Image || !Image->isMachO() || Image->MachOFunctionStarts.empty() ||
-      !Range.isValid())
+  if (!Image || !Image->isMachO() || !Range.isValid())
     return Range;
-  const std::vector<va_t> &Starts = Image->MachOFunctionStarts;
+  // MachOFunctionStarts keeps the linker's starts only for arm64e images.
+  // Elsewhere the function symbols, which LC_FUNCTION_STARTS extends, name
+  // the starts.
+  std::vector<va_t> SymbolStarts;
+  if (Image->MachOFunctionStarts.empty()) {
+    for (const Symbol *Sym : Image->getFunctionSymbols())
+      SymbolStarts.push_back(Sym->Addr);
+    llvm::sort(SymbolStarts);
+    SymbolStarts.erase(std::unique(SymbolStarts.begin(), SymbolStarts.end()),
+                       SymbolStarts.end());
+  }
+  const std::vector<va_t> &Starts = Image->MachOFunctionStarts.empty()
+                                        ? SymbolStarts
+                                        : Image->MachOFunctionStarts;
+  if (Starts.empty())
+    return Range;
   // The linker writes one compact-unwind row for adjacent functions whose
   // unwind recipes are equal, and keeps the rows as written when
   // LC_FUNCTION_STARTS names the functions. The row then starts before a
