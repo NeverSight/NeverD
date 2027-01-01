@@ -1425,6 +1425,120 @@ TEST(X86SEHDisplay, TheParentCanTestWhichPointerTheCallInstalled) {
   }
 }
 
+TEST(X86SEHDisplay, AParentComparisonCanReadTheWordInMemory) {
+  enum Change {
+    Memory,
+    Reversed,
+    Inverted,
+    LowOnly,
+    HighByte,
+    ClearsDX,
+    ReturnsDX,
+    WriteBack,
+    Subtract,
+    WrongByte,
+    WideRead,
+    WrongResult,
+    Truncate,
+    AdjacentWord,
+    Interior,
+    SlotAddress,
+    Clobber,
+    Order,
+    Escape,
+    HandlerReads,
+    Count
+  };
+  for (int I = Memory; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &local
+    F.alignedLevel(0);
+    F.bytes({0xb8, 1, 0, 0, 0});
+    const auto Body = F.callForward();
+
+    const bool Sub = Edit == Subtract || Edit == WrongByte ||
+                     Edit == WideRead || Edit == WrongResult;
+    va_t Read = F.here();
+    if (Sub)
+      F.bytes({0x8b, 0x4e, 4}); // mov ecx,[esi+4]
+    const uint8_t Offset = Edit == Interior ? 9 : Edit == SlotAddress ? 4 : 8;
+    const bool CL = Edit == LowOnly || Edit == HighByte;
+    const bool DL = Edit == ClearsDX || Edit == ReturnsDX;
+    F.bytes({0x8d, uint8_t(CL ? 0x4e : DL ? 0x56 : 0x7e), Offset});
+    if (CL || DL) {
+      // SETE writes the low byte of the register holding the address.
+      Read = F.here();
+      F.bytes({0x39, uint8_t(CL ? 0x4e : 0x56), 4});
+      F.bytes({0x0f, 0x94, uint8_t(CL ? 0xc1 : 0xc2)});
+      if (CL) {
+        F.bytes({0x74, 3}); // one path skips the first read
+        F.bytes({0x0f, 0xb6, uint8_t(Edit == HighByte ? 0xc5 : 0xc1)});
+        F.bytes({0x0f, 0xb6, 0xc1}); // movzx eax,cl
+      } else {
+        F.bytes({0x88, 0x56, 20}); // store DL
+        if (Edit == ClearsDX)
+          F.bytes({0xba, 1, 0, 0, 0});
+      }
+    } else if (Sub) {
+      F.bytes({0x29, 0xf9}); // sub ecx,edi
+      F.bytes({0x0f, 0x94, uint8_t(Edit == WrongByte ? 0xc0 : 0xc1)});
+      F.bytes({0x0f, uint8_t(Edit == WideRead ? 0xb7 : 0xb6),
+               uint8_t(Edit == WrongResult ? 0xc1 : 0xc9)});
+      F.bytes({0x89, 0x4e, 20}); // store ECX
+    } else {
+      F.bytes({0x31, uint8_t(Edit == Clobber ? 0xff : 0xd2)});
+      Read = F.here();
+      if (Edit == Truncate)
+        F.bytes({0x66});
+      F.bytes({uint8_t(Edit == Reversed    ? 0x3b
+                       : Edit == WriteBack ? 0x29
+                                           : 0x39),
+               0x7e, uint8_t(Edit == AdjacentWord ? 12 : 4)});
+      F.bytes({0x0f,
+               uint8_t(Edit == Inverted ? 0x95
+                       : Edit == Order  ? 0x92
+                                        : 0x94),
+               0xc2});
+      F.bytes({0x89, uint8_t(Edit == Escape ? 0x7e : 0x56), 20});
+    }
+    va_t Handler;
+    if (Edit == HandlerReads)
+      Handler = F.alignedEpilogue(24, {0x89, 0x7e, 20});
+    else if (DL)
+      Handler = F.alignedEpilogue(24, {0xba, 0, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Memory || Edit == Reversed ||
+                                    Edit == Inverted || Edit == Subtract ||
+                                    Edit == LowOnly || Edit == ClearsDX);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Read));
+    }
+    for (const auto &[Offset, Writes] : View->FrameWrites)
+      EXPECT_FALSE(llvm::is_contained(Writes, Read));
+  }
+}
+
 TEST(X86SEHDisplay, AFilterFollowsAWordHeldByItsInstaller) {
   enum Change {
     Write,

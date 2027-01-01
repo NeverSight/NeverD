@@ -27593,6 +27593,14 @@ The final run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
 returns this decision in the low word and the first object's value
 after the handler in the high word.
 
+`X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
+operand order of a memory comparison and a subtraction into ECX. A branch
+can use CL after SETE, but a read of CH on even one path, a stale high
+return word or a write back to the pointer slot prevents recovery.
+`SEHSourceRuns.AFilterCanInspectAndUpdateTheSelectedWord` also runs the
+two faults with the parent's pointer decision in the low word. This
+checks the comparison separately from the two object values.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

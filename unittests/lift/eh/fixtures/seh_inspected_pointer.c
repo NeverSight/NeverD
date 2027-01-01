@@ -11,7 +11,8 @@ __declspec(noinline) static unsigned read_at(volatile unsigned *P) {
   return *P;
 }
 
-__declspec(noinline) Word observe(volatile unsigned *A, volatile unsigned *B) {
+__declspec(noinline) Word observe(volatile unsigned *A, volatile unsigned *B,
+                                  unsigned Identity) {
   Word First = 0x1122334455667788ULL;
   Word Second = 0x99aabbccddeeff00ULL;
   Word *Current = &First;
@@ -23,19 +24,22 @@ __declspec(noinline) Word observe(volatile unsigned *A, volatile unsigned *B) {
   } __except (inspect(&Current, &First, &Second)) {
     ((unsigned char *)Current)[3] = 0xd3;
   }
-  return (First << 32) | (unsigned)Second;
+  const unsigned Low = Identity ? Current == &Second : (unsigned)Second;
+  return (First << 32) | Low;
 }
 
 int main(void) {
   unsigned A = 0x18;
   unsigned B = 0x33;
   volatile unsigned *Bad = (volatile unsigned *)16;
-  printf("normal %llx\n", observe(&A, &B));
+  printf("normal %llx\n", observe(&A, &B, 0));
   printf("seen %u\n", Seen);
-  printf("before %llx\n", observe(Bad, &B));
+  printf("before %llx\n", observe(Bad, &B, 0));
   printf("seen %u\n", Seen);
-  printf("after %llx\n", observe(&A, Bad));
+  printf("after %llx\n", observe(&A, Bad, 0));
   printf("seen %u\n", Seen);
+  printf("old %llx\n", observe(Bad, &B, 1));
+  printf("new %llx\n", observe(&A, Bad, 1));
   return 0;
 }
 

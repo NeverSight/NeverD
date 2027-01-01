@@ -427,7 +427,8 @@ TEST(SEHSourceRuns, AFilterCanInspectAndUpdateTheSelectedWord) {
     expectExportsRunAsOriginal({{"seh_inspected_pointer.c"},
                                 "normal 55667788ddee3300\nseen 0\n"
                                 "before d3a57788ddeeff00\nseen 51\n"
-                                "after 55667788d3a5ff00\nseen 124",
+                                "after 55667788d3a5ff00\nseen 124\n"
+                                "old d3a5778800000000\nnew 5566778800000001",
                                 Level,
                                 Machine::X86});
   }

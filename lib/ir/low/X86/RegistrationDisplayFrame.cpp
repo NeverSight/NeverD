@@ -1071,6 +1071,11 @@ private:
     bool UsesCarrier = false;
     bool ReadsCarrier = false;
     std::optional<PrivatePointer> Pointer = std::nullopt;
+
+    void noteRead(int64_t At) {
+      if (!LowestRead || At < *LowestRead)
+        LowestRead = At;
+    }
   };
 
   /// Follow a displacement from Base through the instruction's
@@ -1277,23 +1282,59 @@ private:
     return true;
   }
 
-  /// Consume a comparison of a reloaded private pointer with a local.
-  /// Changing the frame layout preserves equality only. No other flag
-  /// or byte of the difference may escape the instruction.
-  bool testPrivatePointer(const LowBlock &Block, size_t &Index,
-                          const NdVar &Loaded, PrivatePointer &Pointer,
+  /// SETcc can write the low byte over an address or a difference.
+  /// Prove that the high bytes it preserves die on every successor.
+  bool keepsOnlyEquality(const LowBlock &Block, size_t First, const NdVar &Reg,
+                         size_t &Work) const {
+    const auto &Ops = Block.Ops;
+    if (First == Ops.size() ||
+        !registration_abi::chargeCalleeWork(Work, Ops.size()))
+      return false;
+    std::map<size_t, uint8_t> Writes;
+    std::set<size_t> Preserved;
+    findMaskedMerges(Block, Writes, Preserved);
+    const va_t Set = Ops[First].Addr;
+    bool ReadsZero = false, WritesByte = false;
+    size_t Next = First;
+    for (; Next < Ops.size() && Ops[Next].Addr == Set; ++Next) {
+      const auto &Op = Ops[Next];
+      if (!isSourceFrameScalarTransfer(Op.Opcode))
+        return false;
+      for (unsigned I = 0; I != Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        if (V.isTemp() || V.isConst())
+          continue;
+        if (V == NdVar::reg(x86reg::ZF, 1))
+          ReadsZero = true;
+        else if (V != Reg || !Preserved.count(Next))
+          return false;
+      }
+      if (!Op.Output.isTemp()) {
+        const auto It = Writes.find(Next);
+        if (WritesByte || Op.Output != Reg || It == Writes.end() ||
+            It->second != 1)
+          return false;
+        WritesByte = true;
+      }
+    }
+    const auto Kept = NdVar::reg(Reg.Offset + 1, Reg.Size - 1);
+    return ReadsZero && WritesByte &&
+           !isReadPast(Block, Next, Kept, &Work, true);
+  }
+
+  /// Both MOV followed by a register comparison and CMP with a
+  /// memory operand test a private word against the address at Index.
+  /// Only equality survives changing the frame layout.
+  bool testPrivatePointer(const LowBlock &Block, size_t &Index, int64_t At,
+                          std::optional<NdVar> Loaded, LocalCalls &Calls,
                           bool &UnboundCX, std::set<uint64_t> &Aliases,
                           size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
-    const auto AX = NdVar::reg(x86reg::RAX, Word);
     const auto &Ops = Block.Ops;
-    size_t Next = Index + 2;
-    int64_t Delta = 0;
-    if (!localAddress(Ops, Next, LocalBase, Delta))
-      return false;
-    const auto &Copy = Ops[Next++];
+    auto &Pointer = *Calls.Pointer;
+    const auto &Copy = Ops[Index];
     const auto &Other = Copy.Output;
-    const auto At = Chain.RealignedFrame->BaseOffset + Delta;
+    size_t Next = Index + 1;
     if (Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
         Copy.Inputs[0].Size != Word || !Other.isReg() || Other.Size != Word ||
         Other.Offset > x86reg::RDI || Other.Offset % x86reg::GeneralRegStride ||
@@ -1303,22 +1344,42 @@ private:
         Next == Ops.size() || Ops[Next].Addr == Copy.Addr)
       return false;
 
-    // XOR EAX,EAX can clear the result register before a CMP.
-    if (Ops[Next].Output == AX && Ops[Next].Opcode == NdOp::COPY &&
-        Ops[Next].NumInputs == 1 && Ops[Next].Inputs[0].isConst() &&
-        !Ops[Next].Inputs[0].Offset && AX != Loaded && AX != Other) {
-      const va_t Clear = Ops[Next++].Addr;
-      while (Next < Ops.size() && Ops[Next].Addr == Clear) {
+    // There may be a zero idiom clearing a separate result register
+    // before the comparison, e.g. XOR EDX,EDX before SETE DL.
+    const auto &Clear = Ops[Next];
+    const auto &Result = Clear.Output;
+    const bool Clears =
+        Result.isReg() && Result.Size == Word &&
+        (Result.Offset == x86reg::RAX || Result.Offset == x86reg::RCX ||
+         Result.Offset == x86reg::RDX) &&
+        Clear.Opcode == NdOp::COPY && Clear.NumInputs == 1 &&
+        Clear.Inputs[0].isConst() && Clear.Inputs[0].Size == Word &&
+        !Clear.Inputs[0].Offset && Result != Loaded && Result != Other;
+    if (Clears) {
+      ++Next;
+      while (Next < Ops.size() && Ops[Next].Addr == Clear.Addr) {
         const auto &Op = Ops[Next++];
         if (!isFlag(Op.Output) || Op.Opcode != NdOp::COPY ||
             Op.NumInputs != 1 || !Op.Inputs[0].isConst())
           return false;
       }
-      Aliases.erase(AX.Offset);
     }
 
     if (Next == Ops.size())
       return false;
+    if (!Loaded) {
+      int64_t Delta = 0;
+      if (!localAddress(Ops, Next, LocalBase, Delta) ||
+          Chain.RealignedFrame->BaseOffset + Delta != Pointer.Slot)
+        return false;
+      const auto &Read = Ops[Next++];
+      if (Read.Opcode != NdOp::LOAD || Read.NumInputs != 1 ||
+          !Read.Output.isTemp() || Read.Output.Size != Word ||
+          Next == Ops.size() || Ops[Next].Addr != Read.Addr)
+        return false;
+      Loaded = Read.Output;
+    }
+
     const auto First = Next;
     const va_t Test = Ops[Next].Addr;
     while (Next < Ops.size() && Ops[Next].Addr == Test)
@@ -1329,13 +1390,14 @@ private:
       const auto &Op = Ops[I];
       for (unsigned K = 0; K != Op.NumInputs; ++K) {
         const auto &V = Op.Inputs[K];
-        if (!V.isTemp() && !V.isConst() && V != Loaded && V != Other)
+        if (!V.isTemp() && !V.isConst() && V != *Loaded && V != Other)
           return false;
       }
       if (!Difference && Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
-          Op.Output.Size == Word && (Op.Output.isTemp() || Op.Output == AX) &&
-          ((Op.Inputs[0] == Loaded && Op.Inputs[1] == Other) ||
-           (Op.Inputs[0] == Other && Op.Inputs[1] == Loaded))) {
+          Op.Output.Size == Word &&
+          (Op.Output.isTemp() || Op.Output == *Loaded) &&
+          ((Op.Inputs[0] == *Loaded && Op.Inputs[1] == Other) ||
+           (Op.Inputs[0] == Other && Op.Inputs[1] == *Loaded))) {
         Difference = &Op;
         continue;
       }
@@ -1354,28 +1416,27 @@ private:
     }
     if (!Equal || !Difference)
       return false;
-    if (Difference->Output == AX) {
-      // SUB followed by SETE/SETNE AL still leaves address bits in
-      // EAX. Require the following MOVZX to discard all of them.
-      constexpr uint8_t Sequence[] = {0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0};
-      if (Next == Ops.size() || Ops[Next].Addr >= Block.EndAddr ||
-          Block.EndAddr - Ops[Next].Addr < sizeof(Sequence))
-        return false;
-      const auto *Bytes = codeAt(Ops[Next].Addr, sizeof(Sequence));
-      if (!Bytes || Bytes[0] != Sequence[0] ||
-          (Bytes[1] != 0x94 && Bytes[1] != 0x95) ||
-          !std::equal(std::begin(Sequence) + 2, std::end(Sequence), Bytes + 2))
+    for (const auto &Reg : {*Loaded, Other}) {
+      if (Reg.isTemp() || (Reg != Difference->Output &&
+                           !isReadPast(Block, Next, Reg, &Work, true)))
+        continue;
+      if (!keepsOnlyEquality(Block, Next, Reg, Work))
         return false;
     }
-    for (const auto Reg : {Loaded, Other}) {
-      if (Reg != Difference->Output &&
-          isReadPast(Block, Next, Reg, &Work, true))
-        return false;
+    if (Clears) {
+      Aliases.erase(Result.Offset);
+      if (Result.Offset == x86reg::RCX)
+        UnboundCX = false;
+    }
+    for (const auto &Reg : {*Loaded, Other}) {
+      if (Reg.isTemp())
+        continue;
       Aliases.erase(Reg.Offset);
       Pointer.Carriers.insert(Reg.Offset);
       if (Reg.Offset == x86reg::RCX)
         UnboundCX = true;
     }
+    Calls.noteRead(Pointer.Slot);
     Pointer.Tested = true;
     Index = Next - 1;
     return true;
@@ -1402,9 +1463,14 @@ private:
         Copy.NumInputs != 1 || Copy.Inputs[0] != Load.Output ||
         (Reg != AX && Reg != CX) || Ops[Next].Addr == Load.Addr)
       return false;
-    if (Ops[Next].NumInputs && Ops[Next].Inputs[0] == LocalBase)
-      return testPrivatePointer(Block, Index, Reg, *Calls.Pointer, UnboundCX,
-                                Aliases, Work);
+    if (Ops[Next].NumInputs && Ops[Next].Inputs[0] == LocalBase) {
+      if (!localAddress(Ops, Next, LocalBase, Delta))
+        return false;
+      Index = Next;
+      return testPrivatePointer(Block, Index,
+                                Chain.RealignedFrame->BaseOffset + Delta, Reg,
+                                Calls, UnboundCX, Aliases, Work);
+    }
     if (!localAddress(Ops, Next, Reg, Delta))
       return false;
     const auto &Access = Ops[Next];
@@ -1522,10 +1588,19 @@ private:
       }
       if (StackArgument && writes(Op, AX))
         return false;
-      if (!WroteArgument && Op.Output == (StackArgument ? CX : AX) &&
+      if (!WroteArgument && Op.Output.isReg() && Op.Output.Size == Word &&
           Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
           Op.Inputs[0].Size == Word) {
         if (const auto At = distanceOf(Op, Locals)) {
+          if (!StackArgument && Calls.Pointer &&
+              testPrivatePointer(Block, Index, *At, std::nullopt, Calls,
+                                 UnboundCX, Aliases, Work)) {
+            if (Block.Ops[Index].Addr >= End)
+              return false;
+            continue;
+          }
+          if (Op.Output != (StackArgument ? CX : AX))
+            return false;
           if (!StackArgument && Initializing &&
               savePrivatePointer(Block, Index, *At, Calls, Work)) {
             if (Block.Ops[Index].Addr >= End)
@@ -1567,8 +1642,8 @@ private:
           return false;
         if (const auto It = Locals.find(Key); It != Locals.end()) {
           const int64_t Offset = It->second;
-          if (!Store && (!Calls.LowestRead || Offset < *Calls.LowestRead))
-            Calls.LowestRead = Offset;
+          if (!Store)
+            Calls.noteRead(Offset);
           if (Store && Offset == -Word)
             Initializing = false;
           if (Calls.Pointer && Calls.Pointer->touches(Offset, Size)) {
@@ -3330,8 +3405,9 @@ private:
           // A filter returns one scalar. On a handler path EDX can
           // supply the high word of the enclosing function's return.
           const bool Result =
-              Reg.Offset == x86reg::RAX ||
-              (Reg.Offset == x86reg::RDX && !FilterBlocks.count(Block->Id));
+              overlaps(Reg, NdVar::reg(x86reg::RAX, sizeof(uint32_t))) ||
+              (overlaps(Reg, NdVar::reg(x86reg::RDX, sizeof(uint32_t))) &&
+               !FilterBlocks.count(Block->Id));
           if ((PrivateAddress && Result) ||
               (Facts.FinallyReturns.count(Op.Addr) && !isFlag(Reg)))
             return true;

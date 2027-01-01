@@ -33551,12 +33551,14 @@ and handler entries for a read before a full overwrite. Account for
 implicit arguments and the high return word in EDX on handler paths.
 A filter returns just one scalar.
 
-The parent may also reload the word and compare it with the address
-of a possible target. A CMP can expose only the zero flag. When SUB
-writes EAX, require SETE or SETNE into AL followed immediately by
-MOVZX into EAX to discard the remaining bytes. Check the lifetimes
-of both address registers on ordinary and handler paths. The reload
-reads the pointer word even if the parent never follows the pointer.
+The parent may compare the word with the address of a possible target.
+A separate load and a memory operand of CMP both read the full pointer
+word, even when the parent never follows it. Only the zero flag from
+the subtraction may be observed. SETE or SETNE can replace the low
+byte of an address or a difference. Identify the masked byte write
+and check all normal successors for a read of the preserved high bytes.
+A handler can start before that write, so check the complete address
+registers there. Include possible return bytes in both checks.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
