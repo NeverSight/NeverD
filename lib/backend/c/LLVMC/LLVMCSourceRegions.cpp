@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CLogicalCondition.h"
+#include "../CSwitchLabels.h"
 #include "LLVMCWriter.h"
 
 #include "neverd/Limits.h"
@@ -1044,15 +1045,18 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         emitIndent(Level);
         OS << "switch (" << Selector << ") {\n";
         for (auto [Index, Arm] : llvm::enumerate(R.Arms)) {
+          CaseLabelRow Row;
           for (auto *Value : Groups[Index]) {
-            emitIndent(Level);
-            if (Value)
-              OS << "case " << switchLabel(*SW, Value, /*Normalize=*/true)
-                 << ":";
-            else
+            if (Value) {
+              const auto Label = switchLabel(*SW, Value, /*Normalize=*/true);
+              Row.start(OS.stream(), Level, Label, SourceRecorder);
+              OS << "case " << Label << ":";
+            } else {
+              Row.start(OS.stream(), Level, {}, SourceRecorder);
               OS << "default:";
-            OS << (Value == Groups[Index].back() ? " {\n" : "\n");
+            }
           }
+          OS << " {\n";
           Self(Self, Arm, Level + 1);
           emitIndent(Level);
           OS << "}\n";

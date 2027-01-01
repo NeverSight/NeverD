@@ -14,6 +14,7 @@
 #include "../CLogicalCondition.h"
 #include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
+#include "../CSwitchLabels.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86ReturnTransfer.h"
@@ -3397,19 +3398,24 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         OS << "break;\n";
       }
     };
-    for (auto &C : Stmt.Cases) {
-      emitIndent(Indent);
-      OS << "case ";
+    auto Label = [&](const SwitchCase &C) -> std::string {
       if (auto It = CaseTexts.find(&C); It != CaseTexts.end())
-        OS << It->second;
-      else if (auto Name = enumeratorDisplay(Enum, C.Value))
-        OS << *Name;
-      else
-        OS << constStr(C.Value, Stmt.SwitchExpr->Type);
-      if (C.FallsThrough)
-        OS << ":\n";
-      else
+        return It->second;
+      if (auto Name = enumeratorDisplay(Enum, C.Value))
+        return *Name;
+      return constStr(C.Value, Stmt.SwitchExpr->Type);
+    };
+    CaseLabelRow Row;
+    for (auto &C : Stmt.Cases) {
+      const auto Value = Label(C);
+      Row.start(OS, Indent, Value, SourceRecorder);
+      OS << "case " << Value;
+      if (C.FallsThrough) {
+        OS << (&C == &Stmt.Cases.back() ? ":\n" : ":");
+      } else {
         WriteArm(C.Body);
+        Row = {};
+      }
     }
     if (!Stmt.DefaultBody.empty()) {
       emitIndent(Indent);

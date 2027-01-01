@@ -2283,6 +2283,8 @@ done:
   neverd::BinaryImage Image;
   const auto C = emit(IR, &Image);
   EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_NE(C.find("case 2ULL: case 5ULL: {"), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("case "), 3u) << C;
   EXPECT_NE(C.find("switch ("), std::string::npos) << C;
   EXPECT_NE(C.find("return seed;"), std::string::npos) << C;
   EXPECT_NE(C.find("return n;"), std::string::npos) << C;

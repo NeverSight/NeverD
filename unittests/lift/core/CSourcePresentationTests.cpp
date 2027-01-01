@@ -2367,6 +2367,88 @@ TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
       << Busy;
 }
 
+TEST(CSourcePresentation, NumericAliasesWrapWithoutCrossingTheirArm) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "select";
+  F.ReturnType = Word;
+  F.Params = {{"key", Word}};
+  HighStmt Switch, First, Other;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = flowWord(0, 8, true);
+  First.Kind = Other.Kind = StmtKind::Return;
+  First.Addr = 0x1004;
+  First.RetVal = HighExpr::makeConst(7, 8);
+  Other.RetVal = HighExpr::makeConst(3, 8);
+  for (unsigned I = 1; I < 24; ++I)
+    Switch.Cases.push_back({I, {}, true});
+  Switch.Cases.push_back({24, {First}});
+  Switch.Cases.push_back({25, {Other}});
+  Switch.DefaultBody = {Other};
+  F.Body = {Switch};
+  HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {First.Addr, 0}, First)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  for (bool Record : {false, true}) {
+    SCOPED_TRACE(Record);
+    CEmitterOptions Options;
+    Options.SourceMap = Record ? &Map : nullptr;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    llvm::StringRef Lines(Text);
+    EXPECT_EQ(Lines.count("case "), 25u) << Text;
+    EXPECT_NE(Text.find("case 1: case 2:"), std::string::npos) << Text;
+    EXPECT_LT(Text.find("return 7;"), Text.find("case 0x19:")) << Text;
+    EXPECT_NE(Text.find("case 0x18:\n"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("case 0x19:\n"), std::string::npos) << Text;
+    if (Record) {
+      ASSERT_EQ(Map.Anchors.size(), 1u);
+      const auto &Span = Map.Anchors.front().Span;
+      ASSERT_LT(Span.Begin, Span.End);
+      ASSERT_LE(Span.End, Text.find("case 0x19:"));
+      EXPECT_EQ(llvm::StringRef(Text).slice(Span.Begin, Span.End).trim(),
+                "return 7;");
+    }
+    while (!Lines.empty()) {
+      auto [Line, Rest] = Lines.split('\n');
+      if (Line.contains("case "))
+        EXPECT_LE(Line.size(), 100u) << Line.str();
+      Lines = Rest;
+    }
+  }
+}
+
+TEST(CSourcePresentation, NamedCasesStaySeparateFromNumericAliases) {
+  const auto Word = NdType::makeInt(4, false);
+  const auto Mode = NdType::makeNamedRecord("Mode", 4);
+  Mode->IsEnum = true;
+  Mode->FieldDisplayNames = {"Strict"};
+  Mode->FieldDisplayOffsets = {3};
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "by_mode";
+  F.ReturnType = Word;
+  F.Params = {{"mode", Mode}};
+  HighStmt Switch, Done;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = flowWord(0, 4, true);
+  Switch.SwitchExpr->Type = Mode;
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(1, 4);
+  Switch.Cases = {
+      {1, {}, true}, {2, {}, true}, {3, {}, true}, {4, {}, true}, {5, {Done}}};
+  F.Body = {Switch, Done};
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS));
+  EXPECT_NE(Text.find("case 1: case 2:\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case Strict:\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("case 4: case 5:\n"), std::string::npos) << Text;
+}
+
 TEST(CSourcePresentation, OnlyTheFallthroughArmPublishesItsCopies) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
