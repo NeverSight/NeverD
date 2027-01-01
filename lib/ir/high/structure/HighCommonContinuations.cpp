@@ -15,6 +15,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <functional>
 #include <iterator>
@@ -47,6 +48,107 @@ void countNames(const HighStmt &S, Counts &Into) {
   }
   for (auto Key : Names)
     ++Into[Key];
+}
+
+// One arm transfers a literal to the result register. The other arm
+// already contains an unlocated copy of that return with the literal
+// substituted. Keep the located exit and guard just the work.
+bool joinCopiedLiteral(HighStmt &Guard, HighStmt &Exit,
+                       const std::set<va_t> &Targets) {
+  if (Guard.Body.size() != 1 || Guard.ElseBody.size() < 2 ||
+      Exit.Kind != StmtKind::Return || !Exit.sourceAddress())
+    return false;
+  const auto &Set = Guard.Body.front();
+  const auto &Copy = Guard.ElseBody.back();
+  if (Copy.Kind != StmtKind::Return || Copy.sourceAddress() || !Set.IsPhiCopy ||
+      Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
+      Set.Dst->Kind != ExprKind::Var ||
+      (Set.Dst->Var.Kind != MedVar::Temp && Set.Dst->Var.Kind != MedVar::Reg) ||
+      !Set.Val || Set.Val->Kind != ExprKind::Const || !Copy.RetVal ||
+      Copy.RetVal->Kind != ExprKind::Const ||
+      Copy.RetVal->ConstVal != Set.Val->ConstVal ||
+      Copy.RetVal->ConstProvenance != Set.Val->ConstProvenance ||
+      Copy.RetVal->AddressOwnerVA != Set.Val->AddressOwnerVA)
+    return false;
+  const HighStmt *Path[] = {&Set, &Copy, &Exit};
+  for (const auto *S : Path)
+    if (Targets.count(S->Addr) || S->LeavesTry || S->AbnormalExit ||
+        !S->CxxContinuationReturnTargets.empty())
+      return false;
+  const auto &Read = Exit.RetVal;
+  auto Word = [](const ExprPtr &E) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int;
+  };
+  const unsigned Width = Set.Dst->Var.Size;
+  if (!Word(Read) || Read->Kind != ExprKind::UnaryOp ||
+      Read->Op != NdOp::INT_ZEXT ||
+      !Read->Operands[0]->structuralEq(*Set.Dst) || !Word(Set.Dst) ||
+      !Word(Set.Val) || !Word(Copy.RetVal) ||
+      Read->Type->Size != Copy.RetVal->Type->Size || !Width ||
+      Width != Set.Val->Type->Size || Width != Set.Dst->Type->Size ||
+      Width >= Read->Type->Size || Read->Type->Size > sizeof(uint64_t) ||
+      !llvm::isUIntN(Width * 8, Set.Val->ConstVal))
+    return false;
+  Exit.RetVal = Copy.RetVal;
+  Guard.ElseBody.pop_back();
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = invertHighCond(std::move(Guard.Cond));
+  Guard.Body = std::exchange(Guard.ElseBody, {});
+  return true;
+}
+
+// A failure edge saves its object and status solely for the final
+// cleanup. When success starts by releasing the same object, keep the
+// short failure path with its release instead of carrying the pair over
+// the rest of the function. Each execution still runs its own call.
+bool separateCleanupExit(HighStmt &Guard, const HighStmt &Call,
+                         const HighStmt &Exit, const std::set<va_t> &Targets) {
+  if (Guard.Body.size() < 2 || Guard.ElseBody.size() != 2 ||
+      Exit.Kind != StmtKind::Return || !Exit.RetVal ||
+      !Exit.CxxContinuationReturnTargets.empty() || Exit.LeavesTry ||
+      Exit.AbnormalExit || Targets.count(Exit.Addr) || Targets.count(Call.Addr))
+    return false;
+  auto Transfer = [&](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.IsPhiCopy && !S.KeepsName && S.Dst &&
+           S.Dst->Kind == ExprKind::Var && S.Val &&
+           (S.Dst->Var.Kind == MedVar::Reg ||
+            S.Dst->Var.Kind == MedVar::Temp) &&
+           !Targets.count(S.Addr);
+  };
+  const auto &Object = Guard.ElseBody.front();
+  const auto &Result = Guard.ElseBody.back();
+  if (!Transfer(Object) || !Transfer(Result) ||
+      Object.Val->Kind != ExprKind::Var)
+    return false;
+  const auto *Read = Exit.RetVal.get();
+  if (Read->Kind == ExprKind::UnaryOp &&
+      (Read->Op == NdOp::INT_ZEXT || Read->Op == NdOp::INT_SEXT))
+    Read = Read->Operands[0].get();
+  if (!Read->structuralEq(*Result.Dst))
+    return false;
+  auto Direct = [](const HighStmt &S, const HighExpr &Arg) {
+    return S.Kind == StmtKind::Assign && !S.KeepsName && !S.IsPhiCopy &&
+           S.Dst && S.Dst->Kind == ExprKind::Var &&
+           (S.Dst->Var.Kind == MedVar::Reg ||
+            S.Dst->Var.Kind == MedVar::Temp) &&
+           S.Val && S.Val->Kind == ExprKind::Call && !S.Val->IsIndirectCall &&
+           !S.Val->DoesNotReturn && S.Val->IntrinsicId == Intrinsic::None &&
+           S.Val->Operands.size() == 1 &&
+           S.Val->Operands.front()->structuralEq(Arg);
+  };
+  const auto &First = Guard.Body.front();
+  if (!Direct(First, *Object.Val) || !Direct(Call, *Object.Dst) ||
+      !isDuplicableTailCall(*Call.Val) || Call.LeavesTry || Call.AbnormalExit ||
+      !Call.CxxContinuationReturnTargets.empty() ||
+      First.Val->CallAddr != Call.Val->CallAddr ||
+      First.Val->CallTarget != Call.Val->CallTarget)
+    return false;
+  for (const auto *S : {&Call, &Exit}) {
+    auto &Copy = Guard.ElseBody.emplace_back(*S);
+    Copy.NonEntryInstruction = S->sourceAddress();
+    Copy.Addr = 0;
+  }
+  return true;
 }
 
 class TerminalMatch {
@@ -392,6 +494,19 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
         return;
       const size_t I = Positions[N];
       HighStmt &Guard = Body[I];
+      if (Guard.Kind == StmtKind::IfElse && Guard.Cond) {
+        if (N + 2 == Positions.size() &&
+            joinCopiedLiteral(Guard, Body[Positions.back()], Targets)) {
+          Changed = true;
+          continue;
+        }
+        if (N + 3 == Positions.size() &&
+            separateCleanupExit(Guard, Body[Positions[N + 1]],
+                                Body[Positions.back()], Targets)) {
+          Changed = true;
+          continue;
+        }
+      }
       // if (a) { if (b) return ...; } else { return ...; }
       // The second test still executes only when a holds.
       if (Guard.Kind == StmtKind::IfElse && Guard.Cond &&

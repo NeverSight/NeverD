@@ -423,6 +423,27 @@ public:
         Blocks[Id].Edges.clear();
       }
     }
+    // Keep the join of "if (test) action; return literal;". Copying
+    // the return onto both edges would split this small diamond into
+    // two exits even when it was already structured. The branch adds
+    // two to Incoming and the single action adds one.
+    for (const auto &Guard : Blocks) {
+      if (Guard.Switch || Guard.Edges.size() != 2)
+        continue;
+      for (unsigned I : {0u, 1u}) {
+        unsigned Exit = Guard.Edges[I].Target;
+        unsigned Work = Guard.Edges[1 - I].Target;
+        if (!Blocks[Exit].ReturnOnly || Blocks[Work].Empty ||
+            Blocks[Work].Switch || Blocks[Work].Edges.size() != 1 ||
+            Blocks[Work].Edges.front().Target != Exit ||
+            Runs[Work].First != Runs[Work].Last ||
+            Incoming[Runs[Work].First] != 2 || Incoming[Runs[Exit].First] != 3)
+          continue;
+        const auto &Value = Graph.Nodes[Runs[Exit].Last].Statement->RetVal;
+        if (Value && Value->Kind == ExprKind::Const)
+          Blocks[Exit].ReturnOnly = false;
+      }
+    }
     auto Plan = build(Blocks, Start[Graph.Entry]);
     if (!Plan)
       return false;

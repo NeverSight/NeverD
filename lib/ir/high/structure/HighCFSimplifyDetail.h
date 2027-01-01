@@ -29,6 +29,9 @@
 
 namespace neverd {
 
+/// Whether a call can be copied onto mutually exclusive return paths.
+bool isDuplicableTailCall(const HighExpr &Call);
+
 /// The first child of a statement can share its parent's instruction. The C
 /// label then belongs to the parent, just as adjacent statements at one
 /// address share the label on the first one.

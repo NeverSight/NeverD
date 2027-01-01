@@ -27065,6 +27065,17 @@ registers. Retain the original instruction locations on the surviving
 copy. Separate entries, differing sites and exception flow prevent the
 fold.
 
+An unlocated return can already contain the literal that the other
+edge copies to the return register. Keep the located exit when the
+copy and its zero extension prove exactly that result. Guard only the
+optional action: neither unrelated nesting nor a new region plan should
+split that exit again. Conversely a short failure path can keep its
+own cleanup when success starts with the same release and two phi
+copies carry the object and status to the final release and return.
+Retain both copies on the failure path, duplicate only a repeatable
+call on mutually exclusive edges, and leave the sole native entry
+at the original cleanup.
+
 The planner contracts single-entry regions without copying effects. Retry
 transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
