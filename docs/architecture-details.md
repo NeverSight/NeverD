@@ -26387,6 +26387,12 @@ Likewise, show a timeout separately from a masked status test on an
 already captured sample. Keep the read in place, even on the timeout path.
 Never split an eager bitwise operator this way.
 
+HighC can join two checks that return the same literal status around
+a load and a scalar update. Keep both assignments in order on the right
+of `||`: their names can still be read after the second check. A failed
+first check must not touch memory. Keep separate tests for distinct
+return values, addressable storage, alternate entries or exception paths.
+
 At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
