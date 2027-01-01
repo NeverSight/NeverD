@@ -844,6 +844,62 @@ TEST(ItaniumHandlerBodies,
   }
 }
 
+TEST(ItaniumHandlerBodies, TwoRecordsCanUseOneArmWithoutSharingNames) {
+  const auto Other = kPad + 16;
+  enum class Path { Pair, Reserved, Entry };
+  for (auto P : {Path::Pair, Path::Reserved, Path::Entry}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto First = assign(1, callAt("read_slot", kRisky, kCall), kCall);
+    auto Next = statement(callAt("commit", kRisky2, kOther, true), kOther);
+    auto Ready = statement(call("prepare", kDtor, {}, true));
+    const char *Action = P == Path::Reserved ? "eh_call" : "keep";
+    auto Save = statement(call(Action, kRelease, {use(1)}, true));
+    auto Arm =
+        branch(call("selected", kDtor + 8, {}), {Ready, First, Save, Next});
+    Arm.Kind = StmtKind::IfElse;
+    Arm.ElseBody = {statement(call("other", kDtor + 16, {}, true))};
+    std::vector<HighStmt> Calls{Arm, ret(constant(4))};
+    if (P == Path::Entry) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Calls.insert(Calls.begin(),
+                   branch(call("direct", kDtor + 24, {}), {Jump}));
+    }
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}, {kOther, Other}}), std::move(Calls),
+        {ret(constant(5)), anchor(Other), ret(constant(6))});
+    const auto C = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    const auto Start = C.find("prepare(");
+    const auto A = C.find("struct ", Start);
+    const auto B = C.find("struct ", A + 1);
+    const auto Use = C.find(std::string(Action) + "(", A);
+    ASSERT_LT(Start, A) << C;
+    ASSERT_LT(A, Use) << C;
+    ASSERT_LT(Use, B) << C;
+    ASSERT_NE(B, std::string::npos) << C;
+    EXPECT_LT(C.find("goto L_401040;"), Use) << C;
+    EXPECT_LT(B, C.find("goto L_401050;")) << C;
+    if (P == Path::Entry) {
+      EXPECT_LT(Start, C.rfind('{', A)) << C;
+      EXPECT_LT(C.find("L_401010:", Use), C.rfind('{', B)) << C;
+      continue;
+    }
+    EXPECT_LT(C.rfind('{', A), Start) << C;
+    EXPECT_LT(C.rfind('{', B), Use) << C;
+    const std::string Record = P == Path::Reserved ? "eh_call_2" : "eh_call";
+    EXPECT_LT(C.find(" " + Record + " = {", A), Use) << C;
+    EXPECT_LT(C.find("&" + Record + ",", A), Use) << C;
+    EXPECT_LT(C.find(Record + ".result;", A), Use) << C;
+    EXPECT_LT(C.find("void *eh_object;", A), Use) << C;
+    EXPECT_LT(C.find("intptr_t eh_kind;", A), Use) << C;
+    EXPECT_LT(B, C.find(" neverd_eh_call = {", B)) << C;
+    EXPECT_EQ(Text.count(" neverd_eh_call = {"), 1u) << C;
+  }
+}
+
 TEST(ItaniumHandlerBodies, ABridgeCanShareAStraightTailButNotItsNames) {
   for (bool Conflict : {false, true}) {
     SCOPED_TRACE(Conflict);
@@ -2190,6 +2246,55 @@ TEST(ItaniumHandlerBodies, LaterFailuresSkipOnlyTheEarlierCleanup) {
   EXPECT_EQ(Crossed.find("} while (0);"), std::string::npos) << Crossed;
 }
 
+TEST(ItaniumHandlerBodies, ARelayBeforeADifferentCleanupCanJoinItsPeers) {
+  constexpr va_t Last = kEntry + 0x30, Other = kPad + 0x10,
+                 Shared = kPad + 0x30;
+  auto Source = [&](bool Work) {
+    auto Sites = cleanupSites(
+        {{kCall, Shared}, {kOther, Shared}, {kLater, kPad}, {Last, Other}});
+    auto Open = statement(callAt("open_part", kRisky, kCall, true), kCall);
+    auto Read = statement(callAt("read_part", kRisky2, kOther, true), kOther);
+    auto Close = assign(1, callAt("close_part", kRelease, kLater), kLater);
+    auto Done = statement(callAt("finish", kDtor, Last, true), Last);
+    auto Jump = anchor(kPad);
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Shared;
+    std::vector<HighStmt> Pad{Jump,
+                              anchor(Other),
+                              statement(call("release_final", kDtor, {}, true)),
+                              resume(exception()),
+                              anchor(Shared),
+                              resume(exception())};
+    std::vector<HighStmt> Calls{Open, Read, Close, Done, ret(use(1))};
+    const auto Start = Calls.size();
+    auto F =
+        cleanupFunction(std::move(Sites), std::move(Calls), std::move(Pad));
+    // Replace the empty anchor itself, without moving the landing.
+    if (Work)
+      F.Body[Start] =
+          statement(call("release_extra", kRelease, {}, true), kPad);
+    else
+      F.Body.erase(F.Body.begin() + Start);
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto Joined = Source(false);
+  EXPECT_EQ(Joined.find("goto L_401040;"), std::string::npos) << Joined;
+  EXPECT_EQ(llvm::StringRef(Joined).count("neverd_eh_invoke("), 4u) << Joined;
+  EXPECT_EQ(llvm::StringRef(Joined).count("release_final("), 1u) << Joined;
+  EXPECT_NE(Joined.find("goto L_401070;"), std::string::npos) << Joined;
+  EXPECT_LT(Joined.find(".result;"), Joined.find("goto L_401070;")) << Joined;
+  const auto Kept = Source(true);
+  EXPECT_NE(Kept.find("goto L_401040;"), std::string::npos) << Kept;
+  EXPECT_NE(Kept.find("L_401040:\n    release_extra();\n    goto L_401070;"),
+            std::string::npos)
+      << Kept;
+  EXPECT_EQ(llvm::StringRef(Kept).count("release_extra("), 1u) << Kept;
+  EXPECT_EQ(llvm::StringRef(Kept).count("release_final("), 1u) << Kept;
+  EXPECT_LT(Kept.find("neverd_eh_call.result;"), Kept.find("release_final("))
+      << Kept;
+  EXPECT_LT(Kept.find("release_final("), Kept.find("L_401040:")) << Kept;
+}
+
 TEST(ItaniumHandlerBodies, DistinctPadNamesCanShareADistantFailureEdge) {
   constexpr va_t First = kPad + 8, Other = kPad + 0x10, End = kPad + 0x30;
   constexpr va_t Final = kLater + 8;
@@ -2669,6 +2774,299 @@ TEST(ItaniumHandlerBodies, AnEarlyReturnCannotBypassTheOtherArmsWork) {
     else {
       EXPECT_LT(C.find("return 1;"), C.find("nested(")) << C;
       EXPECT_LT(C.find("consume("), C.find("return 2;")) << C;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, OneFailureArmCanOwnTheWholeRunsCleanup) {
+  constexpr va_t Other = kPad + 16;
+  enum class Path { Sequence, Choice, Later, Jump, Interior, Returns };
+  for (Path P : {Path::Sequence, Path::Choice, Path::Later, Path::Jump,
+                 Path::Interior, Path::Returns}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    std::vector<std::pair<va_t, va_t>> Sites{
+        {kCall, kPad}, {kOther, kPad}, {kLater, Other}};
+    auto First = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto Gate = branch(call("needed", kDtor + 64, {}), {First});
+    if (P == Path::Choice) {
+      Gate.Kind = StmtKind::IfElse;
+      Gate.ElseBody.push_back(Second);
+    } else {
+      Gate.Body.push_back(Second);
+    }
+    std::vector<HighStmt> Work{
+        Gate, statement(callAt("close", kRelease, kLater, true), kLater)};
+    if (P == Path::Later) {
+      Sites.emplace_back(kLater + 8, kPad);
+      Work.push_back(
+          statement(callAt("more", kDtor + 32, kLater + 8, true), kLater + 8));
+    } else if (P == Path::Jump || P == Path::Interior) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = P == Path::Jump ? kPad : kPad + 8;
+      Work.insert(Work.begin(),
+                  branch(call("pending", kDtor + 72, {}), {Jump}));
+    }
+    Work.push_back(ret(constant(4)));
+    auto Exit = P == Path::Returns
+                    ? statement(call("notice", kDtor + 8, {}, true))
+                    : resume(exception());
+    if (P == Path::Interior)
+      Exit.Addr = kPad + 8;
+    auto F = located(cleanupFunction(
+        cleanupSites(Sites), std::move(Work),
+        {statement(call("release_one", kDtor, {}, true)), Exit, anchor(Other),
+         statement(call("release_two", kDtor + 16, {}, true)),
+         resume(exception())}));
+    const auto C = body(emit(F, false));
+    const llvm::StringRef Code(C);
+    EXPECT_EQ(Code.count("neverd_eh_invoke("), P == Path::Later ? 4u : 3u) << C;
+    EXPECT_EQ(Code.count("release_one("), 1u) << C;
+    EXPECT_EQ(Code.count("release_two("), 1u) << C;
+    EXPECT_EQ(Code.count("_Unwind_Resume("), P == Path::Returns ? 1u : 2u) << C;
+    if (P == Path::Sequence || P == Path::Choice) {
+      EXPECT_EQ(Code.count("goto L_401040;"), 0u) << C;
+      EXPECT_EQ(Code.count("L_401040:"), 0u) << C;
+      const auto Failed = C.find("if (eh_landed)");
+      const auto Copy = C.find("eh_exception = ", Failed);
+      EXPECT_LT(C.find("neverd_eh_invoke("), Failed) << C;
+      EXPECT_LT(Failed, Copy) << C;
+      EXPECT_LT(Copy, C.find("release_one(")) << C;
+      EXPECT_LT(C.find("release_one("), C.find("_Unwind_Resume(")) << C;
+      EXPECT_LT(C.find("_Unwind_Resume("), C.rfind("neverd_eh_invoke(")) << C;
+    } else {
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+      EXPECT_LT(C.find("L_401040:"), C.find("release_one(")) << C;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, ARelayCanCarryAVisibleSelectorOrClearItsKnownBit) {
+  constexpr va_t Other = kPad + 16, Join = kPad + 32;
+  enum class Path { Selector, Missing, Compute, NonPhi, Work, Entry, Deep };
+  for (auto P : {Path::Selector, Path::Missing, Path::Compute, Path::NonPhi,
+                 Path::Work, Path::Entry, Path::Deep}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto First = statement(callAt("read", kRisky, kCall, true), kCall);
+    auto Next = statement(callAt("commit", kRisky2, kOther, true), kOther);
+    if (P == Path::Deep) {
+      for (unsigned I = 0; I < 6; ++I) {
+        auto Guard = branch(call("needed", kDtor + 16, {}), {First});
+        Guard.Body.insert(Guard.Body.begin(),
+                          statement(call("begin", kDtor + 32, {}, true)));
+        Guard.Kind = StmtKind::IfElse;
+        Guard.ElseBody.push_back(statement(call("skip", kDtor + 64, {}, true)));
+        First = std::move(Guard);
+      }
+    }
+    auto Arm = branch(call("selected", kDtor, {}), {First});
+    Arm.Kind = StmtKind::IfElse;
+    Arm.ElseBody = {Next};
+
+    auto Value = HighExpr::makeUnary(NdOp::INT_ZEXT, selector());
+    Value->Type = NdType::makeInt(8, false);
+    if (P == Path::Missing)
+      Value = HighExpr::makeUndef(8);
+    if (P == Path::Compute)
+      Value = HighExpr::makeBinop(NdOp::INT_ADD, use(6), constant(3));
+    auto Copy = assign(6, Value, kPad + 4);
+    Copy.IsPhiCopy = P != Path::NonPhi;
+    auto Go = anchor(kPad + 12);
+    Go.Kind = StmtKind::Goto;
+    Go.GotoTarget = Join;
+    std::vector<HighStmt> Calls{assign(6, constant(7)), Arm, ret(use(6))};
+    if (P == Path::Entry) {
+      auto Also = Go;
+      Also.Addr = kEntry + 4;
+      Also.GotoTarget = kPad;
+      Calls.insert(Calls.begin() + 1,
+                   branch(call("already", kDtor + 8, {}), {Also}));
+    }
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}, {kOther, Other}}),
+                             std::move(Calls), {Copy});
+    if (P == Path::Work)
+      F.Body.push_back(statement(call("cleanup", kDtor + 16, {}, true)));
+    const size_t From = F.Body.size();
+    F.Body.push_back(Go);
+    F.Body.push_back(anchor(Other));
+    F.Body.push_back(assign(6, constant(9)));
+    F.Body.push_back(anchor(Join));
+    const size_t Consumer = F.Body.size();
+    F.Body.push_back(
+        statement(call("share", kRelease, {use(6)}, true), Join + 4));
+    F.Body.push_back(resume(exception()));
+    F = located(F);
+    const auto Full = emit(F, /*Structured=*/false);
+    const auto C = body(Full);
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(Text.count("share("), 1u) << C;
+    ASSERT_EQ(Text.count("goto L_401060;"), 1u) << C;
+    const auto Jump = C.find("goto L_401060;");
+    if (P != Path::Selector && P != Path::Missing) {
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+      EXPECT_LT(C.find("L_401040:"), Jump) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("L_401040"), 0u) << C;
+    EXPECT_LT(C.find("neverd_eh_invoke("), Jump) << C;
+    EXPECT_LT(Jump, C.rfind("neverd_eh_invoke(")) << C;
+    EXPECT_LT(Jump, C.find("L_401060:")) << C;
+    EXPECT_LT(C.find("L_401060:"), C.find("share(")) << C;
+    if (P == Path::Missing)
+      EXPECT_NE(C.find("no recovered"), std::string::npos) << C;
+    const auto Landing = C.find("eh_exception = ");
+    const auto Transfer =
+        C.find(P == Path::Missing ? "_known = 0;" : "eh_selector", Landing);
+    EXPECT_LT(Landing, Transfer) << C;
+    EXPECT_LT(Transfer, Jump) << C;
+    // A PHI copy owns an edge, not a machine instruction. Only the
+    // real jump and the call at the join should acquire source spans.
+    const HighSourceMap Locations{
+        observeHighStatement(F.Entry, {kPad + 4, 0}, F.Body[From - 1]),
+        observeHighStatement(F.Entry, {kPad + 12, 0}, F.Body[From]),
+        observeHighStatement(F.Entry, {Join + 4, 0}, F.Body[Consumer])};
+    checkLandingSpans(F, Locations, Full, "goto L_401060;", "share(");
+  }
+}
+
+TEST(ItaniumHandlerBodies, APrivateReleaseCanSupplyTheNextPadsIncomingCopies) {
+  constexpr va_t Other = kPad + 16, Join = kPad + 32;
+  enum class Path { Private, Selector, Twice, After, Ordinary, Bare, Deep };
+  for (auto P : {Path::Private, Path::Selector, Path::Twice, Path::After,
+                 Path::Ordinary, Path::Bare, Path::Deep}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto First = statement(callAt("read", kRisky, kCall, true), kCall);
+    auto Last = statement(callAt("check", kRisky2, kOther, true), kOther);
+    if (P == Path::Deep) {
+      for (unsigned I = 0; I < 6; ++I) {
+        auto Guard = branch(call("needed", kDtor + 16, {}), {First});
+        Guard.Body.insert(Guard.Body.begin(),
+                          statement(call("begin", kDtor + 32, {}, true)));
+        Guard.Kind = StmtKind::IfElse;
+        Guard.ElseBody.push_back(statement(call("skip", kDtor + 64, {}, true)));
+        First = std::move(Guard);
+      }
+    }
+    auto Release = statement(call("release_inner", kDtor, {}, true), kPad + 4);
+    auto Value = constant(3);
+    if (P == Path::Selector) {
+      Value = HighExpr::makeUnary(NdOp::INT_ZEXT, selector());
+      Value->Type = NdType::makeInt(8, false);
+    }
+    auto Copy = assign(6, Value, kPad + 8);
+    Copy.IsPhiCopy = P != Path::Ordinary;
+    auto Go = anchor(kPad + 12);
+    Go.Kind = StmtKind::Goto;
+    Go.GotoTarget = Join;
+    std::vector<HighStmt> Tail{Release};
+    if (P == Path::Twice)
+      Tail.push_back(statement(call("another", kDtor + 80, {}, true)));
+    if (P != Path::Bare)
+      Tail.push_back(Copy);
+    if (P == Path::After)
+      std::swap(Tail.front(), Tail.back());
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}, {kOther, Other}}),
+                             {assign(6, constant(7)), First, Last, ret(use(6))},
+                             std::move(Tail));
+    const size_t From = F.Body.size();
+    F.Body.push_back(Go);
+    F.Body.push_back(anchor(Other));
+    F.Body.push_back(assign(6, constant(9)));
+    F.Body.push_back(anchor(Join));
+    F.Body.push_back(
+        statement(call("release_outer", kRelease, {use(6)}, true), Join + 4));
+    F.Body.push_back(resume(exception()));
+    F = located(F);
+    const auto Full = emit(F, /*Structured=*/false);
+    const auto C = body(Full);
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(Text.count("release_inner("), 1u) << C;
+    EXPECT_EQ(Text.count("release_outer("), 1u) << C;
+    EXPECT_EQ(Text.count("another("), P == Path::Twice ? 1u : 0u) << C;
+    ASSERT_EQ(Text.count("goto L_401060;"), 1u) << C;
+    const auto Jump = C.find("goto L_401060;");
+    const auto Work = C.find("release_inner(");
+    EXPECT_LT(Work, Jump) << C;
+    EXPECT_LT(Jump, C.find("release_outer(")) << C;
+    if (P != Path::Private && P != Path::Selector) {
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+      EXPECT_LT(C.find("L_401040:"), Work) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("L_401040"), 0u) << C;
+    EXPECT_LT(C.find("neverd_eh_invoke("), Work) << C;
+    const auto Edge =
+        C.find(P == Path::Selector ? "eh_selector" : " = 3;", Work);
+    EXPECT_LT(Work, Edge) << C;
+    EXPECT_LT(Edge, Jump) << C;
+    EXPECT_LT(Jump, C.rfind("neverd_eh_invoke(")) << C;
+    const HighSourceMap Locations{
+        observeHighStatement(F.Entry, {kPad + 4, 0}, F.Body[From - 2]),
+        observeHighStatement(F.Entry, {kPad + 12, 0}, F.Body[From])};
+    checkLandingSpans(F, Locations, Full, "release_inner(", "goto L_401060;");
+  }
+}
+
+TEST(ItaniumHandlerBodies, APrivateCleanupKeepsItsLandingCopiesInOrder) {
+  enum class Path { Selector, Missing, Folded, Compute, NonPhi, Continue };
+  for (auto P : {Path::Selector, Path::Missing, Path::Folded, Path::Compute,
+                 Path::NonPhi, Path::Continue}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto Risk = statement(callAt("read", kRisky, kCall, true), kCall);
+    auto Gate = branch(use(1), {Risk});
+    Gate.Kind = StmtKind::IfElse;
+    Gate.ElseBody = {statement(call("observe", kDtor, {}, true))};
+    auto Source = HighExpr::makeUnary(NdOp::INT_ZEXT, selector());
+    Source->Type = NdType::makeInt(8, false);
+    if (P == Path::Compute)
+      Source = HighExpr::makeBinop(NdOp::INT_ADD, use(1), constant(3));
+    if (P == Path::Missing || P == Path::Folded)
+      Source = HighExpr::makeUndef(8);
+    auto Copy = assign(6, Source, kPad + 4);
+    Copy.IsPhiCopy = P != Path::NonPhi;
+    auto Stop = resume(exception());
+    if (P == Path::Continue) {
+      Stop = anchor(kPad + 12);
+      Stop.Kind = StmtKind::Goto;
+      Stop.GotoTarget = kPad + 24;
+    }
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, kPad}}),
+        {assign(1, call("test", kRelease, {})), Gate, ret(constant(4))},
+        {Copy, statement(call("release", kDtor + 8, {use(6)}, true)), Stop});
+    if (P == Path::Missing) {
+      F.Body[2] = ret(use(6));
+      F.Body.insert(F.Body.begin(), assign(6, constant(7)));
+    }
+    if (P == Path::Continue) {
+      F.Body.push_back(anchor(kPad + 24));
+      F.Body.push_back(ret(constant(7)));
+    }
+    const auto C = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("release("), 1u) << C;
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 1u) << C;
+    if (P != Path::Selector && P != Path::Missing) {
+      EXPECT_NE(C.find("goto L_401040;"), std::string::npos) << C;
+      EXPECT_LT(C.find("L_401040:"), C.find("release(")) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("goto "), 0u) << C;
+    EXPECT_EQ(Text.count("_Unwind_Resume("), 1u) << C;
+    EXPECT_LT(C.find("neverd_eh_invoke("), C.find("release(")) << C;
+    EXPECT_LT(C.find("release("), C.find("_Unwind_Resume(")) << C;
+    EXPECT_LT(C.find("_Unwind_Resume("), C.find("observe(")) << C;
+    if (P == Path::Selector)
+      EXPECT_LT(C.find("eh_selector = "), C.find("release(")) << C;
+    else {
+      EXPECT_LT(C.find("_known = 0;", C.find("neverd_eh_invoke(")),
+                C.find("release("))
+          << C;
+      EXPECT_NE(C.find("no recovered"), std::string::npos) << C;
+      EXPECT_LT(C.find("no recovered"), C.find("observe(")) << C;
     }
   }
 }
@@ -3511,6 +3909,84 @@ TEST(ItaniumHandlerBodies, OnlyAnUnwindCanReturnFromAStoppingBridge) {
     EXPECT_LT(C.find("return 9;"), C.find("L_401040:")) << C;
     EXPECT_LT(C.find("L_401040:"), C.find("_Unwind_Resume(")) << C;
     EXPECT_NE(C.find("_Unwind_Resume("), std::string::npos) << C;
+  }
+}
+
+TEST(ItaniumHandlerBodies, APrivateLatchCanFeedTheCommonReturnOnce) {
+  enum class Path { Normal, Copy, Condition, Fallthrough, Shared, Early };
+  for (Path P : {Path::Normal, Path::Copy, Path::Condition, Path::Fallthrough,
+                 Path::Shared, Path::Early}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto F = function({clause(1, "")}, {}, {1});
+    auto &Catch = F.ExceptionMetadata->Itanium->TypeTable.emplace_back();
+    Catch.Index = 1;
+    Catch.IsCatchAll = true;
+    F.Body.resize(1);
+    auto &Try = F.Body.front();
+    auto &Site = F.ExceptionMetadata->Itanium->CallSites.front();
+    Site.GuardedRange.End = kOther + 5;
+    Try.EHRange.End = Site.GuardedRange.End;
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(branch(
+        use(1), {statement(callAt("next", kRisky2, kOther, true), kOther)}));
+    if (P == Path::Copy) {
+      auto Success = assign(2, constant(17));
+      Success.IsPhiCopy = true;
+      F.Body.push_back(Success);
+    }
+    if (P == Path::Shared) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kPad;
+      F.Body.insert(F.Body.begin(),
+                    branch(call("early", kDtor + 16, {}), {Jump}));
+    }
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    if (P == Path::Condition)
+      Loop.Cond = call("repeat", kDtor + 32, {});
+    auto Check =
+        branch(call("allowed", kDtor, {}), {ret(use(P == Path::Copy ? 2 : 1))});
+    auto Denied = call("denied", kDtor + 48, {}, true);
+    Denied->DoesNotReturn = P != Path::Fallthrough;
+    auto Fail = assign(P == Path::Copy ? 2 : 1, constant(19));
+    Fail.IsPhiCopy = true;
+    HighStmt Again;
+    Again.Kind = StmtKind::Continue;
+    Loop.Body = {Check,        statement(Denied),
+                 anchor(kPad), statement(beginCatch(exception())),
+                 endCatch(),   Fail,
+                 Again};
+    if (P == Path::Early)
+      Loop.Body.insert(Loop.Body.end() - 2,
+                       branch(call("retry", kDtor + 64, {}), {Again}));
+    F.Body.push_back(Loop);
+    const auto C = body(emit(located(F), false));
+    const llvm::StringRef Text(C);
+    EXPECT_EQ(Text.count("neverd_eh_invoke("), 2u) << C;
+    EXPECT_EQ(Text.count("allowed("), 1u) << C;
+    EXPECT_EQ(Text.count("denied("), 1u) << C;
+    EXPECT_EQ(Text.count("__cxa_begin_catch("), 1u) << C;
+    EXPECT_EQ(Text.count("__cxa_end_catch("), 1u) << C;
+    if (P != Path::Normal && P != Path::Copy) {
+      EXPECT_NE(Text.count("goto L_401040;"), 0u) << C;
+      EXPECT_NE(Text.count("while ("), 0u) << C;
+      continue;
+    }
+    EXPECT_EQ(Text.count("goto "), 0u) << C;
+    EXPECT_EQ(Text.count("while (1)"), 0u) << C;
+    EXPECT_EQ(Text.count("continue;"), 0u) << C;
+    EXPECT_EQ(Text.count("if (eh_landed) break;"), 2u) << C;
+    EXPECT_LT(C.find("} while (0);"), C.find("if (eh_landed) {")) << C;
+    EXPECT_LT(C.find("if (eh_landed) {"), C.find("__cxa_begin_catch(")) << C;
+    EXPECT_LT(C.find("__cxa_end_catch("), C.find("allowed(")) << C;
+    EXPECT_LT(C.find("allowed("), C.find("denied(")) << C;
+    if (P == Path::Copy) {
+      EXPECT_LT(C.rfind("if (eh_landed) break;"), C.find(" = 0x11;")) << C;
+      EXPECT_LT(C.find(" = 0x11;"), C.find("} while (0);")) << C;
+      EXPECT_LT(C.find("__cxa_end_catch("), C.find(" = 0x13;")) << C;
+      EXPECT_LT(C.find(" = 0x13;"), C.find("allowed(")) << C;
+    }
   }
 }
 

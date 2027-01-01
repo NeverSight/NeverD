@@ -771,6 +771,7 @@ public:
     // No status variable when success returns before the pad.
     std::string Status, Object, Selector;
   };
+  ItaniumLanding writeItaniumLandingVariables(int Indent, bool Returns);
   void writeItaniumLandingValues(int Indent, llvm::StringRef Object,
                                  llvm::StringRef Selector);
   // The normal path ends just before a pad, or a break already
@@ -810,14 +811,17 @@ public:
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
     ItaniumExit *NormalExit = nullptr;
-    /// The surrounding braces already close this call's argument record.
-    bool EndsBlock = false;
+    // A record can use its arm's braces if its names cannot shadow
+    // another record there. The last can keep the fixed local names.
+    enum class Scope { Own, Named, Last };
+    Scope RecordScope = Scope::Own;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
   // A private edge to shared cleanup can carry scalar copies.
   // The detached original disappears only after the bridge prints it.
   struct ItaniumRelay {
     llvm::ArrayRef<HighStmt> Body;
+    size_t Calls = 0;
     bool Printed = false;
   };
   std::map<va_t, ItaniumRelay> ItaniumRelays;
@@ -850,6 +854,7 @@ public:
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   void collectItaniumRunTargets();
+  bool tryWriteItaniumRelay(va_t Target, size_t Calls, int Indent);
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
   bool tryWriteItaniumExit(const std::vector<HighStmt> &Body, size_t &Index,
                            size_t End, int Indent, size_t &NextGroup);
