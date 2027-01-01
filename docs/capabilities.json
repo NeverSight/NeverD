@@ -755,6 +755,7 @@
           "neverd decompile --stack-frame",
           "neverd decompile --stack-frame-info",
           "neverd decompile --stack-layout",
+          "neverd decompile --stack-offset-names",
           "neverd decompile --symbol-path",
           "neverd decompile --symbolic-simplify",
           "neverd decompile --v",
