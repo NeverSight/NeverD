@@ -5093,13 +5093,21 @@ def check_allocation_forwarders(neverd, folder):
             for text in kernel_sources(neverd, opts, base + refill, folder / "refill.c"):
                 assert "__builtin_trap" not in text and "arg2" not in text, text
                 assert re.search(r"__page_frag_cache_refill\([^,]*\bnc, uint32_t gfp_mask\) \{", text), text
-                calls = [line for line in text.splitlines() if name + "(" in line and "gfp_mask" in line]
+                calls = list(re.finditer(rf"(?m)^ +\w+ = {name}\(([^;\n]+)\);$", text))
                 assert len(calls) == 2, text
-                for line, order in zip(calls, (3, 0)):
-                    operands = re.sub(r"\((?:u?int(?:32|64)_t)\)", "", line).split(",")
+                for call, order in zip(calls, (3, 0)):
+                    # LLVMC can share one zero-extension across both attempts.
+                    mask = call[1].split(",", 1)[0]
+                    if mask != "gfp_mask" and re.fullmatch(r"\w+", mask):
+                        writes = list(re.finditer(rf"(?m)^ +{mask} = ([^;\n]+);$", text))
+                        assert len(writes) == 1 and writes[0].end() < call.start(), text
+                        mask = writes[0][1]
+                    assert mask in ("gfp_mask", "(int64_t)gfp_mask", "(uint64_t)gfp_mask",
+                                    "(uint64_t)((uint32_t)(gfp_mask))"), text
+                    operands = re.sub(r"\((?:u?int(?:32|64)_t)\)", "", call[1]).split(",")
                     assert len(operands) == 4 and int(operands[1].strip(), 0) == order, text
                     assert int(operands[2].strip(), 0) == 0, text
-                    assert int(operands[3].strip().split(")")[0], 0) == 0, text
+                    assert int(operands[3].strip(), 0) == 0, text
         for text in kernel_sources(neverd, opts, base + wrapper, folder / "allocator.c"):
             assert free + "(uint32_t gfp_mask, uint32_t order) {" in text, text
             line = next(s for s in text.splitlines() if name + "(" in s and "order" in s)
@@ -6229,15 +6237,22 @@ def check_narrow_result_spill(neverd, folder):
     entry, check = 0x700, 0x800
     call = [0xA9BF7BF3, 0xAA0103F3, branch(entry + 8, check) | 1 << 31,
             0xF9000260, 0xA8C17BF3, RET]  # X19=X1; BL; STR X0,[X19]
-    for case, value in (("byte", 1), ("dirty", 257)):
-        body = [BTI, 0xB4000060, 0x52800020, RET, 0x52800000 | value << 5, RET]
+    # On the non-null arm LDRB clears the rest of X0. LDRSB into W0
+    # and LDRH can both leave bits 8..31 set despite the byte signature.
+    for case, write, complete in (("byte", 0x52800020, True),
+                                  ("dirty", 0x52802020, False),
+                                  ("ldrb", 0x39400000, True),
+                                  ("ldrsb", 0x39C00000, False),
+                                  ("ldrh", 0x79400000, False)):
+        body = [BTI, 0xB5000060, 0x52800020, RET, write, RET]
         bodies = [(entry, "save_validation", call),
                   (check, "__list_del_entry_valid_or_report", body)]
         for opts, base in kernel_body_pairs(folder, "narrow-" + case, bodies, version="6.6.0"):
             for src in kernel_sources(neverd, opts, base + entry, folder / "narrow.c"):
                 assert re.search(r"^ +.*\b__list_del_entry_valid_or_report\(", src, re.M), src
                 assert re.search(r"\*\([^;\n]+64_t\s*\*\)[^;\n]+ = ", src), src
-                assert ("no recovered" in src) == (case == "dirty"), src
+                assert ("no recovered" in src) == (not complete), src
+                assert ("__builtin_trap" in src) == (not complete), src
 
 
 def check_frame_bounded_preservation(neverd, folder):

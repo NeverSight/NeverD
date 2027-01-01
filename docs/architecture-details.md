@@ -7490,6 +7490,13 @@ as the call left it: Rust's `thread_info::set_current_info` returns what
 `pthread_mutex_unlock` returns, and so returns 32 bits instead of printing the
 upper half as unknown.
 
+For arm64 Linux calls, a byte return type alone cannot reconstruct a
+later W0 test or X0 spill. Every normal return must establish the upper
+bits in its own block, without an intervening patch or call. For narrow
+results the same instruction must also set W0 from a fitting constant
+or zero-extend a value no wider than the result. LDRB meets this test
+for a byte; LDRH and LDRSB do not.
+
 A reachable branch whose arms only return distinct integer constants selects
 a result even when another path leaves the register untouched. The arms may
 return separately or pass through successive result PHIs on the way to a

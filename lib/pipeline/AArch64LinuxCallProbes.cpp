@@ -346,16 +346,22 @@ bool returnsViaW0(const BinaryImage &Image, const LowFunc &Body,
           hasJumpLabel(Kernel, Op.Addr, Block.EndAddr))
         return false;
       // A W0 write alone says nothing about bits 8..31 of a byte result.
-      // Accept a fitting immediate from the very same instruction, not
-      // another W0 definition earlier in the block or the C return type.
+      // Require the same instruction to establish the entire gap: a
+      // fitting immediate or a zero extension from the result or less.
       if (ValueBytes < 4) {
         if (Ops.empty())
           return false;
         const auto &Move = Ops.back();
-        if (Move.Addr != Op.Addr || Move.Opcode != NdOp::COPY ||
-            Move.Output != Op.Inputs[0] || Move.NumInputs != 1 ||
-            !Move.Inputs[0].isConst() || Move.Inputs[0].Size != 4 ||
-            Move.Inputs[0].Offset >= (1u << (8 * ValueBytes)))
+        if (Move.Addr != Op.Addr || Move.Output != Op.Inputs[0] ||
+            Move.NumInputs != 1)
+          return false;
+        const auto &Source = Move.Inputs[0];
+        const bool Fits = Move.Opcode == NdOp::COPY && Source.isConst() &&
+                          Source.Size == 4 &&
+                          Source.Offset < (1u << (8 * ValueBytes));
+        const bool ZeroExtended = Move.Opcode == NdOp::INT_ZEXT &&
+                                  Source.Size && Source.Size <= ValueBytes;
+        if (!Fits && !ZeroExtended)
           return false;
       }
       Word = true;
