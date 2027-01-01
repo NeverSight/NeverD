@@ -593,6 +593,11 @@ def checks(build, release, rows, config, headers):
     for blob, iterator, accepted in iterator_cases(release, rows):
         yield blob, ENTRY, iterator, pointer_pair(iterator), accepted
     yield from narrow_iterators(release, rows)
+    # Only the checked loop declares the target. Its local jump slot
+    # carries no separate BTF declaration or type group.
+    for blob, _, name, signature, accepted in narrow_iterators(release, rows):
+        slot = name + ".cfi_jt"
+        yield blob, 0x608, slot, signature.replace(name, name + r"[._]cfi_jt"), accepted
     for blob, entry, name, accepted in public_cases(types, release):
         signature = (r"\bvoid\s*\*\s*" + name +
                      r"\(void\s*\*[^,]+,\s*int32_t [^,]+,\s*int32_t ")
@@ -623,6 +628,8 @@ def check(neverd, build):
                     label = re.escape(name or f"sub_{base + entry:x}")
                     if name and name.startswith("check_preempt_equal_dl$"):
                         label = re.escape(name.split("$")[0]) + r"[$_]" + name.split("$")[1]
+                    if name and name.endswith(".cfi_jt") and mode == "decompile":
+                        label = re.escape(name.replace(".", "_"))
                     if name == "switched_to_dl":
                         label += r"[$_][0-9a-f]{32}"
                     assert re.search(label + r"\(", text), (mode, index, base, text)

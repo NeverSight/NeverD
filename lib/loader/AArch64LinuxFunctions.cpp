@@ -712,8 +712,9 @@ void collectModuleTypes(const BinaryImage &Image,
   }
 }
 
-void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel,
-                      ModuleTypes &Exports) {
+void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel, ModuleTypes &Exports,
+                      const llvm::DenseMap<va_t, va_t> &Slots,
+                      std::vector<std::pair<va_t, va_t>> &Forwarders) {
   // The interface can only fill a gap. Preserve the image's own CFI proof.
   auto &Defs = Kernel.ScalarDefinitions;
   const size_t Known = Defs.size();
@@ -726,6 +727,16 @@ void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel,
       // An image declaration also takes precedence at the callback.
       if (D.TraceCall != InvalidVA)
         recordTraceWidths(Kernel, D.TraceCall, D.Signature);
+      // The group proofs are complete. Only a newly accepted declaration
+      // can type its own slot. Never replace a declaration at either end.
+      auto Slot = Slots.find(Entry);
+      if (Slot != Slots.end() && Slot->second != InvalidVA) {
+        const auto It = std::lower_bound(
+            Defs.begin(), End, Slot->second,
+            [](const auto &Def, va_t A) { return Def.first < A; });
+        if (It == End || It->first != Slot->second)
+          Forwarders.emplace_back(Slot->second, Entry);
+      }
       Defs.emplace_back(Entry, std::move(D.Signature));
     }
   }
@@ -6377,6 +6388,10 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<va_t> Implementations;
   std::vector<size_t> FrameCandidates;
   std::vector<std::pair<va_t, va_t>> Forwarders;
+#if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
+  const bool UseGKI = Kernel.Android12 && !Symbols.HasBTFLabel && FlatImage;
+  llvm::DenseMap<va_t, va_t> ModuleSlots;
+#endif
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
   ExtentEvidence Evidence(Image, Kernel, Excluded);
   if (CFI.first == CFI.second)
@@ -6575,6 +6590,26 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           (Definitions.Types ? Definitions.Entries[I].Name.empty()
                              : groupAt(Groups, Entry) != nullptr))
         Forwarders.emplace_back(Entry, *Implementation);
+#if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
+      else if (UseGKI && !Definitions.Types && !Image.IsRelocatable &&
+               Image.BytePatchRanges.empty() && S.Name.ends_with(".cfi_jt") &&
+               Kernel.EmbeddedTextNames->soleLocal(I, S.Name)) {
+        // embeddedCFISlot checked the complete direct branch. Without a
+        // group, require one strong implementation at that exact target
+        // and stable instructions throughout the slot as well.
+        const auto Body = Definitions.ByAddress.find(*Implementation);
+        const auto Name = llvm::StringRef(S.Name).drop_back(7);
+        if (Body &&
+            Kernel.EmbeddedTextNames->anyName(
+                *Body, [&](llvm::StringRef Label,
+                           bool Global) { return Global && Label == Name; }) &&
+            stableInstructions(Evidence, Entry, S.Size, DataPatches)) {
+          auto [It, Added] = ModuleSlots.try_emplace(*Implementation, Entry);
+          if (!Added)
+            It->second = InvalidVA;
+        }
+      }
+#endif
       else if (!Definitions.Types && !S.Name.ends_with(".cfi_jt") &&
                groupAt(Groups, Entry) &&
                Kernel.EmbeddedTextNames->anyName(
@@ -6762,7 +6797,6 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   bindFrameDefinitions(Image, Kernel, Definitions, FrameCandidates);
   ModuleTypes Exports;
 #if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
-  const bool UseGKI = Kernel.Android12 && !Symbols.HasBTFLabel && FlatImage;
   std::vector<LinuxKernelExport> Entries;
 #if defined(NEVERD_ANDROID12_GKI_BUILD)
   const bool UseHeaders = UseGKI && ReleaseName == android12::Release &&
@@ -6858,7 +6892,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
 #endif
 #if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
   if (!Exports.empty())
-    applyModuleTypes(Kernel, Exports);
+    applyModuleTypes(Kernel, Exports, ModuleSlots, Forwarders);
 #endif
   bindLocalDefinitions(Masks, Evidence, Kernel, Definitions, Locals,
                        DataPatches);

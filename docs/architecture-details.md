@@ -33525,6 +33525,13 @@ declaration, Fast can use the narrow argument widths at that loop's
 verified indirect call. The same W-register copies at an unrelated
 indirect call still require all 32 bits.
 
+When an Android 12 module or header supplies a missing declaration,
+a local `.cfi_jt` slot can share it without a type group. Require an
+unchanged, complete branch slot with a single local spelling, a single
+matching strong target and no competing slot for the same body. An
+existing declaration at either address takes precedence. Resolve the
+alias after group inference so it cannot justify a second declaration.
+
 With BTF, an iterator can already have its own declaration. For a narrow
 parameter passed to an indirect callback, prove the callback site from
 the descriptor's name and iterator address, the context and target loads,
