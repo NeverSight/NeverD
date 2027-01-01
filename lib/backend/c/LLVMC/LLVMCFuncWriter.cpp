@@ -6241,12 +6241,20 @@ LLVMCWriter::joinFieldDefaultText(const llvm::AllocaInst *Slot) const {
   auto [Candidate, Added] = FieldStoreCandidates.try_emplace(Slot);
   if (Added) {
     unsigned Work = limits::backend::kLLVMCFieldDefaultShapeWork;
+    const llvm::BasicBlock *FirstStore = nullptr;
+    bool SeparateStores = false;
     for (const llvm::User *User : Slot->users()) {
       if (!Work)
         return std::nullopt;
       --Work;
       const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
-      if (!Store || Store->getPointerOperand() != Slot)
+      if (!Store || !Store->getParent())
+        continue;
+      if (!FirstStore)
+        FirstStore = Store->getParent();
+      else if (FirstStore != Store->getParent())
+        SeparateStores = true;
+      if (Store->getPointerOperand() != Slot)
         continue;
       const llvm::Value *Value = Store->getValueOperand();
       llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
@@ -6264,6 +6272,11 @@ LLVMCWriter::joinFieldDefaultText(const llvm::AllocaInst *Slot) const {
       if (llvm::isa<llvm::LoadInst>(Value))
         Candidate->second.Stores.push_back(Store);
     }
+    // A field and its nonzero default must come from disjoint blocks.
+    // Count every store user that could enter the immediate scan below
+    // before following any chain of earlier loads through their homes.
+    if (!SeparateStores)
+      Candidate->second.Stores.clear();
     Candidate->second.Complete = true;
   }
   // Numeric recurrences cannot be field/default joins. Reject them before
