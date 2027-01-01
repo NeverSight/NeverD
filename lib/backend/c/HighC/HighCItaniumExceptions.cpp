@@ -952,6 +952,18 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
   const auto Start = ItaniumInvokes.find(&First);
   if (GoLowered || (!Choice && !Optional && Start == ItaniumInvokes.end()))
     return false;
+  if (Start != ItaniumInvokes.end() && Start->second.NormalExit) {
+    // A choice may have put this arm's PHI copies in its result
+    // guard. This call, not the outer list, now owns the suffix.
+    const auto &Tail = *Start->second.NormalExit;
+    if (!Tail.Shared || Tail.Leave != ItaniumExit::Neither ||
+        &Tail.Statements != &Body || Tail.Begin != Index + 1 ||
+        Tail.Begin == End || Tail.End != End)
+      return false;
+    writeStmt(First, Indent);
+    Index = End - 1;
+    return true;
+  }
   // Two calls to the same earlier pad have no fallthrough to reserve.
   // Keep both original records and the jump; share only the failure arm.
   const bool Earlier =
@@ -987,22 +999,51 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     return true;
   };
   if (Choice || Optional) {
-    // An arm ends at the call, with no work left on success
-    // except its own result.
-    auto EndsInCall = [&](const auto &Arm) {
-      const size_t Before = Run.size();
-      return !Arm.empty() && ItaniumInvokes.count(&Arm.back()) &&
-             llvm::all_of(Arm, Include) && Run.size() == Before + 1;
+    auto Test = [&](const HighStmt &T) {
+      return T.Cond && ElseIf != &T && FinallyTest != &T && SingleEntry(T) &&
+             !BitFieldStatements.count(&T);
     };
-    if (!First.Cond || ElseIf == &First || FinallyTest == &First ||
-        !MsvcInvokes.empty() || !SingleEntry(First) ||
-        BitFieldStatements.count(&First) || !EndsInCall(First.Body))
+    // Each arm ends with one call. A returning call can feed the
+    // join through copies, but only after the bridge reports success.
+    llvm::SmallVector<std::pair<ItaniumInvoke *, ItaniumExit>, 3> Tails;
+    auto EndsInCall = [&](const auto &Arm) {
+      size_t Stop = Arm.size();
+      while (Choice && Stop && Arm[Stop - 1].Kind == StmtKind::Assign &&
+             Arm[Stop - 1].IsPhiCopy && !ItaniumInvokes.count(&Arm[Stop - 1]))
+        --Stop;
+      const size_t Before = Run.size();
+      if (!Stop || !ItaniumInvokes.count(&Arm[Stop - 1]) ||
+          !llvm::all_of(Arm, Include) || Run.size() != Before + 1)
+        return false;
+      if (Stop < Arm.size()) {
+        if (!Run.back()->Result)
+          return false;
+        Tails.emplace_back(Run.back(), ItaniumExit{Arm, Stop, Arm.size(),
+                                                   ItaniumExit::Neither});
+      }
+      return true;
+    };
+    if (!MsvcInvokes.empty() || !Test(First) || !EndsInCall(First.Body))
       return false;
     if (Choice) {
-      if (!EndsInCall(First.ElseBody))
+      // One more alternative needs no extra level or initial status.
+      const auto &Other = First.ElseBody;
+      if (Other.size() == 1 && Other.front().Kind == StmtKind::IfElse) {
+        const auto &Inner = Other.front();
+        if (!Test(Inner) || !EndsInCall(Inner.Body) ||
+            !EndsInCall(Inner.ElseBody))
+          return false;
+      } else if (!EndsInCall(Other)) {
         return false;
+      }
       writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
-                      [&] { writeStmt(First, Indent); });
+                      [&] {
+                        for (auto &[Site, Tail] : Tails) {
+                          Tail.Shared = Site->NormalExit->Shared;
+                          Site->NormalExit = &Tail;
+                        }
+                        writeStmt(First, Indent);
+                      });
       return true;
     }
     // With one optional call, keep its guard at the original depth.

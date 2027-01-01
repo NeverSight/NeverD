@@ -1785,6 +1785,82 @@ TEST(ItaniumHandlerBodies, AConditionalConsumerCanEndTheSuccessArm) {
   }
 }
 
+TEST(ItaniumHandlerBodies, AChoiceKeepsEachEdgeCopyWithItsResult) {
+  constexpr va_t Outer = kPad + 16;
+  enum Shape { Pair, Chain, Work, Entered, Split };
+  for (auto Mode : {Pair, Chain, Work, Entered, Split}) {
+    SCOPED_TRACE(Mode);
+    auto Arm = [&](const char *Name, va_t Target, va_t Site, unsigned Value) {
+      auto Read = assign(6, callAt(Name, Target, Site), Site);
+      auto Copy = assign(7, constant(Value), Site + 5);
+      Copy.IsPhiCopy = Mode != Work;
+      return std::vector<HighStmt>{Read, Copy};
+    };
+    auto Pick = branch(call("first", kDtor, {}), Arm("left", kRisky, kCall, 1));
+    Pick.Kind = StmtKind::IfElse;
+    Pick.ElseBody = Arm("right", kRisky2, kOther, 2);
+    std::vector<std::pair<va_t, va_t>> Sites{
+        {kCall, Outer}, {kOther, Mode == Split ? kPad : Outer}};
+    if (Mode == Chain) {
+      auto Next =
+          branch(call("second", kRelease, {}), std::move(Pick.ElseBody));
+      Next.Kind = StmtKind::IfElse;
+      Next.ElseBody = Arm("third", kRisky2 + 32, kLater, 3);
+      Pick.ElseBody = {Next};
+      Sites.emplace_back(kLater, Outer);
+    }
+    std::vector<HighStmt> Path;
+    if (Mode == Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther + 5;
+      Path.push_back(branch(call("skip", kRelease, {}), {Jump}));
+    }
+    Path.push_back(Pick);
+    Path.push_back(ret(call("normal", kBeginCatch, {use(6), use(7)})));
+    auto F = cleanupFunction(cleanupSites(Sites), std::move(Path),
+                             {statement(call("release", kEndCatch, {}, true)),
+                              anchor(Outer), resume(exception())});
+    const auto Text = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef C(Text);
+    EXPECT_EQ(C.count("first("), 1u) << Text;
+    EXPECT_EQ(C.count("second("), unsigned(Mode == Chain)) << Text;
+    EXPECT_EQ(C.count("neverd_eh_invoke("), Sites.size()) << Text;
+    EXPECT_EQ(C.count(".result;"), Sites.size()) << Text;
+    if (Mode != Pair && Mode != Chain) {
+      EXPECT_FALSE(C.contains("eh_landed")) << Text;
+      if (Mode == Entered)
+        EXPECT_TRUE(C.contains("goto L_401015;")) << Text;
+      if (Mode == Split)
+        EXPECT_TRUE(C.contains("goto L_401040;")) << Text;
+      EXPECT_EQ(C.count("goto L_401050;"), Mode == Split ? 1u : 2u) << Text;
+      continue;
+    }
+    EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+    EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << Text;
+    EXPECT_EQ(C.count("if (!eh_landed) {"), Sites.size()) << Text;
+    EXPECT_EQ(C.count("else if ("), unsigned(Mode == Chain)) << Text;
+    EXPECT_FALSE(C.contains("do {")) << Text;
+    size_t From = 0;
+    for (size_t Value = 1; Value <= Sites.size(); ++Value) {
+      const auto Copy = " = " + std::to_string(Value) + ";";
+      EXPECT_EQ(C.count(Copy), 1u) << Text;
+      const auto Bridge = C.find(" = neverd_eh_invoke(", From);
+      const auto Guard = C.find("if (!eh_landed) {", Bridge);
+      const auto Result = C.find(".result;", Guard);
+      const auto End = C.find('}', Guard);
+      ASSERT_NE(End, llvm::StringRef::npos) << Text;
+      EXPECT_LT(Bridge, Guard) << Text;
+      EXPECT_LT(Guard, Result) << Text;
+      EXPECT_LT(Result, C.find(Copy)) << Text;
+      EXPECT_LT(C.find(Copy), End) << Text;
+      From = End;
+    }
+    EXPECT_LT(From, C.find("if (eh_landed)")) << Text;
+    EXPECT_LT(C.find("goto L_401050;"), C.find("normal(")) << Text;
+  }
+}
+
 TEST(ItaniumHandlerBodies, AGuardCanSkipTheFirstCallButNotTheSecond) {
   constexpr va_t Outer = kPad + 16;
   enum class Path { Both, Work, Suffix, Skip, Object };
