@@ -14199,6 +14199,10 @@ range, handlers, overwritten registers and jumps within the frame.
 arguments across the return PC, a saved register and a stack allocation.
 Changing either offset, overlapping the slot, using a segment override
 or contradicting the unwind description must prevent recovery.
+`AGuardedCallKeepsThePointerLoadedFromTheStack` traces a full register
+copy through a null check. The copy survives a change to the original
+register. Partial copies, clobbers, a test of a different value and a
+branch into the call fail the check.
 `X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
 address of a lone `jmp [pointer]` for a function, and not where the word is an
 import's, is read-only, lies in code or has an index.
@@ -27500,6 +27504,11 @@ the callback writes anything or after it changes a byte and replaces
 the slot. The filter records what it reads and changes another byte.
 The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
+
+`SEHSourceRuns.TheFifthArgumentCanBeANullCallback` sends a null pointer
+and then a leaf callback through the same Win64 receiver. Compare both
+return values, the selected pointer and both words with the original
+at all three optimization levels, with separate and aliased words.
 
 `SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
 wrapper twice on Win64 with different callbacks in the fifth argument.

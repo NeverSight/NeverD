@@ -397,9 +397,34 @@ static bool decodeX64FrameInsn(const BinaryImage &Img, Decoder &Dec, va_t PC,
          Img.hasExecutableCodeOwnerRange(PC, DI.Size);
 }
 
+/// Advance from the receiver's entry RSP to the outgoing call area.
+static bool consumeX64StackStep(const DecodedInsn &DI,
+                                const UnwindOperation &Op, int64_t &Offset) {
+  const auto &X = DI.Raw->detail->x86;
+  const auto &Dst = X.operands[0];
+  const auto &Src = X.operands[1];
+  if (DI.Id == X86_INS_PUSH && X.op_count == 1 && Dst.type == X86_OP_REG &&
+      Dst.size == sizeof(uint64_t) &&
+      Op.Kind == UnwindOperationKind::PushNonVolatile &&
+      x86reg::generalReg(Op.Register) == mapCapstoneReg(Dst.reg).Offset) {
+    Offset += sizeof(uint64_t);
+    return true;
+  }
+  if (DI.Id == X86_INS_SUB && X.op_count == 2 && Dst.type == X86_OP_REG &&
+      Dst.reg == X86_REG_RSP && Src.type == X86_OP_IMM && Src.imm > 0 &&
+      Src.imm <= limits::kMaxFrameSize &&
+      (Op.Kind == UnwindOperationKind::AllocateSmall ||
+       Op.Kind == UnwindOperationKind::AllocateLarge) &&
+      Op.StackOffset == uint64_t(Src.imm)) {
+    Offset += Src.imm;
+    return true;
+  }
+  return false;
+}
+
 /// Verify the actual use at the receiving end. A word after the home area
-/// could just as well hold a local. Follow a straight-line callee through
-/// its described pushes and allocation to a call through that same word.
+/// could just as well hold a local. Match the prologue and follow the
+/// incoming word, or its full register copies, to the first call.
 static bool callsThroughStackWord(const BinaryImage &Img, Decoder &Dec,
                                   va_t Entry, int64_t Offset,
                                   const Cancellation *Control) {
@@ -410,44 +435,56 @@ static bool callsThroughStackWord(const BinaryImage &Img, Decoder &Dec,
     return false;
 
   auto Unwind = F->UnwindOperations.rbegin();
+  llvm::SmallSet<uint64_t, 4> Copies;
+  const auto InRegister = [&](const cs_x86_op &Op) {
+    return Op.type == X86_OP_REG && Op.size == sizeof(uint64_t) &&
+           Copies.count(mapCapstoneReg(Op.reg).Offset);
+  };
+  bool Tested = false;
+  va_t Stop = F->CodeRange.End;
   va_t PC = Entry;
-  for (int I = 0; PC < F->CodeRange.End && I < limits::kMaxVerifyInsns; ++I) {
+  for (int I = 0; PC < Stop && I < limits::kMaxVerifyInsns; ++I) {
     checkCancellation(Control);
     DecodedInsn DI;
-    if (!decodeX64FrameInsn(Img, Dec, PC, F->CodeRange.End, DI))
+    if (!decodeX64FrameInsn(Img, Dec, PC, Stop, DI))
       return false;
-    const cs_x86 &X = DI.Raw->detail->x86;
-    const auto &Dst = X.operands[0];
-    const auto &Src = X.operands[1];
     const bool InPrologue = PC - Entry < F->PrologueSize;
     PC += DI.Size;
     if (InPrologue) {
       if (Unwind == F->UnwindOperations.rend() ||
-          Unwind->CodeOffset != PC - Entry || PC - Entry > F->PrologueSize)
-        return false;
-      if (DI.Id == X86_INS_PUSH && X.op_count == 1 && Dst.type == X86_OP_REG &&
-          Dst.size == sizeof(uint64_t) &&
-          Unwind->Kind == UnwindOperationKind::PushNonVolatile &&
-          x86reg::generalReg(Unwind->Register) ==
-              mapCapstoneReg(Dst.reg).Offset)
-        Offset += sizeof(uint64_t);
-      else if (DI.Id == X86_INS_SUB && X.op_count == 2 &&
-               Dst.type == X86_OP_REG && Dst.reg == X86_REG_RSP &&
-               Src.type == X86_OP_IMM && Src.imm > 0 &&
-               Src.imm <= limits::kMaxFrameSize &&
-               (Unwind->Kind == UnwindOperationKind::AllocateSmall ||
-                Unwind->Kind == UnwindOperationKind::AllocateLarge) &&
-               Unwind->StackOffset == uint64_t(Src.imm))
-        Offset += Src.imm;
-      else
+          Unwind->CodeOffset != PC - Entry || PC - Entry > F->PrologueSize ||
+          !consumeX64StackStep(DI, *Unwind, Offset))
         return false;
       ++Unwind;
       continue;
     }
     if (Unwind != F->UnwindOperations.rend())
       return false;
+
+    const auto &X = DI.Raw->detail->x86;
+    const auto &Dst = X.operands[0];
+    const auto &Src = X.operands[1];
+    const auto InSlot = [&](const cs_x86_op &Op) {
+      return x64StackWord(X, Op) && Op.mem.disp == Offset;
+    };
+    // The caller supplies an actual code address. A test of the entire
+    // pointer can skip the call only on the null path. Stop before the
+    // two paths can meet, even if that clips the call instruction.
+    if (Tested) {
+      if (DI.Id != X86_INS_JE || X.op_count != 1 || Dst.type != X86_OP_IMM ||
+          va_t(Dst.imm) <= PC || va_t(Dst.imm) >= Stop)
+        return false;
+      Stop = va_t(Dst.imm);
+      Tested = false;
+      continue;
+    }
+    if (DI.Id == X86_INS_TEST && Stop == F->CodeRange.End && X.op_count == 2 &&
+        InRegister(Dst) && Src.type == X86_OP_REG && Dst.reg == Src.reg) {
+      Tested = true;
+      continue;
+    }
     if (DI.Id == X86_INS_CALL)
-      return X.op_count == 1 && x64StackWord(X, Dst) && Dst.mem.disp == Offset;
+      return X.op_count == 1 && (InSlot(Dst) || InRegister(Dst));
     if (DI.Id == X86_INS_NOP)
       continue;
     if (DI.Id != X86_INS_MOV || X.op_count != 2)
@@ -456,6 +493,10 @@ static bool callsThroughStackWord(const BinaryImage &Img, Decoder &Dec,
       const auto Reg = mapCapstoneReg(Dst.reg);
       if (!x86reg::isGeneralRegOffset(Reg.Offset) || Reg.Offset == x86reg::RSP)
         return false;
+      if (Reg.Size == sizeof(uint64_t) && (InSlot(Src) || InRegister(Src)))
+        Copies.insert(Reg.Offset);
+      else
+        Copies.erase(Reg.Offset);
     } else if (!x64StackWord(X, Dst) ||
                (Dst.mem.disp > Offset - int64_t(sizeof(uint64_t)) &&
                 Dst.mem.disp < Offset + int64_t(sizeof(uint64_t))))

@@ -2073,8 +2073,13 @@ direct call. An argument register is evidence in a frame without a
 handler. For a stack argument, require a whole word beyond the home
 area within the caller's allocation. The callee must call through that
 word. Convert the offset to the callee's entry RSP and match each push
-and allocation against the unwind codes. A branch, a possible overwrite
-or an unaccounted stack change ends this check. A caller with a complete
+and allocation against the unwind codes. The receiver can call through
+the slot or a full register copy. A partial write kills that copy.
+When the receiver tests the whole pointer against itself and immediately
+branches on zero, the known code address takes the fallthrough path.
+Require the complete call before the branch target. Any other branch,
+a possible overwrite of the slot or an unaccounted stack change ends
+this check. A caller with a complete
 C scope table can also pass the word when the target has no role in
 those scopes. The LEA must be reachable, and the frame must have no
 path or unresolved jump to the target. The target still needs the usual

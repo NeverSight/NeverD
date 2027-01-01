@@ -594,6 +594,17 @@ TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
   }
 }
 
+TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"callback_optional.c"},
+                                "17 3 1 11223344550f7788 990bbbccddeeff00\n"
+                                "17 7 0 110b3344550f7788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
 TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);

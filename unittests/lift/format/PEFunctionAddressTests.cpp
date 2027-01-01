@@ -327,6 +327,108 @@ TEST(X64FunctionAddresses, TheCalleeCallsThroughTheOutgoingStackWord) {
   }
 }
 
+TEST(X64FunctionAddresses, AGuardedCallKeepsThePointerLoadedFromTheStack) {
+  enum Change {
+    Checked,
+    Copied,
+    Straight,
+    Clobber,
+    LowByte,
+    Truncate,
+    WrongSlot,
+    WrongTest,
+    PartialTest,
+    WrongJump,
+    Backward,
+    Intervening,
+    ClippedCall,
+    WrongTarget,
+    Count
+  };
+  for (int I = Checked; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    auto Img = peImage();
+    const va_t Target = Img.Entry + 0x40;
+    const va_t Callee = Img.Entry + 0x80;
+    auto *Code = Img.Segments.front().Data.data() + (Img.Entry - Img.Base);
+    const auto Frame = [&](va_t Entry, size_t Length) {
+      auto &F = Img.ExceptionMetadata.Functions.emplace_back();
+      F.Encoding = ExceptionEncoding::X64UnwindV1;
+      F.CodeRange = {Entry, Entry + Length};
+      F.PrologueSize = 4;
+      auto &Alloc = F.UnwindOperations.emplace_back();
+      Alloc.Kind = UnwindOperationKind::AllocateSmall;
+      Alloc.CodeOffset = F.PrologueSize;
+      Alloc.StackOffset = 40;
+    };
+    uint8_t Send[] = {
+        0x48, 0x83, 0xec, 40,              // sub rsp,40
+        0x48, 0x8d, 0x05, 0,    0,   0, 0, // lea rax,[rip+...]
+        0x48, 0x89, 0x44, 0x24, 32,        // mov [rsp+32],rax
+        0xe8, 0,    0,    0,    0,         // call Callee
+        0x48, 0x83, 0xc4, 40,   0xc3       // add rsp,40; ret
+    };
+    writeLE<int32_t>(Send + 7, int32_t(Target - (Img.Entry + 11)));
+    writeLE<int32_t>(Send + 17, int32_t(Callee - (Img.Entry + 21)));
+    std::copy(std::begin(Send), std::end(Send), Code);
+    Frame(Img.Entry, sizeof(Send));
+    const uint8_t Leaf[] = {0x89, 0xc8, 0xc3}; // mov eax,ecx; ret
+    std::copy(std::begin(Leaf), std::end(Leaf), Code + (Target - Img.Entry));
+    uint8_t Receive[] = {
+        0x48, 0x83, 0xec, 40,        // sub rsp,40
+        0x48, 0x8b, 0x44, 0x24, 80,  // mov rax,[rsp+80]
+        0x48, 0x85, 0xc0,            // test rax,rax
+        0x74, 9,                     // je done
+        0x49, 0x89, 0xc3,            // mov r11,rax
+        0x48, 0x89, 0xc8,            // mov rax,rcx
+        0x41, 0xff, 0xd3,            // call r11
+        0x48, 0x83, 0xc4, 40,   0xc3 // done: add rsp,40; ret
+    };
+    if (Edit == Checked) {
+      std::fill_n(Receive + 14, 7, 0x90);
+      Receive[22] = 0xd0; // call rax
+    }
+    if (Edit == Straight)
+      std::fill_n(Receive + 9, 5, 0x90);
+    if (Edit == Clobber) {
+      Receive[17] = 0x49;
+      Receive[19] = 0xcb; // mov r11,rcx
+    }
+    if (Edit == LowByte) {
+      Receive[17] = 0x41;
+      Receive[18] = 0xb3;
+      Receive[19] = 0; // mov r11b,0
+    }
+    if (Edit == Truncate)
+      Receive[14] = 0x41; // mov r11d,eax
+    if (Edit == WrongSlot)
+      Receive[8] = 88;
+    if (Edit == WrongTest)
+      Receive[11] = 0xc9; // test rcx,rcx
+    if (Edit == PartialTest)
+      Receive[9] = 0x90; // test eax,eax
+    if (Edit == WrongJump)
+      Receive[12] = 0x75; // jne done
+    if (Edit == Backward)
+      Receive[13] = uint8_t(-10);
+    if (Edit == Intervening)
+      Receive[13] = 3;
+    if (Edit == ClippedCall)
+      Receive[13] = 8;
+    if (Edit == WrongTarget)
+      Receive[22] = 0xd2; // call r10
+    std::copy(std::begin(Receive), std::end(Receive),
+              Code + (Callee - Img.Entry));
+    Frame(Callee, sizeof(Receive));
+    Img.ExceptionMetadata.rebuildIndex();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    EXPECT_EQ(hasEntry(FuncDetector().detect(Img, Dec), Target),
+              Edit == Checked || Edit == Copied || Edit == Straight);
+  }
+}
+
 TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
   enum class Shape {
     Before,
