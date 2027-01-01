@@ -35,6 +35,7 @@
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
+#include "neverd/ir/low/ARMInterworking.h"
 #include "neverd/ir/low/DirectTailCall.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
@@ -3302,9 +3303,17 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                       : instructionRelocations(Img, DI);
       const std::vector<RelocatedAddressOperand> &RelocatedOperands =
           Relocations.Addresses;
+      bool LinkedExchange = false;
       try {
         Rec.DelaySlot = Dec.liftUnitToLow(Unit, Rec.Ops, Relocations.Addresses,
                                           Relocations.Scalars);
+        if (!Replacement && Img.Arch == Arch::ARM &&
+            Img.Format == BinaryFormat::Raw)
+          if (auto TargetMode =
+                  refineARMExchange(Img, CurrentFuncEntry, Cur, Rec.Ops)) {
+            Rec.TargetMode = *TargetMode;
+            LinkedExchange = true;
+          }
       } catch (const UnliftedInstruction &Failure) {
         UnsupportedInstructionAddresses.insert(Replacement ? Cur
                                                            : Failure.getAddr());
@@ -3548,7 +3557,10 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       // the embedded data a trap is often planted in front of. A known range
       // end or another function's entry takes precedence over decodable bytes:
       // resuming there must not manufacture a tail call to the next function.
-      if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
+      // An ARMv4T BX recovered as a linked call returns to the next
+      // instruction even though the individual BX terminates a path.
+      if (!LinkedExchange && !Rec.IsBranch && !Rec.IsRet &&
+          Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
         const bool KernelResume =
             (Img.X86LinuxSites &&

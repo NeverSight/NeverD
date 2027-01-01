@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ARMInterworking.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
@@ -1480,6 +1481,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
                           Relocations.Scalars);
+        if (Image.Arch == Arch::ARM && Image.Format == BinaryFormat::Raw)
+          refineARMExchange(Image, Entry, Cur, Ops);
         if (UnfollowedBegin != UnfollowedEnd)
           StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
         Insn.StackOut = StackTop;

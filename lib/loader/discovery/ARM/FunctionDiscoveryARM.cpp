@@ -424,6 +424,88 @@ std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
   return Target;
 }
 
+namespace {
+
+// ARMv4T lacks BLX. In ARM state MOV lr,pc immediately before BX
+// writes the address of the instruction following BX into lr.
+std::optional<va_t> linkedExchange(const BinaryImage &Img, va_t At) {
+  constexpr auto Width = branch::ArmInstructionBytes;
+  constexpr auto Prefix = 2 * Width;
+  if (At < Prefix || At % Width)
+    return std::nullopt;
+  const auto *Bytes = Img.readVA(At - Prefix, Prefix + Width);
+  if (!Bytes ||
+      !branch::ArmSetLinkFromPC.matches(readLE<uint32_t>(Bytes + Width)))
+    return std::nullopt;
+  const auto Jump = readLE<uint32_t>(Bytes + Prefix);
+  if (!branch::ArmBranchExchangeRegister.matches(Jump))
+    return std::nullopt;
+  const auto Register = branch::ArmExchangeRegister.extract(Jump);
+  const auto Producer = readLE<uint32_t>(Bytes);
+  if (Register > (armreg::R12 - armreg::R0) / sizeof(uint32_t) ||
+      branch::ArmAddressRegister.extract(Producer) != Register)
+    return std::nullopt;
+
+  // The PC read by the producer is exactly the address of BX.
+  const uint32_t PC = static_cast<uint32_t>(At);
+  uint32_t Pointer;
+  if (branch::ArmLoadLiteralWord.matches(Producer)) {
+    const auto Delta = branch::ArmLoadImm12.extract(Producer);
+    const uint32_t Literal =
+        branch::ArmPositiveOffset.extract(Producer) ? PC + Delta : PC - Delta;
+    if (Literal % sizeof(uint32_t) ||
+        !Img.readOnlyAfterRelocations(Literal, sizeof(uint32_t)))
+      return std::nullopt;
+    const auto *Word = Img.readVA(Literal, sizeof(uint32_t));
+    if (!Word)
+      return std::nullopt;
+    Pointer = readLE<uint32_t>(Word);
+  } else if (branch::ArmAddPCImmediate.matches(Producer) ||
+             branch::ArmSubtractPCImmediate.matches(Producer)) {
+    const uint32_t Delta =
+        llvm::rotr(branch::ArmModifiedImm8.extract(Producer),
+                   2 * branch::ArmModifiedRotation.extract(Producer));
+    Pointer =
+        branch::ArmAddPCImmediate.matches(Producer) ? PC + Delta : PC - Delta;
+  } else {
+    return std::nullopt;
+  }
+  const auto State =
+      (Pointer & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+  if (auto Target = armExchangeTarget(Img, Pointer, State))
+    if (Img.isCodeRange(*Target,
+                        (Pointer & 1u) ? arm::kThumbInsnSize : arm::kInsnSize))
+      return Target;
+  return std::nullopt;
+}
+
+} // namespace
+
+std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
+                                            va_t At) {
+  if (Img.Arch != Arch::ARM || Img.Format != BinaryFormat::Raw ||
+      !Img.ARMReachabilityConstrained || At < branch::ArmPCOffset ||
+      Img.instructionModeAt(At + arm::kInsnSize) != InstructionMode::ARM)
+    return std::nullopt;
+  const va_t Begin = At - branch::ArmPCOffset;
+  if (Begin < Entry && Entry <= At)
+    return std::nullopt;
+  const auto &Regions = Img.ARMReachableCodeRegions;
+  const auto It = llvm::upper_bound(
+      Regions, Begin, [](va_t Address, const ARMCodeRegion &Region) {
+        return Address < Region.Start;
+      });
+  if (It == Regions.begin())
+    return std::nullopt;
+  const auto &Region = *std::prev(It);
+  if (Region.Kind != ARMCodeRegionKind::ARM || Region.End < At + arm::kInsnSize)
+    return std::nullopt;
+  const auto Target = linkedExchange(Img, At);
+  if (!Target || !Img.ARMVeneerTargets.count(*Target))
+    return std::nullopt;
+  return Target;
+}
+
 void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
                               ARMCodePointerUse Use) {
   if (Img.Arch != Arch::ARM || Img.IsRelocatable || Pointer > UINT32_MAX)
@@ -1896,6 +1978,11 @@ struct ARMModeDiscovery::State {
                                  regionKind(Reached)};
       if (!Img.ARMReachableCodeRegions.empty() &&
           Img.ARMReachableCodeRegions.back().End == Region.Start &&
+          // Keep side entrances visible to raw ARM sequence proofs. A
+          // branch directly to MOV or BX may bypass its producer.
+          (Img.Format != BinaryFormat::Raw ||
+           (!Origins.count({Address, Reached}) &&
+            !Entries.count({Address, Reached}))) &&
           Img.ARMReachableCodeRegions.back().Kind == Region.Kind)
         Img.ARMReachableCodeRegions.back().End = Region.End;
       else
@@ -2353,8 +2440,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           LiteralTransferCandidates.emplace(Target, TargetMode);
         }
       }
-      const bool IsCall = F.has(InstructionFacts::Call);
-      const bool IsJump = F.has(InstructionFacts::Jump);
+      const bool LinkedBX = F.ExchangeRegister != kNoRegister &&
+                            Mode == InstructionMode::ARM &&
+                            Cur - Start >= branch::ArmPCOffset &&
+                            (KnownAddresses & (1u << F.ExchangeRegister)) &&
+                            linkedExchange(Img, Cur).has_value();
+      const bool IsCall = LinkedBX || F.has(InstructionFacts::Call);
+      const bool IsJump = !LinkedBX && F.has(InstructionFacts::Jump);
       const bool Conditional = F.has(InstructionFacts::Conditional);
       if (F.Target != InvalidVA && Img.isCodeAddress(F.Target)) {
         InstructionMode TargetMode = Mode;

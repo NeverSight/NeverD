@@ -73,6 +73,15 @@ NEVERD_BRANCH_FORM(ArmMoveTopToIP, 0xFFF0F000, 0xE340C000)
 NEVERD_BRANCH_FIELD(ArmMoveImm4, 16, 4)
 NEVERD_BRANCH_FIELD(ArmMoveImm12, 0, 12)
 NEVERD_BRANCH_FORM(ArmAddIPIPPC, 0xFFFFFFFF, 0xE08CC00F)
+// An ARMv4T linked register branch and its unconditional PC-relative
+// producers. A word literal load uses pre-indexing without writeback.
+NEVERD_BRANCH_FORM(ArmSetLinkFromPC, 0xFFFFFFFF, 0xE1A0E00F)
+NEVERD_BRANCH_FORM(ArmLoadLiteralWord, 0xFF7F0000, 0xE51F0000)
+NEVERD_BRANCH_FORM(ArmAddPCImmediate, 0xFFFF0000, 0xE28F0000)
+NEVERD_BRANCH_FORM(ArmSubtractPCImmediate, 0xFFFF0000, 0xE24F0000)
+NEVERD_BRANCH_FIELD(ArmPositiveOffset, 23, 1)
+NEVERD_BRANCH_FIELD(ArmAddressRegister, 12, 4)
+NEVERD_BRANCH_FIELD(ArmExchangeRegister, 0, 4)
 NEVERD_BRANCH_FORM(ArmBranchExchangeRegister, 0xFFFFFFF0, 0xE12FFF10)
 NEVERD_BRANCH_FORM(ArmBranchExchangeIP, 0xFFFFFFFF, 0xE12FFF1C)
 

@@ -79,6 +79,82 @@ TEST(GameBoyAdvancePipeline, ExchangeNeedsASameBlockConstant) {
   }
 }
 
+TEST(GameBoyAdvancePipeline, ArmLinkedExchangeRequiresUnbrokenDefinitions) {
+  struct Case {
+    uint32_t Prior;
+    uint32_t Load;
+    uint32_t Link;
+    uint32_t Jump;
+    bool Call;
+  };
+  constexpr uint32_t Load = 0xe59f3010; // ldr r3,[pc,#16]
+  constexpr uint32_t Link = 0xe1a0e00f; // mov lr,pc
+  constexpr uint32_t Jump = 0xe12fff13; // bx r3
+  constexpr uint32_t Move = 0xe1a00000; // mov r0,r0
+  const Case Cases[] = {
+      {Move, Load, Link, Jump, true},
+      {Move, 0xe28f3015, Link, Jump, true},  // adr r3,0x080000f5
+      {Move, Load, 0x11a0e00f, Jump, false}, // movne lr,pc
+      {Move, Load, 0xe1a0e002, Jump, false}, // mov lr,r2
+      {Move, Load, Link, 0xe12fff12, false}, // bx r2
+      {0x0a000000, Load, Link, Jump, false}, // beq mov lr,pc
+      {0x0a000001, Load, Link, Jump, false}, // beq bx r3
+  };
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Prior);
+    SCOPED_TRACE(C.Load);
+    SCOPED_TRACE(C.Link);
+    SCOPED_TRACE(C.Jump);
+    auto Bytes = exchange(0xe92d4010); // push {r4,lr}
+    Bytes.resize(0xf8);
+    auto Put = [&](unsigned At, uint32_t Word) {
+      llvm::support::endian::write32le(Bytes.data() + At, Word);
+    };
+    Put(0xd4, C.Prior);
+    Put(0xd8, C.Load);
+    Put(0xdc, C.Link);
+    Put(0xe0, C.Jump);
+    Put(0xe4, 0xe2800003); // add r0,r0,#3
+    Put(0xe8, 0xe8bd4010); // pop {r4,lr}
+    Put(0xec, 0xe12fff1e); // bx lr
+    Put(0xf0, Base + 0xf5);
+    Put(0xf4, 0x47703007); // Thumb adds r0,#7; bx lr
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    if (C.Call) {
+      EXPECT_EQ(Image->instructionModeAt(Base + 0xe4), InstructionMode::ARM);
+      EXPECT_EQ(Image->instructionModeAt(Base + 0xf4), InstructionMode::Thumb);
+      EXPECT_FALSE(Image->instructionModeAt(Base + 0xf0));
+    }
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    CFGBuilder Builder;
+    const std::set<va_t> Entries{Base, Base + 0xf4};
+    Builder.setKnownFuncEntries(&Entries);
+    const auto F = Builder.build(*Image, Dec, Image->Entry);
+    bool CallsThumb = false;
+    bool Returned = false;
+    for (const auto &Block : F.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Addr == Base + 0xe0)
+          CallsThumb |=
+              Op.Inputs[0].isConst() && Op.Inputs[0].Offset == Base + 0xf4;
+        Returned |= Op.Opcode == NdOp::RETURN && Op.Addr == Base + 0xec;
+      }
+    EXPECT_EQ(CallsThumb, C.Call);
+    if (C.Call) {
+      EXPECT_TRUE(Returned);
+      bool ThumbCall = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Step : Block.InstructionBoundaries)
+          if (Step.Address == Base + 0xe0)
+            ThumbCall |= Step.TargetMode == LowInstructionTargetMode::Thumb &&
+                         Step.Immediate == Base + 0xf4;
+      EXPECT_TRUE(ThumbCall);
+    }
+  }
+}
+
 TEST(GameBoyAdvancePipeline, ThumbExchangePCResumesInArmAfterPadding) {
   auto Bytes = exchange(0xe59f3000);
   Bytes.resize(0xec);

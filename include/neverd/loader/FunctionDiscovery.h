@@ -97,6 +97,11 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress = {});
 std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
                                       InstructionMode Mode);
 
+/// The fixed destination of an ARMv4T MOV lr,pc / BX pair, when neither
+/// instruction can be reached around its address producer.
+std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
+                                            va_t At);
+
 /// How an image holds an AArch32 code pointer, which says how much of the
 /// instruction set its bit 0 states.
 enum class ARMCodePointerUse : uint8_t {
