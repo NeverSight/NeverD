@@ -322,6 +322,11 @@ install_payload() {
     err "archive is valid but bin/neverd was not found"
   fi
   chmod +x "${payload}/bin/neverd"
+  for terminal_tool in neverd-harness-tui neverd-harness neverd-harness-python; do
+    if [ -f "${payload}/bin/${terminal_tool}" ]; then
+      chmod +x "${payload}/bin/${terminal_tool}"
+    fi
+  done
   parent=$(dirname "$install_dir")
   mkdir -p "$parent"
   staging="${install_dir}.install-new.$$"
@@ -518,6 +523,9 @@ main() {
 
   say ""
   say "Done! NeverD ${RESOLVED_TAG} CLI is installed."
+  if [ -x "${install_dir}/bin/neverd-harness-tui" ]; then
+    say "Terminal workspace: neverd-harness-tui or ndh-tui"
+  fi
   skill_path="${install_dir%/}/bin/skills/neverd-cli/SKILL.md"
   if [ -f "$skill_path" ]; then
     case "$skill_path" in

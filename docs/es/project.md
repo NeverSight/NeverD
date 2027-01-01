@@ -160,6 +160,8 @@ Los archivos ZIP de la CLI y de la versión de escritorio para Windows contienen
 
 El canal predeterminado es nightly. Fije un canal o una etiqueta publicada con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Tras la instalación, `neverd update` descarga el archivo CLI correspondiente a esta instalación.
 
+El paquete CLI también incluye el espacio de trabajo de terminal de Harness y el entorno de ejecución que necesita. Ejecute `neverd-harness-tui` o su alias corto `ndh-tui` para abrirlo.
+
 A partir de la versión nightly `v3389.0.1-nightly.20270101`, la CLI independiente para macOS está firmada con Developer ID y notarizada por Apple. El instalador `curl ... | sh` usa `neverd-<version>-cli-macos-arm64.tar.xz`, y `neverd-<version>-cli-macos-arm64.zip` está disponible para descarga manual. Las instalaciones con `curl ... | sh` funcionan directamente. Si descarga el ZIP manualmente con un navegador, ya no necesita ejecutar `xattr`: macOS verifica la notarización en línea durante la primera ejecución.
 
 Los paquetes de la CLI no incluyen la base de datos de firmas en ninguna plataforma; se descarga cuando se necesita.

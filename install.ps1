@@ -269,6 +269,9 @@ public static class NeverDInstallerEnvironment {
             $env:PATH = Get-NeverDPath $env:PATH $binDir
         }
         Write-Host "Installed NeverD $($resolved.Tag) CLI. Run: neverd --version"
+        if (Test-Path -LiteralPath (Join-Path $binDir 'neverd-harness-tui.exe') -PathType Leaf) {
+            Write-Host 'Terminal workspace: neverd-harness-tui or ndh-tui'
+        }
         $skillPath = Join-Path $binDir 'skills/neverd-cli/SKILL.md'
         if (Test-Path -LiteralPath $skillPath -PathType Leaf) {
             Write-Host "AI skill: $skillPath"

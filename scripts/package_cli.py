@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a standalone NeverD CLI archive without the Harness or Qt."""
+"""Package a standalone NeverD CLI archive with the Harness terminal workspace."""
 
 from __future__ import annotations
 
@@ -50,6 +50,10 @@ CLI_NAMES = {
     "neverd-web-mcp.exe",
     "nd",
     "nd.cmd",
+    "neverd-harness-tui",
+    "neverd-harness-tui.exe",
+    "neverd-harness-python",
+    "neverd-harness-python.exe",
 }
 SYSTEM_PREFIXES = (
     "/usr/lib/",
@@ -568,7 +572,16 @@ def resolve_dependency(raw: str, owner: Path, search: list[Path]) -> Path | None
 def collect_runtime(binaries: list[Path], search: list[Path], *,
                     msvc_runtime_dirs: list[Path] | None = None,
                     windows_machine: int | None = None,
-                    discover_msvc: bool = False) -> list[Path]:
+                    discover_msvc: bool = False,
+                    allow_qt: bool = False) -> list[Path]:
+    def excluded_qt(name: str) -> bool:
+        return not allow_qt and is_qt_name(name)
+
+    def excluded_system(path: str) -> bool:
+        if allow_qt and is_qt_name(Path(path).name):
+            return False
+        return is_system_library(path)
+
     found: dict[Path, Path] = {}
     queue = list(binaries)
     seen: set[Path] = set()
@@ -583,7 +596,7 @@ def collect_runtime(binaries: list[Path], search: list[Path], *,
         if resolved in seen or not resolved.exists():
             continue
         seen.add(resolved)
-        if is_qt_name(resolved.name):
+        if excluded_qt(resolved.name):
             continue
         deps: list[str] = []
         if is_macho(resolved):
@@ -596,12 +609,12 @@ def collect_runtime(binaries: list[Path], search: list[Path], *,
         elif is_elf(resolved):
             ldd_map = {soname: lib for soname, lib in ldd_dependencies(resolved) if lib}
             for soname in elf_dependencies(resolved):
-                if is_system_library(soname) or is_qt_name(Path(soname).name):
+                if excluded_system(soname) or excluded_qt(Path(soname).name):
                     continue
                 located = resolve_elf_dependency(soname, resolved, search, ldd_map)
-                if located is None or is_system_library(str(located)):
+                if located is None or excluded_system(str(located)):
                     continue
-                if is_qt_name(located.name):
+                if excluded_qt(located.name):
                     continue
                 found[located] = located
                 queue.append(located)
@@ -613,7 +626,7 @@ def collect_runtime(binaries: list[Path], search: list[Path], *,
             for raw in pe_dependencies(resolved):
                 name = PureWindowsPath(raw).name
                 lower = name.lower()
-                if (is_system_library(raw) or is_qt_name(name)
+                if (is_system_library(raw) or excluded_qt(name)
                         or lower.startswith(("api-ms-", "ext-ms-"))):
                     continue
                 msvc = is_msvc_runtime_library(name)
@@ -631,18 +644,18 @@ def collect_runtime(binaries: list[Path], search: list[Path], *,
                     if msvc and discover_msvc:
                         missing_msvc.add(name)
                     continue
-                if is_system_library(str(located)) or is_qt_name(located.name):
+                if excluded_system(str(located)) or excluded_qt(located.name):
                     continue
                 found[located] = located
                 queue.append(located)
             continue
         for raw in deps:
-            if is_system_library(raw) or is_qt_name(Path(raw).name):
+            if excluded_system(raw) or excluded_qt(Path(raw).name):
                 continue
             located = resolve_dependency(raw, resolved, search)
-            if located is None or is_system_library(str(located)):
+            if located is None or excluded_system(str(located)):
                 continue
-            if is_qt_name(located.name):
+            if excluded_qt(located.name):
                 continue
             found[located] = located
             queue.append(located)
@@ -669,7 +682,14 @@ def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> Non
     roots = [path for path in dest_bin.iterdir()
              if path.is_file() and not path.is_symlink() and is_cli_executable(path)]
     roots.extend(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
-    reachable = {Path(os.path.abspath(path)) for path in collect_runtime(roots, search)}
+    terminal = (dest_bin / "neverd-harness-tui").is_file()
+    if terminal:
+        roots.append(dest_bin / "neverd-harness")
+        roots.extend(path for path in (dest_bin / "qt-plugins").rglob("*") if path.is_file())
+        # Qt loads OpenSSL dynamically from its TLS plugin.
+        roots.extend(path for path in dest_bin.glob("libssl.so*") if path.is_file())
+    reachable = {Path(os.path.abspath(path))
+                 for path in collect_runtime(roots, search, allow_qt=terminal)}
     reachable_names = {path.name for path in reachable}
     resolved_reachable: set[Path] | None = None
     for path in sorted(dest_bin.iterdir()):
@@ -776,6 +796,17 @@ def copy_python_support(prefix: Path, payload: Path) -> None:
 
 def bundled_loader_path(binary: Path, dep: str, payload_bin: Path) -> str | None:
     name = Path(dep).name
+    framework = qt_framework(Path(dep))
+    if framework is not None:
+        relative = Path(dep).relative_to(framework)
+        bundled = payload_bin / framework.name / relative
+        if bundled.exists():
+            return "@rpath/" + (Path(framework.name) / relative).as_posix()
+    if terminal_nested(binary, payload_bin):
+        bundled = payload_bin / name
+        if bundled.is_file() and not is_system_library(dep):
+            parent = binary.resolve().parent
+            return "@loader_path/" + Path(os.path.relpath(bundled, parent)).as_posix()
     framework = python_framework_for(Path(dep))
     if framework is not None:
         relative = Path(dep).resolve().relative_to(framework.resolve())
@@ -801,7 +832,12 @@ def rewrite_macos(binary: Path, payload_bin: Path) -> None:
             subprocess.run(
                 ["install_name_tool", "-change", dep, replacement, str(binary)],
                 check=False, capture_output=True)
-    if binary.suffix == ".dylib" or binary.name.endswith(".dylib") or binary.name == "Python":
+    framework = qt_framework(binary) if terminal_nested(binary, payload_bin) else None
+    if framework is not None:
+        ident = "@rpath/" + binary.relative_to(payload_bin).as_posix()
+        subprocess.run(["install_name_tool", "-id", ident, str(binary)],
+                       check=False, capture_output=True)
+    elif binary.suffix == ".dylib" or binary.name.endswith(".dylib") or binary.name == "Python":
         ident = f"@loader_path/{binary.name}"
         try:
             relative = binary.resolve().relative_to(payload_bin.resolve())
@@ -813,13 +849,21 @@ def rewrite_macos(binary: Path, payload_bin: Path) -> None:
             ["install_name_tool", "-id", ident, str(binary)],
             check=False, capture_output=True)
     rpaths = macho_rpaths(binary)
+    local = "@loader_path"
+    nested = terminal_nested(binary, payload_bin)
+    if nested:
+        local += "/" + Path(os.path.relpath(payload_bin.resolve(), binary.resolve().parent)).as_posix()
     for search in rpaths:
         if ((search.startswith("/") and not search.startswith(SYSTEM_PREFIXES))
-                or "NeverD.app" in Path(search).parts):
+                or "NeverD.app" in Path(search).parts
+                or "NeverD Harness.app" in Path(search).parts
+                or (nested and search != local)
+                or (not nested and search != "@loader_path" and search.startswith("@loader_path/")
+                    and binary.name in {"neverd-harness-tui", "neverd-harness", "neverd-harness-python"})):
             subprocess.run(["install_name_tool", "-delete_rpath", search, str(binary)],
                            check=True, capture_output=True)
-    if "@loader_path" not in rpaths:
-        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", str(binary)],
+    if local not in rpaths:
+        subprocess.run(["install_name_tool", "-add_rpath", local, str(binary)],
                        check=False, capture_output=True)
 
 
@@ -876,16 +920,31 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
     for path in payload.rglob("*"):
         if path.name in {"Tcl.framework", "Tk.framework"} or path.name.startswith("_tkinter"):
             raise SystemExit(f"CLI package must not include unused Python GUI runtime {path}")
+    windows = platform_id.startswith("windows-")
+    suffix = ".exe" if windows else ""
+    dest_bin = payload / "bin"
+    terminal = (dest_bin / ("neverd-harness-tui" + suffix)).is_file()
     banned_names = HARNESS_NAMES | {"neverd-gui", "neverd-gui.exe",
                                     "neverd-harness-gui", "neverd-harness-gui.exe",
-                                    "NeverD.app"}
+                                    "NeverD.app", "NeverD Harness.app"}
+    if terminal:
+        banned_names = banned_names - {"neverd-harness" + suffix}
+        for name in ("neverd-harness", "neverd-harness-python"):
+            if not (dest_bin / (name + suffix)).is_file():
+                raise FileNotFoundError(f"packaged CLI terminal workspace is missing {name + suffix}")
+        alias = dest_bin / ("ndh-tui.cmd" if windows else "ndh-tui")
+        if not alias.is_file():
+            raise FileNotFoundError(f"packaged CLI terminal workspace is missing {alias.name}")
+        if not windows and (not alias.is_symlink() or os.readlink(alias) != "neverd-harness-tui"):
+            raise SystemExit("packaged ndh-tui must link to neverd-harness-tui")
     for banned in sorted(banned_names):
         for path in (payload / banned, payload / "bin" / banned):
             if path.exists() or path.is_symlink():
                 raise SystemExit(f"CLI package must not include {banned}")
-    for path in payload.rglob("*"):
-        if is_qt_name(path.name):
-            raise SystemExit(f"CLI package must not include Qt file {path}")
+    if not terminal:
+        for path in payload.rglob("*"):
+            if is_qt_name(path.name):
+                raise SystemExit(f"CLI package must not include Qt file {path}")
     if is_macho(binary):
         deps = macho_dependencies(binary)
         for dep in deps:
@@ -902,6 +961,19 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
             # neverd itself may use @loader_path in LC_LOAD_DYLIB without LC_RPATH.
             if not any("@loader_path" in dep or dep.startswith("@rpath/") for dep in deps):
                 pass
+    if terminal and platform_id.startswith(("macos-", "linux-")):
+        env = os.environ.copy()
+        for key in ("DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "LD_LIBRARY_PATH",
+                    "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+            env.pop(key, None)
+        for name in ("neverd-harness-tui", "ndh-tui", "neverd-harness"):
+            program = dest_bin / name
+            if os.access(program, os.X_OK) and runnable_on_host(program.resolve()):
+                result = subprocess.run([str(program), "--help"], capture_output=True, text=True, env=env)
+                if result.returncode != 0:
+                    raise SystemExit(
+                        f"packaged {name} failed to run standalone:" + chr(10)
+                        + result.stdout + result.stderr)
     if (platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK)
             and runnable_on_host(binary)):
         env = os.environ.copy()
@@ -914,8 +986,250 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
                 + result.stdout + result.stderr)
 
 
+def cmake_cache_value(prefix: Path, names: tuple[str, ...]) -> dict[str, str]:
+    cache = prefix / "CMakeCache.txt"
+    values: dict[str, str] = {}
+    if cache.is_file():
+        for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line or line.startswith(("#", "//")) or "=" not in line or ":" not in line:
+                continue
+            key = line.split(":", 1)[0]
+            if key in names:
+                values[key] = line.split("=", 1)[1]
+    return values
+
+
+def qt_framework(path: Path) -> Path | None:
+    for index, part in enumerate(path.parts):
+        if part.startswith("Qt") and part.endswith(".framework"):
+            return Path(*path.parts[:index + 1])
+    return None
+
+
+def stage_terminal(prefix: Path, payload: Path, platform_id: str) -> Path | None:
+    """Copy the terminal workspace and the Harness processes it starts."""
+    windows = platform_id.startswith("windows-")
+    suffix = ".exe" if windows else ""
+    source = bin_dir(prefix)
+    dest = payload / "bin"
+    tui = source / ("neverd-harness-tui" + suffix)
+    if not tui.is_file():
+        cache = cmake_cache_value(prefix, ("NEVERD_HARNESS_ENABLED",))
+        if (cache.get("NEVERD_HARNESS_ENABLED", "").upper() in {"ON", "TRUE", "1", "YES"}
+                or (source / ("neverd-harness" + suffix)).is_file()
+                and (prefix / "share").is_dir()):
+            raise FileNotFoundError(
+                f"CLI package requires {tui}; build neverd-harness-tui or pass --tui-source")
+        return None
+    machine = WINDOWS_PE_MACHINES.get(platform_id)
+    for name in ("neverd-harness-tui", "neverd-harness", "neverd-harness-python"):
+        program = source / (name + suffix)
+        if not program.is_file():
+            raise FileNotFoundError(f"CLI terminal workspace requires {program}")
+        if machine is not None:
+            actual = pe_machine(program)
+            if actual is not None and actual != machine:
+                raise SystemExit(
+                    f"{program.name} has PE machine 0x{actual:04x}, expected 0x{machine:04x}")
+        shutil.copy2(program, dest / program.name)
+    alias = dest / ("ndh-tui.cmd" if windows else "ndh-tui")
+    if os.path.lexists(alias):
+        alias.unlink()
+    if windows:
+        alias.write_bytes(b'@"%~dp0neverd-harness-tui.exe" %*\r\n')
+    else:
+        alias.symlink_to("neverd-harness-tui")
+    return prefix
+
+
+QT_TERMINAL_PLUGINS = ("tls", "sqldrivers", "networkinformation", "imageformats")
+
+
+def terminal_qt_directories(prefix: Path) -> list[Path]:
+    cache = cmake_cache_value(prefix, ("Qt6_DIR", "QT6_INSTALL_PREFIX", "Qt6Core_DIR"))
+    result: list[Path] = []
+    for key in ("Qt6Core_DIR", "Qt6_DIR"):
+        if cache.get(key):
+            qt = Path(cache[key])
+            # <qt>/lib/cmake/Qt6 or <qt>/cmake...; also support merged prefixes.
+            result.append(qt.parents[2] if len(qt.parents) >= 3 else qt)
+    if cache.get("QT6_INSTALL_PREFIX"):
+        result.append(Path(cache["QT6_INSTALL_PREFIX"]))
+    return list(dict.fromkeys(result))
+
+
+def collect_terminal_runtime(prefix: Path, tui_prefix: Path, payload: Path, platform_id: str,
+                             search: list[Path], runtime: list[Path],
+                             msvc_runtime_dirs: list[Path] | None) -> list[Path]:
+    windows = platform_id.startswith("windows-")
+    suffix = ".exe" if windows else ""
+    dest = payload / "bin"
+    source = bin_dir(tui_prefix)
+    machine = WINDOWS_PE_MACHINES.get(platform_id)
+    qt_roots = terminal_qt_directories(tui_prefix)
+    if prefix != tui_prefix:
+        qt_roots.extend(terminal_qt_directories(prefix))
+    extra = [source, tui_prefix, tui_prefix / "lib", tui_prefix / "lib64"]
+    for app in ("NeverD Harness.app", "NeverD.app"):
+        frameworks = tui_prefix / app / "Contents/Frameworks"
+        if frameworks.is_dir():
+            extra.append(frameworks)
+    for qt in qt_roots:
+        extra.extend((qt / "bin", qt / "lib"))
+    terminal_search = list(dict.fromkeys([*search, *extra]))
+
+    roots = [source / (name + suffix) for name in
+             ("neverd-harness-tui", "neverd-harness", "neverd-harness-python")]
+    options = dict(allow_qt=True)
+    if windows:
+        options.update(msvc_runtime_dirs=msvc_runtime_dirs, windows_machine=machine, discover_msvc=True)
+
+    def collect(images: list[Path]) -> list[Path]:
+        return collect_runtime(images, list(terminal_search), **options)
+
+    libraries = collect(roots)
+
+    # Build trees use the Qt kit's plugins; installed desktop packages and
+    # previously packaged CLI archives carry their own.
+    plugin_roots = [
+        tui_prefix / "bin/qt-plugins",
+        tui_prefix / "plugins",
+        tui_prefix / "bin",
+        tui_prefix / "NeverD Harness.app/Contents/PlugIns",
+        tui_prefix / "NeverD.app/Contents/PlugIns",
+    ]
+    for library in libraries:
+        framework = qt_framework(library)
+        if framework is not None:
+            parent = framework.parent
+            plugin_roots.extend((parent.parent / "PlugIns", parent.parent / "plugins"))
+        else:
+            parent = library.parent
+            plugin_roots.extend((parent.parent / "plugins", parent.parent / "share/qt/plugins",
+                                 parent.parent / "share/qt6/plugins"))
+    for qt in qt_roots:
+        plugin_roots.extend((qt / "plugins", qt / "share/qt/plugins", qt / "share/qt6/plugins"))
+
+    plugins: list[Path] = []
+    for category in QT_TERMINAL_PLUGINS:
+        selected = next((root / category for root in plugin_roots
+                         if (root / category).is_dir() and any((root / category).iterdir())), None)
+        if selected is None:
+            continue
+        for plugin in sorted(selected.iterdir()):
+            if not plugin.is_file():
+                continue
+            name = plugin.name.lower()
+            if not (name.endswith((".so", ".dylib", ".dll"))):
+                continue
+            if category == "sqldrivers" and "qsqlite" not in name:
+                continue
+            if machine is not None:
+                actual = pe_machine(plugin)
+                if actual is not None and actual != machine:
+                    continue
+            target = dest / "qt-plugins" / category / plugin.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(plugin, target)
+            plugins.append(plugin)
+
+    if plugins:
+        libraries.extend(collect(plugins))
+
+    # Qt's OpenSSL TLS backend loads these libraries dynamically.
+    if any("qopensslbackend" in plugin.name.lower() for plugin in plugins):
+        openssl_dirs = list(dict.fromkeys([
+            *terminal_search, *[library.parent for library in libraries]]))
+        for pattern in (("libssl-*.dll", "libcrypto-*.dll") if windows else
+                        ("libssl*.dylib", "libcrypto*.dylib") if platform_id.startswith("macos-") else
+                        ("libssl.so.3", "libcrypto.so.3")):
+            found_ssl = None
+            for directory in openssl_dirs:
+                if not directory.is_dir():
+                    continue
+                matches = sorted(path for path in directory.glob(pattern) if path.is_file())
+                if machine is not None:
+                    matches = [path for path in matches if pe_machine(path) == machine]
+                if matches:
+                    # Prefer versioned names when both development links and
+                    # runtime names are present.
+                    found_ssl = matches[-1]
+                    break
+            if found_ssl is not None:
+                libraries.append(found_ssl)
+                libraries.extend(collect([found_ssl]))
+
+    bundled = {path.name.lower() if windows else path.name for path in dest.iterdir()}
+    result = list(runtime)
+    for library in libraries:
+        framework = qt_framework(library) if platform_id.startswith("macos-") else None
+        if framework is not None:
+            target_framework = dest / framework.name
+            if not target_framework.exists():
+                shutil.copytree(framework, target_framework, symlinks=True,
+                                ignore=shutil.ignore_patterns("Headers", "*.prl", "_CodeSignature"))
+            if framework.name not in bundled:
+                bundled.add(framework.name)
+            continue
+        name = library.name.lower() if windows else library.name
+        if name not in bundled:
+            if python_framework_for(library):
+                if library not in result:
+                    result.append(library)
+                continue
+            shutil.copy2(library, dest / library.name)
+            bundled.add(name)
+        if library not in result:
+            existing = dest / library.name
+            # Pruning keeps libraries by name; retain the collected entries for it.
+            result.append(existing if existing.exists() else library)
+
+    (dest / "qt.conf").write_text(
+        "[Paths]" + chr(10) + "Prefix = ." + chr(10) + "Libraries = ." + chr(10)
+        + "Plugins = qt-plugins" + chr(10), encoding="utf-8")
+
+    repo = Path(__file__).resolve().parents[1]
+    for relative in ("share/neverd-harness/licenses",
+                     "share/neverd/licenses/FTXUI", "share/neverd/licenses/QT",
+                     "share/neverd/licenses/json-schema-validator",
+                     "share/neverd/licenses/tomlplusplus",
+                     "share/neverd/licenses/monocypher",
+                     "share/neverd/licenses/icu"):
+        notice = tui_prefix / relative
+        if notice.is_dir():
+            shutil.copytree(notice, payload / relative, symlinks=True, dirs_exist_ok=True)
+    fallback = {
+        "share/neverd-harness/licenses/monty/Monty-LICENSE.txt":
+            repo / "tools/neverd-harness/runtime/Monty-LICENSE.txt",
+        "share/neverd/licenses/FTXUI/LICENSE": repo / "third_party/FTXUI/LICENSE",
+    }
+    for relative, notice in fallback.items():
+        target = payload / relative
+        if not target.exists() and notice.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(notice, target)
+    monty = tui_prefix / "tools/neverd-harness/harness-python/monty.cdx.json"
+    target = payload / "share/neverd-harness/licenses/monty/monty.cdx.json"
+    if monty.is_file() and not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(monty, target)
+    return result
+
+
+def terminal_nested(binary: Path, payload_bin: Path) -> bool:
+    try:
+        relative = binary.relative_to(payload_bin)
+    except ValueError:
+        return False
+    if len(relative.parts) < 2:
+        return False
+    top = relative.parts[0]
+    return top == "qt-plugins" or (top.startswith("Qt") and top.endswith(".framework"))
+
+
 def stage_payload(prefix: Path, payload: Path, platform_id: str,
-                  msvc_runtime_dirs: list[Path] | None = None) -> None:
+                  msvc_runtime_dirs: list[Path] | None = None,
+                  tui_source: Path | None = None) -> None:
     source_bin = bin_dir(prefix)
     dest_bin = payload / "bin"
     dest_bin.mkdir(parents=True)
@@ -925,7 +1239,10 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         search.append(prefix / "NeverD.app" / "Contents" / "MacOS")
 
     for entry in sorted(source_bin.iterdir()):
-        if (entry.name in HARNESS_NAMES or entry.name in {"signature", "plugins"}
+        if (entry.name in HARNESS_NAMES or entry.name in {"signature", "plugins", "qt-plugins",
+                                                          "qt.conf", "ndh-tui", "ndh-tui.cmd"}
+                or entry.name.startswith("neverd-harness-tui")
+                or entry.name.startswith("neverd-harness-python")
                 or is_gui_name(entry.name) or is_qt_name(entry.name)):
             continue
         if entry.is_dir():
@@ -987,7 +1304,15 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                 raise SystemExit(
                     f"{path.name} has PE machine 0x{python_machine:04x}, "
                     f"expected 0x{windows_machine:04x} for {platform_id}")
-    staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
+    terminal_prefix = find_prefix(tui_source) if tui_source is not None else prefix
+    terminal = stage_terminal(terminal_prefix, payload, platform_id)
+    if tui_source is not None and terminal is None:
+        raise FileNotFoundError(f"no neverd-harness-tui under {tui_source}")
+    terminal_names = {name + suffix for name in
+                      ("neverd-harness-tui", "neverd-harness", "neverd-harness-python")
+                      for suffix in ("", ".exe")}
+    staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()
+              and path.name not in terminal_names]
     staged.extend(extensions)
     if windows_machine is not None:
         runtime = collect_runtime(staged, search, msvc_runtime_dirs=msvc_runtime_dirs,
@@ -1009,8 +1334,19 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         shutil.copy2(library, dest_bin / library.name)
         bundled_names.add(name)
 
+    if terminal is not None:
+        collected = collect_terminal_runtime(prefix, terminal, payload, platform_id, search,
+                                             runtime, msvc_runtime_dirs)
+        runtime.extend(path for path in collected
+                       if path not in runtime and python_framework_for(path))
+
     if platform_id.startswith("linux-"):
-        prune_unreachable_linux_libraries(dest_bin, search)
+        prune_search = list(search)
+        if terminal is not None:
+            prune_search.extend([bin_dir(terminal), terminal / "lib", terminal / "lib64"])
+            for qt in terminal_qt_directories(terminal):
+                prune_search.append(qt / "lib")
+        prune_unreachable_linux_libraries(dest_bin, prune_search)
 
     python_libs = [path for path in runtime if any(
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
@@ -1042,6 +1378,10 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
             # The nested CPython extensions keep the same relative rpath
             # back to the engine directory as in the audited desktop tree.
             rewrite_linux(path)
+        elif (platform_id.startswith("linux-") and terminal_nested(path, dest_bin)
+              and is_elf(path) and shutil.which("patchelf")):
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN/../../", str(path)],
+                           check=True, capture_output=True)
         if path.suffix == "" or path.suffix.lower() == ".exe":
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
     if platform_id.startswith("macos-"):
@@ -1080,17 +1420,25 @@ def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
 
 def package_cli(*, source: Path, release_id: str, output: Path,
                 platform_id: str | None = None, verify: bool = True,
-                msvc_runtime_dirs: list[Path] | None = None) -> Path:
+                msvc_runtime_dirs: list[Path] | None = None,
+                tui_source: Path | None = None,
+                require_tui: bool = False) -> Path:
     platform_id = platform_id or host_platform()
     prefix = find_prefix(source)
     root_name = payload_root_name(release_id, platform_id)
     with tempfile.TemporaryDirectory(prefix="neverd-cli-package-") as directory:
         payload = Path(directory) / root_name
         payload.mkdir()
+        extra = {"tui_source": tui_source} if tui_source is not None else {}
         if msvc_runtime_dirs:
-            stage_payload(prefix, payload, platform_id, msvc_runtime_dirs)
+            stage_payload(prefix, payload, platform_id, msvc_runtime_dirs, **extra)
         else:
-            stage_payload(prefix, payload, platform_id)
+            stage_payload(prefix, payload, platform_id, **extra)
+        if require_tui:
+            suffix = ".exe" if platform_id.startswith("windows-") else ""
+            if not (payload / "bin" / ("neverd-harness-tui" + suffix)).is_file():
+                raise FileNotFoundError(
+                    "CLI package requires neverd-harness-tui; build it or pass --tui-source")
         if verify:
             verify_standalone(payload, platform_id)
         archive = output / archive_name(release_id, platform_id) if output.is_dir() or not output.suffix else output
@@ -1118,12 +1466,17 @@ def main(argv: list[str] | None = None) -> int:
                                  "windows-x64", "windows-arm64"))
     parser.add_argument("--msvc-runtime-dir", type=Path, action="append", default=[],
                         help="Directory containing target-architecture MSVC runtime DLLs (repeatable)")
+    parser.add_argument("--tui-source", type=Path,
+                        help="Separate build directory or installed prefix supplying the Harness terminal workspace")
+    parser.add_argument("--require-tui", action="store_true",
+                        help="Fail if the package would not contain neverd-harness-tui")
     parser.add_argument("--no-verify", action="store_true")
     args = parser.parse_args(argv)
     try:
         package_cli(source=args.source, release_id=args.release_id, output=args.output,
                     platform_id=args.platform_id, verify=not args.no_verify,
-                    msvc_runtime_dirs=args.msvc_runtime_dir)
+                    msvc_runtime_dirs=args.msvc_runtime_dir,
+                    tui_source=args.tui_source, require_tui=args.require_tui)
     except (OSError, SystemExit, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

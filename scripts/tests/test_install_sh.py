@@ -314,5 +314,39 @@ class InstallShTests(unittest.TestCase):
                         self.assertTrue((home / existing).read_text(encoding="utf-8").startswith(
                             "# existing profile\n"))
 
+
+
+class InstallTerminalTests(unittest.TestCase):
+    def test_installs_terminal_and_alias_into_path_directory(self):
+        with tempfile.TemporaryDirectory(prefix="neverd-install-tui-") as directory:
+            root = Path(directory)
+            payload = root / "extract/package/bin"
+            payload.mkdir(parents=True)
+            for name in ("neverd", "neverd-harness-tui", "neverd-harness", "neverd-harness-python"):
+                path = payload / name
+                path.write_text("#!/bin/sh" + chr(10) + "echo " + name + chr(10))
+                path.chmod(0o644)
+            os.symlink("neverd-harness-tui", payload / "ndh-tui")
+            installed = root / "installed CLI"
+            home = root / "home"
+            home.mkdir()
+            script = INSTALLER.read_text()
+            self.assertTrue(script.rstrip().endswith('main "$@"'))
+            script = script.rstrip()[:-len('main "$@"')]
+            script += 'install_payload "$1" "$2"' + chr(10) + 'add_to_path "$2/bin"' + chr(10)
+            env = dict(os.environ, HOME=str(home), SHELL="/bin/bash", PATH="/usr/bin:/bin")
+            env.pop("NEVERD_NO_MODIFY_PATH", None)
+            result = subprocess.run(["sh", "-c", script, "installer", str(root / "extract"), str(installed)],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            profile = (home / ".bashrc").read_text()
+            self.assertIn(str(installed / "bin"), profile)
+            run_env = dict(env, PATH=str(installed / "bin") + os.pathsep + env["PATH"])
+            for command in ("neverd-harness-tui", "ndh-tui"):
+                output = subprocess.check_output(["sh", "-c", command], env=run_env, text=True)
+                self.assertEqual(output.strip(), "neverd-harness-tui")
+            self.assertEqual(os.readlink(installed / "bin/ndh-tui"), "neverd-harness-tui")
+
+
 if __name__ == "__main__":
     unittest.main()
