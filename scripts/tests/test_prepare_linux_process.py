@@ -3505,6 +3505,30 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_firmware_responses_fit_the_destination_and_guest_word(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 1
+            ordinary = dict(op="request_firmware", device=0, name="board.bin", bytes_hex="00ff81")
+            full = dict(ordinary, op="request_firmware_into_buf", size=3)
+            part = dict(full, op="request_partial_firmware_into_buf", size=7, offset=hex(maximum))
+            failure = dict(op="request_firmware_into_buf", device=5, name="unknown", size=9, errno=2)
+
+            def prepare(records):
+                return module_options(kernel, module, dict(environment=dict(firmware=records)))
+
+            rows = [ordinary, full, part, failure]
+            self.assertEqual(prepare(rows)["environment"]["firmware"], rows)
+            for invalid in ([], [ordinary] * 257, [dict(ordinary, size=3)], [dict(part, size=2)],
+                            [dict(part, offset=maximum + 1)], [dict(part, offset=False)],
+                            [dict(full, offset=0)], [dict(full, size=0)], [dict(full, size=(16 << 20) + 1)],
+                            [dict(part, bytes_hex="123")], [dict(ordinary, bytes_hex="")],
+                            [dict(ordinary, bytes_hex="0a\n0b ")], [dict(failure, errno=0)],
+                            [dict(failure, bytes_hex="aa")], [dict(failure, device=hex(maximum - 4094))]):
+                with self.subTest(arch=arch), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(invalid)
+
     def test_single_regulators_check_owners_and_requested_limits(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

@@ -362,6 +362,7 @@ protected:
   void checkPlatformAddedPrefix();
   void checkPendingPointers();
   void checkIOMappings();
+  void checkFirmwareBuffers();
   void checkFirmwareRequests();
   void checkFirmwareRelease();
   void checkFirmwareLifetime();
@@ -12009,6 +12010,82 @@ void LinuxKernelExecution::checkIOMappings() {
     EXPECT_EQ(
         Snapshot.getAsObject()->getObject("io_mappings")->getString("consumed"),
         "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, BufferedFirmwareKeepsCallerOwnership) {
+  checkFirmwareBuffers();
+}
+TEST_P(LinuxI386Execution, BufferedFirmwareKeepsCallerOwnership) {
+  checkFirmwareBuffers();
+}
+
+void LinuxKernelExecution::checkFirmwareBuffers() {
+  const std::string Heap = R"(,"heap":{"size":4096,"fill":165})";
+  for (auto Fixture : {"fwbuf-O0.ko", "fwbuf-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Heap + R"(,"symbol":"guest_fwbuf",
+      "arguments":["0x60000000"],"firmware":[
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom","size":7,"bytes_hex":"0081FF"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom","size":4,"offset":"0x12345678","bytes_hex":"0A80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent","size":8,"errno":2}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *F = O.getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("requests"), "0x3");
+    EXPECT_EQ(F->getString("consumed"), "0x3");
+    EXPECT_EQ(F->getString("active"), "0x0");
+    EXPECT_EQ(F->getString("released"), "0x2");
+    EXPECT_EQ(F->getString("reserved_bytes"), "0x2000");
+    EXPECT_EQ(F->getString("buffer_requests"), "0x3");
+    EXPECT_EQ(F->getString("copied_bytes"), "0x5");
+    auto Data = llvm::cantFail(Scene->Run->readMemory(0x60000000, 8));
+    EXPECT_EQ(llvm::toHex(Data), "A500812A80A5A5A5");
+  }
+  const std::string Spec =
+      Heap + R"(,"symbol":"guest_fwbuf_request","firmware":[
+    {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom","size":8,"offset":17,"bytes_hex":"1122"}])";
+  for (const char *Args :
+       {R"(["0x60000000","0x60000040",8,18])",
+        R"(["0x60000000","0x60000040",7,17])",
+        R"(["0x60000000","0x60000003",8,17])",
+        R"(["0x60000003","0x60000000",8,17])",
+        R"(["0x60000000","0x60000ffc",8,17])", R"(["0x60000000",0,8,17])",
+        R"([0,"0x60000040",8,17])"}) {
+    SCOPED_TRACE(Args);
+    auto Scene = create("fwbuf-O2.ko", Spec + R"(,"arguments":)" + Args);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(E.State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    auto *F = Snapshot.getAsObject()->getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("consumed"), "0x0");
+    EXPECT_EQ(F->getString("copied_bytes"), "0x0");
+    EXPECT_EQ(F->getString("active"), "0x0");
+    for (uint64_t Addr : {0x60000000, 0x60000040, 0x60000ffc}) {
+      auto Data = llvm::cantFail(Scene->Run->readMemory(Addr, 4));
+      EXPECT_EQ(llvm::toHex(Data), "A5A5A5A5");
+    }
+  }
+  for (
+      const char *Bad :
+      {R"({"op":"request_firmware","device":0,"name":"a","size":2,"errno":2})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":0,"errno":2})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":1,"bytes_hex":"12AA"})",
+       R"({"op":"request_firmware_into_buf","device":0,"name":"a","size":3,"offset":0,"errno":2})",
+       R"({"op":"request_partial_firmware_into_buf","device":0,"name":"a","size":3,"errno":2})",
+       R"({"op":"request_partial_firmware_into_buf","device":0,"name":"a","offset":3,"errno":2})"}) {
+    auto Scene =
+        create("fwbuf-O2.ko",
+               Heap + R"(,"symbol":"guest_fwbuf","firmware":[)" + Bad + "]");
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
   }
 }
 

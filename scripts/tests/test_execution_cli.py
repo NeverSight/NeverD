@@ -2291,6 +2291,15 @@ class ExecutionCLI(unittest.TestCase):
                 self.check_driver_example("Read a guest I/O mapping", "firmware", "0x2A",
                                           verify=verify, configure=configure)
 
+    def test_documented_firmware_buffer_remains_owned_by_the_driver(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["firmware"], dict(requests="0x3", consumed="0x3", active="0x0",
+                                                       released="0x2", reserved_bytes="0x2000",
+                                                       buffer_requests="0x3", copied_bytes="0x5"))
+
+        self.check_driver_example("Load firmware into a driver buffer", "fwbuf", "0x2A",
+                                  "a500812a80a5a5a5", verify)
+
     def test_documented_firmware_lifetime_matches_public_sdk(self):
         self.check_driver_example("Replay firmware requests", "firmware", "0x2A")
 
@@ -2462,7 +2471,7 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
+        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
                            "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "regulators", "supplies") or heading in (

@@ -320,11 +320,13 @@ struct KernelFirmware {
   struct Request {
     std::string Function, Name;
     uint64_t Device = 0, Error = 0, Address = 0;
-    std::vector<uint8_t> Storage;
+    uint64_t Capacity = 0, Offset = 0;
+    std::vector<uint8_t> Storage, Payload;
     bool Active = false;
   };
   std::vector<Request> Requests;
   uint64_t Reserved = 0, Next = 0, Active = 0, Released = 0;
+  uint64_t Buffered = 0, Copied = 0;
   static bool isRequest(llvm::StringRef Name);
   llvm::Error release(ExecutionBackend &CPU, uint64_t Address);
 };
@@ -718,6 +720,7 @@ struct KernelServices {
                                         llvm::StringRef Name, uint64_t Handle,
                                         uint64_t Key, uint64_t Third);
   llvm::Expected<uint64_t> requestFirmware(ExecutionBackend &CPU,
+                                           const IntegerABI &ABI,
                                            llvm::StringRef Function,
                                            uint64_t Output, uint64_t Name,
                                            uint64_t Device);

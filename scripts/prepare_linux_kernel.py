@@ -714,6 +714,48 @@ def check_regulator_bulk(arch, spec, *, infer=False):
     return sorted(acquisitions)
 
 
+def check_firmware(arch, requests):
+    if not isinstance(requests, list) or not 1 <= len(requests) <= 256:
+        raise ValueError("firmware requires 1 to 256 requests")
+    maximum = (1 << (32 if arch == "x86" else 64)) - 1
+    remaining = 16 << 20
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid firmware[{i}] request or data budget")
+
+    def number(key, minimum, limit):
+        value = guest_unsigned(row.get(key))
+        require(value is not None and minimum <= value <= limit)
+        return value
+
+    for i, row in enumerate(requests):
+        require(isinstance(row, dict) and kernel_name(row.get("name"), 4095))
+        number("device", 0, maximum - 4095)
+        op = row.get("op")
+        require(op in ("request_firmware", "request_firmware_direct", "firmware_request_nowarn",
+                       "firmware_request_platform", "request_firmware_into_buf",
+                       "request_partial_firmware_into_buf"))
+        allowed = {"op", "name", "device"}
+        size = remaining
+        if op in ("request_firmware_into_buf", "request_partial_firmware_into_buf"):
+            allowed.add("size")
+            size = number("size", 1, 16 << 20)
+            if op == "request_partial_firmware_into_buf":
+                allowed.add("offset")
+                number("offset", 0, maximum)
+        if "errno" in row:
+            number("errno", 1, 4095)
+            allowed.add("errno")
+        else:
+            data = row.get("bytes_hex")
+            require(isinstance(data, str) and 0 < len(data) <= 2 * min(size, remaining)
+                    and not len(data) % 2 and re.fullmatch("[0-9a-fA-F]+", data))
+            remaining -= len(data) // 2
+            allowed.add("bytes_hex")
+        require(row.keys() == allowed)
+
+
 def check_regulators(arch, spec):
     """Match the native regulator consumer rules before preparing a module."""
     maximum = (1 << (32 if arch == "x86" else 64)) - 4096
@@ -3699,6 +3741,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         check_transfer_handles(arch, env)
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
+        if "firmware" in env:
+            check_firmware(arch, env["firmware"])
         if "regulators" in env:
             check_regulators(arch, env["regulators"])
         if "clocks" in env:

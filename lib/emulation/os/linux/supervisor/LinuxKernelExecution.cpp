@@ -1283,12 +1283,18 @@ struct Observation {
                                    {"properties", hex(Tree.Properties)},
                                    {"bytes", hex(Tree.Bytes)},
                                    {"mapped_bytes", hex(Tree.Data.size())}};
-    if (const auto &F = Services.Firmware; !F.Requests.empty())
-      O["firmware"] = j::Object{{"requests", hex(F.Requests.size())},
-                                {"consumed", hex(F.Next)},
-                                {"active", hex(F.Active)},
-                                {"released", hex(F.Released)},
-                                {"reserved_bytes", hex(F.Reserved)}};
+    if (const auto &F = Services.Firmware; !F.Requests.empty()) {
+      j::Object Info{{"requests", hex(F.Requests.size())},
+                     {"consumed", hex(F.Next)},
+                     {"active", hex(F.Active)},
+                     {"released", hex(F.Released)},
+                     {"reserved_bytes", hex(F.Reserved)}};
+      if (F.Buffered) {
+        Info["buffer_requests"] = hex(F.Buffered);
+        Info["copied_bytes"] = hex(F.Copied);
+      }
+      O["firmware"] = std::move(Info);
+    }
     if (!Services.IOMappings.empty())
       O["io_mappings"] = Services.IOMappings.report();
     if (!Services.CPUID.empty())

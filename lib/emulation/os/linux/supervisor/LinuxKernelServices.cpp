@@ -653,7 +653,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name == "release_firmware")
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
-    return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
+    return Return(requestFirmware(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
