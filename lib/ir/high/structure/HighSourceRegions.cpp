@@ -749,6 +749,170 @@ bool recoverGuardedCounts(HighFunc &Function,
   }
   return Changed;
 }
+
+// if (n <= 0) { *base = 0; return k; }
+// end = base + n * size; p = base;
+// do { ...; p += size; ...; } while (p != end); *end = 0; return k;
+// For a signed positive word n and a one- or two-byte element, n*size
+// is strictly smaller than the modulus of a word. The cursor therefore
+// reaches end for the first time after n steps, even across address zero.
+bool recoverTerminatedSpan(HighFunc &Function,
+                           const MovingBranchObserver &BeforeMove) {
+  auto &Body = Function.Body;
+  if (Body.size() < 6)
+    return false;
+  const size_t I = Body.size() - 6;
+  auto &Guard = Body[I];
+  auto &End = Body[I + 1];
+  auto &Init = Body[I + 2];
+  auto &Loop = Body[I + 3];
+  auto &Stop = Body[I + 4];
+  auto &Exit = Body.back();
+  auto Binary = [](const ExprPtr &E, NdOp Op) {
+    return E && E->Kind == ExprKind::BinOp && E->Op == Op &&
+           E->Operands.size() == 2;
+  };
+  if (Guard.Kind != StmtKind::If || !Guard.ElseBody.empty() ||
+      !Binary(Guard.Cond, NdOp::INT_SLESSEQUAL) ||
+      End.Kind != StmtKind::Assign || !Binary(End.Val, NdOp::INT_ADD) ||
+      Init.Kind != StmtKind::Assign || !Init.IsPhiCopy ||
+      Loop.Kind != StmtKind::DoWhile || Loop.Addr ||
+      Exit.Kind != StmtKind::Return || !Exit.RetVal ||
+      Exit.RetVal->Kind != ExprKind::Const)
+    return false;
+  auto Early = llvm::ArrayRef(Guard.Body);
+  while (!Early.empty() && Early.front().Kind == StmtKind::Block &&
+         Early.front().Body.empty())
+    Early = Early.drop_front();
+  if (Early.size() != 2 || Early.back().Kind != StmtKind::Return ||
+      !Early.back().RetVal || !Early.back().RetVal->structuralEq(*Exit.RetVal))
+    return false;
+  const auto &Count = Guard.Cond->Operands[0];
+  const auto &Zero = Guard.Cond->Operands[1];
+  const auto &Base = Init.Val;
+  const auto &Cursor = Init.Dst;
+  const auto &Limit = End.Dst;
+  if (!Count || Count->Kind != ExprKind::Var ||
+      Count->Var.Kind != MedVar::Param)
+    return false;
+  const auto Width = Count->Var.Size;
+  auto Word = [=](const ExprPtr &E) {
+    return E && E->Type && E->Type->Size == Width;
+  };
+  auto Number = [&](const ExprPtr &E, uint64_t N) {
+    return Word(E) && E->Kind == ExprKind::Const && E->ConstVal == N;
+  };
+  auto Variable = [&](const ExprPtr &E) {
+    return Word(E) && E->Kind == ExprKind::Var && E->Var.Size == Width;
+  };
+  auto Name = [&](const ExprPtr &E, const ExprPtr &V) {
+    return Variable(E) && E->Var == V->Var;
+  };
+  if ((Width != 4 && Width != 8) || !Word(Count) ||
+      Count->Type->Kind != NdTypeKind::Int || !Number(Zero, 0) ||
+      !Variable(Base) || Base->Var.Kind != MedVar::Param || !Word(End.Val) ||
+      !Name(End.Val->Operands[0], Base) || !Variable(Cursor) ||
+      (Cursor->Var.Kind != MedVar::Reg && Cursor->Var.Kind != MedVar::Temp) ||
+      Cursor->Type->Kind != NdTypeKind::Int || !Variable(Limit) ||
+      Limit->Var.Kind != MedVar::Temp || Limit->Type->Kind != NdTypeKind::Int ||
+      varKey(Cursor->Var) == varKey(Limit->Var))
+    return false;
+  const auto &Size = End.Val->Operands[1];
+  unsigned Step = 1;
+  if (Binary(Size, NdOp::INT_MULT) && Word(Size) &&
+      Name(Size->Operands[0], Count) && Number(Size->Operands[1], 2))
+    Step = 2;
+  else if (!Name(Size, Count))
+    return false;
+  const auto Terminates = [&](const HighStmt &S, const ExprPtr &At) {
+    if (S.Kind != StmtKind::Store || S.ObservedStore ||
+        S.MemoryOrdering != NdMemoryOrdering::None ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default || !S.StoreVal ||
+        S.StoreVal->Kind != ExprKind::Const || S.StoreVal->ConstVal ||
+        !S.StoreVal->Type || S.StoreVal->Type->Size != Step ||
+        !Word(S.StoreAddr))
+      return false;
+    const auto &Address = S.StoreAddr;
+    return Name(Address, At) ||
+           (Address->Kind == ExprKind::BitCast &&
+            Address->Operands.size() == 1 && Name(Address->Operands[0], At));
+  };
+  if (!Terminates(Early.front(), Base) || !Terminates(Stop, Limit))
+    return false;
+  auto Test = Loop.Cond;
+  if (Test && Test->Kind == ExprKind::UnaryOp && Test->Op == NdOp::BOOL_NOT &&
+      Test->Operands.size() == 1 &&
+      Binary(Test->Operands.front(), NdOp::INT_EQUAL))
+    Test = Test->Operands.front();
+  else if (!Binary(Test, NdOp::INT_NOTEQUAL))
+    return false;
+  if (!Name(Test->Operands[0], Cursor) || !Name(Test->Operands[1], Limit))
+    return false;
+  // The cursor becomes an element index. The last two operations must
+  // advance it and write the element at its *old* address. No other
+  // operation can observe either private name.
+  if (Loop.Body.size() < 2)
+    return false;
+  auto &Advance = Loop.Body[Loop.Body.size() - 2];
+  auto &Write = Loop.Body.back();
+  if (Advance.Kind != StmtKind::Assign || !Name(Advance.Dst, Cursor) ||
+      !Binary(Advance.Val, NdOp::INT_ADD) || !Word(Advance.Val) ||
+      !Name(Advance.Val->Operands[0], Cursor) ||
+      !Number(Advance.Val->Operands[1], Step) ||
+      Write.Kind != StmtKind::Store || Write.ObservedStore ||
+      Write.MemoryOrdering != NdMemoryOrdering::None ||
+      Write.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      !Write.StoreVal || !Write.StoreVal->Type ||
+      Write.StoreVal->Type->Size != Step || !Word(Write.StoreAddr))
+    return false;
+  auto Address = Write.StoreAddr;
+  if (Address->Kind == ExprKind::BitCast && Address->Operands.size() == 1)
+    Address = Address->Operands[0];
+  if (!Binary(Address, NdOp::INT_SUB) || !Word(Address) ||
+      !Name(Address->Operands[0], Cursor) ||
+      !Number(Address->Operands[1], Step))
+    return false;
+  HighVarCounts Uses;
+  HighExprUseVisits Visits;
+  countExprVarUsesUpToTwo(Write.StoreVal, Uses, Visits);
+  for (const auto &S : llvm::ArrayRef(Loop.Body).drop_back(2)) {
+    if ((S.Val && !S.Val->IntrinsicOutputs.empty()) ||
+        (S.CallExpr && !S.CallExpr->IntrinsicOutputs.empty()))
+      return false;
+    forEachExpr(
+        S, [&](const ExprPtr &E) { countExprVarUsesUpToTwo(E, Uses, Visits); });
+    if (S.Kind == StmtKind::Call || S.Kind == StmtKind::Store ||
+        S.Kind == StmtKind::Nop ||
+        (S.Kind == StmtKind::Block && S.Body.empty()))
+      continue;
+    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var ||
+        S.Dst->Var.Kind == MedVar::Param)
+      return false;
+  }
+  if (Uses.count(varKey(Cursor->Var)) || Uses.count(varKey(Limit->Var)))
+    return false;
+  // Address arithmetic is modulo the target word. Keep the signed
+  // comparison separate: a negative bound writes just the terminator.
+  const auto U = NdType::makeInt(Width, false);
+  auto Offset = HighExpr::makeBitCast(Cursor, U);
+  if (Step != 1)
+    Offset = HighExpr::makeBinop(NdOp::INT_MULT, Offset,
+                                 HighExpr::makeConst(Step, Width));
+  auto Element = HighExpr::makeBinop(NdOp::INT_ADD,
+                                     HighExpr::makeBitCast(Base, U), Offset);
+  Init.Val = Zero;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = HighExpr::makeBinop(NdOp::INT_SLESS, Cursor, Count);
+  Loop.NonEntryInstruction = Guard.sourceAddress();
+  Advance.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, Cursor, HighExpr::makeConst(1, Width));
+  Write.StoreAddr = Stop.StoreAddr = std::move(Element);
+  std::swap(Advance, Write);
+  if (BeforeMove)
+    BeforeMove(Guard, Loop);
+  Body.erase(Body.begin() + I, Body.begin() + I + 2);
+  return true;
+}
 } // namespace
 
 bool recoverHighSourceRegions(HighFunc &Function,
@@ -895,6 +1059,8 @@ bool recoverHighSourceRegions(HighFunc &Function,
     // guarded do-while. Test the final shape, not only the original one.
     if (HasCopies && (HasGuardedCount || Changed))
       Changed |= recoverGuardedCounts(Function, BeforeMove);
+    if (HasCopies && !HasJump)
+      Changed |= recoverTerminatedSpan(Function, BeforeMove);
     Changed |= flattenHighFailureGuards(Function);
     if (HasCopies && !Function.ReturnsNoValue)
       Changed |= foldHighExitCopies(Function);

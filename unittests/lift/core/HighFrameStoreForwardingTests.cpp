@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/high/structure/HighSourceRegions.h"
+
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/debug/DebugContext.h"
@@ -2888,6 +2890,127 @@ TEST(HighSourceExpressions, CallbackDeclaratorsBorrowIncompleteRecords) {
                 declarationToC(ByValue, "by_value") +
                 ";\nint main(void) { return visit!=0 || by_value!=0; }\n");
 }
+
+TEST(HighSourceExpressions, AGuardedCursorKeepsTheFinalStoreOnZeroTrips) {
+  const auto A = Arch::X64;
+  const auto U = NdType::makeInt(8, false);
+  const auto I = NdType::makeInt(8, true);
+  const auto P = NdType::makePtr();
+  auto Example = [&](uint16_t Width = 2) {
+    HighFunc F;
+    F.Params = {{"arg0", P}, {"arg1", I}};
+    F.ReturnType = U;
+    auto Base = parameter(0, P, A);
+    auto N = parameter(1, I, A);
+    auto Limit = temporary(3, U, A);
+    auto Cursor = temporary(4, U, A);
+    auto Step = HighExpr::makeConst(Width, 8);
+    auto Zero = HighExpr::makeConst(0, 8);
+    auto Stop = [&](ExprPtr Address) {
+      return store(HighExpr::makeBitCast(Address, U),
+                   HighExpr::makeConst(0, Width));
+    };
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Addr = 0x1020;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_SLESSEQUAL, N, Zero);
+    Guard.Body = {Stop(Base), returning(Zero)};
+    auto Size = Width == 1 ? N : HighExpr::makeBinop(NdOp::INT_MULT, N, Step);
+    auto End = assign(Limit, HighExpr::makeBinop(NdOp::INT_ADD, Base, Size));
+    auto Init = assign(Cursor, Base);
+    Init.IsPhiCopy = true;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::DoWhile;
+    Loop.LoopHeaderAddr = 0x1040;
+    Loop.Cond = HighExpr::makeUnary(
+        NdOp::BOOL_NOT, HighExpr::makeBinop(NdOp::INT_EQUAL, Cursor, Limit));
+    Loop.Body = {
+        assign(Cursor, HighExpr::makeBinop(NdOp::INT_ADD, Cursor, Step)),
+        store(HighExpr::makeBinop(NdOp::INT_SUB, Cursor, Step),
+              HighExpr::makeConst(42, Width))};
+    F.Body = {Guard, End, Init, Loop, Stop(Limit), returning(Zero)};
+    return F;
+  };
+  std::string Source;
+  for (uint16_t Width : {1, 2}) {
+    for (bool Rewrite : {false, true}) {
+      auto F = Example(Width);
+      F.Name = (Rewrite ? "fill_after" : "fill_before") + std::to_string(Width);
+      if (Rewrite) {
+        unsigned Moves = 0;
+        ASSERT_TRUE(recoverHighSourceRegions(
+            F, [&](const HighStmt &From, const HighStmt &To) {
+              EXPECT_EQ(From.sourceAddress(), 0x1020u);
+              EXPECT_EQ(To.sourceAddress(), From.sourceAddress());
+              EXPECT_EQ(To.LoopHeaderAddr, 0x1040u);
+              ++Moves;
+            }));
+        EXPECT_EQ(Moves, 1u);
+        ASSERT_EQ(F.Body.size(), 4u);
+        EXPECT_EQ(F.Body[1].Kind, StmtKind::While);
+        EXPECT_FALSE(recoverHighSourceRegions(F));
+      }
+      CEmitterOptions Options;
+      Options.TheArch = A;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    }
+  }
+  compileAndRun(Source + R"(
+int main(void) {
+  for (int n=-3;n<15;++n) {
+    uint16_t x[16], y[16];
+    uint8_t p[16], q[16];
+    for (int i=0;i<16;++i) x[i]=y[i]=p[i]=q[i]=17;
+    if (fill_before1(p,n) || fill_after1(q,n) ||
+        fill_before2(x,n) || fill_after2(y,n)) return 1;
+    for (int i=0;i<16;++i) {
+      int expected = i<n ? 42 : i==(n>0?n:0) ? 0 : 17;
+      if (x[i]!=expected || y[i]!=expected ||
+          p[i]!=expected || q[i]!=expected) return 2;
+    }
+  }
+  return 0;
+}
+)");
+  for (unsigned Variant = 0; Variant < 9; ++Variant) {
+    auto F = Example();
+    auto &Loop = F.Body[3];
+    switch (Variant) {
+    case 0:
+      Loop.Body[0].Val->Operands[1] = HighExpr::makeConst(1, 8);
+      break;
+    case 1:
+      F.Body[1].Val->Operands[1]->Operands[1]->ConstVal = 4;
+      break;
+    case 2:
+      F.Body.front().Body.front().StoreVal = HighExpr::makeConst(1, 2);
+      break;
+    case 3:
+      Loop.Body.back().StoreVal = F.Body[1].Dst;
+      break;
+    case 4:
+      F.Body[4].ObservedStore = true;
+      break;
+    case 5:
+      Loop.Body.push_back(Loop.Body.front());
+      break;
+    case 6:
+      F.Body.back().RetVal = HighExpr::makeConst(1, 8);
+      break;
+    case 7:
+      Loop.Body.back().StoreAddr->Operands[1] = HighExpr::makeConst(1, 8);
+      break;
+    case 8:
+      Loop.Body.insert(
+          Loop.Body.begin(),
+          assign(F.Body.front().Cond->Operands[0], HighExpr::makeConst(3, 8)));
+      break;
+    }
+    EXPECT_FALSE(recoverHighSourceRegions(F)) << Variant;
+  }
+}
+
 TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
   const auto T = NdType::makeInt(8);
   HighStmt Guard;

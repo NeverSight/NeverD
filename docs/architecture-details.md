@@ -26510,6 +26510,15 @@ view, another entry or an index live on the zero-trip path rules this out.
 The new comparison belongs to the guard's instruction; the body keeps its
 original loop header and operation order.
 
+A pointer loop that fills a terminated span can also use one signed
+element index when both exits store the same zero and return the same
+constant. Require a private cursor, the exact end address and a store at
+the old cursor after each advance. For byte and two-byte elements the
+positive signed count times the stride is below the word modulus, so
+the first hit on the end address is precisely the last iteration. Use
+unsigned address arithmetic, and write the terminator at index zero if
+the body never runs. Keep observed stores and other cursor uses intact.
+
 With a complete Itanium call-site table, HighIR can instead isolate an
 ordinary prefix before all dispatch entries. Check the full graph first:
 neither jumps nor fallthrough may cross the boundary in either direction.
