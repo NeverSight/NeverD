@@ -1316,6 +1316,85 @@ TEST(CSourcePresentation, WindowsPrintfSeparatesTextFromPointerArguments) {
   }
 }
 
+TEST(CSourcePresentation, Win32PrintfConsumesBothWordsBeforeTheNextArgument) {
+  auto Check = [](std::u16string_view Format, llvm::ArrayRef<unsigned> Widths,
+                  unsigned Pairs, bool Typed,
+                  SegmentFlags Extra = SegmentFlags::None) {
+    auto Image = windowsPrintfImage(Format, false, Extra);
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall(
+        "printf", 0x5000,
+        {HighExpr::makeConst(0x2000, 4, ConstantAddressProvenance::DataAddress,
+                             0x2000)});
+    std::string IR = R"(
+      target datalayout = "e-p:32:32"
+      declare i32 @printf(ptr, ...)
+      define void @render() {
+        call i32 (ptr, ...) @printf(ptr inttoptr (i32 8192 to ptr))";
+    // A zero width denotes a pointer passed in place of a word.
+    for (const auto &[Index, Width] : llvm::enumerate(Widths)) {
+      const auto Value = Width && Index + 1 < Widths.size() ? Index + 1 : 0;
+      auto Arg = HighExpr::makeConst(Value, Width ? Width : 4);
+      if (!Width) {
+        Arg->Type = NdType::makePtr();
+        Arg->Type->Size = 4;
+        IR += ", ptr null";
+      } else
+        IR += ", i" + std::to_string(Width * 8) + " " + std::to_string(Value);
+      Statement.CallExpr->Operands.push_back(std::move(Arg));
+    }
+    IR += ")\n ret void\n}";
+    Function.Body.push_back(std::move(Statement));
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = false;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      const auto Start = Source.rfind("printf(");
+      ASSERT_NE(Start, std::string::npos);
+      const auto Call =
+          llvm::StringRef(Source).drop_front(Start).split(';').first;
+      SCOPED_TRACE(Call.str());
+      EXPECT_EQ(Call.count(','), Widths.size() - Pairs);
+      EXPECT_EQ(Call.count("<< 32"), Pairs);
+      EXPECT_EQ(Call.split(',').second.contains("(void *)"), Typed);
+      if (Pairs) {
+        EXPECT_TRUE(Call.contains("(int64_t)"));
+        EXPECT_TRUE(Call.contains("(uint64_t)"));
+      }
+    }
+  };
+  Check(u"%*lld %I64x %zu %p", {4, 4, 4, 4, 4, 4, 4}, 2, true);
+  // Even an extra zero remains in a Win32 call.
+  Check(u"%lld %p", {4, 4, 4, 4}, 1, true);
+  Check(u"%lld %p", {8, 4}, 0, true);
+  // Never project even the first conversion of an incomplete contract.
+  Check(u"%lld %p", {4, 4}, 0, false);
+  Check(u"%lld %p", {4, 2, 4}, 0, false);
+  Check(u"%lld %p", {4, 8, 4}, 0, false);
+  Check(u"%lld %p", {4, 0, 4}, 0, false);
+  Check(u"%lld %p %n", {4, 4, 4, 4}, 0, false);
+  Check(u"%lld %p", {4, 4, 4}, 0, false, SegmentFlags::Writable);
+}
+
 TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<uint64_t> Tail,
                   unsigned Printed, llvm::ArrayRef<llvm::StringRef> Casts,

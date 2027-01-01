@@ -34,16 +34,22 @@ struct PrintfOperand {
   bool Pointer = false;
   /// Only a constant expression, never a load, call or computed value.
   std::optional<va_t> Immediate;
+  bool Address = false;
 };
 
 struct WindowsPrintfCall {
+  struct Argument : libc::WindowsPrintfArgument {
+    size_t Operand;
+    bool Split;
+  };
+
+  /// Indices and the exclusive end refer to the original operands. A
+  /// split Win32 integer has just one entry, at its low word.
   size_t Printed;
   size_t Fixed = 0;
-  std::vector<libc::WindowsPrintfArgument> Tail;
+  std::vector<Argument> Tail;
 
-  const libc::WindowsPrintfArgument *argument(size_t I) const {
-    return I >= Fixed && I - Fixed < Tail.size() ? &Tail[I - Fixed] : nullptr;
-  }
+  const Argument *argument(size_t I) const;
 };
 
 /// Recover a source argument list without changing the machine call or the
@@ -69,6 +75,16 @@ inline std::string printfArgument(const libc::WindowsPrintfArgument &Expected,
   const bool Bridge = PointerSpelling != libc::isPointerType(Expected.Type);
   return "(" + std::string(Expected.Type) + ")" +
          (Bridge ? "(uintptr_t)" : "") + "(" + Value + ")";
+}
+
+/// The low word is at the lower address on x86. Convert it to unsigned
+/// before widening so its sign cannot set bits in the high word.
+inline std::string printfWordPair(const WindowsPrintfCall::Argument &Expected,
+                                  const std::string &Low,
+                                  const std::string &High) {
+  std::string Bits =
+      "((uint32_t)(" + Low + ") | ((uint64_t)(uint32_t)(" + High + ") << 32))";
+  return Expected.Type == "int64_t" ? "(int64_t)" + Bits : Bits;
 }
 
 } // namespace c_detail

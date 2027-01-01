@@ -800,6 +800,17 @@ std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
   return quotedStringText(Text->Kind, Text->Text);
 }
 
+const c_detail::WindowsPrintfCall::Argument *
+c_detail::WindowsPrintfCall::argument(size_t I) const {
+  if (I < Fixed || I >= Printed)
+    return nullptr;
+  const auto It =
+      llvm::lower_bound(Tail, I, [](const Argument &A, size_t Index) {
+        return A.Operand < Index;
+      });
+  return It != Tail.end() && It->Operand == I ? &*It : nullptr;
+}
+
 c_detail::WindowsPrintfCall
 c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
                             size_t Count,
@@ -821,32 +832,39 @@ c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
       windowsFormatText(*Image, *Format.Immediate, *Routine, false);
   if (!Text)
     return Call;
-  auto Tail = libc::windowsPrintfArguments(
-      Text->Text, Text->Kind == strings::Encoding::UTF16LE);
+  const auto Tail = libc::windowsPrintfArguments(
+      Text->Text, Text->Kind == strings::Encoding::UTF16LE,
+      Image->getPointerSize());
   if (!Tail || Tail->size() > Count - Fixed)
     return Call;
-  for (size_t I = 0; I < Tail->size(); ++I) {
-    const auto Operand = At(Fixed + I);
-    auto &Expected = (*Tail)[I];
-    if (Image->Arch == Arch::X86) {
-      // The PE32 stack operands here each hold one word. A multiword
-      // conversion would shift every following argument, so do not use
-      // even a later %s in that case.
-      if (libc::isPointerType(Expected.Type))
-        Expected.Bytes = Image->getPointerSize();
-      if (Expected.Bytes != Image->getPointerSize() ||
-          Operand.Bytes != Expected.Bytes)
-        return Call;
-    }
-    if (Operand.Bytes < Expected.Bytes || Operand.Bytes > 8 ||
-        (Operand.Pointer && !libc::isPointerType(Expected.Type)))
+  std::vector<WindowsPrintfCall::Argument> Arguments;
+  size_t Read = Fixed;
+  for (const auto &Expected : *Tail) {
+    if (Read == Count)
       return Call;
+    const auto Operand = At(Read);
+    const bool Split =
+        Image->Arch == Arch::X86 && Expected.Bytes == 8 && Operand.Bytes == 4;
+    if (Split) {
+      // Require both words before using any part of the format. A
+      // pointer, a missing word or a wider second operand shifts all
+      // subsequent conversions, including the positions of strings.
+      if (Operand.Pointer || Operand.Address || Read + 1 == Count)
+        return Call;
+      const auto High = At(Read + 1);
+      if (High.Bytes != 4 || High.Pointer || High.Address)
+        return Call;
+    } else if (Operand.Bytes < Expected.Bytes || Operand.Bytes > 8 ||
+               (Image->Arch == Arch::X86 && Operand.Bytes != Expected.Bytes) ||
+               (Operand.Pointer && !libc::isPointerType(Expected.Type)))
+      return Call;
+    Arguments.push_back({Expected, Read, Split});
+    Read += Split ? 2 : 1;
   }
   Call.Fixed = Fixed;
-  Call.Tail = std::move(*Tail);
+  Call.Tail = std::move(Arguments);
   if (Image->Arch == Arch::X86)
     return Call;
-  const size_t Read = Fixed + Call.Tail.size();
   // Initializing address-taken locals just above Win64's home space can
   // resemble a run of outgoing stack arguments. Only omit an entirely
   // redundant suffix of integer zero constants. Never drop a register,

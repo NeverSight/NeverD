@@ -47,6 +47,8 @@ struct Program {
   /// in a register that the dispatch of a fault overwrites.
   std::string Level = "-O1";
   Machine For = Machine::X64;
+  /// A matching run can hide two stack words passed separately to %llx.
+  bool CheckFormat = false;
 };
 
 /// The routines the programs and their exports import, by the DLL Windows and
@@ -201,6 +203,10 @@ void expectExportsRunAsOriginal(const Program &P,
                 {"-fms-extensions", "-fasync-exceptions",
                  "-fno-strict-aliasing", "-Wno-everything", "-isystem", Include,
                  Level.str(), "-c", In, "-o", Object});
+    if (P.CheckFormat) {
+      Args.push_back("-Werror=format");
+      Args.push_back("-Werror=format-extra-args");
+    }
     return run(Tools->Clang, Args, Dir, Output);
   };
   const std::string Original = Dir.file("original.exe");
@@ -399,7 +405,8 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
          "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
          "207\nread 55667788\nread fault cf55a57788",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -422,7 +429,8 @@ TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
          "mixed first 556677883322cd18\nmixed second 3366cd1811223344\n"
          "mixed fault 33a5771811223344",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -440,7 +448,8 @@ TEST(SEHSourceRuns, AFilterCanInspectAndUpdateTheSelectedWord) {
          "joined 24 42 0 11221844d3a53388 99aabbccddeeff00\n"
          "joined 124 42 1 1122184455667788 99aabbccd3a53300",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -631,7 +640,8 @@ static void checkCallbackFilter(Machine For) {
                                 "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                 Level,
-                                For});
+                                For,
+                                /*CheckFormat=*/For == Machine::X86});
   }
 }
 

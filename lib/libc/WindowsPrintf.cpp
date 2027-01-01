@@ -1,4 +1,4 @@
-//===- WindowsPrintf.cpp - Win64 printf argument types --------------------===//
+//===- WindowsPrintf.cpp - Windows CRT argument types --------------------===//
 //
 // NeverD Decompiler
 //
@@ -33,6 +33,14 @@ const LibCVariadicForward *windowsPrintfRoutine(std::string_view Name) {
 
 std::optional<std::vector<WindowsPrintfArgument>>
 windowsPrintfArguments(std::string_view Text, bool Wide) {
+  return windowsPrintfArguments(Text, Wide, sizeof(uint64_t));
+}
+
+std::optional<std::vector<WindowsPrintfArgument>>
+windowsPrintfArguments(std::string_view Text, bool Wide,
+                       unsigned PointerBytes) {
+  if (PointerBytes != sizeof(uint32_t) && PointerBytes != sizeof(uint64_t))
+    return std::nullopt;
   llvm::StringRef Format(Text);
   if (Format.contains('\0'))
     return std::nullopt;
@@ -51,8 +59,8 @@ windowsPrintfArguments(std::string_view Text, bool Wide) {
     uint32_t Value;
     return !Format.consumeInteger(10, Value) && Value <= INT32_MAX;
   };
-  // Unlike POSIX printf, the Microsoft CRT uses LLP64, accepts I32/I64
-  // and selects the default width of %s from the formatter itself.
+  // Both Microsoft CRTs keep long at 32 bits, accept I32/I64 and
+  // select the default width of %s from the formatter itself.
   while (!Format.empty()) {
     const size_t At = Format.find('%');
     if (At == llvm::StringRef::npos)
@@ -80,17 +88,19 @@ windowsPrintfArguments(std::string_view Text, bool Wide) {
     if (llvm::StringRef("diouxX").contains(Conversion)) {
       if (Length == "w")
         return std::nullopt;
-      const bool Word = Length == "ll" || Length == "I64" || Length == "I" ||
-                        Length == "j" || Length == "z" || Length == "t";
+      const bool PointerSized = Length == "I" || Length == "z" || Length == "t";
+      const bool TwoWords = Length == "ll" || Length == "I64" ||
+                            Length == "j" ||
+                            (PointerSized && PointerBytes == sizeof(uint64_t));
       // Both signed and unsigned shorts and bytes promote to int.
       const bool Signed = Conversion == 'd' || Conversion == 'i' ||
                           Length == "h" || Length == "hh";
-      if (!Add(Word ? (Signed ? "int64_t" : "uint64_t")
-                    : (Signed ? "int32_t" : "uint32_t"),
-               Word ? 8 : 4))
+      if (!Add(TwoWords ? (Signed ? "int64_t" : "uint64_t")
+                        : (Signed ? "int32_t" : "uint32_t"),
+               TwoWords ? 8 : 4))
         return std::nullopt;
     } else if (Conversion == 'p') {
-      if (!Length.empty() || !Add("void *", 8))
+      if (!Length.empty() || !Add("void *", PointerBytes))
         return std::nullopt;
     } else if (llvm::StringRef("csCS").contains(Conversion)) {
       if (!Length.empty() && Length != "h" && Length != "l" && Length != "w")
@@ -101,7 +111,7 @@ windowsPrintfArguments(std::string_view Text, bool Wide) {
       } else {
         const bool WideString =
             Length.empty() ? (Conversion == 's') == Wide : Length != "h";
-        if (!Add(WideString ? "const wchar_t *" : "const char *", 8))
+        if (!Add(WideString ? "const wchar_t *" : "const char *", PointerBytes))
           return std::nullopt;
       }
     } else {

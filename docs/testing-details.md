@@ -28218,6 +28218,14 @@ base address, including the format argument. The first object keeps
 the write at byte five even when the second object receives the write
 at byte one. The filter reads 24 or 124 on the two fault paths.
 
+Compile the Win32 `%llx` cases with format diagnostics enabled.
+Passing two words as separate C arguments can produce the same text
+as passing one 64-bit integer. `CSourcePresentation.Win32PrintfConsumesBothWordsBeforeTheNextArgument`
+also checks a dynamic width, a second pair, a pointer-sized integer and
+a pointer, along with an intact 64-bit operand and a surplus argument.
+Truncate a pair, pass a pointer in its upper half or use a writable
+format and verify that neither C writer applies a partial mapping.
+
 `X86SEHDisplay.ALeafCanKeepThePointerItReadBeforeReplacingIt` checks
 the old address in a register and in a private spill. Move the store
 through that address across the replacement and check the exact bytes

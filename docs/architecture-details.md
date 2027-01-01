@@ -34876,6 +34876,15 @@ LLVM keeps the stores through exception reconstruction. Only
 an intact group followed by the same ordinary call in the same block
 can lose its physical writes.
 
+Both C writers use the complete Windows CRT format to map the source
+arguments to the original operands. On Win32, `I`, `z`, `t` and pointers
+use one word. A 64-bit integer can arrive whole or as two consecutive
+32-bit integers, low word first. Convert both words to unsigned before
+combining them and apply signedness to the result. A missing or
+incompatible word invalidates the whole mapping. Never fold the
+following string into the pair or discard additional Win32 arguments
+on the strength of the format alone.
+
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

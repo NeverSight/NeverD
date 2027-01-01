@@ -1,11 +1,11 @@
-//===- WindowsPrintf.h - Win64 printf argument types -----------*- C++ -*-===//
+//===- WindowsPrintf.h - Windows CRT argument types -----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Win64 printf consumers and the types read by their conversions.
+/// Windows printf consumers and the types read by their conversions.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -29,8 +29,13 @@ struct WindowsPrintfArgument {
   unsigned Bytes;
 };
 
-/// Promoted integer and pointer arguments read by a complete Win64 CRT
-/// format, in order. No partial contract if any conversion is unsupported.
+/// Promoted arguments in format order. PointerBytes selects the target
+/// CRT. A malformed or unsupported conversion invalidates the entire list.
+std::optional<std::vector<WindowsPrintfArgument>>
+windowsPrintfArguments(std::string_view Format, bool Wide,
+                       unsigned PointerBytes);
+
+/// The Win64 contract for callers that do not select another target.
 std::optional<std::vector<WindowsPrintfArgument>>
 windowsPrintfArguments(std::string_view Format, bool Wide);
 

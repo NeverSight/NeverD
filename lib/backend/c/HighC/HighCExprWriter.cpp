@@ -2957,14 +2957,17 @@ c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
             isUnknownCallOperand(&Arg))
           return {};
         std::optional<va_t> Immediate;
-        if (const auto *Value = unwrapIntegerView(&Arg);
-            Value && Value->Kind == ExprKind::Const &&
+        const auto *Value = unwrapIntegerView(&Arg);
+        if (Value && Value->Kind == ExprKind::Const &&
             Value->ConstProvenance !=
                 ConstantAddressProvenance::AddressFragment &&
             (!Value->ConstVal ||
              Value->ConstProvenance != ConstantAddressProvenance::Scalar))
           Immediate = constAddress(Arg);
-        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+        const bool Address = Value && Value->Kind == ExprKind::Const &&
+                             isAddressProvenance(Value->ConstProvenance);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate,
+                Address};
       });
 }
 
@@ -3006,16 +3009,16 @@ void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
         userDeclaresCallee(Name))
       continue;
     auto Printf = printfArguments(*Call, Name, debugCallArgLimit(*Call));
-    for (size_t I = 0; I < Printf.Tail.size(); ++I) {
-      const auto &Arg = Call->Operands[Printf.Fixed + I];
-      const auto *Value = printfValue(Arg.get(), Printf.Tail[I]);
+    for (const auto &Expected : Printf.Tail) {
+      const auto &Arg = Call->Operands[Expected.Operand];
+      const auto *Value = printfValue(Arg.get(), Expected);
       if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp)
         continue;
       const auto Local = varName(Value->Var);
       if (ValueForward.count(Local) || CopyForward.count(Local) ||
           AddressTakenNames.count(Local) || JoinPhiNames.count(Local))
         continue;
-      if (auto View = printfIntegerView(*Value, Printf.Tail[I]);
+      if (auto View = printfIntegerView(*Value, Expected);
           View && PrintfLoads.emplace(Local, PrintfLoad{View}).second)
         Arguments.insert(&Arg);
     }
@@ -4331,6 +4334,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Count = Length->ConstVal;
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
+      if (Expected->Split) {
+        const auto Low = exprStr(*Op);
+        ++I;
+        const auto High = exprStr(*E.Operands[I]);
+        S += c_detail::printfWordPair(*Expected, Low, High);
+        continue;
+      }
       const auto *Value = printfValue(Op, *Expected);
       MemoryLoadDestination Read;
       if (Value->Kind == ExprKind::Load)
