@@ -26320,9 +26320,11 @@ sequences still lead to that condition in the source map.
 A frame description need not imply a handler. HighIR retains a complete
 DWARF or compact-unwind record classified by
 [isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
-structure its ordinary branches. A list of Rust panic calls alone adds no
-handler to an otherwise plain frame. An unresolved frame or a structured
-exception scope prevents the rewrite.
+structure its ordinary branches. A complete ARM `EXIDX_CANTUNWIND` entry
+also introduces no handler edge. Keep the prohibition on unwinding through
+that frame; it says nothing about ordinary branches within the function.
+A list of Rust panic calls alone adds no handler to an otherwise plain frame.
+An unresolved frame or a structured exception scope prevents the rewrite.
 
 After a return or an endless loop cuts the last fallthrough, HighIR's
 unreachable-code pass can drop statements up to the next live entry.

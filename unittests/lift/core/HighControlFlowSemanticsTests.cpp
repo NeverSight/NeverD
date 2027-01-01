@@ -1756,6 +1756,19 @@ TEST(HighControlFlowSemantics, PlainUnwindDoesNotIntroduceAHandlerEdge) {
   Frame.Compact->HasLSDA = false;
   Frame.PersonalityVA = 0x5000;
   Check(Frame, false);
+
+  Frame.Compact.reset();
+  Frame.PersonalityVA = 0;
+  Frame.Encoding = ExceptionEncoding::ARMEHABICantUnwind;
+  Check(Frame, false);
+  Frame.ARMEHABI.emplace().Kind = ARMEHABIEntryKind::CantUnwind;
+  Frame.ARMEHABI->IndexWord = 1;
+  Check(Frame, true);
+  Frame.HandlerDataVA = 0x3100;
+  Check(Frame, false);
+  Frame.HandlerDataVA = 0;
+  Frame.ParseStatus = ExceptionParseStatus::Partial;
+  Check(Frame, false);
 }
 
 TEST(HighControlFlowSemantics, UnprovedTransfersAreNeverInventedOrDropped) {

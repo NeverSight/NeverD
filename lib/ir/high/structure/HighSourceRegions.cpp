@@ -619,7 +619,14 @@ bool recoverHighSourceRegions(HighFunc &Function,
     return false;
 
   const auto &EH = Function.ExceptionMetadata;
-  const bool Plain = !EH || isPlainSourceUnwind(*EH);
+  // EXIDX_CANTUNWIND is a barrier to unwinding through the frame. It
+  // supplies no handler entry *within* the frame. This is a property of
+  // the ordinary source graph, not permission to unwind or drop the record.
+  const bool Plain =
+      !EH || isPlainSourceUnwind(*EH) ||
+      (EH->Encoding == ExceptionEncoding::ARMEHABICantUnwind && EH->ARMEHABI &&
+       EH->ARMEHABI->Kind == ARMEHABIEntryKind::CantUnwind &&
+       EH->describesUnwindOnly());
   std::set<va_t> Entries;
   if (!Dispatchers.empty()) {
     if (!EH || !EH->Itanium || !EH->Itanium->IsCallSiteAddressForm ||
