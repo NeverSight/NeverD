@@ -269,30 +269,52 @@ void WorkspaceScreen::updateFollowUp(const QVariantMap &thread) {
     }
   }
   const auto quote = field(thread.value("anchor").toMap(), "text");
-  QStringList sections;
   const auto history = thread.value("history").toList();
+  // Retain the roles supplied by the workspace. A name or an unfinished
+  // Markdown fence in an answer cannot change the next speaker's styling.
+  Body.clear();
+  FollowUpSections.clear();
+  auto append = [&](LineKind kind, const QString &text) {
+    if (!FollowUpSections.empty()) {
+      // Each section is rendered separately. Don't let its trailing CR
+      // merge with our separator and shift subsequent search highlights.
+      if (Body.endsWith(u'\r'))
+        Body.back() = u' ';
+      Body += u'\n';
+    }
+    Body += text;
+    FollowUpSections.push_back({kind, text});
+  };
+  auto section = [&](LineKind kind, const QString &text) {
+    if (!FollowUpSections.empty())
+      append(LineKind::Text, {});
+    append(kind, text);
+  };
+  auto exchange = [&](const QString &question, const QString &answer) {
+    section(LineKind::UserHeading, speakerLabel("user"));
+    append(LineKind::Question, question);
+    section(LineKind::ReplyHeading, speakerLabel("assistant"));
+    append(LineKind::Prose, answer);
+  };
   QString previous;
   auto excerpt = [&](const QString &text) {
     if (previous != text) {
-      sections << "> " + QString(text).replace("\n", "\n> ");
+      section(LineKind::Quote, "> " + QString(text).replace("\n", "\n> "));
       previous = text;
     }
   };
   for (const auto &item : history) {
     const auto turn = item.toMap();
     excerpt(field(turn.value("anchor").toMap(), "text"));
-    sections << speakerLabel("user") + "\n" + field(turn, "question")
-             << speakerLabel("assistant") + "\n" + field(turn, "answer");
+    exchange(field(turn, "question"), field(turn, "answer"));
   }
   excerpt(quote);
   if (busy)
-    sections << speakerLabel("user") + "\n" + field(thread, "question")
-             << speakerLabel("assistant") + "\n" + field(thread, "partial") +
-                    " …";
-  else if (!field(thread, "draft").isEmpty())
-    sections << guiText("ConversationPicker", "Draft") + "\n" +
-                    field(thread, "draft");
-  Body = sections.join("\n\n");
+    exchange(field(thread, "question"), field(thread, "partial") + " …");
+  else if (const auto draft = field(thread, "draft"); !draft.isEmpty()) {
+    section(LineKind::UserHeading, guiText("ConversationPicker", "Draft"));
+    append(LineKind::Question, draft);
+  }
   Feedback = field(thread, "error");
 }
 

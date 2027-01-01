@@ -168,6 +168,7 @@ void WorkspaceScreen::switchChat(bool useSide) {
 void WorkspaceScreen::resetActions() {
   SaveFollowUp.stop();
   FollowUp.clear();
+  FollowUpSections.clear();
   EmptyChoices.clear();
   RefreshSharing = {};
   SharedSnapshot.clear();
