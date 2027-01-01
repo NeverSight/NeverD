@@ -251,7 +251,7 @@ LinuxFiles::poll(ServiceKind Kind, const ProcessServiceEvent &Event,
   for (uint32_t I = 0; I < Count; ++I) {
     const auto *P = Input.data() + I * PollDescriptorSize;
     const int32_t FD = int32_t(llvm::support::endian::read32le(P));
-    auto Found = Descriptors.find(FD);
+    auto Found = findIO(FD);
     Pending->Input.push_back(
         {FD, llvm::support::endian::read16le(P + 4),
          Found == Descriptors.end() ? nullptr : Found->second});

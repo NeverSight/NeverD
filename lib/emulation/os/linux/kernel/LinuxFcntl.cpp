@@ -27,6 +27,8 @@ enum : uint32_t {
 } // namespace
 
 uint32_t LinuxFiles::inodeStatusFlags(uint32_t Flags) const {
+  if (Flags & OpenPathOnly)
+    return Flags & ~OpenCloseOnExec;
   Flags &= ~(OpenCreate | OpenExclusive | OpenTruncate | OpenCloseOnExec);
   return Flags |
          (CPU.architecture() == GuestArchitecture::X64 ? OpenLargeFileX64
@@ -60,7 +62,9 @@ LinuxFiles::fcntl(uint32_t FD, uint32_t Command, uint32_t Argument,
       return unsupported(Result,
                          "F_DUPFD_QUERY requires a selected GKI kernel");
     if (!Rules->DupFDQuery)
-      return uint64_t(0) - InvalidArgument;
+      return uint64_t(0) - (std::holds_alternative<OpenPath>(*I->second)
+                                ? BadDescriptor
+                                : InvalidArgument);
     const auto Other = Descriptors.find(Argument);
     if (Other == Descriptors.end())
       return uint64_t(0) - BadDescriptor;
@@ -79,7 +83,12 @@ LinuxFiles::fcntl(uint32_t FD, uint32_t Command, uint32_t Argument,
     opened(FD, Argument & DescriptorCloseOnExec ? OpenCloseOnExec : 0);
     return 0;
   case GetFL:
+    if (const auto *P = std::get_if<OpenPath>(I->second.get()))
+      return inodeStatusFlags(P->Flags);
+    break;
   case SetFL:
+    if (std::holds_alternative<OpenPath>(*I->second))
+      return uint64_t(0) - BadDescriptor;
     break;
   default:
     return unsupported(Result, "unmodeled fcntl command");

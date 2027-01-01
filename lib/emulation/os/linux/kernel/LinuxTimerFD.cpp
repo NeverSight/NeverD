@@ -95,7 +95,7 @@ llvm::Expected<Reply> LinuxFiles::timerFD(ServiceKind Kind,
         !isNormalizedTimespec(Value))
       return Reply(uint64_t(0) - InvalidArgument);
   }
-  const auto I = Descriptors.find(uint32_t(A0));
+  const auto I = findIO(uint32_t(A0));
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto *Timer = std::get_if<TimerCounter>(I->second.get());

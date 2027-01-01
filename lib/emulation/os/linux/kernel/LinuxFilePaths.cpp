@@ -134,10 +134,13 @@ LinuxFiles::PathWalk LinuxFiles::walkPath(llvm::StringRef Name,
       auto I = Descriptors.find(DirectoryFD);
       if (I == Descriptors.end())
         return {{}, uint64_t(0) - BadDescriptor};
-      const auto *D = std::get_if<OpenDirectory>(I->second.get());
-      if (!D)
+      if (const auto *D = std::get_if<OpenDirectory>(I->second.get()))
+        Current = D->Path;
+      else if (const auto *P = std::get_if<OpenPath>(I->second.get());
+               P && P->Kind == PathKind::Directory)
+        Current = P->Path;
+      else
         return {{}, uint64_t(0) - NotDirectory};
-      Current = D->Path;
     }
   }
 
@@ -296,15 +299,22 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
   const uint32_t LargeFile = ARM64 ? OpenLargeFileARM64 : OpenLargeFileX64;
   const uint32_t Directory = ARM64 ? OpenDirectoryARM64 : OpenDirectoryX64;
   const uint32_t Direct = ARM64 ? OpenDirectARM64 : OpenDirectX64;
-  if ((Flags & Directory) && (Flags & OpenCreate))
-    return unsupported(Result,
-                       "O_CREAT with O_DIRECTORY is kernel-version dependent");
-  const uint32_t AccessMask =
-      3 | OpenCreate | OpenExclusive | OpenTruncate | OpenAppend;
-  if ((Flags & ~(OpenCloseOnExec | OpenNonBlock | LargeFile | Directory |
-                 Direct | AccessMask)) ||
-      (Flags & 3) == 3)
-    return unsupported(Result, FileOpenFlags);
+  const uint32_t NoFollow = ARM64 ? OpenNoFollowARM64 : OpenNoFollowX64;
+  // build_open_how() masks legacy open/openat flags before validation.
+  const bool PathOnly = Flags & OpenPathOnly;
+  if (PathOnly) {
+    Flags &= OpenPathOnly | Directory | NoFollow | OpenCloseOnExec;
+  } else {
+    if ((Flags & Directory) && (Flags & OpenCreate))
+      return unsupported(
+          Result, "O_CREAT with O_DIRECTORY is kernel-version dependent");
+    const uint32_t AccessMask =
+        3 | OpenCreate | OpenExclusive | OpenTruncate | OpenAppend;
+    if ((Flags & ~(OpenCloseOnExec | OpenNonBlock | LargeFile | Directory |
+                   Direct | AccessMask)) ||
+        (Flags & 3) == 3)
+      return unsupported(Result, FileOpenFlags);
+  }
   auto Imported = readPath(Address);
   if (!Imported)
     return Imported.takeError();
@@ -323,13 +333,28 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return std::optional<uint64_t>(uint64_t(0) - TooManyFiles);
   const auto Kind =
       lookupPath(Path->Name, Path->RequiresDirectory || (Flags & Directory));
+  auto KeepPath = [&] {
+    const auto &Identity =
+        Kind == PathKind::File ? *fileIdentity(Path->Name) : Path->Name;
+    Descriptors.emplace(
+        FD, std::make_shared<Descriptor>(OpenPath{Kind, Identity, Flags}));
+    opened(FD, Flags);
+    return std::optional<uint64_t>(FD);
+  };
   if ((Flags & (OpenCreate | OpenExclusive)) == (OpenCreate | OpenExclusive) &&
       Kind != PathKind::Missing && Kind != PathKind::NotDirectory &&
       Kind != PathKind::LinkTraversal && Kind != PathKind::UnmodeledProc)
     return std::optional<uint64_t>(uint64_t(0) - AlreadyExists);
   switch (Kind) {
   case PathKind::SymbolicLink:
+    if (PathOnly && (Flags & NoFollow) &&
+        Options->SymbolicLinks.contains(Path->Name))
+      return KeepPath();
+    return unsupported(Result, FileLinkTraversal);
   case PathKind::LinkTraversal:
+    if (PathOnly && (Flags & NoFollow) && (Flags & Directory) &&
+        !Path->RequiresDirectory && Options->SymbolicLinks.contains(Path->Name))
+      return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
     return unsupported(Result, FileLinkTraversal);
   case PathKind::UnmodeledProc:
     return unsupported(Result, "proc entry has no modeled semantics");
@@ -346,6 +371,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
   case PathKind::NotDirectory:
     return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
   case PathKind::Directory:
+    if (PathOnly)
+      return KeepPath();
     if ((Flags & 3) || (Flags & (OpenCreate | OpenTruncate)))
       return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
     if (Flags & Direct)
@@ -355,6 +382,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     opened(FD, Flags);
     return std::optional<uint64_t>(FD);
   case PathKind::Device: {
+    if (PathOnly)
+      return KeepPath();
     if (Flags & (OpenCreate | OpenExclusive | OpenTruncate | OpenAppend))
       return unsupported(Result, DeviceOpenMode);
     if (Flags & Direct)
@@ -384,6 +413,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return std::optional<uint64_t>(FD);
   }
   case PathKind::ProcFile:
+    if (PathOnly)
+      return KeepPath();
     if ((Flags & 3) || (Flags & (OpenTruncate | OpenAppend | Direct)))
       return unsupported(Result, "proc write and direct IO are unmodeled");
     Descriptors.emplace(FD, std::make_shared<Descriptor>(
@@ -391,6 +422,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     opened(FD, Flags);
     return std::optional<uint64_t>(FD);
   case PathKind::File:
+    if (PathOnly)
+      return KeepPath();
     break;
   }
   // The kernel resolves the pathname before checking an opened file's direct

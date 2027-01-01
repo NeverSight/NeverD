@@ -104,6 +104,10 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。
 
+## 路径描述符
+
+`open` 和 `openat` 收到 `O_PATH`（`0x200000`）时只保留路径、目录、不跟随链接和执行时关闭这四个标志。`O_NOFOLLOW` 在 arm64 上为 `0x8000`，在 x86-64 上为 `0x20000`。可以用[路径描述符](process-emulation.md#显式内存文件)进行相对目录查找，或引用已声明的末级符号链接。`poll` 返回 `POLLNVAL`。八个固定版本的 `pselect6` 在三个结果集合中都包含此位，见 [5.10 的回移实现](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)和 [6.18 的实现](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c)。
+
 ## 复制普通文件
 
 LP64 客户程序在 x86-64 和 arm64 上调用 `fallocate` 的系统调用号分别为 285 和 47。API 28 支持按名称导入 `fallocate` 和 `fallocate64`，可在[跟踪分配的内存文件](process-emulation.md#显式内存文件)中预留或释放指定区间。

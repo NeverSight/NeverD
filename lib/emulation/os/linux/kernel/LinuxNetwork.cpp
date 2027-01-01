@@ -225,7 +225,7 @@ LinuxFiles::network(ServiceKind Kind, const ProcessServiceEvent &Event,
     opened(FD, Type);
     return Reply(FD);
   }
-  const auto I = Descriptors.find(uint32_t(A[0]));
+  const auto I = findIO(uint32_t(A[0]));
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   auto *Socket = std::get_if<OpenSocket>(I->second.get());

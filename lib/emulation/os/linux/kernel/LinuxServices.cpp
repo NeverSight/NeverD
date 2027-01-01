@@ -368,7 +368,8 @@ LinuxServices::write(ServiceKind Kind, const ProcessServiceEvent &Event,
       const auto *Rules = Options.LinuxKernel && Options.LinuxKernel->GKI
                               ? gkiRules(*Options.LinuxKernel->GKI)
                               : nullptr;
-      if (!Buffers && Kind == ServiceKind::WriteV && Files.hasDescriptor(FD) &&
+      if (!Buffers && Kind == ServiceKind::WriteV &&
+          Files.hasIODescriptor(FD) &&
           (Rules ? !Rules->IOVectorModeFirst
                  : *E == uint64_t(0) - InvalidArgument))
         return writeOutput(CPU, Kind, Event, Layout, Options, Result, E);

@@ -8,6 +8,10 @@
 #if defined(__x86_64__)
 enum {
   OpenAt = 257,
+  Fcntl = 72,
+  Getdents = 217,
+  Directory = 00200000,
+  NoFollow = 00400000,
   Close = 3,
   Dup = 32,
   Seek = 8,
@@ -27,6 +31,10 @@ enum {
 #else
 enum {
   OpenAt = 56,
+  Fcntl = 25,
+  Getdents = 61,
+  Directory = 040000,
+  NoFollow = 0100000,
   Close = 57,
   Dup = 23,
   Seek = 62,
@@ -143,6 +151,71 @@ static long allocate(U Route, int FD, int Mode, long Offset, long Length) {
   }
 #endif
   return checkedCall(Route, Fallocate, FD, Mode, Offset, Length, 0, 0);
+}
+
+static long open_path(U Route, int Dir, const char *Path, int Flags) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern int open(const char *, int, ...), open64(const char *, int, ...);
+    extern int openat(int, const char *, int, ...),
+        openat64(int, const char *, int, ...);
+    *__errno() = 74;
+    int R;
+    if (Dir == -100)
+      R = Route == 2 ? open(Path, Flags, 0600) : open64(Path, Flags, 0600);
+    else
+      R = Route == 2 ? openat(Dir, Path, Flags, 0600)
+                     : openat64(Dir, Path, Flags, 0600);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, OpenAt, Dir, (U)Path, Flags, 0600, 0, 0);
+}
+
+U path_only(U Route) {
+  enum { Path = 010000000, Cloexec = 02000000, GetFlags = 3 };
+  long Dir =
+      open_path(Route, -100, "/fixture", Path | Directory | Cloexec | 0100);
+  if (Dir < 0 ||
+      call6(Fcntl, Dir, GetFlags, 0, 0, 0, 0) != (Path | Directory) ||
+      call6(Fcntl, Dir, 1, 0, 0, 0, 0) != 1)
+    return 1;
+  long Alias = call6(Dup, Dir, 0, 0, 0, 0, 0);
+  if (Alias < 0 || call6(Close, Dir, 0, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Getdents, Alias, 0, 64, 0, 0, 0) != -9)
+    return 2;
+  long File = open_path(Route, Alias, "data", Path | NoFollow | 01002);
+  U Status[18];
+  if (File < 0 ||
+      call6(Fcntl, File, GetFlags, 0, 0, 0, 0) != (Path | NoFollow) ||
+      call6(Fcntl, File, 4, 02000, 0, 0, 0) != -9 ||
+      call6(Stat, File, (U)Status, 0, 0, 0, 0) || Status[1] != 42 ||
+      Status[6] != 6 || call6(ReadAt, File, (U)Status, 1, 0, 0, 0) != -9 ||
+      call6(Seek, File, 0, 0, 0, 0, 0) != -9 ||
+      call6(Write, File, (U)Status, 1, 0, 0, 0) != -9)
+    return 3;
+  if (open_path(Route, File, ".", Path) != -20 ||
+      open_path(Route, Alias, "data", Path | Directory) != -20 ||
+      open_path(Route, Alias, "absent", Path | 0100) != -2)
+    return 4;
+  long Link = open_path(Route, Alias, "link", Path | NoFollow);
+  char Buf[5] = {0, 0, 0, 0, '!'};
+  if (Link < 0 ||
+      checkedCall(Route, ReadlinkAt, Link, (U) "", (U)Buf, sizeof(Buf), 0, 0) !=
+          4 ||
+      Buf[0] != 'd' || Buf[1] != 'a' || Buf[2] != 't' || Buf[3] != 'a' ||
+      Buf[4] != '!' ||
+      checkedCall(Route, ReadlinkAt, File, (U) "", (U)Buf, 1, 0, 0) != -2)
+    return 5;
+  long Reader = open_path(Route, Alias, "./data", 0);
+  if (Reader < 0 || call6(ReadAt, Reader, (U)Buf, 1, 5, 0, 0) != 1 ||
+      Buf[0] != 0x5a)
+    return 6;
+  return 0;
 }
 
 U allocate_extents(U Route) {
@@ -412,6 +485,7 @@ U file_transfer(U Route) {
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 's'   ? seek_extents(0)
+             : Mode == 'p' ? path_only(0)
              : Mode == 'a' ? allocate_extents(0)
              : Mode == 'u' ? unlink_open(0)
              : Mode == 'r' ? rename_replace(0)

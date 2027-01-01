@@ -26,20 +26,27 @@ LinuxFiles::readLink(uint32_t Directory, uint64_t PathAddress, uint64_t Address,
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
   const auto &Name = std::get<std::string>(*Imported);
+  std::optional<ParsedPath> Path;
   if (Name.empty()) {
     if (Directory == AtCurrentDirectory)
       return std::optional<uint64_t>(uint64_t(0) - NoEntry);
     auto I = Descriptors.find(Directory);
     if (I == Descriptors.end())
       return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-    if (std::holds_alternative<OpenFile>(*I->second) ||
-        std::holds_alternative<OpenDirectory>(*I->second))
+    const auto *P = std::get_if<OpenPath>(I->second.get());
+    if (P && P->Kind == PathKind::SymbolicLink)
+      Path = ParsedPath{P->Path, false};
+    else if (P || std::holds_alternative<OpenFile>(*I->second) ||
+             std::holds_alternative<OpenDirectory>(*I->second))
       return std::optional<uint64_t>(uint64_t(0) - NoEntry);
-    return unsupported(Result, FileLinkDescriptor);
+    else
+      return unsupported(Result, FileLinkDescriptor);
+  } else {
+    auto Walk = walkPath(Name, Directory, Result);
+    if (!Walk.Path)
+      return Walk.Error;
+    Path = std::move(Walk.Path);
   }
-  auto [Path, Error] = walkPath(Name, Directory, Result);
-  if (!Path)
-    return Error;
   // Absolute paths ignore dirfd; targets are copied, never resolved.
   switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
   case PathKind::UnmodeledProc:

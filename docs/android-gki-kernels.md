@@ -459,6 +459,15 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
+directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on
+arm64 and `0x20000` on x86-64. The [path descriptor](process-emulation.md#explicit-memory-files)
+can serve as a directory base or hold a declared final link. Polling it
+produces `POLLNVAL`. All eight released versions include that bit in each
+`pselect6` result mask, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)
+and [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c).
+
 The shared descriptor owner imports the pathname, checks descriptor capacity,
 and then resolves the catalogue and any directory requirement. Known absent
 paths return ENOENT; a regular file used as a directory returns ENOTDIR.
@@ -467,7 +476,7 @@ An opened file's direct-I/O support follows pathname resolution in the pinned
 and [6.18 implementation](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c).
 The catalogue does not declare a backing filesystem's direct-I/O capability,
 so existing regular files with that flag retain an explicit unsupported
-boundary. Existing directory opens remain unsupported. These stable rules
+boundary. Directory opens with `O_DIRECT` also remain unsupported. These rules
 also apply without a GKI selection; they do not infer procfs content or mounts.
 
 ## Extended-attribute query import and target errors

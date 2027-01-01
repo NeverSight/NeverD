@@ -107,7 +107,7 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
 
   const std::string *Identity = nullptr;
   if (Kind == ServiceKind::Ftruncate) {
-    auto I = Descriptors.find(uint32_t(Target));
+    auto I = findIO(uint32_t(Target));
     if (I == Descriptors.end())
       return Reply(uint64_t(0) - BadDescriptor);
     if (const auto *S = std::get_if<Stream>(I->second.get())) {
@@ -173,7 +173,7 @@ std::optional<uint64_t> LinuxFiles::fallocateFile(uint32_t FD, uint32_t Mode,
                                                   uint64_t Offset,
                                                   uint64_t Length,
                                                   ProcessResult &Result) {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (!Length || Offset > MaxSignedIOSize || Length > MaxSignedIOSize)
@@ -266,7 +266,7 @@ void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
   File.refreshAllocation();
 }
 bool LinuxFiles::handlesWrite(uint32_t FD) const {
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return false;
   const auto &D = *I->second;
@@ -291,7 +291,7 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     return unsupported(Result, FileInputsMissing);
   const uint32_t FD = Event.Arguments[0];
   const uint64_t Address = Event.Arguments[1], Size = Event.Arguments[2];
-  auto I = Descriptors.find(FD);
+  auto I = findIO(FD);
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   if (auto *Socket = std::get_if<OpenSocket>(I->second.get())) {

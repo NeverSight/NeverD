@@ -667,6 +667,17 @@ TEST_P(LinuxPIDFDProcess, TruncatePreservesCursorsAndDiscardsBytes) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, PathDescriptorsRetainNamesAndSkipDataOperations) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('p', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, FallocateTracksReservationsAndHolePunches) {
   Options.LinuxFiles = fileWriteTestInput();
   Options.LinuxFiles->WriteLimits["/fixture/data"] = 16384;
