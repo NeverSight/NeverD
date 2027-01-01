@@ -4,6 +4,8 @@ import gzip
 import hashlib
 import io
 import json
+import lzma
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -3504,6 +3506,113 @@ class ModuleImageTests(unittest.TestCase):
                 module_options(kernel, None, {"environment": env})
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_reads_only_selected_files_and_slices(self):
+        raw = dict(op="request_firmware", name="chip/radio.bin", device=0, from_file="raw")
+        full = dict(raw, op="request_firmware_into_buf", size=8, from_file="xz")
+        part = dict(raw, op="request_partial_firmware_into_buf", offset=3, size=20)
+        async_row = dict(raw, op="request_firmware_nowait", device=9, uevent=True,
+                         gfp=0xcc0, callback="receive", delivery="before_return")
+        fail = dict(op="request_firmware", device=0, name="absent", errno=2)
+        inline = dict(fail, name="inline")
+        inline.pop("errno")
+        inline["bytes_hex"] = "00ff"
+        base = dict(environment=dict(firmware=[raw, full, part, async_row, fail, inline]))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "chip").mkdir()
+            (root / raw["name"]).write_bytes(b"abcdef")
+            (root / (raw["name"] + ".xz")).write_bytes(lzma.compress(b"\x00\xff"))
+            for arch in ("x86", "x86_64", "aarch64"):
+                kernel, _ = images(arch)
+                module = dict(self.module, arch=arch)
+                ready = module_options(kernel, module, base, firmware_dir=root)
+                rows = ready["environment"]["firmware"]
+                self.assertEqual([r.get("bytes_hex") for r in rows],
+                                 ["616263646566", "00ff", "646566", "616263646566", None, "00ff"])
+                self.assertTrue(all("from_file" not in r for r in rows))
+                self.assertEqual(module_options(kernel, module, ready), ready)
+                self.assertEqual(raw["from_file"], "raw")
+                self.assertNotIn("bytes_hex", raw)
+                with self.assertRaisesRegex(ValueError, "--firmware-dir"):
+                    module_options(kernel, module, base)
+                with self.assertRaisesRegex(ValueError, "from_file"):
+                    module_options(kernel, module, ready, firmware_dir=root)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(kernel, None, base, firmware_dir=root)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(kernel, module, base, kernel_id="vmlinux", firmware_dir=root)
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_file_rejects_ambiguous_paths_and_incomplete_streams(self):
+        raw = dict(op="request_firmware", name="valid", device=0, from_file="raw")
+        full = dict(raw, op="request_firmware_into_buf", size=1)
+        part = dict(full, op="request_partial_firmware_into_buf", offset=2)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "valid").write_bytes(b"ab")
+            (root / "empty").touch()
+            (root / "folder").mkdir()
+            (root / "folder/inside").write_bytes(b"ab")
+            (root / "link").symlink_to(root / "valid")
+            (root / "alias").symlink_to(root / "folder", target_is_directory=True)
+            os.mkfifo(root / "pipe")
+
+            def prepare(row):
+                return module_options(self.kernel, self.module, dict(environment=dict(firmware=[row])),
+                                      firmware_dir=root)
+
+            for name in ("../valid", "folder/../valid", "folder//inside", "./valid", "empty",
+                         "folder", str(root / "valid"), "folder\\inside", "link", "alias/inside",
+                         "pipe", "valid/", "absent"):
+                with self.subTest(name=name), self.assertRaises((OSError, ValueError)):
+                    prepare(dict(raw, name=name))
+            for row in (full, part, dict(part, offset=0, from_file="xz"),
+                        dict(raw, from_file=True), dict(raw, from_file="gzip"),
+                        dict(raw, bytes_hex="ff"), dict(raw, errno=2), dict(raw, bad=True)):
+                with self.subTest(row=row), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(row)
+            self.assertEqual(prepare(dict(part, offset=1))["environment"]["firmware"][0]["bytes_hex"], "62")
+            xz = lzma.compress(b"ab")
+            for bad in (b"ab", xz[:-1], xz + xz, xz + b"\0", lzma.compress(b"")):
+                (root / "valid.xz").write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare(dict(raw, from_file="xz"))
+            (root / "valid.xz").write_bytes(xz)
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                prepare(dict(full, from_file="xz"))
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                kernel_cli.FirmwareFiles(root).read("valid", "raw", 2, 0, 1)
+            with (root / "valid.xz").open("wb") as f:
+                f.truncate((32 << 20) + 1)
+            with self.assertRaisesRegex(ValueError, "input limit"):
+                prepare(dict(raw, from_file="xz"))
+
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_zstd_requires_a_single_explicit_frame(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            try:
+                from backports import zstd
+            except ImportError:
+                self.skipTest("Zstd unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            row = dict(op="request_firmware_direct", device=0, name="chip", from_file="zstd")
+            base = dict(environment=dict(firmware=[row]))
+            data = zstd.compress(bytes(range(256)) * 257)
+            (root / "chip.zst").write_bytes(data)
+            value = module_options(self.kernel, self.module, base, firmware_dir=root)
+            self.assertEqual(value["environment"]["firmware"][0]["bytes_hex"], bytes(range(256)).hex() * 257)
+            for bad in (data[:-1], data + data, data + b"\x00"):
+                (root / "chip.zst").write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "firmware"):
+                    module_options(self.kernel, self.module, base, firmware_dir=root)
 
     def test_firmware_callback_delivery_needs_a_matching_abi(self):
         for arch in ("x86", "x86_64", "aarch64"):

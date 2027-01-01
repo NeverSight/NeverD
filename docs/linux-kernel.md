@@ -7684,9 +7684,45 @@ even before the first call. The same list also accepts [driver buffers](#load-fi
 It allows 1 to 256 requests and up to
 16 MiB of decoded data in total, subject to the input size limit.
 
-The guest receives only the supplied bytes. The model omits host and
+The guest receives only the supplied bytes. Execution omits host and
 platform searches, decompression, userspace fallback, shared caches,
 background workers and transfers to hardware.
+
+### Prepare firmware from a directory
+
+To use the [callback example](#deliver-a-firmware-callback) with a local
+file, save its configuration as `request.json`. Replace the request's
+`"bytes_hex":"00ff2a"` with `"from_file":"raw"` and put those three
+bytes in `firmware/radio.bin`. Prepare the standalone module against a
+matching kernel. The fixture uses `X64-linked.elf`.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+The preparation script embeds `bytes_hex` in the output. The execution
+host needs only the resulting configuration and the module. Choose one
+source per row. Inline data and explicit failures in other rows stay intact.
+
+| `from_file` | File below the specified directory for `name: radio.bin` |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+Use relative paths with ordinary files and directories. The script
+requires descriptor-relative open with `O_NOFOLLOW`. It refuses symlinks,
+empty or missing files, traversal and additional compressed members.
+It never tries a different suffix. Zstd requires Python 3.14 or
+`backports.zstd`. Compressed inputs together may occupy up to 32 MiB.
+The printed execution JSON including hex data must fit 2 MiB.
+
+A [partial request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)
+requires `raw`. It reads up to `size` bytes starting at `offset` and
+can end early at EOF. A full buffer request must fit the entire decoded
+file. A missing file stops preparation. To replay a missing response,
+supply `errno` or the asynchronous `missing` field instead of `from_file`.
 
 ### Deliver a firmware callback
 

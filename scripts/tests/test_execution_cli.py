@@ -2291,6 +2291,51 @@ class ExecutionCLI(unittest.TestCase):
                 self.check_driver_example("Read a guest I/O mapping", "firmware", "0x2A",
                                           verify=verify, configure=configure)
 
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_file_is_embedded_before_guest_execution(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            kernel = directory / ("I386-linked-O2.elf" if isa == "I386" else f"{isa}-linked.elf")
+            path = directory / f"{isa}-fwasync-O2.ko"
+            if not path.is_file() or not kernel.is_file():
+                self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
+            with self.subTest(isa=isa):
+                base = self.driver_example("Deliver a firmware callback")
+                row, = base["environment"]["firmware"]
+                content = bytes.fromhex(row.pop("bytes_hex"))
+                row["from_file"] = "raw"
+                file = self.root / row["name"]
+                file.write_bytes(content)
+                cmd = [sys.executable, ROOT / "scripts/prepare_linux_kernel.py", "--neverd", self.cli,
+                       "--kernel", kernel, "--options", self.write("base.json", base),
+                       "--firmware-dir", self.root, path]
+                config = json.loads(subprocess.check_output(cmd, timeout=60))
+                reply, = config["environment"]["firmware"]
+                self.assertEqual(reply["bytes_hex"], content.hex())
+                self.assertNotIn("from_file", reply)
+                if isa == "X64":
+                    with file.open("wb") as output:
+                        output.truncate(1 << 20)
+                    large = subprocess.run(cmd, capture_output=True, timeout=60)
+                    self.assertNotEqual(large.returncode, 0)
+                    self.assertEqual(large.stdout, b"")
+                    self.assertIn(b"2 MiB", large.stderr)
+                file.unlink()
+                missing = subprocess.run(cmd, capture_output=True, timeout=60)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertEqual(missing.stdout, b"")
+                self.assertIn(row["name"].encode(), missing.stderr)
+                modules = self.write("module.json", {"modules": [{"id": "demo", "image": str(path)}]})
+                cli = self.live(config, modules)
+                result = cli.request("start", "run")["result"]
+                self.assertEqual(result["state"], "completed", result)
+                report = cli.request("inspect", "inspect")["result"]["environment_report"]
+                self.assertEqual(report["return_value"], "0x2A")
+                self.assertEqual(report["firmware"]["released"], "0x1")
+
     def test_documented_firmware_request_invokes_the_guest_continuation(self):
         def verify(isa, env, report):
             self.assertEqual(report["firmware"], dict(requests="0x1", consumed="0x1", active="0x0",

@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 if __package__:
+    from .linux_firmware import FirmwareFiles
     from .linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from .linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from .linux_module_providers import import_rows, merge_external_imports, provider_paths
@@ -24,6 +25,7 @@ if __package__:
     from .linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                               kernel_parameters, module_imports, unique_object)
 else:
+    from linux_firmware import FirmwareFiles
     from linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from linux_module_providers import import_rows, merge_external_imports, provider_paths
@@ -714,7 +716,10 @@ def check_regulator_bulk(arch, spec, *, infer=False):
     return sorted(acquisitions)
 
 
-def check_firmware(arch, requests, *, spinlock=None):
+def check_firmware(arch, requests, *, spinlock=None, firmware_dir=None):
+    """Validate the response order and replace explicitly selected files in the options copy."""
+    files = FirmwareFiles(firmware_dir) if firmware_dir is not None else None
+    used_files = False
     if not isinstance(requests, list) or not 1 <= len(requests) <= 256:
         raise ValueError("firmware requires 1 to 256 requests")
     maximum = (1 << (32 if arch == "x86" else 64)) - 1
@@ -760,12 +765,20 @@ def check_firmware(arch, requests, *, spinlock=None):
                     require(row["missing"] is True and row.keys() == allowed | {"missing"})
                     continue
         size = remaining
+        offset = None
         if op in ("request_firmware_into_buf", "request_partial_firmware_into_buf"):
             allowed.add("size")
             size = number("size", 1, 16 << 20)
             if op == "request_partial_firmware_into_buf":
                 allowed.add("offset")
-                number("offset", 0, maximum)
+                offset = number("offset", 0, maximum)
+        if "from_file" in row:
+            if files is None:
+                raise ValueError("firmware from_file requires --firmware-dir")
+            require(row.keys() == allowed | {"from_file"})
+            data = files.read(row["name"], row.pop("from_file"), size, offset, remaining)
+            row["bytes_hex"] = data.hex()
+            used_files = True
         if "errno" in row:
             number("errno", 1, 4095)
             allowed.add("errno")
@@ -776,6 +789,8 @@ def check_firmware(arch, requests, *, spinlock=None):
             remaining -= len(data) // 2
             allowed.add("bytes_hex")
         require(row.keys() == allowed)
+    if files is not None and not used_files:
+        raise ValueError("--firmware-dir requires a firmware request with from_file")
 
 
 def check_regulators(arch, spec):
@@ -3539,7 +3554,7 @@ def prepare_softirqs(arch, env, task_types):
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
                    layout_reader=None, queue_reader=None, task_reader=None, import_reader=None,
                    driver_reader=None, termios_reader=None, per_cpu_reader=None, driver_objects=None,
-                   provider_reader=None, bitmap_reader=None, wait_reader=None):
+                   provider_reader=None, bitmap_reader=None, wait_reader=None, firmware_dir=None):
     if provider_reader is not None and (module is None or import_reader is None):
         raise ValueError("--import-provider requires a module and --import-addresses")
     if driver_objects and not driver_reader:
@@ -3569,6 +3584,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("heap.linked_imports requires --kernel-id")
         if "kmalloc_caches" in env["heap"] and module is None:
             raise ValueError("kmalloc_caches requires a module")
+    if firmware_dir is not None and (module is None or kernel_id is not None or "firmware" not in env):
+        raise ValueError("--firmware-dir requires firmware requests and a standalone module")
     if "wait_event" in env and (module is None or kernel_id is not None):
         raise ValueError("wait_event requires a standalone module")
     if kernel_id is None and "kernel_id" in env:
@@ -3764,7 +3781,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
         if "firmware" in env:
-            check_firmware(arch, env["firmware"], spinlock=env.get("spinlock_layout"))
+            check_firmware(arch, env["firmware"], spinlock=env.get("spinlock_layout"),
+                           firmware_dir=firmware_dir)
         if "regulators" in env:
             check_regulators(arch, env["regulators"])
         if "clocks" in env:
@@ -4042,6 +4060,8 @@ def main():
     parser.add_argument("--module-id", help="target catalogue ID, default linux.target")
     parser.add_argument("--kernel-id", help="bind the matching --kernel as this execution catalogue ID")
     parser.add_argument("--options", type=Path, help="base execution JSON, preserved on agreement")
+    parser.add_argument("--firmware-dir", type=Path, metavar="DIR",
+                        help="read explicitly selected from_file firmware responses below DIR")
     parser.add_argument("--import-addresses", action="store_true",
                         help="declare exact external addresses, requiring data for other references")
     parser.add_argument("--import-provider", action="append", default=[], metavar="ID=MODULE",
@@ -4089,6 +4109,8 @@ def main():
             args.overlays or args.node is not None or binding):
         if not (has_tree(args) and args.node and binding) or args.image_only or args.kernel_id:
             parser.error("use --dtb or --dtb-image, --node and a guest handle with a standalone module")
+    if args.firmware_dir is not None and (args.image_only or args.kernel_id or not args.options):
+        parser.error("--firmware-dir requires a module and --options without --kernel-id")
     if args.import_provider and (args.image_only or not args.import_addresses):
         parser.error("--import-provider requires a module and --import-addresses")
     if args.xarray_root:
@@ -4270,7 +4292,7 @@ def prepare(args, cli):
                         env["import_kinds"] = group["import_kinds"]
 
         result = module_options(kernel, module, base, module_id=args.module_id,
-                                kernel_id=args.kernel_id,
+                                kernel_id=args.kernel_id, firmware_dir=args.firmware_dir,
                                 gki_from_image=args.gki_from_image,
                                 layout_reader=layout if args.sk_buff else None,
                                 queue_reader=queue if queues else None,
@@ -4283,7 +4305,13 @@ def prepare(args, cli):
                                 termios_reader=termios if args.tty_termios else None,
                                 bitmap_reader=bitmap if args.bitmap_abi else None,
                                 per_cpu_reader=per_cpu if args.per_cpu else None)
-        print(json.dumps(result, indent=2, allow_nan=False))
+        text = json.dumps(result, indent=2, allow_nan=False)
+        # ExecutionInputLimits.def counts the entire configuration, including hex data.
+        if args.firmware_dir is not None and len(text) + 1 > 2 << 20:
+            text = json.dumps(result, separators=(",", ":"), allow_nan=False)
+            if len(text) + 1 > 2 << 20:
+                raise ValueError("firmware configuration exceeds the 2 MiB execution JSON limit")
+        print(text)
         return 0
 
 

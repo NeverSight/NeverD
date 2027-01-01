@@ -4379,7 +4379,28 @@ request["bytes_hex"] = page.hex()
 
 `release_firmware` 不消耗请求记录。它会解除活动描述符和数据的映射。即使未提供 `firmware` 列表，[释放空指针](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1092-L1099)也无影响。重复释放或传入其他非空指针会停止执行。嵌套调用共享请求进度和对象生命周期。报告包含 `requests`、`consumed`、`active`、`released` 和 `reserved_bytes`。每个成功请求预留一页 4 KiB 的描述符和整页取整的数据空间，计入 `memory_limit`。允许 1 到 256 条记录，数据合计至多 16 MiB，且受输入大小限制。
 
-来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、后台工作线程和硬件传输。
+来宾只会收到显式提供的字节。执行时不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、后台工作线程和硬件传输。
+
+### 从目录准备固件
+
+要让[回调示例](#交付固件回调)读取本机文件，把示例配置存为 `request.json`，将请求的 `"bytes_hex":"00ff2a"` 改为 `"from_file":"raw"`。把这三个字节写入 `firmware/radio.bin`。选择与独立模块匹配的内核。以下测试模块对应 `X64-linked.elf`。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+准备脚本把文件内容转为 `bytes_hex`。执行时只需输出的配置与模块。每条记录指定一个来源，可以与其他行的内联内容和显式失败结果混用。
+
+| `from_file` | 当请求名为 `radio.bin` 时，指定目录下的相对路径 |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+宿主需要支持相对目录描述符打开文件和 `O_NOFOLLOW`。只能用相对路径指向普通文件。脚本拒绝符号链接、空文件、缺失文件、越出目录的路径及压缩流后的多余内容，不尝试其他后缀。Zstd 需要 Python 3.14 或 `backports.zstd`。压缩输入合计最多 32 MiB，包含十六进制数据的执行 JSON 不得超过 2 MiB。
+
+[分段读取](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)只接受 `raw`。从 `offset` 起最多读取 `size` 字节，可在文件末尾提前结束。整份读入缓冲区时，解压后的文件必须全部放得下。要模拟缺少固件，改用 `errno` 或异步回调的 `missing`，不要填写 `from_file`。
 
 ### 交付固件回调
 
