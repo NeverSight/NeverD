@@ -28214,7 +28214,15 @@ with an unspecified value must keep the writes.
 The `joined` runs of `AFilterCanInspectAndUpdateTheSelectedWord` print
 the comparison and both 64-bit objects after normal return or a fault,
 with and without a change of pointer. Check both C exports at the new
-base address, including the format argument.
+base address, including the format argument. The first object keeps
+the write at byte five even when the second object receives the write
+at byte one. The filter reads 24 or 124 on the two fault paths.
+
+`X86SEHDisplay.ALeafCanKeepThePointerItReadBeforeReplacingIt` checks
+the old address in a register and in a private spill. Move the store
+through that address across the replacement and check the exact bytes
+attributed to the call. Reject a second load, a retry, a partial spill,
+a read of the stale register or an observed stack adjustment flag.
 
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,

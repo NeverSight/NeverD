@@ -642,7 +642,7 @@ private:
     bool Tested = false;
     std::optional<Update> Replacement = std::nullopt;
     std::vector<OutlinedFilterUse> Accesses = {};
-    std::vector<va_t> FilterReads = {};
+    std::vector<va_t> CalleeReads = {};
 
     bool touches(int64_t At, uint16_t Bytes) const {
       return At < Slot + int64_t(sizeof(uint32_t)) && Slot < At + Bytes;
@@ -728,6 +728,22 @@ private:
         --Past;
       }
     }
+    // A framed leaf may keep the pointer loaded from the slot in one
+    // word below EBP. Only a complete store can initialize it.
+    bool SpillWord = false, ReadSpill = false;
+    std::optional<Value> Spilled;
+    if (Framed && !Local.Filter && Local.Pointer && Past - Begin > 4) {
+      const auto *Push = codeAt(Begin, 1);
+      if (Push && *Push == 0x50) {
+        constexpr uint8_t Restore[] = {0x83, 0xc4, Word};
+        const auto *Add = codeAt(Past - sizeof(Restore), sizeof(Restore));
+        if (!Add || !std::equal(std::begin(Restore), std::end(Restore), Add))
+          return false;
+        ++Begin;
+        Past -= sizeof(Restore);
+        SpillWord = true;
+      }
+    }
     const int64_t FirstArgument = Framed || Saved ? 2 * Word : Word;
     std::map<Location, Value> Known;
     Known.emplace(locationOf(Framed ? FP : SP), Value{Stack, Word});
@@ -809,7 +825,24 @@ private:
             return false;
           continue;
         }
-        if (V->Base == Stack) {
+        if (V->Base == Stack && SpillWord && V->Offset == -int64_t(Word)) {
+          if (Bytes != Word || ReadSpill)
+            return false;
+          if (Store) {
+            if (Spilled)
+              return false;
+            Spilled = Read(Op.Inputs[1]);
+            if (!Spilled || Spilled->Base != ThroughPointer ||
+                Spilled->Width != Word || Spilled->FromLoad != Reload ||
+                Spilled->Offset + Local.Bias != Local.Pointer->Target)
+              return false;
+            continue;
+          }
+          if (!Spilled)
+            return false;
+          ReadSpill = true;
+          Next = *Spilled;
+        } else if (V->Base == Stack) {
           const int64_t At = V->Offset - FirstArgument;
           if (Store || Bytes != Word || At < 0 || At % Word ||
               static_cast<uint64_t>(At / Word) >= Local.Offsets.size())
@@ -818,11 +851,11 @@ private:
             Next.Base = Parent;
             Next.Offset = *Offset;
           }
-        } else if (V->Base == Parent && Local.Filter && Local.Pointer &&
+        } else if (V->Base == Parent && !Store && Local.Pointer &&
                    V->Offset + Local.Bias == Local.Pointer->Slot) {
-          // Reading the private word in a filter yields an address,
-          // never a scalar. Keep that distinction until the access.
-          if (Store || Bytes != Word ||
+          // In a filter either target can be current. A protected leaf
+          // can load the original pointer before it changes the slot.
+          if (Bytes != Word || (!Local.Filter && Local.Pointer->Replacement) ||
               !llvm::is_contained(Local.Offsets, V->Offset))
             return false;
           // After comparing, the leaf may reload the same word to do
@@ -842,8 +875,8 @@ private:
             return false;
           const auto Kind = Store ? OutlinedFilterUse::Kind::Write
                                   : OutlinedFilterUse::Kind::Read;
-          Local.Pointer->Accesses.push_back(
-              {Kind, int32_t(V->Offset), Call.Addr, Bytes});
+          auto &Uses = Local.Filter ? Local.Pointer->Accesses : Local.Uses;
+          Uses.push_back({Kind, int32_t(V->Offset), Call.Addr, Bytes});
           Used |= V->FromLoad == Reload;
           if (Store)
             continue;
@@ -928,7 +961,8 @@ private:
       // A fault may bypass both a later assignment and the restoring
       // pop. Check every register that held a private address on entry
       // to each handler, even if the normal return kills the address.
-      if (!Local.Filter && Next.Base == Parent && Out.isReg())
+      if (!Local.Filter && Out.isReg() &&
+          (Next.Base == Parent || Next.Base == ThroughPointer))
         Local.FaultRegisters.insert(Out.Offset);
       // A byte read through EAX may replace AL. Read only accepts the
       // new low bytes until a wider definition, and the return requires
@@ -946,10 +980,13 @@ private:
       }
       Known.insert_or_assign(locationOf(Out), Next);
     }
+    if (SpillWord != ReadSpill)
+      return false;
     if (Reload) {
-      if (!Used || (!Compared && Local.Offsets.size() != 1))
+      if (!Used || (Local.Filter ? !Compared && Local.Offsets.size() != 1
+                                 : !Local.Pointer->changedBy(Call.Addr)))
         return false;
-      Local.Pointer->FilterReads.push_back(Call.Addr);
+      Local.Pointer->CalleeReads.push_back(Call.Addr);
     }
     if (Saved)
       Known.erase(locationOf(*Saved));
@@ -962,7 +999,8 @@ private:
       // Reject further copies of a pointer into that register.
       if ((!Changed && !Compared) ||
           (Place.second != x86reg::RCX &&
-           !(Place.second == x86reg::RDX && ComparedDX)))
+           !(Place.second == x86reg::RDX &&
+             (ComparedDX || (Changed && Reload && V.Base == ThroughPointer)))))
         return false;
       Local.Carriers.insert(Place.second);
     }
@@ -1109,6 +1147,9 @@ private:
     bool UsesCarrier = false;
     bool ReadsCarrier = false;
     std::set<uint64_t> FaultRegisters = {};
+    const LowBlock *BeforeReplacement = nullptr;
+    std::optional<PointerSite> ReturnedDX = std::nullopt;
+    std::set<const LowOp *> IgnoreDX = {};
     std::optional<PrivatePointer> Pointer = std::nullopt;
     const LowOp *Selection = nullptr;
     std::map<int, PointerSite> Reloads = {};
@@ -1289,6 +1330,18 @@ private:
       // the normal path and every entry to an exception handler.
       if (isReadPast(Block, Next, CX, &Work, true))
         return false;
+      if (llvm::is_contained(Local.Pointer->CalleeReads, Call.Addr)) {
+        Calls.BeforeReplacement = &Block;
+        // A framed leaf may restore ESP with ADD. A reserved argument
+        // area has no caller cleanup to replace the resulting flags.
+        if (Reserved)
+          for (auto Flag = x86reg::CF; Flag <= x86reg::OF; ++Flag)
+            if (isReadPast(Block, Next, NdVar::reg(Flag, 1), &Work))
+              return false;
+      }
+      if (Local.Carriers.count(x86reg::RDX))
+        Calls.ReturnedDX =
+            PointerSite{&Block, Next, NdVar::reg(x86reg::RDX, Word)};
     } else
       Calls.UsesCarrier |= PassedCX;
     if (Reserved) {
@@ -2015,6 +2068,8 @@ private:
                 Op, StackArgument ? LeafInput::StackWord : LeafInput::ECX,
                 Work))
           return false;
+        // This leaf never reads incoming EDX. It need not overwrite it.
+        Calls.IgnoreDX.insert(&Op);
         StackArgument = false;
         WroteArgument = false;
         continue;
@@ -2174,13 +2229,13 @@ private:
       return Pointer.touches(Use.FromFrame + Bias, Use.Size);
     };
     if ((!Pointer.Tested && Pointer.Accesses.empty() &&
-         Pointer.FilterReads.empty()) ||
+         Pointer.CalleeReads.empty()) ||
         llvm::any_of(IndirectUses, TouchesPointer) ||
         llvm::any_of(Borrowed, TouchesPointer))
       return false;
     Borrowed.insert(Borrowed.end(), Pointer.Accesses.begin(),
                     Pointer.Accesses.end());
-    for (const auto Site : Pointer.FilterReads)
+    for (const auto Site : Pointer.CalleeReads)
       Borrowed.push_back({OutlinedFilterUse::Kind::Read,
                           int32_t(Pointer.Slot - Bias), Site,
                           sizeof(uint32_t)});
@@ -2198,6 +2253,36 @@ private:
         return false;
       Use.FromFrame = int32_t(At - Bias);
       Borrowed.push_back(Use);
+    }
+    return true;
+  }
+
+  /// A second visit could read the address installed by the first.
+  /// Require every path to come forward from the chain installation.
+  bool seesInitialPointer(const LowBlock &Site, const std::set<va_t> &Arms,
+                          size_t &Work) const {
+    std::vector<const LowBlock *> Pending{&Site};
+    std::set<int> Seen;
+    while (!Pending.empty()) {
+      const auto *Block = Pending.back();
+      Pending.pop_back();
+      if (!Seen.insert(Block->Id).second)
+        continue;
+      if (!registration_abi::chargeCalleeWork(Work, 1 + Block->Preds.size()) ||
+          !Block->ExceptionalPreds.empty() || Arms.count(Block->StartAddr) ||
+          FilterBlocks.count(Block->Id))
+        return false;
+      if (Block->StartAddr <= Chain.ChainInstallVA &&
+          Chain.ChainInstallVA < Block->EndAddr)
+        continue;
+      if (Block->Preds.empty())
+        return false;
+      for (const int Id : Block->Preds) {
+        const auto Pred = ById.find(Id);
+        if (Pred == ById.end() || Pred->second->StartAddr >= Block->StartAddr)
+          return false;
+        Pending.push_back(Pred->second);
+      }
     }
     return true;
   }
@@ -2277,6 +2362,13 @@ private:
         !reachesPointerTest(Calls, Arms, Work))
       return false;
     if (Calls.UsesCarrier && Calls.ReadsCarrier)
+      return false;
+    if (Calls.BeforeReplacement &&
+        !seesInitialPointer(*Calls.BeforeReplacement, Arms, Work))
+      return false;
+    if (const auto &DX = Calls.ReturnedDX;
+        DX && isReadPast(*DX->Block, DX->Index, DX->Reg, &Work, true,
+                         &Calls.IgnoreDX))
       return false;
     if (Calls.Pointer) {
       if (!recordPointerAccesses(*Calls.Pointer, Bias, Borrowed))
@@ -3897,8 +3989,8 @@ private:
   /// reach the return value or survive a call without a full overwrite.
   /// A call can also consume implicit ECX and EDX arguments.
   bool isReadPast(const LowBlock &Site, size_t First, const NdVar &Reg,
-                  size_t *CalleeWork = nullptr,
-                  bool PrivateAddress = false) const {
+                  size_t *CalleeWork = nullptr, bool PrivateAddress = false,
+                  const std::set<const LowOp *> *IgnoreDX = nullptr) const {
     std::set<int> Walked;
     std::vector<std::pair<const LowBlock *, size_t>> Work{{&Site, First}};
     while (!Work.empty()) {
@@ -3935,6 +4027,10 @@ private:
           if (Walked.insert(Root.Id).second)
             Work.push_back({&Root, 0});
         }
+        // A checked scalar leaf takes no input in EDX. Follow the old
+        // value across it until a full definition, including on return.
+        if (IgnoreDX && Reg.Offset == x86reg::RDX && IgnoreDX->count(&Op))
+          continue;
         if (PrivateAddress && isCall(Op) &&
             (Reg.Offset == x86reg::RCX || Reg.Offset == x86reg::RDX ||
              Op.Output != Reg))

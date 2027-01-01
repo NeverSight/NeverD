@@ -435,10 +435,10 @@ TEST(SEHSourceRuns, AFilterCanInspectAndUpdateTheSelectedWord) {
          "before d3a57788ddeeff00\nseen 51\n"
          "after 55667788d3a5ff00\nseen 124\n"
          "old d3a5778800000000\nnew 5566778800000001\n"
-         "joined 0 51 0 1122334455667788 99aabbccddeeff00\n"
-         "joined 0 51 1 1122334455667788 99aabbccddeeff00\n"
-         "joined 51 42 0 11223344d3a57788 99aabbccddeeff00\n"
-         "joined 151 42 1 1122334455667788 99aabbccd3a5ff00",
+         "joined 0 51 0 1122184455663388 99aabbccddeeff00\n"
+         "joined 0 51 1 1122184455667788 99aabbccddee3300\n"
+         "joined 24 42 0 11221844d3a53388 99aabbccddeeff00\n"
+         "joined 124 42 1 1122184455667788 99aabbccd3a53300",
          Level,
          Machine::X86});
   }

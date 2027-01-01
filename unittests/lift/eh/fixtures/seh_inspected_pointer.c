@@ -28,6 +28,14 @@ __declspec(noinline) Word observe(volatile unsigned *A, volatile unsigned *B,
   return (First << 32) | Low;
 }
 
+__declspec(noinline) unsigned change(Word **Slot, Word *Next) {
+  Word *Previous = *Slot;
+  ((unsigned char *)Previous)[5] = 24;
+  *Slot = Next;
+  ((unsigned char *)Next)[1] = 51;
+  return 3;
+}
+
 __declspec(noinline) void joined(unsigned Same, volatile unsigned *Late) {
   Word First = 0x1122334455667788ULL;
   Word Second = 0x99aabbccddeeff00ULL;
@@ -35,7 +43,7 @@ __declspec(noinline) void joined(unsigned Same, volatile unsigned *Late) {
   unsigned Tag;
   Seen = 0;
   __try {
-    replace(&Current, Same ? &First : &Second);
+    change(&Current, Same ? &First : &Second);
     Tag = read_at(Late);
   } __except (inspect(&Current, &First, &Second)) {
     ((unsigned char *)Current)[3] = 0xd3;

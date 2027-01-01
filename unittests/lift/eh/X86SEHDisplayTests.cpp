@@ -1437,6 +1437,132 @@ TEST(X86SEHDisplay, AReplacementMayKeepTheOriginalTarget) {
   }
 }
 
+TEST(X86SEHDisplay, ALeafCanKeepThePointerItReadBeforeReplacingIt) {
+  enum Change {
+    Original,
+    After,
+    Spilled,
+    AcrossCall,
+    Reserved,
+    Flags,
+    ReadInCall,
+    ReadAfterCall,
+    ReadInHandler,
+    PartialDX,
+    ReturnDX,
+    ReadLate,
+    SecondRead,
+    IntoSlot,
+    Escape,
+    Unused,
+    NoUpdate,
+    ShortSpill,
+    WrongOffset,
+    Uninitialized,
+    BadRestore,
+    Retry,
+    Count
+  };
+  for (int I = Original; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    Frame F;
+    F.alignedPrologue(true);
+    F.bytes({0x8d, 0x46, 16, 0x89, 0x46, 12}); // save &first
+    F.alignedLevel(0);
+    const auto Setup = F.here();
+    const bool Area = Edit == Reserved || Edit == Flags;
+    if (Area)
+      F.bytes({0x89, 0xe0, 0x8d, 0x4e, 8, 0x89, 0x48, 4, 0x8d, 0x4e, 12, 0x89,
+               0x08});
+    else
+      F.bytes({0x8d, 0x46, 8, 0x8d, 0x4e, 12, 0x50, 0x51});
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    if (!Area)
+      F.bytes({0x83, 0xc4, 8});
+    if (Edit == Flags)
+      F.bytes({0x0f, 0x94, 0xc0}); // sete al
+    size_t Scalar = 0;
+    if (Edit == AcrossCall || Edit == ReadInCall || Edit == ReadAfterCall) {
+      F.bytes({0x8b, 0x4d, 8});
+      Scalar = F.callForward();
+    }
+    if (Edit == ReadAfterCall)
+      F.bytes({0x89, 0x56, 20});
+    if (Edit == Retry) {
+      F.bytes({0xba, 0, 0, 0, 0, 0x85, 0xc0});
+      F.bytes({0x75, uint8_t(Setup - F.here() - 2)});
+    }
+    va_t Handler;
+    if (Edit == ReturnDX)
+      Handler = F.alignedEpilogue(24);
+    else if (Edit == PartialDX)
+      Handler = F.alignedEpilogue(24, {}, {0xb2, 0});
+    else if (Edit == ReadInHandler)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 20}, {0xba, 0, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24, {}, {0xba, 0, 0, 0, 0});
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    if (Scalar) {
+      F.landCall(Scalar);
+      F.bytes({0x8b, uint8_t(Edit == ReadInCall ? 2 : 1), 0xc3});
+    }
+    F.landCall(Leaf);
+    const bool Spill =
+        Area || Edit == Spilled || (Edit >= ShortSpill && Edit <= BadRestore);
+    if (Spill)
+      F.bytes({0x55, 0x89, 0xe5, 0x50, 0x8b, 0x45, 12, 0x8b, 0x4d, 8});
+    else
+      F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4});
+    if (Edit == ReadLate)
+      F.bytes({0x89, 0x01});
+    F.bytes({0x8b, 0x11}); // mov edx,[ecx]
+    if (Spill) {
+      if (Edit != Uninitialized)
+        F.bytes({uint8_t(Edit == ShortSpill ? 0x88 : 0x89), 0x55, 0xfc});
+      F.bytes({0x8b, 0x55, uint8_t(Edit == WrongOffset ? 0xfd : 0xfc)});
+    }
+    if (Edit == SecondRead)
+      F.bytes({0x8b, 0x11});
+    if (Edit == After)
+      F.bytes({0x89, 0x01});
+    if (Edit != Unused)
+      F.bytes({0xc6, 0x42, uint8_t(Edit == IntoSlot ? 0xfe : 5), 24});
+    if (Edit == Escape)
+      F.bytes({0x89, 0x10});
+    if (Edit != After && Edit != ReadLate && Edit != NoUpdate)
+      F.bytes({0x89, 0x01});
+    F.bytes({0xc6, 0x40, 1, 51, 0xb8, 3, 0, 0, 0});
+    if (Spill)
+      F.bytes({0x83, 0xc4, uint8_t(Edit == BadRestore ? 8 : 4), 0x5d});
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit <= Reserved);
+    if (!View)
+      continue;
+    for (int At : {-56, -55, -54, -53}) {
+      ASSERT_TRUE(View->FrameReads.count(At));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(At), Call));
+    }
+    // Applying the write at +5 to the replacement at +8 would overlap
+    // the pointer itself. The leaf reloaded only the original address.
+    for (int At : {-56, -55, -54, -53, -47, -59}) {
+      ASSERT_TRUE(View->FrameWrites.count(At));
+      EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(At), Call));
+    }
+  }
+}
+
 TEST(X86SEHDisplay, AProtectedCallKeepsThePositionOfImmediateWords) {
   enum Change {
     Between,

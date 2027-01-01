@@ -34833,6 +34833,14 @@ and check all normal successors for a read of the preserved high bytes.
 A handler can start before that write, so check the complete address
 registers there. Include possible return bytes in both checks.
 
+A leaf can read the pointer once before replacing it. Charge a write
+through that copy to the original object even when the store follows
+the replacement. Every incoming path must advance from installation
+without a retry or a handler entry. A private spill needs a complete
+write and reload of the same word and a matching stack restore. Check
+for surviving address bytes in EDX and for live cleanup flags when the
+caller has reserved the argument area.
+
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and
 thunk bytes, the import slot and the complete, read-only format.
