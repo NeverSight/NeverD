@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | Zähler | Erzeugt für jede geladene Funktion Standard-C; jeder Rumpf wird nach der Prüfung verworfen |
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --stack-layout` | `.c` | Im C-Text das vollständige Stacklayout statt der kompakten lokalen Variablen anzeigen, auch mit `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Eigenständige lokale Variablen nach ihrem [Offset zum SP beim Funktionseintritt](../gui-stack-frame.md) benennen, z. B. `local_C` für SP − 12 |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
 | `wasm` | `.c` / JSON | [WebAssembly-Binärmodule](../wasm.md) |

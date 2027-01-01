@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 개수 | 로드된 모든 함수를 기본 C로 처리하며, 각 본문은 검사 후 버림 |
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --stack-layout` | `.c` | C 출력에서 간결한 지역 변수 대신 전체 스택 레이아웃을 표시합니다. `--llvm`과 함께 사용할 수 있습니다 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | 독립된 지역 변수에 [함수 진입 시점의 SP 기준 오프셋](../gui-stack-frame.md)에 따라 이름을 붙입니다. 예를 들어 SP − 12는 `local_C`입니다 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
 | `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |

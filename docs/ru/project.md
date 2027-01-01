@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | счётчики | Обрабатывает каждую загруженную функцию в C по умолчанию; тело каждой функции отбрасывается после проверки |
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
 | `decompile --stack-layout` | `.c` | В коде на C показать полную разметку стека вместо компактных локальных переменных. Работает и с `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Дать отдельным локальным переменным имена по [смещению относительно SP на входе в функцию](../gui-stack-frame.md), например `local_C` для SP − 12 |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
 | `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |
