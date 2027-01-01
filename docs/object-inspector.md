@@ -38,8 +38,12 @@ neverd objdump Example.dll --table=version --json
   catalogued MSVC class/name prefix from the Unreal symbol table. An
   `import_prefix` match proves only that this module references the symbol
   through its import table. An `export_prefix` match proves only that the
-  module publishes that name. Neither result locates an implementation in a
-  stripped binary, chooses an ABI, or creates a machine-code pattern.
+  module publishes that name. ELF symbol rows can carry
+  `evidence.unreal_symbol` when a symbol begins with the catalogued Itanium
+  class/name prefix for the same declaration. An `itanium_symbol_prefix`
+  match proves only that the name appears in that ELF symbol table. None of
+  these results locates an implementation in a stripped binary, chooses an
+  ABI, or creates a machine-code pattern.
 
 Initialize the pinned `signatures` submodule before configuring CMake to
 embed its tables in the inspector. Reconfigure after initializing a missing

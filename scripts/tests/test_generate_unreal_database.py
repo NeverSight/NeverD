@@ -33,7 +33,9 @@ def database(root, symbols=True):
                 "feature": "event_dispatch",
                 "name": "ProcessEvent",
                 "qualified_name": "UObject::ProcessEvent",
+                "class": "UObject",
                 "msvc_export_prefix": "?ProcessEvent@UObject@@",
+                "itanium_prefix": "_ZN7UObject12ProcessEvent",
             }],
         })
 
@@ -45,7 +47,8 @@ class GenerateUnrealDatabaseTests(unittest.TestCase):
             database(root)
             text = generate(root)
         self.assertIn('{"uobject_process_event", "event_dispatch", "ProcessEvent", '
-                      '"UObject::ProcessEvent", "?ProcessEvent@UObject@@"},', text)
+                      '"UObject::ProcessEvent", "?ProcessEvent@UObject@@", '
+                      '"_ZN7UObject12ProcessEvent"},', text)
         self.assertIn("constexpr ArrayRef<APISymbol> APISymbols(APISymbolData);", text)
 
     def test_missing_symbol_table_keeps_source_only_builds_usable(self):

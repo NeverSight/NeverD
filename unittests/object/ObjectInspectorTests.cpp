@@ -517,6 +517,34 @@ TEST_F(ObjectInspector, APEsDialogsAndMenusReadInEitherForm) {
   EXPECT_TRUE(Rows("accelerators", &Codes).empty());
   EXPECT_EQ(Codes, (std::vector<std::string>{"pe.accelerators_invalid"}));
 }
+TEST_F(ObjectInspector, UnrealElfSymbolEvidenceIsRowEvidence) {
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  const auto Manifest = query("Build.version", json::Object{});
+  const auto *Summary = Manifest.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const bool Database = Summary->getBoolean("unreal_database").value_or(false);
+  write("object.o", test::unrealELF());
+  const auto Page = query("object.o", json::Object{{"table", "symbols"}});
+  ASSERT_EQ(Page.getString("status"), "ok");
+  ASSERT_EQ(Page.getArray("rows")->size(), 2u);
+  const auto &SymbolRow = row(Page, 1);
+  EXPECT_EQ(SymbolRow.getString("name"),
+            "_ZN7UObject12ProcessEventEP9UFunctionPv");
+  const auto *Evidence = SymbolRow.getObject("evidence");
+  if (!Database) {
+    EXPECT_EQ(Evidence, nullptr);
+    return;
+  }
+  ASSERT_NE(Evidence, nullptr);
+  const auto *Symbol = Evidence->getObject("unreal_symbol");
+  ASSERT_NE(Symbol, nullptr);
+  EXPECT_EQ(Symbol->getString("id"), "uobject_process_event");
+  EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
+  EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
+  EXPECT_EQ(Symbol->getString("match"), "itanium_symbol_prefix");
+}
+
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {
   write("program", test::elfWithoutSections());
   const auto Sections = query("program", json::Object{{"table", "sections"}});
