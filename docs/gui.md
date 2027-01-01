@@ -273,6 +273,14 @@ With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
 `stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
 the function entry.
 
+In **Assembly only**, a direct branch to a verified instruction in this
+listing names a local label, such as loc_11EC5. Double-click the reference
+or press Enter on it to go to the definition. Back returns to the branch.
+Copying the function includes the definitions. A selection copies only the
+selected text. GNU templates use local names starting with .L. Rust uses
+directional numeric labels with the address name in a comment. Indirect
+jumps, calls, constants and unverified targets keep their operands.
+
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
 worker never links the test engine.

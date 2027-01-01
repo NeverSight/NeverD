@@ -7721,6 +7721,100 @@ private slots:
     QVERIFY(!code->allText().contains("return;"));
   }
 
+  void inlineAssemblyLabelsNavigateAndCopy() {
+    QTemporaryDir directory;
+    QFile image(directory.filePath(QStringLiteral("local-branch.bin")));
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    // Only the jump, not the same number loaded into EAX, names the RET.
+    const auto bytes = QByteArray::fromHex("b80b10000085ff7402ffc0c3");
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    auto &defaults = SourceDefaults::instance();
+    const auto before = defaults.assemblySyntax();
+    const bool fast = defaults.fast();
+    const QScopeGuard restore([&] {
+      defaults.setAssemblySyntax(before);
+      defaults.setFast(fast);
+    });
+    defaults.setAssemblySyntax("intel");
+    defaults.setFast(false);
+    Workbench bench(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    bench.window->setAsksForDebugInfo(false);
+    LoadOptions options;
+    options.loader = "binary";
+    options.processor = "x86_64";
+    options.platform = "windows";
+    options.entry = options.base = 0x1000;
+    bench.session.open(image.fileName(), options);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly();
+    listing->navigate(0x1000);
+    QTRY_COMPARE_WITH_TIMEOUT(listing->currentFunction(),
+                              std::optional<Address>(0x1000), OpenTimeoutMs);
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(bench.codeView("source"), OpenTimeoutMs);
+    auto *view = bench.codeView("source");
+    auto *code = view->text();
+    QTRY_VERIFY_WITH_TIMEOUT(code->complete(), OpenTimeoutMs);
+    const auto source = code->allText();
+    auto *mode =
+        view->findChild<QToolButton *>(QStringLiteral("codeAssemblyMode"));
+    QVERIFY(mode);
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm", OpenTimeoutMs);
+    const auto assembly = code->allText();
+    QVERIFY2(assembly.contains(
+                 "je loc_100B\n        inc eax\n    loc_100B:\n        ret"),
+             qPrintable(assembly));
+    QCOMPARE(assembly.count("loc_100B:"), 1);
+    bench.window->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(bench.window.get()));
+    code->setFocus();
+    QTRY_VERIFY(code->hasFocus());
+    code->selectAddress(0x1000);
+    QVERIFY(code->cursorLineText().contains("mov eax, 0x100b"));
+    QVERIFY(!code->addressLabel(QStringLiteral("loc_100B")));
+    QVERIFY(code->findText(QStringLiteral("loc_100B"), true));
+    QCOMPARE(code->currentToken(), QStringLiteral("loc_100B"));
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x1007));
+    const int branch = code->cursorLine();
+    const auto label = code->addressLabel(code->currentToken());
+    QVERIFY(label);
+    QCOMPARE(label->first, Address(0x100B));
+    QCOMPARE(label->second, branch + 2);
+    QCOMPARE(code->copyText(), QStringLiteral("loc_100B"));
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x1007));
+    QTest::keyClick(code, Qt::Key_Return);
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x100B));
+    QCOMPARE(code->cursorLine(), label->second);
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x100B));
+    QVERIFY(code->currentAddresses().isEmpty());
+    bench.action(ActionId::JumpBack)->trigger();
+    QTRY_COMPARE(listing->currentAddress(), std::optional<Address>(0x1007));
+    QTRY_COMPARE(code->cursorLine(), branch);
+    code->selectAddress(0x100B);
+    QCOMPARE(code->cursorLineText().trimmed(), QStringLiteral("ret"));
+    code->selectAll();
+    QCOMPARE(code->selectedText(), assembly.trimmed());
+
+    defaults.setAssemblySyntax("att");
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "asm-att", OpenTimeoutMs);
+    code->setCursorLine(0);
+    QVERIFY(code->findText(QStringLiteral(".Lloc_100B"), true));
+    QCOMPARE(code->currentToken(), QStringLiteral(".Lloc_100B"));
+    QTest::mouseDClick(code->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       code->cursorViewportRect().center());
+    QTRY_VERIFY(code->cursorLineText().contains(".Lloc_100B:"));
+    QCOMPARE(code->currentAddress(), std::optional<Address>(0x100B));
+    QTest::mouseClick(mode, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        code->complete() && code->representation() == "source", OpenTimeoutMs);
+    QCOMPARE(code->allText(), source);
+    QVERIFY(!code->addressLabel(QStringLiteral(".Lloc_100B")));
+  }
+
   void fastOnUnmarkedArmMachO() {
     QTemporaryDir directory;
     const auto path = directory.filePath(QStringLiteral("add7.o"));

@@ -277,8 +277,8 @@ public:
     return !(forward ? helperForward_ : helperBack_).isEmpty();
   }
   bool navigateHelper(bool forward);
-  /// The block address the goto label \p name stands for, with the source
-  /// line that defines it, when the shown code defines that label.
+  /// The address and definition line of a HighC goto label, or of the
+  /// assembly label under the cursor, when its definition has been loaded.
   std::optional<std::pair<Address, int>>
   addressLabel(const QString &name) const;
   /// Where the disassembly shows the function's frame part \p name names:
@@ -412,6 +412,7 @@ private:
   void activateLLVMToken();
   /// Whether goto labels name their blocks' addresses, as HighC writes them.
   bool labelsNameAddresses() const;
+  bool activateLabel(const QString &name);
   /// Show the definition of the label \p name at \p sourceLine, expanding
   /// the fold that holds it, without moving the disassembly.
   void goToLabel(const QString &name, int sourceLine, Address address);
@@ -517,6 +518,14 @@ private:
   // folding projects them, copy and export use them unchanged.
   QString source_;
   QVariantList sourceRows_;
+  /// Assembly references and definitions are matched by destination, not
+  /// spelling: e.g. Rust's 2f and 2b both refer to the definition 2:.
+  struct AssemblyLink {
+    QString token;
+    Address target;
+  };
+  QHash<int, AssemblyLink> assemblyLinks_;
+  QHash<Address, int> assemblyDefinitions_;
   /// What a line takes of a source row: the line the row names, as a row
   /// read by itself names it and as the folded projection reads it, and the
   /// instructions it maps to.

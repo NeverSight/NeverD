@@ -23,8 +23,12 @@ struct Session;
 
 /// Assembly is an inspection view. Only instruction rows carry addresses;
 /// neither the wrapper nor any row claims a LowIR operation or editable C.
-using AssemblySink =
-    llvm::function_ref<void(llvm::StringRef, std::optional<va_t>)>;
+struct AssemblyRow {
+  std::optional<va_t> Address;
+  llvm::StringRef Label = {};
+  va_t LabelAddress = InvalidVA;
+};
+using AssemblySink = llvm::function_ref<void(llvm::StringRef, AssemblyRow)>;
 void emitFunctionAssembly(Session &S, va_t Entry, SourceDialect Language,
                           bool ATT, llvm::StringRef Signature,
                           const PipelineFunctionAudit *Partial,

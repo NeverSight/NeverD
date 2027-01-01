@@ -348,11 +348,7 @@ void writeNativeInstruction(llvm::raw_ostream &OS, Session &S,
         break;
       }
     }
-    if (DI.Addr == Boundary->Address &&
-        Boundary->Control == LowInstructionControl::Branch &&
-        Boundary->Immediate &&
-        !hasLowInstructionControlFlag(Boundary->ControlFlags,
-                                      LowInstructionControlFlag::Indirect)) {
+    if (isDirectBranchHead(DI.Addr, *Boundary)) {
       Kind = hasLowInstructionControlFlag(
                  Boundary->ControlFlags, LowInstructionControlFlag::Conditional)
                  ? "cjump"
@@ -439,6 +435,15 @@ neverd::sdk::recoveredInstructions(const LowFunc &Function, va_t FirstAddress) {
                      Boundaries.end());
   }
   return Boundaries;
+}
+
+bool neverd::sdk::isDirectBranchHead(va_t Address,
+                                     const LowInstructionBoundary &Boundary) {
+  return Address == Boundary.Address &&
+         Boundary.Control == LowInstructionControl::Branch &&
+         Boundary.Immediate &&
+         !hasLowInstructionControlFlag(Boundary.ControlFlags,
+                                       LowInstructionControlFlag::Indirect);
 }
 
 const uint8_t *

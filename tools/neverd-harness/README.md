@@ -2020,6 +2020,10 @@ in the `representation` parameter when the engine supports them:
   block, Rust `asm!` or a Go comment block. `asm-c` forces the C wrapper.
   For x86 AT&T syntax, choose `asm-att` or `asm-c-att` (not applicable to Go
   comments).
+  Direct jumps to verified instructions in the same listing use local labels.
+  A definition can be on another page. Rust references use directional
+  numbers and an address comment. Calls, indirect transfers and unresolved
+  targets retain their operands.
 
 For example, call `read_decompilation` with
 `{"address":"0x11e90","representation":"asm"}`. Fast and assembly views are

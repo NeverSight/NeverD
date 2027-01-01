@@ -1598,6 +1598,60 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][1].toString().isEmpty());
   }
+  void nativeWorkerKeepsAssemblyLabelsInModelContext() {
+    const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
+    if (worker.isEmpty())
+      QSKIP("Set NEVERD_HARNESS_TEST_WORKER to read with the engine.");
+    const auto image = QFINDTESTDATA("../../../unittests/Inputs/source-patch/"
+                                     "neverc-linux/x64/original-callback.elf");
+    Server server;
+    QTemporaryDir directory;
+    const auto file = directory.filePath("sample.elf");
+    QVERIFY(QFile::copy(image, file));
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Labels", error);
+    QVERIFY2(project.has_value(), qPrintable(error));
+    QVERIFY2(ProjectStore::addObject(*project, ProjectStore::fingerprint(file),
+                                     error),
+             qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    ResearchRunOptions options;
+    options.WorkerPath = worker;
+    QVERIFY2(runtime.start(*project, profile, "", {}, "Read main in assembly",
+                           project->Objects.first().Id, {}, error, options),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests[0], "read_decompilation"));
+    server.respond(
+        0,
+        response({toolCall("read_decompilation", "code",
+                           {{"address", "main"}, {"representation", "asm"}})}));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 30000);
+    QString result;
+    for (const auto &item : server.Requests[1]["input"].toArray()) {
+      const auto row = item.toObject();
+      if (row["type"] == "function_call_output" && row["call_id"] == "code")
+        result = row["output"].toString();
+    }
+    // Check the actual model input, not just the list of supported modes.
+    QVERIFY2(result.contains("jle loc_401200"), qPrintable(result.left(1200)));
+    QCOMPARE(result.count("loc_401200:"), 1);
+    const auto output = QJsonDocument::fromJson(result.toUtf8()).object();
+    const QJsonArray findings{
+        QJsonObject{{"claim", "Main contains a local branch."},
+                    {"evidence_ids", QJsonArray{output["evidence_id"]}}}};
+    server.respond(
+        1, response({submission("final", "Main contains a local branch.",
+                                findings)}));
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][1].toString().isEmpty());
+  }
+
   // A file the engine cannot load is still the object's bytes.
   void nativeWorkerReadsAFileItCannotLoad() {
     const auto worker = qEnvironmentVariable("NEVERD_HARNESS_TEST_WORKER");
