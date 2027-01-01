@@ -809,6 +809,25 @@ TEST(RelocatedFunctionEntries, CFGUsesAddressSpecificARMInstructionUnits) {
   }
 }
 
+TEST(RelocatedFunctionEntries, CFGUnknownEntryFlagBitsAreTolerated) {
+  // Later toolchains set flag bits beyond the suppression bits. They do not
+  // change the entry address, so the table still names its functions.
+  auto Img = guardedImage(Arch::X64, 1);
+  auto &Metadata = Img.Segments.back();
+  Metadata.Data[4] = 0x04;
+  Metadata.Data[4 + 1 + 4] = 0x08;
+  auto Entries = readPEControlFlowEntries(Img);
+  ASSERT_TRUE(bool(Entries))
+      << (Entries ? "" : llvm::toString(Entries.takeError()));
+  EXPECT_EQ(*Entries, (std::vector<va_t>{0x1000, 0x1040}));
+  // A suppression bit still keeps its entry out.
+  Metadata.Data[4] = 0x05;
+  auto Suppressed = readPEControlFlowEntries(Img);
+  ASSERT_TRUE(bool(Suppressed))
+      << (Suppressed ? "" : llvm::toString(Suppressed.takeError()));
+  EXPECT_EQ(*Suppressed, (std::vector<va_t>{0x1040}));
+}
+
 TEST(RelocatedFunctionEntries, CFGMetadataAuthenticatesIndirectTailEntries) {
   for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
     for (unsigned Extra : {0u, 1u}) {

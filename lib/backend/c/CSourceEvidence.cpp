@@ -8,6 +8,11 @@
 
 #include "neverd/backend/c/CSourceEvidence.h"
 
+#include "CExceptionSupport.h"
+
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExceptionFunction.h"
+
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -128,4 +133,31 @@ annotateCSourceEvidence(llvm::StringRef Source, const CSourceMap &Map,
   Result.Source += Source.drop_front(Copied);
   return Result;
 }
+} // namespace neverd
+
+namespace neverd {
+
+ExceptionAddressRange exceptionAnnotationCodeRange(const BinaryImage *Image,
+                                                  va_t Entry,
+                                                  const ExceptionFunction &EH) {
+  ExceptionAddressRange Range = EH.CodeRange;
+  if (!Image || !Image->isMachO() || Image->MachOFunctionStarts.empty() ||
+      !Range.isValid())
+    return Range;
+  const std::vector<va_t> &Starts = Image->MachOFunctionStarts;
+  // The linker writes one compact-unwind row for adjacent functions whose
+  // unwind recipes are equal, and keeps the rows as written when
+  // LC_FUNCTION_STARTS names the functions. The row then starts before a
+  // later function it covers and ends after the next one.
+  if (Entry < Range.Begin || Entry >= Range.End)
+    return Range;
+  const auto Next = llvm::upper_bound(Starts, Entry);
+  if (Next != Starts.begin() && *std::prev(Next) > Range.Begin &&
+      *std::prev(Next) <= Entry)
+    Range.Begin = *std::prev(Next);
+  if (Next != Starts.end() && *Next < Range.End)
+    Range.End = *Next;
+  return Range;
+}
+
 } // namespace neverd
