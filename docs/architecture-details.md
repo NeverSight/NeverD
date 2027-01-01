@@ -17600,6 +17600,13 @@ edges; it supplies no missing register value or original-prototype proof.
 Both local and forwarded pointer carriers use the target register model's
 pointer width, including four-byte x86 and ARM32 pointers.
 
+For a byte cursor, MedIR checks the full-width entry seed and a one-byte
+advance on each incoming latch, including a shared latch merging several
+advances. A byte load or store through that cursor can refine the input to
+a byte pointer. A wider access, conflicting field, exceptional entry or
+ambiguous seed does not supply this proof. Neither a byte pointer nor a
+unit stride proves NUL termination, array bounds or the original typedef.
+
 In the entry block a complete, aligned argument spill below the incoming
 stack pointer can carry that same identity to a full-width SSA reload.
 The proof uses entry-stack offsets, not matching temporary names. Unknown calls,

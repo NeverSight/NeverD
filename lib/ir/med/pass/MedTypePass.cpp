@@ -2507,17 +2507,140 @@ private:
     return Index;
   }
 };
+
+// A byte access alone could be a record field. Require a cursor that
+// starts at the entry parameter and advances by one on every latch.
+// This is evidence for a byte pointer, not for a string or array extent.
+static std::set<size_t>
+byteCursorParameters(const MedFunc &F, unsigned Word,
+                     const EntryParameterValues &Entry,
+                     const std::map<ValueKey, const MedOp *> &Defs) {
+  if (F.SkippedSSA || F.Params.empty() || F.SourceTypeHint ||
+      F.SourceParametersBound)
+    return {};
+  auto Definition = [&](const MedVar &V) -> const MedOp * {
+    if (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp)
+      return nullptr;
+    auto It = Defs.find({V.Id, V.SSAVer});
+    return It != Defs.end() && It->second->Output == V &&
+                   It->second->Output.Size == V.Size
+               ? It->second
+               : nullptr;
+  };
+  auto Uncopy = [&](const MedVar &V) -> const MedVar & {
+    if (auto *Op = Definition(V); Op && Op->Opcode == NdOp::COPY &&
+                                  V.Size == Word && Op->Inputs[0].Size == Word)
+      return Op->Inputs[0];
+    return V;
+  };
+  auto StepBase = [&](const MedVar &V, int Offset) -> const MedVar * {
+    auto *Op = Definition(V);
+    if (!Op || V.Size != Word || Op->Opcode != NdOp::INT_ADD ||
+        Op->Inputs[0].Size != Word ||
+        safety::detail::signedStackConstant(Op->Inputs[1]) != Offset)
+      return nullptr;
+    return &Op->Inputs[0];
+  };
+  std::map<ValueKey, const PhiNode *> Joins;
+  for (const auto &Block : F.Blocks)
+    for (const auto &Phi : Block.Phis)
+      if (!Phi.ExceptionalEntry && Phi.Output.Size == Word &&
+          Phi.Args.size() >= 2)
+        Joins.emplace(ValueKey{Phi.Output.Id, Phi.Output.SSAVer}, &Phi);
+
+  auto Join = [&](const MedVar &V) -> const PhiNode * {
+    if (V.Size != Word || (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp))
+      return nullptr;
+    auto It = Joins.find({V.Id, V.SSAVer});
+    return It != Joins.end() && It->second->Output == V ? It->second : nullptr;
+  };
+  llvm::DenseMap<const PhiNode *, size_t> Cursors;
+  for (const auto &[Key, Phi] : Joins) {
+    std::optional<size_t> Seed;
+    auto Advances = [&](const MedVar &V) {
+      auto *Base = StepBase(Uncopy(V), 1);
+      return Base && *Base == Phi->Output;
+    };
+    auto Accept = [&](const auto &Arm) {
+      const auto &V = Uncopy(Arm.second);
+      if (auto P = Entry.parameterIndex(V)) {
+        if (Seed)
+          return false;
+        Seed = P;
+        return true;
+      }
+      if (Advances(V))
+        return true;
+      // Several paths can advance the same cursor before a shared latch.
+      const auto *Latch = Join(V);
+      return Latch && llvm::all_of(Latch->Args, [&](const auto &A) {
+               return Advances(A.second);
+             });
+    };
+    if (llvm::all_of(Phi->Args, Accept) && Seed)
+      Cursors.try_emplace(Phi, *Seed);
+  }
+  if (Cursors.empty())
+    return {};
+  std::set<size_t> Bytes, Conflicts;
+  for (const auto &Block : F.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      const auto Size =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      const auto *Address = &Op.Inputs[0];
+      // A narrow target can widen its effective address for the memory op.
+      if (auto *Ext = Definition(*Address);
+          Ext && Ext->Opcode == NdOp::INT_ZEXT && Address->Size > Word &&
+          Ext->Inputs[0].Size == Word)
+        Address = &Ext->Inputs[0];
+      const bool Byte =
+          Size == 1 && Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !x86NativeMemoryHasSegmentOffset(Op);
+      if (!Byte) {
+        // A wider field at a constant displacement is also evidence
+        // against a homogeneous byte span.
+        if (auto *Add = Definition(*Address);
+            Add && Add->Opcode == NdOp::INT_ADD && Add->Inputs[1].isConst())
+          Address = &Add->Inputs[0];
+        if (auto P = Entry.parameterIndex(Uncopy(*Address)))
+          Conflicts.insert(*P);
+      }
+      // Both *++p and the postincrement form *(next - 1) are byte uses.
+      if (const auto *Next = StepBase(*Address, -1))
+        Address = Next;
+      if (const auto *Base = StepBase(*Address, 1))
+        Address = Base;
+      if (auto Cursor = Cursors.find(Join(*Address)); Cursor != Cursors.end())
+        (Byte ? Bytes : Conflicts).insert(Cursor->second);
+    }
+  for (size_t P : Conflicts)
+    Bytes.erase(P);
+  return Bytes;
+}
 } // namespace
 
 static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             const EntryParameterValues &EntryValues) {
-  std::map<std::pair<int, int>, const MedOp *> DefMap;
+  std::map<ValueKey, const MedOp *> DefMap;
+  bool HasByteAccess = false, HasUnitStep = false;
   for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
+    for (const auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0 && Op.Output.Size > 0)
         DefMap[{Op.Output.Id, Op.Output.SSAVer}] = &Op;
+      HasByteAccess |= (Op.Opcode == NdOp::LOAD && Op.Output.Size == 1) ||
+                       (Op.Opcode == NdOp::STORE && Op.Inputs[1].Size == 1);
+      HasUnitStep |= Op.Opcode == NdOp::INT_ADD &&
+                     Op.Output.Size == TRI.PointerSize &&
+                     Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 1;
+    }
 
-  std::set<size_t> PtrParameters;
+  const auto ByteCursors =
+      HasByteAccess && HasUnitStep
+          ? byteCursorParameters(Func, TRI.PointerSize, EntryValues, DefMap)
+          : std::set<size_t>{};
+  std::set<size_t> PtrParameters = ByteCursors;
   std::set<size_t> RawAddressParameters;
   for (const auto &Value : x86PhysicalAddressInputValues(Func))
     if (auto Index = EntryValues.parameterIndex(Value))
@@ -2597,7 +2720,8 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             : Func.FPParamScalarBytes.find(MP.RegOff);
     if (PtrParameters.count(PI) && !RawAddressParameters.count(PI) &&
         !IndexParameters.count(PI) && !TRI.isFrameOrLinkReg(MP.RegOff)) {
-      TP.Type = NdType::makePtr();
+      TP.Type = NdType::makePtr(
+          ByteCursors.contains(PI) ? NdType::makeInt(1, false) : nullptr);
       TP.Type->Size = TRI.PointerSize;
     } else if (isPowerPC(TRI.TheArch) && TRI.isVectorReg(MP.RegOff))
       TP.Type = ppc::byteVectorType();

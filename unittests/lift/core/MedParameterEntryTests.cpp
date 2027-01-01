@@ -145,6 +145,123 @@ TEST(MedParameterEntry, ForwardedUsesNeedTheIncomingValue) {
   checkEntryIdentity(true);
 }
 
+TEST(MedParameterEntry, AByteCursorStartsAtOneIntactParameter) {
+  enum Shape {
+    Read,
+    Write,
+    Preincrement,
+    Wider,
+    Mixed,
+    MixedField,
+    DifferentStep,
+    MissingSeed,
+    Clobbered,
+    Narrow,
+    Exceptional,
+    NotSSA
+  };
+  for (auto A : {Arch::X64, Arch::ARM, Arch::X86, Arch::AArch64})
+    for (auto Mode :
+         {Read, Write, Preincrement, Wider, Mixed, MixedField, DifferentStep,
+          MissingSeed, Clobbered, Narrow, Exceptional, NotSSA})
+      for (bool Reverse : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << unsigned(A) << " " << Mode << " " << Reverse);
+        const auto &TRI = getTargetRegInfo(A);
+        const auto Word = TRI.PointerSize;
+        MedVar P;
+        P.Kind = MedVar::Param;
+        P.Id = 0;
+        P.Size = Word;
+        P.TheArch = A;
+        P.RegOff = A == Arch::X86 ? kNoParamReg : TRI.IntParamRegs.front();
+        auto Entry = P;
+        if (A != Arch::X86) {
+          Entry.Kind = MedVar::Reg;
+          Entry.Id = 1;
+        }
+        auto Cursor = Entry;
+        Cursor.Kind = MedVar::Reg;
+        Cursor.Id = 2;
+        Cursor.SSAVer = 1;
+        auto Step = Cursor;
+        Step.SSAVer = 2;
+        auto Latch = Step;
+        Latch.SSAVer = 3;
+        MedFunc F;
+        F.Params = {P};
+        F.SkippedSSA = Mode == NotSSA;
+        F.Blocks.resize(2);
+        F.Blocks[0].Id = 0;
+        F.Blocks[0].Succs = {1};
+        auto &Loop = F.Blocks[1];
+        Loop.Id = 1;
+        Loop.Preds = {0, 1};
+        Loop.Succs = {1};
+        PhiNode Phi;
+        Phi.Output = Cursor;
+        if (Mode == Clobbered) {
+          MedCallClobber Kill;
+          Kill.Value = Entry;
+          F.CallClobbers.push_back(Kill);
+        }
+        if (Mode == Exceptional)
+          Phi.ExceptionalEntry = Entry;
+        if (Mode == MissingSeed)
+          Entry = MedVar::makeConst(0, Word);
+        if (Mode == Narrow)
+          Entry.Size /= 2;
+        Phi.Args = {{0, Entry}, {1, Latch}};
+        if (Reverse)
+          std::reverse(Phi.Args.begin(), Phi.Args.end());
+        Loop.Phis.push_back(Phi);
+        MedOp Add;
+        Add.Opcode = NdOp::INT_ADD;
+        Add.Output = Step;
+        Add.addInput(Cursor);
+        Add.addInput(MedVar::makeConst(Mode == DifferentStep ? 2 : 1, Word));
+        MedOp Copy;
+        Copy.Opcode = NdOp::COPY;
+        Copy.Output = Latch;
+        Copy.addInput(Step);
+        MedOp Access;
+        if (Mode == Write) {
+          Access.Opcode = NdOp::STORE;
+          Access.addInput(Cursor);
+          Access.addInput(MedVar::makeConst(0, 1));
+        } else {
+          Access.Opcode = NdOp::LOAD;
+          Access.Output.Id = 3;
+          Access.Output.Size = Mode == Wider ? 4 : 1;
+          Access.addInput(Mode == Preincrement ? Step : Cursor);
+        }
+        Loop.Ops = {Add, Copy, Access};
+        if (Mode == Mixed || Mode == MixedField) {
+          Access.Output.Id = 4;
+          Access.Output.Size = 2;
+          Access.Inputs[0] = Entry;
+          if (Mode == MixedField) {
+            Add.Output.Kind = MedVar::Temp;
+            Add.Output.Id = 5;
+            Add.Inputs[0] = Entry;
+            Add.Inputs[1] = MedVar::makeConst(8, Word);
+            F.Blocks.front().Ops.push_back(Add);
+            Access.Inputs[0] = Add.Output;
+          }
+          F.Blocks.front().Ops.push_back(Access);
+        }
+        refreshInferredMedParameters(F, A);
+        ASSERT_EQ(F.TypedParams.size(), 1u);
+        const auto &T = F.TypedParams[0].Type;
+        ASSERT_TRUE(T);
+        EXPECT_EQ(T->Size, Word);
+        const bool Byte = T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                          T->Pointee->Kind == NdTypeKind::Int &&
+                          T->Pointee->Size == 1;
+        EXPECT_EQ(Byte, Mode == Read || Mode == Write || Mode == Preincrement);
+      }
+}
+
 TEST(MedParameterEntry, AConstantFallthroughStillProvesALocalLeaf) {
   MedFunc F;
   F.Entry = 0x1000;
