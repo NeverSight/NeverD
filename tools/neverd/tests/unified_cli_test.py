@@ -243,6 +243,28 @@ class UnifiedCLI(unittest.TestCase):
         self.assertIn("usage: neverd bytecode-observe",
                       self.cli("bytecode-observe", status=2).stderr)
 
+    def test_top_level_help_hides_llvm_options(self):
+        for flag in ("--help", "-h", "--help-list"):
+            with self.subTest(flag=flag):
+                text = self.cli(flag).stdout
+                self.assertRegex(text, r"(?m)^\s*decompile\s+-")
+                self.assertIn("--check-update", text)
+                self.assertIn("--channel", text)
+                self.assertIn("--version", text)
+                self.assertIn("--help", text)
+                self.assertNotIn("--unroll-threshold", text)
+                self.assertNotIn("--ir2vec-arg-weight", text)
+                self.assertNotIn("--abort-on-max-devirt-iterations-reached", text)
+        for flag in ("--help-hidden", "--help-list-hidden"):
+            with self.subTest(flag=flag):
+                text = self.cli(flag).stdout
+                self.assertIn("--check-update", text)
+                self.assertIn("--abort-on-max-devirt-iterations-reached", text)
+        subcommand = self.cli("decompile", "--help").stdout
+        self.assertIn("--inline-asm", subcommand)
+        update = self.cli("update", "--help").stdout
+        self.assertIn("--channel", update)
+
     def bundled_examples(self):
         bundle = CLI.parent / "skills/neverd-cli"
         self.assertTrue((bundle / "SKILL.md").is_file())

@@ -16,6 +16,7 @@
 #include "../../lib/sdk/capi/FastSessionLoad.h"
 #include "../../lib/sdk/capi/StaticLibraryChoice.h"
 #include "NeverDCLI.h"
+#include "NeverDCLIHelp.h"
 #include "NeverDRunText.h"
 #include "NeverDSignatureFetch.h"
 #include "NeverDSkillHint.h"
@@ -99,6 +100,7 @@ static int realMain(int Argc, char *Argv[]) {
     OS << ProjectName << " v" << VersionString
        << " (LLVM " LLVM_VERSION_STRING ")\n";
   });
+  configureTopLevelHelp(Argc, Argv, {&CheckUpdate, &UpdateChannel});
   cl::ParseCommandLineOptions(
       Argc, Argv,
       (Twine(ProjectName) + " Decompiler Engine v" + VersionString).str());
