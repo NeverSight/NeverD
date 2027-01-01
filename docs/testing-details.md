@@ -22295,6 +22295,20 @@ The common driver runs once per case through the interface in
 [`SemanticRoundTripFixture.h`](../unittests/semantic/SemanticRoundTripFixture.h).
 Each semantic test executable compiles the driver once from
 [`SemanticRoundTripFixture.cpp`](../unittests/semantic/SemanticRoundTripFixture.cpp).
+An emulator success code alone is not a return. Execution has a 200 million
+instruction budget and a wall deadline (10 seconds by default). The driver
+rejects timeouts and stops away from the designated return address before
+comparing results.
+For caller-visible RAM, set pointer arguments in the fixture data mapping and
+declare `RoundTripTC::Outputs` as disjoint `{argument index, byte offset,
+initial bytes}` ranges. Each execution starts with the same bytes. The object,
+HighC and LLVM-C routes compare final bytes, not the number or width of
+stores. Only on a mismatch does the driver rerun both images to report the
+last committed store covering the first differing byte. It withholds the PC
+if that replay fails or its observed results differ. See the
+[pointer cases](../unittests/semantic/allplatform/memory/AllPlatform_PtrMemRTTests.cpp)
+and `NeverDSemanticFixtureTests`.
+
 With `NEVERD_SEMANTIC_HIGHC=1` in the environment, step 4 decompiles the object
 to C on the HighC route instead and builds that C for the original target at
 `-O2` with `-fno-strict-aliasing`; the run then checks the decompiled C itself
