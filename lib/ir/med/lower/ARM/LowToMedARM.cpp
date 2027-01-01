@@ -16,12 +16,15 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <functional>
@@ -917,6 +920,20 @@ void LowToMedConverter::resolveARM7Memory(MedFunc &Func) {
       if (Op.SourceObserved ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         continue;
+      if (arm7LdrshMedShapeIsValid(Op)) {
+        if (const auto At = Address(Op.Inputs[1])) {
+          const unsigned Bytes = arm7SignedHalfwordBytes(*At);
+          if (const auto Bits = Image->readImmutableARMLiteral(*At, Bytes)) {
+            const uint32_t Value = llvm::SignExtend64(*Bits, Bytes * 8);
+            Op.Opcode = NdOp::COPY;
+            Op.NumInputs = 1;
+            Op.Inputs[0] = MedVar::makeConst(Value, Op.Output.Size);
+          } else {
+            Op.Inputs[1] = MedVar::makeConst(*At, sizeof(uint32_t));
+          }
+        }
+        continue;
+      }
       // Expose a known bus address and rotate count to scalar propagation.
       if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2) {
         if (const auto Value = Address(Op.Output)) {

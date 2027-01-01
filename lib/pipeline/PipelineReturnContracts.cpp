@@ -3920,6 +3920,10 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      if (Id == Intrinsic::Arm7Ldrsh)
+        return Record(Img.Arch == Arch::ARM && arm7LdrshMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (const auto Roles = intrinsicMemoryAccessRoles(Id)) {
         // An exclusive load and a scalar LSE operation return memory bits.
         // A store-exclusive instead returns the status of its attempted write.

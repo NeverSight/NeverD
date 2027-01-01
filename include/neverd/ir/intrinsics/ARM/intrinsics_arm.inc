@@ -92,3 +92,6 @@ ArmCps,
 // The thread pointer, as __aeabi_read_tp returns it
 // (RuntimeRoutineIntrinsics.def).
 ArmThreadPointer,
+
+// ARM7TDMI signed halfword transfer. An odd address reads one signed byte.
+Arm7Ldrsh,

@@ -101,6 +101,13 @@ bool liftMemSingle(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
       auto &MemOp = ARM.operands[1];
       NdVar EA = L.emitSingleMemAddr(S, Insn, ARM, MemOp);
 
+      // LDRSH changes the width of the access itself. Two speculative
+      // reads, or a halfword read followed by a select, can touch a device
+      // the instruction did not read.
+      if (SignExt && LoadSz == 2 && needsAlignment(L, MemOp, LoadSz)) {
+        S.emitIntrinsic(Intrinsic::Arm7Ldrsh, Dst, {EA});
+        return;
+      }
       NdVar Val = S.makeTemp(LoadSz);
       if (!SignExt && needsAlignment(L, MemOp, LoadSz)) {
         loadRotated(L, S, Insn, Dst, EA, Val);

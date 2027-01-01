@@ -21,6 +21,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
@@ -3570,7 +3571,7 @@ bool BlockEvaluator::evaluateInstruction(
       const uint32_t Id =
           addStatement(StatementKind::DeviceAccess, Insn.Address);
       Statement &S = Body->Statements[Id];
-      S.Opcode = Op.Opcode;
+      S.Opcode = Stored == NoValue ? NdOp::LOAD : NdOp::STORE;
       S.Target = *At;
       S.Size = static_cast<uint8_t>(Bytes);
       if (Stored != NoValue) {
@@ -3785,6 +3786,23 @@ bool BlockEvaluator::evaluateInstruction(
         if (V == NoValue)
           return false;
         Read.push_back(V);
+      }
+      if (Which == Intrinsic::Arm7Ldrsh) {
+        if (Read.size() != 1 || Op.Inputs[1].Size != 4 || Op.Output.Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return fail("invalid ARM7TDMI signed halfword load at " +
+                      hex(Insn.Address));
+        const Value Address = address(Read[0]);
+        if (const auto At = Values.asConstant(Address)) {
+          const unsigned Bytes = arm7SignedHalfwordBytes(*At);
+          const auto Id = DeviceAccess(Address, Bytes, NoValue);
+          const Value V =
+              Id ? Values.result(*Id, 0, Bytes) : loadAt(Address, Bytes, 0);
+          if (V == NoValue ||
+              !write(Op.Output, Values.operation(NdOp::INT_SEXT, 4, V)))
+            return false;
+          continue;
+        }
       }
       // A check such as CHK can examine a computed result before the
       // return. If the instruction only tests that value and updates

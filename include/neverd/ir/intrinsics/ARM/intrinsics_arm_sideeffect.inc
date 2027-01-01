@@ -25,3 +25,5 @@ SIDEEFFECT(Intrinsic::ArmCps);
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.def"
 SIDEEFFECT(Intrinsic::ArmClrex);
 SIDEEFFECT(Intrinsic::ArmLinuxSyscall);
+// An address can name a device, even if the result is unused.
+SIDEEFFECT(Intrinsic::Arm7Ldrsh);

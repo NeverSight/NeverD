@@ -225,6 +225,34 @@ class LightEntry(unittest.TestCase):
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
 
+    def test_cartridge_signed_halfword_access(self):
+        image = self.root / "signed.gba"
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            # ARM ldrsh reads 0x81 at 0x080000c1, not the halfword 0xfe81.
+            data = cartridge(bytes.fromhex("f7 01 5f e1 1e ff 2f e1"))
+            data[0xc0:0xc4] = bytes.fromhex("4c 81 fe 55")
+            image.write_bytes(data)
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertRegex(text.lower(), rb"return (-127|0xffffff81);")
+
+            # Thumb ldrsh r0,[r3,r2] with r2 set to zero.
+            body = bytes.fromhex("01208fe2 12ff2fe1 014b0022 985e7047")
+            for address, width in ((0x040000a1, 8), (0x040000a0, 16)):
+                with self.subTest(address=hex(address), args=args):
+                    image.write_bytes(cartridge(body + address.to_bytes(4, "little")))
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0)
+                    self.assertNotIn(b"not-decompiled", text)
+                    reads = [line for line in text.splitlines() if b"volatile" in line]
+                    self.assertEqual(len(reads), 1, text)
+                    self.assertIn(f"int{width}_t".encode(), reads[0])
+                    self.assertIn(hex(address).encode(), reads[0].lower())
+                    self.assertNotIn(b"return;", text)
+
     def test_cartridge_rounds_only_the_bus_address(self):
         image = self.root / "align.gba"
         cases = (

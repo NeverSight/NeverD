@@ -148,6 +148,18 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
              .has_value();
 }
 
+/// ARM7TDMI LDRSH takes an address and writes a full register even when
+/// the address is odd and only a signed byte is read.
+inline bool arm7LdrshMedShapeIsValid(const MedOp &Op) {
+  return hasValidMedIntrinsicId(Op) && Op.NumInputs == 2 &&
+         Op.Inputs[0].ConstVal == static_cast<unsigned>(Intrinsic::Arm7Ldrsh) &&
+         Op.Inputs[1].Size == 4 && Op.Output.Size == 4 &&
+         (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp) &&
+         Op.IntrinsicOutputs.empty() &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None;
+}
+
 /// A narrow exclusive load defines just the bytes the lift then extends.
 /// A store consumes exactly those bytes and defines a word of status.
 inline bool armExclusiveMedShapeIsValid(const MedOp &Op) {

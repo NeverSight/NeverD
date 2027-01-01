@@ -467,6 +467,21 @@ TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
 }
 
+TEST(FastARM, SignedHalfwordUsesOneByteAtAnOddAddress) {
+  const auto Read = [](uint32_t Port) {
+    auto Image = armWordsImage({0xe59f3004, 0xe1d300f0, 0xe12fff1e, Port},
+                               BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  const auto Odd = Read(0x040000a1);
+  EXPECT_NE(Odd.find("volatile uint8_t"), std::string::npos) << Odd;
+  EXPECT_NE(Odd.find("return (int8_t)"), std::string::npos) << Odd;
+  const auto Even = Read(0x040000a0);
+  EXPECT_NE(Even.find("volatile uint16_t"), std::string::npos) << Even;
+  EXPECT_NE(Even.find("return (int16_t)"), std::string::npos) << Even;
+}
+
 TEST(FastARM, OnlyARM7RotatesTheAlignedWord) {
   // ldr r0,[pc,#1] points at the second byte of the first word.
   auto Image = armWordsImage({0xe59f0001, 0xe12fff1e, 0x4f4e4d4c, 0x53525150},
