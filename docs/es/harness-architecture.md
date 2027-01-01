@@ -153,6 +153,12 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Calibración sin conexión con preguntas anteriores.** Los 184 mensajes de control coincidieron campo por campo con la versión original. Respecto a la combinación anterior, solo cambió el esfuerzo de 7 solicitudes de respuesta con índice. En 432 pruebas independientes se aceptaron las 48 referencias válidas y se rechazaron las 384 erróneas o sin respaldo.
 
+**4 rondas, 256 turnos con el modelo real en tareas nuevas (lectura secuencial → variante).** Respuestas exactas: 46/56 → 49/56; verificaciones estrictas superadas: 43/56 → 48/56; P90 del tiempo total: 12749 → 13776 ms. Los 52 pares comparables consumieron 175690 → 162896 tokens en total. En las tareas con archivos, se superaron 39/48 → 44/48 verificaciones estrictas y el P90 fue de 9631 → 9050 ms. Con identificadores solapados, los valores fueron 17/20 → 18/20 y 9631 → 8806 ms.
+
+**Solo para diagnóstico.** Con la misma política de lectura y el mismo índice local, las solicitudes de respuesta con índice consumieron 6623 → 5566 tokens de razonamiento, con un P90 de 1862 → 1638 ms (combinación anterior → variante). En esta comparación, con identificadores compartidos, los resultados de la verificación estricta fueron 19/20 → 18/20. Solo se pudieron vincular 17/20 referencias de la variante con los registros y campos correspondientes. Sin embargo, en el conjunto de tareas con archivos, los últimos borradores consumieron más tokens de razonamiento que con la lectura secuencial (6336 → 8510).
+
+En 2 pares, la lectura secuencial superó la verificación estricta y la variante no. En el turno 10, una pregunta de seguimiento sin índice no recibió texto. Se contó como fallo, con su tiempo y consumo, sin repetirla. En el otro caso, tanto la respuesta como el número de registro citado eran incorrectos. El evaluador registró 255/256 turnos. Otros 8 turnos de solo texto incumplieron el control por solicitudes adicionales. Se incluyen en las tasas de éxito y el P90, pero no en el consumo por pares. La función sigue desactivada por defecto.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Colaboración opcional entre equipos
