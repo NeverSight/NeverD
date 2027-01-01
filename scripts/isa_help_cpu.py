@@ -1,4 +1,4 @@
-"""Listing mnemonics the AVR, M68K, SPARC and Xtensa references document."""
+"""Listing mnemonics the AVR, M68K, SPARC, Xtensa and SPU references document."""
 from __future__ import annotations
 
 # Names a listing prints, before M68K size suffixes and SPARC comma forms.
@@ -133,5 +133,31 @@ INVENTORIES = {
         "umul.aa.lh", "umul.aa.ll", "un.s", "utrunc.s", "waiti", "wdtlb", "wer", "wfr",
         "witlb", "wr_mask_gpio_out", "wsr", "wur", "wur.fcr", "wur.fsr", "xor", "xorb",
         "xsr"
+    ),
+    "spu": (
+        "a", "ah", "sf", "sfh", "addx", "sfx", "cg", "bg", "and", "andc", "or",
+        "xor", "nand", "nor", "eqv", "orc", "shl", "rot", "rotm", "rotma",
+        "shlh", "roth", "rothm", "rotmah", "ceq", "ceqh", "ceqb", "cgt", "cgth",
+        "cgtb", "clgt", "clgth", "clgtb", "mpy", "mpyu", "mpyh", "mpyhh",
+        "mpyhhu", "absdb", "avgb", "lqx", "stqx", "ai", "ahi", "sfi", "sfhi",
+        "andi", "andhi", "andbi", "ori", "orhi", "orbi", "xori", "xorhi",
+        "xorbi", "ceqi", "ceqhi", "ceqbi", "cgti", "cgthi", "cgtbi", "clgti",
+        "clgthi", "clgtbi", "mpyi", "mpyui", "shli", "roti", "rotmi", "rotmai",
+        "shlhi", "rothi", "rothmi", "rotmahi", "rotqbyi", "rotqmbyi", "shlqbyi",
+        "selb", "shufb", "mpya", "clz", "cntb", "xsbh", "xshw", "xswd", "orx",
+        "gb", "gbh", "gbb", "fsm", "fsmh", "fsmb", "il", "ilh", "ilhu", "iohl",
+        "fsmbi", "ila", "lqd", "stqd", "lqa", "stqa", "brasl", "lqr", "stqr",
+        "brsl", "brz", "brnz", "brhz", "brhnz", "br", "bra", "bi", "bisl",
+        "biz", "binz", "bihz", "bihnz", "lnop", "nop", "cgx", "bgx", "mpys",
+        "mpyhha", "mpyhhau", "sumb", "cbx", "chx", "cwx", "cdx", "rotqby",
+        "rotqbybi", "rotqbi", "shlqbi", "shlqby", "shlqbybi", "rotqmbi",
+        "rotqmby", "rotqmbybi", "shlqbii", "rotqbii", "rotqmbii", "cbd", "chd",
+        "cwd", "cdd", "stop", "dsync", "rdch", "rchcnt", "wrch", "hbr", "hbra",
+        "hbrr", "cflts", "cfltu", "csflt", "cuflt", "fesd", "frds", "frest",
+        "frsqest", "dfa", "dfm", "dfs", "dfma", "dfms", "dfnma", "dfnms", "fa",
+        "fm", "fs", "fceq", "fcmeq", "fcgt", "fcmgt", "fi", "fma", "fms",
+        "fnms", "bisled", "iret", "dfceq", "dfcgt", "dfcmeq", "dfcmgt", "heq",
+        "hgt", "hlgt", "stopd", "dftsv", "fscrrd", "fscrwr", "heqi", "hgti",
+        "hlgti", "mfspr", "mtspr", "sync",
     ),
 }

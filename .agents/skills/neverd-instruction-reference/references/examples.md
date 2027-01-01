@@ -14,7 +14,7 @@ with `after`; `--write` records them. `check` fails when `after` does not follow
 - Memory is named `[0x1000]`. In `before`, the number of hex digits of the value
   is the number of bytes written (`"0x00000001"` writes four). In `report`,
   `[0x1000]:4` reads four bytes; without a width it reads eight.
-- Memory is little-endian, except PowerPC, EVM, M68000 and SPARC memory, which is big-endian.
+- Memory is little-endian, except PowerPC, EVM, M68000, SPARC and Cell SPU memory, which is big-endian.
 - Registers are recorded as `0x` hex, flags as `0` or `1`, vector registers
   zero-padded to their width.
 - The data page is 0x1000 to 0x10fff, the code starts at 0x401000 and the stack
@@ -48,6 +48,7 @@ with `after`; `--write` records them. `check` fails when `after` does not follow
 | M68000 | `d0`-`d7`, `a0`-`a7`; flags `C V Z N X`; `vbr`, `sr` | none | the same CPU evaluators; big-endian; privileged traps stay hand-worked |
 | SPARC | `g0`-`g7`, `o0`-`o7`, `l0`-`l7`, `i0`-`i7`, `f0`-`f31`, `y`, `fcc`, `gsr`, `asr18`; flags `N Z V C` | none | the same CPU evaluators; 32-bit integer view, big-endian; write the delay slot; `,a` annuls it; reserved encodings and privileged returns stay hand-worked |
 | Xtensa | `a0`-`a15`, `f0`-`f15`, `b0`-`b15`, `m0`-`m3`, `sar`, `acc`, `scompare1`, `gpio_out`, `gpio_in`, `fcr`, `fsr`, `ps` | none | the same CPU evaluators; little-endian ESP32 byte order; `divn.s`/`mkdadj.s`/`mksadj.s` and privileged returns stay hand-worked |
+| Cell SPU | `r0`-`r127`, channels `ch0`-`ch127` and `chcnt0`-`chcnt127`, special registers `sp0`-`sp127`, `fpscr`, `srr0`; memory `[0x1000]` | none | the evaluator in `isa_help_spu_run.py`; 128-bit registers, big-endian; listing names `$n`; halt, `bisled` and `fi` stay hand-worked |
 
 An SBF instruction outside its version fails the run with a message that names
 the mode to give (`... exists only in SBF v2: give the example mode "v2"`).

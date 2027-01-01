@@ -56,7 +56,7 @@ class ReferenceData(unittest.TestCase):
     def test_every_spelling_note_the_engine_writes_exists(self):
         """InstructionHelp.cpp names notes by id; each must be a modifier."""
         source = ENGINE.read_text(encoding="utf-8")
-        wanted = set(re.findall(r'"((?:arm64|arm|ppc|riscv|x86)\.[a-z.]+[a-z])"', source))
+        wanted = set(re.findall(r'"((?:arm64|arm|ppc|riscv|x86|m68k|sparc|spu)\.[a-z.]+[a-z])"', source))
         # The embedded documents are included by name: x86.json.inc is no note.
         wanted = {name for name in wanted if not name.endswith(".json.inc")}
         conditions = re.search(r"Conditions\[\] = \{(.*?)\};", source, re.S)
@@ -203,7 +203,7 @@ class RecordedExamples(unittest.TestCase):
             self.check_family(family)
 
     def test_cpu_examples_are_reproduced(self):
-        for family in ("avr", "m68k", "sparc", "xtensa"):
+        for family in ("avr", "m68k", "sparc", "xtensa", "spu"):
             self.check_family(family)
 
 
