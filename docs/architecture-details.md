@@ -36193,9 +36193,13 @@ from the entry stack pointer while slots relative to the call remain
 exact. In a reserved area, require a whole store for every recovered word
 at a fixed ESP. Above the last required word each candidate must be an
 earlier store that feeds an argument through a full reload. Verify that
-exact load result at the later store. An extra value, a different import
-or an intervening overwrite preserves the entire suffix. Keep each local
-access in the graph independently of the argument count.
+exact load result at the later store. For both a jump stub and an import
+slot, allow disjoint byte and halfword edits before the reload. Match
+each edited byte to the store and source offset that reached the call.
+At least one byte must still come from the whole store. An extra value,
+a different import or a write after the reload preserves the entire
+suffix. Keep the local accesses and record the proved argument list in
+`StackAddressSetup` so HighIR cannot append the locals again.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial

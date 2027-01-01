@@ -6152,9 +6152,17 @@ void recoverCallAbi(
       // The slot scan below rounds byte offsets down. Do not use such a
       // rounded position as proof that a word was initialized at its start.
       int64_t FirstUnalignedWord = MaxArgs;
+      const libc::LibCVariadicForward *Print = nullptr;
+      if (PushedWords && (IsDirectImport || IsIndirectImport) &&
+          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
+          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+          !Op.IsTailCall && !IsTailJump && !CI.SourceCalleeType)
+        Print = PushedWords->printfRoutine(CI);
       // A direct callee can read one stack word written in pieces. On
       // Darwin arm64, the end of a record and a following float can share
-      // a word even when the stores use different register banks.
+      // a word even when the stores use different register banks. A call
+      // through an import slot can also use the byte origins to identify
+      // a reloaded local, without assembling new arguments.
       struct StackByte {
         const MedVar *Source = nullptr;
         unsigned Offset = 0;
@@ -6295,7 +6303,7 @@ void recoverCallAbi(
           // Walk backwards: the first writer of each byte wins. Do not
           // reopen a slot already covered by a later whole-word store.
           // Whole stores normally require no byte map at all.
-          if (!CI.IsIndirect &&
+          if ((!CI.IsIndirect || Print) &&
               (SV.Size < StackSlotBytes || !PartialSlots.empty())) {
             int InSlot = static_cast<int>(SlotOff % StackSlotBytes);
             unsigned Read = 0;
@@ -6649,7 +6657,7 @@ void recoverCallAbi(
       // Rebuild only composite words. A lone narrow scalar retains its
       // own width. Contiguous bytes from a store share one extraction.
       for (const auto &[Slot, Bytes] : PartialSlots) {
-        if (!FromStackScan[Slot] || !FoundMask[Slot] ||
+        if (CI.IsIndirect || !FromStackScan[Slot] || !FoundMask[Slot] ||
             (!HeaderVariadic && CalleeArgs >= 0 && Slot >= CalleeArgs))
           continue;
         const auto First =
@@ -8502,16 +8510,33 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
-      if (PushedWords && (IsDirectImport || IsIndirectImport) &&
-          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
-          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
-          !Op.IsTailCall && !IsTailJump && !CI.SourceCalleeType &&
-          IntPart.empty() && FoundFP.empty() && !StackPart.empty())
-        if (const auto Words =
-                PushedWords->printfSpills(Ctx, StackPart, StackPartOffsets)) {
+      if (Print && IntPart.empty() && FoundFP.empty() && !StackPart.empty()) {
+        // Use the same byte sources that formed the recovered argument.
+        // Equal values from a different store are not interchangeable.
+        const auto Reaching = [&](size_t Slot, unsigned At,
+                                  const MedVar &Value) {
+          const int K = StackArgBase + static_cast<int>(Slot);
+          const auto It = PartialSlots.find(K);
+          if (It == PartialSlots.end() || It->second.size() < At + Value.Size ||
+              Found[K] != StackPart[Slot])
+            return 0u;
+          unsigned Count = 0;
+          for (unsigned I = 0; I < Value.Size; ++I) {
+            const auto &Byte = It->second[At + I];
+            if (Byte.Source == &Value && Byte.Offset == I)
+              ++Count;
+          }
+          return Count;
+        };
+        if (const auto Words = PushedWords->printfSpills(
+                Ctx, *Print, StackPart, StackPartOffsets, Reaching)) {
           StackPart.resize(*Words);
           StackPartOffsets.resize(*Words);
+          // A second scan of an IAT call would append the same locals
+          // that the outgoing stores and reloads just separated.
+          CI.StackAddressSetup = true;
         }
+      }
       bool CompleteLogger = false;
       // Discard adjacent locals only after the entire proved argument
       // run is present, including both physical slots of wide integers.

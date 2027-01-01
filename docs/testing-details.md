@@ -1425,8 +1425,10 @@ It checks the entry reads, the format register, the four-byte `long`,
 the width argument of a star conversion and the first stack slot. A
 foreign DLL, writable or incomplete bytes, an overlapping fixup, a patched
 terminator and unsupported conversions must leave the call unbound.
-`SEHSourceRuns.OnlyOnePrintfPathPassesAStackWord` runs a Win64 wrapper
-whose longer format reads a fifth argument. The shorter path receives
+`SEHSourceRuns.OnlyOnePrintfPathPassesAStackWord` runs a wrapper on
+Win32 and Win64. Its longer format consumes an extra 64-bit argument.
+On Win32 the unoptimized caller edits byte six of the local before
+reloading both words into the outgoing area. The shorter path receives
 a null pointer and must skip the load. The output and the two formats'
 return counts must agree with the original at all three optimization levels.
 Compile both projections with format diagnostics enabled. Both paths
@@ -31819,10 +31821,13 @@ runs a separate push and an ECX receiver through the same register call.
 `I386CallContract.AFormatArgumentCanBeReloadedFromAnAdjacentLocal`
 covers a Win32 call through an import slot or its jump stub. Realign
 ESP and fill the second argument from the word immediately above it.
-Check the positions in both pipelines. Keep a real extra word, a
-partially read or overwritten word, a word consumed by a wide integer
-or a dynamic width, and the whole tail when the format or import is
-uncertain. In `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo`
+Check the stack offsets in both pipelines and the number of arguments
+in HighC. Edit up to three bytes in disjoint writes before the reload.
+Keep the extra word if writes overlap, replace every byte or follow the
+reload. Keep a real extra argument, a partially read word, a word
+consumed by a wide integer or dynamic width, and the whole tail when
+the format or import is uncertain.
+In `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo`
 the unoptimized caller spills three values above six `%x` arguments.
 The format check must see exactly six conversions and six values.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C

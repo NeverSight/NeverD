@@ -626,9 +626,9 @@ struct MedCallInfo {
   /// (detectIndirectResultParam): a native callee takes it in that register.
   bool IndirectResultArgument = false;
   /// The caller's stack layout fixes the argument list. ABI recovery
-  /// separated a receiver from the registers writing outgoing words or
-  /// proved that a reloaded target follows the last argument. Preserve
-  /// that choice of Args even without a declaration.
+  /// separated a receiver from argument setup or proved that a reloaded
+  /// target or local follows the last argument. Preserve that choice of
+  /// Args even without a declaration.
   bool StackAddressSetup = false;
 };
 

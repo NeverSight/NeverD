@@ -249,10 +249,19 @@ int main(void) {
 
 TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
   enum Change {
-    Slot,
-    Thunk,
+    Unchanged,
     ReadBeforeFormat,
+    PatchByte,
+    PatchHalf,
+    PatchTwice,
+    PatchThreeBytes,
     ActualExtra,
+    PatchAfterReload,
+    PatchWithoutReload,
+    PatchOverlaps,
+    PatchRepeated,
+    PatchAcrossSlots,
+    PatchAll,
     NoReload,
     Overwrite,
     ShortRead,
@@ -267,27 +276,50 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
     Delay,
     Count
   };
-  for (int I = Slot; I < Count; ++I) {
-    const auto Edit = static_cast<Change>(I);
-    SCOPED_TRACE(I);
+  const auto Check = [&](Change Edit, bool ViaThunk) {
+    SCOPED_TRACE(static_cast<int>(Edit));
+    SCOPED_TRACE(ViaThunk);
     // Align ESP and spill the input just above the two argument words.
     std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xe4, 0xf8, 0x83, 0xec,
                               16,   0x8b, 0x45, 8,    0x89, 0x44, 0x24, 8};
     const auto Reload = [&] {
       if (Edit == ShortRead)
         Code.insert(Code.end(), {0x0f, 0xb7, 0x44, 0x24, 8});
-      else if (Edit != NoReload)
+      else if (Edit != NoReload && Edit != PatchWithoutReload)
         Code.insert(Code.end(), {0x8b, 0x44, 0x24, 8});
     };
     if (Edit == Repeated)
       Code.insert(Code.end(), {0x89, 0x44, 0x24, 12});
-    if (Edit == ReadBeforeFormat)
+    const bool Edited = (Edit >= PatchByte && Edit <= PatchThreeBytes) ||
+                        (Edit >= PatchAfterReload && Edit <= PatchAll);
+    const auto Patch = [&] {
+      Code.insert(Code.end(), {0xc6, 0x44, 0x24, 10, 0x7f}); // [esp+10] = 127
+    };
+    if (Edit == PatchByte || Edit == PatchTwice || Edit == PatchWithoutReload ||
+        Edit == PatchOverlaps)
+      Patch();
+    if (Edit == PatchRepeated) {
+      Patch();
+      Patch();
+    }
+    if (Edit == PatchAcrossSlots)
+      Code.insert(Code.end(), {0x66, 0xc7, 0x44, 0x24, 7, 0x12, 0x34});
+    if (Edit == PatchHalf || Edit == PatchOverlaps || Edit == PatchThreeBytes)
+      Code.insert(Code.end(), {0x66, 0xc7, 0x44, 0x24, 9, 0x12, 0x34});
+    if (Edit == PatchTwice || Edit == PatchThreeBytes)
+      Code.insert(Code.end(), {0xc6, 0x44, 0x24, 8, 0x5a});
+    if (Edit == PatchAll)
+      for (uint8_t At : {8, 10})
+        Code.insert(Code.end(), {0x66, 0xc7, 0x44, 0x24, At, 0x12, 0x34});
+    if (Edit == ReadBeforeFormat || Edited)
       Reload();
+    if (Edit == PatchAfterReload)
+      Patch();
     Code.insert(Code.end(), {0xc7, 0x04, 0x24});
     const auto Field = Text + Code.size();
     constexpr va_t Format = 0x402000;
     Code.insert(Code.end(), {0, 0x20, 0x40, 0}); // mov [esp], format
-    if (Edit != ReadBeforeFormat)
+    if (Edit != ReadBeforeFormat && !Edited)
       Reload();
     if (Edit == Overwrite)
       Code.insert(Code.end(), {0xc7, 0x44, 0x24, 8, 3, 0, 0, 0});
@@ -295,12 +327,12 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       Code.insert(Code.end(), {0x83, 0xc0, 1});
     Code.insert(Code.end(), {0x89, 0x44, 0x24, 4}); // mov [esp+4],eax
     auto Call = callThroughSlot(Iat);
-    if (Edit == Thunk)
+    if (ViaThunk)
       Code.insert(Code.end(), {0xe8, 0x04, 0, 0, 0});
     else
       Code.insert(Code.end(), Call.begin(), Call.end());
     Code.insert(Code.end(), {0x89, 0xec, 0x5d, 0xc3});
-    if (Edit == Thunk) {
+    if (ViaThunk) {
       Call[1] = 0x25;
       Code.insert(Code.end(), Call.begin(), Call.end());
     }
@@ -355,15 +387,32 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       ASSERT_EQ(Calls.size(), 1u);
       const auto &CI = Calls.front();
       SCOPED_TRACE(CI.TargetName);
-      const unsigned Expected = Edit <= ReadBeforeFormat ? 2
-                                : Edit == Repeated       ? 4
-                                                         : 3;
+      const unsigned Expected = Edit <= PatchThreeBytes ? 2
+                                : Edit == Repeated      ? 4
+                                                        : 3;
       EXPECT_EQ(CI.Args.size(), Expected);
       ASSERT_EQ(CI.StackArgumentOffsets.size(), Expected);
       for (unsigned Slot = 0; Slot < Expected; ++Slot)
         EXPECT_EQ(CI.StackArgumentOffsets[Slot], 4 * Slot);
+      if (!LLVM && Expected == 2) {
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        CEmitterOptions C;
+        C.TheArch = Image.Arch;
+        C.Format = Image.Format;
+        C.Image = &Image;
+        ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+        const auto Start = Source.rfind("printf(");
+        ASSERT_NE(Start, std::string::npos) << Source;
+        const auto Call =
+            llvm::StringRef(Source).drop_front(Start).split(';').first;
+        EXPECT_EQ(Call.count(','), 1u) << Call.str();
+      }
     }
-  }
+  };
+  for (int I = Unchanged; I < Count; ++I)
+    for (bool ViaThunk : {false, true})
+      Check(static_cast<Change>(I), ViaThunk);
 }
 
 TEST(I386CallContract, ACheckedCallTargetIsNotAnotherPushedWord) {

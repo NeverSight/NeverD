@@ -709,17 +709,19 @@ TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
 }
 
 TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"printf_paths.c"},
-                                "wide   -31 42 110b334455667788\n"
-                                "short   -7 23\n"
-                                "wide  81 127 11d0334455667788\n"
-                                "counts 36 18 33",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"printf_paths.c"},
+                                  "wide   -31 42 110b334455667788\n"
+                                  "short   -7 23\n"
+                                  "wide  81 127 11d0334455667788\n"
+                                  "counts 36 18 33",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 /// A byte result can follow a call that did not define RAX. The same byte
