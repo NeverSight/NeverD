@@ -34,6 +34,11 @@ address computed from the PC. The CFG builder also checks the producer in
 the current block before emitting a direct tail call. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
+The [Game Pak I/O port](https://rust-console.github.io/gbatek-gbaonly/#gba-cart-io-port-gpio)
+can override data reads at `0x080000c4` through `0x080000c9`. The file bytes
+remain available for inspection and instruction decoding. A read overlapping
+those bytes cannot establish a constant or prove a branch destination.
+
 ## Multiboot programs in work RAM
 
 Use the binary loader to place a downloaded image at the start of external

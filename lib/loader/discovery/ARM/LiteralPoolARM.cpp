@@ -57,7 +57,8 @@ BinaryImage::readImmutableARMLiteral(va_t Addr, uint16_t Size) const {
   if ((Region ? Region->Kind != ARMCodeRegionKind::Data ||
                     Size > Region->End - Addr
               : IsRelocatable) ||
-      !Seg || !Seg->isReadable() || !Seg->isExecutable() || Seg->isWritable())
+      !Seg || !Seg->isReadable() || !Seg->isExecutable() || Seg->isWritable() ||
+      mayAccessDeviceMemory(Addr, Size))
     return std::nullopt;
   const uint8_t *Bytes = readVA(Addr, Size);
   if (!Bytes || Addr > InvalidVA - Size)
@@ -82,7 +83,8 @@ readARMAddressLiteral(const BinaryImage &Img, va_t Place,
   if (Img.Arch != Arch::ARM)
     return std::nullopt;
   const Segment *Pool = Img.getSegmentFor(Place);
-  if (!Pool || !Pool->isReadable() || Pool->isWritable())
+  if (!Pool || !Pool->isReadable() || Pool->isWritable() ||
+      Img.mayAccessDeviceMemory(Place, sizeof(uint32_t)))
     return std::nullopt;
   // The loader takes a pool for code or for data, by what the file says of it.
   const auto Code = Img.CodeAddressRelocOperands.find(Place);
