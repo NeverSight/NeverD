@@ -205,11 +205,12 @@ class LinuxModulePackageTests(unittest.TestCase):
         dtb = (struct.pack(">10I", 0xd00dfeed, 56 + len(body + names), 56, 56 + len(body),
                            40, 17, 16, 0, len(names), len(body)) + bytes(16) + body + names)
         target = module("key")
-        ramdisk = newc("lib/modules/key.ko", target) + newc("TRAILER!!!")
-        vendor = vendor_boot(4, [(b"dlkm", 3, ramdisk)], dtb=dtb * 2)
-        index = self.root / "modules.alias"
         pattern = "of:N*T*Cdemo,key"
+        index = self.root / "modules.alias"
         index.write_text(f"alias {pattern} key\n")
+        ramdisk = (newc("lib/modules/key.ko", target) +
+                   newc("lib/modules/modules.alias", index.read_bytes()) + newc("TRAILER!!!"))
+        vendor = vendor_boot(4, [(b"dlkm", 3, ramdisk)], dtb=dtb * 2)
         records = [{"key": "name", "value": "key"}, {"key": "alias", "value": pattern}]
         program = [sys.executable, str(Path(cli.__file__).with_name("linux_device_tree.py"))]
         for suffix, name in (("payload", "vendor_boot.img"), ("zip", "IMAGES/vendor_boot.img")):
@@ -219,7 +220,8 @@ class LinuxModulePackageTests(unittest.TestCase):
             else:
                 with zipfile.ZipFile(self.source, "w", zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr(name, vendor)
-            args = ["--image", name, "--stage-dir", self.stage, "--modules-alias", index,
+            aliases = ["--package-alias"] if suffix == "payload" else ["--modules-alias", index]
+            args = ["--image", name, "--stage-dir", self.stage, *aliases,
                     "--node", "/key@4", "--dtb-image", name]
             self.load_command(*args, failure="--dtb-index")
             args.extend(["--dtb-index", 1])
@@ -647,6 +649,45 @@ class LinuxModulePackageTests(unittest.TestCase):
                 self.assertEqual([r["id"] for r in json.loads(out.getvalue())["modules"]], ["linux.target", "core"])
                 self.assertTrue(self.stage.is_dir())
 
+    def test_packaged_alias_selects_the_index_release_and_keeps_explicit_providers(self):
+        target = module("k_bus", "core", "extra")
+        aliases = b"alias i2c:demo k-bus\n"
+        self.archive([("lib/modules/v1/modules.alias", aliases),
+                      ("lib/modules/v1/k_bus.ko", b"wrong target"),
+                      ("lib/modules/v1/core.ko", b"wrong dependency"),
+                      ("lib/modules/v2/modules.alias", aliases),
+                      ("lib/modules/v2/kernel/k-bus.ko", target),
+                      ("lib/modules/v2/core.ko", module("core"))])
+        provider = self.root / "vendor.cpio"
+        provider.write_bytes(newc("lib/modules/extra.ko", module("extra")) +
+                             newc("lib/modules/modules.alias", b"invalid provider index") + newc("TRAILER!!!"))
+        args = ["--stage-dir", self.stage, "--provider-package", provider,
+                "--modalias", "i2c:demo", "--package-alias"]
+        self.load_command(*args, failure="expected one modules.alias")
+        self.load_command(*args, "../v1/modules.alias", failure="missing modules.alias")
+        records = [{"key": "name", "value": "k_bus"}, {"key": "alias", "value": "i2c:demo"}]
+        with patch.object(cli, "module_records", return_value=records):
+            rows = self.load_command(*args, "v2/modules.alias")["modules"]
+        self.assertEqual([x["id"] for x in rows], ["linux.target", "core", "extra"])
+        self.assertEqual(Path(rows[0]["image"]).read_bytes(), target)
+        self.assertEqual(len(list(self.stage.iterdir())), 3)
+
+    def test_packaged_alias_requires_an_exact_bounded_file_and_matching_target(self):
+        aliases = ("lib/modules/modules.alias", b"alias i2c:demo leaf\n")
+        target = ("lib/modules/leaf.ko", module("leaf"))
+        args = ["--stage-dir", self.stage, "--package-alias", "--modalias", "i2c:demo"]
+        for entries, error in (([target, (aliases[0], None)], "expected one modules.alias"),
+                               ([target, aliases, aliases], "duplicate modules.alias"),
+                               ([target, (aliases[0], b"alias broken")], "expected modules.alias records")):
+            self.archive(entries)
+            self.load_command(*args, failure=error)
+        self.archive([target, aliases])
+        with patch.object(cli, "MAX_INDEX", len(aliases[1]) - 1):
+            self.load_command(*args, failure="oversized")
+        records = [{"key": "name", "value": "leaf"}, {"key": "alias", "value": "i2c:other"}]
+        with patch.object(cli, "module_records", return_value=records):
+            self.load_command(*args, failure="expected I2C alias")
+
     def test_modalias_requires_one_match_and_one_mode(self):
         for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
                              (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
@@ -655,6 +696,9 @@ class LinuxModulePackageTests(unittest.TestCase):
         for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
                             (match, ["--node", "/soc", "--modules-alias", "index"]),
                             (cli, ["--modalias", "pci:v00", "driver.ko"]),
+                            (cli, ["--package-alias", "--modalias", "pci:v00", "--module-dir", "."]),
+                            (cli, ["--package", "a", "--package-alias", "--modules-alias", "local"]),
+                            (cli, ["--package", "a", "--package-alias", "--list-loads"]),
                             (cli, ["--modalias", "pci:v00", "--dtb", "board.dtb"]),
                             (cli, ["--modalias", "pci:v00", "--module-dir", "."]),
                             (cli, ["--modalias", "pci:v00", "--package", "super", "--list-partitions"])):

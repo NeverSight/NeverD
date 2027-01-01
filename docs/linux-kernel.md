@@ -420,6 +420,26 @@ literal aliases with a bus prefix. To query up to 64 individual modules
 instead, replace `--modules-alias` with repeated `--module` options.
 That mode also reports the module path and firmware declarations.
 
+If a module package includes a text `modules.alias`, `--package-alias`
+reads it directly. This USB ID can select `ftdi_sio` in a matching GKI
+system DLKM image.
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
+  --stage-dir selected > modules.json
+```
+
+Without a path, `--package-alias` requires exactly one index in the primary
+package. With multiple releases, specify an exact path relative to
+`--package-root`, such as `--package-alias 6.12.0-gki/modules.alias`.
+The index directory limits the search for the target and its dependencies
+in that package. Explicit providers remain available for dependencies.
+The index stays in memory and must fit within 32 MiB. The selected module
+must still declare the alias in `.modinfo`. The same option works with
+`--node` and a device tree.
+
 The matcher applies [kmod's dash normalization](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)
 and case-sensitive matching. Outside OF it understands `*`, `?` and
 alphanumeric classes such as `[0-9A-E]` in [module patterns](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c).
@@ -696,7 +716,8 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 For module selection, `--package` supplies the archive. Use `--dtb-image`
 with `--image` and omit `--dtb`. A shared image such as `vendor_boot.img`
 is extracted and counted once. Supply the matching `modules.alias` as a
-local file. To read only the tree from a package in the other commands,
+local file or use `--package-alias` when it is inside the module tree.
+To read only the tree from a package in the other commands,
 supply the archive in place of the base DTB.
 
 To prepare a module or process with a kernel from a package, pass the

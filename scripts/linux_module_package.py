@@ -10,6 +10,7 @@ from contextlib import contextmanager, ExitStack, nullcontext
 from typing import Callable, NamedTuple
 import gzip
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -170,6 +171,7 @@ class ModulePackage:
         self.index = {}
         self.primary = None
         self.load_files = {}
+        self.alias_files = {}
         self.stage = stage
         self.written = []
         self.remaining = MAX_BYTES
@@ -181,6 +183,8 @@ class ModulePackage:
             filename = relative.rsplit("/", 1)[-1]
             if primary and LOAD_FILE.fullmatch(filename):
                 self.load_files.setdefault(relative, []).append((source, write))
+            if primary and filename == "modules.alias":
+                self.alias_files.setdefault(relative, []).append((source, write))
             match = MODULE_FILE.fullmatch(filename)
             if match:
                 name = match[1].replace("-", "_")
@@ -189,8 +193,27 @@ class ModulePackage:
                 if primary:
                     self.primary.setdefault(name, []).append(entry)
 
+    @contextmanager
+    def alias_index(self, path, limit):
+        """Use one text index in the primary package and its release subtree."""
+        if path is None:
+            if len(self.alias_files) != 1:
+                raise ValueError("expected one modules.alias, select a path with --package-alias PATH")
+            path, = self.alias_files
+        choices = self.alias_files.get(path)
+        if not choices:
+            raise ValueError(f"missing modules.alias in primary package at {path!r}")
+        if len(choices) != 1:
+            raise ValueError(f"duplicate modules.alias at {path!r}")
+        member, write = choices[0]
+        with io.BytesIO() as stream:
+            write(member, limit, stream)
+            stream.seek(0)
+            self.load_tree(path, select=True)
+            yield stream
+
     def load_tree(self, path, *, select=False):
-        """Keep the list's own release directory and any explicit providers."""
+        """Keep the metadata file's own release directory and any explicit providers."""
         prefix = path[:path.rfind("/") + 1]
         if not prefix:
             return self.primary

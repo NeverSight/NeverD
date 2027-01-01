@@ -183,6 +183,17 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 第一条命令不需要 NeverD 可执行文件。输出的 `aliases` 按输入顺序保留全部候选。最多可指定 256 个不同的设备标识，必须包含总线前缀。也可以把 `--modules-alias` 换成最多 64 个 `--module` 文件，直接读取模块并列出固件声明。
 
+如果模块包自带 `modules.alias` 文本，使用 `--package-alias` 可以直接读取。下面的 USB 标识可以在匹配的 GKI 系统模块分区中选出 `ftdi_sio`。
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
+  --stage-dir selected > modules.json
+```
+
+省略路径时，主包中必须只有一份 `modules.alias`。有多个发行版本时，可指定相对 `--package-root` 的完整路径，例如 `--package-alias 6.12.0-gki/modules.alias`。主包内仅从该索引所在目录及其子目录选择目标模块和依赖。显式指定的提供包仍可补充依赖。索引仅读入内存，最大 32 MiB。选中的模块还要通过 `.modinfo` 别名复核。这个选项也适用于带 `--node` 的设备树查询。
+
 匹配区分大小写，按 [kmod 的规则](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)把字符组外的连字符转为下划线。除设备树别名外，[模块声明](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c)可含 `*`、`?` 和 `[0-9A-E]` 一类的字母数字范围。不支持转义、POSIX 字符类和查询中的通配符。
 
 第二条命令要求唯一的模块名。它会先复核模块自身的 `.modinfo` 别名，再跟踪依赖。可以用 `--package` 和 `--stage-dir` 代替 `--module-dir`。需要检查节点是否启用时，单独用设备树和 `--node`。这两种方式均不探测设备、不应用宿主的 modprobe 规则，也不选择内建驱动。
@@ -316,7 +327,7 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
   --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
 ```
 
-选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。另行提供匹配的本地 `modules.alias`。其他命令如果只从包里取设备树，在基础设备树文件的位置传入归档路径。
+选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。可提供匹配的本地 `modules.alias`，或通过 `--package-alias` 使用模块树中的索引。其他命令如果只从包里取设备树，在基础设备树文件的位置传入归档路径。
 
 为模块或进程准备环境时，可以把归档路径传给 `--kernel`，用 `--kernel-image` 指定内核镜像。给出 `--dtb-image` 并省略 `--dtb` 时，从同一份归档读取内核、设备树和包内覆盖层，合计上限 1 GiB。模块或用户程序仍从本地文件读取。
 
