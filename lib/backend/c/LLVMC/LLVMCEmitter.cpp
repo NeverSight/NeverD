@@ -966,9 +966,18 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   // the plain text until the tag inventory is complete, before rewriting it.
   llvm::DenseSet<llvm::StringRef> Words;
   llvm::SmallVector<llvm::StringRef> Ordered;
+  bool Member = false;
   if (auto Error =
           csyntax::forEachToken(Plain, [&](const csyntax::Token &Token) {
-            if (Token.Kind != csyntax::TokenKind::Identifier)
+            // A member designator cannot name a type or an enumerator.
+            // Other uses of the same spelling may still require a definition.
+            if (Token.Kind == csyntax::TokenKind::Comment)
+              return;
+            if (Token.Kind != csyntax::TokenKind::Identifier) {
+              Member = Token.isPunctuator(".") || Token.isPunctuator("->");
+              return;
+            }
+            if (std::exchange(Member, false))
               return;
             // A function's declarator or direct call does not name a
             // record (entry() beside POSIX struct entry). Other uses of

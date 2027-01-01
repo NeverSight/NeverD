@@ -732,6 +732,8 @@ TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
     CEmitterOptions Options;
     Options.TheArch = Arch::X64;
     Options.RecordSourceName = [&](llvm::StringRef Tag) -> std::string {
+      // Only the containing record needs a type lookup for self->vtable.
+      EXPECT_NE(Tag, "vtable");
       if (Tag != "Box")
         return {};
       return Which == OtherSpecialization ? "fixture::Box<Other>"
