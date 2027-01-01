@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <capstone/capstone.h>
 #include <cstdint>
+#include <iterator>
 #include <string>
 
 namespace neverd {
@@ -856,6 +857,32 @@ bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
                      [](uint8_t V) { return V == 0xcc; });
 }
 
+// arch/x86/lib/atomic64_cx8_32.S: EBX is not a second argument. It
+// supplies both low halves of a locked self-compare/exchange. Preserve
+// the physical scratch value and the memory operation, including on a
+// compare hit; a plain load or a made-up expected value would not do.
+std::string i386LinuxECXFrame(const BinaryImage &Image, va_t Entry,
+                              llvm::StringRef Name) {
+  if (Name != "atomic64_read_cx8" || Image.Arch != Arch::X86 ||
+      !Image.isELF() || Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
+    return {};
+  constexpr uint8_t Read[] = {0x89, 0xd8, 0x89, 0xca, 0xf0, 0x0f, 0xc7, 0x09};
+  const auto *S = linked(Image, Entry);
+  if (!S || S->Name != Name || !S->IsFunc || S->Size <= sizeof(Read) ||
+      !Image.isCodeRange(Entry, S->Size) ||
+      Image.hasBytePatchIn(Entry, S->Size))
+    return {};
+  const auto *Code = Image.readVA(Entry, sizeof(Read));
+  if (!Code || !std::equal(std::begin(Read), std::end(Read), Code))
+    return {};
+  const auto Return =
+      physicalReturn(Image, Entry + sizeof(Read), S->Size - sizeof(Read));
+  if (Return.empty())
+    return {};
+  return "movl %ebx, %eax\n\tmovl %ecx, %edx\n\tlock cmpxchg8b (%ecx)\n\t" +
+         Return;
+}
+
 // The i386 variadic projection uses cdecl, even under -mregparm=3. Save
 // nonvolatile registers before loading the selector and the mandatory first
 // payload. Never read past the caller's argument list for a short operation.
@@ -890,6 +917,9 @@ static std::string i386XenFrame(llvm::StringRef Target) {
 
 std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
                                 llvm::StringRef Name) {
+  if (Image.Arch == Arch::X86)
+    if (auto Read = i386LinuxECXFrame(Image, Entry, Name); !Read.empty())
+      return Read;
   const bool Restore = Image.Arch == Arch::X86 && Name == "identity_mapped";
   const bool StackJump =
       Image.Arch == Arch::X64 && (Name == "__x86_indirect_its_thunk_rsp" ||

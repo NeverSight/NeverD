@@ -258,6 +258,7 @@ bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
 /// A single word in ECX is expressible as a one-parameter fastcall,
 /// not the first register of the kernel's regparm(3) convention.
+bool i386LinuxECXArgument(const FixedIntegerCallArguments &Arguments);
 bool i386LinuxECXArgument(const BinaryImage *Image, const MedOp &Op,
                           size_t Count);
 
@@ -309,6 +310,11 @@ void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 /// copy propagation can merge a literal with the same bits.
 void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
                                  MedFunc &Func);
+
+/// Keep a read cursor's bias on its index, not on the numeric address
+/// of the preceding object. Run after SSA and dead flag elimination.
+void bindI386LinuxReadCursors(const BinaryImage &Image, const LowFunc &Low,
+                              MedFunc &Func, llvm::function_ref<int()> NewId);
 
 /// Keep a passed one-past operand in its array when this direct call's
 /// original fields and its callee's forward walk identify the same range.

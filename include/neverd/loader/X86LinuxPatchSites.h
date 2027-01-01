@@ -150,6 +150,25 @@ struct X86LinuxPatchSites {
   std::optional<va_t> copySourceOwner(const BinaryImage &Image, va_t At,
                                       unsigned Size, va_t Target) const;
 
+  /// A retained i386 field names an assembly data label, not a sized
+  /// object. Only an independent indexed read of the same symbol can
+  /// anchor a biased read cursor there.
+  struct DataLabel {
+    va_t Base;
+    uint32_t Table, Symbol, NameOffset;
+    uint16_t Section;
+    bool operator==(const DataLabel &) const = default;
+  };
+  std::optional<DataLabel> indexedDataLabel(const BinaryImage &Image, va_t At,
+                                            unsigned Size, va_t Target) const;
+
+  /// A full text operand and a biased use of its first byte (amd64)
+  /// or the byte past its terminator (i386). Both need their own field.
+  std::optional<va_t> literalSuffixOwner(const BinaryImage &Image, va_t Start,
+                                         uint64_t Length, va_t Full,
+                                         unsigned FullSize, va_t Part,
+                                         unsigned PartSize) const;
+
   /// The instruction is inside a section with a retained, ordered table
   /// of relocations and none of its fields has an entry in that table.
   bool hasUnrelocatedInstruction(const BinaryImage &Image, va_t At,

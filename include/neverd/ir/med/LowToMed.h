@@ -441,6 +441,9 @@ private:
   /// x86/x86-64: merge a more-recent narrow partial write (AL/AH/AX/...) into a
   /// subsequent wider read of the parent register (LowToMedX86.cpp, Phase B2).
   void fixupPartialWritesX86(MedFunc &Func);
+  /// The ordered incoming words a linked i386 kernel source projection
+  /// can pass on even before a call names its register arguments.
+  llvm::ArrayRef<uint64_t> i386LinuxRegparmRegisters() const;
   /// Replace one byte region of an x86 register value without assuming the
   /// containing register fits in a uint64_t.  SUBBYTES keeps the unaffected
   /// prefix/suffix and CONCAT rebuilds the full value, so this is equally valid

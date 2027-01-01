@@ -678,6 +678,22 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
   return Owner;
 }
 
+bool ELFIndexedData::hasTablePrefix(va_t Begin, va_t Table,
+                                    uint64_t Size) const {
+  if (!Image.isELF() || Image.IsRelocatable || Begin >= Table || !Size ||
+      Size > InvalidVA - Table)
+    return false;
+  // A non-executable data section may share a load segment with code.
+  // Check the mapping as a whole and object boundaries on either side
+  // of the known split. Do not treat the prefix as a pointer slot.
+  const auto Prefix = Table - Begin;
+  return mappedBytes(Image, Begin, Prefix + Size, /*Immutable=*/false) &&
+         !Image.hasBytePatchIn(Begin, Prefix) &&
+         !hasConflictingFixups(Image, Begin, Prefix, /*Pointer=*/false) &&
+         !crossesObjectBoundary(Begin, Prefix) &&
+         !crossesObjectBoundary(Table, Size);
+}
+
 std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
                                                        va_t Address,
                                                        uint64_t Size,

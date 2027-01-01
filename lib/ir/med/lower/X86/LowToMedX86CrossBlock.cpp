@@ -367,7 +367,7 @@ static void findAccesses(const MedFunc &Func, PartlyWrittenRegisters &Registers,
 /// (return_contract::selectsShiftedReturnAcrossJoins).
 static void settleReads(const MedFunc &Func, const BlockWays &Ways,
                         PartlyWrittenRegister &Register, bool IsParameter,
-                        bool IsJoined) {
+                        bool IsJoined, bool KernelRegparm) {
   /// Which bytes on some way hold what the function was entered with, what a
   /// call or the exception runtime left there, what a write of the whole
   /// register did, and what ways brought that meet behind such a write.
@@ -408,6 +408,10 @@ static void settleReads(const MedFunc &Func, const BlockWays &Ways,
       switch (Access.What) {
       case RegisterAccess::Kind::Read:
         IsParameter |= (Now.Entered & Access.Bytes & 1) != 0;
+        // A read of AH, DH or CH can be the only use of the incoming
+        // argument before its updated word reaches an unnamed call.
+        if (KernelRegparm && Access.Bytes == RegisterBytes{1, 1}.set())
+          IsParameter |= (Now.Entered & Access.Bytes) != 0;
         [[fallthrough]];
       case RegisterAccess::Kind::Argument:
       case RegisterAccess::Kind::Result:
@@ -502,6 +506,13 @@ static void findWiderReads(const BlockWays &Ways,
   }
 }
 
+llvm::ArrayRef<uint64_t> LowToMedConverter::i386LinuxRegparmRegisters() const {
+  if (TargetArch == Arch::X86 && LinuxCalls && SourceReturnProjectionEnabled)
+    if (const auto *CC = callArgumentConvention(TargetArch, TargetFormat))
+      return CC->AlternateRegisterOrder;
+  return {};
+}
+
 // Phase B2x. A partial write whose bytes a wider read may take, in another
 // block, in the next round of a loop or without an operand, also writes the
 // whole register: the register with its bytes spliced in.
@@ -515,13 +526,14 @@ LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
   if (Registers.empty())
     return SplicedViews;
   UnnamedReads Unnamed;
-  const CallArgumentConvention *Convention =
-      callArgumentConvention(TargetArch, TargetFormat);
   // An ordinary i386 call uses the stack unless its registers are
-  // described. Linux kernel calls can acquire their regparm operands
-  // after SSA, in particular when all three registers precede a push.
-  if (!Convention || !Convention->RegparmOnlyForInternalCalls ||
-      (LinuxCalls && SourceReturnProjectionEnabled))
+  // described. A kernel call can acquire its operands after SSA. Use
+  // its regparm order, not the two-register fastcall order.
+  const auto Regparm = i386LinuxRegparmRegisters();
+  if (!Regparm.empty())
+    Unnamed.Arguments = Regparm;
+  else if (const auto *CC = callArgumentConvention(TargetArch, TargetFormat);
+           !CC || !CC->RegparmOnlyForInternalCalls)
     Unnamed.Arguments = TRI.integerArgumentLayout(TargetFormat).Registers;
   if (const uint64_t Second = secondIntegerResultRegister(TRI))
     Unnamed.SecondResult = Second;
@@ -555,7 +567,7 @@ LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
         Write.ReadWider = true;
     } else {
       settleReads(Func, Ways, Register, llvm::is_contained(Parameters, Offset),
-                  TRI.isGeneralReg(Offset));
+                  TRI.isGeneralReg(Offset), !Regparm.empty());
       if (Has([](const RegisterAccess &Access) {
             return Access.What == RegisterAccess::Kind::Read && Access.Views;
           }))

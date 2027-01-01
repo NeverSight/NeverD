@@ -23267,6 +23267,13 @@ regparm prefix would place the pointer in EAX. When the fixed MedIR
 signature proves this single ECX carrier on a direct call, both C views
 declare the external helper with one 32-bit fastcall parameter. This
 does not change the kernel's default calling convention.
+When the selection also contains the linked CX8 read helper, its
+definition takes the same ECX word. Both pairs in its locked CMPXCHG8B
+contain ECX:EBX. EBX is physical scratch, not a second parameter.
+Retain the register copies, locked memory access and original return
+as one native entry only after proving the whole unpatched sequence.
+The symbol alone does not justify this body or a plain load.
+
 A synthetic continuation to an inner i386 register jump forwards the
 physical jump register without moving the caller's regparm arguments.
 Some assembly entries cannot use a C prologue at all. In the source
@@ -23736,17 +23743,35 @@ only an isolated code relocation naming that exact base moves. Neither
 the spacing of the fields nor an equal integer establishes another pointer.
 The fields remain writable and are loaded at run time.
 
-An isolated interior string reference in a writable object proves only
-its own initializer. Likewise, a complete run of string pointers followed
-by one verified null word in read-only storage can supply the initializers
-for the linked fields, not a pointer relocation for the terminator or a
-bound for an indexed load.
+An isolated run of adjacent interior string references in a writable
+object proves only those initializers. A read-only table can start each
+fixed-size row with a name and end it with scalars, or contain a complete
+run of string pointers followed by one verified null word. Check the whole
+extent and each relocation; neither case gives the other words pointer
+relocations or supplies a bound for an indexed load.
 
 A field can point to a name stored in writable data. For an i386
 section-relative initializer, require an independent named object with
 complete file-backed bytes, no overlapping field and the terminator at
 the object's end. HighC references the writable object, not a copy of
 its initial characters.
+
+An i386 assembly table can have a label but no symbol size. When an
+indexed read names that exact label, a second retained REL against the
+same symbol can start a read cursor before or after it. Check both
+instruction fields and follow the actual flat loads through SSA copies
+and loop joins. In MedIR add the bias to the index at machine width and
+keep the table base separate: the bytes at a negative displacement can
+belong to a different object. Neither the bias nor a matching integer
+establishes a table extent.
+
+For a partial text transfer, pair the two calls by their direct target,
+source literal and length. The source on the short arm must be the same
+literal plus the full count less the count passed to the callee. Check
+both linked fields and the terminating byte. On i386 the second field
+can name the byte after that terminator; move the count difference to
+the index in MedIR so a neighboring string cannot own the subtraction.
+On amd64 keep the sign extension of the 32-bit difference.
 
 A pooled one-character string may end just before another literal. Its
 first two bytes alone do not decide between a byte string and a wide
@@ -24352,10 +24377,13 @@ the I/O or extend the outgoing stack scan. The linked Linux
 flags and returns void, whether or not its body was selected.
 Merge partial register writes into the call's inputs before discarding
 clobbered writes. In an i386 Linux source projection, a regparm call
-with a stack suffix can acquire its operands after SSA. Until then,
-keep the byte updates that reach a possible argument across a branch,
-without changing an explicit signature. A full overwrite ends the
-dependency. A byte written before a void call must not become part
+with a stack suffix can acquire its operands after SSA. Use EAX, EDX,
+ECX in that order, not the fastcall pair. Reading DH alone can establish
+an incoming argument. A write to DL on one branch still leaves the
+upper bytes of EDX live when the call takes the word. Preserve those
+bytes through the join without inventing a register argument for an
+ordinary cdecl caller or changing an explicit signature. A full overwrite
+ends the dependency. A byte written before a void call must not become part
 of a return value after it. In LLVMC, forwarding a frame load to a saved
 call result keeps the result live even if its only IR use was the store.
 
@@ -32908,10 +32936,13 @@ the source bitmap pointer: passing its address and reading it in the body
 are distinct facts. For a direct call to an omitted definition, LLVMC can
 use the exact entry's authenticated void result and fixed integer or pointer
 parameters. The same declaration controls the argument conversions. Every
-selected call must fit and none may read a machine result. A name or an
-unused return register alone does not establish a void declaration.
+selected call must match the declaration's function type and carrier widths,
+and none may read a machine result. An omitted body cannot prove that a
+wider input's upper bits are unused. A name or an unused return register
+alone does not establish a void declaration.
 
 The boot initializer `sve_init_vq_map` takes no arguments and returns void.
+This rule applies only to the exact entry, not a clone or PI alias.
 It probes the global bitmap and copies it to the partial map. The copy's
 destination in X0 is not a result of the initializer. The later
 `vec_init_vq_map` has a different interface. The KVM timer run update takes
@@ -37774,6 +37805,21 @@ Canonical `RDMSR` recovery requires the lifter’s `Complete` undefined-output a
 The shared OR builder can discard an XOR operand when the accumulated constant covers every bit that any XOR arm could set. This bounded proof inspects constants, explicit AND masks, and complements of OR expressions with a constant arm; it leaves deeper sources untouched. Full-width mask words and inspected terms share the existing subset budget. Unknown or uncovered bits and exhausted work retain the exact expression.
 
 ## Image storage reached through advancing cursors
+
+HighC keeps the base of an indexed memory operand in the table's storage
+even when an integer view wraps the sum. Only that use names the backing:
+the field can begin with a sequence of printable bytes and a zero without
+limiting reads of later records. The view and the index keep their original
+widths.
+
+An upper clamp on a signed subscript need not exclude a negative fallback.
+For a word read from a linked ELF table, HighC follows the selected values
+and their full-width assignments, not the condition. When a negative arm
+reaches mapped bytes in the gap before the symbol, the backing includes
+those bytes without enlarging the symbol. The gap and the table must share
+one section. An intervening symbol, a relocation or a patch in the gap
+prevents the extension. This is storage evidence, not a bound on all inputs;
+the emitted index and the load stay intact.
 
 HighC follows pointer-width assignments, copies and addition/subtraction from ordinary memory operands to image-address constants. Loop backedges retain the complete object supplied by the existing symbol/section owner and its alignment residue. This function-local storage dependency walk does not substitute pointer values, prove dereference validity or follow loaded pointers and narrowing conversions. Direct bounded indexed accesses keep their existing extent proof.
 

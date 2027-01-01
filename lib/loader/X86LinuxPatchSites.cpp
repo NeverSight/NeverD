@@ -365,9 +365,32 @@ bool namedWritableText(const BinaryImage &Image, const LinkedRecordIndex &Index,
          strings::detail::textASCIIPrefix(Bytes, Length) == Length - 1;
 }
 
-// A table may consist entirely of string pointers or pair each one
-// with flags or counters. Require a complete series of independently
-// proved REL fields. Spacing never supplies a missing relocation.
+// Every field needs its own REL and bounded text. Spacing cannot supply a
+// missing relocation or turn the intervening scalar bytes into pointers.
+bool linkedStringFields(const BinaryImage &Image,
+                        const X86LinuxPatchSites &Sites, const Section &Rodata,
+                        const LinkedRecordIndex &Index,
+                        llvm::ArrayRef<RelocationEntry> Fields,
+                        llvm::ArrayRef<AbsolutePointerRelocation> Slots,
+                        uint64_t Step) {
+  if (Slots.empty() || Slots.size() != Fields.size() ||
+      Index.RodataFields.empty())
+    return false;
+  const auto SectionIndex = Fields.front().ELF->Symbol->SectionIndex;
+  va_t Expected = Slots.front().SlotVA;
+  for (const auto &[R, Slot] : llvm::zip(Fields, Slots)) {
+    const auto &Sym = *R.ELF->Symbol;
+    if (Slot.SlotVA != Expected || Sym.Size ||
+        Sym.SectionIndex != SectionIndex ||
+        !linkedStringBytes(Image, Sites, Rodata, Index, Slot.TargetVA))
+      return false;
+    Expected += Step;
+  }
+  return true;
+}
+
+// A complete table consists of string pointers or ends each row with
+// one. Interior fields alone give no such bound for indexed loads.
 bool linkedStringSequence(const BinaryImage &Image,
                           const X86LinuxPatchSites &Sites,
                           const Section &Rodata, const LinkedRecordIndex &Index,
@@ -375,23 +398,11 @@ bool linkedStringSequence(const BinaryImage &Image,
                           llvm::ArrayRef<RelocationEntry> Fields,
                           llvm::ArrayRef<AbsolutePointerRelocation> Slots) {
   const unsigned Word = Image.getPointerSize();
-  if (Slots.size() < 2 || Slots.size() != Fields.size() ||
-      Index.RodataFields.empty() || Slots.back().SlotVA - Start != Size - Word)
+  if (Slots.size() < 2 || Slots.back().SlotVA - Start != Size - Word)
     return false;
   const auto Step = Slots.front().SlotVA - Start + Word;
-  if (Step != Word && Step < 2 * Word)
-    return false;
-  const auto SectionIndex = Fields.front().ELF->Symbol->SectionIndex;
-  va_t Previous = Start;
-  for (const auto &[R, Slot] : llvm::zip(Fields, Slots)) {
-    const auto &Sym = *R.ELF->Symbol;
-    if (Slot.SlotVA + Word - Previous != Step || Sym.Size ||
-        Sym.SectionIndex != SectionIndex ||
-        !linkedStringBytes(Image, Sites, Rodata, Index, Slot.TargetVA))
-      return false;
-    Previous = Slot.SlotVA + Word;
-  }
-  return true;
+  return (Step == Word || Step >= 2 * Word) &&
+         linkedStringFields(Image, Sites, Rodata, Index, Fields, Slots, Step);
 }
 
 // A writable dispatch record can also point at object members. In a
@@ -518,7 +529,7 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
     const auto Begin = It;
     // A leading scalar distinguishes a mixed record from an incomplete
     // pointer array. A record starting with a pointer needs a callback
-    // or a complete sequence of strings followed by one verified NULL.
+    // or a complete series of names with scalars or a NULL terminator.
     const auto FirstText = Literals.size();
     const auto FirstNamed = NamedChildren.size();
     MemberFields.clear();
@@ -677,6 +688,14 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
         for (const auto &Slot : Text)
           if (linkedStringBytes(Image, Sites, *Rodata, Index, Slot.TargetVA))
             NoteString(Slot);
+      } else if (Sparse && Text.size() >= 2 && Text.front().SlotVA == Start &&
+                 Size % Text.size() == 0 && Size / Text.size() >= 2 * Word &&
+                 fileBackedRecord(Image, *Rodata, Start, Size) &&
+                 linkedStringFields(Image, Sites, *Rodata, Index, {Begin, It},
+                                    Text, Size / Text.size())) {
+        // Each row starts with a name. Its remaining words are not slots.
+        for (const auto &Slot : Text)
+          NoteString(Slot);
       } else if (Sparse && Text.size() >= 2 &&
                  Size == (Text.size() + 1) * Word &&
                  fileBackedRecord(Image, *Rodata, Start, Size) &&
@@ -712,14 +731,14 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
         Index.StringTableTargets.try_emplace(Start,
                                              Begin->ELF->Symbol->SectionIndex);
       } else {
-        // A single interior reference in writable storage proves only
-        // its own initializer, not the layout of the surrounding bytes.
-        if (Intact && It - Begin == 1 && !Index.RodataFields.empty() &&
-            !Begin->ELF->Symbol->Size && Begin->Address - Start >= Word &&
-            Begin->Address - Start < Size - Word &&
-            linkedStringBytes(Image, Sites, *Rodata, Index,
-                              Slots.front().TargetVA))
-          NoteString(Slots.front());
+        // Adjacent interior names in writable storage prove only their
+        // own initializers, not the layout of the surrounding bytes.
+        if (Intact && Slots.front().SlotVA - Start >= Word &&
+            Slots.back().SlotVA - Start < Size - Word &&
+            linkedStringFields(Image, Sites, *Rodata, Index, {Begin, It}, Slots,
+                               Word))
+          for (const auto &Slot : Slots)
+            NoteString(Slot);
         DataSlots.resize(First);
       }
     }
@@ -2511,6 +2530,76 @@ retainedImmediate(const BinaryImage &Image, const X86LinuxPatchSites &Sites,
   if (Linked != Target)
     return {};
   return Fields.drop_front(It - Fields.begin());
+}
+
+std::optional<X86LinuxPatchSites::DataLabel>
+X86LinuxPatchSites::indexedDataLabel(const BinaryImage &Image, va_t At,
+                                     unsigned Size, va_t Target) const {
+  if (Image.Arch != Arch::X86 || Image.IsRelocatable ||
+      !Image.LoadsAtLinkAddress)
+    return std::nullopt;
+  const auto Fields = retainedImmediate(Image, *this, At, Size, 4, Target);
+  if (Fields.empty())
+    return std::nullopt;
+  const auto &R = Fields.front();
+  const auto &S = *R.ELF->Symbol;
+  if (!R.SymbolIndex || !S.TableSectionIndex || S.Size || !S.isDefined() ||
+      S.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
+      S.Binding != llvm::ELF::STB_GLOBAL || S.Type != llvm::ELF::STT_NOTYPE ||
+      !S.Name || S.Name->empty())
+    return std::nullopt;
+  // REL stores S + A, which can precede S. Check the actual interval,
+  // without treating the distance to the label as an object size.
+  const auto *Data = Image.getSectionFor(S.Value);
+  const auto Begin = std::min(S.Value, Target);
+  const auto Length = std::max(S.Value, Target) - Begin + 1;
+  if (!Data || Data->Name != ".rodata" || !Data->isReadable() ||
+      Data->isExecutable() || !Data->contains(Target) ||
+      !fileBackedRecord(Image, *Data, Begin, Length) ||
+      !isX86LinuxLogData(Image, Begin, Length))
+    return std::nullopt;
+  return DataLabel{S.Value, S.TableSectionIndex, R.SymbolIndex, S.NameOffset,
+                   S.SectionIndex};
+}
+
+std::optional<va_t> X86LinuxPatchSites::literalSuffixOwner(
+    const BinaryImage &Image, va_t Start, uint64_t Length, va_t Full,
+    unsigned FullSize, va_t Part, unsigned PartSize) const {
+  const bool Wide = Image.Arch == Arch::X64;
+  if (Full == Part || Length < 2 || Length > limits::kMaxStringScanLen ||
+      Length > InvalidVA - Start || !isX86LinuxLogData(Image, Start, Length))
+    return std::nullopt;
+  const auto *Data = Image.getSectionFor(Start);
+  if (!Data || Data->Name != ".rodata" || !Data->isReadable() ||
+      Data->isExecutable() || !Data->contains(Start + Length - 1) ||
+      !fileBackedRecord(Image, *Data, Start, Length))
+    return std::nullopt;
+  const auto *Text = Image.readVA(Start, Length);
+  if (!Text || Text[Length - 1] ||
+      strings::detail::textASCIIPrefix(Text, Length) != Length - 1)
+    return std::nullopt;
+  const auto Base = retainedImmediate(Image, *this, Full, FullSize, 4, Start);
+  const auto Tail = retainedImmediate(Image, *this, Part, PartSize, 4,
+                                      Wide ? Start : Start + Length);
+  if (Base.empty() || Tail.empty())
+    return std::nullopt;
+  const auto &A = *Base.front().ELF->Symbol;
+  const auto &B = *Tail.front().ELF->Symbol;
+  if (A.Type != llvm::ELF::STT_SECTION || A.Value != Data->VA ||
+      !A.isDefined() || A.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
+      A.SectionIndex != B.SectionIndex || A.Size || B.Size)
+    return std::nullopt;
+  if (Wide) {
+    if (B.Type != llvm::ELF::STT_SECTION || B.Value != A.Value ||
+        Base.front().Addend < 0 || Base.front().Addend != Tail.front().Addend ||
+        uint64_t(Base.front().Addend) != Start - Data->VA)
+      return std::nullopt;
+  } else if (B.Type != llvm::ELF::STT_NOTYPE ||
+             B.Binding != llvm::ELF::STB_LOCAL || B.Value != Start || !B.Name ||
+             B.Name->empty()) {
+    return std::nullopt;
+  }
+  return Data->VA;
 }
 
 std::optional<va_t>

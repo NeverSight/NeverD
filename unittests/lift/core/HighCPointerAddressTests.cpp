@@ -1962,13 +1962,118 @@ struct UnnamedSection {
     llvm::raw_string_ostream OS(Source);
     CEmitterOptions Options;
     Options.TheArch = Arch::X64;
-    Options.Format = BinaryFormat::COFF;
+    Options.Format = Img.Format;
     Options.Image = &Img;
     EXPECT_TRUE(HighCEmitter().emit(Funcs, OS, Options));
     OS.flush();
     return Source;
   }
 };
+
+TEST(HighCPointerAddresses, IndexedFieldsKeepTheWholeTablePastAnEmbeddedNul) {
+  // Three-byte records. The low bytes of the first record look like a
+  // string, but both loads also reach the same fields of later records.
+  UnnamedSection Data;
+  auto &Bytes = Data.Img.Segments.front().Data;
+  Bytes[0] = 0;
+  Bytes[1] = 'o';
+  Bytes[2] = 'k';
+  Bytes[3] = 0;
+  HighFunc Pick = Data.function("read_pair");
+  const auto Field = [&](unsigned Offset) {
+    auto Sum = HighExpr::makeBinop(
+        NdOp::INT_ADD, parameter(0, Data.Word),
+        HighExpr::makeConst(Data.Base + Offset, Data.Word->Size));
+    Sum->Type = NdType::makeInt(Data.Word->Size, true);
+    auto Address = HighExpr::makeBitCast(std::move(Sum), Data.Word);
+    auto Load = HighExpr::makeLoad(std::move(Address), Data.Byte);
+    auto Value = HighExpr::makeUnary(NdOp::INT_ZEXT, std::move(Load));
+    Value->Type = Data.Result;
+    return Value;
+  };
+  auto High =
+      HighExpr::makeBinop(NdOp::INT_LEFT, Field(1), HighExpr::makeConst(8, 4));
+  High->Type = Data.Result;
+  auto Pair = HighExpr::makeBinop(NdOp::INT_OR, std::move(High), Field(2));
+  Pair->Type = Data.Result;
+  returnValue(Pick, std::move(Pair));
+  const auto Source = Data.emit({Pick});
+  ASSERT_EQ(Source.find("\"ok\""), std::string::npos) << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  if (read_pair(0) != 0x6f6b) return 1;
+  for (unsigned i = 3; i < 62; i += 3)
+    if (read_pair(i) != ((3 * i + 4) << 8 | (3 * i + 7))) return 2;
+  return 0;
+}
+)c");
+}
+
+TEST(HighCPointerAddresses, SelectedNegativeIndexKeepsThePrecedingImageWord) {
+  UnnamedSection Data;
+  Data.Img.Format = BinaryFormat::ELF;
+  auto &Segment = Data.Img.Segments.front();
+  auto &Section = Data.Img.Sections.front();
+  Segment.FileSz = Section.FileSz = Segment.Size;
+  Segment.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Section.Type = llvm::ELF::SHT_PROGBITS;
+  Section.Name = ".rodata";
+  const va_t Table = Data.Base + 32;
+  Data.Img.Symbols.push_back({"values", Table, 16, false});
+  const auto Read = [&](uint64_t Fallback) {
+    HighFunc F = Data.function("pick");
+    F.ReturnType = Data.Word;
+    const auto Index = Data.temporary(4);
+    const auto Select = [&](ExprPtr Condition, ExprPtr Yes, ExprPtr No) {
+      auto E = HighExpr::makeBinop(NdOp::SELECT, std::move(Condition),
+                                   std::move(Yes));
+      E->Operands.push_back(std::move(No));
+      E->Type = Data.Word;
+      return E;
+    };
+    auto IfZero = HighExpr::makeBinop(NdOp::INT_EQUAL, parameter(0, Data.Word),
+                                      HighExpr::makeConst(0, 8));
+    auto Choice = Select(std::move(IfZero), HighExpr::makeConst(Fallback, 8),
+                         parameter(0, Data.Word));
+    F.Body.push_back(Data.assign(Index, Data.Word, std::move(Choice)));
+    auto Test = HighExpr::makeBinop(NdOp::INT_SLESS, HighExpr::makeConst(1, 8),
+                                    HighExpr::makeVar(Index, Data.Word));
+    auto Clamp = Select(std::move(Test), HighExpr::makeConst(1, 8),
+                        HighExpr::makeVar(Index, Data.Word));
+    auto Scale = HighExpr::makeBinop(NdOp::INT_MULT, std::move(Clamp),
+                                     HighExpr::makeConst(8, 8));
+    Scale->Type = Data.Word;
+    auto Address = HighExpr::makeBinop(
+        NdOp::INT_ADD, std::move(Scale),
+        HighExpr::makeConst(Table, 8, ConstantAddressProvenance::DataAddress));
+    Address->Type = Data.Word;
+    returnValue(F, HighExpr::makeLoad(
+                       HighExpr::makeBitCast(std::move(Address), Data.Word),
+                       Data.Word));
+    return Data.emit({F});
+  };
+  // A negative fallback remains negative through a signed upper clamp.
+  // The earlier word is not an element of the named array.
+  const auto Source = Read(uint64_t(-2));
+  ASSERT_NE(Source.find("0x140003810 .. 0x140003830"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return pick(0) == 0x4643403d3a373431ULL &&
+         pick(4) == 0x8e8b8885827f7c79ULL ? 0 : 1;
+}
+)c");
+  const auto Ordinary = Read(0);
+  EXPECT_NE(Ordinary.find("0x140003820 .. 0x140003830"), std::string::npos)
+      << Ordinary;
+  // No read before the section can be incorporated into this backing.
+  const auto Outside = Read(uint64_t(-5));
+  EXPECT_EQ(Outside.find("0x1400037F8 .."), std::string::npos) << Outside;
+  Data.Img.Symbols.push_back({"other", Table - 8, 8, false});
+  const auto AcrossObject = Read(uint64_t(-2));
+  EXPECT_EQ(AcrossObject.find("0x140003810 .. 0x140003830"), std::string::npos)
+      << AcrossObject;
+}
 
 TEST(HighCPointerAddresses, ProvenIndexesBoundTablesNoSymbolSizes) {
   // Each function reads a table through an index whose form proves how far

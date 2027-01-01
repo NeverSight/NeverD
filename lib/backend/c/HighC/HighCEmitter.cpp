@@ -4848,6 +4848,60 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         TextUses.push_back(E->Operands[2].get());
       }
     }
+    // A selected array subscript can be a negative sentinel. Keep the
+    // actual bytes reached on that arm, not a fabricated element zero.
+    // This is a storage dependency, not a lower bound on other indices.
+    const auto ObserveSelectedWord = [&](const HighExpr &Base,
+                                         const HighExpr &Offset) {
+      if (!isImageCursorBase(Base) || !Base.Type ||
+          Base.Type->Size != PointerBytes || Offset.Kind != ExprKind::BinOp ||
+          Offset.Op != NdOp::INT_MULT || Offset.Operands.size() != 2 ||
+          !Offset.Operands[0] || !Offset.Operands[1])
+        return;
+      const HighExpr *Index = Offset.Operands[0].get();
+      const HighExpr *Scale = Offset.Operands[1].get();
+      if (Index->Kind == ExprKind::Const)
+        std::swap(Index, Scale);
+      if (Scale->Kind != ExprKind::Const || Scale->ConstVal != PointerBytes ||
+          Index->Kind != ExprKind::BinOp || Index->Op != NdOp::SELECT)
+        return;
+      llvm::SmallVector<const HighExpr *, 4> Work{Index};
+      HighExprSet Visited;
+      VarKeySet Read;
+      while (!Work.empty()) {
+        const HighExpr *E = Work.pop_back_val();
+        if (!E || !E->Type || E->Type->Size != PointerBytes ||
+            !Visited.insert(E).second)
+          continue;
+        if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+          const auto Key = varKey(E->Var);
+          if (!Read.insert(Key).second || WrittenOtherwise.count(Key))
+            continue;
+          if (auto It = Definitions.find(Key); It != Definitions.end())
+            Work.append(It->second.begin(), It->second.end());
+        } else if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
+                   E->Operands.size() == 3) {
+          Work.push_back(E->Operands[1].get());
+          Work.push_back(E->Operands[2].get());
+        } else if ((E->Kind == ExprKind::Cast ||
+                    E->Kind == ExprKind::BitCast) &&
+                   E->Operands.size() == 1) {
+          Work.push_back(E->Operands[0].get());
+        } else if (E->Kind == ExprKind::Const &&
+                   (E->ConstProvenance == ConstantAddressProvenance::Scalar ||
+                    E->ConstProvenance == ConstantAddressProvenance::Unknown)) {
+          const uint64_t Back =
+              (uint64_t{0} - E->ConstVal) &
+              llvm::maskTrailingOnes<uint64_t>(8 * PointerBytes);
+          if (Back && Back < (uint64_t{1} << (8 * PointerBytes - 1)) &&
+              Back <= limits::kMaxSingleGlobalEmbedLen / PointerBytes &&
+              Back * PointerBytes <= Base.ConstVal)
+            Facts.Displaced.push_back({Base.ConstVal,
+                                       Base.ConstVal - Back * PointerBytes,
+                                       PointerBytes, false});
+        }
+      }
+    };
     // A displacement at a load or store can step from one named object
     // into another. Also see the increment when the address is a copy of
     // the updated cursor. Only a single constant start and constant moves
@@ -4856,8 +4910,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     auto ObserveStep = [&](const Use &At, const HighExpr &Base,
                            const HighExpr &Offset, NdOp Op) {
       if (At.Moved || !At.Bytes || At.Reason == Purpose::RetainedAccess ||
-          !Opts.Image->isELF() || Opts.Image->IsRelocatable ||
-          Base.Kind != ExprKind::Var || Offset.Kind != ExprKind::Const ||
+          !Opts.Image->isELF() || Opts.Image->IsRelocatable)
+        return;
+      if (Op == NdOp::INT_ADD && !At.Written && At.Bytes == PointerBytes &&
+          At.Reason == Purpose::Cursor && Offset.Type &&
+          Offset.Type->Size == PointerBytes)
+        ObserveSelectedWord(Base, Offset);
+      if (Base.Kind != ExprKind::Var || Offset.Kind != ExprKind::Const ||
           !Offset.ConstVal || !Offset.Type ||
           Offset.Type->Size != PointerBytes ||
           isAddressProvenance(Offset.ConstProvenance))
@@ -5908,6 +5967,26 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       return;
     auto A = sizedObjectAt(Access.Start);
     auto B = sizedObjectAt(Access.Address);
+    // A negative index may land in the gap before a named object. Join
+    // that span only if it is mapped in the same section, with no symbol
+    // boundary or relocation in the intervening bytes. The symbol keeps
+    // its own size; only the emitted backing starts earlier.
+    if (A && !B && A->first == Access.Start && !Access.Written &&
+        Access.Address < Access.Start) {
+      const auto Prefix = Access.Start - Access.Address;
+      if (Access.Bytes > Prefix || Prefix > limits::kMaxSingleGlobalEmbedLen ||
+          A->second > limits::kMaxSingleGlobalEmbedLen - Prefix)
+        return;
+      const auto &Starts = dataObjects().DataSymbolStarts;
+      if (std::binary_search(Starts.begin(), Starts.end(), Access.Address) ||
+          !CursorData.hasTablePrefix(Access.Address, Access.Start, A->second))
+        return;
+      ImageObject &Span = ImageObjects[Access.Address];
+      Span.IndexedBytes = std::max(Span.IndexedBytes, Prefix + A->second);
+      Span.AlignedBytes = std::max<uint16_t>(Span.AlignedBytes,
+                                             limits::kMaxEmbeddedDataAlignment);
+      return;
+    }
     if (!A || !B || A->first == B->first ||
         Access.Bytes > B->second - (Access.Address - B->first))
       return;

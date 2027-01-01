@@ -64,6 +64,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86CompactShape.h"
 #include "neverd/ir/med/X86/X86FourSourceShape.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
@@ -900,6 +901,12 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
       ParamTypes.size() == Func.Params.size())
     LLVMFunc->addFnAttr(LLVMSourceI386Regparm,
                         std::to_string(*Func.I386Regparm));
+  else if (TargetArch == Arch::X86 && PreserveUnknownSourceValues && Img &&
+           !Func.SourceTypeHint && !Func.AnalystStackFrame &&
+           !Func.IsVariadic && ParamTypes.size() == 1 &&
+           ParamTypes.front()->isIntegerTy(32) &&
+           !i386LinuxECXFrame(*Img, Func.Entry, Func.Name).empty())
+    LLVMFunc->addFnAttr(LLVMSourceI386ECXArgument);
   if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
       Func.SourceTypeHint && Func.ReturnType &&
       Func.ReturnType->Kind == NdTypeKind::Int && Func.ReturnType->IsSigned &&

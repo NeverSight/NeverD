@@ -2798,6 +2798,9 @@ public:
   /// FS/GS operands are offsets, not addresses in the flat image. Only the
   /// arithmetic producing the offset inherits this context.
   bool InSegmentOffset = false;
+  /// The table address in the memory operand being printed, not other
+  /// uses of the same constant (including a text argument).
+  const HighExpr *IndexedAddressOperand = nullptr;
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;

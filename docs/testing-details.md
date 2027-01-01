@@ -10040,6 +10040,18 @@ For a linked array of pointers to unnamed strings, move both targets
 and dereference each element. Check i386 REL and amd64 RELA separately.
 Reject a missing endpoint, an unrelocated nonzero word, duplicate
 fields, patched bytes, wrong owners or types and conflicting addends.
+For i386 records, check adjacent interior names in writable storage and
+a leading name followed by two scalars in every read-only row. Keep an
+unrelocated scalar equal to a name address. Neither the scalar nor the
+record as a whole gets a pointer relocation, and writable loads stay live.
+For a table with a zero-sized assembly label, check both biased read
+cursors against the relocated indexed read. Put a different object
+immediately before the label. Remove the read, change either symbol
+index or use the sums as integers: none proves the cursor's base.
+Test full and short transfers to the same reader on i386 and amd64.
+Place another string at the end of the source. Check the short arm for
+zero, intermediate and complete lengths after moving the data. Alter
+either relocation, length or terminator to reject an unproved pairing.
 For a sparse flag-name table, test both the populated entries and an
 interior null slot. Pass its base through a register and read the
 strings in the callee; the bytes of the pointer array itself can look
@@ -10100,7 +10112,12 @@ Run the i386 pair and forwarded-high-word controls alongside this case.
 
 Compile i386 callers with `-mregparm=3`. Execute the original atomic64
 read helper with distinct EAX and ECX inputs, without a register shim;
-compare both return words. For set and exchange, compile all three C
+compare both return words. Repeat with the caller and the CX8 read
+helper in the same selection and call the recompiled helper directly.
+Exercise both outcomes of the locked comparison with distinct EBX
+values. Check the address and the surrounding bytes, including when
+the comparison succeeds. A patched site or a different source for EDX
+must not select the physical read entry. For set and exchange, compile all three C
 projections at O0 and O2, link to the original helper body and compare
 ESI, EBX and ECX at the call, the destination bytes, saved registers
 and the exchange return pair. Include differing accumulator and memory
@@ -19457,8 +19474,9 @@ Compare the specialized SVE bitmap probe with a live bitmap pointer,
 a length reader that consumes X0 and a similarly named routine. Select
 the probe and its caller separately in the raw Image and relocated ELF.
 Keep the probe and the copy in the boot initializer. Check the same
-instructions under another name so that only the initializer drops the
-copy's result.
+instructions under another name and a PI alias so that only the initializer
+drops the copy's result. For omitted local void definitions, reject wider
+carriers and a live result from a second, differently typed call.
 Keep the timer predicate and its guarded effect in the void run update.
 Pass 32-bit DRM coefficients and the mixed-width Bluetooth suffix in
 eight-byte slots, leaving the padding unwritten. Verify the signedness,
@@ -31911,6 +31929,11 @@ and executes its emitted C against 100,000 inputs at O0/O2. Run
 `NeverDSymbolicTests` and `NeverDHighSymSimplifyTests` for this mask owner.
 
 ## Image storage reached through advancing cursors
+
+`HighCPointerAddresses.IndexedFieldsKeepTheWholeTablePastAnEmbeddedNul`
+compiles and runs reads of two interior bytes at a three-byte stride. A
+word-sized bit cast wraps each address sum; a string ending in the next
+record must not replace either field.
 
 `CImageObjects.AdvancingCursorsKeepTheWholeMutableImageObject` executes forward/backward cursor loops, intermediate copies, same-width casts and read/write or store-only paths for COFF/ELF/Mach-O at O0/O2 with ASan/UBSan. `CursorStorageNeedsAnAddressPreservingMemoryPath` rejects scalar constants, loaded pointers, narrowing conversions and arithmetic without a memory consumer; `DirectBoundedTablesKeepTheirExtent` retains the bounded direct-index path. Build `NeverDLiftTests`, then run `ctest --test-dir build-release -R '^CImageObjects[.]' --output-on-failure --parallel 4`.
 

@@ -186,6 +186,10 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   // with a global. Only the probe's own body establishes that variant.
   if (Name == "sve_probe_vqs")
     return ABI::SVEProbeVQs;
+  // arch/arm64/kernel/fpsimd.c: the boot initializer, not a PI alias or a
+  // derived entry, takes and returns nothing. X0 can be the copy destination.
+  if (Name == "sve_init_vq_map")
+    return ABI::NullaryVoidHook;
   // Only the original helpers have these fixed input bounds. In
   // particular, do not apply them to a clone or a PI alias.
   if (Name == "current_alloc_flags")
@@ -422,9 +426,6 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       {"__sve_save_state", ABI::SVEStatePair},
       {"__sve_restore_state", ABI::SVEStatePair},
       {"sve_load_from_fpsimd_state", ABI::SVELoadFromFPSIMD},
-      // arch/arm64/kernel/fpsimd.c: bitmap_copy can leave its destination
-      // in X0. The boot initializer takes and returns nothing.
-      {"sve_init_vq_map", ABI::NullaryVoidHook},
       {"sve_get_vl", ABI::UnsignedFunction},
       {"sme_get_vl", ABI::UnsignedFunction},
       {"sve_set_vq", ABI::SetVectorQuads},

@@ -34,6 +34,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -874,8 +875,12 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (auto Store = userStore(Image, S))
     return Store;
   auto Atomic = Name;
-  if (Atomic.consume_front("atomic64_"))
-    return atomic64Call(Atomic, Pair);
+  if (Atomic.consume_front("atomic64_")) {
+    auto Call = atomic64Call(Atomic, Pair);
+    if (Call && !i386LinuxECXFrame(Image, Target, Name).empty())
+      Call->BindDefinition = true;
+    return Call;
+  }
   // include/linux/printk.h: vprintk is asmlinkage, even though its
   // own signature is fixed. Both the format and va_list are pushed.
   const bool Print = Name == "vprintk" && S.IsFunc && S.Size &&
@@ -2474,16 +2479,20 @@ bool isX86LinuxXenBridge(const BinaryImage *Image, const MedFunc &Func) {
   return S && !x86LinuxXenTarget(*Image, *S).empty();
 }
 
+bool i386LinuxECXArgument(const FixedIntegerCallArguments &Arguments) {
+  const auto &Params = Arguments.Parameters;
+  return Params.size() == 1 &&
+         Params.front().Kind == SourceABICarrierKind::IntegerRegister &&
+         Params.front().Register == x86reg::RCX && Params.front().Bytes == 4;
+}
+
 bool i386LinuxECXArgument(const BinaryImage *Image, const MedOp &Op,
                           size_t Count) {
   if (!Image || Image->Arch != Arch::X86 || Count != 1 ||
       !Op.IntegerCallSignature || Op.SourceCallHint ||
       Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
     return false;
-  const auto &Params = Op.IntegerCallSignature->Parameters;
-  return Params.size() == 1 &&
-         Params.front().Kind == SourceABICarrierKind::IntegerRegister &&
-         Params.front().Register == x86reg::RCX && Params.front().Bytes == 4 &&
+  return i386LinuxECXArgument(*Op.IntegerCallSignature) &&
          isLinuxKernelTypeImage(*Image);
 }
 
@@ -9787,6 +9796,137 @@ static void retainUnusedReads(const MedFunc &Func, const TargetRegInfo &TRI,
   for (auto *Read : Candidates)
     if (!Demand.bytesRead(Read->Output))
       Read->SourceObserved = true;
+}
+
+void bindI386LinuxReadCursors(const BinaryImage &Image, const LowFunc &Low,
+                              MedFunc &Func, llvm::function_ref<int()> NewId) {
+  const auto *Sites = Image.X86LinuxSites.get();
+  if (!Sites || Sites->CodeRelocations.empty())
+    return;
+  const auto *Data = Image.getSectionByName(".rodata");
+  if (!Data)
+    return;
+  using Label = X86LinuxPatchSites::DataLabel;
+  struct Field {
+    MedBlock *Block;
+    size_t Index;
+    Label Table;
+  };
+  llvm::SmallVector<Field, 4> Fields;
+  bool HasBase = false, HasBias = false;
+  for (auto &B : Func.Blocks) {
+    if (size_t(B.Id) >= Low.Blocks.size())
+      continue;
+    const auto &Source = Low.Blocks[B.Id];
+    if (Source.StartAddr != B.StartAddr)
+      continue;
+    const auto &Insts = Source.InstructionBoundaries;
+    for (auto [N, Op] : llvm::enumerate(B.Ops)) {
+      if (Op.Dead || Op.Opcode != NdOp::INT_ADD || Op.OriginSeq < 0 ||
+          Op.Output.Size != 4 || Op.Inputs[0].isConst() ||
+          Op.Inputs[0].Size != 4)
+        continue;
+      const auto &V = Op.Inputs[1];
+      if (!V.isConst() || V.Size != 4 || V.AddressOwnerVA != InvalidVA ||
+          (V.Provenance != ConstantAddressProvenance::DataAddress &&
+           V.Provenance != ConstantAddressProvenance::Scalar) ||
+          !Data->contains(V.ConstVal))
+        continue;
+      const auto I = llvm::lower_bound(
+          Insts, Op.Addr, [](const auto &I, va_t A) { return I.Address < A; });
+      if (I == Insts.end() || I->Address != Op.Addr)
+        continue;
+      const auto Ops = llvm::ArrayRef(Source.Ops).slice(I->FirstOp, I->OpCount);
+      if (llvm::none_of(Ops, [&](const LowOp &O) {
+            return O.Seq == Op.OriginSeq && O.Opcode == NdOp::INT_ADD &&
+                   O.Inputs[1].isConst() && O.Inputs[1].Size == 4 &&
+                   uint32_t(O.Inputs[1].Offset) == V.ConstVal;
+          }))
+        continue;
+      const auto L =
+          Sites->indexedDataLabel(Image, I->Address, I->Size, V.ConstVal);
+      if (!L)
+        continue;
+      Fields.push_back({&B, N, *L});
+      HasBase |= V.ConstVal == L->Base;
+      HasBias |= V.ConstVal != L->Base;
+    }
+  }
+  if (!HasBase || !HasBias)
+    return;
+
+  // An ADD can compute an integer. Require a flat read of this SSA
+  // definition, through copies, a loop header or the lifter's lossless
+  // 32 -> 64 -> 32 address view. Never follow a loaded pointer.
+  MedDefSiteIndex Defs(Func);
+  llvm::SmallVector<const MedVar *, 8> Work;
+  for (const auto &B : Func.Blocks)
+    for (const auto &Op : B.Ops)
+      if (!Op.Dead && Op.Opcode == NdOp::LOAD &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        Work.push_back(&Op.Inputs[0]);
+  llvm::SmallPtrSet<const PhiNode *, 4> Joins;
+  llvm::SmallPtrSet<const MedOp *, 16> Seen;
+  while (!Work.empty()) {
+    const auto &V = *Work.pop_back_val();
+    if (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp)
+      continue;
+    const auto D = Defs.find(V);
+    if (D.Phi && V.Size == 4 && D.Phi->Output.Size == 4 &&
+        !D.Phi->ExceptionalEntry && Joins.insert(D.Phi).second) {
+      for (const auto &Arg : D.Phi->Args)
+        Work.push_back(&Arg.second);
+      continue;
+    }
+    const auto *Op = D.Op;
+    if (!Op || Op->Dead || Op->Output.Size != V.Size || !Seen.insert(Op).second)
+      continue;
+    if ((Op->Opcode == NdOp::COPY && V.Size == 4 && Op->Inputs[0].Size == 4) ||
+        (Op->Opcode == NdOp::INT_ZEXT && V.Size == 8 &&
+         Op->Inputs[0].Size == 4))
+      Work.push_back(&Op->Inputs[0]);
+    if (Op->Opcode == NdOp::SUBBYTES && V.Size == 4 &&
+        Op->Inputs[1].isConst() && Op->Inputs[1].ConstVal == 0)
+      if (const auto *Ext = Defs.find(Op->Inputs[0]).Op;
+          Ext && !Ext->Dead && Ext->Opcode == NdOp::INT_ZEXT &&
+          Ext->Inputs[0].Size == 4)
+        Work.push_back(&Ext->Inputs[0]);
+  }
+  llvm::SmallDenseMap<va_t, Label, 4> Reads;
+  for (const auto &F : Fields) {
+    const auto &Op = F.Block->Ops[F.Index];
+    if (Seen.contains(&Op) && Op.Inputs[1].ConstVal == F.Table.Base &&
+        Op.Inputs[1].Provenance == ConstantAddressProvenance::DataAddress)
+      Reads.try_emplace(F.Table.Base, F.Table);
+  }
+  // Finish all SSA lookups before inserting any operations. A backward
+  // cursor can start in the previous object's bytes. Add the signed
+  // bias to the index modulo 2^32 and keep the exact label as the base.
+  llvm::erase_if(Fields, [&](const Field &F) {
+    const auto &Op = F.Block->Ops[F.Index];
+    const auto It = Reads.find(F.Table.Base);
+    return !Seen.contains(&Op) || Op.Inputs[1].ConstVal == F.Table.Base ||
+           It == Reads.end() || It->second != F.Table;
+  });
+  for (const auto &F : llvm::reverse(Fields)) {
+    auto &Ops = F.Block->Ops;
+    auto &Op = Ops[F.Index];
+    auto &Base = Op.Inputs[1];
+    MedOp Adjust;
+    Adjust.Addr = Op.Addr;
+    Adjust.Opcode = NdOp::INT_ADD;
+    Adjust.Output.TheArch = Image.Arch;
+    Adjust.Output.Kind = MedVar::Temp;
+    Adjust.Output.Id = NewId();
+    Adjust.Output.Size = 4;
+    Adjust.addInput(Op.Inputs[0]);
+    Adjust.addInput(MedVar::makeConst(uint32_t(Base.ConstVal - F.Table.Base), 4,
+                                      ConstantAddressProvenance::Scalar));
+    Op.Inputs[0] = Adjust.Output;
+    Base = MedVar::makeConst(F.Table.Base, 4,
+                             ConstantAddressProvenance::DataAddress, Data->VA);
+    Ops.insert(Ops.begin() + F.Index, std::move(Adjust));
+  }
 }
 
 void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,

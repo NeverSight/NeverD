@@ -1939,6 +1939,150 @@ void bindRetainedCursorBounds(MedFunc &F, MedBlock &Header, const LowFunc &Low,
   }
 }
 
+// The short arm of a copy can use the end of a literal, even where
+// a second literal starts. Match a complete transfer to the same callee
+// and the same length operand in the address and the partial transfer.
+void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
+                             const BinaryImage &Image,
+                             llvm::DenseMap<va_t, const LowBlock *> &ByAddress,
+                             llvm::function_ref<int()> NewId) {
+  const auto *Sites = Image.X86LinuxSites.get();
+  if (!Sites || Sites->CodeRelocations.empty() || Image.IsRelocatable ||
+      !Image.LoadsAtLinkAddress)
+    return;
+  const auto Word = Image.getPointerSize();
+  const bool Wide = Word == 8;
+  const auto SourceReg = NdVar::reg(Wide ? x86reg::RSI : x86reg::RDX, Word);
+  struct Full {
+    const LowInstructionBoundary *Move;
+    va_t Start;
+    uint64_t Length;
+  };
+  llvm::SmallDenseMap<std::pair<va_t, va_t>, Full, 4> Whole;
+  struct Slice {
+    MedBlock *Block;
+    size_t Call;
+  };
+  llvm::SmallVector<Slice, 4> Slices;
+  const auto Original = [&](const MedBlock &B) {
+    if (ByAddress.empty())
+      for (const auto &Block : Low.Blocks)
+        ByAddress.try_emplace(Block.StartAddr, &Block);
+    return ByAddress.lookup(B.StartAddr);
+  };
+  for (auto &B : Func.Blocks)
+    for (const auto &[Index, Op] : llvm::enumerate(B.Ops)) {
+      if (Op.Dead || Op.Opcode != NdOp::CALL || Op.IsTailCall ||
+          Op.NumInputs != 4 || !Op.Inputs[0].isConst() ||
+          Op.Inputs[2].Size != Word)
+        continue;
+      const auto &Source = Op.Inputs[2];
+      const auto &Count = Op.Inputs[3];
+      if (!Source.isConst()) {
+        if (Source.Kind == MedVar::Reg && Source.RegOff == SourceReg.Offset &&
+            !Count.isConst() && Count.Size == 4)
+          Slices.push_back({&B, Index});
+        continue;
+      }
+      if (!Count.isConst() || Count.ConstVal < 2 ||
+          Count.ConstVal > limits::kMaxStringScanLen ||
+          !Image.isDataAddress(Source.ConstVal))
+        continue;
+      const auto *Block = Original(B);
+      if (!Block)
+        continue;
+      if (const auto *Mov = cursorInitializer(
+              *Block, SourceReg, Source.ConstVal, Image, Op.Addr)) {
+        const auto Key =
+            Wide ? Source.ConstVal : Source.ConstVal + Count.ConstVal;
+        Whole.try_emplace(std::make_pair(Op.Inputs[0].ConstVal, Key),
+                          Full{Mov, Source.ConstVal, Count.ConstVal});
+      }
+    }
+  if (Whole.empty())
+    return;
+  // Inserting an offset calculation leaves earlier call indices intact.
+  for (const auto &S : llvm::reverse(Slices)) {
+    auto &B = *S.Block;
+    const auto &Call = B.Ops[S.Call];
+    const auto &Count = Call.Inputs[3];
+    auto *Sum = localDefinition(B, Call.Inputs[2]);
+    if (!Sum || Sum->OriginSeq < 0 ||
+        Sum->Opcode != (Wide ? NdOp::INT_ADD : NdOp::INT_SUB))
+      continue;
+    auto &Base = Sum->Inputs[Wide ? 1 : 0];
+    if (!Base.isConst() || Base.Size != Word ||
+        Base.AddressOwnerVA != InvalidVA)
+      continue;
+    const auto It = Whole.find({Call.Inputs[0].ConstVal, Base.ConstVal});
+    const auto *Block = Original(B);
+    if (It == Whole.end() || !Block)
+      continue;
+    const auto &Insts = Block->InstructionBoundaries;
+    const auto At = llvm::lower_bound(
+        Insts, Sum->Addr, [](const auto &I, va_t A) { return I.Address < A; });
+    if (At == Insts.end() || At->Address != Sum->Addr ||
+        At->Address + At->Size != Call.Addr)
+      continue;
+    const auto &[Move, Start, Length] = It->second;
+    const LowInstructionBoundary *Field = nullptr;
+    if (Wide) {
+      // (i64)(N - n) + text. Peel only lossless low words of
+      // zero-extensions, keeping the original sign extension in MedIR.
+      auto *Offset = localDefinition(B, Sum->Inputs[0]);
+      if (!Offset || Offset->Opcode != NdOp::INT_SEXT ||
+          Offset->Inputs[0].Size != 4)
+        continue;
+      Offset = localDefinition(B, Offset->Inputs[0]);
+      for (unsigned K = 0;
+           K < limits::kMaxIntegerViewUnwrapDepth && Offset &&
+           Offset->Opcode == NdOp::SUBBYTES && Offset->Inputs[1].isConst() &&
+           !Offset->Inputs[1].ConstVal;
+           ++K) {
+        auto *Ext = localDefinition(B, Offset->Inputs[0]);
+        if (!Ext || Ext->Opcode != NdOp::INT_ZEXT || Ext->Inputs[0].Size != 4)
+          break;
+        Offset = localDefinition(B, Ext->Inputs[0]);
+      }
+      if (!Offset || Offset->Opcode != NdOp::INT_SUB ||
+          !Offset->Inputs[0].isConst() ||
+          Offset->Inputs[0].ConstVal != Length || Offset->Inputs[1] != Count)
+        continue;
+      Field = &*At;
+    } else if (Sum->Inputs[1] == Count) {
+      Field =
+          cursorInitializer(*Block, SourceReg, Base.ConstVal, Image, Sum->Addr);
+    }
+    if (!Field)
+      continue;
+    const auto Owner =
+        Sites->literalSuffixOwner(Image, Start, Length, Move->Address,
+                                  Move->Size, Field->Address, Field->Size);
+    if (!Owner)
+      continue;
+    const auto Address = MedVar::makeConst(
+        Start, Word, ConstantAddressProvenance::DataAddress, *Owner);
+    if (Wide) {
+      Base = Address;
+      continue;
+    }
+    // i386: (text + N) - n is text + (N - n), modulo the word width.
+    MedOp Bias;
+    Bias.Opcode = NdOp::INT_SUB;
+    Bias.Addr = Sum->Addr;
+    Bias.Output.TheArch = Image.Arch;
+    Bias.Output.Id = NewId();
+    Bias.Output.Size = Word;
+    Bias.addInput(
+        MedVar::makeConst(Length, Word, ConstantAddressProvenance::Scalar));
+    Bias.addInput(Count);
+    Sum->Opcode = NdOp::INT_ADD;
+    Sum->Inputs[0] = Bias.Output;
+    Sum->Inputs[1] = Address;
+    B.Ops.insert(B.Ops.begin() + (Sum - B.Ops.data()), std::move(Bias));
+  }
+}
+
 // The x86 CMP immediate starts out as a number. For a two-way list
 // walker, require both the same PHI seed and a flat word load through
 // that very PHI before treating its equality test as a head address.
@@ -1951,7 +2095,9 @@ void bindLinkedCursors(MedFunc &Func, const LowFunc &Low,
   const auto Word = Image.getPointerSize();
   llvm::DenseMap<va_t, const LowBlock *> ByAddress;
   size_t Remaining = limits::kMaxSSAFunctionOps;
+  bindLinkedLiteralSlices(Func, Low, Image, ByAddress, NewId);
   if (Word == 4) {
+    bindI386LinuxReadCursors(Image, Low, Func, NewId);
     for (auto &B : Func.Blocks) {
       bindComparedHead(Func, B, Low, Image, Word, NewId);
       bindRetainedCursorBounds(Func, B, Low, Image, Word, ByAddress, Remaining,

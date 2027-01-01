@@ -347,6 +347,10 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
     return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
   if (Func.I386Regparm)
     return i386RegparmAttribute(*Func.I386Regparm).str();
+  if (Opts.TheArch == Arch::X86 && Opts.Image && Func.Params.size() == 1 &&
+      !Func.IsVariadic &&
+      !i386LinuxECXFrame(*Opts.Image, Func.Entry, Func.Name).empty())
+    return I386ECXConvention.str();
   if (Opts.Image &&
       isX86LinuxPreemptDefinition(*Opts.Image, Func.Entry, Func.Name))
     return X86LinuxPreemptConvention.str();

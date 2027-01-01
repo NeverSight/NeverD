@@ -9103,7 +9103,7 @@ def check_sve_probe_arguments(neverd, folder):
                                          branch(caller + 8, probe) | 1 << 31,
                                          0x52800120, POP_LR, RET))]
         if case == "global":
-            init, other, copy = 0xB00, 0xC00, 0xD00
+            init, other, copy, alias = 0xB00, 0xC00, 0xD00, 0xE00
 
             def initialize(pc):
                 # Probe the map, then copy its 64 bytes to the partial map.
@@ -9113,7 +9113,8 @@ def check_sve_probe_arguments(neverd, folder):
 
             bodies.extend([(init, "sve_init_vq_map", initialize(init)),
                            (other, "sve_init_vq_map_count", initialize(other)),
-                           (copy, "__memcpy", (BTI, RET))])
+                           (copy, "__memcpy", (BTI, RET)),
+                           (alias, "__pi_sve_init_vq_map", initialize(alias))])
         for opts, base in kernel_body_pairs(folder, "probe-" + case, bodies):
             for text in kernel_sources(neverd, opts, base + probe, folder / "probe.c"):
                 empty = re.search(r"^void sve_probe_vqs\((?:void)?\) \{", text, re.M)
@@ -9128,14 +9129,14 @@ def check_sve_probe_arguments(neverd, folder):
                 for text in kernel_sources(neverd, opts, base + caller, folder / "caller.c"):
                     assert re.search(r"^ +sve_probe_vqs\(\);", text, re.M), text
                     assert "return 9;" in text and "__builtin_trap" not in text, text
-                for pc in (init, other):
+                for pc in (init, other, alias):
                     for text in kernel_sources(neverd, opts, base + pc, folder / "map.c"):
                         assert re.search(r"^ +sve_probe_vqs\(\);", text, re.M), text
                         assert re.search(r"^ +.*\b__memcpy(?:_[0-9A-F]+)?\(", text, re.M), text
                         assert "__builtin_trap" not in text and "no recovered" not in text, text
                         if pc == init:
                             assert re.search(r"^void sve_init_vq_map\((?:void)?\) \{", text, re.M), text
-                        assert bool(re.search(r"\breturn\s+[^;]", text)) == (pc == other), text
+                        assert bool(re.search(r"\breturn\s+[^;]", text)) == (pc != init), text
 
 
 def check_kvm_timer_and_trace(neverd, folder):

@@ -357,6 +357,11 @@ TEST(LLVMCSourcePointers, OmittedVoidCalleeKeepsItsAuthenticatedPointer) {
   Options.PreserveLLVMFunctionTypes = true;
   ExpectMachine();
   Options.PreserveLLVMFunctionTypes = false;
+  // An omitted definition cannot establish that it ignores the upper word.
+  const auto Cursor = Signature.Params.front().second;
+  Signature.Params.front().second = NdType::makeInt(4, false);
+  ExpectMachine();
+  Signature.Params.front().second = Cursor;
   const auto Source = Emit();
   ASSERT_NE(Source.find("void advance("), std::string::npos) << Source;
   const std::string Program = Source + R"c(
@@ -372,21 +377,7 @@ int main(void) {
 }
 
 TEST(LLVMCSourcePointers, OneLiveCallKeepsTheOmittedResultForAllCallers) {
-  llvm::LLVMContext Context;
-  llvm::SMDiagnostic Error;
-  auto Module = llvm::parseAssemblyString(R"(
-    target datalayout = "e-p:64:64"
-    declare i64 @consume(i64)
-    define i64 @observe(i64 %address) {
-      %word = call i64 @consume(i64 %address)
-      call i64 @consume(i64 %address)
-      ret i64 %word
-    }
-  )",
-                                          Error, Context);
-  ASSERT_TRUE(Module) << Error.getMessage().str();
   constexpr va_t Entry = 0x2000;
-  rewrite_source::setOriginalVA(*Module->getFunction("consume"), Entry);
   PointerContext Debug;
   auto &Signature = Debug.Functions[Entry];
   Signature.Addr = Entry;
@@ -397,11 +388,33 @@ TEST(LLVMCSourcePointers, OneLiveCallKeepsTheOmittedResultForAllCallers) {
   CEmitterOptions Options;
   Options.TheArch = Arch::AArch64;
   Options.Format = BinaryFormat::ELF;
-  std::string Source;
-  llvm::raw_string_ostream OS(Source);
-  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
-  EXPECT_NE(Source.find("uint64_t consume(uint64_t);"), std::string::npos)
-      << Source;
+  // With opaque pointers a second call to the same declaration may have
+  // another function type. Its live result still rules out a void prototype.
+  for (unsigned Bits : {64u, 32u}) {
+    SCOPED_TRACE(Bits);
+    llvm::LLVMContext Context;
+    llvm::Module Module("calls", Context);
+    Module.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> IR(Context);
+    auto *Word = IR.getInt64Ty();
+    auto *Type = llvm::FunctionType::get(Word, {Word}, false);
+    auto *Consume = llvm::Function::Create(
+        Type, llvm::GlobalValue::ExternalLinkage, "consume", Module);
+    rewrite_source::setOriginalVA(*Consume, Entry);
+    auto *Observe = llvm::Function::Create(
+        Type, llvm::GlobalValue::ExternalLinkage, "observe", Module);
+    IR.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Observe));
+    auto *Live = llvm::FunctionType::get(IR.getIntNTy(Bits), {Word}, false);
+    auto *Value = IR.CreateCall(Live, Consume, {Observe->getArg(0)});
+    IR.CreateCall(Consume, {Observe->getArg(0)});
+    IR.CreateRet(IR.CreateZExtOrTrunc(Value, Word));
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("uint64_t consume(uint64_t);"), std::string::npos)
+        << Source;
+  }
 }
 
 TEST(LLVMCSourcePointers, LiveMachineResultOutranksASyntheticVoidMember) {

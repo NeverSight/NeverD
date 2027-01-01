@@ -2243,7 +2243,10 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // platform register order. In particular a store through CX takes
   // AX and CX, not the first four SysV parameters up to CX.
   const bool BoundLinuxEntry = LinuxEntry != nullptr;
-  if (LinuxEntry && LinuxEntry->UserStore != X86LinuxCall::Store::None) {
+  // A fixed single ECX argument likewise does not consume EAX or EDX.
+  if (LinuxEntry && (LinuxEntry->UserStore != X86LinuxCall::Store::None ||
+                     (TheArch == Arch::X86 && LinuxEntry->BindDefinition &&
+                      i386LinuxECXArgument(LinuxEntry->Arguments)))) {
     Func.IntegerArgumentRegisters.clear();
     for (const auto &P : LinuxEntry->Arguments.Parameters)
       Func.IntegerArgumentRegisters.push_back(P.Register);

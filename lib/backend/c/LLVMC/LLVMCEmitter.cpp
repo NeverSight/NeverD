@@ -3264,13 +3264,22 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
         const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
         if (!Call || libraryCallee(*Call))
           continue;
-        const auto *Direct = Call->getCalledFunction();
+        // With opaque pointers one call can use the same declaration with
+        // a different function type. getCalledFunction() misses that use,
+        // but it still prevents changing the declaration for other calls.
+        const auto *Direct =
+            llvm::dyn_cast<llvm::Function>(Call->getCalledOperand());
         if (Direct && (!Direct->isDeclaration() || Direct->isIntrinsic()))
           continue;
         const std::string Name =
             Direct ? functionIdentifier(*Direct) : boundImportCallee(*Call);
         if (Name.empty() || Rejected.count(Name))
           continue;
+        if (Direct && Direct->getFunctionType() != Call->getFunctionType()) {
+          SourceImportPrototypes.erase(Name);
+          Rejected.insert(Name);
+          continue;
+        }
         // A declaration for an omitted local body can share its name with an
         // unrelated system-header routine. Its bound entry owns the call.
         auto Source = Direct ? boundSourceDeclaration(*Direct) : std::nullopt;
@@ -3282,8 +3291,9 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
         // compact builtin registry. Its exact scalar ABI is the same source
         // contract used for other imported prototypes; keep the carrier
         // checks below before replacing a machine declaration or argument.
-        if (!Source || (Source->PrototypeLibrary.empty() &&
-                        !Source->ExplicitEntryDeclaration)) {
+        const bool Native = !Source || (Source->PrototypeLibrary.empty() &&
+                                        !Source->ExplicitEntryDeclaration);
+        if (Native) {
           if (!Direct)
             continue;
           Source = nativeVoidDeclaration(*Direct, *Dbg, Opts);
@@ -3388,15 +3398,20 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
                         Parameters[I]->Size;
             continue;
           }
+          if (!(Carrier->isIntegerTy() || Carrier->isPointerTy()) ||
+              (Carrier->isPointerTy() && Carrier->getPointerAddressSpace())) {
+            Fits = false;
+            break;
+          }
+          // Unlike an explicit interface, an omitted native body cannot
+          // prove that an input's upper bits go unused.
+          const auto Bytes = Mod.getDataLayout().getTypeStoreSize(Carrier);
           Fits &= (Floating || Whole ||
                    (!Layout->Parameters[I].Indirect &&
                     Layout->Parameters[I].Pieces.size() == 1 &&
                     Layout->Parameters[I].Pieces[0].Argument == I)) &&
-                  (Carrier->isIntegerTy() || Carrier->isPointerTy()) &&
-                  (!Carrier->isPointerTy() ||
-                   Carrier->getPointerAddressSpace() == 0) &&
-                  Mod.getDataLayout().getTypeStoreSize(Carrier) >=
-                      Parameters[I]->Size;
+                  (Native ? Bytes == Parameters[I]->Size
+                          : Bytes >= Parameters[I]->Size);
         }
         if (Fits && Source->ReturnType->Kind == NdTypeKind::Void)
           Fits = Call->getType()->isVoidTy() || !valueFeedsPrintedUse(Call);

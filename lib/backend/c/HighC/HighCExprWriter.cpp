@@ -6608,6 +6608,12 @@ std::string HighCWriter::addressText(const HighExpr &E, int ParentPrec,
   // when the per-CPU section starts at zero. Print it as an integer at
   // the point of use, without changing a shared expression's provenance.
   llvm::SaveAndRestore<bool> Offset(InSegmentOffset, !ProjectImageBacking);
+  // A view of an indexed sum still reads the table. Keep the view itself
+  // (which may narrow or extend the sum) and name only its base as storage.
+  llvm::SaveAndRestore<const HighExpr *> Table(
+      IndexedAddressOperand, ProjectImageBacking && !ImageBackings.empty()
+                                 ? indexedImageBase(E)
+                                 : nullptr);
   // An address needs only the bits, so a signed carrier result gives its
   // unsigned carrier.
   const HighExpr &Printed = Inner != &E ? *Inner : E;
@@ -11891,6 +11897,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         return "(" + typeToC(E.Type) + ")" + *Anchored;
       return PointerInteger(*Anchored);
     }
+    // An interior field may start with printable bytes followed by zero.
+    // That does not bound accesses to the same field in subsequent records.
+    if (IndexedAddressOperand == &E)
+      if (auto Backing = ownedImageBackingAddress(E))
+        return BackingAddress(*Backing);
     // A string an aligned access reads is its aligned object instead.
     const auto Aligned = ImageObjects.find(E.ConstVal);
     // The parameter fixes the element width before generic string guessing:

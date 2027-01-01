@@ -763,6 +763,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // for materialising the self-copy.
     std::vector<std::set<int>> UEVar(N), VarKill(N);
     std::map<int, MedVar> VarOfId;
+    const auto Regparm = i386LinuxRegparmRegisters();
     for (int B = 0; B < N; ++B) {
       std::set<int> &Kill = VarKill[B];
       for (auto &Op : Func.Blocks[B].Ops) {
@@ -817,12 +818,14 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               for (int Id : It->second) {
                 // A partial write (`mov r9w, ...`) leaves the upper bytes of
                 // a wider view live: a later full read still takes them from
-                // the caller.  Only x64 takes such a value as incoming; an
-                // i386 register live on entry would become a regparm
-                // parameter that a cdecl caller never passes.
+                // the caller. On i386 only preserve those incoming bytes
+                // in the kernel's argument registers. An ordinary cdecl
+                // caller supplies no such word.
                 auto View = RegVarOfId.find(Id);
-                if (TargetArch != Arch::X64 || View == RegVarOfId.end() ||
-                    View->second.Size <= Op.Output.Size)
+                if (View == RegVarOfId.end() ||
+                    View->second.Size <= Op.Output.Size ||
+                    (TargetArch != Arch::X64 &&
+                     !llvm::is_contained(Regparm, Op.Output.RegOff)))
                   Kill.insert(Id);
               }
           }
