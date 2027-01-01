@@ -3911,6 +3911,46 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
             std::string::npos);
 }
 
+TEST(FastDecompile, PageLookupUsesSortedUniqueEntriesAndRejectsMissingKeys) {
+  const auto Image = fixtureImage();
+  auto Unsorted = fixtureFunctions();
+  std::reverse(Unsorted.begin(), Unsorted.end());
+  Unsorted.emplace_back(AddOne, "alternate_name");
+  const fast::FastViewReader Reader(Image, Unsorted);
+
+  for (va_t At : {AddOne, SumList, Outer}) {
+    fast::FastDecompileOutput Expected, Actual;
+    auto Error =
+        fast::fastDecompileFunction(Image, fixtureFunctions(), At, Expected);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Error = Reader.readLocal(At, Actual);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Expected.Functions.size(), 1u);
+    ASSERT_EQ(Actual.Functions.size(), 1u);
+    EXPECT_EQ(Actual.Functions.front().Text, Expected.Functions.front().Text);
+    EXPECT_EQ(Actual.Functions.front().Instructions,
+              Expected.Functions.front().Instructions);
+  }
+
+  using Keys = llvm::DenseMapInfo<va_t>;
+  for (va_t Missing :
+       {AddOne + 1, Keys::getEmptyKey(), Keys::getTombstoneKey()}) {
+    auto Page = Reader.read(Missing);
+    ASSERT_FALSE(bool(Page));
+    const std::string Message = llvm::toString(Page.takeError());
+    EXPECT_EQ(Message, "no listed function starts at this address");
+    auto Preview = Reader.preview(Missing);
+    ASSERT_FALSE(bool(Preview));
+    EXPECT_EQ(llvm::toString(Preview.takeError()), Message);
+    fast::FastDecompileOutput Output;
+    Output.Functions.emplace_back();
+    auto Error = Reader.readLocal(Missing, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(std::move(Error)), Message);
+    EXPECT_TRUE(Output.Functions.empty());
+  }
+}
+
 TEST(FastDecompile, LocalListingsMatchFreshReadsWhenBodiesCannotBeKept) {
   const auto Image = fixtureImage();
   const auto Listed = fixtureFunctions();
@@ -11093,9 +11133,20 @@ TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
   EXPECT_EQ(llvm::toString(std::move(Declared)),
             "the object file declares the function at 0x100 and does not "
             "define it: it has no body to read");
+  const auto CheckView = [&] {
+    const fast::FastViewReader Reader(Image, Functions);
+    auto Page = Reader.read(Strlen);
+    ASSERT_FALSE(bool(Page));
+    auto Error = fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(Page.takeError()),
+              llvm::toString(std::move(Error)));
+  };
+  CheckView();
   // A module whose system relocates it as it loads it has such a slot for
   // each function it imports.
   Image.IsRelocatable = false;
+  CheckView();
   EXPECT_EQ(fasttest::decompile(Image, Functions), Text);
   llvm::Error Imported =
       fast::fastDecompileFunction(Image, Functions, Strlen, Output);
