@@ -4456,6 +4456,28 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     Others();
     break;
   }
+  case StatementKind::DeviceAccess: {
+    const bool Read = S.Opcode == NdOp::LOAD;
+    if (Read)
+      NameResults();
+    indent();
+    if (Read) {
+      if (AssignsPrimary())
+        Assign(S.Size);
+      else
+        Out->append("(void)");
+    }
+    Out->append("*(volatile ");
+    type(S.Size);
+    Out->append(" *)0x");
+    Out->append(llvm::utohexstr(S.Target));
+    if (!Read) {
+      Out->append(" = ");
+      operand(Body->operands(S).front(), PrecLowest, Need::Number);
+    }
+    Out->append(";\n");
+    break;
+  }
   case StatementKind::Atomic: {
     NameResults();
     indent();
@@ -6232,6 +6254,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       case StatementKind::Store:
       case StatementKind::Intrinsic:
       case StatementKind::Atomic:
+      case StatementKind::DeviceAccess:
         ++Written;
         break;
       default:

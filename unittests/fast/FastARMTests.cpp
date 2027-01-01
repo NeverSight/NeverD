@@ -464,6 +464,34 @@ TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   EXPECT_NE(GBA.find("return "), std::string::npos) << GBA;
   EXPECT_EQ(GBA.find("0x12345678"), std::string::npos) << GBA;
   EXPECT_NE(GBA.find("80000C4"), std::string::npos) << GBA;
+  EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
+}
+
+TEST(FastARM, DeviceReadsAndWritesAreSeparateStatements) {
+  // Read the same halfword twice and subtract, discard an input sample,
+  // or write two halfwords before reading the register back.
+  const auto Run = [](llvm::ArrayRef<uint32_t> Words, bool Cartridge) {
+    BinaryImage Image = armWordsImage(Words, BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = Cartridge;
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  constexpr uint32_t Diff[] = {0xe59f300c, 0xe1d300b0, 0xe1d310b0,
+                               0xe0500001, 0xe12fff1e, 0x04000130};
+  constexpr uint32_t Discard[] = {0xe59f3008, 0xe1d310b0, 0xe3b00007,
+                                  0xe12fff1e, 0x04000130};
+  constexpr uint32_t Store[] = {0xe59f300c, 0xe1c300b0, 0xe1c310b0,
+                                0xe1d300b0, 0xe12fff1e, 0x04000000};
+  const auto Difference = Run(Diff, true);
+  EXPECT_EQ(llvm::StringRef(Difference).count("volatile uint16_t"), 2u)
+      << Difference;
+  EXPECT_EQ(Difference.find("return 0;"), std::string::npos) << Difference;
+  const auto Dead = Run(Discard, true);
+  EXPECT_EQ(llvm::StringRef(Dead).count("volatile uint16_t"), 1u) << Dead;
+  EXPECT_NE(Dead.find("return 7;"), std::string::npos) << Dead;
+  const auto Writes = Run(Store, true);
+  EXPECT_EQ(llvm::StringRef(Writes).count("volatile uint16_t"), 3u) << Writes;
+  const auto Flat = Run(Diff, false);
+  EXPECT_EQ(Flat.find("volatile"), std::string::npos) << Flat;
 }
 
 TEST(FastARM, DirectBranchCarriesTheProvenEntryState) {

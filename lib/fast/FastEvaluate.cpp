@@ -3557,6 +3557,30 @@ bool BlockEvaluator::evaluateInstruction(
       continue;
     }
     const WalkOp &Op = Ops[Index];
+    // A device can change on each access. Keep the effect in instruction
+    // order even when no register uses the value the device returned.
+    const auto DeviceAccess = [&](Value Address, unsigned Bytes,
+                                  Value Stored) -> std::optional<uint32_t> {
+      if (!FixedImage || !FixedImage->ARMGameBoyAdvance ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return std::nullopt;
+      const auto At = Values.asConstant(Address);
+      if (!At || !FixedImage->mayAccessDeviceMemory(*At, Bytes))
+        return std::nullopt;
+      const uint32_t Id =
+          addStatement(StatementKind::DeviceAccess, Insn.Address);
+      Statement &S = Body->Statements[Id];
+      S.Opcode = Op.Opcode;
+      S.Target = *At;
+      S.Size = static_cast<uint8_t>(Bytes);
+      if (Stored != NoValue) {
+        Body->Operands.push_back(Stored);
+        S.OperandCount = 1;
+      }
+      S.ChangesMemory = true;
+      memoryChanged(false);
+      return Id;
+    };
     if (isPure(Op.Opcode)) {
       if (Op.NumInputs > 3)
         return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
@@ -3648,10 +3672,14 @@ bool BlockEvaluator::evaluateInstruction(
       if (Registers.PopsRoom && Address != NoValue && Values.isStack(Address) &&
           movesStack())
         notePop(Values.stackOffset(Address));
-      if (Address == NoValue ||
-          !write(Op.Output,
-                 loadAt(Address, Op.Output.Size,
-                        static_cast<uint8_t>(Op.MemoryAddressSpace))))
+      if (Address == NoValue)
+        return false;
+      if (const auto Id = DeviceAccess(Address, Op.Output.Size, NoValue)) {
+        if (!write(Op.Output, Values.result(*Id, 0, Op.Output.Size)))
+          return false;
+      } else if (!write(Op.Output,
+                        loadAt(Address, Op.Output.Size,
+                               static_cast<uint8_t>(Op.MemoryAddressSpace))))
         return false;
       break;
     }
@@ -3663,6 +3691,8 @@ bool BlockEvaluator::evaluateInstruction(
       const Value V = read(Op.Inputs[1]);
       if (Address == NoValue || V == NoValue)
         return false;
+      if (DeviceAccess(Address, Values.node(V).Size, V))
+        break;
       // A compiler may reserve a word with PUSH of an incoming register
       // and immediately replace the whole word. The stack adjustment stays.
       // No intervening instruction or memory read can have seen the store.

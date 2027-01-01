@@ -41,8 +41,8 @@ those bytes cannot establish a constant or prove a branch destination.
 
 ## Device accesses
 
-For a recognized cartridge or multiboot image, both C backends keep reads
-and writes to known device addresses as `volatile` accesses. This includes
+For a recognized cartridge or multiboot image, both C backends and the fast
+listing keep accesses to known device addresses `volatile`. This includes
 reads whose results are discarded and consecutive reads at the same address.
 For example, two samples of `KEYINPUT` at `0x04000130` can differ.
 
@@ -54,8 +54,10 @@ at `0x0e000000`. These ranges follow the
 
 The check follows a single chain of 32-bit constants, copies, constant
 offsets and aligned reads from immutable literal pools. An unknown pointer
-or a load from writable RAM alone cannot identify a device. The output
-preserves the accesses for the target environment to implement.
+or a load from writable RAM alone cannot identify a device. The fast listing
+uses constant addresses from its own evaluator. Each read is a separate
+statement, even if its result is unused. The target environment supplies the
+device behavior.
 
 ## Multiboot programs in work RAM
 

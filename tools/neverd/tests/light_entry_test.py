@@ -200,9 +200,11 @@ class LightEntry(unittest.TestCase):
         )
         for body, port, accesses in cases:
             image.write_bytes(cartridge(bytes.fromhex(body) + port.to_bytes(4, "little")))
-            for options in ((), ("--llvm",)):
-                with self.subTest(body=body, port=hex(port), options=options):
-                    status, text, _, _ = self.both("decompile", "--language=c", *options, image)
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(body=body, port=hex(port), args=args):
+                    status, text, _, _ = self.both(*args, image)
                     self.assertEqual(status, 0)
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
