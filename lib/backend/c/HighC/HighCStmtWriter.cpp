@@ -3728,6 +3728,42 @@ static bool loopHeaderInBody(const HighStmt &Loop) {
   return Found;
 }
 
+static bool isStackFailure(HighCWriter &W, const HighStmt &Test,
+                           const HighStmt &Fail) {
+  const auto *Call = stmtCallExpr(Fail);
+  if (!Call || !isNoreturnCallExpr(*Call) || Call->IsIndirectCall ||
+      Call->CallTarget != "__stack_chk_fail" || Call->SourceCallHint ||
+      !Call->Operands.empty() || W.isLabelAddress(Fail.Addr) ||
+      W.stmtHiddenFromC(Fail) ||
+      (Fail.Kind == StmtKind::Assign &&
+       (!Fail.Dst || Fail.Dst->Kind != ExprKind::Var)))
+    return false;
+  const auto ReadsGuard = [&](const ExprPtr &E) {
+    if (!E || E->Kind != ExprKind::Load || !E->Type ||
+        E->Operands.size() != 1 || !E->Operands[0])
+      return false;
+    const auto Offset = W.constAddress(*E->Operands[0]);
+    return Offset &&
+           isThreadStackGuardWord(W.Opts.TheArch, E->MemoryAddressSpace,
+                                  *Offset, E->Type->Size);
+  };
+  return llvm::any_of(Test.Cond->Operands, ReadsGuard);
+}
+
+static void writeStackComparison(HighCWriter &W, const HighStmt &Test,
+                                 const HighStmt &Fail, int Indent) {
+  const bool SuccessFirst = Test.Cond->Op == NdOp::INT_EQUAL;
+  // Keep the reload in the predicate, in place and evaluated once. The
+  // failure call and the comparison retain separate source positions.
+  W.writeMappedStmt(Test, [&] {
+    W.emitIndent(Indent);
+    W.writeMappedStmt(Fail, [&] { W.OS << W.StackCheckHelper; });
+    W.OS << "("
+         << (SuccessFirst ? W.condStr(*Test.Cond) : W.invertCondStr(*Test.Cond))
+         << ");\n";
+  });
+}
+
 bool HighCWriter::tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
                                      int Indent) {
   const auto &Test = Stmts[I];
@@ -3747,34 +3783,10 @@ bool HighCWriter::tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
   } else if (Test.Cond->Op != NdOp::INT_NOTEQUAL)
     return false;
   const auto &Fail = SuccessFirst ? Stmts[I + 1] : Taken;
-  const auto *Call = stmtCallExpr(Fail);
-  if (!Call || !isNoreturnCallExpr(*Call) || Call->IsIndirectCall ||
-      Call->CallTarget != "__stack_chk_fail" || Call->SourceCallHint ||
-      !Call->Operands.empty() || isLabelAddress(Fail.Addr) ||
-      stmtHiddenFromC(Fail) ||
-      (Fail.Kind == StmtKind::Assign &&
-       (!Fail.Dst || Fail.Dst->Kind != ExprKind::Var)))
-    return false;
-  const auto ReadsGuard = [&](const ExprPtr &E) {
-    if (!E || E->Kind != ExprKind::Load || !E->Type ||
-        E->Operands.size() != 1 || !E->Operands[0])
-      return false;
-    const auto Offset = constAddress(*E->Operands[0]);
-    return Offset && isThreadStackGuardWord(Opts.TheArch, E->MemoryAddressSpace,
-                                            *Offset, E->Type->Size);
-  };
-  if (!llvm::any_of(Test.Cond->Operands, ReadsGuard))
+  if (!isStackFailure(*this, Test, Fail))
     return false;
 
-  // Keep the reload in the predicate, in place and evaluated once. The
-  // failure call and the comparison retain separate source positions.
-  writeMappedStmt(Test, [&] {
-    emitIndent(Indent);
-    writeMappedStmt(Fail, [&] { OS << StackCheckHelper; });
-    OS << "("
-       << (SuccessFirst ? condStr(*Test.Cond) : invertCondStr(*Test.Cond))
-       << ");\n";
-  });
+  writeStackComparison(*this, Test, Fail, Indent);
   if (SuccessFirst) {
     writeStmt(Taken, Indent);
     ++I;
@@ -3864,8 +3876,54 @@ const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
   return S;
 }
 
+// A nonzero value wins directly; otherwise compute its replacement. The
+// initial copy can precede the test only for an unaliased result, and only
+// when none of the fallback computations can observe the old result.
+static bool initialResultCopy(HighCWriter &W, const HighStmt &S,
+                              const HighExpr &Read) {
+  const auto &Test = *S.Cond;
+  if (Test.Kind != ExprKind::BinOp || Test.Op != NdOp::INT_NOTEQUAL ||
+      !isZeroConstant(*Test.Operands[1]) || S.Body.size() != 1 ||
+      S.Body.front().Kind != StmtKind::Assign)
+    return false;
+  const auto *Value = S.Body.front().Val.get();
+  if (Value->Kind == ExprKind::UnaryOp && Value->Op == NdOp::INT_ZEXT)
+    Value = Value->Operands[0].get();
+  if (!Value->structuralEq(*Test.Operands[0]))
+    return false;
+  if (Value->Kind == ExprKind::BinOp && Value->Op == NdOp::SUBBYTES &&
+      isZeroConstant(*Value->Operands[1]))
+    Value = Value->Operands[0].get();
+  if (Value->Kind != ExprKind::Var || !Value->Type ||
+      !plainScalarCarrier(W, *Value, Value->Type->Size) ||
+      W.varName(Value->Var) == W.varName(Read.Var))
+    return false;
+
+  const auto Result = W.varName(Read.Var);
+  llvm::SmallVector<const HighExpr *, 8> Work;
+  for (const auto &Action : S.ElseBody) {
+    if (Action.Kind != StmtKind::Assign || !Action.Val || !Action.Dst ||
+        Action.Dst->Kind != ExprKind::Var || W.stmtHiddenFromC(Action) ||
+        W.stmtSuppressedAsDead(Action) || W.BitFieldStatements.count(&Action))
+      return false;
+    Work.push_back(Action.Val.get());
+  }
+  while (!Work.empty()) {
+    const auto *E = Work.pop_back_val();
+    if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+      const auto Name = W.varName(E->Var);
+      if (Name == Result || W.CopyForward.count(Name) ||
+          W.ValueForward.count(Name) || W.FieldForward.count(Name))
+        return false;
+    }
+    E->forEachChildExpr([&](const ExprPtr &P) { Work.push_back(P.get()); });
+  }
+  return true;
+}
+
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
-                                      const HighStmt &Ret, int Indent) {
+                                      const HighStmt &Ret, int Indent,
+                                      const HighStmt *Check) {
   if (InferredVoid || !FuncReturnType ||
       FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
       Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
@@ -3881,16 +3939,36 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
            T->Size == FuncReturnType->Size;
   };
 
+  // A protected result must be fully evaluated before the guard reload,
+  // then returned without moving the access across the check.
+  if (Check && (StackCheckHelper.empty() || !DeferredUnknownFlags.empty() ||
+                !SEHLandingsBehind.empty() || !LeaveTargets.empty() ||
+                !Check->Cond || Check->Cond->Kind != ExprKind::BinOp ||
+                Check->Cond->Op != NdOp::INT_NOTEQUAL ||
+                Check->Cond->Operands.size() != 2 || Check->Body.size() != 1 ||
+                !Check->ElseBody.empty() || stmtHiddenFromC(*Check) ||
+                !isStackFailure(*this, *Check, Check->Body.front())))
+    return false;
+  const HighStmt *Fallback = nullptr;
   // Check the entire tree before printing. An arm that inherits the
   // result from an earlier definition still needs the join.
   auto Defines = [&](auto &Self, const HighStmt *Last) -> bool {
     if (!Last || stmtHiddenFromC(*Last) || Last->AbnormalExit ||
         Last->LeavesTry || BitFieldStatements.count(Last))
       return false;
-    if (Last->Kind == StmtKind::IfElse)
-      return Last->Cond && Self(Self, beforeAnchors(Last->Body)) &&
-             Self(Self, beforeAnchors(Last->ElseBody));
+    if (Last->Kind == StmtKind::IfElse) {
+      if (!Last->Cond || !Self(Self, beforeAnchors(Last->Body)) ||
+          !Self(Self, beforeAnchors(Last->ElseBody)))
+        return false;
+      if (Check && !Fallback && initialResultCopy(*this, *Last, Read))
+        Fallback = Last;
+      return true;
+    }
     const auto &Set = *Last;
+    if (Check && (stmtSuppressedAsDead(Set) || !Set.Dst ||
+                  !plainScalarCarrier(*this, *Set.Dst, Read.Type->Size) ||
+                  varName(Set.Dst->Var) != varName(Read.Var)))
+      return false;
     if (Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
         Set.Dst->Kind != ExprKind::Var || !Word(Set.Dst->Type) ||
         highSourceLocalIdentity(Set.Dst->Var) !=
@@ -3930,7 +4008,7 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
     if (OtherExit || !Retry)
       return false;
   }
-  if (!Defines(Defines, Root))
+  if (!Defines(Defines, Root) || (Check && !Fallback))
     return false;
 
   // A pair of tests whose only outputs are {1,0} and {0} is a
@@ -3983,10 +4061,20 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
     return true;
   };
 
+  auto CheckedReturn = [&](int Level) {
+    writeStackComparison(*this, *Check, Check->Body.front(), Level);
+    writeStmt(Ret, Level);
+  };
+
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
   auto Emit = [&](auto &Self, const HighStmt &S, int Level) -> void {
     if (S.Kind == StmtKind::Assign) {
+      if (Check) {
+        writeStmt(S, Level);
+        CheckedReturn(Level);
+        return;
+      }
       writeMappedStmt(Ret, [&] {
         emitIndent(Level);
         OS << "return ";
@@ -3995,7 +4083,19 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       });
       return;
     }
-    if (Truth(S, Level))
+    if (&S == Fallback) {
+      writeStmt(S.Body.front(), Level);
+      writeMappedStmt(S, [&] {
+        emitIndent(Level);
+        OS << "if (" << invertCondStr(*S.Cond) << ") {\n";
+        writeBracedBody(S.ElseBody, Level + 1);
+        emitIndent(Level);
+        OS << "}\n";
+      });
+      CheckedReturn(Level);
+      return;
+    }
+    if (!Check && Truth(S, Level))
       return;
     auto Arm = [&](const std::vector<HighStmt> &Body) {
       const auto *Last = beforeAnchors(Body);
@@ -4612,6 +4712,11 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       AfterNoReturn = Closed = false;
       continue;
     }
+    if (FinalJoin && !EmittedLabel && I + 3 == End &&
+        FinalJoin == &Stmts[I + 1] && S.Kind == StmtKind::IfElse &&
+        FinalJoin->Kind == StmtKind::If &&
+        tryWriteFinalChoice(S, Stmts.back(), Indent, FinalJoin))
+      return nullptr;
     if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::If &&
         I + 3 == End && !InferredVoid &&
         endsWithAlternativeCalls(*this, S, Stmts[I + 1], Stmts.back())) {

@@ -537,7 +537,7 @@ public:
   static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
   /// Print a terminal choice's result where each arm produces it.
   bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
-                           int Indent);
+                           int Indent, const HighStmt *Check = nullptr);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
