@@ -36157,6 +36157,13 @@ incompatible word invalidates the whole mapping. Never fold the
 following string into the pair or discard additional Win32 arguments
 on the strength of the format alone.
 
+If both halves come from a saved eight-byte integer, the C argument can
+use it directly. HighC matches the same temporary and version at offsets
+zero and four and excludes substituted expressions. LLVMC matches two
+truncations of one call result, with the high half shifted right by 32
+bits. Exact shifts and truncations with overflow conditions keep their
+individual expressions. Neither writer combines two separate evaluations.
+
 Windows uses four bytes for both `int` and `long`. Keep a single `l`
 on an integer conversion separate from its carrier width. Recover the
 low 32 bits with the required signedness, then pass `long` or

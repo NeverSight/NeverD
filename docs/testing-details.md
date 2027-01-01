@@ -28611,6 +28611,11 @@ also checks a dynamic width, a second pair, a pointer-sized integer and
 a pointer, along with an intact 64-bit operand and a surplus argument.
 Truncate a pair, pass a pointer in its upper half or use a writable
 format and verify that neither C writer applies a partial mapping.
+`CSourcePresentation.Win32PrintfCanUseTheWholeReturnValue` checks the
+signed and unsigned projections of one saved result in both writers.
+Check that a different call, a different SSA version, a changed shift
+or swapped halves keep both expressions. On the LLVM path also check
+an exact shift and each truncation with a no-wrap flag.
 `CSourcePresentation.WindowsPrintfCanAlsoPrintTheFormatAddress` uses
 one address twice. Check the format literal and the pointer to the full
 array separately. Run `SEHSourceRuns.ACallbackCanReplaceThePointerInItsCallersFrame`

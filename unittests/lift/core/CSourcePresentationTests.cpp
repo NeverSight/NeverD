@@ -1366,6 +1366,127 @@ TEST(CSourcePresentation, WindowsPrintfCanAlsoPrintTheFormatAddress) {
   }
 }
 
+TEST(CSourcePresentation, Win32PrintfCanUseTheWholeReturnValue) {
+  enum Change {
+    Same,
+    DifferentResult,
+    DifferentVersion,
+    WrongShift,
+    Swapped,
+    Signed,
+    ExactShift,
+    LowNoWrap,
+    HighNoWrap,
+    Count
+  };
+  for (int Edit = Same; Edit != Count; ++Edit) {
+    SCOPED_TRACE(Edit);
+    auto Image = windowsPrintfImage(Edit == Signed ? u"%lld %u" : u"%llx %u",
+                                    false, SegmentFlags::None);
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    const auto Wide = NdType::makeInt(8, true);
+    const auto Result = [&](int Id) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Arch::X86;
+      V.Id = Edit == DifferentVersion ? 1 : Id;
+      V.SSAVer = Edit == DifferentVersion ? Id : 0;
+      V.Size = 8;
+      return HighExpr::makeVar(V, Wide);
+    };
+    for (int Id : {1, 2}) {
+      HighStmt Read;
+      Read.Kind = StmtKind::Assign;
+      Read.KeepsName = true;
+      Read.Dst = Result(Id);
+      Read.Val = HighExpr::makeCall("read_pair", 0x4000, {});
+      Read.Val->Type = Wide;
+      Function.Body.push_back(std::move(Read));
+    }
+    const auto Part = [&](int Id, unsigned At) {
+      auto Word = HighExpr::makeBinop(NdOp::SUBBYTES, Result(Id),
+                                      HighExpr::makeConst(At, 4));
+      Word->Type = NdType::makeInt(4, true);
+      return Word;
+    };
+    const bool Other = Edit == DifferentResult || Edit == DifferentVersion;
+    auto Low = Part(1, 0);
+    auto High = Part(Other ? 2 : 1, Edit == WrongShift ? 3 : 4);
+    if (Edit == Swapped)
+      std::swap(Low, High);
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "printf", 0x5000,
+        {HighExpr::makeConst(0x2000, 4, ConstantAddressProvenance::DataAddress,
+                             0x2000),
+         Low, High, HighExpr::makeConst(19, 4)});
+    Function.Body.push_back(std::move(Call));
+
+    std::string IR = R"(
+      target datalayout = "e-p:32:32"
+      declare i32 @printf(ptr, ...)
+      declare i64 @read_pair()
+      define void @render() {
+        %first = call i64 @read_pair()
+        %second = call i64 @read_pair()
+        %low = trunc )";
+    if (Edit == LowNoWrap)
+      IR += "nsw ";
+    IR += "i64 %first to i32\n %shift = lshr ";
+    if (Edit == ExactShift)
+      IR += "exact ";
+    IR += Other ? "i64 %second, " : "i64 %first, ";
+    IR += Edit == WrongShift ? "24" : "32";
+    IR += "\n %high = trunc ";
+    if (Edit == HighNoWrap)
+      IR += "nuw ";
+    IR += R"(i64 %shift to i32
+        call i32 (ptr, ...) @printf(ptr inttoptr (i32 8192 to ptr), )";
+    IR += Edit == Swapped ? "i32 %high, i32 %low" : "i32 %low, i32 %high";
+    IR += ", i32 19)\n ret void\n}";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      if (!LLVM && Edit >= ExactShift)
+        continue;
+      SCOPED_TRACE(LLVM);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = false;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      const auto Start = Source.rfind("printf(");
+      ASSERT_NE(Start, std::string::npos);
+      const auto Line =
+          llvm::StringRef(Source).drop_front(Start).split(';').first;
+      SCOPED_TRACE(Line.str());
+      EXPECT_EQ(Line.count(','), 2u);
+      EXPECT_FALSE(Line.contains("read_pair("));
+      const auto Integer = Line.split(',').second.split(',').first;
+      EXPECT_EQ(Integer.contains("<< 32"), Edit != Same && Edit != Signed);
+      EXPECT_TRUE(
+          Integer.contains(Edit == Signed ? "(int64_t)" : "(uint64_t)"));
+      if (Edit == Same || Edit == Signed) {
+        EXPECT_FALSE(Integer.contains(">>"));
+        EXPECT_FALSE(Integer.contains("32_t"));
+      }
+    }
+  }
+}
+
 TEST(CSourcePresentation, Win32PrintfConsumesBothWordsBeforeTheNextArgument) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<unsigned> Widths,
                   unsigned Pairs, bool Typed,
