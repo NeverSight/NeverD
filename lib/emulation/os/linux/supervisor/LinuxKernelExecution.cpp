@@ -586,6 +586,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "i2c",
                            "smbus",
                            "usb_control",
+                           "usb_urb_size",
                            "x86_cpuid",
                            "sk_buff_layout",
                            "spinlock_layout",
@@ -851,8 +852,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     auto Size = number(V, "usb_urb_size");
     if (!Size)
       return Size.takeError();
-    if (*Size != 184 && *Size != 192 && *Size != 216 && *Size != 224)
-      return failure("unsupported LP64 usb_urb_size");
+    if (I386 ? *Size != 124 && *Size != 132
+             : *Size != 184 && *Size != 192 && *Size != 216 && *Size != 224)
+      return failure(I386 ? "unsupported i386 usb_urb_size"
+                          : "unsupported LP64 usb_urb_size");
     if (!C.HeapSize)
       return failure("usb_urb_size requires heap");
     C.URBSize = *Size;

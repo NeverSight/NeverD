@@ -25,6 +25,7 @@
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
 #include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
@@ -3244,8 +3245,101 @@ bool HighCWriter::tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
   return true;
 }
 
-void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                             size_t End, size_t First) {
+static const HighStmt *beforeAnchors(llvm::ArrayRef<HighStmt> Body) {
+  while (!Body.empty()) {
+    const auto &S = Body.back();
+    if (S.Kind != StmtKind::Nop &&
+        (S.Kind != StmtKind::Block || !S.Body.empty()))
+      return &S;
+    Body = Body.drop_back();
+  }
+  return nullptr;
+}
+
+const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
+  if (Body.empty() || Body.back().Kind != StmtKind::Return ||
+      !Body.back().CxxContinuationReturnTargets.empty())
+    return nullptr;
+  const auto *S = beforeAnchors(Body.drop_back());
+  if (!S || (S->Kind != StmtKind::If && S->Kind != StmtKind::IfElse &&
+             S->Kind != StmtKind::While && S->Kind != StmtKind::DoWhile &&
+             S->Kind != StmtKind::Switch))
+    return nullptr;
+  return S;
+}
+
+bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
+                                      const HighStmt &Ret, int Indent) {
+  if (!Choice.Cond || InferredVoid || !FuncReturnType ||
+      FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
+      Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
+    return false;
+
+  // A real object, a partial value or an intervening conversion must
+  // retain its assignment. A full integer local is just a result carrier.
+  const auto &Read = *Ret.RetVal;
+  const auto Name = varName(Read.Var);
+  const auto Word = [&](const TypeRef &T) {
+    return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
+           T->Size == FuncReturnType->Size;
+  };
+  if ((Read.Var.Kind != MedVar::Temp && Read.Var.Kind != MedVar::Reg) ||
+      !Word(Read.Type) || !Word(declaredTypeNamed(Name)) ||
+      AddressTakenNames.count(Name) || statedVariableTypeNamed(Name) ||
+      UnknownOnlyNames.count(Name) || DeferredUnknownFlags.count(Name) ||
+      CopyForward.count(Name) || FieldForward.count(Name) ||
+      ValueForward.count(Name) || placeVarText(Read, 0) ||
+      frameSlotVarText(Read))
+    return false;
+
+  auto Result = [&](llvm::ArrayRef<HighStmt> Arm) -> const HighStmt * {
+    const auto *Last = beforeAnchors(Arm);
+    if (!Last)
+      return nullptr;
+    const auto &Set = *Last;
+    if (Set.Kind != StmtKind::Assign || Set.KeepsName || !Set.Dst ||
+        Set.Dst->Kind != ExprKind::Var || !Word(Set.Dst->Type) ||
+        highSourceLocalIdentity(Set.Dst->Var) !=
+            highSourceLocalIdentity(Read.Var) ||
+        !Set.Val || !Word(Set.Val->Type) || Set.Val->Kind == ExprKind::Undef ||
+        stmtHiddenFromC(Set) || BitFieldStatements.count(&Set))
+      return nullptr;
+    if (const auto *Call = returnedCall(*Set.Val);
+        Call && (knownVoidCall(*Call) || isNoreturnCallExpr(*Call) ||
+                 Call->IntrinsicId != Intrinsic::None))
+      return nullptr;
+    return &Set;
+  };
+  const auto *Yes = Result(Choice.Body);
+  const auto *No = Result(Choice.ElseBody);
+  if (!Yes || !No)
+    return false;
+
+  // Emit the prefix on its own path and evaluate the RHS exactly where
+  // the original edge assigned it. Keep both instruction mappings.
+  auto Arm = [&](const std::vector<HighStmt> &Body, const HighStmt &Set) {
+    writeStmtsIsolated(Body, Indent + 1, false, &Set - Body.data());
+    writeMappedStmt(Ret, [&] {
+      emitIndent(Indent + 1);
+      OS << "return ";
+      writeMappedStmt(Set, [&] { OS << formatReturnExpr(*Set.Val); });
+      OS << ";\n";
+    });
+    emitIndent(Indent);
+  };
+  writeMappedStmt(Choice, [&] {
+    emitIndent(Indent);
+    OS << "if (" << condStr(*Choice.Cond) << ") {\n";
+    Arm(Choice.Body, *Yes);
+    OS << "} else {\n";
+    Arm(Choice.ElseBody, *No);
+    OS << "}\n";
+  });
+  return true;
+}
+
+const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
+                                        int Indent, size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
   // A top-level continuation can print inside a call's success arm
   // or a try scope. Its unlocated steps still have no enclosing
@@ -3255,6 +3349,15 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                                   FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
+  const HighStmt *FinalJoin =
+      FunctionBody && !First && End == Stmts.size() && EmitFunctionWrapper &&
+              GotoTargetUses.empty() && GotoTargets.empty() &&
+              !currentVaStart() && IndirectReturnName.empty() &&
+              !FinallyReturns && !InCxxCleanupBody && !InEHClauseBody &&
+              !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
+              SEHLandings.empty()
+          ? finalJoinControl(Stmts)
+          : nullptr;
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
@@ -3802,6 +3905,15 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       AfterNoReturn = Closed = &Stmts[I] != &S;
       continue;
     }
+    if (FinalJoin && !EmittedLabel) {
+      if (&S == FinalJoin && S.Kind == StmtKind::IfElse &&
+          tryWriteFinalChoice(S, Stmts.back(), Indent))
+        return nullptr;
+      // Falling through the closing brace returns from a void function.
+      // An early return, a call in result position or a cleanup cannot.
+      if (InferredVoid && &S == &Stmts.back() && !S.RetVal)
+        return &S;
+    }
     if (InCxxCleanupBody && S.Kind == StmtKind::Return)
       continue;
     if (InCxxCleanupBody && S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -4031,6 +4143,7 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
              (S.Kind == StmtKind::Return || S.Kind == StmtKind::Goto ||
               isNoReturnCallStmt(S));
   }
+  return nullptr;
 }
 
 void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,

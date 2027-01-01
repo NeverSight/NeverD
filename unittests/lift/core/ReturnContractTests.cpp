@@ -49,6 +49,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -1087,6 +1088,63 @@ TEST(ReturnContracts, DefinitionsAndCallsUseTheSameRuntimePrototype) {
   MedFunc Scalar = function(CalleeEntry, {block({seed(), returning(rax(0))})});
   Scalar.Name = "malloc";
   EXPECT_EQ(settle({Scalar}), std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid) {
+  constexpr va_t Reset = 0x1080, Fault = 0x10c0;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Entry = Reset;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  llvm::support::endian::write32le(Text.Data.data(), 0x20008000);
+  llvm::support::endian::write32le(Text.Data.data() + 4, Reset | 1);
+  llvm::support::endian::write32le(Text.Data.data() + 12, Fault | 1);
+  Image.Segments.push_back(std::move(Text));
+
+  auto NoResult = [&](va_t Entry, const DebugContext *Debug = nullptr,
+                      bool Shared = false) {
+    auto R0 = inRegister(armreg::R0, 4, 0, 1);
+    R0.TheArch = Arch::ARM;
+    auto F = function(
+        Entry, {block({operation(NdOp::COPY, R0, {MedVar::makeConst(7, 4)}),
+                       returning(R0)})});
+    F.ReturnType = NdType::makeInt(4);
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(F));
+    if (Shared) {
+      auto Target =
+          MedVar::makeConst(Entry, 4, ConstantAddressProvenance::CodeAddress);
+      auto Caller = function(
+          CallerEntry,
+          {block({operation(NdOp::CALL, R0, {Target}), returning(R0)})});
+      Caller.ReturnType = NdType::makeInt(4);
+      Result.MedFuncs.push_back(std::move(Caller));
+    }
+    settleReturnContracts(Image, Result, Debug);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Reset, nullptr, /*Shared=*/true));
+  EXPECT_FALSE(NoResult(Fault));
+  DeclaringDebugContext Debug;
+  Debug.Returns[Reset] = NdType::makeInt(4);
+  EXPECT_FALSE(NoResult(Reset, &Debug));
+  Image.Entry = Fault;
+  EXPECT_FALSE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Fault));
+  Image.Entry = Reset;
+  Image.ARMMicrocontrollerProfile = false;
+  EXPECT_FALSE(NoResult(Reset));
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Segments.front().Data[4] &= ~1u;
+  EXPECT_FALSE(NoResult(Reset));
 }
 
 TEST(ReturnContracts, ItaniumConstructionNamesRespectTheTargetABI) {

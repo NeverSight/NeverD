@@ -7,11 +7,13 @@
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/ir/high/HighSourceMap.h"
 
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -86,11 +88,12 @@ HighFunc function(const std::string &Name, std::vector<HighStmt> Body) {
 }
 
 std::string emit(const std::vector<HighFunc> &Functions,
-                 Arch TheArch = Arch::X64) {
+                 Arch TheArch = Arch::X64, CSourceMap *Map = nullptr) {
   std::string Source;
   llvm::raw_string_ostream Out(Source);
   CEmitterOptions Options;
   Options.TheArch = TheArch;
+  Options.SourceMap = Map;
   EXPECT_TRUE(HighCEmitter().emit(Functions, Out, Options));
   return Source;
 }
@@ -953,6 +956,84 @@ int main(void) {
     if (captured_word(x) != (((x >> 31) & 1) ? 3u : 4u) || calls != 2) return 2;
   }
   return 0;
+}
+)");
+}
+
+TEST(HighValueForward, ReturnTheSelectedWordOnTheEdgeThatComputesIt) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Read = HighExpr::makeLoad(input(), Word);
+  auto Test = when(input(), {assign(local(3, Word), Read)});
+  Test.Kind = StmtKind::IfElse;
+  Test.ElseBody = {assign(local(3, Word), constant(17))};
+  HighStmt Join;
+  Join.Kind = StmtKind::Block;
+  Join.Addr = 0x1040;
+  auto F = function("selected", {Test, Join, result(local(3, Word))});
+  F.Body.back().Addr = 0x1044;
+  const auto C = emit({F});
+  EXPECT_TRUE(declarationOf(C, "t3").empty()) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("    return "), 2u) << C;
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t value = UINT64_MAX;
+  return selected(0) != 17 || selected((uintptr_t)&value) != value;
+}
+)");
+
+  // The read cannot move past a store that might change its value.
+  HighStmt Write;
+  Write.Kind = StmtKind::Store;
+  Write.StoreAddr = input();
+  Write.StoreVal = constant(0);
+  F.Body.front().Body.push_back(Write);
+  const auto WithStore = emit({F});
+  EXPECT_FALSE(declarationOf(WithStore, "t3").empty()) << WithStore;
+  compileAndRun(WithStore + R"(
+int main(void) {
+  uint64_t value = 91;
+  return selected((uintptr_t)&value) != 91 || value != 0;
+}
+)");
+}
+
+TEST(HighValueForward, OnlyTheEmptyFinalVoidJoinCanFallThrough) {
+  HighStmt Write;
+  Write.Kind = StmtKind::Store;
+  Write.StoreAddr = input();
+  Write.StoreVal = constant(3);
+  HighStmt Join;
+  Join.Kind = StmtKind::Block;
+  Join.Addr = 0x1030;
+  auto F =
+      function("when_set", {when(input(), {Write}), Join, result(nullptr)});
+  F.ReturnType = NdType::makeVoid();
+  F.ReturnsNoValue = true;
+  F.Body.back().Addr = 0x1034;
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1034, 1}, F.Body.back())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_EQ(C.find("return;"), std::string::npos) << C;
+  bool Mapped = false;
+  for (const auto &Anchor : Map.Anchors)
+    for (const auto &Occurrence : Anchor.Occurrences)
+      if (Occurrence.Address == 0x1034) {
+        EXPECT_EQ(Anchor.Span.Begin, C.rfind('}')) << C;
+        Mapped = true;
+      }
+  EXPECT_TRUE(Mapped) << C;
+  auto Null = op(NdOp::INT_EQUAL, input(), constant(0), true);
+  F.Body = {when(Null, {result(nullptr)}), Write, result(nullptr)};
+  const auto Early = emit({F});
+  EXPECT_NE(Early.find("return;"), std::string::npos) << Early;
+  compileAndRun(Early + R"(
+int main(void) {
+  uint64_t value = 77;
+  when_set(0);
+  when_set((uintptr_t)&value);
+  return value != 3;
 }
 )");
 }

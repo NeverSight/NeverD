@@ -1344,6 +1344,17 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
                                         : DeferredDecl{Ty, {}});
   }
 
+  // The writer can return both arms of a terminal choice directly. Keep
+  // the carrier's type during rendering, but declare it only if its name
+  // survives (for example, a third arm still reads an earlier definition).
+  std::string ChoiceLocal;
+  if (const auto *Join = finalJoinControl(Func.Body);
+      Join && Join->Kind == StmtKind::IfElse) {
+    const auto &Value = Func.Body.back().RetVal;
+    if (Value && Value->Kind == ExprKind::Var &&
+        (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
+      ChoiceLocal = varName(Value->Var);
+  }
   std::set<std::string> DeclaredNames(ParamNames);
   // The parameters are declared already; a blank line ends the locals.
   const size_t Parameters = DeclaredNames.size();
@@ -1482,9 +1493,16 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         continue;
       }
     }
-    DeclaredNames.insert(Name);
-    emitIndent(1);
-    EmitDeclaration(Name, Ty, ExplicitTy);
+    if (Name == ChoiceLocal && Ty && Ty->Kind == NdTypeKind::Int &&
+        ExplicitTy == ExplicitDeclarations.end()) {
+      DeferredDecls[Name] = DeferredDecl{Ty, {}};
+      DeclaredCTypes[Name] = Ty;
+      DeclaredCNames.insert(Name);
+    } else {
+      DeclaredNames.insert(Name);
+      emitIndent(1);
+      EmitDeclaration(Name, Ty, ExplicitTy);
+    }
     const HighExpr *Inferred = nullptr;
     if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
       Inferred = Printf->second.Destination;
@@ -8748,10 +8766,11 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   buildAvailabilityFlow(Func);
   const size_t FirstBodyAnchor =
       SourceRecorder ? SourceRecorder->positionBuffer() : 0;
+  const HighStmt *Fallthrough = nullptr;
   {
     llvm::raw_string_ostream BodyOS(Body);
     llvm::raw_ostream *Saved = OS.redirect(&BodyOS);
-    writeStmts(Func.Body, 1);
+    Fallthrough = writeStmts(Func.Body, 1);
     OS.redirect(Saved);
   }
   // A call that may unwind into a landing pad and printed otherwise than
@@ -8860,7 +8879,9 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     emitIndent(1);
     OS << "return " << IndirectReturnName << ";\n";
   }
-  if (EmitFunctionWrapper)
+  if (Fallthrough)
+    writeMappedStmt(*Fallthrough, [&] { OS << "}\n"; });
+  else if (EmitFunctionWrapper)
     OS << "}\n";
   if (RecordEntry)
     OS << RecordEntry->Definition;

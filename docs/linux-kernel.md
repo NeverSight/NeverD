@@ -314,10 +314,10 @@ kernel and a single module. A compressed module works too. Use
 without `.BTF` omits the field. For `standalone`, the tool reads layouts
 from the module alone and keeps the kernel for configuration. For
 `split`, it combines the type IDs and string offsets of the two tables.
-The other values are `distilled` for a module with `.BTF.base` and
-`invalid` for an unreadable section or malformed table header. The
-classification checks the section, header and string boundaries.
-Importing the types still validates the records.
+The presence of `.BTF.base` marks the module as `distilled`. Other modules
+report `invalid` if the section or table header is unreadable. Classification
+does not validate the type records or resolve a dictionary. Import performs
+those checks.
 
 [GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383)
 can emit a named forward enum with size zero and no values. When reading
@@ -333,8 +333,15 @@ and have a zero-length string section. NeverD checks
 the architecture, the release in `vermagic` against the kernel's UTS
 release, and any comparable exported symbol versions. Two builds of
 the same release can still differ. Keep the original pair together.
-[Distilled bases](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872) in `.BTF.base` need type relocation and are
-rejected.
+For `distilled` modules, use the same pairing command. NeverD reads the
+[compact dictionary](https://docs.kernel.org/bpf/btf.html#btf-base-section)
+in `.BTF.base` and [relocates](https://github.com/torvalds/linux/blob/v6.12/tools/lib/bpf/btf_relocate.c)
+type IDs and string offsets in a private copy. Records embedded in module
+structures must match the kernel's size, including through arrays and
+typedefs. A pointer can refer to a uniquely named record whose size changed.
+If a required type is missing or multiple candidates still match, the
+import fails and the session retains its previous types. The original
+module and kernel remain unchanged.
 
 For a loaded module, call `session.load_split_btf(kernel)` followed by
 `session.local_type("virtio_driver")`. C callers can use
@@ -1069,6 +1076,43 @@ the driver needs none of these layouts. The command rejects
 conflicting settings. To use a [linked kernel](#bind-a-bus-driver-to-a-linked-kernel),
 pass `--kernel-id` and omit standalone layouts and synthetic imports.
 The command supplies no missing functions, packet contents or devices.
+
+### Select images from an Android ZIP
+
+For a local build ZIP containing `.img` files, first inspect the directory.
+An [Android target-files build](https://android.googlesource.com/platform/build/+/refs/heads/main/core/Makefile#6748)
+can put images under `IMAGES/`. Use the exact names in the listing, including
+the directory when present.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package target-files.zip --list-images
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/vendor_boot.img --list-ramdisks
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --kernel-image IMAGES/boot.img \
+  --load-index 0 --stage-dir selected-modules --check-symbols
+```
+
+`--list-images` reads the ZIP directory without expanding members. It reports
+names, sizes, compressed sizes, ZIP methods and recorded CRC32 values.
+For a catalogue, the first `--image` is the primary package. Further images
+supply dependencies from `lib/modules` like `--provider-package`. Use one
+image for a listing. A selected `super.img` still needs `--partition`
+for module selection. Use `--ramdisk-index` as usual for `vendor_boot`.
+
+`--kernel-image` keeps the selected kernel in `linux.core.img` alongside
+the staged modules. You can select the same member for the kernel and its
+ramdisk, or pass an external `--kernel` instead. A failed dependency or
+symbol check rolls back the kernel and modules together.
+
+Use regular stored or deflated entries. The reader checks their CRC32
+during expansion and never turns member names into host paths. The ZIP
+directory read is limited to 16 MiB, the index to 256 images and the
+selected images together to 1 GiB after expansion. The kernel and modules
+share the existing 512 MiB staging budget. ZIP signatures are outside
+this check. A `payload.bin` update or nested ZIP needs a separate reader.
 
 ### Inspect an Android modules.load file
 
@@ -3037,7 +3081,10 @@ returns `0x2A` on i386, x86-64 and arm64.
   Use `"arguments": [1]` for this fixture.
 
 With `--driver-layouts` the preparation script checks the import and,
-on LP64, the paired kernel's BTF. A 64-byte type alone cannot tell
+on LP64, the paired kernel's BTF. For i386, add `--module-btf` to check
+the 24-byte semaphore and its eight-byte list head against the module
+types. Without that option the fixed i386 layout remains available
+on kernels without BTF. A 64-byte type alone cannot tell
 whether the initializer clears the Android fields. Check the target
 function before selecting this option. The entire range must be
 aligned and writable before any field changes. Debug locks, lockdep,
@@ -4967,7 +5014,7 @@ or inactive object. No host sysfs file is created.
 
 ### Allocate an idle USB request
 
-Use `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
+Use `I386-urb-O2.ko`, `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
 request with space for three isochronous descriptors, checks its two empty
 lists and takes and drops a second reference before freeing the request.
 The header is initialized separately. The descriptor bytes use the heap's
@@ -4989,8 +5036,12 @@ fill policy.
 
 Set `usb_urb_size` to `"btf"` with `prepare_linux_kernel.py --driver-layouts`
 to check `struct urb`, `kref` and the 16-byte descriptor against the kernel.
-Supported LP64 header sizes are 184, 192, 216 and 224. The second argument
-in this fixture must also match the selected header size. `usb_init_urb`
+Use `--module-btf` for a standalone module with these types. The supported
+header sizes are 124 or 132 bytes on i386 and 184, 192, 216 or 224 bytes on
+LP64. On i386 the two list heads start at bytes 20 and 28 and contain
+32-bit links. Set both `usb_urb_size` and the second fixture argument
+to the selected size, for example 132 on i386 with 64-bit DMA addresses.
+`usb_init_urb`
 requires a sole reference, and `usb_get_urb` and `usb_free_urb` validate the
 idle header. Direct `kfree`, a second free or an externally changed header
 stops the run. The `usb_urbs` report counts allocations, failures, frees,
@@ -6468,8 +6519,9 @@ with an exclusive writer. It returns `0x2A`.
 Use `rwlock_layout` for a standalone module that imports the
 [raw read and write helpers](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h).
 On LP64, `--driver-layouts` checks the target's `rwlock_t`, counter and
-wait lock in kernel BTF. On i386 the setting explicitly selects the
-same eight-byte, four-byte-aligned
+wait lock in kernel BTF. On i386, add `--module-btf` to validate the
+same fields from the module types. The setting selects an eight-byte,
+four-byte-aligned
 [queued lock](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29).
 A spinlock or a sleeping `rw_semaphore` uses a different layout.
 

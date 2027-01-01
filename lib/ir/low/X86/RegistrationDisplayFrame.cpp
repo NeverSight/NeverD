@@ -640,7 +640,6 @@ private:
     int64_t Slot;
     int64_t Target;
     bool Tested = false;
-    std::set<uint64_t> Carriers = {};
     std::optional<Update> Replacement = std::nullopt;
     std::vector<OutlinedFilterUse> Accesses = {};
     std::vector<va_t> FilterReads = {};
@@ -654,10 +653,15 @@ private:
     }
   };
 
+  /// Keep every word in its stack position. An immediate has no parent
+  /// offset and can only be consumed as a scalar by the leaf.
+  using BorrowedOffset = std::optional<int32_t>;
+
   struct BorrowedLocal {
-    llvm::ArrayRef<int32_t> Offsets;
+    llvm::ArrayRef<BorrowedOffset> Offsets;
     int64_t Bias;
     std::vector<OutlinedFilterUse> &Uses;
+    std::set<uint64_t> &FaultRegisters;
     PrivatePointer *Pointer = nullptr;
     bool Filter = false;
     std::set<uint64_t> Carriers = {};
@@ -704,12 +708,12 @@ private:
       int64_t Offset = 0;
       const LowOp *FromLoad = nullptr;
     };
-    // A frameless filter leaf may save one nonvolatile register to
-    // hold a scalar. The one-byte push and matching pop bracket the
+    // A frameless leaf may save one nonvolatile register to hold a
+    // scalar or a checked argument. The matching push and pop bracket the
     // entire body. Nothing in between may use the incoming value,
     // move ESP or access the saved word.
     std::optional<NdVar> Saved;
-    if (Local.Filter && !Framed && Past - Begin > 2) {
+    if (!Framed && Past - Begin > 2) {
       const auto *Push = codeAt(Begin, 1);
       if (Push && (*Push == 0x53 || *Push == 0x56 || *Push == 0x57)) {
         const unsigned Register = *Push - 0x50;
@@ -810,8 +814,10 @@ private:
           if (Store || Bytes != Word || At < 0 || At % Word ||
               static_cast<uint64_t>(At / Word) >= Local.Offsets.size())
             return false;
-          Next.Base = Parent;
-          Next.Offset = Local.Offsets[At / Word];
+          if (const auto Offset = Local.Offsets[At / Word]) {
+            Next.Base = Parent;
+            Next.Offset = *Offset;
+          }
         } else if (V->Base == Parent && Local.Filter && Local.Pointer &&
                    V->Offset + Local.Bias == Local.Pointer->Slot) {
           // Reading the private word in a filter yields an address,
@@ -850,7 +856,9 @@ private:
             auto *P = Local.Pointer;
             if (Local.Filter || !P || P->Replacement || At != P->Slot ||
                 Bytes != Word || !Address || Address->Base != Parent ||
-                Local.Offsets.size() != 2 ||
+                llvm::count_if(Local.Offsets,
+                               [](const auto &O) { return O.has_value(); }) !=
+                    2 ||
                 !llvm::is_contained(Local.Offsets, Address->Offset) ||
                 !llvm::is_contained(Local.Offsets, V->Offset))
               return false;
@@ -914,8 +922,14 @@ private:
           if (!IsScalar(Op.Inputs[I]))
             return false;
       }
-      if (Saved && Out == *Saved && Next.Base != Scalar)
+      if (Saved && Out == *Saved && Next.Base != Scalar &&
+          (Local.Filter || !Local.Pointer || Next.Base != Parent))
         return false;
+      // A fault may bypass both a later assignment and the restoring
+      // pop. Check every register that held a private address on entry
+      // to each handler, even if the normal return kills the address.
+      if (!Local.Filter && Next.Base == Parent && Out.isReg())
+        Local.FaultRegisters.insert(Out.Offset);
       // A byte read through EAX may replace AL. Read only accepts the
       // new low bytes until a wider definition, and the return requires
       // a complete scalar in EAX. Other registers have no such check.
@@ -937,6 +951,8 @@ private:
         return false;
       Local.Pointer->FilterReads.push_back(Call.Addr);
     }
+    if (Saved)
+      Known.erase(locationOf(*Saved));
     const bool Changed = Local.Pointer && Local.Pointer->changedBy(Call.Addr);
     for (const auto &[Place, V] : Known) {
       if (Place.first != VnodeSpace::REG ||
@@ -1086,6 +1102,7 @@ private:
     std::optional<int64_t> LowestRead = std::nullopt;
     bool UsesCarrier = false;
     bool ReadsCarrier = false;
+    std::set<uint64_t> FaultRegisters = {};
     std::optional<PrivatePointer> Pointer = std::nullopt;
     const LowOp *Selection = nullptr;
     std::optional<SelectionSpill> Spill = std::nullopt;
@@ -1132,7 +1149,7 @@ private:
   /// A conditional argument can keep the original target or name a new
   /// one. Prove the call with each argument list. Either execution must
   /// update the same slot, and both sets of accesses belong to the call.
-  bool checkSelection(const LowOp &Call, std::vector<int32_t> Arguments,
+  bool checkSelection(const LowOp &Call, std::vector<BorrowedOffset> Arguments,
                       int64_t Offset, LocalCalls &Calls, size_t &Work) const {
     const auto &P = *Calls.Pointer;
     const int32_t Other = Offset - Calls.Bias;
@@ -1144,14 +1161,15 @@ private:
     Calls.Uses.push_back(
         {OutlinedFilterUse::Kind::Address, Original, Call.Addr});
     PrivatePointer Kept{P.Slot, P.Target};
-    BorrowedLocal First{Arguments, Calls.Bias, Calls.Uses, &Kept};
+    BorrowedLocal First{Arguments, Calls.Bias, Calls.Uses, Calls.FaultRegisters,
+                        &Kept};
     return ignoresLocalBase(Call, LeafInput::StackWord, Work, &First) &&
            Kept.changedBy(Call.Addr) && Kept.Replacement->Target == P.Target;
   }
 
   enum class ArgumentSetup { Push, Reserved, ConditionalMove, Spill };
 
-  /// Collect only whole, consecutive pointers passed to a checked leaf.
+  /// Collect whole, consecutive arguments passed to a checked leaf.
   /// Pushes and stores into a reserved area can put the last argument
   /// first. Order the arguments by their addresses at the call.
   bool bodyBorrow(const LowBlock &Block, size_t &Index, int64_t Offset,
@@ -1173,13 +1191,14 @@ private:
     };
     bool PassedCX = false;
     std::map<Location, int32_t> Pending;
-    std::map<int64_t, int32_t> Slots;
+    std::map<int64_t, BorrowedOffset> Slots;
     const auto Take = [&](const LowOp &Op, int64_t At) {
       if (!privateBytes(At, 1) || !llvm::isInt<32>(At - Calls.Bias))
         return false;
       const int32_t FromFrame = At - Calls.Bias;
       Calls.Uses.push_back(
           {OutlinedFilterUse::Kind::Address, FromFrame, Op.Addr});
+      Calls.FaultRegisters.insert(Op.Output.Offset);
       if (Op.Output == CX) {
         PassedCX = true;
         UnboundCX = true;
@@ -1223,6 +1242,11 @@ private:
           Store.MemoryOrdering != NdMemoryOrdering::None ||
           Store.Inputs[1].Size != Word || Slots.size() >= limits::kMaxCallArgs)
         return false;
+      if (Store.Inputs[1].isConst()) {
+        if (!Slots.emplace(At, std::nullopt).second)
+          return false;
+        continue;
+      }
       const auto Value = Pending.find(locationOf(Store.Inputs[1]));
       if (Value == Pending.end() || !Slots.emplace(At, Value->second).second)
         return false;
@@ -1230,18 +1254,18 @@ private:
     }
     if (Next == Ops.size() || Slots.empty() || !Pending.empty())
       return false;
-    std::vector<int32_t> Pointers;
+    std::vector<BorrowedOffset> Arguments;
     for (const auto &[At, Value] : Slots) {
       if (At != Stack)
         return false;
-      Pointers.push_back(Value);
+      Arguments.push_back(Value);
       Stack += Word;
     }
-    const int64_t Bytes = static_cast<int64_t>(Pointers.size()) * Word;
+    const int64_t Bytes = static_cast<int64_t>(Arguments.size()) * Word;
     const auto &Call = Ops[Next++];
-    if (Selected && !checkSelection(Call, Pointers, Offset, Calls, Work))
+    if (Selected && !checkSelection(Call, Arguments, Offset, Calls, Work))
       return false;
-    BorrowedLocal Local{Pointers, Calls.Bias, Calls.Uses,
+    BorrowedLocal Local{Arguments, Calls.Bias, Calls.Uses, Calls.FaultRegisters,
                         Calls.Pointer ? &*Calls.Pointer : nullptr};
     if (!ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local))
       return false;
@@ -1253,7 +1277,6 @@ private:
       // the normal path and every entry to an exception handler.
       if (isReadPast(Block, Next, CX, &Work, true))
         return false;
-      Local.Pointer->Carriers.insert(x86reg::RCX);
     } else
       Calls.UsesCarrier |= PassedCX;
     if (Reserved) {
@@ -1526,7 +1549,7 @@ private:
       if (Reg.isTemp())
         continue;
       Aliases.erase(Reg.Offset);
-      Pointer.Carriers.insert(Reg.Offset);
+      Calls.FaultRegisters.insert(Reg.Offset);
       if (Reg.Offset == x86reg::RCX)
         UnboundCX = true;
     }
@@ -1655,7 +1678,7 @@ private:
         Calls.ReadsCarrier = true;
     }
     if (Reg == CX) {
-      Pointer.Carriers.insert(x86reg::RCX);
+      Calls.FaultRegisters.insert(x86reg::RCX);
       UnboundCX = true;
     }
     Aliases.erase(Reg.Offset);
@@ -1912,7 +1935,7 @@ private:
   }
 
   bool onlyPrivateLocals(int64_t Bias) {
-    std::map<va_t, std::vector<int32_t>> Arguments;
+    std::map<va_t, std::vector<BorrowedOffset>> Arguments;
     std::vector<OutlinedFilterUse> Borrowed;
     LocalCalls Calls{Bias, Borrowed};
     std::set<va_t> Arms;
@@ -1956,8 +1979,12 @@ private:
               return false;
             continue;
           }
-          BorrowedLocal Local{Arg->second, Bias, Borrowed,
-                              Calls.Pointer ? &*Calls.Pointer : nullptr, true};
+          BorrowedLocal Local{Arg->second,
+                              Bias,
+                              Borrowed,
+                              Calls.FaultRegisters,
+                              Calls.Pointer ? &*Calls.Pointer : nullptr,
+                              true};
           if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
             return false;
           // A comparison can leave private addresses in scratch registers.
@@ -1966,7 +1993,7 @@ private:
             const auto Reg = NdVar::reg(Carrier, sizeof(uint32_t));
             if (isReadPast(*Block, Index + 1, Reg, &Work, true))
               return false;
-            Local.Pointer->Carriers.insert(Carrier);
+            Calls.FaultRegisters.insert(Carrier);
           }
           Arguments.erase(Arg);
         }
@@ -1985,6 +2012,9 @@ private:
     if (Calls.Pointer) {
       if (!recordPointerAccesses(*Calls.Pointer, Bias, Borrowed))
         return false;
+      Calls.FaultRegisters.insert(x86reg::RAX);
+    }
+    if (!Calls.FaultRegisters.empty()) {
       // An exception can transfer control before the next ordinary
       // definition. Check the handler paths independently as well.
       for (const auto Root : Arms) {
@@ -1995,7 +2025,7 @@ private:
           return isReadPast(*It->second, 0, NdVar::reg(Reg, sizeof(uint32_t)),
                             &Work, true);
         };
-        if (Reads(x86reg::RAX) || llvm::any_of(Calls.Pointer->Carriers, Reads))
+        if (llvm::any_of(Calls.FaultRegisters, Reads))
           return false;
       }
     }

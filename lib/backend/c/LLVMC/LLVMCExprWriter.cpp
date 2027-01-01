@@ -17,6 +17,7 @@
 #include "../CMemberCall.h"
 #include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
+#include "../ReadOnlyImageScalar.h"
 #include "../UnalignedMemory.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "LLVMCAtomicOrdering.h"
@@ -928,21 +929,9 @@ std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,
               Array && Addr >= *Base && Addr - *Base < Array->getNumElements())
             return std::nullopt;
   // A header byte describes the image that runs, never this file's copy.
-  if (!Img || Img->imageBaseOffset(Addr) ||
-      overlapsRuntimeCallablePointerSlot(*Img, Addr, Size, Relocations))
+  if (!Img || Img->imageBaseOffset(Addr))
     return std::nullopt;
-  const Segment *Seg = Img->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable())
-    return std::nullopt;
-  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
-    return std::nullopt;
-  const uint8_t *Bytes = Img->readVA(Addr, Size);
-  if (!Bytes)
-    return std::nullopt;
-  uint64_t Value = 0;
-  for (uint16_t I = 0; I < Size; ++I)
-    Value |= static_cast<uint64_t>(Bytes[I]) << (8 * I);
-  return Value;
+  return foldReadOnlyImageScalar(*Img, Opts.TheArch, Addr, Size, Relocations);
 }
 
 std::optional<va_t>

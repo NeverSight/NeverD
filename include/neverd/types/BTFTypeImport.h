@@ -80,6 +80,12 @@ importSplitBTFTypes(llvm::ArrayRef<uint8_t> Base,
                     llvm::ArrayRef<uint8_t> Module, TypeLibrary &Into,
                     bool FlatImage);
 
+/// Resolve a distilled module's references against the full kernel. Neither
+/// the original split table nor its compact .BTF.base is modified.
+llvm::Expected<BTFTypeImportStats> importDistilledBTFTypes(
+    llvm::ArrayRef<uint8_t> Base, llvm::ArrayRef<uint8_t> Distilled,
+    llvm::ArrayRef<uint8_t> Module, TypeLibrary &Into, bool FlatImage);
+
 using BTFIntegerFunctionVisitor = llvm::function_ref<void(
     llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths, bool Variadic)>;
 

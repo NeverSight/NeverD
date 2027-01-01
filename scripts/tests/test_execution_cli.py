@@ -230,7 +230,14 @@ def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, st
         (".BTF", 0, base if standalone else split),
     ]
     if distilled:
-        sections.append((".BTF.base", 0, base))
+        # Reverse the base IDs and move the member name into the local table.
+        compact = b"\0queue_tag\0int\0"
+        start = len(compact)
+        sections[-1] = (".BTF", 0, btf(
+            [start, 4 << 24 | 2, 8, start + 13, 2, 0, start + 19, 1, 32],
+            b"module_queue\0count\0tag\0"))
+        sections.append((".BTF.base", 0, btf(
+            [1, 4 << 24, 4, 11, 1 << 24, 4, 0x01000020], compact)))
     shstr = b"\0" + b"".join(k.encode() + b"\0" for k, _, _ in sections) + b".shstrtab\0"
     sections.append((".shstrtab", 0, shstr))
     module = bytearray(64)
@@ -1604,14 +1611,20 @@ class ExecutionCLI(unittest.TestCase):
         self.check_driver_example("Register a UART driver", "uart", "0x2A", verify=verify)
 
     def test_documented_usb_requests_match_public_sdk(self):
+        def configure(isa, env):
+            if isa == "I386":
+                env["usb_urb_size"] = env["arguments"][1] = 132
+
         def verify(isa, env, report):
-            self.assertEqual(report["usb_urbs"], dict(size=184, allocations="0x1", frees="0x1",
+            size = 132 if isa == "I386" else 184
+            self.assertEqual(report["usb_urbs"], dict(size=size, allocations="0x1", frees="0x1",
                                                        live="0x0", failed="0x0", references="0x0"))
             self.assertEqual(report["heap"]["live"], "0x0")
             self.assertEqual(report["kernel_calls"]["usb_get_urb"], "0x2")
             self.assertEqual(report["kernel_calls"]["usb_free_urb"], "0x3")
 
-        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A", verify=verify)
+        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A",
+                                  verify=verify, configure=configure)
 
     def test_documented_net_device_matches_public_sdk(self):
         def verify(isa, env, report):
@@ -2438,7 +2451,7 @@ class ExecutionCLI(unittest.TestCase):
             "Flush an idle external workqueue", "Track private slab caches",
             "Track a workqueue and a block device major", "Queue and cancel deferred work",
             "Match SAS transport handles", "Match Fibre Channel and parallel SCSI transports",
-            "Flush an idle work item", "Supply bytes for random helpers")
+            "Flush an idle work item", "Supply bytes for random helpers", "Allocate an idle USB request")
         targets = ("I386", "X64", "AArch64") if i386 else ("X64", "AArch64")
         if fixture in ("x86_cpu", "cpuid"):
             targets = ("X64",) if heading == "Query a paravirtual CPU on x86-64" else ("I386", "X64")
@@ -2844,11 +2857,41 @@ class ExecutionCLI(unittest.TestCase):
         with self.assertRaises(NeverDError):
             session.local_type("module_queue")
 
+    def test_distilled_btf_pair_relocates_before_publishing(self):
+        kernel = self.root / "Image"
+        module = self.root / "external.ko.gz"
+        image, data = split_btf_pair(distilled=True)
+        kernel.write_bytes(image)
+        module.write_bytes(gzip.compress(data, mtime=0))
+        session = self.image_session()
+        session.load(module)
+        self.assertEqual(session.headers["linux_module"]["btf_kind"], "distilled")
+        with self.assertRaises(NeverDError):
+            session.local_type("module_queue")
+        session.load_split_btf(kernel)
+        record = session.local_type("module_queue")
+        self.assertEqual(record["size"], 8)
+        self.assertEqual([(m["name"], m["bitOffset"]) for m in record["members"]],
+                         [("count", 0), ("tag", 32)])
+        self.assertEqual(record["members"][1]["refers"], "queue_tag")
+        self.assertEqual(read_kernel_types(self.cli, kernel, 45, ["module_queue"], module), [record])
+
+        # Both duplicate definitions have the expected size. Choosing either
+        # would silently make a different build look like the requested one.
+        ambiguous = btf([1, 1 << 24, 4, 0x01000020,
+                         5, 4 << 24, 4, 5, 4 << 24, 4], b"\0int\0queue_tag\0")
+        other = self.root / "other"
+        other.write_bytes(split_btf_pair(base_table=ambiguous)[0])
+        with self.assertRaisesRegex(NeverDError, "ambiguous"):
+            session.load_split_btf(other)
+        self.assertEqual(session.local_type("module_queue"), record)
+
     def test_split_btf_rejects_incompatible_bases(self):
         kernel, module = self.root / "Image", self.root / "guest.ko"
         for options, reason in ((dict(machine=62), "architecture"),
                                 (dict(release=b"6.1"), "vermagic"),
-                                (dict(distilled=True), "type relocation")):
+                                (dict(distilled=True, base_table=btf(
+                                    [1, 1 << 24, 4, 0x01000020], b"\0int\0")), "type relocation")):
             with self.subTest(**options):
                 image, data = split_btf_pair(**options)
                 kernel.write_bytes(image)

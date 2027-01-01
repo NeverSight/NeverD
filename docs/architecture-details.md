@@ -7362,6 +7362,14 @@ return is not in the compare's block. A real 32-bit write is a
 definition, and the zeros it writes are the high bits. High bits no write
 produced are not invented. Whether the function returns a value at all stays
 with the return contracts (`settleReturnContracts`).
+
+On Cortex-M the initial PC can come from the reset vector, not a call.
+If a validated table names the image entry as Reset, a value left in R0
+by a startup call is not an integer result. This applies only to an
+unpatched entry with no known callers and no stronger declaration. A
+different handler or a Thumb entry alone does not establish the contract.
+The return instruction and any calls on the path still execute.
+
 The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the
@@ -26809,6 +26817,21 @@ no incoming edge. A jump-free body keeps its existing shape unless
 the plan makes it shallower and needs at most one saved decision per
 level removed. An `else if` chain counts as one level.
 
+If successive tests enclose the successful return and each failure
+ends in a proven non-returning call, HighIR can place the failure reports
+inside guards. Verify the entire path to the return first. The operations
+before each test stay before it; each report runs only on its original
+edge. A reporting function that can return does not end a failure path.
+
+HighC can return the value on each edge of a final if/else when both
+edges assign the same full-width integer result carrier. Keep each RHS
+at its assignment and map it to both the assignment and the shared
+return. Keep conversions, named objects and addressable storage explicit.
+For a void function, an empty final return after structured control can
+fall through to the closing brace. The brace retains the return address.
+This does not remove early returns or returns with work to do, and does
+not apply to jumps, exception handling or variadic cleanup.
+
 The planner contracts single-entry regions without copying effects. Retry
 transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
@@ -26820,7 +26843,9 @@ sequence has a terminal exit arm and no break of its own, the arm can follow
 the loop. A continue bound to that loop keeps the arm inside. This also lets
 successive loops appear in sequence instead of inside one another's exits.
 A copy on the retry edge or a saved condition local to the body keeps
-the test inside the braces.
+the test inside the braces. If the loop is just a positive test with
+work and a retry on success and a break on failure, the predicate is
+already the header. Keep the work, including copies, on successful trips.
 A final conditional continue followed by a break can instead test the
 retry directly. When the retry does work, test for the exit first and
 keep that work on the back edge.
@@ -26967,9 +26992,11 @@ sequences still lead to that condition in the source map.
 A frame description need not imply a handler. HighIR retains a complete
 DWARF or compact-unwind record classified by
 [isPlainSourceUnwind](../include/neverd/loader/SourceUnwind.h) and can
-structure its ordinary branches. A list of Rust panic calls alone adds no
-handler to an otherwise plain frame. An unresolved frame or a structured
-exception scope prevents the rewrite.
+structure its ordinary branches. A complete ARM `EXIDX_CANTUNWIND` entry
+also introduces no handler edge. Keep the prohibition on unwinding through
+that frame; it says nothing about ordinary branches within the function.
+A list of Rust panic calls alone adds no handler to an otherwise plain frame.
+An unresolved frame or a structured exception scope prevents the rewrite.
 
 After a return or an endless loop cuts the last fallthrough, HighIR's
 unreachable-code pass can drop statements up to the next live entry.
@@ -34637,7 +34664,13 @@ reserved slots. The caller must reclaim exactly those words immediately
 after the call. The leaf may read only those argument slots, follow fixed
 displacements inside the private area and return a scalar. The same
 bounds apply when the protected body passes several local addresses to
-a leaf. The caller must immediately undo its pushes with no live flags.
+a leaf. An immediate word occupies its own argument position. The leaf
+can consume it only as a scalar. A frameless body callee may use a
+saved EBX, ESI or EDI for a full private address if it restores the
+register on return. At handler entry check every register that held a
+private address in the caller or callee. This includes direct arguments
+and values overwritten before the normal return.
+The caller must immediately undo its pushes with no live flags.
 A reserved outgoing area must remain disjoint from reads in the body,
 filters, handlers and borrowed accesses. ECX cannot carry a pointer
 into a later use.

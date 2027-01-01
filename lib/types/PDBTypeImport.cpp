@@ -15,7 +15,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/DebugInfo/CodeView/TypeDeserializer.h"
 #include "llvm/DebugInfo/CodeView/TypeIndex.h"
 #include "llvm/DebugInfo/CodeView/TypeRecord.h"
@@ -151,7 +151,10 @@ private:
     /// How the record aligns.
     uint32_t Alignment = 1;
   };
-  const RecordLayout &layoutOf(cv::TypeIndex Definition);
+  /// Reuse the member list when constructing the record. A nested alignment
+  /// query may need the layout before the record itself has been read.
+  const RecordLayout &layoutOf(cv::TypeIndex Definition,
+                               const std::vector<Field> *KnownFields = nullptr);
   /// The words a pointer to a member holds under the inheritance model its
   /// record states; null for one that is an ordinary function pointer, whose
   /// first argument is the object.
@@ -190,11 +193,14 @@ private:
 
   const PDBTypeRecords Types;
   TypeLibrary &Library;
-  llvm::StringMap<cv::TypeIndex> ByUniqueName;
-  llvm::StringMap<cv::TypeIndex> ByName;
+  // The TPI stream holds these names through the whole import. Keep
+  // views in the temporary indices. The library owns its published names.
+  using DefinitionMap = llvm::DenseMap<llvm::StringRef, cv::TypeIndex>;
+  DefinitionMap ByUniqueName;
+  DefinitionMap ByName;
   /// The definitions of a unique name, or of the name of a record without
   /// one, that the stream defines more than once.
-  llvm::StringMap<llvm::SmallVector<cv::TypeIndex, 2>> Variants;
+  llvm::DenseMap<llvm::StringRef, llvm::SmallVector<cv::TypeIndex, 2>> Variants;
   /// What each type is; null while it is read, as the sizes and alignments
   /// below are those of no data.
   llvm::DenseMap<uint32_t, TypeExprRef> Exprs;
@@ -362,7 +368,9 @@ uint32_t Importer::alignOf(cv::TypeIndex Index) {
   return Alignment;
 }
 
-const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
+const Importer::RecordLayout &
+Importer::layoutOf(cv::TypeIndex Definition,
+                   const std::vector<Field> *KnownFields) {
   if (auto Found = Layouts.find(Definition.getIndex()); Found != Layouts.end())
     return Found->second;
   const Named *Record = Types.named(Definition);
@@ -377,8 +385,9 @@ const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
   RecordLayout Layout;
   uint32_t Natural = 1;
   uint64_t End = 0;
-  const std::vector<Field> Fields =
-      Record ? fields(*Record) : std::vector<Field>();
+  const std::vector<Field> Read =
+      Record && !KnownFields ? fields(*Record) : std::vector<Field>();
+  const auto &Fields = KnownFields ? *KnownFields : Read;
   for (size_t I = 0; I < Fields.size(); ++I) {
     const Field &Held = Fields[I];
     const uint32_t Alignment = alignOf(Held.Type);
@@ -651,10 +660,10 @@ std::shared_ptr<const RecordDef> Importer::record(cv::TypeIndex Definition) {
     return Result;
   Result->Union = Record->isUnion();
   Result->Size = Record->Size;
-  const RecordLayout &Layout = layoutOf(Definition);
+  const std::vector<Field> Fields = fields(*Record);
+  const RecordLayout &Layout = layoutOf(Definition, &Fields);
   Result->Pack = Layout.Pack;
   Result->Alignment = Layout.Declared;
-  const std::vector<Field> Fields = fields(*Record);
   std::vector<FlatMember> Flat;
   Flat.reserve(Fields.size());
   for (size_t I = 0; I < Fields.size(); ++I) {
@@ -756,14 +765,25 @@ Importer::function(cv::TypeIndex Return, cv::CallingConvention Convention,
 
 PDBTypeImportStats Importer::run() {
   PDBTypeImportStats Stats;
-  const uint32_t First = Types.first();
-  const uint32_t Count = Types.count();
+  // Size the two indices from complete definitions, not the stream's
+  // record count. Most names are distinct and expensive to hash again.
+  unsigned DefinitionCount = 0;
+  unsigned WithUniqueName = 0;
+  for (const Named &Type : Types.namedRecords()) {
+    if (Type.Forward)
+      continue;
+    ++DefinitionCount;
+    if (!Type.UniqueName.empty())
+      ++WithUniqueName;
+  }
+  ByName.reserve(DefinitionCount);
+  ByUniqueName.reserve(WithUniqueName);
+
   // Where each union, structure and enumeration is defined.  A name the
   // stream defines more than once, as the kernel defines the architectural
   // part of _KPRCB apart from the whole, takes its largest definition.
-  const auto choose = [&](llvm::StringMap<cv::TypeIndex> &Map,
-                          llvm::StringRef Key, cv::TypeIndex Index,
-                          bool Identifies) {
+  const auto choose = [&](DefinitionMap &Map, llvm::StringRef Key,
+                          cv::TypeIndex Index, bool Identifies) {
     auto [It, Inserted] = Map.try_emplace(Key, Index);
     if (Inserted)
       return;
@@ -776,24 +796,18 @@ PDBTypeImportStats Importer::run() {
     if (Types.named(Index)->Size > Types.named(It->second)->Size)
       It->second = Index;
   };
-  for (uint32_t I = 0; I < Count; ++I) {
-    const cv::TypeIndex Index(First + I);
-    const Named *Type = Types.named(Index);
-    if (!Type || Type->Forward)
+  for (const Named &Type : Types.namedRecords()) {
+    if (Type.Forward)
       continue;
-    const llvm::StringRef Unique = Type->UniqueName;
+    const llvm::StringRef Unique = Type.UniqueName;
     if (!Unique.empty())
-      choose(ByUniqueName, Unique, Index, /*Identifies=*/true);
-    choose(ByName, Type->Name, Index, /*Identifies=*/Unique.empty());
+      choose(ByUniqueName, Unique, Type.Index, /*Identifies=*/true);
+    choose(ByName, Type.Name, Type.Index, /*Identifies=*/Unique.empty());
   }
 
   // Every named type, in the order of its first record, defined once.
-  for (uint32_t I = 0; I < Count; ++I) {
-    const cv::TypeIndex Index(First + I);
-    const Named *Type = Types.named(Index);
-    if (!Type)
-      continue;
-    const llvm::StringRef Name = Type->Name;
+  for (const Named &Type : Types.namedRecords()) {
+    const llvm::StringRef Name = Type.Name;
     if (isUnnamedPDBRecord(Name) || Library.find(Name))
       continue;
     LocalType Local;
@@ -803,8 +817,8 @@ PDBTypeImportStats Importer::run() {
     const auto Chosen = ByName.find(Name);
     const auto Definition = Chosen != ByName.end()
                                 ? std::optional(Chosen->second)
-                                : definition(Index);
-    if (Type->isEnum()) {
+                                : definition(Type.Index);
+    if (Type.isEnum()) {
       Local.Kind = TypeKind::Enum;
       if (!Definition) {
         ++Stats.DeclaredOnly;
@@ -816,7 +830,7 @@ PDBTypeImportStats Importer::run() {
       Library.define(std::move(Local));
       continue;
     }
-    const bool Class = Type->isClass();
+    const bool Class = Type.isClass();
     Local.Kind = Class ? TypeKind::Struct : TypeKind::Union;
     if (!Definition) {
       auto Declared = std::make_shared<RecordDef>();

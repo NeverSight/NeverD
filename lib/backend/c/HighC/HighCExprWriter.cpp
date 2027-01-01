@@ -26,6 +26,7 @@
 #include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
+#include "../ReadOnlyImageScalar.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../WindowsPrintf.h"
@@ -10845,16 +10846,15 @@ std::string HighCWriter::callStatementText(const HighExpr &Call) {
   // A function pointer has no declaration carrying the call site's
   // noreturn proof. Keep the stop in the same statement as the call so it
   // cannot close the other path of a conditional or an exception handler.
+  // A bound Darwin runtime call is emitted by name even when the machine
+  // call went through an import slot. Its declaration carries that proof.
+  const auto &Hint = Call.SourceCallHint;
+  const bool DeclaredNoReturn =
+      Hint && Hint->CallKind == SourceCallTypeHint::Kind::DarwinRuntimeCall &&
+      Hint->DoesNotReturn;
   if (Call.IsIndirectCall && Call.DoesNotReturn &&
-      Call.IntrinsicId == Intrinsic::None) {
-    // A bound Darwin import is printed as a named runtime call even
-    // through a slot. Its emitted declaration already states this effect.
-    const auto *Hint = Call.SourceCallHint.get();
-    if (!Hint ||
-        Hint->CallKind != SourceCallTypeHint::Kind::DarwinRuntimeCall ||
-        !Hint->DoesNotReturn)
-      Text = "(" + Text + ", __builtin_unreachable())";
-  }
+      Call.IntrinsicId == Intrinsic::None && !DeclaredNoReturn)
+    Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();
@@ -13073,41 +13073,10 @@ bool HighCWriter::isPlainNumber(const HighExpr &Const) const {
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
-      DataSymbolBindings->count(Addr) ||
-      overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, Size,
-                                         SharedRelocations) ||
-      Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
+      DataSymbolBindings->count(Addr))
     return std::nullopt;
-  const Segment *Seg = Opts.Image->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable() ||
-      !Opts.Image->readOnlyAfterRelocations(Addr, Size))
-    return std::nullopt;
-  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
-    return std::nullopt;
-  // A relocated word holds the address in its initializer, including when
-  // an individual declaration owns the word. A partial read can overlap
-  // a relocation that begins before the read.
-  const uint32_t PointerBytes = Opts.Image->getPointerSize();
-  const va_t Reach = (PointerBytes ? PointerBytes : sizeof(va_t)) - 1;
-  if (Size > InvalidVA - Addr ||
-      hasRelocationProvenanceIn(*Opts.Image, Addr >= Reach ? Addr - Reach : 0,
-                                Addr + Size, SharedRelocations))
-    return std::nullopt;
-  const uint8_t *Bytes = Opts.Image->readVA(Addr, Size);
-  if (!Bytes)
-    return std::nullopt;
-  switch (Size) {
-  case 1:
-    return Bytes[0];
-  case 2:
-    return readTargetEndian<uint16_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 4:
-    return readTargetEndian<uint32_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 8:
-    return readTargetEndian<uint64_t>(Bytes, archLittleEndian(Opts.TheArch));
-  default:
-    return std::nullopt;
-  }
+  return foldReadOnlyImageScalar(*Opts.Image, Opts.TheArch, Addr, Size,
+                                 SharedRelocations);
 }
 
 std::optional<std::string> HighCWriter::imageObjectName(va_t Addr) const {

@@ -3776,9 +3776,13 @@ void recoverCallAbi(
       std::optional<va_t> CallSlot =
           CI.IsIndirect ? indirectCallSlot(Func, Op, lookupDefinition)
                         : std::nullopt;
+      std::optional<va_t> InitialCallback;
       if (CI.IsIndirect && !CallSlot && Op.NumInputs)
-        if (const auto Cached = resolveMedCallTarget(Blk, OI, Op.Inputs[0],
-                                                     nullptr, TheArch, Img);
+        if (const auto Cached = resolveABICallTarget(
+                Blk, OI, Op.Inputs[0], nullptr, TheArch, Img,
+                PointerCallees && !PointerCallees->empty() && isMIPS(TheArch)
+                    ? &InitialCallback
+                    : nullptr);
             Cached && Cached->ThroughSlot)
           CallSlot = Cached->Address;
       // An import's slot names the import, whose ABI applies: a forwarded
@@ -3939,6 +3943,13 @@ void recoverCallAbi(
             Callee != PointerCallees->end() &&
             (!IsIndirectImport || Callee->second.LocalEntry != InvalidVA))
           VariableCallee = &Callee->second;
+      if (InitialCallback && PointerCallees)
+        if (const auto Callee = PointerCallees->find(*InitialCallback);
+            Callee != PointerCallees->end() &&
+            Callee->second.LocalEntry != InvalidVA) {
+          VariableCallee = &Callee->second;
+          noteRead(*InitialCallback);
+        }
       // So does a call to the stub that jumps through such a slot, as a
       // shared object's `b g@plt` reaches the g it defines.
       if (IsDirectImport && PointerCallees)
@@ -3954,7 +3965,8 @@ void recoverCallAbi(
       const bool MayCallAnother =
           CI.IsIndirect && !IsIndirectImport && VariableCallee && Img &&
           VariableCallee->LocalEntry != InvalidVA &&
-          !Img->readOnlyAfterRelocations(*CallSlot, Img->getPointerSize());
+          (!CallSlot ||
+           !Img->readOnlyAfterRelocations(*CallSlot, Img->getPointerSize()));
 
       // An external placeholder collision, indirect call or import keeps its
       // existing output here (promoteFloatCallResult).

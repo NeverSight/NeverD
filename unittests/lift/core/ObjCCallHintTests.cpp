@@ -5578,6 +5578,8 @@ TEST(ObjCCallHints, StackFailureRetainsItsTerminalRuntimeCall) {
       ASSERT_TRUE(HighCEmitter().emit({High}, OS, Options));
       EXPECT_NE(Source.find("__stack_chk_fail();"), std::string::npos)
           << Source;
+      EXPECT_EQ(Source.find("__builtin_unreachable()"), std::string::npos)
+          << Source;
       EXPECT_NE(Source.find("__attribute__((noreturn))"), std::string::npos);
       EXPECT_EQ(Source.find("__builtin_unreachable()"), std::string::npos)
           << Source;
@@ -5651,6 +5653,8 @@ TEST(ObjCCallHints, UnwindResumePreservesExceptionPointerAndTerminalABI) {
                   std::string::npos)
             << Source;
         EXPECT_EQ(Source.find("os/lock.h"), std::string::npos);
+        EXPECT_EQ(Source.find("__builtin_unreachable()"), std::string::npos)
+            << Source;
         auto Forged = *Call;
         auto ForgedHint = std::make_shared<SourceCallTypeHint>(Hint);
         ForgedHint->DoesNotReturn = false;

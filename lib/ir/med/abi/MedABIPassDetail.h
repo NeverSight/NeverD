@@ -27,6 +27,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 
@@ -55,6 +56,14 @@ class MedDefSiteIndex;
 class MedEntryStackOffsets;
 class MedStackDeltaCache;
 class ValuesLeftByCalls;
+
+/// As resolveMedCallTarget, with a separate argument source if a writable
+/// GOT address prevents resolving the call. That source is never a target.
+std::optional<MedCallTarget>
+resolveABICallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
+                     size_t *WorkRemaining, Arch Architecture,
+                     const BinaryImage *Image,
+                     std::optional<va_t> *InitialCallback);
 
 /// Local ARM printf wrappers whose register save area feeds a verified
 /// UCRT vfprintf call through a local va_list forwarder.

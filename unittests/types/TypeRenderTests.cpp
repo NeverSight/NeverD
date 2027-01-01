@@ -1187,6 +1187,37 @@ TEST(TypeRender, KeywordNamespacesKeepTheirDistinctSpellings) {
   }
 }
 
+TEST(TypeRender, GrowingNameTablesKeepBothDirectionsAndEnumOwners) {
+  TypeLibrary Library;
+  LocalType Enum;
+  Enum.Name = "A.B";
+  Enum.Kind = TypeKind::Enum;
+  auto Values = std::make_shared<EnumDef>();
+  Values->Values = {{"A_B", 0, ""}, {"A_B_2", 1, ""}};
+  Enum.Enum = std::move(Values);
+  Library.define(std::move(Enum));
+  Library.define(structure("A_B", 4, {}));
+  const std::string Prefix = "LongTypeIdentifierBeyondInlineStorage";
+  for (unsigned I = 0; I < 512; ++I)
+    Library.define(structure(Prefix + "." + std::to_string(I), 4, {}));
+
+  EmbeddedCRenderer Names(Library, {});
+  EXPECT_EQ(Names.typeName("A.B"), "A_B");
+  EXPECT_EQ(Names.sourceTypeName("A_B"), "A.B");
+  EXPECT_EQ(Names.typeName("A_B"), "A_B_2");
+  EXPECT_EQ(Names.sourceTypeName("A_B_2"), "A_B");
+  for (unsigned I = 0; I < 512; ++I) {
+    const std::string Suffix = std::to_string(I);
+    EXPECT_EQ(Names.typeName(Prefix + "." + Suffix), Prefix + "_" + Suffix);
+    EXPECT_EQ(Names.sourceTypeName(Prefix + "_" + Suffix),
+              Prefix + "." + Suffix);
+  }
+  const auto Spelled = spelledNames(Library, Language::C);
+  EXPECT_EQ(Names.renamed(), Spelled.Renamed);
+  EXPECT_TRUE(Spelled.Taken.contains("A_B_A_B"));
+  EXPECT_TRUE(Spelled.Taken.contains("A_B_A_B_2"));
+}
+
 TEST(TypeRender, UnchangedNamesReserveTheOrdinaryNamespace) {
   TypeLibrary Library;
   for (const char *Name : {"UnchangedLongIdentifierBeyondInlineStringStorage",

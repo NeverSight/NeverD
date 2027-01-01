@@ -134,11 +134,13 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" --module-btf \
   --driver-layouts --options driver.json "$MODULE"
 ```
 
-`--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。用 `neverd headers --json` 查看 `linux_module.btf_kind`。没有 `.BTF` 的模块省略此字段。`standalone` 表示模块自带完整表，布局直接取自模块，内核仍用于读取构建配置。`split` 表示查询时会合并两张表的类型编号和字符串偏移。含 `.BTF.base` 的模块标记为 `distilled`。无法读取节或表头格式错误时标记为 `invalid`。分类只检查节、表头和字符串区边界，导入时还会验证具体的类型记录。
+`--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。用 `neverd headers --json` 查看 `linux_module.btf_kind`。没有 `.BTF` 的模块省略此字段。`standalone` 表示模块自带完整表，布局直接取自模块，内核仍用于读取构建配置。`split` 表示查询时会合并两张表的类型编号和字符串偏移。含 `.BTF.base` 的模块标记为 `distilled`。其他模块若无法读取节或表头格式错误，则标记为 `invalid`。精简基表的匹配和具体类型记录的验证均在导入时进行。
 
 [GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383) 可能为带名称的枚举前置声明生成大小为零且没有枚举值的记录。读取模块自带的完整 BTF 时，NeverD 会在指针和函数声明中保留枚举名称，例如 `device_get_dma_attr` 的返回类型。即使后面出现同名定义，两者也使用各自的类型编号。前置声明的大小未知，字段或数组直接用它存放枚举值时，导入仍会失败。内核与拆分表沿用原来的检查。
 
-拆分 BTF 仅使用基础内核字符串时可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。含 `.BTF.base` 的[精简基表](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872)需要类型重定位，当前会明确拒绝。
+拆分 BTF 仅使用基础内核字符串时可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。
+
+含 `.BTF.base` 的 `distilled` 模块沿用同一配对方式。NeverD 读取[精简基表](https://docs.kernel.org/bpf/btf.html#btf-base-section)，在副本中[重定位类型编号和字符串偏移](https://github.com/torvalds/linux/blob/v6.12/tools/lib/bpf/btf_relocate.c)。模块结构按值嵌入的记录必须与内核中的大小一致，包括经数组和类型别名嵌入的情况。若仅通过指针引用，且同名记录唯一，可以接受大小变化。缺少所需类型或仍有多个匹配项时，导入失败，当前会话保留此前的类型。原模块和内核文件保持不变。
 
 模块载入后可依次调用 `session.load_split_btf(kernel)` 和 `session.local_type("virtio_driver")`。C 接口是 `neverd_local_types_load_split_btf` 和 `neverd_local_type_json`。替换配对失败会保留原类型库，换载镜像会清除配对。关闭仿真的构建也支持这些查询。
 
@@ -1453,6 +1455,8 @@ i386、x86-64 和 arm64 的 `rwsem-O2.ko` 均会检查字段与周围字节，�
   共写入 64 字节，仅适用于 LP64。示例中同时改用 `"arguments": [1]`。
 
 `--driver-layouts` 会检查导入，在 LP64 上还会核对配套内核的 BTF。
+i386 加上 `--module-btf` 可用模块类型校验 24 字节的信号量和 8 字节的等待链表头。
+不加该选项时，缺少 BTF 的 i386 内核仍可使用固定布局。
 即使结构大小都是 64 字节，初始化函数也可能保留 Android 扩展字段，需要核对实际代码。
 来宾地址须对齐且整段可写，检查失败时不写入。此处不处理调试锁、lockdep、RT、
 `first_waiter` 布局。
@@ -2737,7 +2741,7 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 ### 分配空闲 USB 请求
 
-使用 `AArch64-urb-O2.ko` 或 `X64-urb-O2.ko`。模块分配一个带有三个等时传输描述符的
+使用 `I386-urb-O2.ko`、`AArch64-urb-O2.ko` 或 `X64-urb-O2.ko`。模块分配一个带有三个等时传输描述符的
 USB 请求，检查两条空链表，增加并释放第二个引用，最后释放该请求。
 请求头单独初始化，描述符字节遵循来宾堆的填充设置。
 
@@ -2756,8 +2760,10 @@ USB 请求，检查两条空链表，增加并释放第二个引用，最后释�
 ```
 
 将 `usb_urb_size` 设为 `"btf"` 并运行 `prepare_linux_kernel.py --driver-layouts`，
-可从内核核对 `struct urb`、`kref` 和 16 字节的描述符。支持的 LP64 请求头大小为
-184、192、216 和 224，示例函数的第二个参数也要与之匹配。`usb_init_urb` 要求只有一个
+可从内核核对 `struct urb`、`kref` 和 16 字节的描述符。若模块自身带有完整的 BTF，
+可加 `--module-btf`。i386 支持 124 和 132 字节的请求头，两个链表头位于偏移 20 和 28，
+指针宽 4 字节。LP64 支持 184、192、216 和 224 字节。示例函数的第二个参数要与
+`usb_urb_size` 一致，例如 i386 使用 64 位 DMA 地址时，两者都填 132。`usb_init_urb` 要求只有一个
 引用，`usb_get_urb` 和 `usb_free_urb` 会校验空闲请求头。直接调用 `kfree`、重复释放
 或改写请求头会停止运行。`usb_urbs` 报告给出分配、失败、释放、存活请求和剩余引用的
 数量。不执行请求提交、设备通信或完成回调。
@@ -3697,7 +3703,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 }
 ```
 
-独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 使用明确指定的同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
+独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 加上 `--module-btf` 可用模块类型核对相同字段。i386 使用同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
 - i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
@@ -4287,6 +4293,34 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 多个片段至少要选一个。读取器检查整张表的范围，分别解压所选片段，只在这些片段里查找模块。未选取的 recovery 片段不参与查找。重复编号或同名候选无法确定时会报错。v3 只有一个内存盘，不接受编号。
 
 支持 [Linux 初始内存盘](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)开头的零填充、早期未压缩 CPIO 与后续压缩归档的组合。gzip、bzip2、旧式 LZMA 和 XZ 使用标准库，Zstd 需要 Python 3.14 或 `backports.zstd`，旧式 LZ4 需要 Python `lz4` 包且须位于片段末尾。所选片段合计最多占 512 MiB，解压后合计最多 512 MiB，最多包含 128 个压缩成员与 65,536 个 CPIO 条目。只提取普通单链接文件，遇到校验不符或截断时停止。
+
+### 从 Android ZIP 中选择镜像
+
+先列出本地构建包中的 `.img` 文件。[Android target-files 构建](https://android.googlesource.com/platform/build/+/refs/heads/main/core/Makefile#6748)
+可将镜像放在 `IMAGES/` 目录里。按清单中的完整名称选择，保留目录前缀。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package target-files.zip --list-images
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/vendor_boot.img --list-ramdisks
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --kernel-image IMAGES/boot.img \
+  --load-index 0 --stage-dir selected-modules --check-symbols
+```
+
+`--list-images` 仅读取 ZIP 目录，返回名称、原始大小、压缩大小、压缩方法和记录的 CRC32。
+列清单时只选一个镜像。生成模块目录时，第一个 `--image` 提供目标模块，后续镜像和
+`--provider-package` 一样从 `lib/modules` 提供依赖。选择 `super.img` 中的模块时仍需指定
+`--partition`，`vendor_boot` 仍可用 `--ramdisk-index` 指定片段。
+
+`--kernel-image` 会将内核保存在输出目录的 `linux.core.img`。内核与内存盘可取自同一个成员，
+也可用 `--kernel` 指定外部内核。依赖或符号校验失败时，已写入的内核和模块一起回滚。
+
+仅展开选中的普通文件，支持存储和 Deflate，解压时核对 CRC32，不将包内名称用作宿主路径。
+ZIP 目录读取上限为 16 MiB，最多列出 256 个镜像，所选镜像解压后合计不超过 1 GiB。
+保留的内核与模块共用原有的 512 MiB 上限。此处不验证签名，`payload.bin` 更新包与嵌套 ZIP 需另行处理。
 
 ### 查看 Android 的 modules.load 清单
 

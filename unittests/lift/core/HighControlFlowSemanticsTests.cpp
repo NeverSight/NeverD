@@ -590,6 +590,53 @@ TEST(HighControlFlowSemantics, EarlyErrorCopyCanCloseAReturnGuard) {
   }
 }
 
+TEST(HighControlFlowSemantics, RejectingCallsGuardTheSuccessfulContinuation) {
+  auto Reject = [](va_t At) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.Addr = At;
+    S.CallExpr = HighExpr::makeCall("reject", 0x3000, {local(1)});
+    S.CallExpr->DoesNotReturn = true;
+    return S;
+  };
+  HighStmt Small;
+  Small.Kind = StmtKind::If;
+  Small.Addr = 0x1020;
+  Small.Cond =
+      HighExpr::makeBinop(NdOp::INT_LESS, local(0), HighExpr::makeConst(8, 8));
+  Small.Body = {result(0x1024, local(1))};
+  HighStmt Nonzero;
+  Nonzero.Kind = StmtKind::If;
+  Nonzero.Addr = 0x1000;
+  Nonzero.Cond = local(0);
+  Nonzero.Body = {assign(0x1010, 1, 3), Small, assign(0x1030, 1, 2),
+                  Reject(0x1034)};
+  HighFunc F;
+  F.Body = {Nonzero, assign(0x1040, 1, 1), Reject(0x1044)};
+  const auto Original = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  ASSERT_EQ(F.Body.size(), 4u);
+  EXPECT_EQ(F.Body[1].Addr, 0x1010u);
+  EXPECT_EQ(F.Body[3].Addr, 0x1024u);
+  for (unsigned I : {0u, 2u}) {
+    const auto &Guard = F.Body[I];
+    ASSERT_EQ(Guard.Kind, StmtKind::If);
+    ASSERT_EQ(Guard.Body.size(), 2u);
+    EXPECT_EQ(Guard.Body.front().Addr, I ? 0x1030u : 0x1040u);
+    EXPECT_EQ(Guard.Body.back().Addr, I ? 0x1034u : 0x1044u);
+    EXPECT_EQ(Guard.Body.back().Kind, StmtKind::Call);
+  }
+  for (unsigned I = 1; I != 8; ++I)
+    EXPECT_EQ(execute(F, I), execute(Original, I));
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+
+  // A returning error reporter must not fall through to the success path.
+  F = Original;
+  F.Body.back().CallExpr->DoesNotReturn = false;
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  EXPECT_EQ(F.Body.front().Body.front().Addr, 0x1010u);
+}
+
 TEST(HighControlFlowSemantics, LeadingExitStillTestsZeroTripsAndContinues) {
   auto Increment = assign(0x24, 1, 0);
   Increment.Val =
@@ -814,6 +861,24 @@ TEST(HighControlFlowSemantics, ExplicitRetryFallsThroughOnlyAfterItsCopies) {
   EXPECT_EQ(F.Body[1].Kind, StmtKind::While);
   EXPECT_EQ(execute(F, 0), 0u);
   EXPECT_EQ(execute(F, 7), 7u);
+
+  // With no prefix or other test the positive retry is the entire header.
+  // Transfer the value only on successful trips, including the last one.
+  Again.Body.insert(Again.Body.begin(), {Increment, Copy});
+  Loop.Cond.reset();
+  Loop.Body = {Again};
+  Loop.Body.emplace_back().Kind = StmtKind::Break;
+  F.Body = {assign(0x10, 1, 0), assign(0x14, 2, 0), Loop,
+            result(0x40, local(2))};
+  Before = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  EXPECT_EQ(F.Body[2].Kind, StmtKind::While);
+  EXPECT_EQ(F.Body[2].Cond, Again.Cond);
+  ASSERT_EQ(F.Body[2].Body.size(), 2u);
+  EXPECT_TRUE(F.Body[2].Body.back().IsPhiCopy);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  for (unsigned I = 0; I != 32; ++I)
+    EXPECT_EQ(execute(F, I), execute(Before, I));
 }
 
 TEST(HighControlFlowSemantics,
@@ -1755,6 +1820,19 @@ TEST(HighControlFlowSemantics, PlainUnwindDoesNotIntroduceAHandlerEdge) {
   Check(Frame, false);
   Frame.Compact->HasLSDA = false;
   Frame.PersonalityVA = 0x5000;
+  Check(Frame, false);
+
+  Frame.Compact.reset();
+  Frame.PersonalityVA = 0;
+  Frame.Encoding = ExceptionEncoding::ARMEHABICantUnwind;
+  Check(Frame, false);
+  Frame.ARMEHABI.emplace().Kind = ARMEHABIEntryKind::CantUnwind;
+  Frame.ARMEHABI->IndexWord = 1;
+  Check(Frame, true);
+  Frame.HandlerDataVA = 0x3100;
+  Check(Frame, false);
+  Frame.HandlerDataVA = 0;
+  Frame.ParseStatus = ExceptionParseStatus::Partial;
   Check(Frame, false);
 }
 

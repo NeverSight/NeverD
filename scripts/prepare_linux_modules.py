@@ -13,7 +13,7 @@ providers before publishing any catalogue or keeping staged files.
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -26,19 +26,21 @@ import zlib
 if __package__:
     from .linux_device_tree import read_tree
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
+    from .linux_image_zip import image_manifest, package_images
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import catalogue, select_driver, select_modalias
     from .linux_module_load import load_lists, load_target
-    from .linux_module_package import module_package, package_bootconfig
+    from .linux_module_package import MAX_PACKAGES, module_package, package_bootconfig
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
     from linux_device_tree import read_tree
     from linux_image import image_headers, kernel_exports, module_imports, module_records
+    from linux_image_zip import image_manifest, package_images
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import catalogue, select_driver, select_modalias
     from linux_module_load import load_lists, load_target
-    from linux_module_package import module_package, package_bootconfig
+    from linux_module_package import MAX_PACKAGES, module_package, package_bootconfig
     from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
 
@@ -46,19 +48,24 @@ else:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
-    parser.add_argument("--kernel", type=Path, help="linked image or boot wrapper")
+    link = parser.add_mutually_exclusive_group()
+    link.add_argument("--kernel", type=Path, help="linked image or boot wrapper")
+    link.add_argument("--kernel-image", help="stage this exact kernel .img entry from the selected ZIP")
+    parser.add_argument("--image", action="append", default=[],
+                        help="exact .img entry inside a ZIP package, repeat for providers")
     parser.add_argument("--check-symbols", action="store_true",
-                        help="require matching exports, requested CRCs and namespaces with --kernel")
+                        help="require matching exports, requested CRCs and namespaces with the selected kernel")
     parser.add_argument("--module-dir", type=Path, action="append", default=[],
                         help="search this explicit directory recursively, repeatable")
     parser.add_argument("--package", type=Path,
                         help="local tar, tar.gz, raw or Android sparse ext4/EROFS, initramfs, "
-                             "UKI, boot, init_boot "
-                             "vendor_boot or single-device super image")
+                             "UKI, boot, init_boot, vendor_boot, single-device super or Android image ZIP")
     parser.add_argument("--provider-package", type=Path, action="append", default=[],
                         help="search lib/modules in another package for dependencies, "
                              "repeatable up to four packages total")
     listing = parser.add_mutually_exclusive_group()
+    listing.add_argument("--list-images", action="store_true",
+                         help="list exact .img names in an Android ZIP without extracting them")
     listing.add_argument("--list-ramdisks", action="store_true",
                          help="show the vendor_boot table in --package and exit without staging")
     listing.add_argument("--list-partitions", action="store_true",
@@ -91,13 +98,21 @@ def main():
     parser.add_argument("primary", nargs="?", type=Path, help="primary .ko, optionally compressed")
     args = parser.parse_args()
     by_load = args.list_loads or args.load_index is not None
+    inspecting = args.list_ramdisks or args.list_partitions or args.list_bootconfig or args.list_images
+    if args.image and (not args.package or args.list_images):
+        parser.error("--image requires --package without --list-images")
+    if args.kernel_image is not None and (not args.image or inspecting or args.list_loads):
+        parser.error("--kernel-image requires --image and a staged catalogue")
+    if len(args.image) > 1 and (inspecting or args.list_loads):
+        parser.error("list from a single --image")
+    if len(args.image) > MAX_PACKAGES:
+        parser.error(f"select at most {MAX_PACKAGES} package images")
     if args.load_list is not None and not by_load:
         parser.error("--load-list requires --list-loads or --load-index")
-    if args.load_index is not None and (args.load_index < 0 or args.list_loads or
-                                        args.list_ramdisks or args.list_partitions or args.list_bootconfig):
+    if args.load_index is not None and (args.load_index < 0 or args.list_loads or inspecting):
         parser.error("use a nonnegative --load-index without a listing option")
-    if args.check_symbols and not args.kernel:
-        parser.error("--check-symbols requires --kernel")
+    if args.check_symbols and not args.kernel and args.kernel_image is None:
+        parser.error("--check-symbols requires --kernel or --kernel-image")
     if args.partition and (not args.package or args.ramdisk_index):
         parser.error("--partition requires --package without --ramdisk-index")
     if args.metadata_slot is not None or args.backup_metadata:
@@ -105,16 +120,19 @@ def main():
             parser.error("super metadata options require --partition or --list-partitions")
         if args.metadata_slot is not None and args.metadata_slot < 0:
             parser.error("--metadata-slot must be nonnegative")
-    if args.list_ramdisks or args.list_partitions or args.list_bootconfig:
+    if inspecting:
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
                                     args.dtb, args.dtb_index is not None, args.node, args.modules_alias,
                                     args.modalias is not None, args.partition)):
             parser.error("list a --package without staging or module selection")
         try:
+            if args.list_images:
+                print(json.dumps(image_manifest(args.package), indent=2))
+                return 0
             if not args.package.is_file():
                 raise ValueError("expected a package file")
-            with args.package.open("rb") as source:
+            with package_images(args.package, args.image) as (path, _, _), path.open("rb") as source:
                 if args.list_partitions:
                     manifest = SuperImage(source, args.metadata_slot or 0, args.backup_metadata).manifest()
                 elif args.list_bootconfig:
@@ -122,7 +140,7 @@ def main():
                         cli = shutil.which(args.neverd)
                         if not cli or args.timeout < 1:
                             raise ValueError("reading a UKI requires a CLI and a positive timeout")
-                        return image_headers(cli, args.package, args.timeout)
+                        return image_headers(cli, path, args.timeout)
 
                     manifest = package_bootconfig(source, uki_headers)
                 else:
@@ -184,18 +202,25 @@ def main():
         elif args.dtb:
             with args.dtb.open("rb") as source, args.modules_alias.open("rb") as aliases:
                 driver = select_driver(read_tree(source, args.dtb_index), args.node, aliases)
-        source = (module_package(args.package, args.package_root or "lib/modules",
-                                 args.stage_dir, args.timeout, args.ramdisk_index, headers if cli else None,
-                                 providers=args.provider_package, partitions=args.partition,
-                                 metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata)
-                  if packaged else nullcontext())
-        with source as package:
+        with ExitStack() as stack:
+            package = None
+            kernel = args.kernel
+            if packaged:
+                path, providers, core = stack.enter_context(
+                    package_images(args.package, args.image, args.kernel_image))
+                package = stack.enter_context(module_package(
+                    path, args.package_root or "lib/modules", args.stage_dir, args.timeout,
+                    args.ramdisk_index, headers if cli else None,
+                    providers=[*providers, *args.provider_package], partitions=args.partition,
+                    metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata))
+                if core is not None:
+                    kernel = package.stage_kernel(core)
             if args.list_loads:
                 result = {"load_lists": load_lists(package, args.load_list)}
             else:
                 primary = (load_target(package, args.load_list, args.load_index)
                            if args.load_index is not None else args.primary)
-                result = catalogue(primary, args.kernel, args.module_dir, headers, package,
+                result = catalogue(primary, kernel, args.module_dir, headers, package,
                                    driver=driver, records=records,
                                    verify=verify if args.check_symbols else None)
     except (OSError, EOFError, tarfile.TarError, zlib.error, ValueError, KeyError,

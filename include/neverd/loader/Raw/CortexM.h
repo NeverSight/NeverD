@@ -80,6 +80,9 @@ std::vector<CortexMVector> readCortexMVectors(llvm::ArrayRef<uint8_t> Bytes,
 std::vector<std::pair<va_t, va_t>>
 cortexMVectorTables(const BinaryImage &Image);
 
+/// Does a validated vector table name the image's code entry as Reset?
+bool isCortexMResetEntry(const BinaryImage &Image);
+
 /// Thumb code the image mapped at \p Base takes the address of: the targets
 /// of aligned words that hold a Thumb address in the image and that its
 /// code loads as a literal or a table of them holds, where the target

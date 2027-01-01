@@ -2647,6 +2647,60 @@ bool rotateLoopsToTheirEntry(std::vector<HighStmt> &Body,
   return Changed;
 }
 
+bool flattenHighFailureGuards(HighFunc &Function) {
+  // if (ok) { work; return x; } report(); die();
+  // A chain may put another such test inside the successful arm. Prove
+  // the whole path before moving anything. The success path must return;
+  // never choose between two failing paths by the order we found them.
+  auto Straight = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign || S.Kind == StmtKind::Call ||
+           S.Kind == StmtKind::ExprStmt || S.Kind == StmtKind::Store ||
+           isEmptyAnchor(S);
+  };
+  llvm::SmallVector<size_t, 4> Path;
+  auto &Body = Function.Body;
+  auto Part = llvm::ArrayRef<HighStmt>(Body);
+  while (!Part.empty() && Part.back().Kind != StmtKind::Return) {
+    if (!Straight(Part.back()) || !endsItsBlock(Part.back()))
+      return false;
+    size_t I = Part.size() - 1;
+    while (I && Straight(Part[I - 1]))
+      --I;
+    if (!I)
+      return false;
+    const auto &Test = Part[--I];
+    if (Test.Kind != StmtKind::If || !Test.Cond || !Test.ElseBody.empty())
+      return false;
+    Path.push_back(I);
+    Part = Test.Body;
+  }
+  if (Path.empty() || Part.empty())
+    return false;
+
+  std::vector<HighStmt> Flat;
+  for (size_t At : Path) {
+    for (size_t I = 0; I < At; ++I)
+      Flat.push_back(std::move(Body[I]));
+    auto &Guard = Flat.emplace_back(std::move(Body[At]));
+    // Preserve eager evaluation inside a composite predicate. Only a
+    // direct equality can switch its sense without a logical negation.
+    if (Guard.Cond->Kind == ExprKind::BinOp &&
+        (Guard.Cond->Op == NdOp::INT_EQUAL ||
+         Guard.Cond->Op == NdOp::INT_NOTEQUAL))
+      Guard.Cond = invertHighCond(Guard.Cond);
+    else
+      Guard.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Guard.Cond);
+    auto Next = std::exchange(Guard.Body, {});
+    for (size_t I = At + 1; I < Body.size(); ++I)
+      Guard.Body.push_back(std::move(Body[I]));
+    Body = std::move(Next);
+  }
+  for (auto &S : Body)
+    Flat.push_back(std::move(S));
+  Body = std::move(Flat);
+  return true;
+}
+
 bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   auto &Body = Function.Body;
   if (Body.size() < 2 || Body.back().Kind != StmtKind::Return)
@@ -2806,11 +2860,18 @@ bool recoverHighLoopTests(HighFunc &Function,
       // Leave the transfers after the exit test, never on the last trip.
       auto Work = std::exchange(Again.Body, {});
       Work.pop_back();
-      Again.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Again.Cond);
-      Again.Body.push_back(std::move(Body[End - 1]));
+      const bool Pretest = Forever && End - First == 2;
+      if (!Pretest) {
+        Again.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Again.Cond);
+        Again.Body.push_back(std::move(Body[End - 1]));
+      }
       Body.erase(Body.begin() + End - 1);
       Body.insert(Body.begin() + End - 1, std::make_move_iterator(Work.begin()),
                   std::make_move_iterator(Work.end()));
+      if (Pretest) {
+        MoveTest(First, /*RetryOnTrue=*/true);
+        return;
+      }
       Changed = true;
     }
     if (Header)

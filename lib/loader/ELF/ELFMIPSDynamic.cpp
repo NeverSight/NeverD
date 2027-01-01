@@ -15,11 +15,88 @@
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFProgramMetadata.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/BinaryEncoding.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <type_traits>
+
+namespace neverd {
+
+// The primary GOT starts with the resolver and module tag.
+static constexpr unsigned ReservedGOTWords = 2;
+
+std::optional<MIPSLocalGOT> mipsLocalGOT(const BinaryImage &Image) {
+  if (!Image.isELF() || !Image.MIPS || !isMIPS(Image.Arch) ||
+      Image.IsRelocatable || Image.RuntimeCallablePointerSlots.empty())
+    return std::nullopt;
+  auto Dynamic = readELFProgramDynamicTable(Image);
+  if (!Dynamic) {
+    llvm::consumeError(Dynamic.takeError());
+    return std::nullopt;
+  }
+  std::optional<va_t> Base, Count;
+  for (const auto &Entry : *Dynamic) {
+    if (Entry.Tag == llvm::ELF::DT_PLTGOT) {
+      if (Base)
+        return std::nullopt;
+      Base = Entry.Value;
+    } else if (Entry.Tag == llvm::ELF::DT_MIPS_LOCAL_GOTNO) {
+      if (Count)
+        return std::nullopt;
+      Count = Entry.Value;
+    }
+  }
+  const unsigned Width = Image.getPointerSize();
+  if (!Base || !Count || *Count <= ReservedGOTWords ||
+      (Width != 4 && Width != 8) || *Base % Width ||
+      (Image.DynInfo.PltGotAddr && Image.DynInfo.PltGotAddr != *Base) ||
+      *Count > (InvalidVA - *Base) / Width ||
+      !Image.hasRuntimeCallablePointerSlotAt(
+          *Base, RuntimeCallablePointerSlotKind::ELFLazyResolver))
+    return std::nullopt;
+  const auto *GOT = Image.getSectionFor(*Base);
+  if (!GOT || GOT->VA != *Base || GOT->Name != section_names::elf::Got ||
+      GOT->Size < *Count * Width || !GOT->isReadable() || GOT->isExecutable() ||
+      GOT->Type != llvm::ELF::SHT_PROGBITS)
+    return std::nullopt;
+  return MIPSLocalGOT{*Base + ReservedGOTWords * Width, *Base + *Count * Width};
+}
+
+std::optional<va_t> MIPSLocalGOT::initialDataAddress(
+    const BinaryImage &Image, va_t Slot,
+    const RelocationProvenanceIndex *Relocations) const {
+  const unsigned Width = Image.getPointerSize();
+  if (!Width || Slot < Begin || Slot >= End || Width > End - Slot ||
+      Slot % Width || !Image.DataPtrRelocSlots.contains(Slot) ||
+      Image.CodePtrRelocSlots.contains(Slot) ||
+      Image.RelDataPtrRelocSlots.contains(Slot) ||
+      Image.RelCodeRelocSlots.contains(Slot) ||
+      Image.hasBytePatchIn(Slot, Width) || Image.findImportAt(Slot) ||
+      overlapsRuntimeCallablePointerSlot(Image, Slot, Width, Relocations) ||
+      hasRelocationProvenanceIn(Image, Slot - std::min<va_t>(Slot, Width - 1),
+                                Slot, Relocations) ||
+      hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, Relocations))
+    return std::nullopt;
+  const auto *Bytes = Image.readVA(Slot, Width);
+  const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
+  if (!Bytes || Owner == Image.DataPtrRelocTargetOwners.end())
+    return std::nullopt;
+  const auto Address = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+  // A one-past pointer can have the value of the next section's start.
+  const auto *Segment = Image.getSegmentFor(Address);
+  const auto *Section = Image.getSectionFor(Address);
+  if (!Segment || !Segment->contains(Owner->second) ||
+      (Section && !Section->contains(Owner->second)))
+    return std::nullopt;
+  return Address;
+}
+
+} // namespace neverd
 
 namespace neverd::elf_loader {
 static constexpr uint32_t relativePointerType(unsigned Width) {
@@ -73,7 +150,8 @@ collectStaticGOTPointers(BinaryImage &Img,
   if (!Got || Width != Img.getPointerSize())
     return;
   const bool Little = archLittleEndian(Img.Arch);
-  for (size_t Offset = 2 * Width; Offset < Got->Size; Offset += Width) {
+  for (size_t Offset = ReservedGOTWords * Width; Offset < Got->Size;
+       Offset += Width) {
     const uint64_t Target = readPtr(Bytes + Offset, ELFT::Is64Bits, Little);
     if (Target) {
       Pointers.push_back({Got->VA + Offset, Target});
@@ -396,7 +474,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   const auto First = Tags.find(DT_MIPS_GOTSYM);
   const auto Total = Tags.find(DT_MIPS_SYMTABNO);
   if (Local == Tags.end() || First == Tags.end() || Total == Tags.end() ||
-      Local->second < 2 || First->second > Total->second)
+      Local->second < ReservedGOTWords || First->second > Total->second)
     return Fail("has incomplete or inconsistent dynamic tags");
   constexpr uint64_t Width = sizeof(typename ELFT::Addr);
   const uint64_t Globals = Total->second - First->second;
@@ -432,7 +510,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // after them are link-time addresses rebased by the object's load bias,
   // which is zero in NeverD's linked-image model.
   std::vector<AbsolutePointerRelocation> Pointers;
-  for (uint64_t I = 2; I < Local->second; ++I) {
+  for (uint64_t I = ReservedGOTWords; I < Local->second; ++I) {
     typename ELFT::Addr Value;
     std::memcpy(&Value, Bytes + I * Width, Width);
     Pointers.push_back({GOT->second + I * Width, Value});

@@ -13,9 +13,11 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linux_image_zip as image_zip
 import linux_module_package as package
 import match_linux_drivers as match
 import prepare_linux_modules as cli
@@ -125,6 +127,109 @@ class LinuxModulePackageTests(unittest.TestCase):
             self.assertFalse(self.stage.exists())
         else:
             return json.loads(out.getvalue())
+
+    def test_zip_selects_exact_images_and_keeps_only_the_reachable_catalogue(self):
+        primary = "IMAGES/vendor_boot.img"
+        provider = "IMAGES/system_dlkm.img"
+        kernel = "IMAGES/boot.img"
+        target = module("leaf", "bus")
+        bus = module("bus")
+        linked = json.dumps(dict(arch="aarch64", target_profile=dict(domain="kernel"))).encode()
+        initrd = (newc("lib/modules/modules.load", b"leaf.ko\n") + newc("lib/modules/leaf.ko", target) +
+                  newc("TRAILER!!!"))
+        image = vendor_boot(4, [(b"first", 1, newc("TRAILER!!!")), (b"drivers", 2, initrd)])
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("META/misc_info.txt", b"build")
+            archive.writestr("boot.img", b"unselected", zipfile.ZIP_BZIP2)
+            archive.writestr(primary, image, zipfile.ZIP_DEFLATED)
+            archive.writestr(provider, newc("lib/modules/bus.ko", bus) + newc("TRAILER!!!"))
+            with archive.open(kernel, "w", force_zip64=True) as output:
+                output.write(linked)
+        with patch.object(zipfile.ZipFile, "open", side_effect=AssertionError("metadata only")):
+            manifest = self.load_command("--list-images", no_cli=True)
+        self.assertEqual([m["name"] for m in manifest["images"]], sorted([primary, provider, kernel, "boot.img"]))
+        entry = next(m for m in manifest["images"] if m["name"] == primary)
+        self.assertEqual(entry["size"], len(image))
+        self.assertEqual(entry["method"], zipfile.ZIP_DEFLATED)
+        self.assertEqual(entry["crc32"], f"{zlib.crc32(image):08x}")
+        select = ["--image", primary]
+        manifest = self.load_command("--list-ramdisks", *select, no_cli=True)
+        self.assertEqual(len(manifest["fragments"]), 2)
+        select += ["--ramdisk-index", 1]
+        loads = self.load_command("--list-loads", *select, no_cli=True)
+        self.assertEqual([row["path"] for row in loads["load_lists"]], ["modules.load"])
+        self.assertFalse(self.stage.exists())
+        args = [*select, "--kernel-image", kernel, "--stage-dir", self.stage, "--load-index", 0]
+        self.load_command(*args, failure="missing bus")
+        args.extend(["--image", provider])
+        with patch.object(cli, "kernel_exports", side_effect=ValueError("inconsistent kernel")):
+            self.load_command("--check-symbols", *args, failure="inconsistent kernel")
+        result = self.load_command(*args)
+        rows = result["modules"]
+        self.assertEqual([row["id"] for row in rows], ["linux.target", "linux.core", "bus"])
+        paths = [Path(row["image"]) for row in rows]
+        self.assertEqual([p.read_bytes() for p in paths], [target, linked, bus])
+        self.assertEqual(set(paths), set(self.stage.iterdir()))
+
+    def test_zip_bootconfig_and_kernel_can_share_a_selected_image(self):
+        target = module("single")
+        payload = newc("lib/modules/single.ko", target) + newc("TRAILER!!!")
+        data = with_bootconfig(payload, b"androidboot.test = yes\n")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("init_boot.img", data, zipfile.ZIP_DEFLATED)
+        args = ["--image", "init_boot.img"]
+        view = self.load_command(*args, "--list-bootconfig", no_cli=True)
+        self.assertIn("androidboot.test", json.dumps(view))
+        with image_zip.package_images(self.source, ["init_boot.img"], "init_boot.img") as (path, extra, core):
+            self.assertEqual(path, core)
+            self.assertFalse(extra)
+            self.assertEqual(path.read_bytes(), data)
+        self.assertFalse(path.exists())
+
+    def test_zip_rejects_ambiguous_or_unusable_entries_and_rolls_back(self):
+        args = ["--image", "one.img", "--stage-dir", self.stage, "leaf.ko"]
+        for name in ("../bad.img", "/bad.img", "sub//bad.img", "a\\b.img", "x/./b.img"):
+            with zipfile.ZipFile(self.source, "w") as archive:
+                archive.writestr(name, b"x")
+            self.load_command("--list-images", failure="invalid Android ZIP image name")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("one.img", b"x")
+            with self.assertWarns(UserWarning):
+                archive.writestr("one.img", b"x")
+        self.load_command(*args, failure="duplicate Android ZIP image")
+        entry = zipfile.ZipInfo("one.img")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr(entry, b"somewhere")
+        self.load_command(*args, failure="regular Android ZIP")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("one.img", b"example-data")
+            archive.writestr("two.img", b"another", zipfile.ZIP_BZIP2)
+        self.load_command(*args, "--image", "one.img", failure="duplicate --image")
+        self.load_command(*args, "--image", "absent.img", failure="missing Android ZIP image")
+        self.load_command(*args, "--image", "two.img", failure="stored or deflated")
+        with patch.object(image_zip, "MAX_IMAGE_BYTES", 4):
+            self.load_command(*args, failure="oversized")
+        with patch.object(image_zip, "MAX_IMAGES", 1):
+            self.load_command("--list-images", failure="too many images")
+        with patch.object(image_zip, "MAX_DIRECTORY", 64):
+            self.load_command("--list-images", failure="directory too large")
+        self.source.write_bytes(self.source.read_bytes().replace(b"example-data", b"changed-data"))
+        self.load_command(*args, failure="CRC")
+        self.source.write_bytes(b"not an archive")
+        self.load_command("--list-images", failure="invalid Android image ZIP")
+
+    def test_zip_requires_explicit_image_and_staging_choices(self):
+        for args in (["--list-images", "--image", "a.img"],
+                     ["--list-ramdisks", "--image", "a.img", "--image", "b.img"],
+                     ["--list-loads", "--image", "a.img", "--kernel-image", "b.img"],
+                     ["--list-images", "--kernel", "boot"],
+                     ["--kernel-image", "boot.img", "test.ko"],
+                     ["--image", "a.img", "--kernel", "boot", "--kernel-image", "boot.img", "test.ko"],
+                     ["--list-images", "--load-index", "0"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.load_command(*args)
 
     def test_module_load_list_preserves_requests_without_opening_module_files(self):
         self.archive([("./lib/modules/6.12/modules.load", b"# early\r\n\nkernel/a-b.ko\r\n"

@@ -314,9 +314,9 @@ NameSpelling::NameSpelling(const TypeLibrary &Library, Language Lang,
     }
     LastOrdinal = Type->Ordinal;
     if (Spelled != Type->Name) {
-      Renamed.push_back({Type->Name, Spelled});
-      OriginalTypes[Spelled] = Type;
-      RenamedTypes.try_emplace(Type->Ordinal, std::move(Spelled));
+      const auto Entry = OriginalTypes.try_emplace(Spelled, Type).first;
+      RenamedTypes.try_emplace(Type->Ordinal, Entry->getKey());
+      Renamed.emplace_back(Type->Name, std::move(Spelled));
     }
   }
   if (IncludeEnumerators)

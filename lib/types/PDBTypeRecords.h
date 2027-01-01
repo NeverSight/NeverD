@@ -15,6 +15,7 @@
 #ifndef NEVERD_LIB_TYPES_PDBTYPERECORDS_H
 #define NEVERD_LIB_TYPES_PDBTYPERECORDS_H
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/DebugInfo/CodeView/CVRecord.h"
 #include "llvm/DebugInfo/CodeView/TypeIndex.h"
@@ -33,10 +34,6 @@ class PDBTypeRecords {
 public:
   explicit PDBTypeRecords(const llvm::pdb::TpiStream &Tpi);
 
-  /// The index of the first record, and how many the stream says it holds.
-  uint32_t first() const { return First; }
-  uint32_t count() const { return Count; }
-
   /// The record of \p Index: an empty one, of no kind, where the stream holds
   /// none.
   llvm::codeview::CVType get(llvm::codeview::TypeIndex Index) const;
@@ -53,11 +50,15 @@ public:
     llvm::codeview::TypeLeafKind Kind{};
     /// It declares the type, which another record may define.
     bool Forward = false;
+    llvm::codeview::TypeIndex Index;
 
     bool isEnum() const { return Kind == llvm::codeview::LF_ENUM; }
     bool isUnion() const { return Kind == llvm::codeview::LF_UNION; }
     bool isClass() const { return !isEnum() && !isUnion(); }
   };
+  /// Parsed classes, unions and enumerations in their original stream order.
+  llvm::ArrayRef<Named> namedRecords() const { return NamedRecords; }
+
   /// That of \p Index; null for a record of another kind or a malformed one.
   const Named *named(llvm::codeview::TypeIndex Index) const;
 
@@ -91,7 +92,7 @@ public:
 private:
   void readNamed();
 
-  uint32_t First = 0, Count = 0;
+  uint32_t First = 0;
   /// Where each record begins, with its prefix.
   std::vector<const uint8_t *> Records;
   /// The classes, unions and enumerations, and for each record one more than
