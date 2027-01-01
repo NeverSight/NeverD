@@ -34,6 +34,7 @@ def database(root, symbols=True):
                 "name": "ProcessEvent",
                 "qualified_name": "UObject::ProcessEvent",
                 "class": "UObject",
+                "declaration": "virtual void ProcessEvent(UFunction* Function, void* Parms)",
                 "msvc_export_prefix": "?ProcessEvent@UObject@@",
                 "itanium_prefix": "_ZN7UObject12ProcessEvent",
             }],
