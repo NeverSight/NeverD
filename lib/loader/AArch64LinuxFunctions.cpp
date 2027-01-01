@@ -6235,6 +6235,67 @@ bareSVEName(const BinaryImage &Image, const KernelTextNames &Names,
   return Result;
 }
 
+// Linux's text section bounds inherit the global text binding from
+// the linker script. They can coincide with the first instruction of
+// a function. A matching suffix alone says nothing about the label.
+bool textSectionBoundary(llvm::StringRef Name) {
+  if (!Name.consume_front("__") ||
+      (!Name.consume_back("_start") && !Name.consume_back("_end")))
+    return false;
+  return Name == "sched_text" || Name == "lock_text" ||
+         Name == "cpuidle_text" || Name == "noinstr_text" ||
+         Name == "kprobes_text" || Name == "entry_text" ||
+         Name == "irqentry_text" || Name == "softirqentry_text" ||
+         Name == "cfi_jt";
+}
+
+// Resolve a conflict only for one strong definition with one weak
+// alias. Inspect the complete group, including previously skipped
+// text labels. Neither spelling gives the entry a type or a size.
+std::string strongTextAlias(const KernelTextNames &Names, size_t Index) {
+  std::string Strong;
+  bool Weak = false;
+  const bool Bad = Names.anyTextName(Index, [&](llvm::StringRef Label) {
+    if (Label.consume_front("W"))
+      return std::exchange(Weak, true);
+    if (!Label.consume_front("T") || !Strong.empty())
+      return true;
+    Strong = Label.str();
+    return false;
+  });
+  if (Bad || !Weak)
+    return {};
+  return Strong;
+}
+
+// Without a type, require an independent entry marker and a single
+// plausible text spelling. Mapping symbols and cold splits are not entries.
+std::string markedEntryName(const KernelTextNames &Names, size_t Index) {
+  std::string Found;
+  const bool Conflict = Names.anyTextName(Index, [&](llvm::StringRef Label) {
+    const auto Name = Label.drop_front();
+    if (unhashedName(Name, '$').contains('$') || Name.starts_with('.') ||
+        Name.ends_with(".cold") || Name.contains(".cold.") ||
+        Name.ends_with(".cfi_jt") || Name.starts_with("__typeid__") ||
+        isLinkerAddress(Name) || isVectorTable(Name) ||
+        (Label.front() == 'T' && textSectionBoundary(Name)))
+      return false;
+    if (!Found.empty() && Found != Name) {
+      // Clang can publish the plain and dotted hash spellings together.
+      // Keep the shorter one only when both occur at this address.
+      if (unhashedName(Name, '.') == Found)
+        return false;
+      if (unhashedName(Found, '.') != Name)
+        return true;
+    }
+    Found = Name.str();
+    return false;
+  });
+  if (Conflict)
+    return strongTextAlias(Names, Index);
+  return Found;
+}
+
 } // namespace
 
 void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
@@ -6329,32 +6390,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         S.Name = Copies.Paired.lookup(I).str();
       if (S.Name.empty() &&
           (HasPreamble || isFunctionEntryMarkerWordAArch64(First) ||
-           First == aarch64::kBTI_JC)) {
-        // Without a type, require a single plausible text spelling.
-        // Mapping symbols and split cold continuations are not entries.
-        Kernel.EmbeddedTextNames->anyName(I, [&](llvm::StringRef Name, bool) {
-          if (unhashedName(Name, '$').contains('$') || Name.starts_with('.') ||
-              Name.ends_with(".cold") || Name.contains(".cold.") ||
-              Name.ends_with(".cfi_jt") || Name.starts_with("__typeid__") ||
-              isLinkerAddress(Name) || isVectorTable(Name))
-            return false;
-          if (!S.Name.empty() && S.Name != Name) {
-            // Clang also publishes a local definition and its dotted
-            // hash alias at one address. Prefer the actual shorter label
-            // in either order. Never manufacture a shorter spelling.
-            if (unhashedName(Name, '.') == S.Name)
-              return false;
-            if (unhashedName(S.Name, '.') == Name) {
-              S.Name = Name.str();
-              return false;
-            }
-            S.Name.clear();
-            return true;
-          }
-          S.Name = Name.str();
-          return false;
-        });
-      }
+           First == aarch64::kBTI_JC))
+        S.Name = markedEntryName(*Kernel.EmbeddedTextNames, I);
       S.Addr = Entry;
       S.IsFunc = true;
     }

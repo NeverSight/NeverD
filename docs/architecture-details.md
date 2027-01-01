@@ -32156,7 +32156,11 @@ Independently, a landing pad, return-address signing instruction or frame
 push at an eligible labelled start can corroborate that entry. A preceding
 text label bounds the backward search for a terminator before a possible
 shrink-wrapped prologue. The original spelling of a hashed local is retained
-unless the same address also states its shorter alias. Specialized routine
+unless the same address also states its shorter alias. For a marked entry,
+ignore global linker assignments delimiting Linux executable subsections,
+including the CFI jump table. A strong definition paired with a single
+weak alias supplies the strong spelling in either order. These labels
+establish no declaration or extent. Specialized routine
 declarations keep their precedence. Both decompilers use these entries from
 the loaded image without a companion ELF. Entry evidence leaves the selected
 body subject to ordinary instruction decoding.

@@ -19410,6 +19410,10 @@ The NOP-to-call case requires a known text label and keeps the original
 size for targets in the gap, at the patch or inside a different body.
 Check reserved exception and register-branch encodings against calls,
 traps, system reads and authenticated transfers in those same groups.
+The embedded function checks place a marked entry on one or two section
+boundaries and after the CFI table. Test both orders of a strong and a
+weak name. Keep competing definitions, local aliases, unrecognised suffixes
+and missing markers out of that resolution.
 The boot tests place a literal pool and an unlabelled body after the
 two transfers. Vary the kallsyms format and linked base, then change
 the load width, literal address and value, register pair, page, or

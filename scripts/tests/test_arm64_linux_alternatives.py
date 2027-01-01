@@ -1134,6 +1134,38 @@ def check_embedded_functions(neverd, folder):
     assert rows[jt]["name"] == "typed_leaf.cfi_jt" and rows[jt]["size"] == 4, rows
     assert rows[jt + 4]["name"] == "other" and rows[jt + 4]["size"] == 8, rows
     assert jt + 12 not in rows, rows
+    # An entry marker and a unique text spelling can share the linker
+    # boundary. Keep strong definitions ahead of a single weak alias.
+    groups = {
+        0x360: ("T__sched_text_start", "Tdispatch"),
+        0x370: ("Tidle", "T__cpuidle_text_end", "T__lock_text_start"),
+        0x380: ("T__lock_text_end", "T__kprobes_text_start", "Tprobe"),
+        0x390: ("Tenter", "T__noinstr_text_start"),
+        0x3A0: ("Tactual", "Wfallback"),
+        0x3B0: ("Wsubstitute", "Tprimary"),
+        0x3C0: ("Tfirst", "Tsecond"),
+        0x3D0: ("Tglobal_name", "tlocal_name"),
+        0x3E0: ("Wone", "Wtwo"),
+        0x3F0: ("Wshared", "Tbody", "talso_here"),
+        0x400: ("T__sched_text_end",),
+        0x410: ("T__custom_text_start", "Tcustom"),
+        0x420: ("T__irqentry_text_start", "Tno_marker"),
+        0x430: ("Tmember", "Walias_one", "Walias_two"),
+        0x440: ("Tnamed", "t__lock_text_end"),
+        jt + 16: ("Tpast_slots",),
+    }
+    shared = build(*((at, name) for at, names in groups.items() for name in names))
+    for at in groups:
+        struct.pack_into("<III", shared, at, NOP if at == 0x420 else BTI, add_w0(8), RET)
+    marked = listed(shared)
+    expected = {0x360: "dispatch", 0x370: "idle", 0x380: "probe", 0x390: "enter",
+                0x3A0: "actual", 0x3B0: "primary", jt + 16: "past_slots"}
+    for at in groups:
+        if at in expected:
+            assert marked[at]["name"] == expected[at], marked
+        else:
+            assert marked.get(at, {}).get("name_origin", "synthesized") == "synthesized", marked
+
     # A function can start at the end of init text. The jump requires
     # its own exact alias at that address and an entry instruction.
     for at, pad, name, match in ((0x380, BTI, "twrong", True),
