@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -225,6 +225,14 @@ Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln 
 - **Unsigniert:** `neverd-<version>-macos-arm64.tar.xz` ist nicht signiert, enthält aber die Signaturdatenbank und funktioniert daher offline. Führen Sie vor dem ersten Start `xattr -dr com.apple.quarantine <path>` aus.
 
 Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin die Signaturdatenbank.
+
+**Installation unter Windows.** Wählen Sie passend zu Ihrem Computer `<arch>` = `x64` oder `arm64`. Beide Desktop-Pakete enthalten die Signaturdatenbank.
+
+- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Führen Sie ein neueres Installationsprogramm aus, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
+- **Portable ZIP-Datei:** Entpacken Sie die gesamte `neverd-<version>-windows-<arch>.zip` in einen leeren Ordner und führen Sie `bin\neverd-gui.exe` oder `bin\neverd-harness-gui.exe` aus. Die ZIP-Datei erstellt keine Verknüpfungen.
+- **PowerShell-CLI:** Installieren Sie nur die eigenständigen Kommandozeilenwerkzeuge einschließlich des Terminal-Arbeitsbereichs mit `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+Die Windows-Pakete sind derzeit nicht signiert. Wenn Sie ein im Browser heruntergeladenes Installationsprogramm zum ersten Mal ausführen, zeigt Windows SmartScreen möglicherweise eine Warnung über einen unbekannten Herausgeber an. Wählen Sie einmalig **Weitere Informationen → Trotzdem ausführen**. Die installierten Anwendungen zeigen diese Warnung nicht erneut an. Die Installation der CLI mit dem PowerShell-Befehl löst SmartScreen nicht aus.
 
 <!-- i18n-section: cli -->
 

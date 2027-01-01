@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center">
 
@@ -225,6 +225,14 @@ cmake --build build --target check-neverd
 - **서명 없음:** `neverd-<version>-macos-arm64.tar.xz`는 서명되지 않았지만 시그니처 데이터베이스가 포함되어 있어 오프라인으로 사용할 수 있습니다. 처음 실행하기 전에 `xattr -dr com.apple.quarantine <path>`를 실행하십시오.
 
 Linux와 Windows의 전체 데스크톱 패키지에는 계속해서 시그니처 데이터베이스가 포함됩니다.
+
+**Windows 설치.** 컴퓨터에 맞게 `<arch>`를 `x64` 또는 `arm64`로 선택하세요. 두 데스크톱 패키지 모두 시그니처 데이터베이스를 포함합니다.
+
+- **설치 프로그램(권장):** `neverd-<version>-windows-<arch>-setup.exe`을 실행하세요. 기본적으로 관리자 권한을 요청하고 모든 사용자를 위해 `%ProgramFiles%\NeverD`에 설치합니다. 현재 사용자만을 위해 `%LOCALAPPDATA%\Programs\NeverD`에 설치할 수도 있습니다. NeverD와 NeverD Harness의 시작 메뉴 바로 가기가 생성되며, 기본적으로 바탕 화면 바로 가기를 만들고 명령줄 도구를 PATH에 추가합니다. 새 버전의 설치 프로그램을 실행하면 기존 위치에 업그레이드됩니다. 제거하려면 Windows 설정 → 앱을 사용하세요. AppData의 사용자 데이터는 유지됩니다.
+- **포터블 ZIP:** `neverd-<version>-windows-<arch>.zip` 전체를 빈 폴더에 압축 해제한 후 `bin\neverd-gui.exe` 또는 `bin\neverd-harness-gui.exe`를 실행하세요. ZIP은 바로 가기를 만들지 않습니다.
+- **PowerShell CLI:** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`를 사용하면 터미널 작업 공간을 포함한 독립형 명령줄 도구만 설치됩니다.
+
+Windows 패키지는 현재 서명되지 않았습니다. 브라우저에서 다운로드한 설치 프로그램을 처음 실행하면 Windows SmartScreen이 알 수 없는 게시자 경고를 표시할 수 있습니다. **추가 정보 → 실행**을 한 번 선택하세요. 설치된 애플리케이션에서는 이 경고가 다시 나타나지 않습니다. PowerShell 명령으로 CLI를 설치하면 SmartScreen 경고가 나타나지 않습니다.
 
 <!-- i18n-section: cli -->
 

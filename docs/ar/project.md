@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
+<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
 
 <div align="center" dir="rtl">
 
@@ -225,6 +225,14 @@ cmake --build build --target check-neverd
 - **غير موقّعة:** الحزمة `neverd-<version>-macos-arm64.tar.xz` غير موقّعة، لكنها تتضمن قاعدة بيانات التوقيعات، لذا تعمل دون اتصال بالإنترنت. قبل تشغيلها لأول مرة، شغّل `xattr -dr com.apple.quarantine <path>`.
 
 على Linux وWindows، لا تزال حزم سطح المكتب الكاملة تتضمن قاعدة بيانات التوقيعات.
+
+**التثبيت على Windows.** اختر `<arch>` بقيمة `x64` أو `arm64` وفقًا لجهاز الكمبيوتر لديك. تتضمن كلتا حزمتي سطح المكتب قاعدة بيانات التوقيعات.
+
+- **برنامج التثبيت (موصى به):** شغّل `neverd-<version>-windows-<arch>-setup.exe`. يطلب افتراضيًا أذونات المسؤول ويثبّت NeverD لجميع المستخدمين في `%ProgramFiles%\NeverD`. يمكنك بدلًا من ذلك تثبيته للمستخدم الحالي فقط في `%LOCALAPPDATA%\Programs\NeverD`. ينشئ اختصارات في قائمة ابدأ لكل من NeverD وNeverD Harness، وينشئ افتراضيًا اختصارات على سطح المكتب ويضيف أدوات سطر الأوامر إلى PATH. شغّل برنامج تثبيت أحدث لترقية التثبيت الحالي في مكانه. لإلغاء التثبيت، استخدم إعدادات Windows ← التطبيقات؛ ويُحتفظ ببيانات المستخدم في AppData.
+- **حزمة ZIP المحمولة:** فك ضغط `neverd-<version>-windows-<arch>.zip` بالكامل في مجلد فارغ وشغّل `bin\neverd-gui.exe` أو `bin\neverd-harness-gui.exe`. لا تنشئ حزمة ZIP اختصارات.
+- **واجهة CLI عبر PowerShell:** ثبّت أدوات سطر الأوامر المستقلة فقط، بما فيها مساحة عمل الطرفية، باستخدام `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+حزم Windows غير موقّعة حاليًا. عند تشغيل برنامج تثبيت نُزّل من متصفح لأول مرة، قد يعرض Windows SmartScreen تحذيرًا بشأن ناشر غير معروف. اختر **مزيد من المعلومات ← تشغيل على أي حال** مرة واحدة. لن تعرض التطبيقات المثبّتة هذا التحذير مرة أخرى. لا يؤدي تثبيت CLI باستخدام أمر PowerShell إلى ظهور تحذير SmartScreen.
 
 <!-- i18n-section: cli -->
 
