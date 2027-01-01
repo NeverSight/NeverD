@@ -111,6 +111,7 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
   std::vector<I2CTransaction> I2C;
   std::vector<SMBusTransaction> SMBus;
@@ -252,6 +253,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "gpio",
                          "regmap",
                          "i2c",
                          "smbus",
@@ -584,6 +586,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "firmware",
                            "io_mappings",
                            "port_io",
+                           "gpio",
                            "regmap",
                            "i2c",
                            "smbus",
@@ -616,6 +619,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       if (Q % 8 || Q >= (I386 ? uint64_t(UINT32_MAX) : UINT64_MAX) - 4094 ||
           (Q >= CacheHandleBase && Q - CacheHandleBase < PageSize))
         return failure("invalid idle workqueue handle");
+  if (const auto *Records = O->get("gpio")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("gpio requires a module without kernel_id");
+    auto Transactions = decodeGPIO(*Records, I386);
+    if (!Transactions)
+      return Transactions.takeError();
+    C.GPIO = std::move(*Transactions);
+  }
   if (const auto *Records = O->get("regmap")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("regmap requires a module without kernel_id");
@@ -1293,6 +1304,10 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.GPIO.empty())
+      O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},
+                            {"consumed", hex(Services.NextGPIO)},
+                            {"live", hex(Services.LiveGPIO)}};
     if (!Services.Regmap.empty())
       O["regmap"] = j::Object{{"transactions", hex(Services.Regmap.size())},
                               {"consumed", hex(Services.NextRegisterAccess)}};
@@ -1572,6 +1587,7 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);
     State->Services.I2C = std::move(Config.I2C);
     State->Services.SMBus = std::move(Config.SMBus);

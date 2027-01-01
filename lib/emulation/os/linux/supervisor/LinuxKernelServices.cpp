@@ -113,6 +113,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    Name == "usb_control_msg_recv";
   const auto BufferOp = UserBuffer.operation(
       Name, Info.Architecture == GuestArchitecture::AArch64);
+  const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
+                                            Name.starts_with("devm_gpiod_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
   const bool I2CAccess =
       !I2C.empty() && (Name == "i2c_transfer" || Name == "__i2c_transfer" ||
@@ -164,8 +166,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
-      BufferOp == KernelUserBuffer::Operation::None &&
+      Name != "skb_unlink" && !GPIOAccess && !RegisterAccess && !I2CAccess &&
+      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
                    "__memmove",  "__memset", "strlen",         "strnlen",
@@ -706,6 +708,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (GPIOAccess)
+    return gpioCall(CPU, ABI, Name, Args);
   if (RegisterAccess)
     return Return(regmapCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (USB && !USBControl.empty())

@@ -2412,6 +2412,38 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放 GPIO 消费者调用
+
+i386、x86-64 和 arm64 上的独立模块可以按顺序核对 1 至 4096 次 GPIO 调用。下面的 `gpio-O2.ko` 样例中，`guest_gpio` 先收到可选线路缺失的 `NULL`，再收到必选线路缺失的 `ERR_PTR(-ENOENT)`，最后返回 44。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_gpio",
+    "arguments": ["0x1230"],
+    "gpio": [
+      {
+        "op": "devm_gpiod_get_index_optional",
+        "device": "0x1230",
+        "connection": "reset",
+        "index": 9,
+        "flags": 11,
+        "errno": 2
+      },
+      {"op": "gpiod_get", "device": "0x1230", "flags": 1, "errno": 2}
+    ]
+  }
+}
+```
+
+`op` 填写[消费者接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/gpio/consumer.h)的实际函数名。`gpiod_get` 及其 `_index`、`_optional`、`_index_optional` 变体都可使用 [`devm_` 托管版本](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib-devres.c)。每次指定 `device` 和数字 `flags`（0、1、3、7、11 或 15）。连接名为空指针时省略 `connection`，否则填入完全相同的名称，长度为 1 至 256 个 UTF-8 字节。只有带索引的调用需要无符号 32 位 `index`。成功时指定新的 `descriptor`。失败时省略描述符，填写 1 至 4095 的 `errno`。仅可选接口将错误 2 转成空指针。设备和描述符都使用非零、避开错误指针区间的来宾指针作为标识。
+
+后续操作必须指定仍然有效的 `descriptor`。`gpiod_direction_input` 和 `gpiod_direction_output` 要求填写 `errno`，成功时为 0。输出方向还要填写 `value`。`gpiod_get_value`、`gpiod_set_value` 及其 `_cansleep` 变体使用逻辑值 0 或 1。读取失败时省略 `value`。写入时按函数原型决定是否填写 `errno`，[返回 void](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114) 时省略，[返回 int](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115) 时填写。`gpiod_to_irq` 成功时填写有符号 32 位正整数 `value`，失败时填写正数 `errno`。普通描述符用 `gpiod_put` 释放，托管描述符用 `devm_gpiod_put` 并核对原 `device`。
+
+报告中的 `gpio` 给出记录总数 `transactions`、已消费数 `consumed` 和仍然有效的描述符数 `live`。调用不符时停止，保留未匹配的记录。该模型不自动拆除设备，不模拟电气状态，也不访问宿主 GPIO 线路。
+
 ### 核对中断注册与释放
 
 在 i386、x86-64 和 arm64 上，`irq_action-O2.ko` 的 `guest_irq_action` 为 IRQ 17 注册两组处理函数，按逆序释放，并检查 `free_irq` 返回的原始名称指针。成功时返回 42。

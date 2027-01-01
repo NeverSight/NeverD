@@ -342,6 +342,19 @@ llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
 
+/// One GPIO consumer call. Descriptor values are opaque guest identities,
+/// scoped to the acquisition and release operations in this stream.
+struct GPIOTransaction {
+  enum class Kind { Get, Put, Read, Write, Input, Output, IRQ };
+  Kind Operation = Kind::Get;
+  std::string Function, Connection;
+  uint64_t Device = 0, Descriptor = 0;
+  uint32_t Index = 0, Flags = 0, Value = 0, Error = 0;
+  bool ReturnsStatus = false;
+};
+llvm::Expected<std::vector<GPIOTransaction>>
+decodeGPIO(const llvm::json::Value &Input, bool I386);
+
 /// One observed access to a driver-owned register map. Map identifies
 /// the opaque guest pointer, never an address to access on the host.
 struct RegmapTransaction {
@@ -580,6 +593,8 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  std::vector<GPIOTransaction> GPIO;
+  size_t NextGPIO = 0, LiveGPIO = 0;
   std::vector<RegmapTransaction> Regmap;
   size_t NextRegisterAccess = 0;
   std::vector<I2CTransaction> I2C;
@@ -659,6 +674,8 @@ struct KernelServices {
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
                                          uint64_t Entry, uint32_t State);
+  llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                       llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> regmapCall(ExecutionBackend &CPU,
                                       const IntegerABI &ABI,
                                       llvm::StringRef Name, uint64_t Map,
