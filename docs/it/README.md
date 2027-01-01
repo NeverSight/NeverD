@@ -1,6 +1,6 @@
 **Lingue**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 92a6eae814662ca7fd9228d76b70c9244d1d27659ccd858f86c85461b949d97a -->
+<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
 
 [← Progetto NeverD](project.md)
 
@@ -16,6 +16,14 @@ Installare o aggiornare la CLI autonoma su Linux o macOS con `curl -fsSL https:/
 - **Non firmato:** `neverd-<version>-macos-arm64.tar.xz` non è firmato, ma include il database delle firme e quindi funziona offline. Prima del primo avvio, eseguire `xattr -dr com.apple.quarantine <path>`.
 
 Su Linux e Windows, i pacchetti desktop completi continuano a includere il database delle firme.
+
+**Installazione su Windows.** Scegliere `<arch>` = `x64` o `arm64` in base al proprio computer. Entrambi i pacchetti desktop includono il database delle firme.
+
+- **Programma di installazione (consigliato):** Eseguire `neverd-<version>-windows-<arch>-setup.exe`. Per impostazione predefinita richiede i permessi di amministratore e installa NeverD per tutti gli utenti in `%ProgramFiles%\NeverD`. In alternativa, è possibile installarlo solo per l'utente corrente in `%LOCALAPPDATA%\Programs\NeverD`. Crea collegamenti nel menu Start per NeverD e NeverD Harness e, per impostazione predefinita, collegamenti sul desktop e una voce PATH per gli strumenti da riga di comando. Eseguire un programma di installazione più recente per aggiornare l'installazione esistente. Per disinstallare, usare Impostazioni di Windows → App; i dati utente in AppData vengono conservati.
+- **ZIP portabile:** Estrarre l'intero contenuto di `neverd-<version>-windows-<arch>.zip` in una cartella vuota ed eseguire `bin\neverd-gui.exe` o `bin\neverd-harness-gui.exe`. Il file ZIP non crea collegamenti.
+- **CLI con PowerShell:** Installare solo gli strumenti da riga di comando autonomi, incluso l'ambiente di lavoro nel terminale, con `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
+
+I pacchetti Windows attualmente non sono firmati. Al primo avvio di un programma di installazione scaricato tramite browser, Windows SmartScreen potrebbe mostrare un avviso relativo a un autore sconosciuto. Selezionare una sola volta **Ulteriori informazioni → Esegui comunque**. Le applicazioni installate non mostrano nuovamente questo avviso. L'installazione della CLI con il comando PowerShell non attiva SmartScreen.
 
 **Supporto mobile (CLI sperimentale):** `neverd mobile` recupera Java da APK, DEX e smali [Android](android.md), e C nativo e sorgenti Objective-C/Swift supportati da IPA, `.app` e Mach-O [iOS](ios.md). I report JSON descrivono risultati e copertura. Iniziare dalla [panoramica mobile](mobile.md), poi consultare le guide di piattaforma per comandi e limiti.
 
