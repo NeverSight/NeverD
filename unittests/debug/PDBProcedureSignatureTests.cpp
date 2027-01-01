@@ -634,6 +634,38 @@ TEST(PDBProcedureSignatures, RepeatedValueTypesAcrossIndexWords) {
   EXPECT_EQ(Read.Undescribed, 0u);
 }
 
+TEST(PDBProcedureSignatures, RepeatedUsesKeepTheirModuleAndAddress) {
+  Program P;
+  // Cross a byte boundary in the type index. Each type occurs both at
+  // entries that can lack a parameter and at entries that cannot.
+  std::vector<TypeIndex> Functions;
+  for (unsigned I = 0; I < 137; ++I)
+    Functions.push_back(P.function(I % 2 ? Int32 : Float64, {Int64}));
+  P.add({});
+  P.add({});
+  P.Modules.back().Compiler = "clang version 23.1.2";
+  P.Modules.back().Local = true;
+  constexpr uint32_t Count = 512;
+  for (uint32_t I = 0; I < Count; ++I)
+    P.Modules[I % 2].Procedures.emplace_back(I * 0x10,
+                                             Functions[I % Functions.size()]);
+
+  const auto Read = P.signatures();
+  EXPECT_EQ(Read.Undescribed, 0u);
+  ASSERT_EQ(Read.Procedures.size(), Count);
+  for (uint32_t I = 0; I < Count; ++I) {
+    const auto &Entry = Read.Procedures[I];
+    const size_t Index = I % Functions.size();
+    EXPECT_EQ(Entry.Address, ImageBase + TextRVA + I * 0x10);
+    EXPECT_EQ(Entry.Type, Functions[Index].getIndex());
+    ASSERT_LT(Entry.Signature, Read.Distinct.size());
+    std::string Expected = Index % 2 ? "i32 (i64)" : "f64 (i64)";
+    if (I % 2)
+      Expected += " at most";
+    EXPECT_EQ(spelled(Read.Distinct[Entry.Signature]), Expected);
+  }
+}
+
 TEST(PDBProcedureSignatures, IncompleteAndExtendedTypeRecords) {
   Program P;
   const TypeIndex Function = P.function(Int32, {Int64});

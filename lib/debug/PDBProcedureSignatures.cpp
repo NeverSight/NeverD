@@ -52,13 +52,16 @@
 #include "neverd/support/Parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <compare>
 #include <limits>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -136,14 +139,56 @@ struct TypedPlaces {
   std::vector<TypedPlace> Procedures, CallSites;
 };
 
+/// Sort by the leading type index a byte at a time. Compare the remaining
+/// fields only within a type, where the evidence for a signature can differ.
+void orderPlaces(std::vector<TypedPlace> &Places) {
+  constexpr unsigned Bits = std::numeric_limits<uint8_t>::digits;
+  constexpr size_t Radix = 1u << Bits;
+  auto Less = [](const TypedPlace &A, const TypedPlace &B) {
+    return A.Use < B.Use;
+  };
+  // For fewer entries than buckets, compare the uses directly.
+  if (Places.size() < Radix)
+    return llvm::sort(Places, Less);
+
+  auto Digit = [](uint32_t Type, size_t Pass) {
+    return static_cast<uint8_t>(Type >> (Pass * Bits));
+  };
+  std::array<std::array<size_t, Radix>, sizeof(uint32_t)> Counts{};
+  for (const auto &P : Places)
+    for (size_t I = 0; I < Counts.size(); ++I)
+      ++Counts[I][Digit(P.Use.Type, I)];
+
+  // A stable pass for each varying byte, starting at the low end. The
+  // scratch space only lives until this list is sorted.
+  std::vector<TypedPlace> Scratch;
+  for (size_t I = 0; I < Counts.size(); ++I) {
+    auto &Next = Counts[I];
+    if (Next[Digit(Places.front().Use.Type, I)] == Places.size())
+      continue;
+    if (Scratch.empty())
+      Scratch.resize(Places.size());
+    std::exclusive_scan(Next.begin(), Next.end(), Next.begin(), size_t{0});
+    for (const auto &P : Places)
+      Scratch[Next[Digit(P.Use.Type, I)]++] = P;
+    Places.swap(Scratch);
+  }
+  for (auto First = Places.begin(); First != Places.end();) {
+    auto End = First + 1;
+    while (End != Places.end() && End->Use.Type == First->Use.Type)
+      ++End;
+    if (End != First + 1)
+      llvm::sort(First, End, Less);
+    First = End;
+  }
+}
+
 /// Put each list in type order and merge the uses they name. Borrow one
 /// occurrence of each distinct use from the lists, which stay in this order
 /// until their signatures have been assigned.
 std::vector<const TypeUse *> orderUses(TypedPlaces &Places) {
   for (auto *Kind : {&Places.Procedures, &Places.CallSites})
-    llvm::sort(*Kind, [](const TypedPlace &A, const TypedPlace &B) {
-      return A.Use < B.Use;
-    });
+    orderPlaces(*Kind);
 
   llvm::ArrayRef<TypedPlace> Procedures = Places.Procedures;
   llvm::ArrayRef<TypedPlace> Calls = Places.CallSites;
@@ -385,6 +430,11 @@ readProcedures(llvm::pdb::PDBFile &File,
       readModule(PDBStreamBytes(File, Modules[I].Stream), Modules[I].Bytes,
                  AddressOf, Found);
     std::lock_guard<std::mutex> Guard(AllMutex);
+    // Take the first worker's storage. A single reader needs no copy.
+    if (All.Procedures.empty() && All.CallSites.empty()) {
+      All = std::move(Found);
+      return;
+    }
     llvm::append_range(All.Procedures, Found.Procedures);
     llvm::append_range(All.CallSites, Found.CallSites);
   });
