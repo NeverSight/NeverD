@@ -21,7 +21,7 @@ neverd objdump Example.dll --table=version --json
 ```
 
 - `summary.unreal_file` identifies an exact SHA-256 file match in the
-  [fingerprint database](../signatures/engines/unreal/fingerprints.json).
+  [fingerprint database](https://github.com/NeverSight/signatures/blob/439771a8a48f512bda1cd4870a57cb8a018dae40/engines/unreal/fingerprints.json).
   UE1 and UE2 controls are marked `out_of_scope`. Matching a file never
   identifies other files in its directory.
 - `summary.unreal_serialization` lists candidate series for a little-endian
