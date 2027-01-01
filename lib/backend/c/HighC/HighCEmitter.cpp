@@ -2044,10 +2044,13 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
               Ex.IsIndirectCall || Name == "indirect";
           if (!UnresolvedIndirect) {
             ExternalCallSources[Name].insert(SourceName);
-            Targets.insert(Name);
-            // The statement writer's own rule, read from the call itself: a
-            // C name need not be the symbol the rule knows.
-            if (isNoreturnCallExpr(Ex))
+            // Termination can depend on the arguments. Only the first
+            // observation can introduce a unit-wide promise; any ordinary
+            // call that may return revokes it, in either encounter order.
+            const bool First = Targets.insert(Name).second;
+            if (!isNoreturnCallExpr(Ex))
+              NoReturnCallTargets.erase(Name);
+            else if (First)
               NoReturnCallTargets.insert(Name);
             // Only a callee named like a different definition calls through
             // its slot (callIdentifier).

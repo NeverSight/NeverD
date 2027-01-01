@@ -7187,6 +7187,11 @@ writer, take only such names (`isNoReturnWhereverDefined`); for the others
 the call's own proof (`MedOp::DoesNotReturn`) decides. By err's name, HighC
 still dropped the store each of gawk's `warning` callers makes after the
 call, and LLVM C printed `__builtin_unreachable()` there.
+In HighC the proof on one call cannot make another call to the same
+external routine stop. A reporting routine may return after a warning
+and terminate on an error. If the calls disagree, leave the ordinary
+declaration unqualified and keep the stop in the terminating statement,
+as for a call through a function pointer.
 A PE32's `__security_check_cookie` compares ECX with the load configuration's
 cookie and returns touching no register but the flags; on a mismatch it jumps
 to `__report_gsfailure`, which never returns. The COFF loader finds each such
@@ -26492,6 +26497,20 @@ to a return PHI. When the only transfer is an integer PHI immediately
 returned at its sole use, the LLVM writer can return a literal or named
 input directly. Keep both instruction anchors. Other work at the join
 or a deferred availability check keeps the transfer separate.
+When several paths copy to the same integer register phi just before
+returning it, HighIR can return the literal or computation directly.
+Require matching widths and a direct use on every path. An entry, a call,
+a reload, a continuation target or a read outside the tails blocks the fold.
+For a result checked against a failure constant, the constant can
+initialize the private merge name before the successful computation.
+Neither the decision nor that computation may read the old name. Leave
+any publication to memory after the decision, and evaluate a captured
+test call exactly once.
+If a call's status also carries a range-test result, the status already
+equals zero on the success path. HighC can initialize a private flag
+to zero and set it only when the call succeeds and both bounds hold.
+The assignment conversion still applies before the zero test, and
+the two bounds stay on the right of the short-circuit operator.
 If splitting obscures a shared join, the planner tries the
 unsplit return within the same work budget. A partial plan,
 ambiguous entry, unsupported exception scope or exhausted budget retains the
