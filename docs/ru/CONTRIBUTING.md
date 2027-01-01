@@ -1,6 +1,6 @@
 **Языки**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # Участие в разработке NeverD
 
@@ -77,6 +77,15 @@ python scripts/build.py build-release --parallel
 инкрементально. `CMakePresets.json` также определяет пресеты конфигурации/сборки
 `release`, `relwithdebinfo` и `debug`, но выше использованы явные каталоги,
 чтобы включённые тесты были видны.
+
+Архивы настольной версии для Windows содержат библиотеки DLL среды выполнения
+MSVC CRT для целевой архитектуры, в том числе распространяемые библиотеки
+Visual Studio 2026. В пакетах ARM64 остаются только библиотеки DLL среды
+выполнения ARM64. При сборке с MSVC из `__FILE__` также удаляются префиксы путей
+к каталогам рабочей копии и сборки, чтобы пройти проверку путей перед выпуском.
+Если обёртки инструментов хоста в комплекте Qt по-прежнему указывают на машину,
+где собирали Qt, и потому не работают, при кросс-компиляции для ARM64 их
+перенаправляют на `QT_HOST_PATH`.
 
 Для отладки на уровне исходного кода используйте отдельный каталог, а не
 перенастраивайте дерево Release:

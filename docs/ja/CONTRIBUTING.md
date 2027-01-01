@@ -1,6 +1,6 @@
 **Languages**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # NeverD への貢献
 
@@ -76,6 +76,14 @@ python scripts/build.py build-release --parallel
 `CMakePresets.json` にも `release`、`relwithdebinfo`、`debug` の構成/ビルド
 プリセットがありますが、上ではテスト設定を明示するため個別のビルドディレクトリを
 使っています。
+
+Windows デスクトップ版のアーカイブには、Visual Studio 2026 の再頒布可能
+ファイルを含め、対象アーキテクチャ用の MSVC CRT DLL が同梱されます。
+ARM64 パッケージに残すのは ARM64 用のランタイム DLL だけです。MSVC での
+ビルド時には、リリース時のパス検査に通るよう、`__FILE__` からチェックアウト
+ディレクトリとビルドディレクトリのパス接頭辞を取り除きます。ARM64 向けの
+クロスビルドで Qt キットのホストツール用ラッパーが Qt をビルドしたマシンを
+指したまま動作しない場合は、参照先を `QT_HOST_PATH` に切り替えます。
 
 ソースレベルでデバッグする場合は Release ツリーを再構成せず、別ディレクトリを
 使用します。

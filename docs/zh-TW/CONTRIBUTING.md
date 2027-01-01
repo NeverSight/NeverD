@@ -1,6 +1,6 @@
 **語言**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # 為 NeverD 做出貢獻
 
@@ -69,6 +69,12 @@ python scripts/build.py build-release --parallel
 需要 30–60 分鐘，之後皆為增量建置。`CMakePresets.json` 也定義了 `release`、
 `relwithdebinfo` 與 `debug` 設定/建置預設；上面使用明確建置目錄，是為了讓測試
 開關清楚可見。
+
+Windows 桌面版壓縮檔隨附目標架構的 MSVC CRT DLL，包括 Visual Studio 2026
+可轉散發元件。ARM64 套件只保留 ARM64 執行階段 DLL。使用 MSVC 建置時，還會從
+`__FILE__` 移除原始碼簽出目錄和建置目錄的路徑前綴，以通過發行版路徑檢查。
+交叉編譯 ARM64 版本時，如果 Qt 套件中的主機端工具包裝指令碼仍指向建置 Qt
+的電腦，建置系統會將這些失效的指令碼重新導向 `QT_HOST_PATH`。
 
 進行原始碼層級除錯時，請使用獨立目錄，不要重新設定 Release 建置樹：
 
