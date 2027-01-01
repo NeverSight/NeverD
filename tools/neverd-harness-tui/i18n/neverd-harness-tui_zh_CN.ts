@@ -682,6 +682,10 @@ F10      退出
       <translation>Ctrl-U 清空</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>草稿已保留，尚未发送。</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>已保留草稿。保存设置后，可返回会话继续发送。</translation>
     </message>

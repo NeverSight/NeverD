@@ -682,6 +682,10 @@ F10      Выход
       <translation>Ctrl-U Очистить</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Черновик не отправлен.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Черновик сохранён. Сохраните настройки и отправьте его, когда будете готовы.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      Выход
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>Задать URL API и модель</translation>
+      <translation>URL API и модель</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>

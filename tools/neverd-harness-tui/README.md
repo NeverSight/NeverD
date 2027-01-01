@@ -6,6 +6,10 @@ the welcome screen lets you open or create a project. Type to filter the menu,
 move with the arrow keys and press Enter to select. The long command is
 `neverd-harness-tui`.
 
+In a narrow split, the welcome screen shortens action names. Type either
+the short or the full name to find an action. Press **Ctrl-L** to switch
+languages, **F9** to set up the model or **F10** to quit.
+
 The full-screen workspace uses the Harness GUI's graphite reading colors.
 The welcome mark collapses in small windows. At 100 columns or more, opening
 an evidence record shows it beside the conversation. Narrower terminals give
@@ -28,7 +32,9 @@ copy behavior.
 
 If the API URL or model needs attention, press **F9** on the welcome screen
 or in a conversation. You can still read saved messages and evidence before
-configuring a provider.
+configuring a provider. If a draft brings you to setup, resizing the
+terminal changes the length of the reminder. Your text and attached
+evidence stay in the conversation until you return.
 
 For [subscription sign-in](../neverd-harness/README.md#subscription-sign-in),
 press **F6** in the provider form and choose **Sign in with Grok** or

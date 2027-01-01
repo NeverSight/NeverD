@@ -682,6 +682,10 @@ F10      Esci
       <translation>Ctrl-U Cancella</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Bozza salvata, non inviata.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Bozza conservata. Salva le impostazioni e inviala quando vuoi.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      Esci
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>Imposta URL dell’API e modello</translation>
+      <translation>URL API e modello</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>

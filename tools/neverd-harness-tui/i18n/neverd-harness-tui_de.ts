@@ -682,6 +682,10 @@ F10      Beenden
       <translation>Ctrl-U Leeren</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Entwurf noch nicht gesendet.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Entwurf behalten. Speichern Sie die Einstellungen und senden Sie den Entwurf bei Bedarf.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      Beenden
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>API-URL und Modell festlegen</translation>
+      <translation>API-URL und Modell</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>

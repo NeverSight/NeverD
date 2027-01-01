@@ -682,6 +682,10 @@ F10      Quit
       <translation>Ctrl-U Clear</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Draft kept. Not sent.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Draft kept. Save your settings, then send when ready.</translation>
     </message>

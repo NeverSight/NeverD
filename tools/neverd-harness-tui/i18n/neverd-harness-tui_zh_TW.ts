@@ -682,6 +682,10 @@ F10      結束
       <translation>Ctrl-U 清除</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>已保留草稿，尚未傳送。</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>已保留草稿。請儲存設定，確認後再傳送。</translation>
     </message>

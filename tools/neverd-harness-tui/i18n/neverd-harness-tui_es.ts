@@ -682,6 +682,10 @@ F10      Salir
       <translation>Ctrl-U Borrar</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Borrador guardado sin enviar</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Se conservó el borrador. Guarde los ajustes y envíelo cuando lo desee.</translation>
     </message>
@@ -723,7 +727,7 @@ F10      Salir
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>Configurar URL de la API y modelo</translation>
+      <translation>URL de API y modelo</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>

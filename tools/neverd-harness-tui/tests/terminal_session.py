@@ -403,6 +403,12 @@ def exercise(tui, cli, root, server):
         reopened.expect("1 attached", "line two.", "F9")
         reopened.write(F5)
         reopened.expect("Model provider", "Draft kept")
+        reopened.resize(28, 8)
+        reopened.expect("Draft kept. Not sent.", "API URL", "Model ID", "F5", "Esc")
+        reopened.resize(125)
+        reopened.expect("Model provider", "Draft kept. Save your settings, then send when ready.")
+        print("Provider setup kept the draft notice intact at 28 columns and restored it at 125.",
+              flush=True)
         reopened.write(b"\x1b")
         reopened.expect("1 attached", "line two.", "F9", "API URL")
         reopened.quit()

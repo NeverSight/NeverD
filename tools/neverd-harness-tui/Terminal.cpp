@@ -860,6 +860,8 @@ void WorkspaceScreen::workspace() {
     choose("!  " + field(row, "name") + "   ·   " + field(row, "issue"),
            [this, row] { inactiveProject(row); });
   }
+  // The home screen also uses the searchable desktop names as short
+  // captions. Keep the full labels for matching and mouse activation.
   choose(TerminalText::tr("Open project directory…"), [this] {
     askPath(PathKind::Directory, TerminalText::tr("Existing project directory"),
             {}, [this](const QString &path) {
@@ -870,6 +872,7 @@ void WorkspaceScreen::workspace() {
               return Client.openProject(QFileInfo(path).absoluteFilePath());
             });
   });
+  Choices.back().Aliases = guiText("ProjectSidebar", "Open project…");
   choose(TerminalText::tr("Create project in directory…"), [this] {
     askPath(PathKind::Directory, TerminalText::tr("Directory for new project"),
             {}, [this](const QString &path) {
@@ -882,9 +885,13 @@ void WorkspaceScreen::workspace() {
                                           info.absoluteFilePath());
             });
   });
+  Choices.back().Aliases = guiText("ProjectSidebar", "New project");
   choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
+  Choices.back().Aliases = TerminalText::tr("Model provider");
   choose(TerminalText::tr("Interface language…") + "  ·  Ctrl-L",
          [this] { languages(); });
+  Choices.back().Aliases =
+      guiText("AppearanceSettings", "Language") + "  ·  Ctrl-L";
   if (!active.isEmpty() && !isSide() && Client.modelConfigured())
     choose(TerminalText::tr("Change model for this conversation…"), [this] {
       const auto state = sessionModel();
@@ -943,6 +950,7 @@ void WorkspaceScreen::provider(QVariantMap settings) {
   resetActions();
   Current = Page::Provider;
   Feedback.clear();
+  SetupHint = ProviderHint::None;
   PickedModel.clear();
   if (settings.isEmpty())
     settings = Client.modelSettings();
@@ -1001,11 +1009,14 @@ void WorkspaceScreen::editProvider(Event event) {
   else if (!ProviderValues[3].empty())
     ClearKey = false;
   Feedback.clear();
+  SetupHint = ProviderHint::None;
 }
 
 void WorkspaceScreen::browseModels() {
+  SetupHint = ProviderHint::None;
   if (QString::fromStdString(ProviderValues[1]).trimmed().isEmpty()) {
-    Feedback = TerminalText::tr("Enter the API URL before browsing models.");
+    Feedback.clear();
+    SetupHint = ProviderHint::Browse;
     ProviderInputs[1]->TakeFocus();
     return;
   }
@@ -1044,13 +1055,12 @@ void WorkspaceScreen::saveProvider() {
   const auto protocol = QString::fromStdString(ProviderValues[0]).trimmed();
   const auto endpoint = QString::fromStdString(ProviderValues[1]).trimmed();
   const auto model = QString::fromStdString(ProviderValues[2]).trimmed();
+  SetupHint = ProviderHint::None;
   if (endpoint.isEmpty() || model.isEmpty()) {
-    Feedback =
-        endpoint.isEmpty() && model.isEmpty()
-            ? TerminalText::tr("Enter the API URL and model ID.")
-        : endpoint.isEmpty()
-            ? TerminalText::tr("Enter the API URL.")
-            : TerminalText::tr("Enter a model ID or press F3 to choose one.");
+    Feedback.clear();
+    SetupHint = endpoint.isEmpty() && model.isEmpty() ? ProviderHint::Both
+                : endpoint.isEmpty()                  ? ProviderHint::Url
+                                                      : ProviderHint::Model;
     ProviderInputs[endpoint.isEmpty() ? 1 : 2]->TakeFocus();
     return;
   }
@@ -1465,8 +1475,7 @@ void WorkspaceScreen::send(bool steer) {
   if (needsSetup()) {
     saveDraft();
     provider();
-    Feedback = TerminalText::tr(
-        "Draft kept. Save your settings, then send when ready.");
+    SetupHint = ProviderHint::Draft;
     return;
   }
   if (images && !sessionModel().value("supportsImages", true).toBool()) {
@@ -1866,7 +1875,7 @@ Element WorkspaceScreen::setupHint(int width) const {
 }
 
 Element WorkspaceScreen::home(int width, int height) {
-  const int column = std::clamp(width - 4, 1, 68);
+  const int column = std::clamp(width - 2, 1, 68);
   const auto matching = matches();
   const int count = static_cast<int>(matching.size());
   const bool large = column >= WordmarkWidth && height >= 19;
@@ -1880,10 +1889,12 @@ Element WorkspaceScreen::home(int width, int height) {
   }
   auto filter = Filter.isEmpty() ? TerminalText::tr("Type to filter")
                                  : TerminalText::tr("Filter  ") + Filter;
-  if (Filter.isEmpty() && columns(Title) + 2 + columns(filter) > column)
-    filter = TerminalText::tr("Filter  ").trimmed();
+  const int room = std::max(1, column - columns(Title) - 2);
+  if (columns(filter) > room)
+    filter = Filter.isEmpty() ? TerminalText::tr("Filter  ").trimmed() : Filter;
   items.push_back(hbox({label(Title) | bold, text("  "),
-                        label(filter) | color(Muted) | align_right | xflex}));
+                        terminalLine(clipped(plain(filter), room, true)) |
+                            color(Muted) | align_right | xflex}));
   if (height >= 9)
     items.push_back(separator() | color(Rule));
   const int above =
@@ -1894,8 +1905,12 @@ Element WorkspaceScreen::home(int width, int height) {
     items.push_back(label(TerminalText::tr("No matches.")) | color(Muted));
   const int start = std::max(0, Selected - PageRows + 1);
   for (int i = start; i < count && i < start + PageRows; ++i) {
-    const auto &name = Choices[matching[i]].Label;
-    items.push_back(listItem(menuRow(name, i == Selected), i, name));
+    const auto &choice = Choices[matching[i]];
+    const bool compact = !choice.Aliases.isEmpty() &&
+                         (column < 32 || columns(choice.Label) + 3 > column);
+    const auto &name = compact ? choice.Aliases : choice.Label;
+    items.push_back(listItem(menuRow(name, i == Selected, Filter, column), i,
+                             choice.Label));
   }
   if (height >= 11)
     items.push_back(text(""));
@@ -1910,9 +1925,41 @@ Element WorkspaceScreen::home(int width, int height) {
   auto keys = TerminalText::tr("↑↓ Choose   Enter Select   F1 Help   F10 Quit");
   if (columns(keys) > width)
     keys = TerminalText::tr("↑↓ Choose  Enter Select  F10 Quit");
+  // In a narrow split the arrows can stand alone. Keep the translated
+  // actions for Enter and F10 visible beside them.
+  if (columns(keys) > width)
+    keys = keys.section(' ', 0, 0) + "  " + keys.section("  ", 1);
   return vbox(
       {vbox(std::move(items)) | size(WIDTH, EQUAL, column) | center | flex,
        shortcuts(keys, width) | hcenter});
+}
+
+// A provider notice shares one row with the footer rule. Choose the text
+// at render time so resizing never moves a field or loses the focused input.
+QString WorkspaceScreen::providerNotice(int width) const {
+  const auto fit = [width](const QString &full, const QString &compact) {
+    return columns(full) <= width ? full : compact;
+  };
+  switch (SetupHint) {
+  case ProviderHint::Draft:
+    return fit(TerminalText::tr(
+                   "Draft kept. Save your settings, then send when ready."),
+               TerminalText::tr("Draft kept. Not sent."));
+  case ProviderHint::Browse:
+    return fit(TerminalText::tr("Enter the API URL before browsing models."),
+               TerminalText::tr("Enter the API URL."));
+  case ProviderHint::Both:
+    return fit(TerminalText::tr("Enter the API URL and model ID."),
+               TerminalText::tr("Set API URL and model"));
+  case ProviderHint::Url:
+    return TerminalText::tr("Enter the API URL.");
+  case ProviderHint::Model:
+    return fit(TerminalText::tr("Enter a model ID or press F3 to choose one."),
+               TerminalText::tr("ID or F3"));
+  case ProviderHint::None:
+    return {};
+  }
+  return {};
 }
 
 Element WorkspaceScreen::providerView(int width, int height) {
@@ -2801,14 +2848,17 @@ Element WorkspaceScreen::render() {
   }
   // A delayed notice replaces the footer rule to keep the composer, the
   // setup fields and their click targets in place.
-  const bool showRule = Feedback.isEmpty() ||
+  const auto feedback = Current == Page::Provider && Feedback.isEmpty()
+                            ? providerNotice(width - (width >= 60 ? 2 : 0))
+                            : Feedback;
+  const bool showRule = feedback.isEmpty() ||
                         (Current != Page::Chat && Current != Page::Provider);
   const int availableRows =
       dims.dimy - static_cast<int>(view.size()) - 1 - showRule;
   // Keep the form title, filter and selected field visible as hints wrap.
   const int noticeLimit =
       Current == Page::Options ? std::clamp(availableRows - 3, 1, 5) : 1;
-  auto notices = feedbackRows(Feedback, width, noticeLimit);
+  auto notices = feedbackRows(feedback, width, noticeLimit);
   const int height = availableRows - static_cast<int>(notices.size());
   if (Current == Page::Chat) {
     view.push_back(conversation(width, height, setup));
