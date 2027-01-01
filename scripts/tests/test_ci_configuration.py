@@ -1251,6 +1251,13 @@ find() { return 0; }
             self.assertRegex(prebuild, rf"&{key}(?: \|)?\n")
             self.assertIn(f"*{key}\n", profile)
         self.assertIn("SCCACHE_MULTILEVEL_CHAIN: disk,gha", prebuild)
+        cache = prebuild.split("- &ci-cache\n", 1)[1].split("\n      - ", 1)[0]
+        version = re.search(r"version: 'v(\d+)\.(\d+)\.(\d+)'", cache)
+        self.assertIsNotNone(version)
+        self.assertGreaterEqual(
+            tuple(map(int, version.groups())), (0, 18, 0),
+            "A read-only GHA level must not disable writes to the disk artifact",
+        )
         self.assertIn("SCCACHE_IDLE_TIMEOUT: '0'", prebuild)
         self.assertIn("SCCACHE_IGNORE_SERVER_IO_ERROR: '1'", prebuild)
         backend = self.workflow_step_containing(prebuild, "--target x86_64-softmmu")
