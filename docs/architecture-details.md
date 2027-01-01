@@ -34941,6 +34941,15 @@ the slot read and write at each call. Only forward paths from the
 installation can reach these sites. Check a live address in ECX or EDX
 across any later call that has proved it takes no input in that register.
 
+An optimized parent can select between two targets in EAX and still
+need the original target and the slot address for its next call. Track
+these two addresses in EBX and EDI in either order. Match the full
+copy into EAX and the address of the same slot. Both calls must prove
+that their wrappers and callbacks restore the registers. Follow only
+a unique fallthrough between the calls, with no intervening use or
+write to either register. Discard both addresses after the second call
+only if neither survives to a read on a normal or handler path.
+
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and
 thunk bytes, the import slot and the complete, read-only format.

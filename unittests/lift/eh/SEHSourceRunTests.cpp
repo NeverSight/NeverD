@@ -657,31 +657,36 @@ TEST(SEHSourceRuns, AnAlignedFilterSeesTheSlotAtTheFaultingLoad) {
 }
 
 TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_optional.c"},
-                                "17 3 1 11223344550f7788 990bbbccddeeff00\n"
-                                "17 7 0 110b3344550f7788 99aabbccddeeff00",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_optional.c"},
+                                  "17 3 1 11223344550f7788 990bbbccddeeff00\n"
+                                  "17 7 0 110b3344550f7788 99aabbccddeeff00",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_repeat.c", "callback_slot.c"},
-                                "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
-                                "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
-                                "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
-                                "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
-                                "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
-                                "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
-                                Level,
-                                Machine::X64,
-                                /*CheckFormat=*/true});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal(
+          {{"callback_repeat.c", "callback_slot.c"},
+           "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
+           "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
+           "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
+           "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
+           "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
+           "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
+           Level,
+           For,
+           /*CheckFormat=*/true});
+    }
 }
 
 /// On a fault in the callback, read the updated slot from the filter

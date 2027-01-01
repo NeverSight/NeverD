@@ -1608,15 +1608,49 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     ReadDX,
     ReadCX,
     Revisit,
+    SavedPair,
+    SwappedPair,
+    ChangeBeforeMove,
+    WrongMove,
+    WrongSlot,
+    ReadSaved,
+    WriteLowByte,
+    DifferentPaths,
+    ClobberSaved,
+    UseInHandler,
+    UseAfterCall,
+    WrongPush,
+    MissingFixup,
     Count
   };
   for (int Edit = Restore; Edit != Count; ++Edit) {
     SCOPED_TRACE(Edit);
     Frame F;
     F.alignedPrologue(true);
-    F.bytes({0x8d, 0x46, 16, 0x89, 0x46, 12}); // slot = &first
+    const bool Saved = Edit >= SavedPair;
+    const uint8_t Target = Edit == SwappedPair ? 3 : 7; // EBX or EDI
+    const uint8_t Slot = Edit == SwappedPair ? 7 : 3;
+    if (Saved) {
+      // Keep &first and &slot across the call. The argument selected
+      // in EAX can instead be &second.
+      const auto FromSI = uint8_t(0x46 + Target * 8);
+      F.bytes({0x8d, FromSI, 16, 0x89, FromSI, 12});
+      if (Edit == ChangeBeforeMove)
+        F.bytes({0x66, 0xbf, 0, 0}); // mov di,0
+      F.bytes({0x83, 0x7d, 8, 0, 0x8d, 0x4e, 8});
+      F.bytes({0x89, uint8_t(Edit == WrongMove ? 0xd0 : 0xc0 + Target * 8),
+               0x0f, 0x44, 0xc1}); // mov eax,reg; cmove eax,ecx
+      F.bytes({0x8d, uint8_t(0x46 + Slot * 8),
+               uint8_t(Edit == WrongSlot ? 20 : 12)});
+    } else
+      F.bytes({0x8d, 0x46, 16, 0x89, 0x46, 12}); // slot = &first
     const auto Push = [&](uint8_t Next) {
-      F.bytes({0x8d, 0x46, Next, 0x8d, 0x4e, 12, 0x50, 0x51, 0x68});
+      if (Saved) {
+        const uint8_t Original = Edit == WrongPush ? 1 : Target;
+        F.bytes({uint8_t(Next == 8 ? 0x50 : 0x50 + Original),
+                 uint8_t(0x50 + Slot), 0x68});
+      } else
+        F.bytes({0x8d, 0x46, Next, 0x8d, 0x4e, 12, 0x50, 0x51, 0x68});
       const auto Field = F.here();
       emit32(F.Text, 0);
       return Field;
@@ -1627,6 +1661,12 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     F.bytes({0x83, 0xc4, 12});
     if (Edit == ReadDX || Edit == ReadCX)
       F.bytes({0x89, uint8_t(Edit == ReadDX ? 0x56 : 0x4e), 20});
+    if (Edit == ReadSaved)
+      F.bytes({0x89, 0x7e, 20});
+    if (Edit == WriteLowByte)
+      F.bytes({0xb3, 0}); // mov bl,0
+    if (Edit == DifferentPaths)
+      F.bytes({0x85, 0xc0, 0x74, 1, 0x90}); // one branch skips a nop
     F.alignedLevel(0);
     const auto Setup = F.here();
     const auto Two = Push(Edit == Keep ? 8 : Edit == OtherTarget ? 20 : 16);
@@ -1635,7 +1675,12 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     F.bytes({0x83, 0xc4, 12});
     if (Edit == Revisit)
       F.bytes({0x85, 0xc0, 0x75, uint8_t(Setup - F.here() - 4)});
-    const auto Handler = F.alignedEpilogue(24, {}, {0xba, 0, 0, 0, 0});
+    if (Edit == UseAfterCall)
+      F.bytes({0x89, 0x5e, 20});
+    const auto Handler =
+        Edit == UseInHandler
+            ? F.alignedEpilogue(24, {0x89, 0x7e, 20}, {0xba, 0, 0, 0, 0})
+            : F.alignedEpilogue(24, {}, {0xba, 0, 0, 0, 0});
     const auto Filter = F.here();
     F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
 
@@ -1646,6 +1691,8 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     F.bytes({0xff, 0x54, 0x24, 16, 0x83, 0xc4, 8});
     F.bytes({0x8b, 0x4c, 0x24, 12, 0x8b, 0x09}); // ECX = *slot
     F.bytes({0x80, 0x70, 2, 7, 0x80, 0x71, 1, 18});
+    if (Edit == ClobberSaved)
+      F.bytes({0xbf, 0, 0, 0, 0}); // the wrapper fails to preserve EDI
     F.bytes({0xb8, 1, 0, 0, 0, 0x5b, 0xc3});
 
     const auto Entry = F.here();
@@ -1658,7 +1705,7 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     F.scope(-1, Filter, Handler);
     auto Image = F.build();
     for (auto Field : {One, Two}) {
-      if (Edit != NoSecondFixup || Field != Two)
+      if ((Edit != NoSecondFixup && Edit != MissingFixup) || Field != Two)
         Image.BaseRelocations.push_back({Field, 3});
       Image.CodeAddressRelocOperands[Field] = {Entry, Entry, 4, kText};
     }
@@ -1669,7 +1716,8 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
     const auto Low = Builder.build(Image, Dec, kText);
     ASSERT_TRUE(Low.RegistrationStates);
     const auto &View = Low.RegistrationStates->Display;
-    EXPECT_EQ(View.has_value(), Edit == Restore || Edit == Keep);
+    EXPECT_EQ(View.has_value(), Edit == Restore || Edit == Keep ||
+                                    Edit == SavedPair || Edit == SwappedPair);
     if (!View)
       continue;
     const auto Has = [](const auto &Map, int Byte, va_t Call) {
@@ -1682,6 +1730,7 @@ TEST(X86SEHDisplay, ASecondCallbackCanRestoreTheInitialTarget) {
         EXPECT_TRUE(Has(View->FrameWrites, At, Site));
       }
     EXPECT_TRUE(Has(View->FrameWrites, -52, First));
+    EXPECT_EQ(Has(View->FrameWrites, -49, First), Saved);
     EXPECT_FALSE(Has(View->FrameWrites, -60, First));
     EXPECT_TRUE(Has(View->FrameWrites, -60, Second));
     EXPECT_TRUE(Has(View->FrameReads, -58, Second));

@@ -28103,15 +28103,16 @@ The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
 
 `SEHSourceRuns.TheFifthArgumentCanBeANullCallback` sends a null pointer
-and then a leaf callback through the same Win64 receiver. Compare both
-return values, the selected pointer and both words with the original
-at all three optimization levels, with separate and aliased words.
+and then a leaf callback through the same receiver on Win32 and Win64.
+Compare both return values, the selected pointer and both words with
+the original at all three optimization levels, with separate and
+aliased words.
 
 `SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
-wrapper twice on Win64 with different callbacks in the fifth argument.
-The second call can fault before or after it replaces the pointer.
-Compare both results, the selected pointer and every byte of both
-objects with the original, for separate objects and for aliases.
+wrapper twice on Win32 and Win64 with different callbacks in the fifth
+argument. The second call can fault before or after it replaces the
+pointer. Compare both results, the selected pointer and every byte of
+both objects with the original, for separate objects and for aliases.
 
 `SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
 words from the caller on Win32 and Win64. The normal return and both
@@ -28277,7 +28278,9 @@ change must keep the original registration frame.
 the bytes used by the first call from the ones that can be reached
 on the second. Keep the physical frame for a third object, a missing
 second fixup, an old-object write into the slot, a register read
-between calls or a backedge.
+between calls or a backedge. Test both orders of the saved pair in
+EBX and EDI. A partial overwrite, a wrapper that clobbers EDI, a join
+or a later use in the parent or handler must prevent the change.
 
 `SEHSourceRuns.AnAlignedFilterSeesTheSlotAtTheFaultingLoad` runs the
 same two translation units on Win32 as the Win64 filter case. Expect
