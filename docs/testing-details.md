@@ -27967,6 +27967,11 @@ builder recovers all three. It fails without the run bound or the label rule.
 `X86_32_FunctionDiscovery.CallbackStoredByARelocatedImmediateIsAFunction`
 stores a callback with `mov [ecx+0x10], offset cb` and recovers the callback
 as a function of its own.
+`X86_32_FunctionDiscovery.AStoredFrameOwnsItsAlignedStackReload` places
+a callback before its caller. Push or store the callback address and
+check that a reachable stack reload stays in the callback. Vary the
+fixup, the reachability of the reference and the path to the reload.
+A separately named or directly called reload stays an entry.
 `NeverDX86FunctionDiscoveryTests` runs the complete PE32 discovery suite.
 Its operand-entry cases reject aligned prologue and padding guesses inside
 reachable instructions while preserving independent symbols, exports, calls

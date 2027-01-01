@@ -19448,6 +19448,14 @@ displacement is 0xcc or `mov eax, [ebp-34h]`, reads as padding to the loader;
 the descent decodes that instruction whole and falls into the guess, while
 real padding stops it at the int3. A computed jump in the owner's code keeps
 that walk from ruling on it, as another instruction stream may begin there.
+A callback can precede the first independently known function. A live
+push or store in a separate, evidenced caller can identify the callback's
+EBP frame when the relocated immediate agrees with the bytes and belongs
+to its recorded section. Check the frame's own reachability again for
+aligned stack loads that the prologue scan alone proposed. Every named
+address remains a boundary. A load into a register alone cannot supply
+this proof.
+
 The straight-line instructions an x64 entry with other evidence begins with
 still own a padding guess they run across, as `movss xmm0, [rip+X]` holds an
 int3 byte in its displacement: nothing before them decodes them differently

@@ -197,9 +197,15 @@ void scanCodePointersX64(const BinaryImage &Img, Decoder &Dec,
 /// displacement names memory the instruction reads or writes, not code to
 /// run, and is left out. Indexed dispatch storage is authenticated separately
 /// by the loader; ordinary data references do not grant table ownership.
+/// FrameUses records pushes and stores of an exact, owned EBP frame
+/// address whose relocation agrees with the encoded immediate.
 void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
                                   std::vector<std::pair<va_t, va_t>> &Out,
+                                  std::vector<std::pair<va_t, va_t>> &FrameUses,
                                   const Cancellation *Control = nullptr);
+
+/// A stack argument load that can also be a reload inside another frame.
+bool isX86StackReload(const BinaryImage &Img, va_t Addr);
 
 /// Whether the x86 instruction at \p Insn lets the code address its
 /// immediate names escape: `push imm32` passes it as an argument and
