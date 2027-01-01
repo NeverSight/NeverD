@@ -1029,6 +1029,60 @@ int main(void) {
   compileAndRun(Inherited + Check);
 }
 
+TEST(HighValueForward, ALogicalDiamondMaterializesOneTruthValue) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Nonzero = [](ExprPtr X) {
+    return op(NdOp::INT_NOTEQUAL, X, constant(0), true);
+  };
+  const auto Read = HighExpr::makeLoad(input(), Word);
+  auto Both = op(NdOp::BOOL_AND, Nonzero(input()), Nonzero(Read), true);
+  auto Set = when(Both, {assign(local(3, Word), constant(1))});
+  Set.Kind = StmtKind::IfElse;
+  Set.Addr = 0x1010;
+  Set.Body.front().Addr = 0x1020;
+  Set.ElseBody = {assign(local(3, Word), constant(0))};
+  Set.ElseBody.front().Addr = 0x1030;
+  const auto Value = op(NdOp::INT_ADD, local(3, Word), constant(5));
+  auto F = function("truth_sum", {Set, result(Value)});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1020, 1}, Set.Body.front()),
+      observeHighStatement(F.Entry, {0x1030, 1}, Set.ElseBody.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_EQ(C.find("if ("), std::string::npos) << C;
+  EXPECT_NE(C.find(" && "), std::string::npos) << C;
+  for (va_t At : {0x1020, 0x1030}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped);
+  }
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t zero = 0, high = UINT64_MAX;
+  return truth_sum(0) != 5 || truth_sum((uintptr_t)&zero) != 5 ||
+         truth_sum((uintptr_t)&high) != 6;
+}
+)");
+  F.Body.front().Body.front().Val = constant(2);
+  EXPECT_NE(emit({F}).find("if ("), std::string::npos);
+
+  Set.Cond = op(NdOp::BOOL_OR, op(NdOp::INT_EQUAL, input(), constant(0), true),
+                Nonzero(Read), true);
+  std::swap(Set.Body, Set.ElseBody);
+  const auto Inverse = emit({function("inverse_truth", {Set, result(Value)})});
+  EXPECT_EQ(Inverse.find("if ("), std::string::npos) << Inverse;
+  compileAndRun(Inverse + R"(
+int main(void) {
+  uint64_t zero = 0, high = UINT64_MAX;
+  return inverse_truth(0) != 5 || inverse_truth((uintptr_t)&zero) != 6 ||
+         inverse_truth((uintptr_t)&high) != 5;
+}
+)");
+}
+
 TEST(HighValueForward, AGuardedRetryCallsOnlyForPresentCells) {
   const auto Word = NdType::makeInt(8, false);
   auto Cursor = [&] { return local(7, Word); };
