@@ -687,6 +687,39 @@ TEST_P(LinuxPIDFDProcess, CreationQueryTracksWhichOpenCreatedTheFile) {
   EXPECT_NE(Unknown.Diagnostic.find("F_CREATED_QUERY"), std::string::npos);
 }
 
+TEST_P(LinuxPIDFDProcess, MemFDSealsAndAllocationFollowTheGuestPage) {
+  Options.LinuxFiles.emplace().MemFD = LinuxMemFDOptions{7, 131072, 3};
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
+      continue;
+    Options.LinuxKernel.emplace().PageSize = Page;
+    for (auto K :
+         {AndroidGKIKernel::Android14_6_1, AndroidGKIKernel::Android15_6_6}) {
+      Options.LinuxKernel->GKI = K;
+      for (const char *Opt : {"O0", "O2"}) {
+        SCOPED_TRACE(Page);
+        SCOPED_TRACE(Opt);
+        auto R = run(K == AndroidGKIKernel::Android15_6_6 ? 'M' : 'm', Opt, 0,
+                     "truncate");
+        ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+        EXPECT_EQ(R.ExitStatus, 0u);
+      }
+    }
+  }
+}
+
+TEST_P(LinuxPIDFDProcess, OrdinaryOpenFlagsPreserveLookupErrors) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (const char *Opt : {"O0", "O2"}) {
+    SCOPED_TRACE(Opt);
+    auto R = run('o', Opt, 0, "truncate");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+    EXPECT_EQ(R.ExitStatus, 0u);
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, PathDescriptorsRetainNamesAndSkipDataOperations) {
   Options.LinuxFiles = fileWriteTestInput();
   Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};

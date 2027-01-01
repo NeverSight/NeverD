@@ -271,6 +271,7 @@ protected:
   void checkNetworkLogs();
   void checkSupplies();
   void checkRegulators();
+  void checkRuntimePM();
   void checkResets();
   void checkClocks();
   void checkGPIO();
@@ -6090,6 +6091,115 @@ void LinuxKernelExecution::checkRegulators() {
     ASSERT_NE(State, nullptr);
     EXPECT_EQ(State->getString("consumed"),
               Rows.starts_with(Acquire) ? "0x1" : "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
+  checkRuntimePM();
+}
+TEST_P(LinuxI386Execution, RuntimePMReadsInlineUpdatesAndCommitsTogether) {
+  checkRuntimePM();
+}
+
+void LinuxKernelExecution::checkRuntimePM() {
+  const std::string Layout =
+      R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20})";
+  auto Create = [&](const char *File, const std::string &Rows,
+                    const std::string &L,
+                    const std::string &Entry = "guest_runtime_pm",
+                    const std::string &Args = R"("0x60000000")") {
+    return create(File, R"(,"heap":{"size":4096,"fill":0},"symbol":")" + Entry +
+                            R"(","arguments":[)" + Args +
+                            R"(],"runtime_pm":{"layout":)" + L +
+                            R"(,"transactions":[)" + Rows + "]}");
+  };
+  const std::string Script = R"(
+    {"op":"__pm_runtime_set_status","device":"0x60000000","status":2},
+    {"op":"pm_runtime_enable","device":"0x60000000"},
+    {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"usage":0},
+    {"op":"__pm_runtime_idle","device":"0x60000000","flags":4,"usage":2},
+    {"op":"__pm_runtime_suspend","device":"0x60000000","flags":12,"defer":true},
+    {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":false},
+    {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":true},
+    {"op":"__pm_runtime_suspend","device":"0x60000000","flags":0,"usage":0},
+    {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"errno":5,"latch_error":true},
+    {"op":"__pm_runtime_set_status","device":"0x60000000","status":0,"usage":0},
+    {"op":"__pm_runtime_disable","device":"0x60000000","check_resume":true})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, Script, Layout);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *State = Root.getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0xB");
+    EXPECT_EQ(State->getString("transactions"), "0xB");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 24));
+    EXPECT_EQ(read32le(Bytes.data()), 1234u);
+    EXPECT_EQ(read32le(Bytes.data() + 4), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 8), 0xa5a50001u);
+    EXPECT_EQ(read32le(Bytes.data() + 12), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 16), 0u);
+    EXPECT_EQ(read32le(Bytes.data() + 20), 0u);
+  }
+  const std::string Prefix =
+      R"({"op":"__pm_runtime_resume","device":"0x60000000",)";
+  struct ResumeCase {
+    const char *Tail;
+    bool Mismatch;
+    bool Resumed;
+  };
+  for (const auto &[Tail, Mismatch, Resumed] :
+       {ResumeCase{R"("flags":4,"errno":5,"latch_error":false})", false, false},
+        ResumeCase{R"("flags":4})", false, true},
+        ResumeCase{R"("flags":0})", true, false},
+        ResumeCase{R"("flags":4,"usage":3})", true, false}}) {
+    SCOPED_TRACE(Tail);
+    auto Scene = Create("runtime_pm-O2.ko", Prefix + Tail, Layout,
+                        "guest_pm_resume", R"("0x60000000",2,1,0)");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    if (Mismatch)
+      EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    else
+      EXPECT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 24));
+    EXPECT_EQ(read32le(Bytes.data() + 4), Resumed ? 2u : 1u);
+    EXPECT_EQ(read32le(Bytes.data() + 12), Resumed ? 0u : 2u);
+    EXPECT_EQ(read32le(Bytes.data() + 20), 0u);
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), Mismatch ? "0x0" : "0x1");
+  }
+  for (
+      const auto &Row : std::vector<std::string>{
+          Prefix + R"("flags":4,"errno":5})", Prefix + R"("flags":12})",
+          Prefix + R"("flags":1,"errno":5,"latch_error":true})",
+          Prefix + R"("flags":4,"defer":true})",
+          R"({"op":"__pm_runtime_suspend","device":0,"flags":0})",
+          R"({"op":"pm_runtime_get_if_active","device":4})",
+          R"({"op":"pm_runtime_get_if_active","device":4,"ignore_usage_count":false},
+              {"op":"pm_runtime_get_if_in_use","device":4})",
+          R"({"op":"pm_runtime_get_if_in_use","device":4},
+              {"op":"pm_runtime_get_if_active","device":4,"ignore_usage_count":true})",
+          R"({"op":"__pm_runtime_set_status","device":4,"status":3})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Layout);
+    ASSERT_FALSE(bool(Scene)) << Row;
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto *L :
+      {R"({})",
+       R"({"usage_count":4,"disable_depth":4,"runtime_status":12,"runtime_error":16})",
+       R"({"usage_count":4,"disable_depth":9,"runtime_status":12,"runtime_error":16})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Script, L);
+    ASSERT_FALSE(bool(Scene)) << L;
+    llvm::consumeError(Scene.takeError());
   }
 }
 

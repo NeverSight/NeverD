@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 6812340eb25a576be82400d02d8cfeafd5af86dc517d8391e33d3a30546cf2c6 -->
+<!-- i18n-source: 6cd32ba08918ea8ee0f90418d93415d810f0ce945844da643bb297c1b13b1547 -->
 
 <div align="center" dir="rtl">
 
@@ -228,7 +228,7 @@ cmake --build build --target check-neverd
 
 **التثبيت على Windows.** اختر `<arch>` بقيمة `x64` أو `arm64` وفقًا لجهاز الكمبيوتر لديك. تتضمن كلتا حزمتي سطح المكتب قاعدة بيانات التوقيعات.
 
-- **برنامج التثبيت (موصى به):** شغّل `neverd-<version>-windows-<arch>-setup.exe`. يطلب افتراضيًا أذونات المسؤول ويثبّت NeverD لجميع المستخدمين في `%ProgramFiles%\NeverD`. يمكنك بدلًا من ذلك تثبيته للمستخدم الحالي فقط في `%LOCALAPPDATA%\Programs\NeverD`. ينشئ اختصارات في قائمة ابدأ لكل من NeverD وNeverD Harness، وينشئ افتراضيًا اختصارات على سطح المكتب ويضيف أدوات سطر الأوامر إلى PATH. شغّل برنامج تثبيت أحدث لترقية التثبيت الحالي في مكانه. لإلغاء التثبيت، استخدم إعدادات Windows ← التطبيقات؛ ويُحتفظ ببيانات المستخدم في AppData.
+- **برنامج التثبيت (موصى به):** شغّل `neverd-<version>-windows-<arch>-setup.exe`. يطلب افتراضيًا أذونات المسؤول ويثبّت NeverD لجميع المستخدمين في `%ProgramFiles%\NeverD`. يمكنك بدلًا من ذلك تثبيته للمستخدم الحالي فقط في `%LOCALAPPDATA%\Programs\NeverD`. ينشئ اختصارات في قائمة ابدأ لكل من NeverD وNeverD Harness، وينشئ افتراضيًا اختصارات على سطح المكتب ويضيف أدوات سطر الأوامر إلى PATH. تستخدم أداة التحديث المدمجة حزمة التثبيت الأحدث لترقية النسخة المثبّتة تلقائيًا. ويمكنك أيضًا تشغيل برنامج التثبيت الأحدث يدويًا للترقية في المكان نفسه. لإلغاء التثبيت، استخدم إعدادات Windows ← التطبيقات؛ ويُحتفظ ببيانات المستخدم في AppData.
 - **حزمة ZIP المحمولة:** فك ضغط `neverd-<version>-windows-<arch>.zip` بالكامل في مجلد فارغ وشغّل `bin\neverd-gui.exe` أو `bin\neverd-harness-gui.exe`. لا تنشئ حزمة ZIP اختصارات.
 - **واجهة CLI عبر PowerShell:** ثبّت أدوات سطر الأوامر المستقلة فقط، بما فيها مساحة عمل الطرفية، باستخدام `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
 

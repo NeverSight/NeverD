@@ -200,6 +200,30 @@ def iterator_cases(release, rows):
             yield image(release, event=event, code=code), "__traceiter_" + event, step == 0x910062B5
 
 
+def narrow_iterators(release, rows):
+    event = "spmi_read_begin"
+    if (event, "iPvhht", 0, False) not in rows:
+        return
+    name = "__traceiter_" + event
+    signature = (r"\bint32_t " + name + r"\(void\s*\*[^,]*,\s*uint8_t [^,]+,"
+                 r"\s*uint8_t [^,]+,\s*uint16_t [^,)]+\)")
+    # Save w1..w3 without truncation. Only the matching descriptor and
+    # the checked copy to each callback position establish byte widths.
+    code = [0xD503233F, 0xF800865E, 0xA9BD7BFD, 0xA90157F6, 0xA9024FF4,
+            0x910003FD, 0x90000008, 0x91000108 | (0x840 << 10), 0xC8DFFD16,
+            0xB4000176, 0x2A0103F3, 0x2A0203F4, 0x2A0303F5, 0xA94002C8,
+            0x2A1303E1, 0x2A1403E2, 0x2A1503E3, 0xD63F0100, 0xF8418EC8,
+            0xB5FFFF48, 0xA9424FF4, 0xA94157F6, 0x2A1F03E0, 0xA8C37BFD,
+            0xF85F8E5E, 0xD50323BF, RET]
+    data = image(release, event=event, code=code)
+    yield data, ENTRY, name, signature, True
+    other = bytearray(data)
+    other[0x900] ^= 1
+    yield other, ENTRY, name, signature, False
+    code[15] = 0x2A1303E2  # w2 now takes w1's saved copy.
+    yield image(release, event=event, code=code), ENTRY, name, signature, False
+
+
 def public_cases(types, release):
     name, second = "__nla_reserve", "nla_reserve"
     crc, code = types.get(name, (0, ""))
@@ -568,6 +592,7 @@ def checks(build, release, rows, config, headers):
             yield blob, entry, name, pointer_pair(name), accepted
     for blob, iterator, accepted in iterator_cases(release, rows):
         yield blob, ENTRY, iterator, pointer_pair(iterator), accepted
+    yield from narrow_iterators(release, rows)
     for blob, entry, name, accepted in public_cases(types, release):
         signature = (r"\bvoid\s*\*\s*" + name +
                      r"\(void\s*\*[^,]+,\s*int32_t [^,]+,\s*int32_t ")

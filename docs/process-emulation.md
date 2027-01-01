@@ -1202,6 +1202,52 @@ Repeated separators and interior `.` components preserve the same namespace.
 File creation needs the separate policy below. Exec is unmodeled, so
 close-on-exec flags have no observable transition in this subset.
 
+**Anonymous memory files**
+
+Set `"memfd":{"device":7,"write_limit":131072,"count":3}` inside
+`linux_files` and supply a `CLOCK_REALTIME` reading in `linux_time.clocks`.
+Each successful `memfd_create` consumes one reservation for the run. Closing
+the last descriptor does not replenish it. The positive `count` defaults
+to one. Together with `file_creations` it may reserve at most 64 objects,
+within the existing 256-file limit. Each object charges its positive
+`write_limit` plus 257 bytes against the 16 MiB catalogue budget.
+
+The label may be empty or contain slashes. It takes at most 249 bytes
+before the NUL. Each call creates a separate unlinked file. With
+`dynamic_proc_fds` a label of `a/b` appears as `/memfd:a/b (deleted)`.
+The label never becomes a path for `openat`. Duplicates share bytes, the
+cursor and seals. `MFD_CLOEXEC` affects only the new descriptor. Allocation,
+`st_blocks` and data or hole queries follow the guest page size.
+
+Use `MFD_ALLOW_SEALING` to start with no seals. By default the file has
+`F_SEAL_SEAL`. Read the bit mask with `fcntl(F_GET_SEALS)` and add bits
+with `F_ADD_SEALS`. Shrink and grow seals protect size changes. A grow seal
+can cause a short write at a page boundary. Write and future-write seals
+block data writes and hole punching. A nonempty write reaching the page
+seal check updates modification and change times even on `EPERM`. A zero-length
+write or a rejected truncate leaves them unchanged. A seal on further changes blocks
+even an empty addition. See [GKI flag availability](android-gki-kernels.md)
+for `MFD_NOEXEC_SEAL`, `MFD_EXEC` and `F_SEAL_EXEC`.
+
+This models anonymous data with no access-time updates. It does not
+provide huge pages, shared mappings, execution or host files. Exhausting
+the observation budget stops execution. Exhausting the descriptor table
+returns `EMFILE`. Rebuild C++ clients using `LinuxFileOptions`.
+
+**Ordinary opens**
+
+For a final symbolic link, `O_NOFOLLOW` returns `ELOOP`.
+`O_DIRECTORY | O_NOFOLLOW` returns `ENOTDIR` and
+`O_CREAT | O_EXCL | O_NOFOLLOW` returns `EEXIST`. An intermediate link
+or a slash after the link still requires traversal and stops explicitly.
+
+Memory files and directories accept `O_NONBLOCK` and `O_NOCTTY`. The
+[open file description](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)
+keeps `O_NOFOLLOW` and `O_NONBLOCK` in `F_GETFL` and drops `O_NOCTTY`.
+[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77)
+can toggle `O_NONBLOCK` for all duplicates. `FD_CLOEXEC` remains local to
+each descriptor. Nonblocking device opens still require a Binder device.
+
 **Path-only descriptors**
 
 On x86-64 and arm64, use `openat(AT_FDCWD, "/files", O_PATH | O_DIRECTORY)`

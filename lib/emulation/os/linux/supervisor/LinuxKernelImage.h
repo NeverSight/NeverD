@@ -416,6 +416,26 @@ struct KernelRegulators {
 llvm::Expected<KernelRegulators>
 decodeRegulators(const llvm::json::Value &Input, bool I386);
 
+/// A runtime PM operation reads the current device fields at the time of
+/// the call. Inline get_noresume / put_noidle update the same guest counter.
+struct KernelRuntimePM {
+  struct Layout {
+    uint32_t Usage = 0, Depth = 0, Status = 0, Error = 0;
+    std::optional<uint32_t> Last;
+  } Fields;
+  struct Transaction {
+    std::string Function;
+    uint64_t Device = 0;
+    std::optional<uint32_t> Argument, ExpectedUsage;
+    uint32_t Error = 0;
+    bool Boolean = false, Defer = false, Latch = false;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelRuntimePM> decodeRuntimePM(const llvm::json::Value &Input,
+                                                bool I386);
+
 /// Single reset lines. Only consume a transition after matching the
 /// actual helper call, including the getter ABI and connection string.
 struct KernelResets {
@@ -711,6 +731,7 @@ struct KernelServices {
   std::optional<uint32_t> KernelPageSize;
   KernelSupplies Supplies;
   KernelRegulators Regulators;
+  KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -805,6 +826,9 @@ struct KernelServices {
                             llvm::ArrayRef<uint64_t> Args);
   llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                          llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error runtimePMCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                            llvm::StringRef Name,
+                            llvm::ArrayRef<uint64_t> Args);
   llvm::Error resetCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,

@@ -179,6 +179,55 @@ class LightEntry(unittest.TestCase):
         self.check_thumb_function(image, entry)
         self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
 
+    def test_cartridge_device_accesses_stay_observable(self):
+        # Compare two samples, discard a read, or write twice and read
+        # back. Each function ends in bx lr and a literal pool word.
+        image = self.root / "io.gba"
+        cases = (
+            ("0c309fe5 b000d3e1 b010d3e1 010050e0 1eff2fe1", 0x04000130, 2),
+            ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x04000130, 1),
+            ("0c309fe5 b000c3e1 b010c3e1 b000d3e1 1eff2fe1", 0x04000000, 3),
+            ("0c309fe5 0000d3e5 0010d3e5 010050e0 1eff2fe1", 0x0e000000, 2),
+            ("01208fe2 12ff2fe1 024b1888 1988401a 7047c046", 0x04000130, 2),
+            ("01208fe2 12ff2fe1 014b1988 07207047", 0x080000c4, 1),
+            ("01208fe2 12ff2fe1 024b1880 19801888 7047c046", 0x080000c6, 3),
+            ("01208fe2 12ff2fe1 024b1860 19601868 7047c046", 0x040000a0, 3),
+            # Subtract four from the address in the pool.
+            ("01208fe2 12ff2fe1 024b043b 18881988 401a7047", 0x04000134, 2),
+            # Ordinary work RAM and the gap between the interrupt words.
+            ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x02000088, 0),
+            ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x03007ffa, 0),
+        )
+        for body, port, accesses in cases:
+            image.write_bytes(cartridge(bytes.fromhex(body) + port.to_bytes(4, "little")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(body=body, port=hex(port), args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertEqual(text.count(b"volatile"), accesses, text)
+
+    def test_cartridge_io_does_not_prove_a_call_target(self):
+        # ldr r3, [pc, #-20] reads the GPIO port, then bx r3. The file
+        # contains a plausible Thumb target that the device can replace.
+        image = self.root / "port.gba"
+        data = cartridge(bytes.fromhex("14 30 1f e5 13 ff 2f e1 03 20 70 47"))
+        data[0xc4:0xc8] = (0x080000d9).to_bytes(4, "little")
+        image.write_bytes(data)
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"return ", text)
+                self.assertNotIn(b"not-decompiled", text)
+                self.assertNotIn(b"sub_80000d8", text.lower())
+                self.assertNotIn(b"0x80000d9", text.lower())
+                self.assertIn(b"80000c4", text.lower())
+
     def test_discovered_thumb_function_pointer(self):
         # ARM reset code loads a Thumb pointer from a literal pool and
         # branches through r3. The destination has no symbol table entry.

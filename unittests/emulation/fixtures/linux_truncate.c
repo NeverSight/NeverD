@@ -8,10 +8,12 @@
 #if defined(__x86_64__)
 enum {
   OpenAt = 257,
+  MemFD = 319,
   Fcntl = 72,
   Getdents = 217,
   Directory = 00200000,
   NoFollow = 00400000,
+  LargeFile = 00100000,
   Close = 3,
   Dup = 32,
   Seek = 8,
@@ -31,10 +33,12 @@ enum {
 #else
 enum {
   OpenAt = 56,
+  MemFD = 279,
   Fcntl = 25,
   Getdents = 61,
   Directory = 040000,
   NoFollow = 0100000,
+  LargeFile = 0400000,
   Close = 57,
   Dup = 23,
   Seek = 62,
@@ -214,6 +218,104 @@ U creation_query(U Route, U Available) {
       created(Route, Copy) != (Available ? 1 : -22))
     return 5;
   return 0;
+}
+
+U memfd_data(U Route, U ExecSeals) {
+  enum { AddSeals = 1033, GetSeals = 1034 };
+  if (checkedCall(Route, MemFD, 1, 0x80, 0, 0, 0, 0) != -22 ||
+      checkedCall(Route, MemFD, 1, 0, 0, 0, 0, 0) != -14)
+    return 1;
+  long FD = checkedCall(Route, MemFD, (U) "a/b", 3, 0, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  if (FD < 0 || Alias < 0 ||
+      checkedCall(Route, Fcntl, FD, 1, 0, 0, 0, 0) != 1 ||
+      call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 3, 0, 0, 0, 0) != (LargeFile | 2) ||
+      call6(Fcntl, FD, GetSeals, 0, 0, 0, 0))
+    return 2;
+  U S[18], T[18];
+  if (call6(Stat, FD, (U)S, 0, 0, 0, 0) || S[0] != 7 || !S[1] || S[6] || S[8])
+    return 3;
+  U Page = (unsigned)S[7];
+  if ((Page != 4096 && Page != 16384 && Page != 65536) ||
+      checkedCall(Route, Ftruncate, Alias, Page * 2, 0, 0, 0, 0) ||
+      call6(Seek, FD, Page, 0, 0, 0, 0) != (long)Page ||
+      checkedCall(Route, Write, FD, (U) "abc", 3, 0, 0, 0) != 3 ||
+      call6(Seek, Alias, 0, 1, 0, 0, 0) != (long)(Page + 3) ||
+      call6(Seek, Alias, 0, 3, 0, 0, 0) != (long)Page ||
+      call6(Seek, FD, Page, 4, 0, 0, 0) != (long)(2 * Page) ||
+      call6(Stat, FD, (U)T, 0, 0, 0, 0) || T[1] != S[1] || T[6] != Page * 2 ||
+      T[8] != Page / 512)
+    return 4;
+  if (checkedCall(Route, Fcntl, FD, AddSeals, 6, 0, 0, 0) ||
+      call6(Fcntl, Alias, GetSeals, 0, 0, 0, 0) != 6 ||
+      checkedCall(Route, Ftruncate, Alias, 0, 0, 0, 0, 0) != -1 ||
+      checkedCall(Route, Ftruncate, FD, Page * 2 + 1, 0, 0, 0, 0) != -1 ||
+      checkedCall(Route, Write, FD, (U) "x", 1, 0, 0, 0) != -1 ||
+      call6(Seek, Alias, Page + 1, 0, 0, 0, 0) != (long)(Page + 1) ||
+      call6(Write, FD, (U) "X", 1, 0, 0, 0) != 1)
+    return 5;
+  if (checkedCall(Route, Fcntl, Alias, AddSeals, 9, 0, 0, 0) ||
+      call6(Fcntl, FD, GetSeals, 0, 0, 0, 0) != 15 ||
+      checkedCall(Route, Fcntl, FD, AddSeals, 16, 0, 0, 0) != -1 ||
+      checkedCall(Route, Write, FD, (U) "z", 1, 0, 0, 0) != -1 ||
+      checkedCall(Route, Fallocate, FD, 3, Page, Page, 0, 0) != -1)
+    return 6;
+  unsigned char B[4];
+  if (call6(Close, FD, 0, 0, 0, 0, 0) ||
+      checkedCall(Route, ReadAt, Alias, (U)B, 4, Page, 0, 0) != 4 ||
+      B[0] != 'a' || B[1] != 'X' || B[2] != 'c' || B[3])
+    return 7;
+  long Other = checkedCall(Route, MemFD, (U) "a/b", 0, 0, 0, 0, 0);
+  if (Other != FD || call6(Fcntl, Other, GetSeals, 0, 0, 0, 0) != 1 ||
+      checkedCall(Route, Fcntl, Other, AddSeals, 8, 0, 0, 0) != -1 ||
+      call6(Stat, Other, (U)T, 0, 0, 0, 0) || T[1] == S[1] || T[6])
+    return 8;
+  long Last = checkedCall(Route, MemFD, (U) "", 8, 0, 0, 0, 0);
+  if (!ExecSeals)
+    return Last == -22 ? 0 : 9;
+  return Last >= 0 && call6(Fcntl, Last, GetSeals, 0, 0, 0, 0) == 32 &&
+                 !checkedCall(Route, Fcntl, Last, AddSeals, 16, 0, 0, 0) &&
+                 checkedCall(Route, Write, Last, (U) "X", 1, 0, 0, 0) == -1
+             ? 0
+             : 10;
+}
+
+U ordinary_open(U Route) {
+  enum {
+    Nonblock = 04000,
+    NoCTTY = 0400,
+    Cloexec = 02000000,
+    Create = 0100,
+    Exclusive = 0200
+  };
+  long Dir = open_path(Route, -100, "/fixture",
+                       Directory | Nonblock | NoFollow | NoCTTY | Cloexec);
+  if (Dir < 0 ||
+      call6(Fcntl, Dir, 3, 0, 0, 0, 0) !=
+          (Directory | Nonblock | NoFollow | LargeFile) ||
+      call6(Fcntl, Dir, 1, 0, 0, 0, 0) != 1)
+    return 1;
+  if (open_path(Route, Dir, "link", NoFollow | Nonblock) != -40 ||
+      open_path(Route, Dir, "link", NoFollow | Directory) != -20 ||
+      open_path(Route, Dir, "link", NoFollow | Create | Exclusive) != -17 ||
+      open_path(Route, Dir, "link", NoFollow | Create) != -40)
+    return 2;
+  if (open_path(Route, Dir, "./data", Directory | Nonblock) != -20 ||
+      open_path(Route, Dir, "missing", NoFollow | NoCTTY | Nonblock) != -2)
+    return 3;
+  long File =
+      open_path(Route, Dir, "data", NoFollow | NoCTTY | Nonblock | Cloexec);
+  if (File < 0 ||
+      call6(Fcntl, File, 3, 0, 0, 0, 0) != (Nonblock | NoFollow | LargeFile))
+    return 4;
+  long Alias = call6(Dup, File, 0, 0, 0, 0, 0);
+  if (Alias < 0 || call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 4, 0, 0, 0, 0) ||
+      call6(Fcntl, File, 3, 0, 0, 0, 0) != (NoFollow | LargeFile))
+    return 5;
+  unsigned char Buf = 0;
+  return call6(ReadAt, Alias, (U)&Buf, 1, 5, 0, 0) == 1 && Buf == 0x5a ? 0 : 6;
 }
 
 U path_only(U Route) {
@@ -527,13 +629,15 @@ void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 'q'
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
-             : Mode == 's' ? seek_extents(0)
-             : Mode == 'p' ? path_only(0)
-             : Mode == 'a' ? allocate_extents(0)
-             : Mode == 'u' ? unlink_open(0)
-             : Mode == 'r' ? rename_replace(0)
-             : Mode == 'c' ? file_transfer(0)
-                           : truncate_io(0);
+             : Mode == 's'                ? seek_extents(0)
+             : Mode == 'p'                ? path_only(0)
+             : Mode == 'o'                ? ordinary_open(0)
+             : Mode == 'm' || Mode == 'M' ? memfd_data(0, Mode == 'M')
+             : Mode == 'a'                ? allocate_extents(0)
+             : Mode == 'u'                ? unlink_open(0)
+             : Mode == 'r'                ? rename_replace(0)
+             : Mode == 'c'                ? file_transfer(0)
+                                          : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();
 }

@@ -48,12 +48,12 @@ bool isCanonicalFilePath(llvm::StringRef Path) {
   });
 }
 
-llvm::Expected<LinuxFiles::Pathname> LinuxFiles::readPath(uint64_t Address,
-                                                          bool AllowEmpty) {
+llvm::Expected<LinuxFiles::Pathname>
+LinuxFiles::readPath(uint64_t Address, bool AllowEmpty, uint64_t Limit) {
   // Import only through the first NUL, including at a readable page's last
   // byte. No host pathname conversion or filesystem lookup occurs.
   std::string Path;
-  for (uint64_t I = 0; I < FilePathLimit; ++I) {
+  for (uint64_t I = 0; I < Limit; ++I) {
     if (Address >= Layout.UserLimit || I >= Layout.UserLimit - Address)
       return uint32_t(BadAddress);
     auto Access = CPU.canAccess(Address + I, 1, Read | UserAccessible);
@@ -68,7 +68,7 @@ llvm::Expected<LinuxFiles::Pathname> LinuxFiles::readPath(uint64_t Address,
       break;
     Path.push_back(*Byte);
   }
-  if (Path.size() == FilePathLimit)
+  if (Path.size() == Limit)
     return uint32_t(NameTooLong);
   if (Path.empty() && !AllowEmpty)
     return uint32_t(NoEntry);
@@ -311,7 +311,7 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     const uint32_t AccessMask =
         3 | OpenCreate | OpenExclusive | OpenTruncate | OpenAppend;
     if ((Flags & ~(OpenCloseOnExec | OpenNonBlock | LargeFile | Directory |
-                   Direct | AccessMask)) ||
+                   NoFollow | OpenNoCTTY | Direct | AccessMask)) ||
         (Flags & 3) == 3)
       return unsupported(Result, FileOpenFlags);
   }
@@ -325,9 +325,6 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
   if (!Path)
     return Error;
   Path->Name = procPath(Path->Name);
-  if ((Flags & OpenNonBlock) && (!Options->Devices.contains(Path->Name) ||
-                                 !Options->Devices.at(Path->Name).Binder))
-    return unsupported(Result, FileOpenFlags);
   uint32_t FD = nextDescriptor();
   if (FD == Options->DescriptorLimit)
     return std::optional<uint64_t>(uint64_t(0) - TooManyFiles);
@@ -347,13 +344,18 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return std::optional<uint64_t>(uint64_t(0) - AlreadyExists);
   switch (Kind) {
   case PathKind::SymbolicLink:
-    if (PathOnly && (Flags & NoFollow) &&
-        Options->SymbolicLinks.contains(Path->Name))
-      return KeepPath();
+    if (Flags & NoFollow) {
+      if (!PathOnly)
+        return std::optional<uint64_t>(uint64_t(0) - TooManySymbolicLinks);
+      if (Options->SymbolicLinks.contains(Path->Name))
+        return KeepPath();
+    }
     return unsupported(Result, FileLinkTraversal);
   case PathKind::LinkTraversal:
-    if (PathOnly && (Flags & NoFollow) && (Flags & Directory) &&
-        !Path->RequiresDirectory && Options->SymbolicLinks.contains(Path->Name))
+    // O_DIRECTORY tests the link itself only when no final slash or
+    // additional component forces a directory walk.
+    if ((Flags & NoFollow) && (Flags & Directory) && !Path->RequiresDirectory &&
+        lookupPath(Path->Name, false) == PathKind::SymbolicLink)
       return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
     return unsupported(Result, FileLinkTraversal);
   case PathKind::UnmodeledProc:
@@ -389,6 +391,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     if (Flags & Direct)
       return unsupported(Result, FileDirectIO);
     const auto &Device = Options->Devices.at(Path->Name);
+    if ((Flags & OpenNonBlock) && !Device.Binder)
+      return unsupported(Result, FileOpenFlags);
     if ((Flags & 3) != Device.AccessMode)
       return unsupported(Result, DeviceOpenMode);
     if (Device.OpenErrno)
@@ -415,6 +419,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
   case PathKind::ProcFile:
     if (PathOnly)
       return KeepPath();
+    if (Flags & OpenNonBlock)
+      return unsupported(Result, FileOpenFlags);
     if ((Flags & 3) || (Flags & (OpenTruncate | OpenAppend | Direct)))
       return unsupported(Result, "proc write and direct IO are unmodeled");
     Descriptors.emplace(FD, std::make_shared<Descriptor>(

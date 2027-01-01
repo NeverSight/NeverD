@@ -900,6 +900,154 @@ TEST_P(LinuxFileNamespace, CreationQuerySurvivesNameLossAndDescriptorReuse) {
   EXPECT_NE(Report.Diagnostic.find("open history"), std::string::npos);
 }
 
+TEST_P(LinuxFileNamespace, MemFDRequiresPositiveBoundedReservations) {
+  auto &F = *Options.LinuxFiles;
+  path("test");
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 0), std::nullopt);
+  for (auto M :
+       {LinuxMemFDOptions{7, 0, 1}, LinuxMemFDOptions{7, 1, 0},
+        LinuxMemFDOptions{7, 1, 65}, LinuxMemFDOptions{7, UINT64_MAX, 2},
+        LinuxMemFDOptions{7, linux_model::FileByteLimit / 2, 2}}) {
+    F.MemFD = M;
+    auto Error = linux_model::validateFileOptions(F);
+    EXPECT_TRUE(bool(Error));
+    llvm::consumeError(std::move(Error));
+  }
+  F.MemFD = LinuxMemFDOptions{7, 4096, 64};
+  llvm::cantFail(linux_model::validateFileOptions(F));
+}
+
+TEST_P(LinuxFileNamespace, MemFDNamesAreBoundedDisplaysAndNeverPaths) {
+  trackWrites();
+  auto &F = *Options.LinuxFiles;
+  F.MemFD = LinuxMemFDOptions{7, 16384, 2};
+  F.DescriptorLimit = 4;
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android17_6_18;
+  path(std::string(250, 'a').c_str());
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 0), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, 1, 0), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, 1, 24), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 4), std::nullopt);
+  const std::string Label = "a/b" + std::string(246, 'x');
+  path(Label.c_str());
+  ASSERT_EQ(call(ServiceKind::MemFDCreate, Base, 3), 3u);
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 0), uint64_t(-24));
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, 1, 0), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1028), 0u);
+  auto First = stat(3);
+  EXPECT_EQ(llvm::support::endian::read64le(First.data()), 7u);
+  const auto ModeAt = GetParam() == GuestArchitecture::X64 ? 24 : 16;
+  const auto LinksAt = GetParam() == GuestArchitecture::X64 ? 16 : 20;
+  EXPECT_EQ(llvm::support::endian::read32le(First.data() + ModeAt), 0100777u);
+  EXPECT_EQ(llvm::support::endian::read32le(First.data() + LinksAt), 0u);
+  path("/proc/self/fd/3");
+  const std::string Target = "/memfd:" + Label + " (deleted)";
+  ASSERT_EQ(
+      call(ServiceKind::ReadlinkAt, uint64_t(-100), Base, Base + 512, 512),
+      Target.size());
+  EXPECT_EQ(bytes(Base + 512, Target.size()),
+            std::vector<uint8_t>(Target.begin(), Target.end()));
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  EXPECT_EQ(openResult(Target.c_str()), uint64_t(-2));
+  path(Label.c_str());
+  ASSERT_EQ(call(ServiceKind::MemFDCreate, Base, 8), 3u);
+  auto Second = stat(3);
+  EXPECT_NE(llvm::support::endian::read64le(First.data() + 8),
+            llvm::support::endian::read64le(Second.data() + 8));
+  EXPECT_EQ(llvm::support::endian::read32le(Second.data() + ModeAt), 0100666u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1034), 32u);
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 0), std::nullopt);
+}
+
+TEST_P(LinuxFileNamespace, MemFDWritesTouchTimesBeforeCheckingSeals) {
+  trackWrites();
+  Options.LinuxFiles->MemFD = LinuxMemFDOptions{7, 4096, 3};
+  path("time");
+  vectors({{Base, 1}, {Base + 1, 2}});
+  for (unsigned Seal : {4u, 8u, 16u}) {
+    SCOPED_TRACE(Seal);
+    Options.LinuxTime->Clocks[0] = {100, 123};
+    ASSERT_EQ(call(ServiceKind::MemFDCreate, Base, 2), 3u);
+    ASSERT_EQ(call(ServiceKind::Fcntl, 3, 1033, Seal | 4), 0u);
+    auto Check = [&](uint64_t Time) {
+      const auto S = stat(3);
+      using llvm::support::endian::read64le;
+      EXPECT_EQ(read64le(S.data() + 48), 0u);
+      EXPECT_EQ(read64le(S.data() + 72), 100u);
+      EXPECT_EQ(read64le(S.data() + 88), Time);
+      EXPECT_EQ(read64le(S.data() + 104), Time);
+    };
+    Options.LinuxTime->Clocks[0] = {101, 321};
+    EXPECT_EQ(call(ServiceKind::Write, 3, Base, 0), 0u);
+    EXPECT_EQ(call(ServiceKind::Ftruncate, 3, 1), uint64_t(-1));
+    EXPECT_EQ(call(ServiceKind::Fallocate, 3, 0, 0, 8), uint64_t(-1));
+    Check(100);
+    EXPECT_EQ(call(ServiceKind::Write, 3, Base, 1), uint64_t(-1));
+    Check(101);
+    Options.LinuxTime->Clocks[0] = {102, 456};
+    EXPECT_EQ(call(ServiceKind::WriteV, 3, Base + 256, 2), uint64_t(-1));
+    Check(102);
+    ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  }
+}
+
+TEST_P(LinuxFileNamespace, MemFDSealsCoverVectorsAndPartialPages) {
+  trackWrites();
+  Options.LinuxFiles->MemFD = LinuxMemFDOptions{7, 16384, 2};
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android14_6_1;
+  path("");
+  EXPECT_EQ(call(ServiceKind::MemFDCreate, Base, 8), uint64_t(-22));
+  ASSERT_EQ(call(ServiceKind::MemFDCreate, Base, 2), 3u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1033, 32), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1033, 4), 0u);
+  EXPECT_EQ(call(ServiceKind::Ftruncate, 3, 4103), uint64_t(-1));
+  EXPECT_EQ(call(ServiceKind::Fallocate, 3, 1, 0, 1), uint64_t(-1));
+  Options.LinuxKernel->GKI = AndroidGKIKernel::Android16_6_12;
+  ASSERT_EQ(call(ServiceKind::MemFDCreate, Base, 2), 4u);
+  ASSERT_EQ(call(ServiceKind::Ftruncate, 4, 4103), 0u);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 4, 1033, 4), 0u);
+  ASSERT_EQ(call(ServiceKind::Dup, 4), 5u);
+  vectors({{Base + 1024, 2052}, {Base + 1024, 2052}});
+  EXPECT_EQ(call(ServiceKind::PWriteV, 5, Base + 256, 2, 0, 0), 4096u);
+  EXPECT_EQ(call(ServiceKind::PWrite, 4, Base + 512, 8, 4096), uint64_t(-1));
+  EXPECT_EQ(call(ServiceKind::PWrite, 4, Base + 512, 7, 4096), 7u);
+  EXPECT_EQ(call(ServiceKind::PWrite, 4, Base + 512, 0, 8192), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 1033, 32), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 1034), 62u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1034), 4u);
+  EXPECT_EQ(call(ServiceKind::Fallocate, 4, 3, 0, 4096), uint64_t(-1));
+  EXPECT_EQ(call(ServiceKind::Ftruncate, 5, 4096), uint64_t(-1));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 1033, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 1033, 0x80), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 1033, 0), uint64_t(-1));
+  EXPECT_EQ(llvm::support::endian::read64le(stat(4).data() + 48), 4103u);
+}
+
+TEST_P(LinuxFileNamespace, OrdinaryOpenFlagsCheckOnlyTheLastSymlink) {
+  const bool X64 = GetParam() == GuestArchitecture::X64;
+  const unsigned Dir = X64 ? 00200000 : 040000;
+  const unsigned NoFollow = X64 ? 00400000 : 0100000;
+  const unsigned Large = X64 ? 00100000 : 0400000;
+  constexpr unsigned Nonblock = 04000, NoCTTY = 0400;
+  auto &F = *Options.LinuxFiles;
+  F.SymbolicLinks["/files/link"] = {'n', 'o'};
+  EXPECT_EQ(openResult("/files/link", NoFollow), uint64_t(-40));
+  EXPECT_EQ(openResult("/files/link", NoFollow | Dir), uint64_t(-20));
+  EXPECT_EQ(openResult("/files/link", NoFollow | 0300), uint64_t(-17));
+  EXPECT_EQ(openResult("/files/link/", NoFollow | Dir), std::nullopt);
+  EXPECT_EQ(openResult("/files/link/more", NoFollow), std::nullopt);
+  EXPECT_EQ(openResult("/files/link", Nonblock), std::nullopt);
+  EXPECT_EQ(openResult("/files/absent", Nonblock), uint64_t(-2));
+  EXPECT_EQ(openResult("/files/data", Nonblock | Dir), uint64_t(-20));
+  ASSERT_EQ(openResult("/files/data", NoFollow | Nonblock | NoCTTY), 3u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), NoFollow | Nonblock | Large);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 3, 4, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), NoFollow | Large);
+  ASSERT_EQ(openResult("/files", Nonblock | NoCTTY | Dir), 4u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 3), Nonblock | Dir | Large);
+}
+
 TEST_P(LinuxFileNamespace, PathHandlesRespectTheLookupAndFlagContracts) {
   constexpr unsigned OPath = 010000000, Cloexec = 02000000;
   const bool X64 = GetParam() == GuestArchitecture::X64;

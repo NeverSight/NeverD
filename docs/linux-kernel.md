@@ -1858,6 +1858,7 @@ functions never service a call.
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
 | Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
 | `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
+| `__pm_runtime_*` and `pm_runtime_*` | [Replay runtime PM calls](#replay-runtime-pm-calls) |
 | `reset_control_*`, `__reset_control_get` and `__devm_reset_control_get` | [Replay reset control calls](#replay-reset-control-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
@@ -4830,6 +4831,88 @@ to zero and is only accepted for the four-field forms.
   group. Inspect `regulator_bulk.live` for live groups and `enabled` for
   the sum of their outstanding enables. Managed handles remain bound for
   the session. No regulator hardware or asynchronous work is run.
+
+### Replay runtime PM calls
+
+Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or
+`AArch64-runtime_pm-O2.ko` as `demo`. The driver enables a suspended
+device, resumes it, releases references and defers one autosuspend.
+After a failed resume it drops the reference in guest code, restores
+active status and disables runtime PM. The entry returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_runtime_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20},
+      "transactions": [
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":2},
+        {"op":"pm_runtime_enable","device":"0x60000000"},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"usage":0},
+        {"op":"__pm_runtime_idle","device":"0x60000000","flags":4,"usage":2},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":12,"defer":true},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":false},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":true},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":0,"usage":0},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"errno":5,"latch_error":true},
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":0,"usage":0},
+        {"op":"__pm_runtime_disable","device":"0x60000000","check_resume":true}
+      ]
+    }
+  }
+}
+```
+
+For a standalone module, supply one to 4096 ordered calls. Each names
+an exact `op` and a four-byte-aligned guest `device`. The optional `usage`
+checks the counter just before the call. Inlined `pm_runtime_get_noresume`
+and `pm_runtime_put_noidle` instructions update the same counter. A
+failed `pm_runtime_get_sync` retains a reference. The
+[resume-and-get wrapper](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/include/linux/pm_runtime.h)
+releases it on failure.
+
+All layout offsets are in bytes from `struct device`. The example uses
+a compact fixture. For a real module, `--driver-layouts` checks the direct
+imports and derives offsets from the selected BTF. Use `--module-btf`
+for matching module types. The counter must be a four-byte `atomic_t`,
+`disable_depth` the low three bits of a 32-bit word and `runtime_status`
+a four-byte enum. Omit `last_status` when absent. Include `runtime_error`.
+The model reads and updates the fields in guest memory, preserving other
+bits and checking writes before publishing the changes.
+
+- `pm_runtime_enable` and `__pm_runtime_disable` update nesting. The latter
+  requires the boolean `check_resume`. `__pm_runtime_set_status` accepts
+  `status` 0 (active) or 2 (suspended).
+- `__pm_runtime_resume`, `__pm_runtime_suspend` and `__pm_runtime_idle`
+  require `flags`. The low four bits denote asynchronous requests, no
+  waiting, get or put, and autosuspend. Resume excludes autosuspend.
+  An eligible asynchronous request leaves status unchanged. Use
+  `defer:true` for a synchronous idle or autosuspend observed to defer.
+- An optional positive `errno` models a failed synchronous callback.
+  For a failed resume also supply `latch_error` to record whether the
+  kernel keeps `runtime_error`. Error handling differs between
+  [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/drivers/base/power/runtime.c)
+  and [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/drivers/base/power/runtime.c).
+  Callback `EACCES` on suspend or resume is outside the model.
+- For `pm_runtime_get_if_active`, set `ignore_usage_count` to the boolean
+  argument in the [older ABI](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h).
+  Use `"implicit"` for the
+  [one-argument ABI](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h).
+  `pm_runtime_get_if_in_use` requires an existing positive count. Its
+  standalone import can only be paired with the one-argument ABI. Older
+  callers inline it as `pm_runtime_get_if_active(dev, false)`.
+
+This models a quiescent device with ordinary callbacks and no active
+parent or supplier dependencies. It does not run callbacks, schedule
+workers, expire timers, maintain accounting clocks or control hardware.
+Unbalanced releases, transitions in progress and unused callback outcomes
+stop the run. The report gives `transactions` and `consumed`.
 
 ### Replay reset control calls
 

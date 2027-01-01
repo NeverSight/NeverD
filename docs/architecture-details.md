@@ -7763,6 +7763,15 @@ as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
 
+On the x86-64 ELF source route, a direct tail transfer can hand back
+the result of a definition outside the selection. An argument summary
+does not say whether that result is just a stack check. Reuse the saved
+callee body or ask the bounded signature reader for that entry alone.
+Require a complete, undeclared integer candidate and a guard value
+at every normal return. An unknown exit, a byte patch or a different
+return value prevents the proof. It applies only to the forwarding
+transfer, not to ordinary calls, and adds no function to the selection.
+
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine
 `__stack_chk_fail`, the C spells that test as `neverd_check_stack_guard`.
@@ -27305,6 +27314,14 @@ view, another entry or an index live on the zero-trip path rules this out.
 The new comparison belongs to the guard's instruction; the body keeps its
 original loop header and operation order.
 
+A void routine can also walk until it reads a zero item. When the
+initial test and the latch check the same width, the latch's last
+assignment must copy the tested word to the local that the first
+test reads. A continue bypassing that copy rules out a pre-test. Keep
+both loads in place and move only the private index initialization
+onto the zero-trip path. Express surrounding alternatives as early
+returns only when falling through the item test has no work left.
+
 A pointer loop that fills a terminated span can also use one signed
 element index when both exits store the same zero and return the same
 constant. Require a private cursor, the exact end address and a store at
@@ -33156,6 +33173,13 @@ result or an explicit declaration rules out the inference. Print the
 errors as signed literals. Callers using the register bits still read
 the low 32 bits before a wider operation.
 
+An arm64 kernel wrapper can return a status even when every known
+caller discards it. Require the wrapper to check a scalar call result
+and to supply a value on every exit. A separate constant result, or a
+direct return from the same producer as the checked call, corroborates
+the status. Resolve this after propagating observed reads. A caller
+that simply forwards x0 gains no evidence from the wrapper's own check.
+
 For an untyped pointer result, require a complete arm64 kernel function
 that writes the entire address register on its own return paths. A direct
 caller must load or store through that result, optionally at a small
@@ -33463,7 +33487,10 @@ saving arguments and advance by a full record before fetching its context.
 Only the iterator checks accept the arm64 LDAR to LDAPR alternative
 with the matching release, capability, width, base and destination. Another
 replacement at the same site still invalidates the check. An iterator
-declaration supplies no CFI group evidence.
+declaration supplies no CFI group evidence. When the header fills a missing
+declaration, Fast can use the narrow argument widths at that loop's
+verified indirect call. The same W-register copies at an unrelated
+indirect call still require all 32 bits.
 
 With BTF, an iterator can already have its own declaration. For a narrow
 parameter passed to an indirect callback, prove the callback site from

@@ -32,7 +32,8 @@ const std::string *LinuxFiles::fileIdentity(const std::string &Name) const {
 std::optional<std::string>
 LinuxFiles::fileName(const std::string &Identity) const {
   if (!FileNames)
-    return Identity;
+    return Options->Files.contains(Identity) ? std::optional(Identity)
+                                             : std::nullopt;
   for (const auto &[Name, Object] : *FileNames)
     if (Object == Identity)
       return Name;

@@ -110,6 +110,10 @@ Android 16 的 6.12 内核和 Android 17 的 6.18 内核支持 [`F_CREATED_QUERY
 
 ## 路径描述符
 
+在[匿名内存文件](process-emulation.md#explicit-memory-files)上，8 个版本都支持 `MFD_CLOEXEC` 与 `MFD_ALLOW_SEALING`。使用 `MFD_EXEC`、`MFD_NOEXEC_SEAL` 或 `F_SEAL_EXEC` 需要选定 GKI。截至 [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/mm/memfd.c)，这些标志返回 `EINVAL`。[6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/mm/memfd.c) 至 [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/mm/memfd.c) 按 `vm.memfd_noexec=0` 建模，默认权限 `0777`。`MFD_NOEXEC_SEAL` 选择 `0666`，初始仅有 `F_SEAL_EXEC`，与 `MFD_EXEC` 同时使用返回 `EINVAL`。给带执行位的文件添加 `F_SEAL_EXEC` 也会禁止缩小、增长、写入和未来写入。这里仅模拟元数据和数据操作。
+
+普通打开末级符号链接时，`O_NOFOLLOW` 返回 `ELOOP`，再加 `O_DIRECTORY` 返回 `ENOTDIR`，独占创建返回 `EEXIST`。内存文件和目录会在描述符副本之间共享 `O_NONBLOCK`，打开后去掉 `O_NOCTTY`。
+
 `open` 和 `openat` 收到 `O_PATH`（`0x200000`）时只保留路径、目录、不跟随链接和执行时关闭这四个标志。`O_NOFOLLOW` 在 arm64 上为 `0x8000`，在 x86-64 上为 `0x20000`。可以用[路径描述符](process-emulation.md#显式内存文件)进行相对目录查找，或引用已声明的末级符号链接。`poll` 返回 `POLLNVAL`。八个固定版本的 `pselect6` 在三个结果集合中都包含此位，见 [5.10 的回移实现](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)和 [6.18 的实现](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c)。
 
 ## 复制普通文件

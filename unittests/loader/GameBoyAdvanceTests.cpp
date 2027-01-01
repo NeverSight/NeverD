@@ -13,6 +13,7 @@
 #include "llvm/Support/MemoryBuffer.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd {
@@ -64,6 +65,7 @@ TEST(GameBoyAdvance, FingerprintAndLoaderAgreeOnTheResetInstruction) {
   EXPECT_EQ(Image->Entry, Found->Entry);
   EXPECT_EQ(Image->instructionModeAt(Base), InstructionMode::ARM);
   EXPECT_FALSE(Image->ARMMicrocontrollerProfile);
+  EXPECT_TRUE(Image->ARMGameBoyAdvance);
   EXPECT_TRUE(Image->isCodeAddress(Base));
   EXPECT_TRUE(Image->isCodeAddress(Base + 3));
   EXPECT_FALSE(Image->isCodeAddress(Base + 4));
@@ -76,6 +78,89 @@ TEST(GameBoyAdvance, FingerprintAndLoaderAgreeOnTheResetInstruction) {
   EXPECT_EQ(*Title, 'N');
   ASSERT_NE(Image->getSectionFor(Base + 0xa0), nullptr);
   EXPECT_FALSE(Image->getSectionFor(Base + 0xa0)->isWritable());
+}
+
+TEST(GameBoyAdvance, CartridgeIOCanOverrideTheROMBytes) {
+  auto Bytes = cartridge();
+  llvm::support::endian::write32le(Bytes.data() + 0xc4, 0x12345678);
+  auto Reader = RawLoader::detect(Bytes);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  // A raw dump and an instruction fetch still have access to the file bytes.
+  ASSERT_NE(Image->readVA(Base + 0xc4, 4), nullptr);
+  EXPECT_EQ(llvm::support::endian::read32le(Image->readVA(Base + 0xc4, 4)),
+            0x12345678u);
+  EXPECT_TRUE(Image->isCodeAddress(Base + 0xc4));
+  EXPECT_TRUE(Image->readOnlyAfterRelocations(Base + 0xc0, 4));
+  EXPECT_FALSE(Image->readOnlyAfterRelocations(Base + 0xc1, 4));
+  for (unsigned At = 0xc4; At < 0xca; ++At)
+    EXPECT_FALSE(Image->readOnlyAfterRelocations(Base + At, 1)) << At;
+  EXPECT_FALSE(Image->mayAccessDeviceMemory(Base + 0xc4, 0));
+  EXPECT_FALSE(Image->mayAccessDeviceMemory(InvalidVA, 2));
+  EXPECT_TRUE(Image->mayAccessDeviceMemory(Base + 0xc3, 2));
+  EXPECT_FALSE(Image->mayAccessDeviceMemory(Base + 0xca, 1));
+  EXPECT_FALSE(Image->readImmutableARMLiteral(Base + 0xc4, 4));
+  EXPECT_FALSE(Image->readImmutableARMLiteral(Base + 0xc8, 4));
+  EXPECT_TRUE(Image->readImmutableARMLiteral(Base + 0xcc, 4));
+  EXPECT_FALSE(Image->readOnlyAfterRelocations(Base + 0xc8, 4));
+  EXPECT_TRUE(Image->readOnlyAfterRelocations(Base + 0xca, 2));
+  EXPECT_TRUE(Image->readOnlyAfterRelocations(Base + 0xcc, 4));
+
+  // The same location in a flat ARM file carries no device semantics.
+  Bytes[0xbd] ^= 1;
+  RawLoadOptions Options;
+  Options.TheArch = Arch::ARM;
+  Options.Mode = InstructionMode::ARM;
+  Options.Base = Base;
+  auto Flat = RawLoader(Options).loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Flat)) << llvm::toString(Flat.takeError());
+  EXPECT_FALSE(Flat->ARMGameBoyAdvance);
+  EXPECT_TRUE(Flat->readOnlyAfterRelocations(Base + 0xc4, 4));
+  EXPECT_EQ(Flat->readImmutableARMLiteral(Base + 0xc4, 4), 0x12345678u);
+}
+
+TEST(GameBoyAdvance, DeviceMemoryRequiresAPlatformAndAnOverlappingByte) {
+  auto Bytes = cartridge();
+  auto Reader = RawLoader::detect(Bytes);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (va_t At :
+       {0x03007ff8u, 0x03fffff9u, 0x03ffffffu, 0x04000000u, 0x04000130u,
+        0x040003feu, 0x04000800u, 0x04ff0803u, 0x080000c4u, 0x0a0000c6u,
+        0x0c0000c9u, 0x0e000000u, 0x0e00ffffu}) {
+    EXPECT_TRUE(Image->mayAccessDeviceMemory(At, 1)) << At;
+    EXPECT_TRUE(Image->mayAccessDeviceMemory(At - 1, 2)) << At;
+    EXPECT_FALSE(Image->mayAccessDeviceMemory(At, 0)) << At;
+  }
+  for (va_t At : {0x02000000u, 0x03000000u, 0x03007ff7u, 0x04000400u,
+                  0x04000804u, 0x04010000u, 0x05000000u, 0x080000cau,
+                  0x0c0000cau, 0x0e010000u, 0xffffffffu})
+    EXPECT_FALSE(Image->mayAccessDeviceMemory(At, 1)) << At;
+  Image->ARMGameBoyAdvance = false;
+  EXPECT_FALSE(Image->mayAccessDeviceMemory(0x04000130, 2));
+}
+
+TEST(GameBoyAdvance, CartridgeIODoesNotProveAThumbTarget) {
+  for (unsigned Offset : {0xc4u, 0xc8u, 0xccu}) {
+    auto Bytes = cartridge();
+    Bytes.resize(0xdc);
+    llvm::support::endian::write32le(Bytes.data() + Offset, Base + 0xd9);
+    // ldr r3, [pc, #-offset] followed by bx r3.
+    llvm::support::endian::write32le(Bytes.data() + 0xd0,
+                                     0xe51f3000 | (0xd8 - Offset));
+    llvm::support::endian::write32le(Bytes.data() + 0xd4, 0xe12fff13);
+    llvm::support::endian::write32le(Bytes.data() + 0xd8, 0x47703003);
+    auto Reader = RawLoader::detect(Bytes);
+    ASSERT_TRUE(Reader);
+    auto Image = Reader->loadBuffer(buffer(Bytes));
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->instructionModeAt(Base + 0xd8),
+              Offset == 0xcc ? std::optional{InstructionMode::Thumb}
+                             : std::nullopt)
+        << Offset;
+  }
 }
 
 TEST(GameBoyAdvance, FollowsAPointerOnlyWhenTheBranchReadsIt) {

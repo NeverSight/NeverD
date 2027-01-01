@@ -440,6 +440,7 @@ public:
         break;
       [[fallthrough]];
     case StatementKind::Atomic:
+    case StatementKind::DeviceAccess:
       for (Value V : Operands)
         Visit(V);
       break;

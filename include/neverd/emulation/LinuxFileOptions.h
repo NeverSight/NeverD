@@ -56,6 +56,14 @@ struct LinuxDirectoryCreationOptions {
   uint32_t Limit = 64;
 };
 
+/// One noatime shmem provider for anonymous data files. Each successful
+/// creation consumes one slot permanently and reserves its byte limit.
+struct LinuxMemFDOptions {
+  uint32_t Device = 0;
+  uint64_t WriteLimit = 0;
+  uint32_t Count = 1;
+};
+
 /// Each future object reserves its own maximum byte extent. A retired object
 /// keeps its charged reservation; a later creation never reuses its identity.
 struct LinuxFileCreationReservation {
@@ -176,6 +184,7 @@ struct LinuxFileOptions {
   std::optional<LinuxFileCreationOptions> FileCreations;
   std::optional<LinuxFileRenameOptions> FileRenames;
   std::optional<LinuxFileUnlinkOptions> FileUnlinks;
+  std::optional<LinuxMemFDOptions> MemFD;
 };
 } // namespace neverd::emulation
 #endif

@@ -2573,6 +2573,50 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 - 申请失败时填入 1 至 4095 的 `errno`。`failed_index` 从零计数，默认零。只为此前成功的位置填写句柄。回滚后这些指针值仍可见，整组无有效引用。成功申请后，后续操作必须使用原数组和原消费者指针。
 - `regulator_bulk_enable` 的 `errors` 按顺序记录每路的非负错误码，默认全零。只有全部成功才增加整组的启用计数。`regulator_bulk_disable` 返回错误时计数不变。`regulator_bulk_free` 只接受已停用的非托管组。报告中的 `regulator_bulk.live` 是有效组数，`enabled` 是各组尚未配对的启用次数之和。托管句柄保留至会话结束。回放不操作真实电源，也不启动异步工作。
 
+### 回放设备运行时电源管理调用
+
+把 `I386-runtime_pm-O2.ko`、`X64-runtime_pm-O2.ko` 或 `AArch64-runtime_pm-O2.ko` 加载为 `demo`。驱动给已挂起的设备启用运行时电源管理，恢复设备，归还引用并推迟一次自动挂起。另一次恢复失败后，来宾代码自行归还引用，把设备状态改回活动，然后禁用运行时电源管理。入口返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_runtime_pm",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20},
+      "transactions": [
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":2},
+        {"op":"pm_runtime_enable","device":"0x60000000"},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"usage":0},
+        {"op":"__pm_runtime_idle","device":"0x60000000","flags":4,"usage":2},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":12,"defer":true},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":false},
+        {"op":"pm_runtime_get_if_active","device":"0x60000000","ignore_usage_count":true},
+        {"op":"__pm_runtime_suspend","device":"0x60000000","flags":0,"usage":0},
+        {"op":"__pm_runtime_resume","device":"0x60000000","flags":4,"errno":5,"latch_error":true},
+        {"op":"__pm_runtime_set_status","device":"0x60000000","status":0,"usage":0},
+        {"op":"__pm_runtime_disable","device":"0x60000000","check_resume":true}
+      ]
+    }
+  }
+}
+```
+
+独立模块可声明 1 至 4096 条有序调用，每条给出 `op` 和四字节对齐的来宾 `device` 地址。可选的 `usage` 在调用前核对引用计数。驱动内联的 `pm_runtime_get_noresume` 与 `pm_runtime_put_noidle` 直接读写同一份来宾内存。`pm_runtime_get_sync` 失败后保留引用，[恢复并取得引用的封装](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/include/linux/pm_runtime.h) 会在失败时归还引用。
+
+布局采用相对于 `struct device` 起点的字节偏移。示例使用紧凑测试布局。真实模块用 `--driver-layouts` 核对直接导入，按选定的 BTF 推导偏移，可配合 `--module-btf` 使用模块类型。计数必须是四字节的 `atomic_t`，`disable_depth` 占 32 位字的最低三位，`runtime_status` 为四字节枚举。旧布局可省略不存在的 `last_status`，仍需指定 `runtime_error`。更新前检查全部目标的写权限，保留同一字中的其他位。
+
+- `pm_runtime_enable` 和 `__pm_runtime_disable` 更新嵌套深度。后者须提供布尔值 `check_resume`。`__pm_runtime_set_status` 接受活动状态 0 或挂起状态 2。
+- `__pm_runtime_resume`、`__pm_runtime_suspend` 和 `__pm_runtime_idle` 的 `flags` 低四位依次表示异步、不等待、增减引用、自动挂起。恢复操作不接受自动挂起标志。异步请求成功提交后保持当前状态。同步空闲或自动挂起在观测到推迟时可用 `defer:true`。
+- 正整数 `errno` 表示同步回调失败。恢复失败时还须提供 `latch_error`，指定内核是否保留 `runtime_error`。[6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/drivers/base/power/runtime.c) 与 [6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/drivers/base/power/runtime.c) 的错误处理存在差异。暂不支持挂起或恢复回调返回 `EACCES`。
+- `pm_runtime_get_if_active` 的 `ignore_usage_count` 在[双参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h)中填写布尔值，在[单参数接口](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h)中填写 `"implicit"`。`pm_runtime_get_if_in_use` 只对已有引用的活动设备增加计数。它作为独立导入时只能与单参数接口配合使用。旧版内核将它内联为 `pm_runtime_get_if_active(dev, false)`。
+
+模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
+
 ### 回放复位控制调用
 
 把 `I386-resets-O2.ko`、`X64-resets-O2.ko` 或 `AArch64-resets-O2.ko` 加载为 `demo`。驱动两次解除共享复位，再两次请求复位，随后发出复位脉冲。提供方返回 `-EIO`，脉冲计数回到零。入口返回 `0x2D`，一个托管句柄仍然有效。

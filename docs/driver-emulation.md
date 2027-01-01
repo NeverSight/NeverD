@@ -1258,6 +1258,15 @@ The shared `encodeX64XsaveState` / `decodeX64XsaveState` codec owns standard/com
 
 Live WHP CPUs share one native partition. Its final close and replacement creation use the same registry lock. `WhpResourceCache.h` reuses cooperative VP 0; switching its logical owner first retires that VP and its mappings. Parallel bindings retain separate VPs and private GPA windows. Every register transfer, XSAVE operation and cancellation targets its own VP. x64 preserves the host’s default XSAVE feature set and validates the effective partition with `WHvGetPartitionProperty`. Cooperative scheduling remains the default.
 
+The checked ARM64 backend runs the original fixed-width Advanced SIMD
+integer `MUL`, `MLA` and `MLS` instructions at EL0 and EL1. Three-vector
+forms multiply corresponding 8-, 16- or 32-bit lanes. Indexed forms select
+one 16- or 32-bit lane of the multiplier, including from the upper half
+of its register. The accumulator and sources are read before writing an
+overlapping destination. Each lane wraps independently and a 64-bit
+result clears the upper 64 bits. Polynomial `PMUL` and scalable vectors
+are outside this contract.
+
 `CheckedAArch64Instructions.def` and `AArch64InstructionEffects` admit bounded baseline FP32/FP64 arithmetic, comparisons, moves and fixed-width SIMD operations at EL0/EL1. FPCR supports four rounding modes, FZ and DN; FPSR retains cumulative status and QC. Unsupported control/status bits are rejected before mutation. FP16 arithmetic, SVE/SME, unmasked exceptions, optional extensions and unlisted forms fail explicitly. This CPU support does not add Windows ARM64 driver loading or another OS environment.
 
 `AArch64InstructionEffects` owns scalar and FP/SIMD single/pair RAM footprints, including operands up to 128 bits. The shared address space validates every page before CPU entry; `RAMTransaction` commits only complete declared physical writes. A 128-bit write observer receives two ordered 64-bit words before effects. Stops and faults preserve RAM, vectors and writeback. Numeric Xn/Vn overlap is valid; wrapping pair footprints are rejected. `NeverDAArch64MemoryTests` uses independent `AArch64CrossPageCases.def` and `AArch64VectorMemoryCases.def` encodings.
