@@ -5557,9 +5557,12 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
         continue;
       if (T.Kind == StmtKind::Goto) {
         CleanupNames.erase(T.Addr);
-        // An action may have the same address as the jump after it.
-        // Only an empty marker can stand between a pad and its transfer.
-        const size_t FirstAt = Stmts[Next - 1].Addr == T.Addr ? Next - 1 : Next;
+        // Walk back to the beginning of this group, never through
+        // an earlier jump at the same address.
+        size_t FirstAt = Next;
+        while (FirstAt > I + 1 && Stmts[FirstAt - 1].Addr == T.Addr &&
+               Stmts[FirstAt - 1].Kind != StmtKind::Goto)
+          --FirstAt;
         if ((FirstAt > I + 1 && Stmts[FirstAt - 1].Addr == T.Addr) ||
             PadJump(FirstAt) != &T || T.Addr == T.GotoTarget ||
             isFallthroughTryExit(T) || stmtSuppressedAsDead(T))
@@ -5579,6 +5582,15 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
   for (size_t I = Start; I < End; ++I) {
     const HighStmt &S = Stmts[I];
     const bool Detached = std::exchange(Closed, false);
+    if (FunctionBody && !ItaniumRelays.empty()) {
+      auto Edge = ItaniumRelays.find(S.Addr);
+      if (Edge != ItaniumRelays.end() && Edge->second.Printed &&
+          Edge->second.Body.data() == &S) {
+        I += Edge->second.Body.size() - 1;
+        Closed = Detached;
+        continue;
+      }
+    }
     if (Opts.StructuredExceptionSyntax && S.Kind == StmtKind::If && S.Cond &&
         I + 1 < End && Stmts[I + 1].Kind == StmtKind::CxxTry) {
       const va_t NameAt = SoleLiveGoto(S.Body);
@@ -5956,35 +5968,54 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       if (S.Kind == StmtKind::Goto)
         Attach(S.GotoTarget, &S);
     }
-    // Keep the jump as the source of a pad's label, even when a
-    // no-op at the same address marks the entry. Adjacent pads can share a
-    // transfer in place. A detached one can also name a later
-    // cleanup or a jump to that cleanup in this same list.
-    // A complete arm or loop body can have its own detached pads.
-    // Never look through its closing brace, a loop header or into an arm.
-    if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) &&
+    // Keep the jump as the source of a pad's label, even when
+    // hidden copies at the same address mark the entry. Adjacent pads can share
+    // a transfer in place. A detached one can also name a later cleanup or a
+    // jump to that cleanup in this same list. A complete arm or loop body can
+    // have its own detached pads. Never look through its closing brace, a loop
+    // header or into an arm.
+    auto Marker = [](const HighStmt &T) {
+      return T.Kind == StmtKind::Nop || T.Kind == StmtKind::Assign;
+    };
+    if ((S.Kind == StmtKind::Goto || Marker(S)) &&
         (FunctionBody || First == 0) && End == Stmts.size() && I + 1 < End &&
         !ItaniumInvokes.empty() && !GoLowered &&
         LandingPadLabels.count(S.Addr)) {
       auto PadJump = [&](size_t K) -> const HighStmt * {
-        const auto &Entry = Stmts[K];
-        if (Entry.Kind == StmtKind::Nop) {
+        if (EmittedLabels.count(Stmts[K].Addr) ||
+            !IsGotoTarget(Stmts[K].Addr) ||
+            CatchContinuationLabels.count(Stmts[K].Addr))
+          return nullptr;
+        while (Marker(Stmts[K])) {
+          const auto &Entry = Stmts[K];
           if (++K == End || Entry.Addr != Stmts[K].Addr || Entry.AbnormalExit ||
               Entry.LeavesTry || SEHLandings.count(&Entry) ||
-              !stmtHiddenFromC(Entry))
+              SEHLandingsBehind.count(&Entry) ||
+              BitFieldStatements.count(&Entry) ||
+              !Entry.CxxContinuationReturnTargets.empty() ||
+              ItaniumInvokes.count(&Entry) || !stmtHiddenFromC(Entry))
+            return nullptr;
+          // As after EmitLabel below, a forwarded assignment can be
+          // hidden without being dead. Do not cross an effectful value.
+          if (Entry.Kind == StmtKind::Assign &&
+              (!Entry.Val || !Entry.Dst ||
+               (Entry.Dst->Kind != ExprKind::Var &&
+                Entry.Dst->Kind != ExprKind::Phi) ||
+               highCExpressionHasEffect(*Entry.Val)))
             return nullptr;
         }
         const auto &Jump = Stmts[K];
         if (Jump.Kind != StmtKind::Goto || !Jump.GotoTarget ||
-            Jump.GotoTarget == InvalidVA || !IsGotoTarget(Jump.Addr) ||
-            !LandingPadLabels.count(Jump.Addr) ||
-            EmittedLabels.count(Jump.Addr) || Jump.AbnormalExit ||
+            Jump.GotoTarget == InvalidVA ||
+            !LandingPadLabels.count(Jump.Addr) || Jump.AbnormalExit ||
             Jump.LeavesTry || SEHLandings.count(&Jump) || stmtHiddenFromC(Jump))
           return nullptr;
         return &Jump;
       };
       if (const auto *Here = PadJump(I)) {
         if (Here != &S) {
+          // Consume the whole prefix once. The jump owns the label.
+          I = static_cast<size_t>(Here - Stmts.data()) - 1;
           Closed = Detached;
           continue;
         }

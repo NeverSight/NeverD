@@ -814,6 +814,13 @@ public:
     bool EndsBlock = false;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
+  // A private edge to shared cleanup can carry scalar copies.
+  // The detached original disappears only after the bridge prints it.
+  struct ItaniumRelay {
+    llvm::ArrayRef<HighStmt> Body;
+    bool Printed = false;
+  };
+  std::map<va_t, ItaniumRelay> ItaniumRelays;
   std::vector<ItaniumPad> ItaniumPads;
   std::set<const HighStmt *> ItaniumInvokesPrinted;
   /// The instructions of those calls, and the first of them rendered other

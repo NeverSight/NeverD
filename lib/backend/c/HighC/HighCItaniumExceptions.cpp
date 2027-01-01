@@ -182,6 +182,7 @@ std::string HighCWriter::itaniumSupportGap(const HighFunc &Func) const {
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
   ItaniumInvokes.clear();
+  ItaniumRelays.clear();
   ItaniumPads.clear();
   ItaniumInvokesPrinted.clear();
   ItaniumCallSites.clear();
@@ -656,6 +657,7 @@ void HighCWriter::collectItaniumRunTargets() {
   struct Entry {
     const HighStmt *First = nullptr;
     va_t To = 0;
+    size_t Calls = 0;
   };
   llvm::DenseMap<va_t, Entry> Entries;
   Entries.reserve(ItaniumPads.size());
@@ -677,31 +679,93 @@ void HighCWriter::collectItaniumRunTargets() {
     if (S.Kind == StmtKind::While)
       Notice(S.LoopHeaderAddr, S);
   });
-  va_t To = 0;
-  for (const auto &S : llvm::reverse(Body)) {
-    const bool Plain = !S.AbnormalExit && !S.LeavesTry &&
-                       !BitFieldStatements.count(&S) &&
-                       S.CxxContinuationReturnTargets.empty() &&
-                       !SEHLandings.count(&S) && !SEHLandingsBehind.count(&S);
-    if (Plain && S.Kind == StmtKind::Goto && isLabelAddress(S.GotoTarget) &&
-        !isFallthroughTryExit(S) && !stmtHiddenFromC(S) &&
-        !stmtSuppressedAsDead(S))
-      To = S.GotoTarget;
-    else if (!Plain || (S.Kind != StmtKind::Nop &&
-                        (S.Kind != StmtKind::Block || !S.Body.empty())))
-      To = 0;
-    auto I = Entries.find(S.Addr);
-    if (I == Entries.end() || I->second.First != &S)
-      continue;
-    if (!To)
-      To = S.Addr;
-    I->second.To = To;
-  }
+  auto Ordinary = [&](const HighStmt &S) {
+    return !S.AbnormalExit && !S.LeavesTry && !BitFieldStatements.count(&S) &&
+           S.CxxContinuationReturnTargets.empty() && !SEHLandings.count(&S) &&
+           !SEHLandingsBehind.count(&S);
+  };
+  // An arm can contain two landings of its own. Never use the
+  // next action of the parent or of the other arm as their target.
+  auto Resolve = [&](auto &&Self, llvm::ArrayRef<HighStmt> List) -> void {
+    va_t To = 0;
+    for (const auto &S : llvm::reverse(List)) {
+      const bool Plain = Ordinary(S);
+      if (Plain && (S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse)) {
+        Self(Self, S.Body);
+        Self(Self, S.ElseBody);
+      }
+      if (Plain && S.Kind == StmtKind::Goto && isLabelAddress(S.GotoTarget) &&
+          !isFallthroughTryExit(S) && !stmtHiddenFromC(S) &&
+          !stmtSuppressedAsDead(S))
+        To = S.GotoTarget;
+      else if (!Plain || (S.Kind != StmtKind::Nop &&
+                          (S.Kind != StmtKind::Block || !S.Body.empty())))
+        To = 0;
+      auto I = Entries.find(S.Addr);
+      if (I == Entries.end() || I->second.First != &S)
+        continue;
+      if (!To)
+        To = S.Addr;
+      I->second.To = To;
+    }
+  };
+  Resolve(Resolve, Body);
   for (auto &Pair : ItaniumInvokes) {
     auto &Site = Pair.second;
     auto I = Entries.find(Site.Landing);
-    if (I != Entries.end() && I->second.To)
-      Site.RunTarget = I->second.To;
+    if (I != Entries.end()) {
+      ++I->second.Calls;
+      if (I->second.To)
+        Site.RunTarget = I->second.To;
+    }
+  }
+
+  // Clause targets have already been reserved before LandingPadLabels.
+  // Ordinary jumps are recorded separately in GotoTargetUses.
+  // Also require one bridge, no fallthrough and no interior entry.
+  // Leave the actual cleanup in place, including any call or load.
+  for (size_t I = 1; I < Body.size(); ++I) {
+    const auto &Start = Body[I];
+    const auto Here = Entries.find(Start.Addr);
+    if (Here == Entries.end() || Here->second.First != &Start ||
+        Here->second.Calls != 1 || GotoTargetUses.count(Start.Addr) ||
+        !LandingPadLabels.count(Start.Addr) ||
+        CatchContinuationLabels.count(Start.Addr))
+      continue;
+    const auto &Prev = Body[I - 1];
+    if ((Prev.Kind != StmtKind::Return && Prev.Kind != StmtKind::Goto) ||
+        !Ordinary(Prev) || ItaniumInvokes.count(&Prev) ||
+        stmtHiddenFromC(Prev) || stmtSuppressedAsDead(Prev) ||
+        (Prev.Kind == StmtKind::Goto && isFallthroughTryExit(Prev)))
+      continue;
+    bool Copies = false;
+    for (size_t J = I; J < Body.size(); ++J) {
+      const auto &S = Body[J];
+      if (!Ordinary(S) || ItaniumInvokes.count(&S) ||
+          (S.Addr != Start.Addr && isLabelAddress(S.Addr)))
+        break;
+      if ((S.Kind == StmtKind::Nop ||
+           (S.Kind == StmtKind::Block && S.Body.empty())) &&
+          stmtHiddenFromC(S))
+        continue;
+      if (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))
+        break;
+      if (S.Kind == StmtKind::Goto) {
+        if (Copies && S.GotoTarget != Start.Addr &&
+            isLabelAddress(S.GotoTarget) && !isFallthroughTryExit(S) &&
+            (J + 1 == Body.size() || (Body[J + 1].Addr != Start.Addr &&
+                                      Body[J + 1].Addr != S.GotoTarget &&
+                                      isLabelAddress(Body[J + 1].Addr))))
+          ItaniumRelays[Start.Addr].Body =
+              llvm::ArrayRef<HighStmt>(Body).slice(I, J - I + 1);
+        break;
+      }
+      if (S.Kind != StmtKind::Assign || !S.Dst ||
+          S.Dst->Kind != ExprKind::Var || !S.Val ||
+          (S.Val->Kind != ExprKind::Var && S.Val->Kind != ExprKind::Const))
+        break;
+      Copies = true;
+    }
   }
 }
 
@@ -764,10 +828,11 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
   }
   auto IncludeArm = [&](const auto &Arm) {
     const size_t Before = Run.size();
-    // Keep ordinary work outside the extra scope. A nonempty arm
-    // pays for it with its own protected call and a short gap.
-    return Arm.empty() || (llvm::all_of(Arm, Include) && Run.size() > Before &&
-                           (Arm.size() == 1 ||
+    // A short ordinary arm can skip the next call. It still
+    // needs a single entrance and cannot leave the group. On that
+    // arm the preceding bridge has already reported success.
+    return Arm.empty() || (llvm::all_of(Arm, Include) &&
+                           ((Arm.size() == 1 && Run.size() > Before) ||
                             Steps <= limits::backend::kHighCItaniumPairGap));
   };
   for (size_t I = Index; I < End; ++I) {
@@ -807,26 +872,34 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     }
     // Do not nest another result guard under a conditional call
     // or run a suffix of that arm on failure.
-    return !Run.back()->Result && End.Kind == StmtKind::If &&
-           !End.Body.empty() && ItaniumInvokes.count(&End.Body.back());
+    auto LastCall = [&](const auto &Arm) {
+      return !Arm.empty() && ItaniumInvokes.count(&Arm.back());
+    };
+    return !Run.back()->Result &&
+           (LastCall(End.Body) || LastCall(End.ElseBody));
   };
-  if (Run.size() == 2 && ItaniumException &&
-      Gap <= limits::backend::kHighCItaniumPairGap && EndsPair()) {
-    ItaniumExit Next{Body, Index + 1, Last + 1, ItaniumExit::Neither};
-    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice, [&] {
-      Next.Shared = Run.front()->NormalExit->Shared;
-      Run.front()->NormalExit = &Next;
-      writeStmts(Body, Indent, Index + 1, Index);
-    });
-    Index = Last;
-    return true;
-  }
-  // Otherwise a pair pays for a flat sequence only if both
-  // landing values are shared and the intervening work is short.
-  if (Run.size() < 2 ||
-      (Run.size() == 2 && (!ItaniumException || !ItaniumSelector ||
-                           Gap > limits::backend::kHighCItaniumPairGap)))
+  if (Run.size() < 2)
     return false;
+  if (Run.size() == 2) {
+    if (!ItaniumException || Gap > limits::backend::kHighCItaniumPairGap)
+      return false;
+    if (EndsPair()) {
+      ItaniumExit Next{Body, Index + 1, Last + 1, ItaniumExit::Neither};
+      writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
+                      [&] {
+                        Next.Shared = Run.front()->NormalExit->Shared;
+                        Run.front()->NormalExit = &Next;
+                        writeStmts(Body, Indent, Index + 1, Index);
+                      });
+      Index = Last;
+      return true;
+    }
+    // A final, unconditional result copy can follow a short break
+    // on failure, even for an object-only cleanup. Do not indent
+    // another branch just to share one landing assignment.
+    if (!ItaniumSelector && !ItaniumInvokes.count(&Body[Last]))
+      return false;
+  }
   // Normal control flow already reaches the common test from the
   // final statement of each arm. Keep earlier failure edges and any
   // failure edge needed to skip a result assignment.
@@ -1428,11 +1501,29 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
       const int Failure = Indent + (Direct ? 1 : 2);
       writeItaniumLandingValues(Failure, Object, Selector);
       if (!NextPad && !NormalArm) {
-        emitIndent(Failure);
-        if (Leave)
-          OS << "break;\n";
-        else
-          OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+        auto Relay = ItaniumRelays.find(Invoke.Landing);
+        if (!Leave && Relay != ItaniumRelays.end() &&
+            !EmittedLabels.count(Invoke.Landing) && LeaveTargets.empty() &&
+            !InCxxCleanupBody && !InEHClauseBody) {
+          // Neither the successful continuation nor this one may use
+          // the other's catch bindings or proved flags.
+          llvm::SaveAndRestore Ptrs(ReachingCatchPtrs);
+          llvm::SaveAndRestore Fields(ReachingCatchFields);
+          llvm::SaveAndRestore Proved(DeferredFlagConstants);
+          ReachingCatchPtrs.clear();
+          ReachingCatchFields.clear();
+          DeferredFlagConstants.clear();
+          for (const auto &T : Relay->second.Body)
+            if (T.Kind == StmtKind::Assign || T.Kind == StmtKind::Goto)
+              writeStmt(T, Failure);
+          Relay->second.Printed = true;
+        } else {
+          emitIndent(Failure);
+          if (Leave)
+            OS << "break;\n";
+          else
+            OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
+        }
       }
       if (!Direct) {
         emitIndent(Indent + 1);
