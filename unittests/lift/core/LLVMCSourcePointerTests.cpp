@@ -583,11 +583,19 @@ int main(void) {
   }
 }
 
-TEST(LLVMCSourcePointers, IndirectCallTakesAnAddressInAQualifiedRecord) {
+TEST(LLVMCSourcePointers, CallsTakeAnAddressInAQualifiedRecord) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
   auto Module = llvm::parseAssemblyString(R"ir(
     target datalayout = "e-p:64:64"
+    declare i64 @observe(ptr)
+    define i64 @visit_direct(ptr %window) {
+      %field = getelementptr i8, ptr %window, i64 8
+      %shown = load ptr, ptr %field
+      %address = getelementptr i8, ptr %shown, i64 8
+      %result = call i64 @observe(ptr %address)
+      ret i64 %result
+    }
     define i64 @visit_item(ptr %window) {
       %field = getelementptr i8, ptr %window, i64 8
       %shown = load ptr, ptr %field
@@ -600,6 +608,7 @@ TEST(LLVMCSourcePointers, IndirectCallTakesAnAddressInAQualifiedRecord) {
                                           Error, Context);
   ASSERT_TRUE(Module) << Error.getMessage().str();
   rewrite_source::setOriginalVA(*Module->getFunction("visit_item"), 0x1000);
+  rewrite_source::setOriginalVA(*Module->getFunction("visit_direct"), 0x2000);
   auto Word = NdType::makeInt(8, false);
   auto Pointer = NdType::makePtr(NdType::makeVoid());
   auto Item = NdType::makeNamedRecord("Item", 16);
@@ -618,6 +627,10 @@ TEST(LLVMCSourcePointers, IndirectCallTakesAnAddressInAQualifiedRecord) {
   Signature.Name = "visit_item";
   Signature.Params = {{"window", NdType::makePtr(Window)}};
   Signature.ReturnType = Word;
+  auto &Direct = Debug.Functions[0x2000];
+  Direct = Signature;
+  Direct.Addr = 0x2000;
+  Direct.Name = "visit_direct";
   CEmitterOptions Options;
   Options.TheArch = Arch::X64;
   Options.Format = BinaryFormat::COFF;
@@ -643,7 +656,7 @@ TEST(LLVMCSourcePointers, IndirectCallTakesAnAddressInAQualifiedRecord) {
     const auto Program = Source + R"c(
 static const void *expected;
 static unsigned visits;
-static uint64_t observe(void *p) {
+uint64_t observe(void *p) {
   ++visits;
   return p == expected;
 }
@@ -651,7 +664,8 @@ int main(void) {
   struct Item item = {(void *)observe, 0};
   struct Window window = {1, &item};
   expected = &item.payload;
-  return visit_item(&window) != 1 || visits != 1;
+  if (visit_item(&window) != 1 || visits != 1) return 1;
+  return visit_direct(&window) != 1 || visits != 2;
 }
 )c";
     for (llvm::StringRef Level : {"-O0", "-O2"})
