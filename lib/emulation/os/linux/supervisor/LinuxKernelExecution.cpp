@@ -1015,8 +1015,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return std::move(E);
     if (C.MutexOwner && State.Task != *C.MutexOwner)
       return failure("schedule_task task conflicts with mutex_owner");
-  } else if (HasTimeout)
-    return failure("schedule_timeout requires schedule_task");
+  } else if (HasTimeout && !C.WaitEvent)
+    return failure("schedule_timeout requires schedule_task or wait_event");
+  if (C.WaitEvent && !HasTimeout &&
+      llvm::any_of(C.WaitEvent->Plan, [](const auto &Step) {
+        return Step.OnSchedule == KernelWaitEvent::Resume::Timeout;
+      }))
+    return failure("wait_event timeout requires schedule_timeout observations");
   if (const auto *Policy = O->get("rwsem_reader_release")) {
     if (!C.RWSemLayout || !C.MutexOwner)
       return failure(

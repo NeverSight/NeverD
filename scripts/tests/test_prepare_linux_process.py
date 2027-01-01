@@ -5542,6 +5542,17 @@ class ModuleImageTests(unittest.TestCase):
                 wake = [dict(state=2, resume="event"), dict(state=0x2102, resume="signal"),
                         dict(state=0x2102, interrupted=True)]
                 self.assertEqual(options(dict(event, prepare=wake))["environment"]["wait_event"]["prepare"], wake)
+                timed = dict(event, prepare=[dict(state=2, resume="timeout"), dict(state=2)])
+                delay = dict(op="schedule_timeout", timeout=7, state=2, elapsed_ns=35, ticks=7)
+                ready = options(timed, jiffies=0, delays=[delay])["environment"]
+                self.assertEqual(ready["wait_event"]["prepare"], timed["prepare"])
+                self.assertEqual(ready["delays"], [delay])
+                for delays in ([], [dict(delay, op="schedule_timeout_idle")], [dict(delay, state=0)]):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(timed, jiffies=0, delays=delays)
+                with self.assertRaisesRegex(ValueError, "wait_event"):
+                    options(dict(event, prepare=[dict(state=1, interrupted=True, resume="timeout")]),
+                            jiffies=0, delays=[delay])
                 for bad in ([dict(state=1, resume=None)], [dict(state=1, resume="missing")],
                             [dict(state=1, resume="event", interrupted=True)],
                             [dict(state=2, resume="signal")], wake[:-1],

@@ -690,7 +690,7 @@ struct KernelTaskState {
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
 /// scheduler is run. The original guest pointers are retained in the entry.
 struct KernelWaitEvent : KernelTaskState {
-  enum class Resume { None, Event, Signal };
+  enum class Resume { None, Event, Signal, Timeout };
   enum class Step { Prepare, Finish, Schedule };
   struct Observation {
     uint32_t State;
@@ -701,7 +701,7 @@ struct KernelWaitEvent : KernelTaskState {
   uint64_t ActiveHead = 0, ActiveEntry = 0;
   uint32_t ActiveState = 0;
   uint64_t Initializations = 0, Finishes = 0, Interruptions = 0;
-  uint64_t EventWakes = 0, SignalWakes = 0;
+  uint64_t EventWakes = 0, SignalWakes = 0, TimeoutWakes = 0;
   size_t Next = 0;
   std::vector<Observation> Plan;
 
@@ -716,7 +716,8 @@ struct KernelWaitEvent : KernelTaskState {
                                       uint64_t Head, uint64_t Entry,
                                       uint32_t State, Step Call, bool Member,
                                       uint64_t Before, uint64_t After,
-                                      uint64_t Last);
+                                      uint64_t Last,
+                                      const KernelDelay *Timeout);
 };
 
 /// Imported helpers are bounded by this workload's guest memory and budget.
@@ -837,7 +838,8 @@ struct KernelServices {
                                            uint64_t Packet);
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
-                                         uint64_t Entry, uint32_t State);
+                                         uint64_t Entry, uint32_t State,
+                                         const KernelDelay *Timeout = nullptr);
   llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                             llvm::StringRef Name,
                             llvm::ArrayRef<uint64_t> Args);

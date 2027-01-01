@@ -242,6 +242,7 @@ protected:
   void checkPacketQueueRefusals();
   void checkWaitEvent();
   void checkWaitResume();
+  void checkTimedWait();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -10449,6 +10450,83 @@ void LinuxKernelExecution::checkWaitEvent() {
                                                     : "0x4");
     EXPECT_EQ(E->getInteger("state"), Mode >= 7 && Mode < 11 ? 1 : 0);
   }
+}
+
+TEST_P(LinuxKernelExecution, WaitEventDistinguishesTimeExpiryFromWakes) {
+  checkTimedWait();
+}
+TEST_P(LinuxI386Execution, WaitEventDistinguishesTimeExpiryFromWakes) {
+  checkTimedWait();
+}
+
+void LinuxKernelExecution::checkTimedWait() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_timed_wait","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields += R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",
+      "jiffies":7,"monotonic_ns":1,
+      "wait_event":{"task":"0x60000000","state_offset":16,
+      "wake_function":"0x51000200","prepare":[)";
+    Fields += Mode == 1 || Mode == 3 ? R"({"state":1,"resume":"timeout"},)"
+                                     : R"({"state":1,"resume":"event"},)";
+    Fields += R"({"state":1,"resume":"timeout"},{"state":1},
+         {"state":258,"resume":"signal"},{"state":258,"interrupted":true}]})";
+    if (Mode != 5) {
+      Fields +=
+          R"(,"delays":[{"op":"schedule_timeout","timeout":5,"elapsed_ns":20,"ticks":2,"state":)";
+      Fields += Mode == 4 ? "2" : "1";
+      Fields +=
+          R"(},{"op":"schedule_timeout","timeout":3,"elapsed_ns":40,"ticks":4,"state":1},
+        {"op":"schedule_timeout","timeout":3,"elapsed_ns":10,"ticks":1,"state":258}])";
+    }
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x47");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 14u);
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x3");
+    const auto *W = O.getObject("wait_event");
+    ASSERT_TRUE(W);
+    EXPECT_EQ(W->getString("consumed"), "0x5");
+    EXPECT_EQ(W->getString("active_entry"), "0x0");
+    EXPECT_EQ(W->getInteger("state"), 0);
+    for (auto Key : {"event_wakes", "signal_wakes", "timeout_wakes", "finishes",
+                     "interruptions"})
+      EXPECT_EQ(W->getString(Key), "0x1") << Key;
+  }
+  const char *Errors[] = {"", "requires an expired", "callback mismatch",
+                          "requires an expired", "state disagrees"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed) << Stop.Diagnostic;
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x1");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 7u);
+    const auto *W = O.getObject("wait_event");
+    ASSERT_TRUE(W);
+    EXPECT_EQ(W->getInteger("state"), 1);
+    EXPECT_NE(W->getString("active_entry"), "0x0");
+    EXPECT_EQ(W->getString("timeout_wakes"), "0x0");
+  }
+  auto Missing = Create("wait_event-O2.ko", 5);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(
+      llvm::toString(Missing.takeError()).find("requires schedule_timeout"),
+      std::string::npos);
 }
 
 TEST_P(LinuxKernelExecution, WaitEventResumesOnlyRecordedCalls) {

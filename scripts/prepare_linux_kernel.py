@@ -266,7 +266,9 @@ def prepare_schedule_task(env, arch, types, timeouts):
     prepare_task_state(env, arch, types, "schedule_task")
 
 
-def prepare_wait_event(env, arch, types):
+def prepare_wait_event(env, arch, types, timeouts):
+    if any(guest_unsigned(row.get("state")) not in SLEEP_STATES for row in timeouts):
+        raise ValueError("schedule_timeout requires an active wait_event state")
     event = env["wait_event"]
     if (env.get("spinlock_layout") != "qspinlock" or "kernel_thread" in env or
             not isinstance(event, dict) or
@@ -291,7 +293,9 @@ def prepare_wait_event(env, arch, types):
             raise ValueError("invalid wait_event state or interrupt")
         if signaled is not None and (not interrupted or state != signaled):
             raise ValueError("wait_event signal requires a matching interrupted prepare")
-        if "resume" in row and (interrupted or row["resume"] not in ("event", "signal") or
+        if row.get("resume") == "timeout" and not timeouts:
+            raise ValueError("wait_event timeout requires schedule_timeout observations")
+        if "resume" in row and (interrupted or row["resume"] not in ("event", "signal", "timeout") or
                                 (row["resume"] == "signal" and not state & 0x101)):
             raise ValueError("invalid wait_event resume")
         signaled = state if row.get("resume") == "signal" else None
@@ -4342,10 +4346,10 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 row.get("op") == "schedule_timeout"] if isinstance(delays, list) else []
     if "schedule_task" in env:
         prepare_schedule_task(env, arch, wait_reader() if wait_reader else task_types, timeouts)
+    elif "wait_event" in env:
+        prepare_wait_event(env, arch, wait_reader() if wait_reader else task_types, timeouts)
     elif timeouts:
-        raise ValueError("schedule_timeout requires schedule_task")
-    if "wait_event" in env:
-        prepare_wait_event(env, arch, wait_reader() if wait_reader else task_types)
+        raise ValueError("schedule_timeout requires schedule_task or wait_event")
     prepare_softirqs(arch, env, task_types)
     if "kernel_thread" in env:
         check_kernel_thread(env, arch, task_types)

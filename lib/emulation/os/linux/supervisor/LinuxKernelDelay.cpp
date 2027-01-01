@@ -8,9 +8,8 @@
 /// not a measurement of the elapsed time or the phase of the tick counter.
 
 #include "../../../runtime/ExecutionJSONParsing.h"
-#include "LinuxKernelImage.h"
+#include "LinuxKernelQueue.h"
 
-#include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/CPU.h"
 
 #include "llvm/Support/Endian.h"
@@ -183,38 +182,32 @@ llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
        Second != D.Second) ||
       (Name == "usleep_range_state" && State != D.State))
     return failure("kernel delay does not match observation");
-  if (D.Remaining && WaitEvent && WaitEvent->ActiveEntry)
-    return failure("schedule_timeout cannot leave an active wait_event");
-  if (D.After.Jiffies) {
-    uint8_t Bytes[8];
-    const auto *Task = Name == "schedule_timeout" ? &*ScheduleTask : nullptr;
-    if (Task)
-      if (auto E = Task->checkState(CPU, *this, D.State, "schedule_timeout"))
+  if (Name == "schedule_timeout") {
+    if (WaitEvent) {
+      auto R = waitQueueCall(CPU, Name, 0, 0, D.State, &D);
+      if (!R)
+        return R.takeError();
+    } else {
+      const auto &Task = *ScheduleTask;
+      if (auto E = Task.checkState(CPU, *this, D.State, Name))
         return E;
-    const auto Size = sizeof(Bytes) + (Task ? Task->StateSize : 0);
-    if (Size > limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
+      QueueMemory Memory{CPU, *this};
+      if (auto E = Memory.update({{Task.Task + Task.Offset, 0, Task.StateSize}},
+                                 D.After.Jiffies))
+        return E;
+    }
+  } else if (D.After.Jiffies) {
+    if (D.Remaining && WaitEvent && WaitEvent->ActiveEntry)
+      return failure(
+          "schedule_timeout wrapper cannot leave an active wait_event");
+    uint8_t Bytes[8];
+    if (sizeof(Bytes) >
+        limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
       return failure("kernel memory helper budget exhausted");
     llvm::support::endian::write64le(Bytes, *D.After.Jiffies);
-    if (Task) {
-      // A direct call returns with TASK_RUNNING. The caller wrote the
-      // sleep state, so check its permissions independently of jiffies.
-      const auto At = Task->Task + Task->Offset;
-      auto OK = CPU.canAccess(At, Task->StateSize, Write);
-      if (!OK)
-        return OK.takeError();
-      if (!*OK)
-        return failure("schedule_timeout task state is not writable");
-      const uint8_t Running[8] = {};
-      auto Change = CPU.addressSpace()->prepareMappings(
-          {}, {{At, llvm::ArrayRef(Running).take_front(Task->StateSize)},
-               {JiffiesBase, Bytes}});
-      if (!Change)
-        return Change.takeError();
-      if (auto E = (*Change)->commit())
-        return E;
-    } else if (auto E = CPU.writeBacking(JiffiesBase, Bytes))
+    if (auto E = CPU.writeBacking(JiffiesBase, Bytes))
       return E;
-    Transferred += Size;
+    Transferred += sizeof(Bytes);
   }
   if (D.Remaining)
     if (auto E = CPU.writeRegister(Info.Result, {*D.Remaining, 0}))

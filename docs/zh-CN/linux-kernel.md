@@ -4114,7 +4114,45 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-只有当本次准备确实在[等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298)里调用 `schedule` 时才填 `resume`。`event` 表示[事件唤醒成功](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)，等待项立即恢复自指。`signal` 表示[任务被信号直接唤醒](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729)，任务恢复运行，等待项仍在队列。下一条必须是相同状态的中断记录，由该次准备退队并返回 `-ERESTARTSYS`。缺少、多出或重复调用 `schedule` 都会停止执行。`wait_event` 报告的 `event_wakes` 和 `signal_wakes` 分别统计两种唤醒。模拟器不切换任务、不设置信号位、不冻结进程，也不替驱动改变等待条件。如果等待前还单独检查是否需要调度，只在确认没有待调度请求时设置 `driver_policy.need_resched` 为 false。
+只有当本次准备确实在[等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298)里调用 `schedule` 或 `schedule_timeout` 时才填 `resume`。`event` 表示[事件唤醒成功](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)，等待项立即恢复自指。`signal` 表示[任务被信号直接唤醒](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729)，任务恢复运行，等待项仍在队列。下一条必须是相同状态的中断记录，由该次准备退队并返回 `-ERESTARTSYS`。缺少、多出或重复调用 `schedule` 都会停止执行。`wait_event` 报告的 `event_wakes` 和 `signal_wakes` 分别统计两种唤醒。模拟器不切换任务、不设置信号位、不冻结进程，也不替驱动改变等待条件。如果等待前还单独检查是否需要调度，只在确认没有待调度请求时设置 `driver_policy.need_resched` 为 false。
+
+#### 回放定时等待队列
+
+[定时等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L358-L388) 直接使用 `wait_event` 的任务，无需填写 `schedule_task`。每次 `schedule_timeout` 调用都要配一条 `delays` 记录，`state` 必须和当前等待项一致。
+
+把 `wait_event-O2.ko` 绑定为 `core`，调用 `guest_timed_wait`。第一次等待被事件唤醒，剩余三个节拍。第二次等待超时，驱动再次检查条件后调用 `finish_wait`。最后一次独占等待被信号中断。测试函数返回 42，`jiffies` 最终为 14。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_timed_wait",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "jiffies": 7,
+    "wait_event": {
+      "task": "0x60000000", "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1, "resume": "event"},
+        {"state": 1, "resume": "timeout"},
+        {"state": 1},
+        {"state": 258, "resume": "signal"},
+        {"state": 258, "interrupted": true}
+      ]
+    },
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"ticks":2,"elapsed_ns":20},
+      {"op":"schedule_timeout","state":1,"timeout":3,"ticks":4,"elapsed_ns":40},
+      {"op":"schedule_timeout","state":258,"timeout":3,"ticks":1,"elapsed_ns":10}
+    ]
+  }
+}
+```
+
+只有定时器确实到期且剩余节拍为零时才用 `"resume":"timeout"`。任务恢复运行，等待项保留在队列中，等待下一次准备或清理。是否刚好在截止时满足条件由来宾代码判断，包括条件成立时返回 1 的情况。计时器唤醒次数记在 `wait_event.timeout_wakes`。等待项链接、任务状态和节拍计数一起更新。
 
 ### 管理等待队列
 
@@ -4816,7 +4854,7 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 
 剩余时间为 `max(timeout - ticks, 0)`，跨越 `jiffies` 回绕时也按增量计算。有限等待的两个节拍数都须在来宾有符号 `long` 的非负范围内。超时值为 `LONG_MAX`（i386 有 31 个数值位，x86-64 和 arm64 有 63 个）表示无限等待，允许任意 64 位无符号节拍增量，返回值始终为 `LONG_MAX`。这些调用回放观测到的唤醒结果，不发送信号或切换任务。
 
-直接调用 `schedule_timeout` 时，驱动会自行设置任务状态。独立模块使用 `schedule_task` 绑定一个调用者。此例将任务放在来宾堆开头，驱动调用前已写入 `TASK_INTERRUPTIBLE`。
+直接调用 `schedule_timeout` 时，驱动会自行设置任务状态。[定时等待队列](#回放定时等待队列) 使用 `wait_event`。独立模块在队列之外使用 `schedule_task` 绑定一个调用者。此例将任务放在来宾堆开头，驱动调用前已写入 `TASK_INTERRUPTIBLE`。
 
 ```json
 {

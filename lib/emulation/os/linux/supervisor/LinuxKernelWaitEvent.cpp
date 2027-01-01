@@ -11,7 +11,12 @@
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelQueue.h"
 
+#include "neverd/emulation/AddressSpace.h"
+
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+
+#include <array>
 
 namespace neverd::emulation::linux_supervisor {
 namespace {
@@ -23,6 +28,32 @@ bool overlaps(uint64_t A, uint64_t SizeA, uint64_t B, uint64_t SizeB) {
 }
 
 } // namespace
+
+// A timed wake makes the caller runnable, may detach its wait entry and
+// advances the read-only jiffies backing. update() has checked the ordinary
+// guest destinations. Commit all fields in a single memory transaction.
+llvm::Error QueueMemory::updateTimed(llvm::ArrayRef<Field> Fields,
+                                     uint64_t Ticks) const {
+  llvm::SmallVector<std::array<uint8_t, 8>, 5> Bytes(Fields.size());
+  llvm::SmallVector<BackingPatch, 6> Changes;
+  uint64_t Written = sizeof(Ticks);
+  for (auto [I, F] : llvm::enumerate(Fields)) {
+    llvm::support::endian::write64le(Bytes[I].data(), F.Value);
+    Changes.push_back(
+        {F.Address, llvm::ArrayRef(Bytes[I]).take_front(F.Width)});
+    Written += F.Width;
+  }
+  uint8_t Counter[8];
+  llvm::support::endian::write64le(Counter, Ticks);
+  Changes.push_back({JiffiesBase, Counter});
+  auto Transaction = CPU.addressSpace()->prepareMappings({}, Changes);
+  if (!Transaction)
+    return Transaction.takeError();
+  if (auto E = (*Transaction)->commit())
+    return E;
+  Services.Transferred += Written;
+  return llvm::Error::success();
+}
 
 bool KernelTaskState::isSleepState(uint64_t State) {
   // TASK_INTERRUPTIBLE, UNINTERRUPTIBLE, NORMAL, KILLABLE, IDLE.
@@ -124,6 +155,8 @@ llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
       auto Name = P->getString("resume");
       if (Name == "event")
         OnSchedule = Resume::Event;
+      else if (Name == "timeout")
+        OnSchedule = Resume::Timeout;
       else if (Name == "signal" && (*State & 0x101))
         OnSchedule = Resume::Signal;
       else
@@ -154,6 +187,7 @@ j::Object KernelWaitEvent::report() const {
                    {"interruptions", Hex(Interruptions)},
                    {"event_wakes", Hex(EventWakes)},
                    {"signal_wakes", Hex(SignalWakes)},
+                   {"timeout_wakes", Hex(TimeoutWakes)},
                    {"finishes", Hex(Finishes)},
                    {"active_head", Hex(ActiveHead)},
                    {"active_entry", Hex(ActiveEntry)},
@@ -183,11 +217,10 @@ llvm::Error KernelWaitEvent::initialize(ExecutionBackend &CPU,
   return llvm::Error::success();
 }
 
-llvm::Expected<uint64_t>
-KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
-                            uint64_t Head, uint64_t Entry, uint32_t State,
-                            Step Call, bool Member, uint64_t Before,
-                            uint64_t After, uint64_t Last) {
+llvm::Expected<uint64_t> KernelWaitEvent::transition(
+    ExecutionBackend &CPU, KernelServices &Services, uint64_t Head,
+    uint64_t Entry, uint32_t State, Step Call, bool Member, uint64_t Before,
+    uint64_t After, uint64_t Last, const KernelDelay *Timeout) {
   const unsigned W = CPU.architecture() == GuestArchitecture::X86 ? 4 : 8;
   const auto Node = Entry + 3 * W;
   const auto Sentinel = Head + W;
@@ -230,20 +263,24 @@ KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
   if (Call == Step::Schedule) {
     if (Pending == Resume::None)
       return failure("unexpected schedule without wait_event resume");
-    // A successful autoremove wake unlinks the waiter. A signal makes the
-    // task runnable directly and leaves the entry for the next prepare.
+    if (Pending == Resume::Timeout && (!Timeout || *Timeout->Remaining))
+      return failure("wait_event timeout requires an expired schedule_timeout");
+    // Only an autoremove wake unlinks the waiter. Both a signal and a
+    // timer make the task runnable and leave the entry for the caller.
     Writes.push_back({Task + Offset, 0, StateSize});
     if (Pending == Resume::Event)
       Detach();
-    if (auto E = Memory.update(Writes))
+    if (auto E = Memory.update(Writes,
+                               Timeout ? Timeout->After.Jiffies : std::nullopt))
       return std::move(E);
     ActiveState = 0;
     if (Pending == Resume::Event) {
       ActiveEntry = ActiveHead = 0;
       ++EventWakes;
-    } else {
+    } else if (Pending == Resume::Signal)
       ++SignalWakes;
-    }
+    else
+      ++TimeoutWakes;
     return 0;
   }
   if (Pending != Resume::None && ActiveState)

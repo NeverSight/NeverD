@@ -7281,7 +7281,7 @@ the next prepare.
 }
 ```
 
-Add `resume` only when this prepare reaches `schedule` in the
+Add `resume` only when this prepare reaches `schedule` or `schedule_timeout` in the
 [wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298).
 An `event` records a successful [autoremove wake](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)
 and restores the entry's self-links. A `signal` records a
@@ -7294,6 +7294,55 @@ model does not run another task, set signal bits, freeze the process or
 change the driver's condition. For a separate check before waiting, declare
 `driver_policy.need_resched` false only when the check observed no pending
 reschedule.
+
+#### Replay a timed wait
+
+A [timed wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L358-L388)
+uses the same task as `wait_event`. Omit `schedule_task` and pair each
+`schedule_timeout` call with a [delay record](#replay-driver-delays).
+The observed state must match the active wait entry.
+
+Run `guest_timed_wait` from `wait_event-O2.ko` as `core`. An event wakes
+the first wait with three ticks left. Its next wait expires, then the
+driver checks the condition and calls `finish_wait`. A separate exclusive
+wait receives a signal. The fixture returns 42 and leaves `jiffies` at 14.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_timed_wait",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "jiffies": 7,
+    "wait_event": {
+      "task": "0x60000000", "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 1, "resume": "event"},
+        {"state": 1, "resume": "timeout"},
+        {"state": 1},
+        {"state": 258, "resume": "signal"},
+        {"state": 258, "interrupted": true}
+      ]
+    },
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"ticks":2,"elapsed_ns":20},
+      {"op":"schedule_timeout","state":1,"timeout":3,"ticks":4,"elapsed_ns":40},
+      {"op":"schedule_timeout","state":258,"timeout":3,"ticks":1,"elapsed_ns":10}
+    ]
+  }
+}
+```
+
+Use `"resume":"timeout"` only when the timer expires. The remaining count
+must be zero. The task becomes runnable and its entry remains linked
+until the next prepare or finish. The guest evaluates its condition at
+the deadline, including the case that returns one tick for a true
+condition. A successful timer wake increments `wait_event.timeout_wakes`.
+The entry links, task state and tick counter change together.
 
 ### Manage a wait queue
 
@@ -8504,8 +8553,8 @@ for any observed 64-bit tick delta. These helpers replay the observed
 wake-up without delivering a signal or switching tasks.
 
 A direct `schedule_timeout` call also reads the state the driver stored
-in its task. Supply `schedule_task` for a single caller in a standalone
-module. Here the task starts at the first byte of the guest heap and
+in its task. A [timed wait loop](#replay-a-timed-wait) uses `wait_event`.
+For an unqueued single caller in a standalone module use `schedule_task`. Here the task starts at the first byte of the guest heap and
 the driver has stored `TASK_INTERRUPTIBLE` before calling the helper.
 
 ```json
