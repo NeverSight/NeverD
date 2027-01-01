@@ -1872,6 +1872,110 @@ TEST(X86SEHDisplay, AFilterCanWriteThroughThePointerItCompared) {
   }
 }
 
+static void addRecordWord(BinaryImage &Image, va_t Data, bool Backed) {
+  Segment Bytes;
+  Bytes.Name = ".data";
+  Bytes.VA = Data;
+  Bytes.Size = sizeof(uint32_t);
+  if (Backed)
+    Bytes.Data.resize(Bytes.Size);
+  Bytes.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Section Storage;
+  Storage.Name = Bytes.Name;
+  Storage.VA = Bytes.VA;
+  Storage.Flags = Bytes.Flags;
+  Storage.Size = Bytes.Size;
+  Image.Segments.push_back(std::move(Bytes));
+  Image.Sections.push_back(std::move(Storage));
+}
+
+TEST(X86SEHDisplay, AParentCanReadAScalarFromImageStorage) {
+  enum Change {
+    Read,
+    ModRM,
+    LastByte,
+    ReadOnly,
+    CrossEnd,
+    Missing,
+    Unmapped,
+    Executable,
+    UnreadableSection,
+    UnreadableSegment,
+    Duplicate,
+    PartialImport,
+    ViaRegister,
+    ThroughWord,
+    Segmented,
+    Count
+  };
+  constexpr va_t Data = kRData + 0x1000;
+  for (int I = Read; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.alignedLevel(0);
+    const auto Body = F.callForward();
+    va_t At = Data;
+    if (Edit == LastByte)
+      At += sizeof(uint32_t) - 1;
+    if (Edit == CrossEnd)
+      ++At;
+    if (Edit == Unmapped)
+      At += sizeof(uint32_t);
+    if (Edit == Executable)
+      At = kText;
+    const auto Load = F.here();
+    if (Edit == Segmented)
+      F.bytes({0x65});
+    if (Edit == Read)
+      F.bytes({0xa1}); // mov eax,[address]
+    else if (Edit == LastByte || Edit == PartialImport)
+      F.bytes({0x0f, 0xb6, 0x05}); // movzx eax,byte ptr [address]
+    else if (Edit == ViaRegister)
+      F.bytes({0xb8});
+    else
+      F.bytes({0x8b, 0x15}); // mov edx,[address]
+    emit32(F.Text, At);
+    if (Edit == ViaRegister)
+      F.bytes({0x8b, 0x10}); // mov edx,[eax]
+    if (Edit == ThroughWord)
+      F.bytes({0x8b, 0x02}); // mov eax,[edx]
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    addRecordWord(Image, Data, Edit != Missing);
+    if (Edit == ReadOnly) {
+      Image.Sections.back().Flags = SegmentFlags::Readable;
+      Image.Segments.back().Flags = SegmentFlags::Readable;
+    }
+    if (Edit == UnreadableSection)
+      Image.Sections.back().Flags = SegmentFlags::Writable;
+    if (Edit == UnreadableSegment)
+      Image.Segments.back().Flags = SegmentFlags::Writable;
+    if (Edit == Duplicate)
+      Image.Sections.push_back(Image.Sections.back());
+    if (Edit == PartialImport)
+      Image.Imports.emplace_back().IATAddr = Data;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Read || Edit == ModRM ||
+                                    Edit == LastByte || Edit == ReadOnly);
+    if (View)
+      for (const auto &Entry : View->FrameReads)
+        EXPECT_FALSE(llvm::is_contained(Entry.second, Load));
+  }
+}
+
 TEST(X86SEHDisplay, ALeafMayRecordTheByteButNotItsAddress) {
   enum Change {
     Record,
@@ -1940,22 +2044,9 @@ TEST(X86SEHDisplay, ALeafMayRecordTheByteButNotItsAddress) {
     F.bytes({0xc3});
     F.scope(-1, Filter, Handler);
     auto Image = F.build();
-    Segment Bytes;
-    Bytes.Name = ".data";
-    Bytes.VA = Data;
-    Bytes.Size = sizeof(uint32_t);
-    if (Edit != MissingBytes)
-      Bytes.Data.resize(Bytes.Size);
-    Bytes.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
-    Section Storage;
-    Storage.Name = Bytes.Name;
-    Storage.VA = Bytes.VA;
-    Storage.Flags = Bytes.Flags;
-    Storage.Size = Bytes.Size;
-    Image.Segments.push_back(std::move(Bytes));
-    Image.Sections.push_back(Storage);
+    addRecordWord(Image, Data, Edit != MissingBytes);
     if (Edit == Ambiguous)
-      Image.Sections.push_back(Storage);
+      Image.Sections.push_back(Image.Sections.back());
     if (Edit == ImportSlot)
       Image.Imports.emplace_back().IATAddr = Data;
     Decoder Dec;

@@ -27546,7 +27546,13 @@ filter takes two addresses and copies a modified byte from one local
 into the other. A call in the protected body copies the same byte before
 an operation that can fault. In both cases the leaf records the byte in
 writable image storage. Compare the whole result and the recorded byte
-after normal returns and faults at all three levels.
+after normal returns and faults at all three levels. The parent also
+returns the record and its local value together. Check the high word
+for zero on success and 207 after the filter has run.
+`X86SEHDisplay.AParentCanReadAScalarFromImageStorage` covers both
+absolute encodings, read-only data and an access ending at the last
+byte. It rejects an unreadable or ambiguous mapping, a crossing read,
+a partial import slot and a dereference through the loaded value.
 Another case reloads a local pointer for a byte store on each path and
 a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
 checks the recorded offsets of the pointer and its target. A partial

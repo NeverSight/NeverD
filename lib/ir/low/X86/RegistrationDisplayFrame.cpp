@@ -591,23 +591,25 @@ private:
     return Known;
   }
 
-  /// A direct store can carry its PE32 address through an instruction-local
-  /// copy and zero extension. Check the complete destination independently
-  /// of what the caller proves about the stored value.
-  bool storesToImage(const LowBlock &Block, const LowOp &Store,
+  /// A direct access can carry its PE32 address through an instruction-local
+  /// copy and zero extension. Check the complete range and its permissions
+  /// independently of the value being stored or read.
+  bool accessesImage(const LowBlock &Block, const LowOp &Op,
                      size_t &Work) const {
-    if (!Image || Store.Opcode != NdOp::STORE || Store.NumInputs != 2 ||
-        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-        Store.MemoryOrdering != NdMemoryOrdering::None)
+    const bool Write = Op.Opcode == NdOp::STORE;
+    if (!Image || (!Write && Op.Opcode != NdOp::LOAD) ||
+        Op.NumInputs != (Write ? 2 : 1) ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
       return false;
-    NdVar Value = Store.Inputs[0];
-    const LowOp *At = &Store;
+    NdVar Value = Op.Inputs[0];
+    const LowOp *At = &Op;
     const auto Unwrap = [&](NdOp Opcode) {
       if (At == Block.Ops.data())
         return false;
       --At;
-      if (At->Addr != Store.Addr || At->Opcode != Opcode ||
-          At->NumInputs != 1 || At->Output != Value || !Value.isTemp())
+      if (At->Addr != Op.Addr || At->Opcode != Opcode || At->NumInputs != 1 ||
+          At->Output != Value || !Value.isTemp())
         return false;
       Value = At->Inputs[0];
       return true;
@@ -622,8 +624,9 @@ private:
         return false;
     }
     const auto Address = registration_state::imageAddressConstant(Value);
+    const auto Size = Write ? Op.Inputs[1].Size : Op.Output.Size;
     return Address && registration_abi::hasSEHCallbackImageMemory(
-                          *Image, *Address, Store.Inputs[1].Size, true, Work);
+                          *Image, *Address, Size, Write, Work);
   }
 
   /// A private pointer installed before the first try level becomes active.
@@ -798,7 +801,7 @@ private:
           return false;
         const auto Bytes = Store ? Op.Inputs[1].Size : Out.Size;
         if (Store && V->Base == Scalar) {
-          if (!IsScalar(Op.Inputs[1]) || !storesToImage(Body, Op, Work))
+          if (!IsScalar(Op.Inputs[1]) || !accessesImage(Body, Op, Work))
             return false;
           continue;
         }
@@ -1032,7 +1035,7 @@ private:
                    !distanceOf(Op, Incoming))
           return false;
       }
-      if (Op.Opcode == NdOp::STORE && !storesToImage(Body, Op, Work))
+      if (Op.Opcode == NdOp::STORE && !accessesImage(Body, Op, Work))
         return false;
       note(Op, Incoming);
       for (const uint64_t R : {x86reg::RAX, x86reg::RCX, x86reg::RDX,
@@ -1662,10 +1665,11 @@ private:
               !(Size == Word && Store && Offset == -Word &&
                 Op.Inputs[1].isConst()))
             return false;
-        } else if (Store) {
-          if (!Op.Inputs[1].isConst() || !storesToImage(Block, Op, Work))
+        } else if (Store || !Incoming.count(Key)) {
+          if ((Store && !Op.Inputs[1].isConst()) ||
+              !accessesImage(Block, Op, Work))
             return false;
-        } else if (!Incoming.count(Key) || Incoming.at(Key) < 2 * Word ||
+        } else if (Incoming.at(Key) < 2 * Word ||
                    Incoming.at(Key) + Size >
                        limits::kMaxSourceCallBorrowedBytes)
           return false;

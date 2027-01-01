@@ -397,7 +397,7 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
          "touch 1122330b55668b88\nboth 118e334455a58b88\n"
          "two 1122330b55667788\nrecord 0\npair 11cf334455a57788\nrecord 207\n"
          "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
-         "207",
+         "207\nread 55667788\nread fault cf55a57788",
          Level,
          Machine::X86});
   }

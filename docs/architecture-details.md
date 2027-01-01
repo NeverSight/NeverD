@@ -33525,10 +33525,15 @@ filters, handlers and borrowed accesses. ECX cannot carry a pointer
 into a later use.
 
 The parent may initialize a writable image object with a constant and
-the leaf may store a scalar there. The instruction must identify the
-complete destination by its absolute PE32 address. After a load through
-EAX replaces AL, only that byte is available until the leaf defines
-more bytes. A store of EAX or a return still needs a full scalar.
+the leaf may store a scalar there. The parent may read from a readable
+image object, including the value recorded by the filter. Check the
+absolute PE32 address and permissions for the complete access. This
+establishes that the storage is separate from the private frame. It
+does not establish the value held there or where a loaded pointer leads.
+
+After a load through EAX replaces AL, only that byte is available until
+the leaf defines more bytes. A store of EAX or a return still needs a
+full scalar.
 
 Before activating the first scope, the installer can save the address
 of a local in a separate private word. The body and handlers can reload
