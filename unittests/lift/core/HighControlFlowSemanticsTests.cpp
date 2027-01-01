@@ -1409,6 +1409,85 @@ TEST(HighControlFlowSemantics, SharedCleanupKeepsBothLandingEntries) {
   EXPECT_FALSE(shareLandingPadCopies(Different));
 }
 
+TEST(HighControlFlowSemantics, ShareTheWholeIncomingExceptionAndSelector) {
+  MedVar Object, Kind;
+  Object.Kind = MedVar::EHException;
+  Object.Id = -1;
+  Object.Size = 8;
+  Kind.Kind = MedVar::EHSelector;
+  Kind.Id = -2;
+  Kind.Size = 8;
+  auto Seed = assign(0x1000, 1, 37);
+  Seed.Dst = HighExpr::makeVar(Object);
+  auto Tag = assign(0x1004, 2, 0);
+  Tag.Dst = HighExpr::makeVar(Kind);
+  Tag.Val = local(0);
+  auto Incoming = [](va_t At, int To, const MedVar &From) {
+    auto Copy = assign(At, To, 0);
+    Copy.IsPhiCopy = true;
+    Copy.Val = HighExpr::makeVar(From);
+    return Copy;
+  };
+  HighStmt Pad;
+  Pad.Kind = StmtKind::Block;
+  Pad.Addr = 0x1020;
+  HighFunc F;
+  F.Body = {
+      Seed,
+      Tag,
+      conditional(0x1008, 0x1020),
+      Incoming(0x1010, 1, Object),
+      Incoming(0x1010, 2, Kind),
+      jump(0x1010, 0x1030),
+      Pad,
+      Incoming(0x1024, 1, Object),
+      Incoming(0x1024, 2, Kind),
+      result(0x1030, HighExpr::makeBinop(NdOp::INT_SUB, local(1), local(2)))};
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse) {
+      std::swap(F.Body[3], F.Body[4]);
+      std::swap(F.Body[7], F.Body[8]);
+    }
+    auto After = F;
+    ASSERT_TRUE(shareLandingPadCopies(After));
+    EXPECT_FALSE(shareLandingPadCopies(After));
+    EXPECT_EQ(gotoTargets(After.Body), std::set<va_t>{0x1020});
+    EXPECT_EQ(llvm::count_if(After.Body,
+                             [](const HighStmt &S) { return S.IsPhiCopy; }),
+              2);
+    for (unsigned I : {3u, 4u, 5u})
+      EXPECT_EQ(After.Body[I].Addr, 0x1010u);
+    EXPECT_EQ(After.Body[6].Addr, 0x1020u);
+    for (uint64_t X : {0u, 1u, 7u}) {
+      EXPECT_EQ(execute(F, X, true), 37 - X);
+      EXPECT_EQ(execute(After, X, true), 37 - X);
+    }
+  }
+  // Equal suffixes alone do not justify entering the second pad.
+  auto Different = F;
+  Different.Body[7].Val = HighExpr::makeVar(Object);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[3].Dst = local(3);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[3].Addr = 0x100c;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[7].IsPhiCopy = false;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  std::swap(Different.Body[7], Different.Body[8]);
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body.insert(Different.Body.begin() + 8, assign(0x1024, 3, 10));
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+  Different = F;
+  Different.Body[5].GotoTarget = 0x1024;
+  EXPECT_FALSE(shareLandingPadCopies(Different));
+}
+
 TEST(HighControlFlowSemantics, DetachedReturnStaysAfterTheLastExit) {
   HighStmt Anchor;
   Anchor.Kind = StmtKind::Block;
