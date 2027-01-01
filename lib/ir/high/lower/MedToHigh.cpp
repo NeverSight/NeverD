@@ -2836,6 +2836,11 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   loopsForArmsJumpingBack(Func.Body, DispatcherEntries);
   loopsForNestedJumpsBack(Func.Body, DispatcherEntries);
   loopJumpsAsBreakAndContinue(Func.Body, DispatcherEntries);
+  // Stripping the epilogue can leave a shared return without a statement
+  // at the address where the unwinder resumes. Mark that entry before a
+  // return-tail fold can substitute the fallthrough path's result.
+  if (!DispatcherEntries.empty())
+    anchorDispatcherEntries(Func);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
   duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, DispatcherEntries);
