@@ -42,14 +42,33 @@ struct Fingerprint {
   bool Control;
 };
 
+struct APISymbol {
+  StringLiteral ID, Feature, Name, QualifiedName, Prefix;
+};
+
 #ifdef NEVERD_UNREAL_DATABASE
 #include "UnrealDatabase.inc"
 #else
 constexpr ArrayRef<VersionDefault> Defaults;
 constexpr ArrayRef<Fingerprint> Files;
+constexpr ArrayRef<APISymbol> APISymbols;
 #endif
 
 } // namespace
+
+std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
+                                                  StringRef Lane) {
+  for (const auto &Record : APISymbols) {
+    if (!Symbol.starts_with(Record.Prefix))
+      continue;
+    return json::Object{{"id", Record.ID.str()},
+                        {"feature", Record.Feature.str()},
+                        {"name", Record.Name.str()},
+                        {"qualified_name", Record.QualifiedName.str()},
+                        {"match", Lane.str()}};
+  }
+  return std::nullopt;
+}
 
 void inspectUnrealFingerprint(Report &Out) {
   const StringRef File = Out.data();

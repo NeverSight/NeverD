@@ -329,6 +329,8 @@ Error peImports(const COFFObjectFile &Obj, Report &Out,
     const uint32_t RVA = Import.IATAddr - Image.Base;
     Field Row{"pe.import." + hex(RVA), Import.Module + "!" + Import.Name,
               hex(RVA), "Import address table slot"};
+    if (auto Symbol = unrealSymbolEvidence(Import.Name, "import_prefix"))
+      Row.Evidence["unreal_symbol"] = std::move(*Symbol);
     peAddress(Out, Row, Sections, Image.Base, RVA, Image.getPointerSize());
     Out.add(std::move(Row));
   }
@@ -359,6 +361,12 @@ Error peExports(const COFFObjectFile &Obj, Report &Out,
               Names.empty() ? "Ordinal " + std::to_string(Export.Ordinal)
                             : std::move(Names),
               hex(Export.RVA), "Export address table entry"};
+    json::Array Symbols;
+    for (const auto &Name : Export.Names)
+      if (auto Symbol = unrealSymbolEvidence(Name, "export_prefix"))
+        Symbols.push_back(std::move(*Symbol));
+    if (!Symbols.empty())
+      Row.Evidence["unreal_symbols"] = std::move(Symbols);
     if (Export.Kind == PEExportKind::Forwarder)
       Row.Description = "Forwarded to " + Export.Forwarder;
     else if (Export.Kind == PEExportKind::Hole)

@@ -13,9 +13,20 @@ def load(root, name):
     return data
 
 
+def text(item, key):
+    value = item[key]
+    if (type(value) is not str or not value or len(value) > 512
+            or any(ord(char) < 0x20 or ord(char) > 0x7e or char in '"\\'
+                   for char in value)):
+        raise ValueError(f"invalid Unreal symbol {key}")
+    return value
+
+
 def generate(root):
     series = load(root, "serialization.json")["series"]
     files = load(root, "fingerprints.json")
+    symbols_path = root / "symbols.json"
+    symbols = load(root, "symbols.json") if symbols_path.exists() else {"functions": []}
     if not series or not files["files"]:
         raise ValueError("empty Unreal database")
     lines = ["// Generated from signatures/engines/unreal.",
@@ -47,7 +58,22 @@ def generate(root):
                 raise ValueError(f"invalid {kind} version")
             control = "true" if group == "controls" else "false"
             lines.append(f'  {{{size}ULL, "{digest}", "{blob}", "{kind}", "{version}", {control}}},')
-    return "\n".join(lines + ["};", ""])
+    lines += ["};"]
+    rows = []
+    seen.clear()
+    for item in symbols["functions"]:
+        values = [text(item, key) for key in
+                  ("id", "feature", "name", "qualified_name", "msvc_export_prefix")]
+        if values[0] in seen or not values[4].startswith("?"):
+            raise ValueError(f"invalid or repeated Unreal symbol {values[0]}")
+        seen.add(values[0])
+        rows.append('  {' + ', '.join(f'"{value}"' for value in values) + '},')
+    if not rows:
+        lines += ["constexpr ArrayRef<APISymbol> APISymbols;"]
+    else:
+        lines += ["constexpr APISymbol APISymbolData[] = {", *rows, "};",
+                  "constexpr ArrayRef<APISymbol> APISymbols(APISymbolData);"]
+    return "\n".join(lines + [""])
 
 
 if __name__ == "__main__":

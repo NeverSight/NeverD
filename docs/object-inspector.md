@@ -33,6 +33,13 @@ neverd objdump Example.dll --table=version --json
   the fixed file version with the release branch in a single version
   resource. A disagreement is a conflict. Numeric product strings alone
   cannot identify Unreal.
+- PE import rows can carry `evidence.unreal_symbol`, and export rows can
+  carry `evidence.unreal_symbols`, when a decorated name begins with a
+  catalogued MSVC class/name prefix from the Unreal symbol table. An
+  `import_prefix` match proves only that this module references the symbol
+  through its import table. An `export_prefix` match proves only that the
+  module publishes that name. Neither result locates an implementation in a
+  stripped binary, chooses an ABI, or creates a machine-code pattern.
 
 Initialize the pinned `signatures` submodule before configuring CMake to
 embed its tables in the inspector. Reconfigure after initializing a missing

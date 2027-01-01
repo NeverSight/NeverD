@@ -185,6 +185,65 @@ TEST_F(ObjectInspector, UnrealModuleRequiresConsistentVersionEvidence) {
   Check("5.2.1", "");
 }
 
+TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  const auto Manifest = query("Build.version", json::Object{});
+  const auto *Summary = Manifest.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const bool Database = Summary->getBoolean("unreal_database").value_or(false);
+  write("import.dll", test::unrealImportPE());
+  const auto Page = query("import.dll", json::Object{{"table", "imports"}});
+  ASSERT_EQ(Page.getString("status"), "ok");
+  ASSERT_GE(Page.getArray("rows")->size(), 1u);
+  const auto &Import = row(Page);
+  EXPECT_EQ(Import.getString("name"),
+            "UE5Mock.dll!?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z");
+  const auto *Evidence = Import.getObject("evidence");
+  if (!Database) {
+    EXPECT_EQ(Evidence, nullptr);
+    return;
+  }
+  ASSERT_NE(Evidence, nullptr);
+  const auto *Symbol = Evidence->getObject("unreal_symbol");
+  ASSERT_NE(Symbol, nullptr);
+  EXPECT_EQ(Symbol->getString("id"), "uobject_process_event");
+  EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
+  EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
+  EXPECT_EQ(Symbol->getString("match"), "import_prefix");
+}
+
+TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  const auto Manifest = query("Build.version", json::Object{});
+  const auto *Summary = Manifest.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const bool Database = Summary->getBoolean("unreal_database").value_or(false);
+  write("export.dll", test::unrealExportPE());
+  const auto Page = query("export.dll", json::Object{{"table", "exports"}});
+  ASSERT_EQ(Page.getString("status"), "ok");
+  ASSERT_GE(Page.getArray("rows")->size(), 1u);
+  const auto &Export = row(Page);
+  EXPECT_EQ(Export.getString("name"),
+            "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z");
+  const auto *Evidence = Export.getObject("evidence");
+  if (!Database) {
+    EXPECT_EQ(Evidence, nullptr);
+    return;
+  }
+  ASSERT_NE(Evidence, nullptr);
+  const auto *Symbols = Evidence->getArray("unreal_symbols");
+  ASSERT_NE(Symbols, nullptr);
+  ASSERT_EQ(Symbols->size(), 1u);
+  const auto *Symbol = Symbols->front().getAsObject();
+  ASSERT_NE(Symbol, nullptr);
+  EXPECT_EQ(Symbol->getString("id"), "uobject_process_event");
+  EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
+  EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
+  EXPECT_EQ(Symbol->getString("match"), "export_prefix");
+}
+
 // A PE image's resources, as llvm-rc compiles them and lld-link links them:
 // the resource tree, and the text of its version information, string
 // tables, message table and manifest.
