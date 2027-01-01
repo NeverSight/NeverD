@@ -83,7 +83,10 @@ by `__sw_hweight64`. The output shows the low and high words separately.
   Linux setup header, high-load flag and boot protocol 2.08 or later. The
   protected payload's own offset and length select the ELF stream. Physical
   entry addresses are translated using the loaded segments and executable
-  section evidence.
+  section evidence. A single executable segment may also map read-only
+  data. On i386 and x86-64, padding and data-pointer scans check the code
+  section and skip ranges already claimed by function symbols, import
+  stubs or unwind records.
 * [Unified Kernel Images](https://uapi-group.org/specifications/specs/unified_kernel_image/)
   can supply a single file-backed `.linux` section. The loader validates
   its bounds and the inner architecture. It also accepts an
