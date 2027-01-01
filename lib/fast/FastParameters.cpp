@@ -797,6 +797,13 @@ bool ParameterReads::usesOnlyLowBytes(uint32_t Cell, unsigned Bytes,
         Safe = N.B == Id && From < 64;
         return Safe ? Masks.lookup({Id, From}) & Width : 0;
       }
+      if (N.Kind == ValueKind::Load) {
+        // The input can affect a load only through its address. Check
+        // every address bit, even if the caller keeps just one data bit.
+        if (Self(Self, N.A, Depth + 1))
+          Safe = false;
+        return 0;
+      }
       if (N.Kind != ValueKind::Operation) {
         Safe = false;
         return 0;

@@ -2460,6 +2460,47 @@ TEST(FastPrototype, KernelNarrowInputFollowsAWordCopyToALaterTest) {
   expectHas(Shift, "wide_test", {"wide_test(uint32_t "});
 }
 
+TEST(FastPrototype, KernelLookupChecksTheAddressBeforeTheLoadedBits) {
+  constexpr va_t Entry = 0x401000;
+  const auto Decode = [&](uint32_t Mask, bool Indirect) {
+    uint8_t Code[20]{};
+    size_t Offset = 0;
+    // eor w8,w0,w2; and w8,w8,#mask
+    // ldrb w8,[x1,x8]; and w0,w8,#1, or
+    // ldr x8,[x1,x8,lsl #3]; ldrb w0,[x8]
+    for (uint32_t Word :
+         {0x4a020008u, Mask, Indirect ? 0xf8687828u : 0x38686828u,
+          Indirect ? 0x39400100u : 0x12000100u, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Entry;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    types::BTFScalarDefinition D;
+    D.Result = {4, false, false};
+    D.Parameters = {{{1, false, false}, "index"},
+                    {{8, false, true}, "table"},
+                    {{4, false, false}, "key"}};
+    Kernel->ScalarDefinitions.emplace_back(Entry, std::move(D));
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    return fasttest::decompile(Image, {{Entry, "lookup"}});
+  };
+  for (bool Indirect : {false, true}) {
+    const auto Byte = Decode(0x12001d08, Indirect); // and w8,w8,#0xff
+    expectHas(Byte, "lookup", {"lookup(uint8_t ", "/* index */"});
+    const auto Wide = Decode(0x12002108, Indirect); // and w8,w8,#0x1ff
+    expectHas(Wide, "lookup", {"/* index */"});
+    EXPECT_EQ(Wide.find("lookup(uint8_t "), std::string::npos) << Wide;
+  }
+}
+
 TEST(FastPrototype, KernelCallReplacesANarrowInputBeforeTheReturn) {
   constexpr va_t Entry = 0x401000, Allocate = Entry + 28;
   const auto Decode = [&](uint32_t Guard, uint32_t Scale, uint32_t Empty) {

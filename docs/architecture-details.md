@@ -32647,6 +32647,10 @@ argument and leave a pointer in the same register. Check the inputs to
 the call before dropping the old register value. Keep tracking saved
 copies and values that bypass the call. A checked CFI forwarder shares
 the corrected width when both entries use the same declaration.
+When an index selects a table entry, all address bits matter even if a
+later instruction tests just one bit of the value loaded. The index can
+keep its declared width when masking before the load removes all
+dependence on its incoming high bits.
 
 In kernels with inline KCFI checks, the word before a function can hold
 a type identifier. Match
