@@ -383,6 +383,125 @@ TEST(MedParameterEntry, AStackArgumentCanAdvanceInItsIncomingSlot) {
   }
 }
 
+TEST(MedParameterEntry, AnIndexedByteScanCanStartAtASpilledParameter) {
+  enum Case {
+    Plain,
+    Views,
+    Unsigned,
+    Reversed,
+    WideRead,
+    OtherSlot,
+    OtherStep,
+    OtherSeed,
+    Overlap,
+    Clobber,
+    UnknownWrite,
+    Observed,
+    DifferentIndex,
+    WiderField,
+    IndependentCall,
+    Redefined,
+    Exceptional,
+    Shifted
+  };
+  for (auto Mode :
+       {Plain, Views, Unsigned, Reversed, WideRead, OtherSlot, OtherStep,
+        OtherSeed, Overlap, Clobber, UnknownWrite, Observed, DifferentIndex,
+        WiderField, IndependentCall, Redefined, Exceptional, Shifted}) {
+    SCOPED_TRACE(Mode);
+    constexpr auto A = Arch::X64;
+    const auto &TRI = getTargetRegInfo(A);
+    MedVar P;
+    P.Id = 0;
+    P.Kind = MedVar::Param;
+    P.Size = 8;
+    P.TheArch = A;
+    P.RegOff = TRI.IntParamRegs.front();
+    auto SP = P;
+    SP.Id = 1;
+    SP.Kind = MedVar::Reg;
+    SP.RegOff = TRI.StackPointer;
+    auto Incoming = P;
+    Incoming.Id = 2;
+    Incoming.Kind = MedVar::Reg;
+    Incoming.SSAVer = Mode == Redefined;
+    MedFunc F;
+    F.Params = {P};
+    F.Blocks.resize(4);
+    for (int I = 0; I != 4; ++I)
+      F.Blocks[I].Id = I;
+    auto Edge = [&](int From, int To) {
+      F.Blocks[From].Succs.push_back(To);
+      F.Blocks[To].Preds.push_back(From);
+    };
+    Edge(0, 1);
+    Edge(1, 2);
+    Edge(2, 1);
+    Edge(1, 3);
+    if (Mode == Exceptional)
+      F.Blocks[1].ExceptionalPreds.emplace_back();
+    int Block = 0, NextId = 10;
+    auto Op = [&](NdOp Code, std::initializer_list<MedVar> Args,
+                  uint16_t Size = 8) {
+      auto &O = F.Blocks[Block].Ops.emplace_back();
+      O.Opcode = Code;
+      if (Size) {
+        O.Output.Id = NextId++;
+        O.Output.Size = Size;
+        O.Output.Kind = MedVar::Temp;
+        O.Output.TheArch = A;
+      }
+      for (const auto &V : Args)
+        O.addInput(V);
+      return O.Output;
+    };
+    auto Slot = [&](int Offset) {
+      return Op(NdOp::INT_ADD, {SP, MedVar::makeConst(Offset, 8)});
+    };
+    auto Constant = [](unsigned V) { return MedVar::makeConst(V, 4); };
+    Op(NdOp::STORE, {Slot(-32), Incoming}, 0);
+    Op(NdOp::STORE, {Slot(-16), Constant(Mode == OtherSeed)}, 0);
+    if (Mode == Overlap)
+      Op(NdOp::STORE, {Slot(-28), Constant(1)}, 0);
+    if (Mode == Clobber)
+      Op(NdOp::CALL, {MedVar::makeConst(0x1000, 8)});
+    Block = 1;
+    if (Mode == UnknownWrite)
+      Op(NdOp::STORE, {Incoming, Constant(0)}, 0);
+    auto I = Op(NdOp::LOAD, {Slot(-16)}, 4);
+    if (Mode == Views)
+      I = Op(NdOp::SUBBYTES, {Op(NdOp::INT_ZEXT, {I}), Constant(0)}, 4);
+    auto Index = Op(Mode == Unsigned ? NdOp::INT_ZEXT : NdOp::INT_SEXT, {I});
+    if (Mode == Shifted)
+      Index = Op(NdOp::INT_LEFT, {Index, Constant(1)});
+    auto Base = Op(NdOp::LOAD, {Slot(Mode == OtherSlot ? -40 : -32)});
+    if (Mode == Reversed)
+      std::swap(Index, Base);
+    auto Address = Op(NdOp::INT_ADD, {Base, Index});
+    Op(NdOp::LOAD, {Address}, Mode == WideRead ? 2 : 1);
+    F.Blocks[Block].Ops.back().SourceObserved = Mode == Observed;
+    if (Mode == WiderField)
+      Op(NdOp::LOAD, {Op(NdOp::INT_ADD, {Base, MedVar::makeConst(4, 8)})}, 4);
+    Block = 2;
+    if (Mode == IndependentCall)
+      Op(NdOp::CALL, {MedVar::makeConst(0x2000, 8)});
+    auto Old = Op(NdOp::LOAD, {Slot(Mode == DifferentIndex ? -12 : -16)}, 4);
+    auto Step =
+        Op(NdOp::INT_ADD, {Old, Constant(Mode == OtherStep ? 2 : 1)}, 4);
+    Op(NdOp::STORE, {Slot(-16), Step}, 0);
+    refreshInferredMedParameters(F, A);
+    ASSERT_EQ(F.TypedParams.size(), 1u);
+    const auto &T = F.TypedParams.front().Type;
+    ASSERT_TRUE(T);
+    EXPECT_EQ(T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                  T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1,
+              Mode == Plain || Mode == Views || Mode == Unsigned ||
+                  Mode == Reversed || Mode == IndependentCall);
+    EXPECT_EQ(F.Params.front(), P);
+    EXPECT_EQ(F.Blocks[2].Ops.back().Opcode, NdOp::STORE);
+  }
+}
+
 TEST(MedParameterEntry, AWordReadBackThroughAnIntegerUpdateHasOneElementType) {
   for (auto A : {Arch::X86, Arch::X64})
     for (uint16_t Width : {1, 2, 4, 8})
