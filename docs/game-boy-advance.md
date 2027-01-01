@@ -39,6 +39,16 @@ can override data reads at `0x080000c4` through `0x080000c9`. The file bytes
 remain available for inspection and instruction decoding. A read overlapping
 those bytes cannot establish a constant or prove a branch destination.
 
+## ARM7TDMI memory transfers
+
+For a single `LDR` or `LDRH`, the ARM7TDMI reads an aligned word or halfword,
+zero-extends it and rotates the 32-bit result right by eight bits per byte
+of displacement. For example, reading a word at `0x080000c1` reads bytes
+`0x080000c0` through `0x080000c3` and rotates by eight. `STR` and `STRH`
+round the bus address down without rotating the stored value. Base register
+writeback uses the original address calculation. Byte transfers are unchanged.
+See [GBATEK, Mis-aligned Memory Accesses](https://rust-console.github.io/gbatek-gbaonly/).
+
 ## Device accesses
 
 For a recognized cartridge or multiboot image, both C backends and the fast

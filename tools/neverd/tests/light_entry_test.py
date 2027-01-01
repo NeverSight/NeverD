@@ -179,6 +179,22 @@ class LightEntry(unittest.TestCase):
         self.check_thumb_function(image, entry)
         self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
 
+    def test_cartridge_rotates_aligned_words(self):
+        # ldr r0,[pc,#-23] names 0x080000c1. Its bus access stops before
+        # the GPIO port at 0x080000c4, then r0 rotates right by eight.
+        image = self.root / "rotate.gba"
+        data = cartridge(bytes.fromhex("17001fe5 1eff2fe1"))
+        data[0xc0:0xc8] = bytes.fromhex("4c4d4e4f 50515253")
+        image.write_bytes(data)
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"return 0x4c4f4e4d;", text.lower())
+                self.assertNotIn(b"volatile", text)
+
     def test_cartridge_device_accesses_stay_observable(self):
         # Compare two samples, discard a read, or write twice and read
         # back. Each function ends in bx lr and a literal pool word.
@@ -208,6 +224,31 @@ class LightEntry(unittest.TestCase):
                     self.assertEqual(status, 0)
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
+
+    def test_cartridge_rounds_only_the_bus_address(self):
+        image = self.root / "align.gba"
+        cases = (
+            # Thumb ldrh at an odd address and ARM strh at the same byte.
+            ("01208fe2 12ff2fe1 014b1888 7047c046", 0x040000a1, 16),
+            ("08309fe5 b000c3e1 0600b0e3 1eff2fe1", 0x040000a1, 16),
+            # str r0,[r3,#2]! accesses the word at r3 and writes r3+2 to r3.
+            ("08309fe5 0200a3e5 0300a0e1 1eff2fe1", 0x040000a0, 32),
+        )
+        for body, base, width in cases:
+            image.write_bytes(cartridge(bytes.fromhex(body) + base.to_bytes(4, "little")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(body=body, args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0)
+                    self.assertNotIn(b"not-decompiled", text)
+                    accesses = [line.lower() for line in text.splitlines() if b"volatile" in line]
+                    self.assertEqual(len(accesses), 1, text)
+                    self.assertIn(b"0x40000a0", accesses[0])
+                    self.assertIn(f"int{width}_t".encode(), accesses[0])
+                    if width == 32:
+                        self.assertIn(b"return 0x40000a2;", text.lower())
 
     def test_cartridge_io_does_not_prove_a_call_target(self):
         # ldr r3, [pc, #-20] reads the GPIO port, then bx r3. The file

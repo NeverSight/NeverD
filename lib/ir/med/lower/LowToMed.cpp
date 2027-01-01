@@ -6995,6 +6995,10 @@ LowToMedConverter::convertFunction(const LowFunc &SourceLow, Arch TheArch,
         (Image && isPowerPC64ELFv2(TheArch) && Fmt == BinaryFormat::ELF))
       recoverPPC64ELFCalls(Func, Image, PPC64Calls, isPowerPC64ELFv1(TheArch));
     debugVerifyMedFunc(Func, "buildSsa");
+    if (TheArch == Arch::ARM && Image && Image->ARMGameBoyAdvance) {
+      resolveARM7Memory(Func);
+      debugVerifyMedFunc(Func, "resolveARM7Memory");
+    }
     if (isMIPS(TheArch))
       requireMIPSSourceAccumulators(Func);
     if (RequireMIPSReturnProof) {

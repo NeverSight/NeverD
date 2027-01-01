@@ -50,6 +50,36 @@ llvm::Expected<BinaryImage> loadCartridge(llvm::ArrayRef<uint8_t> Bytes) {
        "homebrew.bin"});
 }
 
+TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Check = [&](bool Rotate) {
+    constexpr uint8_t Bytes[] = {0x00, 0x00, 0x91, 0xe5}; // ldr r0,[r1]
+    DecodedInsn Insn{};
+    ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Image->Entry, Insn), 4);
+    std::vector<LowOp> Ops;
+    Dec.liftToLow(Insn, Ops);
+    unsigned Loads = 0;
+    bool Right = false;
+    for (const auto &Op : Ops) {
+      Loads += Op.Opcode == NdOp::LOAD;
+      Right |= Op.Opcode == NdOp::INT_RIGHT;
+    }
+    EXPECT_EQ(Loads, 1u);
+    EXPECT_EQ(Right, Rotate);
+  };
+  Check(true);
+  for (bool Cartridge : {false, true}) {
+    Image->ARMGameBoyAdvance = Cartridge;
+    ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
+    Check(Cartridge);
+  }
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::ARM));
+  Check(false);
+}
+
 TEST(GameBoyAdvancePipeline, ExchangeNeedsASameBlockConstant) {
   for (uint32_t Producer : {0xe59f3000u,    // ldr r3,[pc]
                             0xe28f3009u,    // adr r3,0x080000e1

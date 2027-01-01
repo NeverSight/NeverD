@@ -39,6 +39,10 @@ public:
   /// The high half of an address that the instruction being lifted adds.
   const std::optional<NdVar> &movedHighHalf() const { return MovedHighHalf; }
 
+  /// The ARM7TDMI aligns word and halfword transfers on the bus.
+  void setARM7DataAccesses(bool Enabled) { ARM7DataAccesses = Enabled; }
+  bool usesARM7DataAccesses() const { return ARM7DataAccesses; }
+
   void setStrict(bool S) { Strict = S; }
   bool isStrict() const { return Strict; }
 
@@ -190,6 +194,7 @@ private:
   InstructionMode SourceMode = InstructionMode::Default;
   bool Strict = true;
   bool MovesNumbers = false;
+  bool ARM7DataAccesses = false;
   std::optional<NdVar> MovedHighHalf;
 };
 
