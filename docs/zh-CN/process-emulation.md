@@ -75,7 +75,7 @@ OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 
 
 初始栈含对齐的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、页大小和身份值。模型 PID/TID/UID/GID 均为 1000。为保证可复现，`AT_RANDOM` 是输入 SHA-256 的前 16 字节；这是确定性的模型策略，不是加密熵。x64 上 `AT_HWCAP` 是受检用户处理器的 CPUID 叶 1 EDX，与 Linux 的报告方式一致；`AT_HWCAP2` 及 AArch64 的值为 0。没有 vDSO。
 
-已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
+已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mremap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
 
 另外实现了 `set_tid_address`、`set_robust_list`、`getrlimit`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。
 
@@ -98,6 +98,10 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 匿名内存服务与映像、栈共用进程地址空间和物理内存预算。`mmap` 接受 `MAP_PRIVATE | MAP_ANONYMOUS`，可附加 `MAP_FIXED` 以及 Linux 对私有映射忽略的 `MAP_DENYWRITE`、`MAP_NORESERVE`，权限为普通 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可读的 RWX。空闲且页对齐的提示地址会被采用；否则从 `0x100000000` 起、再从最低用户地址起查找空隙，并保留栈保护区。这是确定性布局，不模拟 Linux ASLR。新页独立分配并清零；部分解除映射能回收未被固定的页。CPU 投影或仍持有的 backing view 可以将已退役分配的生命周期延长到自身释放时。
 
 长度向上取整到页。`munmap` 允许空洞和重复移除；`mprotect` 遇到空洞前会修改已映射前缀，然后返回 `ENOMEM`。`PROT_NONE` 保留分配和字节，但禁止来宾访问。原始 `brk` 成功时返回请求的字节边界，失败时返回旧边界，不采用 libc 包装器的零／负一约定。初始 break 是页对齐的映像末尾。增长受其他映射与内存预算限制；收缩保留剩余部分页中的字节。受支持子集的规则与错误优先级遵循 Linux 的[映射](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)和[保护](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)服务。
+
+[Linux 的 `mremap`](https://github.com/torvalds/linux/blob/v6.12/mm/mremap.c) 可以调整进程自己分配的私有匿名页，长度按来宾页大小向上取整。原地增长时保留已有字节，新增页为零。后方已有映射时，增长需要 `MREMAP_MAYMOVE`，否则返回 `ENOMEM`。使用 `MREMAP_FIXED` 或 `MREMAP_DONTUNMAP` 都必须同时设置 `MREMAP_MAYMOVE`。前者要求目标按页对齐且与源区不重叠，可替换已有私有匿名页。后者要求新旧长度一致，旧地址保留原权限并映射到新的零页。
+
+移动保留物理页、权限、匿名名称和 KSM 合并资格。模型先为增长部分或旧地址的零页预留内存，再移除原映射。若预留会超出进程预算，调用会返回 `ENOMEM`。复制共享映射、移动程序堆边界、覆盖设备或映像页、跨越不同名称或合并策略的区间都超出当前支持范围。[API 28 的 Bionic 包装函数](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/mremap.cpp) 会先检查申请大小，只在设置 `MREMAP_FIXED` 时读取可选目标地址。
 
 `MAP_FIXED` 先对超出用户范围的区间返回 `ENOMEM`，再对未对齐地址返回 `EINVAL`、对低于 `0x10000` 的地址返回 `EPERM`，所有其他检查通过后才替换该处原有映射。被替换的页在内存预算中按已释放计算；替换后仍超出预算时返回 `ENOMEM` 并保留这些页，与 Linux 地址空间限额拒绝时一样。若随后分配新页失败，该范围将保持未映射。替换栈、栈保护区、设备或 GPU 对象会停止。`linux_files` 中文件的私有映射在建立时复制其字节：文件末尾之前是文件内容，最后一页其余部分为零，完全越过文件末尾的页不可访问，之后无论设置何种保护都保持不可访问（Linux 在访问时发出 SIGBUS）；`MAP_FIXED` 和 `munmap` 会替换这些页，dynamic linker 先映射库的整个范围再逐段覆盖时正是如此。未对齐的偏移在查找描述符之前就返回 `EINVAL`。放置之后，最后一页越过最大文件偏移时返回 `EOVERFLOW`；随后文件必须可读，因此声明为管道的输出流返回 `EACCES`，声明为管道的输入流、目录、epoll 和进程描述符没有映射操作（`ENODEV`）。映射可写的内存文件、设备、proc 文件、套接字或未声明的标准流会停止，对文件页执行 `madvise(MADV_DONTNEED)` 也会停止。`pread64` 按偏移读取而不移动游标：负偏移返回 `EINVAL`，管道返回 `ESPIPE`，目录返回 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父进程成为该任务的跟踪者，只成功一次，之后返回 `EPERM`，与未在调试器下启动的程序相同；被跟踪任务之后的信号停止要等待跟踪者，而跟踪者未建模，因此向它投递 SIGKILL 以外的信号会停止。其他 ptrace 请求会停止。参见 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 和 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 实现。
 

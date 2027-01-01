@@ -209,7 +209,7 @@ Implemented calls include `write`, `writev`, `readv`, `pread64`, `pwrite64`,
 `preadv`, `pwritev`, zero-flag `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`, `getgroups`,
 `getpgid`, `getsid`, x64 `getpgrp`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
+`mmap`, `mremap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
 `set_tid_address`, `set_robust_list`, `get_robust_list`, `getrlimit`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
@@ -768,6 +768,25 @@ and the memory budget; shrinking preserves bytes in its remaining partial page.
 Rules and error precedence for the supported subset follow the Linux
 [mapping](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) and
 [protection](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c) services.
+
+The [Linux `mremap` service](https://github.com/torvalds/linux/blob/v6.12/mm/mremap.c)
+resizes a range of owned private anonymous pages. Lengths round to the guest
+page size. Growth in place preserves the bytes and zeroes the added pages.
+If the next pages are occupied, growth needs `MREMAP_MAYMOVE` or fails with
+`ENOMEM`. `MREMAP_FIXED` requires `MREMAP_MAYMOVE` and a disjoint, page-aligned
+destination. It can replace private anonymous pages. `MREMAP_DONTUNMAP`
+also requires `MREMAP_MAYMOVE` and equal lengths. The original address
+then reads as fresh zeroed memory, subject to the same permissions.
+
+A move retains the physical pages, protection, anonymous name and KSM
+eligibility. The model reserves growth or replacement zero pages before
+retiring mappings. It can return `ENOMEM` if that reservation would exceed
+the process budget. It does not duplicate shared mappings, move the
+program break, replace device or image pages, or combine differently
+named or advised regions. These requests stop as unsupported. The
+[API 28 Bionic wrapper](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/mremap.cpp)
+checks the allocation size before calling the shared service and reads
+the optional destination only for `MREMAP_FIXED`.
 
 `MAP_FIXED` refuses a range past the user limit with `ENOMEM`, then an
 unaligned address with `EINVAL` and one below `0x10000` with `EPERM`, and

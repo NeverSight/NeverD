@@ -334,6 +334,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
                             Mapped.AccessError, Result);
     }
     return Memory.handle(Kind, Event, Result);
+  case ServiceKind::Mremap:
   case ServiceKind::Mprotect:
   case ServiceKind::Munmap:
   case ServiceKind::Madvise:

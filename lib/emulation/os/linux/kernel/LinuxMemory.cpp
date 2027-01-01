@@ -113,8 +113,8 @@ void LinuxMemory::setAllocationOwnership(uint64_t Address, uint64_t Size,
   }
 }
 
-llvm::Expected<bool> LinuxMemory::mapPages(uint64_t Address, uint64_t Size,
-                                           unsigned Permissions) {
+llvm::Expected<bool>
+LinuxMemory::allocatePages(uint64_t Size, std::vector<MemorySlice> &Pages) {
   auto RAM = Space.physicalMemory();
   if (Space.mappedBytes() > Limit || Size > Limit - Space.mappedBytes() ||
       RAM->allocatedBytes() > Limit || Size > Limit - RAM->allocatedBytes())
@@ -122,7 +122,6 @@ llvm::Expected<bool> LinuxMemory::mapPages(uint64_t Address, uint64_t Size,
   // Each anonymous page has an independent allocation lifetime. A partial
   // munmap must not retain the entire original mmap allocation. Allocate all
   // owners before publishing mappings; predictable shortage has no effects.
-  std::vector<std::shared_ptr<MemoryRegion>> Pages;
   Pages.reserve(Size / PageSize);
   for (uint64_t Offset = 0; Offset < Size; Offset += PageSize) {
     auto Region = RAM->allocate(PageSize);
@@ -133,19 +132,35 @@ llvm::Expected<bool> LinuxMemory::mapPages(uint64_t Address, uint64_t Size,
       llvm::consumeError(std::move(E));
       return false;
     }
-    Pages.push_back(std::move(*Region));
+    Pages.push_back({std::move(*Region), 0, PageSize});
   }
+  return true;
+}
+
+llvm::Error LinuxMemory::publishPages(uint64_t Address, unsigned Permissions,
+                                      llvm::ArrayRef<MemorySlice> Pages) {
   uint64_t Mapped = 0;
-  for (auto &Page : Pages) {
-    if (auto E =
-            Space.mapRegion(Address + Mapped, Page, 0, PageSize, Permissions)) {
+  for (const auto &Page : Pages) {
+    if (auto E = Space.mapRegion(Address + Mapped, Page.Region, Page.Offset,
+                                 Page.Size, Permissions)) {
       if (Mapped)
         E = llvm::joinErrors(std::move(E), Space.unmap(Address, Mapped));
       return std::move(E);
     }
-    Mapped += PageSize;
+    Mapped += Page.Size;
   }
-  setAllocationOwnership(Address, Size, true);
+  setAllocationOwnership(Address, Mapped, true);
+  return llvm::Error::success();
+}
+
+llvm::Expected<bool> LinuxMemory::mapPages(uint64_t Address, uint64_t Size,
+                                           unsigned Permissions) {
+  std::vector<MemorySlice> Pages;
+  auto Ready = allocatePages(Size, Pages);
+  if (!Ready || !*Ready)
+    return Ready;
+  if (auto E = publishPages(Address, Permissions, Pages))
+    return std::move(E);
   return true;
 }
 llvm::Expected<bool> LinuxMemory::unmapPages(uint64_t Address, uint64_t Size) {
@@ -443,6 +458,8 @@ LinuxMemory::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
             (MapPrivate | MapAnonymous))
       return UnsupportedProtection();
     return mapAnonymous(Event, Result);
+  case ServiceKind::Mremap:
+    return remap(Event, Result);
   case ServiceKind::Mprotect:
     if (!supportedProtection(Event.Arguments[2]))
       return UnsupportedProtection();

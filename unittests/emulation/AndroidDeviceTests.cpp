@@ -34,6 +34,26 @@ protected:
   }
 };
 
+TEST_P(AndroidDevices, RemapUsesSharedPagesThroughSyscallsAndBionic) {
+  selectFixture("remap");
+  Options.LinuxFiles.reset();
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && Arch != GuestArchitecture::AArch64)
+      continue;
+    SCOPED_TRACE(Page);
+    Options.LinuxKernel.emplace().PageSize = Page;
+    for (unsigned Route : {0u, 1u, 2u}) {
+      SCOPED_TRACE(Route);
+      auto R = run("remap_pages", {Route});
+      ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+      ASSERT_EQ(R.ReturnValue, 0u);
+      EXPECT_EQ(std::any_of(R.NativeCalls.begin(), R.NativeCalls.end(),
+                            [](const auto &C) { return C.Name == "mremap"; }),
+                Route == 2);
+    }
+  }
+}
+
 TEST_P(AndroidDevices, PageQueriesMatchGuestMemoryAndPipeGeometry) {
   selectFixture("pages");
   for (uint32_t Page : {4096u, 16384u, 65536u}) {

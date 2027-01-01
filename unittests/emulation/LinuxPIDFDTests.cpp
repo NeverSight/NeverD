@@ -200,6 +200,20 @@ TEST(LinuxGuestPages, ChecksKernelAndDependentInputsTogether) {
             std::string::npos);
 }
 
+TEST_P(LinuxPIDFDProcess, RemapResizesAndRelocatesGuestPages) {
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
+      continue;
+    SCOPED_TRACE(Page);
+    Options.LinuxKernel.emplace().PageSize = Page;
+    for (auto Opt : {"O0", "O2"}) {
+      auto R = run('r', Opt, 0, "remap");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u) << Opt;
+    }
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, GuestPageSizeReachesStackMappingsAndDescriptors) {
   for (uint32_t Page : {4096u, 16384u, 65536u}) {
     if (Page != 4096 && GetParam().ISA != GuestArchitecture::AArch64)
