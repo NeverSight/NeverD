@@ -21,8 +21,34 @@ namespace neverd {
 namespace {
 
 template <typename Iterator> void sortIfNeeded(Iterator Begin, Iterator End) {
-  if (!std::is_sorted(Begin, End))
-    std::sort(Begin, End);
+  const auto Break = std::is_sorted_until(Begin, End);
+  if (Break == End)
+    return;
+
+  // One ordered directory often supplies more entries than all other
+  // sources together. Such a run must include the middle. Look outwards
+  // from there instead of walking all the runs of an unordered table.
+  const auto Middle = Begin + (End - Begin) / 2;
+  auto First = Begin;
+  auto Last = Break;
+  if (Break <= Middle) {
+    First = Middle;
+    while (First != Break && !(*First < *std::prev(First)))
+      --First;
+    Last = std::is_sorted_until(Middle, End);
+    if (Last - First <= Middle - Begin) {
+      std::sort(Begin, End);
+      return;
+    }
+  }
+  if (First != Begin) {
+    std::sort(Begin, First);
+    std::inplace_merge(Begin, First, Last);
+  }
+  if (Last != End) {
+    std::sort(Last, End);
+    std::inplace_merge(Begin, Last, End);
+  }
 }
 
 void sortUnique(std::vector<va_t> &Addresses) {
