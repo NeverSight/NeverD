@@ -172,6 +172,138 @@ public:
     return true;
   }
 
+  // A final call can occur both on the early path and after the
+  // fallthrough work. Keep that work in its own arm and have both
+  // paths return the value of the very same call. Only the private
+  // destination of the call may differ.
+  bool shareFinalCall(std::vector<HighStmt> &Body) {
+    auto Low = [](const ExprPtr &E) {
+      if (E && E->Kind == ExprKind::BinOp && E->Op == NdOp::SUBBYTES &&
+          E->Operands.size() == 2 && E->Operands[1]->Kind == ExprKind::Const &&
+          E->Operands[1]->ConstVal == 0)
+        return E->Operands[0];
+      return E;
+    };
+    auto Direct = [&](const HighStmt &S) -> const HighExpr * {
+      if (S.Kind != StmtKind::Assign || S.KeepsName || S.IsPhiCopy || !S.Dst ||
+          S.Dst->Kind != ExprKind::Var ||
+          (S.Dst->Var.Kind != MedVar::Reg && S.Dst->Var.Kind != MedVar::Temp) ||
+          !S.Val || S.AbnormalExit || S.LeavesTry ||
+          !S.CxxContinuationReturnTargets.empty())
+        return nullptr;
+      // A narrow ABI result can travel through a wider register. Compare
+      // the complete views below; do not discard either conversion.
+      auto E = S.Val;
+      if (E->Kind == ExprKind::UnaryOp && E->Operands.size() == 1 &&
+          (E->Op == NdOp::INT_ZEXT || E->Op == NdOp::INT_SEXT))
+        E = E->Operands[0];
+      E = Low(E);
+      if (E->Kind != ExprKind::Call || E->IsIndirectCall || E->DoesNotReturn ||
+          E->IntrinsicId != Intrinsic::None || !isDuplicableTailCall(*E))
+        return nullptr;
+      return E.get();
+    };
+    auto Returned = [&](const std::vector<HighStmt> &List) -> const HighStmt * {
+      if (List.size() < 3)
+        return nullptr;
+      const auto &Ret = List.back();
+      const auto &Call = List[List.size() - 2];
+      if (Ret.Kind != StmtKind::Return || !Ret.RetVal ||
+          !Ret.CxxContinuationReturnTargets.empty() || Ret.AbnormalExit ||
+          Ret.LeavesTry || !Direct(Call) ||
+          !Low(Ret.RetVal)->structuralEq(*Call.Dst) ||
+          !equalSourceTypes(Low(Ret.RetVal)->Type, Call.Dst->Type))
+        return nullptr;
+      return &Call;
+    };
+    if (!Targets.empty())
+      return false;
+    const auto *Last = Returned(Body);
+    if (!Last || Direct(*Last)->Operands.size() != 1 ||
+        Direct(*Last)->Operands.front()->Kind != ExprKind::Var)
+      return false;
+    auto ResultType = Last->Dst->Type;
+    const auto Result = Body.back().RetVal;
+    const bool Narrow = Low(Result) != Result;
+    const bool TailCall = Direct(*Last)->IsTailCall;
+    auto Shared = Last->Val;
+    bool Changed = false;
+    // A trailing conditional in either arm can reach this continuation
+    // too. Never cross a loop, a case boundary or intervening work.
+    auto Join = [&](auto &&Self, std::vector<HighStmt> &Part, size_t End,
+                    unsigned Depth) -> void {
+      if (!End || End > Budget ||
+          Depth >= limits::ir::kSourceRegionSectionDepth)
+        return;
+      Budget -= End;
+      while (End && anchor(Part[End - 1]))
+        --End;
+      for (size_t I = 0; I + 1 < End; ++I) {
+        auto &Guard = Part[I];
+        if (Guard.Kind != StmtKind::If || !Guard.Cond ||
+            !Guard.ElseBody.empty())
+          continue;
+        auto &Arm = Guard.Body;
+        auto *Early = Returned(Arm);
+        if (!Early || !equalSourceTypes(Early->Dst->Type, ResultType) ||
+            TailCall != Direct(*Early)->IsTailCall ||
+            Narrow != (Low(Arm.back().RetVal) != Arm.back().RetVal) ||
+            !equalSourceTypes(Result->Type, Arm.back().RetVal->Type) ||
+            !expression(Early->Val, Shared))
+          continue;
+        // The previous action may itself be an unlocated clone. The
+        // other occurrence still has the original instruction address.
+        size_t Stop = End;
+        const auto &Action = Arm.front();
+        const auto &After = Part[End - 1];
+        const bool Common = Arm.size() == 3 && !Action.sourceAddress() &&
+                            After.sourceAddress() && Direct(Action) &&
+                            Direct(After) &&
+                            expression(Action.Dst, After.Dst, true) &&
+                            expression(Action.Val, After.Val, true);
+        if (Common && --Stop == I + 1)
+          continue;
+        Shared = withMergedCallSites(Shared, Early->Val);
+        Arm.resize(Arm.size() - (Common ? 3 : 2));
+        Guard.ElseBody.assign(std::make_move_iterator(Part.begin() + I + 1),
+                              std::make_move_iterator(Part.begin() + Stop));
+        const auto &Test = Guard.Cond;
+        const bool Zero = Test->Kind == ExprKind::BinOp &&
+                          Test->Op == NdOp::INT_EQUAL &&
+                          Test->Operands.size() == 2 &&
+                          Test->Operands[1]->Kind == ExprKind::Const &&
+                          !Test->Operands[1]->ConstVal;
+        if (Arm.empty() ||
+            (Zero &&
+             llvm::all_of(llvm::ArrayRef(Arm).drop_front(),
+                          [&](const HighStmt &S) { return anchor(S); }) &&
+             Arm.front().Kind == StmtKind::If)) {
+          Guard.Cond = invertHighCond(std::move(Guard.Cond));
+          Arm.swap(Guard.ElseBody);
+        }
+        if (!Guard.ElseBody.empty())
+          Guard.Kind = StmtKind::IfElse;
+        Part.erase(Part.begin() + I + 1, Part.begin() + Stop);
+        Changed = true;
+        if (Common)
+          return;
+        End = I + 1;
+        break;
+      }
+      if (!End)
+        return;
+      auto &Tail = Part[End - 1];
+      if (Tail.Kind == StmtKind::If || Tail.Kind == StmtKind::IfElse) {
+        Self(Self, Tail.Body, Tail.Body.size(), Depth + 1);
+        Self(Self, Tail.ElseBody, Tail.ElseBody.size(), Depth + 1);
+      }
+    };
+    Join(Join, Body, Body.size() - 2, 0);
+    if (Changed)
+      Body[Body.size() - 2].Val = std::move(Shared);
+    return Changed;
+  }
+
   // Structuring can leave an unlabelled copy of a short return path.
   // Unlike a common continuation, this is the same instruction sequence,
   // including register destinations, not just equivalent temporary names.
@@ -488,6 +620,7 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
       for (auto &Clause : S.EHClauseBodies)
         Visit(Clause);
     }
+    Changed |= TerminalMatch(AllNames, Targets, Budget).shareFinalCall(Body);
     const auto Positions = Live(Body);
     for (size_t N = 0; N < Positions.size(); ++N) {
       if (!Budget)
