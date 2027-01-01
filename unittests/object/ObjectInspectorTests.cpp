@@ -588,6 +588,37 @@ TEST_F(ObjectInspector, UnrealElfSymbolEvidenceIsRowEvidence) {
   EXPECT_EQ(Symbol->getString("match"), "itanium_symbol_prefix");
 }
 
+TEST_F(ObjectInspector, UnrealMachOSymbolEvidenceIsRowEvidence) {
+  write("Build.version",
+        R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  const auto Manifest = query("Build.version", json::Object{});
+  const auto *Summary = Manifest.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const bool Database = Summary->getBoolean("unreal_database").value_or(false);
+  write("object-macho.o", test::unrealMachO());
+  const auto Page = query("object-macho.o", json::Object{{"table", "symbols"}});
+  ASSERT_EQ(Page.getString("status"), "ok");
+  ASSERT_EQ(Page.getArray("rows")->size(), 1u);
+  const auto &SymbolRow = row(Page, 0);
+  EXPECT_EQ(SymbolRow.getString("name"),
+            "__ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
+            "RNS1_8TVector2IdEEb");
+  const auto *Evidence = SymbolRow.getObject("evidence");
+  if (!Database) {
+    EXPECT_EQ(Evidence, nullptr);
+    return;
+  }
+  ASSERT_NE(Evidence, nullptr);
+  const auto *Symbol = Evidence->getObject("unreal_symbol");
+  ASSERT_NE(Symbol, nullptr);
+  EXPECT_EQ(Symbol->getString("id"),
+            "aplayercontroller_project_world_location_to_screen");
+  EXPECT_EQ(Symbol->getString("qualified_name"),
+            "APlayerController::ProjectWorldLocationToScreen");
+  EXPECT_EQ(Symbol->getString("feature"), "world_to_screen");
+  EXPECT_EQ(Symbol->getString("match"), "itanium_symbol_prefix");
+}
+
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {
   write("program", test::elfWithoutSections());
   const auto Sections = query("program", json::Object{{"table", "sections"}});

@@ -132,6 +132,12 @@ Error symbols(const MachOObjectFile &Obj, Report &Out, StringRef Order) {
     Out.addSymbol(
         Search, Index, *Name, Value,
         [&](Field &Row) {
+          StringRef EvidenceName = *Name;
+          if (EvidenceName.starts_with("_"))
+            EvidenceName = EvidenceName.drop_front();
+          if (auto Evidence = unrealItaniumSymbolEvidence(
+                  EvidenceName, "itanium_symbol_prefix"))
+            Row.Evidence["unreal_symbol"] = std::move(*Evidence);
           const auto At = uint64_t(SymbolTable.symoff) + Width * Index;
           if (At <= Obj.getData().size() && Width <= Obj.getData().size() - At)
             Row.Encoding = Out.fileSpan(Obj.getData().data() + At, Width);
