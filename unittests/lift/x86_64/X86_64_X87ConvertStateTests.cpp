@@ -13,9 +13,12 @@
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/high/X86/X87ContextShape.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 
+#include <array>
 #include <bit>
+#include <vector>
 
 namespace {
 LowOp contextStep(uint32_t Selector, uint64_t Address = 0) {
@@ -939,6 +942,36 @@ int main(void) {
   return 0;
 }
 )");
+}
+
+TEST_F(X87ConvertFixture, ContextHandleDoesNotOverwriteAnIntegerRegister) {
+  // Neither EMMS nor register-only PXOR needs scratch storage for an address.
+  for (const auto &Bytes : {std::vector<uint8_t>{0x0f, 0x77, 0xc3},
+                            std::vector<uint8_t>{0x0f, 0xef, 0xc1, 0xc3}}) {
+    SCOPED_TRACE(Bytes.size());
+    auto Image = image(Bytes);
+    Decoder D;
+    ASSERT_TRUE(D.init(Image));
+    CFGBuilder Builder;
+    auto Low = Builder.build(Image, D, Entry, "integer_context");
+    ASSERT_TRUE(Low.hasCompleteInstructionLift());
+    ASSERT_EQ(Low.Blocks.size(), 1u);
+    ASSERT_FALSE(Low.FunctionTemporaries.empty());
+    EXPECT_GE(Low.FunctionTemporaries.front().Offset, TmpBase);
+    NdOpEmulator E(Image);
+    E.setStrictMode(true);
+    std::array<uint8_t, 512> State{};
+    State[0] = 0x7f;
+    State[1] = 3;
+    ASSERT_TRUE(E.setX87Context(State));
+    E.setRegister(x86reg::RAX, 42);
+    for (const LowOp &Op : Low.Blocks.front().Ops) {
+      if (Op.Opcode == NdOp::RETURN)
+        break;
+      ASSERT_TRUE(E.step(Op)) << Op.Seq;
+      ASSERT_EQ(E.getRegister(x86reg::RAX), 42u) << Op.Seq;
+    }
+  }
 }
 
 TEST_F(X87ConvertFixture, IndependentRootHasCaptureAndIncomingEdgePublication) {

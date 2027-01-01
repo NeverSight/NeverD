@@ -24917,19 +24917,25 @@ TEST(LLVMCodePointerInvariantBoundary,
         }
         EXPECT_TRUE(SawExitPhiInitializer);
 
-        bool ReturnLoadsExitPhi = false;
-        for (const llvm::StoreInst *Store : Stores) {
-          if (Store->getPointerOperand()->stripPointerCasts() !=
-              ReturnLoad->getPointerOperand()->stripPointerCasts())
-            continue;
-          const auto *SourceLoad =
-              llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
-          ReturnLoadsExitPhi |=
-              SourceLoad &&
-              SourceLoad->getPointerOperand()->stripPointerCasts() ==
-                  ExitPhiSlot;
+        // A full-width copy may be bypassed at return. Trace the load
+        // back to the exit PHI in either shape, never to the loop header
+        // (one step behind) or just the last addition (absent at zero).
+        const llvm::Value *ReturnSlot =
+            ReturnLoad->getPointerOperand()->stripPointerCasts();
+        const llvm::LoadInst *ExitLoad = ReturnLoad;
+        if (ReturnSlot != ExitPhiSlot) {
+          ExitLoad = nullptr;
+          for (const llvm::StoreInst *Store : Stores) {
+            if (Store->getPointerOperand()->stripPointerCasts() != ReturnSlot)
+              continue;
+            ASSERT_EQ(ExitLoad, nullptr);
+            ExitLoad = llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
+            ASSERT_NE(ExitLoad, nullptr);
+          }
+          ASSERT_NE(ExitLoad, nullptr);
         }
-        EXPECT_TRUE(ReturnLoadsExitPhi);
+        EXPECT_EQ(ExitLoad->getPointerOperand()->stripPointerCasts(),
+                  ExitPhiSlot);
       }
 }
 

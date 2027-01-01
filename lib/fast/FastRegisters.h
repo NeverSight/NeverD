@@ -942,6 +942,9 @@ uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool CanTakeInput, bool Listing,
                     bool &ReturnsOnStack, std::string &Why);
+/// Bind physical MMX accesses to the image's owned x87 context.
+bool bindMMXContext(const BinaryImage &Image, va_t Address,
+                    std::vector<LowOp> &Ops);
 /// Preserve unplaced x87 instructions in a partial listing.
 bool listUnplacedX87(ExploredFunction &Function, const BinaryImage &Image,
                      const RegisterModel &Registers, const CallFacts &Facts);

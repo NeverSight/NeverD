@@ -73,6 +73,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/Support/Allocator.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/xxhash.h"
@@ -4701,7 +4702,8 @@ static ImageImports importNames(const BinaryImage &Image) {
 // What is said of an import by its name. A slot and the stub that jumps
 // through it share one, which is looked up once.
 struct NamedImport {
-  std::optional<CalleeFacts> Known;
+  // Most imported spellings have no declaration in the catalog.
+  std::unique_ptr<CalleeFacts> Known;
   /// Where a register stack carries floating results: whether the catalog
   /// says that it returns on it.
   bool ReturnsOnStack = false;
@@ -4713,8 +4715,37 @@ struct NamedImport {
 struct ImportDeclarations {
   llvm::DenseMap<va_t, CalleeFacts> Slots;
   std::vector<va_t> Stubs;
+  std::vector<va_t> UnresolvedStubs;
   std::vector<va_t> StackResults;
   std::vector<va_t> FloatingEnvironment;
+
+  // Spellings in the prepared index remain stable across readers.
+  llvm::DenseMap<llvm::StringRef, llvm::SmallVector<va_t, 1>> ByName;
+
+  /// A single body can own only stubs of its own names. A short list is
+  /// cheaper to scan than a longer list of aliases.
+  llvm::ArrayRef<va_t> candidates(llvm::StringRef Name,
+                                  llvm::ArrayRef<llvm::StringRef> Aliases,
+                                  llvm::SmallVectorImpl<va_t> &Matches) const {
+    if (Aliases.size() >= UnresolvedStubs.size())
+      return UnresolvedStubs;
+    const auto Append = [&](llvm::StringRef Spelling) {
+      if (auto It = ByName.find(Spelling); It != ByName.end())
+        Matches.append(It->second.begin(), It->second.end());
+    };
+    Append(Name);
+    // aliasesFor returns sorted, nonempty names. Several exports may
+    // name the same address, or repeat its listed spelling.
+    llvm::StringRef Previous;
+    for (llvm::StringRef Alias : Aliases) {
+      if (Alias != Name && Alias != Previous)
+        Append(Alias);
+      Previous = Alias;
+    }
+    // Preserve the order of a scan even when different spellings match.
+    llvm::sort(Matches);
+    return Matches;
+  }
 };
 
 struct NativeFunctionIndex {
@@ -4792,21 +4823,37 @@ struct NativeFunctionIndex {
   /// Store only what the image and catalog say. Which stubs are bodies of
   /// the requested view, and which declarations win, depend on the read.
   const ImportDeclarations &declaredImports(
-      const ImageImports &Initial,
-      llvm::function_ref<const NamedImport &(llvm::StringRef)> Lookup) const {
+      const ImageImports &Initial, bool IndexNames,
+      llvm::function_ref<NamedImport(llvm::StringRef)> Lookup) const {
     std::call_once(DeclarationsOnce, [&] {
+      llvm::StringMap<NamedImport, llvm::BumpPtrAllocator> Named;
       for (const auto &[Address, Name] : Initial.Imports) {
-        const NamedImport &Import = Lookup(Name);
+        auto [It, New] = Named.try_emplace(Name);
+        if (New)
+          It->second = Lookup(Name);
+        const NamedImport &Import = It->second;
         if (Import.FloatingEnvironment)
           Declarations.FloatingEnvironment.push_back(Address);
         if (Import.ReturnsOnStack)
           Declarations.StackResults.push_back(Address);
-        if (Import.Known) {
+        if (Import.Known)
           Declarations.Slots.try_emplace(Address, *Import.Known);
-          if (std::binary_search(Initial.ImportStubs.begin(),
-                                 Initial.ImportStubs.end(), Address))
-            Declarations.Stubs.push_back(Address);
+      }
+      // Retain the sorted order for direct calls and for matching the
+      // remaining stubs against the definitions of this reading.
+      for (va_t Stub : Initial.ImportStubs) {
+        if (Declarations.Slots.count(Stub)) {
+          Declarations.Stubs.push_back(Stub);
+          continue;
         }
+        Declarations.UnresolvedStubs.push_back(Stub);
+      }
+      if (IndexNames && !Declarations.UnresolvedStubs.empty()) {
+        Declarations.ByName.reserve(std::min<size_t>(
+            Named.size(), Declarations.UnresolvedStubs.size()));
+        for (va_t Stub : Declarations.UnresolvedStubs)
+          Declarations.ByName[Initial.Imports.find(Stub)->second].push_back(
+              Stub);
       }
     });
     return Declarations;
@@ -5486,23 +5533,20 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Known;
   };
-  llvm::StringMap<NamedImport> NamedImports;
-  const auto ImportNamed = [&](llvm::StringRef Name) -> const NamedImport & {
-    const auto [Entry, New] = NamedImports.try_emplace(Name);
-    NamedImport &Import = Entry->second;
-    if (New) {
-      if (Registers.CatalogReturnsOnStack)
-        if (const std::optional<libc::LibCArity> Arity =
-                libc::libcArityForSymbol(
-                    std::string_view(Name.data(), Name.size()), Variant,
-                    Image.getPointerSize()))
-          Import.ReturnsOnStack = Registers.CatalogReturnsOnStack(*Arity);
-      Import.FloatingEnvironment = isFloatingEnvironmentRoutine(Name);
-      Import.Known = Catalog(Name);
-    }
+  const auto ImportNamed = [&](llvm::StringRef Name) {
+    NamedImport Import;
+    if (Registers.CatalogReturnsOnStack)
+      if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
+              std::string_view(Name.data(), Name.size()), Variant,
+              Image.getPointerSize()))
+        Import.ReturnsOnStack = Registers.CatalogReturnsOnStack(*Arity);
+    Import.FloatingEnvironment = isFloatingEnvironmentRoutine(Name);
+    if (auto Known = Catalog(Name))
+      Import.Known = std::make_unique<CalleeFacts>(std::move(*Known));
     return Import;
   };
-  const auto &ImportFacts = Prepared->declaredImports(Names.Bound, ImportNamed);
+  const auto &ImportFacts =
+      Prepared->declaredImports(Names.Bound, !LocalIndex, ImportNamed);
   Facts.DeclaredSlots = &ImportFacts.Slots;
   Facts.FloatingEnvironment.insert(ImportFacts.FloatingEnvironment.begin(),
                                    ImportFacts.FloatingEnvironment.end());
@@ -5515,12 +5559,30 @@ llvm::Error run(const BinaryImage &Image,
   }
   // The same code address may be a body in one read and an import stub
   // in another. A declaration of the body still wins over the catalog.
-  if (Only)
-    Facts.Functions.reserve(Facts.Functions.size() + ImportFacts.Stubs.size());
-  for (va_t Address : ImportFacts.Stubs)
-    if (!HasEntry(Address) && !Facts.stated(Address))
-      Facts.Functions.try_emplace(Address,
-                                  ImportFacts.Slots.find(Address)->second);
+  const auto PageDeclaration = [&](va_t Address) -> const CalleeFacts * {
+    if (Prepared->Deferred)
+      if (const auto *Known = Statement(Address))
+        return Known;
+    if (Address == *Only ||
+        !std::binary_search(ImportFacts.Stubs.begin(), ImportFacts.Stubs.end(),
+                            Address))
+      return nullptr;
+    return &ImportFacts.Slots.find(Address)->second;
+  };
+  // A single body does not refine its callees. Keep their declarations
+  // in the image index, except where a helper can acquire local facts.
+  if (Only && !CalledFunctions && !Prepared->I386HweightEntry &&
+      !ImportFacts.Stubs.empty()) {
+    Facts.Stated = PageDeclaration;
+  } else {
+    if (Only)
+      Facts.Functions.reserve(Facts.Functions.size() +
+                              ImportFacts.Stubs.size());
+    for (va_t Address : ImportFacts.Stubs)
+      if (!HasEntry(Address) && !Facts.stated(Address))
+        Facts.Functions.try_emplace(Address,
+                                    ImportFacts.Slots.find(Address)->second);
+  }
   Facts.FloatingEnvironment.insert(Prepared->FloatingEnvironment.begin(),
                                    Prepared->FloatingEnvironment.end());
   const auto HweightEntry = Prepared->I386HweightEntry;
@@ -5563,12 +5625,15 @@ llvm::Error run(const BinaryImage &Image,
   const DefinitionIndex *ByName = nullptr;
   const std::string *BodyName = nullptr;
   llvm::ArrayRef<llvm::StringRef> Aliases;
+  const auto ReadBodyNames = [&] {
+    if (!BodyName) {
+      BodyName = &SpellingAtIndex(0);
+      Aliases = Prepared->aliasesFor(*Only, Names.Bound);
+    }
+  };
   const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<va_t> {
     if (Only && !CalledFunctions) {
-      if (!BodyName) {
-        BodyName = &SpellingAtIndex(0);
-        Aliases = Prepared->aliasesFor(*Only, Names.Bound);
-      }
+      ReadBodyNames();
       if (Name == *BodyName ||
           std::binary_search(Aliases.begin(), Aliases.end(), Name))
         return *Only;
@@ -5593,10 +5658,16 @@ llvm::Error run(const BinaryImage &Image,
   constexpr size_t NoFunction = ~size_t(0);
   llvm::DenseMap<va_t, size_t> StubOwners;
   std::vector<std::pair<va_t, size_t>> StubsOfOwn;
-  for (va_t Stub : Names.Bound.ImportStubs)
-    if (!HasEntry(Stub) && !Facts.Functions.count(Stub) && !Facts.stated(Stub))
-      if (const std::optional<va_t> Own =
-              NamedLike(Names.Bound.Imports.find(Stub)->second)) {
+  llvm::ArrayRef<va_t> Candidates = ImportFacts.UnresolvedStubs;
+  llvm::SmallVector<va_t> MatchingStubs;
+  if (!Candidates.empty() && Only && !CalledFunctions && !LocalIndex) {
+    ReadBodyNames();
+    Candidates = ImportFacts.candidates(*BodyName, Aliases, MatchingStubs);
+  }
+  for (va_t Stub : Candidates)
+    if (!HasEntry(Stub) && !Facts.Functions.count(Stub))
+      if (const auto Own = NamedLike(Names.Bound.Imports.find(Stub)->second);
+          Own && !Facts.stated(Stub)) {
         const size_t I = CalledFunctions
                              ? llvm::lower_bound(Listed, *Own) - Listed.begin()
                              : IndexOf.find(*Own)->second;

@@ -1871,12 +1871,12 @@ std::string HighCWriter::observedObjectText(const TypeRef &Type,
   const std::string Name = typeToC(Type);
   const std::string Qualifiers = Write ? "volatile" : "const volatile";
   if (Type && c_memory::assumesAlignment(Type->Size))
-    return c_memory::packedObject(Name, Qualifiers,
-                                  "(uintptr_t)(" + addrStr(Address) + ")");
+    return c_memory::packedObject(
+        Name, Qualifiers, "(uintptr_t)(" + memoryAddress(Address) + ")");
   // Before a pointer type the qualifiers would be those of its pointee.
   const bool Pointer = Type && Type->Kind == NdTypeKind::Ptr;
   return "*(" + (Pointer ? Name + " " + Qualifiers : Qualifiers + " " + Name) +
-         " *)(uintptr_t)(" + addrStr(Address) + ")";
+         " *)(uintptr_t)(" + memoryAddress(Address) + ")";
 }
 
 std::string HighCWriter::storedValueText(const HighExpr &Value,
@@ -6455,6 +6455,19 @@ const HighExpr *HighCWriter::peelIntegerViewOps(const HighExpr *E) const {
 
 std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
                                  bool ProjectImageBacking) {
+  return addressText(E, ParentPrec, ProjectImageBacking,
+                     /*Dereferenced=*/false);
+}
+
+std::string HighCWriter::memoryAddress(const HighExpr &E,
+                                       NdMemoryAddressSpace Space) {
+  return addressText(E, 0, Space == NdMemoryAddressSpace::Default,
+                     /*Dereferenced=*/true);
+}
+
+std::string HighCWriter::addressText(const HighExpr &E, int ParentPrec,
+                                     bool ProjectImageBacking,
+                                     bool Dereferenced) {
   if (ProjectImageBacking && ProjectFrameAliasesIntoStorage)
     if (const auto Disp = certifiedFrameStorageDisplacement(E))
       return frameRecordAddress(*Disp);
@@ -6469,6 +6482,8 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
       return "&" + Closure->second.Name;
     if (auto Backing = imageBackingAddress(*VA))
       return *Backing;
+    if (!*VA && Dereferenced)
+      return c_memory::ZeroAddress.str();
   }
   const HighExpr *Inner = ProjectImageBacking ? &E : &intrinsicOperandExpr(E);
   if (!Inner)
@@ -10816,6 +10831,12 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
+  // A function pointer has no declaration carrying the call site's
+  // noreturn proof. Keep the stop in the same statement as the call so it
+  // cannot close the other path of a conditional or an exception handler.
+  if (Call.IsIndirectCall && Call.DoesNotReturn &&
+      Call.IntrinsicId == Intrinsic::None)
+    Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();
@@ -12079,9 +12100,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       if (auto Field = cxxCatchFieldAccess(*E.Operands[0]))
         return *Field;
     }
-    std::string Addr =
-        addrStr(*E.Operands[0], 0,
-                E.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+    std::string Addr = memoryAddress(*E.Operands[0], E.MemoryAddressSpace);
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto Fwd = forwardedStoreValue(*E.Operands[0], Addr))
@@ -12159,9 +12178,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   case ExprKind::Store: {
     if (E.Operands.size() < 2)
       return "/* bad store */";
-    std::string Addr =
-        addrStr(*E.Operands[0], 0,
-                E.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+    std::string Addr = memoryAddress(*E.Operands[0], E.MemoryAddressSpace);
     std::string Val = exprStr(*E.Operands[1]);
     const auto Target = storeTarget(*E.Operands[0], E.MemoryAddressSpace);
     if (Target == MemoryTarget::Image &&

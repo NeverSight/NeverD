@@ -1663,12 +1663,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       std::string Value = ValueText();
       const auto Target =
           storeTarget(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace);
-      writeMemoryStore(Stmt.Dst->Type,
-                       addrStr(*Stmt.Dst->Operands[0], 0,
-                               Stmt.Dst->MemoryAddressSpace ==
-                                   NdMemoryAddressSpace::Default),
-                       Value, Stmt.Dst->MemoryOrdering,
-                       Stmt.Dst->MemoryAddressSpace, Target, Indent);
+      writeMemoryStore(
+          Stmt.Dst->Type,
+          memoryAddress(*Stmt.Dst->Operands[0], Stmt.Dst->MemoryAddressSpace),
+          Value, Stmt.Dst->MemoryOrdering, Stmt.Dst->MemoryAddressSpace, Target,
+          Indent);
       break;
     }
     if (Stmt.Dst->Kind == ExprKind::Var &&
@@ -2255,13 +2254,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
             }))
       break;
     const auto Target = storeTarget(*Stmt.StoreAddr, Stmt.MemoryAddressSpace);
-    writeMemoryStore(
-        Stmt.StoreVal->Type,
-        addrStr(*Stmt.StoreAddr, 0,
-                Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default),
-        storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
-                        Stmt.MemoryOrdering),
-        Stmt.MemoryOrdering, Stmt.MemoryAddressSpace, Target, Indent);
+    writeMemoryStore(Stmt.StoreVal->Type,
+                     memoryAddress(*Stmt.StoreAddr, Stmt.MemoryAddressSpace),
+                     storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
+                                     Stmt.MemoryOrdering),
+                     Stmt.MemoryOrdering, Stmt.MemoryAddressSpace, Target,
+                     Indent);
     break;
   }
 
@@ -4901,7 +4899,8 @@ std::string HighCWriter::formatInplaceAdd(const TypeRef &Ty,
     return *Member + Op + Imm;
   if (!Ty)
     return {};
-  return "*(" + accessTypeName(Ty) + " *)(" + addrStr(Addr) + ")" + Op + Imm;
+  return "*(" + accessTypeName(Ty) + " *)(" + memoryAddress(Addr) + ")" + Op +
+         Imm;
 }
 
 void HighCWriter::hideIncrementOnlyLoads(const HighFunc &Func) {

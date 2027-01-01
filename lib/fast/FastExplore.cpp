@@ -1711,7 +1711,6 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.NamesUnfollowed = Unfollowed(Op.Output);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               Part.NamesUnfollowed |= Unfollowed(Op.Inputs[Input]);
-            Function.UsesUnfollowed |= Part.NamesUnfollowed;
           }
           // A value of ten bytes is x87's, a floating value however it is
           // moved.
@@ -1810,6 +1809,20 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           default:
             break;
           }
+        }
+        if (Part.NamesUnfollowed) {
+          if (Whole && Image.Arch == Arch::X64 && !Part.Calls &&
+              Part.Leaves == Transfer::None && Part.First == 0 &&
+              Part.Count == Ops.size() && Part.StackIn == Part.StackOut &&
+              bindMMXContext(Image, Part.Address, Ops)) {
+            // The pending-exception check carries this occurrence's PC.
+            Vacant = nullptr;
+            Part.NamesUnfollowed = false;
+            Function.Intrinsics = true;
+            Part.Intrinsic = true;
+            Part.Count = static_cast<uint32_t>(Ops.size());
+          } else
+            Function.UsesUnfollowed = true;
         }
         Function.Floating |= Floating;
         Function.WritesVectors |= WritesVector && VectorBytes;

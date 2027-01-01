@@ -3663,16 +3663,19 @@ mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
   if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
       !mips::hasClassicProcedureMode(Image))
     return Reads;
-  std::erase_if(Missing, [&](va_t Entry) {
+  const auto Excluded = [&](va_t Entry) {
     return Result.CallPrototypeArguments.count(Entry) ||
            Result.CallUserPrototypes.count(Entry) ||
            Image.findImportAt(Entry) || Image.isImportStubAt(Entry) ||
            Image.functionHasBytePatch(Entry);
-  });
+  };
+  std::erase_if(Missing, Excluded);
   if (Missing.empty())
     return Reads;
   std::optional<MIPSImportBindings> Imports;
-  const auto Note = [&](const LowFunc &Low, bool Omitted) {
+  std::map<va_t, MIPSForwardedRegisters> Forwarded;
+  std::set<va_t> Extra;
+  const auto Note = [&](const LowFunc &Low, bool Omitted, bool Follow) {
     if (Accept && !Accept(Low))
       return;
     const auto OriginalSignature =
@@ -3695,19 +3698,52 @@ mipsEntryRegisterReads(const BinaryImage &Image, const PipelineResult &Result,
         return nullptr;
       return &It->second;
     };
-    auto Evidence = mipsCalleeEntryRegisters(Image, Low, OriginalSignature);
+    MIPSForwardedRegisters Direct;
+    auto Evidence = mipsCalleeEntryRegisters(Image, Low, OriginalSignature,
+                                             Follow ? &Direct : nullptr);
+    if (Direct.Slots.any()) {
+      Forwarded.emplace(Low.Entry, Direct);
+      // Only an omitted wrapper can introduce a second omitted target
+      // that the selected callers did not already request.
+      if (Omitted && !Missing.contains(Direct.Target) &&
+          !Reads.contains(Direct.Target) && !Excluded(Direct.Target))
+        Extra.insert(Direct.Target);
+    }
     if (Evidence.ReadPrefix || Evidence.Unread.any())
       Reads.emplace(Low.Entry, Evidence);
   };
   for (const auto &Body : Result.LowFuncs)
     if (Missing.erase(Body.Entry))
-      Note(Body, /*Omitted=*/false);
-  if (!Missing.empty()) {
-    const std::vector<va_t> Entries(Missing.begin(), Missing.end());
+      Note(Body, /*Omitted=*/false, /*Follow=*/true);
+  const auto VisitOmitted = [&](const std::set<va_t> &Pending, bool Follow) {
+    if (Pending.empty())
+      return;
+    const std::vector<va_t> Entries(Pending.begin(), Pending.end());
     visitOmittedCallSignatureBodies(
         Image, Result, Entries,
-        [&](const LowFunc &Low) { Note(Low, /*Omitted=*/true); });
+        [&](const LowFunc &Low) { Note(Low, /*Omitted=*/true, Follow); });
+  };
+  VisitOmitted(Missing, /*Follow=*/true);
+  if (!Extra.empty()) {
+    for (const auto &Body : Result.LowFuncs)
+      Extra.erase(Body.Entry);
+    VisitOmitted(Extra, /*Follow=*/false);
   }
+
+  // Intersect with independent facts before publishing any refinements.
+  // A recursive edge must never prove itself, even through another body.
+  for (auto &[Entry, Direct] : Forwarded) {
+    auto It = Reads.find(Direct.Target);
+    if (It == Reads.end())
+      Direct.Slots.reset();
+    else
+      Direct.Slots &= It->second.Unread;
+  }
+  for (va_t Entry : Extra)
+    Reads.erase(Entry);
+  for (const auto &[Entry, Direct] : Forwarded)
+    if (Direct.Slots.any())
+      Reads[Entry].Unread |= Direct.Slots;
   return Reads;
 }
 

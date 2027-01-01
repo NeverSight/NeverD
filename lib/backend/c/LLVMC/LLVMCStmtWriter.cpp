@@ -4526,6 +4526,8 @@ bool LLVMCWriter::writeRawMemoryCopy(llvm::Instruction &Inst, int Indent) {
   const std::string Image = imageDataCName(Address);
   if (!Image.empty())
     Pointer = "&" + Image;
+  else if (llvm::isa<llvm::ConstantPointerNull>(Address))
+    Pointer = c_memory::ZeroAddress.str();
   else if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(Address)) {
     // Named globals denote C objects, not addresses. An exact type match
     // permits direct access; differently typed views still copy object bytes.

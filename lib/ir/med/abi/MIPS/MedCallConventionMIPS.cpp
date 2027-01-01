@@ -102,6 +102,15 @@ void orderMIPSO32FloatingParameters(MedFunc &Func, const TargetRegInfo &TRI,
 CalleeEntryRegisters mipsCalleeEntryRegisters(
     const BinaryImage &Image, const LowFunc &Low,
     llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature) {
+  return mipsCalleeEntryRegisters(Image, Low, OriginalSignature, nullptr);
+}
+
+CalleeEntryRegisters mipsCalleeEntryRegisters(
+    const BinaryImage &Image, const LowFunc &Low,
+    llvm::function_ref<const FloatingCallArguments *(va_t)> OriginalSignature,
+    MIPSForwardedRegisters *Forwarded) {
+  if (Forwarded)
+    *Forwarded = {};
   if ((!isMIPSN32(Image.Arch) && !isMIPSN64(Image.Arch)) ||
       !mips::hasClassicProcedureMode(Image) || Low.AnalysisOnly ||
       !Low.hasCompleteLiftCoverage() ||
@@ -114,6 +123,7 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(
   const auto Regs = TRI.integerParamRegs(Image.abiFormat());
   using Slots = decltype(CalleeEntryRegisters::Unread);
   Slots All, Observed, Read;
+  MIPSForwardedRegisters Direct;
   if (Regs.size() > All.size())
     return {};
   for (unsigned I = 0; I < Regs.size(); ++I)
@@ -186,6 +196,18 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(
           continue;
         }
       }
+      // A direct call can leave any of its inputs live. Check all later
+      // uses, including calls on a different path, before offering a slot
+      // for a separate proof. One target bounds the work per original body.
+      if (Forwarded && !Image.IsRelocatable && Op.Opcode == NdOp::CALL &&
+          Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+          Op.Inputs[0].Offset != Low.Entry &&
+          (Direct.Slots.none() || Direct.Target == Op.Inputs[0].Offset)) {
+        Direct.Target = Op.Inputs[0].Offset;
+        Direct.Slots |= Live;
+        CrossedCall = true;
+        continue;
+      }
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::INDIR_BR ||
           (Op.Opcode == NdOp::INTRINSIC &&
@@ -252,7 +274,11 @@ CalleeEntryRegisters mipsCalleeEntryRegisters(
   CalleeEntryRegisters Evidence;
   while (Evidence.ReadPrefix < Regs.size() && Read.test(Evidence.ReadPrefix))
     ++Evidence.ReadPrefix;
-  Evidence.Unread = All & ~Observed;
+  Evidence.Unread = All & ~(Observed | Direct.Slots);
+  if (Forwarded) {
+    Direct.Slots &= ~Observed;
+    *Forwarded = Direct;
+  }
   return Evidence;
 }
 
