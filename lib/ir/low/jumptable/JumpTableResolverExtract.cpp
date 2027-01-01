@@ -680,6 +680,14 @@ bool CFGBuilder::recoverCaseLabels(JumpTable &JT,
 //===----------------------------------------------------------------------===//
 
 void CFGBuilder::extractJumpTables(LowFunc &Func) {
+  // The boundary index is only consulted for a decoded branch with targets.
+  // Most bodies have none, including most callees of a restricted run.
+  const auto First =
+      std::find_if(Insns.begin(), Insns.end(), [](const auto &Item) {
+        return !Item.second.JumpTableTargets.empty();
+      });
+  if (First == Insns.end())
+    return;
   std::set<va_t> ReachableInsns;
   for (const LowBlock &Block : Func.Blocks)
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries)
@@ -756,10 +764,9 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     return Ref;
   };
 
-  for (auto &[Addr, Rec] : Insns) {
-    if (!ReachableInsns.count(Addr))
-      continue;
-    if (Rec.JumpTableTargets.empty())
+  for (auto It = First; It != Insns.end(); ++It) {
+    auto &[Addr, Rec] = *It;
+    if (Rec.JumpTableTargets.empty() || !ReachableInsns.count(Addr))
       continue;
 
     if (auto Analysis = AnalysisTables.find(Addr);

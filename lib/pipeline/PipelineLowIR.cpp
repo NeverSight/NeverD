@@ -36,6 +36,7 @@
 #include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
+#include "neverd/ir/low/RetainedCallReads.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
@@ -80,6 +81,8 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -4100,7 +4103,40 @@ public:
     std::lock_guard<std::mutex> Lock(Mutex);
     Items.clear();
     Index.clear();
+    LastReads.reset();
     Bytes = 0;
+  }
+
+  CallRegisterSummaries solveReads(const LocalRegisterEffectRefs &Effects,
+                                   GPRFamilyMask Volatile,
+                                   GPRFamilyMask Arguments) {
+    auto Current = std::make_shared<RetainedCallReads>();
+    Current->Entries.reserve(Effects.size());
+    std::shared_ptr<const RetainedCallReads> Previous;
+    {
+      std::lock_guard<std::mutex> Lock(Mutex);
+      Previous = LastReads;
+      // Only the exact immutable effect admitted for this run can be a
+      // witness in another run. A selected function's own effect belongs
+      // to this run alone, even if its address is in the callee cache.
+      for (const auto &[Entry, Effect] : Effects) {
+        const auto It = Index.find(Entry);
+        if (It == Index.end())
+          continue;
+        const auto &Owner = It->second->Facts;
+        if (&Owner->Effect == Effect)
+          Current->Entries[Entry].Owner =
+              std::shared_ptr<const LocalRegisterEffect>(Owner, Effect);
+      }
+    }
+    auto Result =
+        solveRetainingCallReads(Effects, Volatile, Arguments, Previous.get(),
+                                *Current, CallRegisterOutput::ReadsAndWrites);
+    {
+      std::lock_guard<std::mutex> Lock(Mutex);
+      LastReads = std::move(Current);
+    }
+    return Result;
   }
 
 private:
@@ -4135,6 +4171,7 @@ private:
   std::mutex Mutex;
   std::list<Item> Items;
   std::unordered_map<va_t, std::list<Item>::iterator> Index;
+  std::shared_ptr<const RetainedCallReads> LastReads;
   size_t Bytes = 0;
 };
 
@@ -5571,7 +5608,7 @@ bool mutableI386Trampoline(llvm::StringRef Name) {
 llvm::SmallVector<const Symbol *, 8>
 omittedI386Leaves(const BinaryImage &Image,
                   const LocalRegisterEffectRefs &Effects,
-                  std::set<va_t> &Discovered) {
+                  llvm::DenseSet<va_t> &Discovered) {
   llvm::SmallVector<const Symbol *, 8> Candidates;
   llvm::SmallDenseSet<va_t, 8> Seen;
   const auto Collect = [&](const LocalRegisterEffect &Effect) {
@@ -5631,7 +5668,7 @@ bool computeCallRegisterEffects(
     const std::set<va_t> &FuncEntries,
     const libc::NoReturnTargetIndex &NoReturnTargets,
     const libc::StackProbeIndex &StackProbes,
-    const NoReturnCalleeProver &NoReturnCallees,
+    const InternalNoReturnIndex &NoReturnCallees,
     const detail::AbsoluteRelocationRootIndex &AbsoluteRelocationRoots,
     const ExecutableCodeOwnerIndex *CodeOwnerIndex,
     const std::shared_ptr<X87CallGraphCache> &X87Graphs,
@@ -5642,7 +5679,8 @@ bool computeCallRegisterEffects(
     const std::vector<va_t> *ExportStarts,
     std::shared_ptr<const ImageImportCounts> *KeptImportCounts,
     const pipeline_detail::ImageCallSummaries *ImageSummaries, bool WholeImage,
-    PipelineResult &Result, std::map<va_t, uint32_t> *CallerCounts = nullptr) {
+    PipelineResult &Result, bool SharedAnalysis,
+    std::map<va_t, uint32_t> *CallerCounts = nullptr) {
   // A call through a function-pointer variable passes the arguments of the
   // routine the variable starts at (PointerCallees): another module's, whose
   // prototype is kept under the variable's address, or this image's, by its
@@ -5658,12 +5696,8 @@ bool computeCallRegisterEffects(
   // with the run's settings.
   auto BuildCallee = [&](Decoder &Dec, va_t Entry) {
     CFGBuilder ExtraCFG;
-    ExtraCFG.setKnownFuncEntries(&FuncEntries);
-    ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    NoReturnCallees.configureCalleeBuilder(ExtraCFG);
     ExtraCFG.setStackProbeIndex(&StackProbes);
-    ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
-    ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
-    ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
     ExtraCFG.setX87CallGraphCache(X87Graphs);
     // The shared inventory preserves getFunctionNameAt's export/symbol
     // precedence. A recursive call closure must not scan the whole image
@@ -5778,7 +5812,7 @@ bool computeCallRegisterEffects(
   // effect only to change it.
   LocalRegisterEffectRefs Effects;
   std::vector<std::shared_ptr<const void>> Kept;
-  std::set<va_t> Discovered;
+  llvm::DenseSet<va_t> Discovered;
   std::vector<va_t> Work;
   std::set<va_t> GuardForwarders;
   // A call a constant format describes reads exactly what it names; the
@@ -5948,23 +5982,31 @@ bool computeCallRegisterEffects(
     for (; Next < FrontierEnd; ++Next) {
       const va_t Caller = Work[Next];
       const LocalRegisterEffect &CallerEffect = *Effects.at(Caller);
-      std::set<va_t> Callees = CallerEffect.Callees;
-      Callees.insert(CallerEffect.NoReturnCallees.begin(),
-                     CallerEffect.NoReturnCallees.end());
+      // Callees is already ordered. Only build a temporary union when
+      // other edges could add a destination. Count it once per caller.
+      llvm::SmallVector<va_t, 4> Extra;
+      llvm::append_range(Extra, CallerEffect.NoReturnCallees);
       // A call through a function-pointer variable reads the arguments of
       // the routine of this image the variable starts at.
       for (const RegisterBlock &Block : CallerEffect.Blocks)
         for (const RegisterStep &Step : Block.Steps)
           if (Step.ArgumentsFrom != InvalidVA)
-            Callees.insert(Step.ArgumentsFrom);
-      if (WholeImage && CallerCounts)
-        for (va_t Callee : Callees)
+            Extra.push_back(Step.ArgumentsFrom);
+      auto Admit = [&](va_t Callee) {
+        if (WholeImage && CallerCounts)
           ++(*CallerCounts)[Callee];
-      for (va_t Callee : Callees) {
-        if (!Img.hasExecutableCodeOwnerAt(Callee) ||
-            !Discovered.insert(Callee).second)
-          continue;
-        Pending.push_back(Callee);
+        if (Img.hasExecutableCodeOwnerAt(Callee) &&
+            Discovered.insert(Callee).second)
+          Pending.push_back(Callee);
+      };
+      if (Extra.empty()) {
+        for (va_t Callee : CallerEffect.Callees)
+          Admit(Callee);
+      } else {
+        llvm::append_range(Extra, CallerEffect.Callees);
+        llvm::sort(Extra);
+        for (va_t Callee : llvm::make_range(Extra.begin(), llvm::unique(Extra)))
+          Admit(Callee);
       }
     }
     if (SeedImage) {
@@ -5988,11 +6030,11 @@ bool computeCallRegisterEffects(
                   kPipelineLowIRComputeCallRegisterEffectsBatchSizeDefault;
     for (size_t Begin = 0; Begin < Pending.size(); Begin += BatchSize) {
       const size_t Count = std::min(BatchSize, Pending.size() - Begin);
-      std::vector<LowFunc> Bodies(Count);
-      std::vector<std::shared_ptr<const CallRegisterBody>> CachedBodies(Count);
       std::vector<std::shared_ptr<const pipeline_detail::CalleeFacts>> Known(
           Count);
-      std::vector<uint64_t> Weights(Count, 0);
+      // An empty work list needs no worker stack. A missing body still
+      // needs a worker even when its byte count is unknown.
+      std::vector<uint64_t> Weights;
       std::atomic<bool> Initialized{true};
       uint64_t Bytes = 0;
       for (size_t I = 0; I < Count; ++I) {
@@ -6000,11 +6042,16 @@ bool computeCallRegisterEffects(
         Known[I] = KnownCallees.find(Entry);
         if (Known[I])
           continue;
+        if (Weights.empty())
+          Weights.resize(Count);
         const va_t End = Img.getFunctionMetadataEnd(Entry, CodeOwnerIndex);
         if (End != InvalidVA && End > Entry)
           Weights[I] = std::min<uint64_t>(End - Entry, 1u << 20);
         Bytes += Weights[I];
       }
+      std::vector<LowFunc> Bodies(Weights.size());
+      std::vector<std::shared_ptr<const CallRegisterBody>> CachedBodies(
+          Weights.size());
       parallelForEachWeighted(
           Weights,
           [&](auto Claim, size_t N) {
@@ -6051,6 +6098,12 @@ bool computeCallRegisterEffects(
               GuardForwarders.insert(Callee);
             Work.push_back(Callee);
             continue;
+          }
+          // A fully cached batch can still need a body here if the
+          // ordered merge above changed a call this summary consulted.
+          if (Bodies.empty()) {
+            Bodies.resize(Count);
+            CachedBodies.resize(Count);
           }
           CachedBodies[I] = CFGBuilder::cachedCallRegisterBody(
               X87Graphs, Img, Callee, &FuncEntries, &NoReturnTargets,
@@ -6224,8 +6277,10 @@ bool computeCallRegisterEffects(
         if (const std::optional<unsigned> Family =
                 gprFamilyOf(Img.Arch, Register))
           ArgumentFamilies |= GPRFamilyMask(1) << *Family;
-    CallRegisterSummaries Summaries = solveCallRegisterEffects(
-        Effects, Volatile, ArgumentFamilies, {}, {}, {});
+    CallRegisterSummaries Summaries =
+        SharedAnalysis && Img.AArch64LinuxKernel && PublishEntryReads
+            ? KnownCallees.solveReads(Effects, Volatile, ArgumentFamilies)
+            : solveCallRegisterEffects(Effects, Volatile, ArgumentFamilies);
     if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
       // AArch64 GPR family numbers match the architectural X registers.
       for (const auto &[Entry, Preserved] : Kernel->PreservedGPRs)
@@ -6628,7 +6683,7 @@ struct PipelineAnalysisCache::Impl {
     const SharedValue<std::map<va_t, va_t>> ArgumentSources;
     const std::map<std::string, uint16_t> X87FloatingImports;
     detail::AbsoluteRelocationRootIndex Roots;
-    ExecutableCodeOwnerIndex Owners;
+    const std::shared_ptr<const ExecutableCodeOwnerIndex> Owners;
     ModuleDataPointerIndex DataPointers;
     /// The image's writable ranges that each run's SEH runtime catalog reads
     /// (PipelineResult::SEHWritableImageRanges).
@@ -6654,9 +6709,10 @@ struct PipelineAnalysisCache::Impl {
           PointerCallees(this->Inventory->Calls->pointerCallees()),
           ArgumentSources(callArgumentSourcesOf(Img, PointerCallees)),
           X87FloatingImports(declaredX87Imports(Img, Dbg)), Roots(Img),
-          Owners(Img, Img.AArch64LinuxKernel
-                          ? ExecutableCodeOwnerIndex::SymbolLookup::Indexed
-                          : ExecutableCodeOwnerIndex::SymbolLookup::Linear),
+          Owners(std::make_shared<const ExecutableCodeOwnerIndex>(
+              Img, Img.AArch64LinuxKernel
+                       ? ExecutableCodeOwnerIndex::SymbolLookup::Indexed
+                       : ExecutableCodeOwnerIndex::SymbolLookup::Linear)),
           SEHWritable(std::make_shared<const LowSEHWritableImageRanges>(
               lowSEHWritableImageRanges(Img))) {}
 
@@ -6733,7 +6789,7 @@ struct PipelineAnalysisCache::Impl {
         BuiltFrom(SymbolEntries ? this->Inputs->Inventory : nullptr),
         Entries(std::move(Entries)),
         Callees(*this->Inputs->Image, &this->Entries, &this->Inputs->Targets,
-                &this->Inputs->Roots, &this->Inputs->Owners),
+                &this->Inputs->Roots, this->Inputs->Owners.get()),
         Graphs(createGraphCache(RetainBodies, RetentionLimit)) {}
 
   /// A cache of x87 call graphs for builders that borrow these facts: Graphs,
@@ -6912,7 +6968,7 @@ PipelineAnalysisCache::SymbolInventory::existingCodeOwners(
     const PipelineAnalysisCache &Cache) const {
   for (const auto *Kept : {Cache.Facts.get(), Cache.SelectionFacts.get()})
     if (Kept && Kept->Inputs->Inventory.get() == this)
-      return &Kept->Inputs->Owners;
+      return Kept->Inputs->Owners.get();
   return nullptr;
 }
 
@@ -6970,7 +7026,7 @@ void warmCalleeFacts(
     llvm::ArrayRef<va_t> Functions,
     const std::shared_ptr<X87CallGraphCache> &Graphs,
     const std::set<va_t> &Entries, const libc::NoReturnTargetIndex &Targets,
-    const NoReturnCalleeProver &Callees,
+    const InternalNoReturnIndex &Callees,
     const detail::AbsoluteRelocationRootIndex &Roots,
     const ExecutableCodeOwnerIndex &Owners,
     const libc::StackProbeIndex &StackProbes,
@@ -7000,12 +7056,8 @@ void warmCalleeFacts(
         if (!Dec.init(Img))
           return;
         CFGBuilder Builder;
-        Builder.setKnownFuncEntries(&Entries);
-        Builder.setNoReturnTargetIndex(&Targets);
+        Callees.configureCalleeBuilder(Builder);
         Builder.setStackProbeIndex(&StackProbes);
-        Builder.setNoReturnCalleeProver(&Callees);
-        Builder.setAbsoluteRelocationRootIndex(&Roots);
-        Builder.setExecutableCodeOwnerIndex(&Owners);
         Builder.setX87CallGraphCache(Graphs);
         for (size_t I; (I = Claim()) < N;)
           try {
@@ -7102,7 +7154,8 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!Facts.BodiesFull) {
     Warmup = CFGBuilder::warmCallGraphs(
         Facts.Graphs, Img, Functions, &Facts.Entries, &Inputs.Targets,
-        &Facts.Callees, &Inputs.Roots, &Inputs.Owners, workerThreadCount());
+        &Facts.Callees, &Inputs.Roots, Inputs.Owners.get(),
+        workerThreadCount());
     Facts.BodiesFull = Warmup.Full;
   }
   // Once the image's summaries are solved, runs of these entries read no
@@ -7110,7 +7163,7 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!Facts.CallSummaries)
     warmCalleeFacts(Img, Inputs.Inventory->Fixups, Functions, Facts.Graphs,
                     Facts.Entries, Inputs.Targets, Facts.Callees, Inputs.Roots,
-                    Inputs.Owners, Inputs.StackProbes, Inputs.PointerCallees,
+                    *Inputs.Owners, Inputs.StackProbes, Inputs.PointerCallees,
                     Facts.CalleeFacts);
   return AnalysisCacheWarmup{Warmup.Retained, Facts.BodiesFull};
 }
@@ -7136,12 +7189,12 @@ bool Pipeline::prepareCallSummaries(const BinaryImage &Img,
   std::map<va_t, uint32_t> Callers;
   if (!computeCallRegisterEffects(
           Img, Inventory.Fixups, Facts.Entries, Inputs.Targets,
-          Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+          Inputs.StackProbes, Facts.Callees, Inputs.Roots, Inputs.Owners.get(),
           Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
           Facts.CalleeFacts, Dbg, &Inventory.functionNames(Img),
           &Inventory.ExportStarts,
           /*KeptImportCounts=*/nullptr, /*ImageSummaries=*/nullptr,
-          /*WholeImage=*/true, Whole, &Callers))
+          /*WholeImage=*/true, Whole, /*SharedAnalysis=*/true, &Callers))
     return false;
   auto Summaries = pipeline_detail::imageCallSummariesOf(Img, std::move(Whole));
   // The callees most functions read first: a function's run reads its
@@ -7294,7 +7347,7 @@ void Pipeline::buildLowIR(
   const auto &FuncEntries = Facts.Entries;
   const auto &NoReturnTargets = Inputs.Targets;
   const auto &AbsoluteRelocationRoots = Inputs.Roots;
-  const auto *CodeOwnerIndex = &Inputs.Owners;
+  const auto *CodeOwnerIndex = Inputs.Owners.get();
   const auto &NoReturnCallees = Facts.Callees;
   const auto &X87Graphs = Facts.Graphs;
   // A small selected-function batch runs inline. Give its independent call
@@ -7353,12 +7406,8 @@ void Pipeline::buildLowIR(
       LocalCFG.ExtraX87Entry = Added.front();
     }
     LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
-    LocalCFG.setKnownFuncEntries(&FuncEntries);
-    LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    NoReturnCallees.configureCalleeBuilder(LocalCFG);
     LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
-    LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
-    LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
-    LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
     LocalCFG.setX87CallGraphCache(X87Graphs);
     LocalCFG.setX87CallProofThreads(X87ProofThreads);
   };
@@ -7569,12 +7618,8 @@ void Pipeline::buildLowIR(
         return;
       CFGBuilder LocalCFG;
       LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
-      LocalCFG.setKnownFuncEntries(&FuncEntries);
-      LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+      NoReturnCallees.configureCalleeBuilder(LocalCFG);
       LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
-      LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
-      LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
-      LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
       LocalCFG.setX87CallGraphCache(RebuildGraphs);
       LocalCFG.setX87CallProofThreads(X87ProofThreads);
       LocalCFG.setProtectedJumpTableRelocationSlots(&ProtectedRelocationSlots);
@@ -7980,16 +8025,20 @@ void Pipeline::buildLowIR(
                              PipelineAnalysisCache *RunCache) {
     const auto &Facts = *Kept;
     const auto &Inputs = *Facts.Inputs;
+    const auto *Names = UseShared ? &Inventory->functionNames(Img) : nullptr;
     (void)computeCallRegisterEffects(
         Img, Inventory->Fixups, Facts.Entries, Inputs.Targets,
-        Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+        Inputs.StackProbes, Facts.Callees, Inputs.Roots, Inputs.Owners.get(),
         Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
-        Facts.CalleeFacts, Dbg,
-        UseShared ? &Inventory->functionNames(Img) : nullptr,
+        Facts.CalleeFacts, Dbg, Names,
         UseShared ? &Inventory->ExportStarts : nullptr,
         RunCache ? &RunCache->ImportCounts : nullptr,
         UseShared && !AddsEntries ? Facts.CallSummaries.get() : nullptr,
-        /*WholeImage=*/false, Output);
+        /*WholeImage=*/false, Output, UseShared);
+    // ImageCallIndexes already retains the names. Share the same code
+    // owners with supplementary callee lifts while this image is adopted.
+    if (Img.AArch64LinuxKernel && Names && Output.CalleeSignatureMemo)
+      Output.CalleeSignatureMemo->adopt(Img, Output, Inputs.Owners);
   };
   if (Opts.DeferMedIR)
     Result.PendingCallEffects = std::move(Prepare);

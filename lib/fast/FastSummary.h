@@ -177,8 +177,8 @@ struct ParameterFact {
     /// It indexes a recovered jump table or is added to an image
     /// address to index what lies there.
     IsIndex = 16,
-    /// An imported routine of the C library takes it as a pointer to
-    /// anything, as `free` and `memcpy` do and a `%p` says.
+    /// A declaration takes it as a pointer to anything, as `free` and
+    /// `memcpy` do.
     IsPointer = 32,
   };
   /// The low bytes of the register that are read, where no more are: 1 for
@@ -330,6 +330,12 @@ struct CallFacts {
   /// A single view can consult the image's declarations on demand. Its
   /// own facts still take precedence over those declarations.
   llvm::function_ref<const CalleeFacts *(va_t)> Stated;
+  /// A whole native kernel listing with an unmodified argument inventory
+  /// can check inputs against all direct callers.
+  bool CheckKernelCalls = false;
+  /// Kernel argument positions the receiving body neither reads nor passes
+  /// on. Only unspecified inputs or a clobbered x1 can be left out.
+  llvm::DenseMap<std::pair<va_t, va_t>, uint8_t> UnusedKernelArguments;
   /// The entries, import stubs and import slots of the routines that read
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
@@ -389,6 +395,9 @@ struct CallFacts {
   FunctionDependencies *Dependencies = nullptr;
   /// Direct callees whose entry consumes the top floating stack value.
   llvm::DenseSet<va_t> StackInputs;
+  /// Direct callees that set x1 in every exit block. Used by the
+  /// kernel argument recheck before transitive writes are known.
+  llvm::DenseSet<va_t> KernelSecondWrites;
 
   /// The selected convention and the evidence in this image allow the
   /// two result cells to be represented as one value. Other conventions

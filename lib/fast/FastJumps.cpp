@@ -18,6 +18,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNoWrite.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/SPUCode.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -167,6 +168,7 @@ private:
   /// block's end is reached. \p Unchecked is set where no guard lets through
   /// less than the index's form does, or the values it is given.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block, bool &Unchecked);
+  std::optional<uint64_t> selectorBound(Value Index);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
   /// The largest value \p Index can be where every value it is carried
   /// from is a constant or what a function returns that only returns
@@ -289,6 +291,7 @@ private:
   bool returnRelative(Value Destination, Value StackPointer) const;
   bool packedPointer(Value V);
   bool zeroUpper(Value V, unsigned Bytes);
+  bool sameLowWordField(Value Word, Value Wide);
   bool mutableRecord(Value Index, uint32_t Block, uint64_t Table);
   /// Return true for a fully modeled signed byte. An empty set means the
   /// guards are contradictory or may allow a negative slot.
@@ -1053,6 +1056,18 @@ std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
   if (N.Opcode == NdOp::INT_AND)
     if (const std::optional<uint64_t> Mask = Values.asConstant(N.B))
       return Mask;
+  // Selecting the high bits with a logical shift bounds the index even
+  // without a branch. Use the width of the shifted operand, before any
+  // extension to address width. A variable or signed shift gives no bound.
+  if (N.Opcode == NdOp::INT_RIGHT && Values.node(N.A).Size == N.Size) {
+    const unsigned Bits = N.Size * 8;
+    if (const auto Count = Values.asConstant(N.B);
+        Count && *Count && *Count < Bits && Bits <= 64) {
+      const auto Last = llvm::maskTrailingOnes<uint64_t>(Bits - *Count);
+      if (Last < fast::limits::kMaxJumpTableEntries)
+        return Last;
+    }
+  }
   if (N.Opcode == NdOp::INT_ZEXT)
     return boundByForm(N.A, Depth + 1);
   if (N.Opcode == NdOp::INT_SEXT) {
@@ -1078,6 +1093,62 @@ std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
       return std::max(*First, *Second);
   }
   return std::nullopt;
+}
+
+// A W comparison and an X address calculation may extract the same field
+// independently. All selected bits must lie in the low word. Walk a saved
+// comparison input and the index source together so a join cannot pair
+// definitions from different incoming edges.
+bool Resolver::sameLowWordField(Value Word, Value Wide) {
+  if (!Values.isOperation(Wide, NdOp::INT_AND) || Values.node(Wide).Size != 8 ||
+      Values.node(Word).Size != 4)
+    return false;
+  const ValueNode X = Values.node(Wide);
+  if (!Values.isOperation(X.A, NdOp::INT_RIGHT))
+    return false;
+  const ValueNode Shift = Values.node(X.A);
+  const auto Mask = Values.asConstant(X.B);
+  const auto By = Values.asConstant(Shift.B);
+  if (Shift.Size != 8 || !Mask || !llvm::isMask_64(*Mask) || !By || *By >= 32 ||
+      *Mask > (uint64_t{UINT32_MAX} >> *By))
+    return false;
+  const auto Agrees = [&](auto &&Self, Value Tested, Value Input,
+                          unsigned Depth) -> bool {
+    const ValueNode W = Values.node(Tested), Source = Values.node(Input);
+    if (W.Size != 4 || Source.Size != 8)
+      return false;
+    if (Values.isOperation(Tested, NdOp::INT_AND) &&
+        Values.asConstant(W.B) == Mask &&
+        Values.isOperation(W.A, NdOp::INT_RIGHT)) {
+      const ValueNode Part = Values.node(W.A);
+      return Part.Size == 4 && Values.asConstant(Part.B) == By &&
+             Part.A == Values.bytes(Input, 0, 4);
+    }
+    if (Depth >= fast::limits::kMaxGuardChain ||
+        !Values.isOperation(Tested, NdOp::SUBBYTES) ||
+        Values.asConstant(W.B) != 0 || Source.Kind != ValueKind::Entry)
+      return false;
+    const ValueNode Saved = Values.node(W.A);
+    if (Saved.Kind != ValueKind::Entry || Saved.Size != 8 ||
+        Saved.B != Source.B || Saved.B == Graph.Entry)
+      return false;
+    const Block &G = Graph.Blocks[Saved.B];
+    if (G.ExceptionEntry || !G.PredCount)
+      return false;
+    for (uint32_t Pred : Graph.preds(G)) {
+      if (ProofSteps >= fast::limits::kMaxCaseProofSteps ||
+          !Body.Blocks[Pred].Evaluated || Pred == Saved.B)
+        return false;
+      ++ProofSteps;
+      const Value Old = atEnd(Pred, Saved.A);
+      const Value Before = atEnd(Pred, Source.A);
+      if (Values.node(Old).Size != 8 ||
+          !Self(Self, Values.bytes(Old, 0, 4), Before, Depth + 1))
+        return false;
+    }
+    return true;
+  };
+  return Agrees(Agrees, Word, Shift.A, 0);
 }
 
 std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
@@ -1134,17 +1205,24 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
     Fits = uint64_t(Values.node(Values.node(Narrow).A).Size) * 8;
   const auto LowOfIndex = [&](Value V, bool Signs) {
     const unsigned Bytes = Values.node(V).Size;
-    if (!Fits || Bytes >= Values.node(Narrow).Size ||
-        *Fits >= uint64_t(1) << (Bytes * 8 - (Signs ? 1 : 0)))
+    if (!Bytes || Bytes >= Values.node(Narrow).Size)
       return false;
-    return V == Values.bytes(Narrow, 0, Bytes);
+    if (Fits && *Fits < uint64_t(1) << (Bytes * 8 - (Signs ? 1 : 0)))
+      return V == Values.bytes(Narrow, 0, Bytes);
+    // A W comparison can guard an X index at a join. The comparison
+    // itself clears no bits. Require every reaching definition to have
+    // cleared the high word, and keep the all-path guard search.
+    return Image.Arch == Arch::AArch64 && !Signs && Bytes == 4 &&
+           Values.node(Narrow).Size == 8 && V == Values.bytes(Narrow, 0, 4) &&
+           zeroUpper(Narrow, 4);
   };
   auto Is = [&](Value V) {
     if (Whole != NoValue && V == Whole)
       return Wider;
     while (Values.isOperation(V, NdOp::INT_ZEXT))
       V = Values.node(V).A;
-    if (V == Narrow || LowOfIndex(V, false))
+    if (V == Narrow || LowOfIndex(V, false) ||
+        (Image.Arch == Arch::AArch64 && sameLowWordField(V, Narrow)))
       return Same;
     if (Unwidened != NoValue && V == Unwidened)
       return Unsigned;
@@ -1279,6 +1357,19 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
   }
 }
 
+std::optional<uint64_t> Resolver::selectorBound(Value Index) {
+  const auto Bound = boundByForm(Index, 0);
+  if (Bound && *Bound < fast::limits::kMaxJumpTableEntries)
+    return Bound;
+  // Require a contiguous low field. Keep the ordinary guard search on
+  // every incoming path, including paths that bypass a comparison.
+  if (const auto Bits = Values.packedComparisonMask(Index);
+      Bits && *Bits < fast::limits::kMaxJumpTableEntries &&
+      llvm::isMask_64(*Bits))
+    return Bits;
+  return Bound;
+}
+
 bool Resolver::broughtIn(Value V, unsigned Depth) const {
   if (V == NoValue)
     return false;
@@ -1307,7 +1398,7 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
   // than both let through. The form alone bounds a table no guard search
   // bounds; a mask too wide to bound a table, as one that keeps a
   // register's low word, leaves a guard to.
-  const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
+  const std::optional<uint64_t> ByForm = selectorBound(Index);
   const auto Guarded = [&](Value Tested) {
     std::optional<IndexBound> Best;
     if (ByForm)
@@ -1332,7 +1423,36 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
     return ByGuards->Most;
   if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
     return ByForm;
-  return boundBySources(Index);
+  if (const auto Bound = boundBySources(Index))
+    return Bound;
+  if (LeftOut)
+    return std::nullopt;
+  // A kernel may dispatch twice on one masked selector. A later switch
+  // can be beyond the guard walk, with just a W copy of a saved X register.
+  // Require one reaching definition through all joins. Zero extension and
+  // taking low bytes can only shrink the selected unsigned range.
+  if (Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel &&
+      Image.BytePatchRanges.empty() && !Image.IsRelocatable) {
+    Value V = Index;
+    for (unsigned I = 0; I < fast::limits::kMaxGuardExpressionDepth; ++I) {
+      V = definition(V);
+      const ValueNode &N = Values.node(V);
+      if (N.Kind != ValueKind::Operation)
+        break;
+      if (N.Opcode == NdOp::INT_AND) {
+        if (const auto Bits = Values.asConstant(N.B);
+            Bits && !Values.node(N.B).Aux && llvm::isMask_64(*Bits) &&
+            *Bits < fast::limits::kMaxJumpTableEntries)
+          return Bits;
+        break;
+      }
+      if (N.Opcode != NdOp::INT_ZEXT &&
+          !(N.Opcode == NdOp::SUBBYTES && Values.asConstant(N.B) == 0))
+        break;
+      V = N.A;
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<uint64_t> Resolver::boundBySources(Value Index) {
@@ -1543,7 +1663,7 @@ std::optional<Resolver::IndexBound> Resolver::guardsBack(
           {Statements.back().A, Graph.Blocks[Pred].Taken == Block, false});
     std::optional<IndexBound> Bound = Best;
     llvm::SmallVector<uint64_t, 4> Ruled(Excluded.begin(), Excluded.end());
-    if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0);
+    if (const std::optional<uint64_t> ByForm = selectorBound(Back);
         ByForm && (!Bound || *ByForm < Bound->Most))
       Bound = {*ByForm, /*Checked=*/false};
     llvm::SmallVector<Value, 8> Leaves, Tested;
@@ -2307,6 +2427,45 @@ bool Resolver::codeOffsets(Value Destination, ResolvedJump &Jump) {
   return true;
 }
 
+// Some EFI kernels place tables in writable boot data. The
+// guarded range establishes that the runtime load can be shown, never
+// the contents of a slot. Do not publish any successors or call facts.
+static bool mappedKernelOffsets(const BinaryImage &Image,
+                                const JumpTableShape &Shape, uint64_t Count) {
+  const auto *Kernel = Image.AArch64LinuxKernel.get();
+  if (!Kernel || Image.Arch != Arch::AArch64 || Image.IsRelocatable ||
+      !Image.BytePatchRanges.empty() || Image.Format != BinaryFormat::COFF ||
+      Image.Bits != Bitness::Bits64 || Shape.Base % 4 ||
+      !Image.isCodeRange(Shape.Base, 4))
+    return false;
+  const auto Start = Shape.Table;
+  // AArch64 byte and halfword indices count instructions. A signed
+  // word carries a byte offset relative to the case anchor.
+  const bool Compact = Shape.Entries == JumpTableShape::Entry::UnsignedOffset &&
+                       Shape.Shift == 2 &&
+                       (Shape.EntryBytes == 1 || Shape.EntryBytes == 2);
+  const bool Relative = Shape.Entries == JumpTableShape::Entry::SignedOffset &&
+                        !Shape.Shift && Shape.EntryBytes == 4;
+  if ((!Compact && !Relative) || Start % Shape.EntryBytes)
+    return false;
+  // The caller bounded Count before attempting the first read.
+  const auto Bytes = static_cast<uint32_t>(Count * Shape.EntryBytes);
+  if (Start > InvalidVA - Bytes ||
+      Image.hasUnappliedCodeRelocation(Start, Bytes))
+    return false;
+  if (Compact)
+    return isFileBackedWritableImageRange(Image, Start, Bytes);
+  // The loader separately records the anonymous hypervisor data
+  // between adjacent linker bounds, even in an executable EFI mapping.
+  const auto [Begin, End] = Kernel->UnnamedHypROData;
+  if (Start < Begin || Start >= End || Bytes > End - Start)
+    return false;
+  const auto *Sec = Image.getSectionFor(Start);
+  const auto *Seg = Image.getSegmentFor(Start);
+  return Sec && Sec->isReadable() && Seg && Seg->isReadable() &&
+         isFileBackedCodeImageRange(Image, Start, Bytes);
+}
+
 // A runtime jump still needs a complete, readable pointer slot. The
 // mapping proves its extent only. Its contents need not name a function.
 static const Section *mappedJumpSlot(const BinaryImage &Image, va_t At,
@@ -2474,13 +2633,16 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
     const va_t CaseEnd =
         ByteCases ? Image.getFunctionMetadataEnd(FunctionEntry, Names.Owners)
                   : InvalidVA;
-    // A mapped but unproved PE32 slot can still supply the original
+    // A mapped but unproved slot can still supply the original
     // runtime destination. Never carry a partial case list across a
-    // failed read. For a table in code require independent work or a
+    // failed read. For a PE32 table in code require independent work or a
     // verified reference to its base from the dispatch instruction.
     const auto CanKeepRuntimeSlot = [&](va_t At, unsigned Width) {
       if (S.A == NoValue)
         return false;
+      if (At == Shape.Table && !First && Cases.empty() &&
+          Indices.Index == NoValue && mappedKernelOffsets(Image, Shape, Count))
+        return true;
       const auto *Section = mappedJumpSlot(Image, At, Width);
       const fast::Block &B = Graph.Blocks[Block];
       const auto &Last = Function.Instructions[B.First + B.Count - 1];

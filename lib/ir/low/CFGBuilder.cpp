@@ -63,6 +63,7 @@
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/MathExtras.h"
@@ -80,6 +81,7 @@
 #include <limits>
 #include <queue>
 #include <set>
+#include <utility>
 #include <vector>
 
 #define DEBUG_TYPE "neverd-cfg-builder"
@@ -1308,8 +1310,6 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
                     !Img.IsRelocatable &&
                     Img.getPointerSize() == sizeof(uint64_t);
   PublishedBlockStarts.clear();
-  DecodedInstructionCount = 0;
-  LiftedInstructionCount = 0;
   DecodedInstructionAddresses.clear();
   LiftedInstructionAddresses.clear();
   DecodeFailureAddresses.clear();
@@ -1532,7 +1532,21 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   size_t ScalarBranchWork = limits::kMaxScalarBranchEvidenceWork;
   size_t ComputedBranchWork = limits::kMaxComputedBranchEvidenceWork;
   ScalarImageFacts ImageScalars;
+  // The first resolution has no earlier table or scalar proof to
+  // reconsider. On AArch64 the scalar and table passes both require
+  // a non-call indirect branch. Include every decoded instruction,
+  // even one that does not appear in a published block.
+  bool FirstResolution = true;
   const auto ResolveBranchesOnce = [&] {
+    if (std::exchange(FirstResolution, false) && Img.Arch == Arch::AArch64 &&
+        Img.AArch64LinuxKernel && !hasStageTestingInjections() &&
+        llvm::none_of(Insns, [](const auto &Item) {
+          const auto &R = Item.second;
+          return R.ScalarBranchInput ||
+                 (R.IsBranch && R.IsIndirect && !R.IsCall);
+        })) {
+      return;
+    }
     recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
                                   ImageScalars);
     multiStageResolve(Img, Dec, Func);
@@ -1783,10 +1797,14 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
   }
 
-  std::set<va_t> ReachableInsnAddrs;
-  for (const LowBlock &Block : Func.Blocks)
-    for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries)
-      ReachableInsnAddrs.insert(Boundary.Address);
+  // rebuildBlocks emits a boundary for every reachable instruction in
+  // the address intervals [first block, InvalidVA), even with no LowOps.
+  // Moving the entry block to the front leaves these intervals intact.
+  const auto HasBoundary = [&](va_t Address) {
+    return !PublishedBlockStarts.empty() &&
+           Address >= PublishedBlockStarts.front() && Address != InvalidVA &&
+           PublishedReachableInsns.contains(Address);
+  };
 
   // A relocation-free code reference discovered only while decoding a
   // provisional table case is not function-global evidence.  Once fixed-point
@@ -1796,9 +1814,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     auto Sources = DiscoveredCodeRefSources.find(*It);
     const bool HasReachableSource =
         Sources != DiscoveredCodeRefSources.end() &&
-        std::any_of(
-            Sources->second.begin(), Sources->second.end(),
-            [&](va_t Source) { return ReachableInsnAddrs.count(Source) != 0; });
+        std::any_of(Sources->second.begin(), Sources->second.end(),
+                    [&](va_t Source) { return HasBoundary(Source); });
     if (!HasReachableSource) {
       auto Erase = It++;
       DiscoveredCodeRefs.erase(Erase);
@@ -2304,76 +2321,11 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       Func.RelocatedInstructionAddressOccurrences.end());
   Func.CodeRefTargets.assign(DiscoveredCodeRefs.begin(),
                              DiscoveredCodeRefs.end());
-  // Recursive descent intentionally retains decoded provisional jump-table
-  // cases across fixed-point rounds.  Coverage is a property of the final
-  // public function, however, so derive its inventory from the final roots and
-  // edges instead of publishing the exploration cache wholesale.  Terminal
-  // decode/lift failures have no LowInstructionBoundary of their own; retain
-  // them when a final edge (or an unsuppressed durable/address-taken root)
-  // attempted that address.
-  std::set<va_t> FinalAttemptedAddresses = PublishedReachableInsns;
-  auto AddAttempted = [&](va_t Address) {
-    if (Address != InvalidVA && ExploredAddrs.count(Address))
-      FinalAttemptedAddresses.insert(Address);
-  };
-  auto FinalTableSuppressesRelocationRoot = [&](va_t Root) {
-    if (DurableCFGRoots.count(Root))
-      return false;
-    const auto Sources = RelocationCFGRootSources.find(Root);
-    if (Sources == RelocationCFGRootSources.end() || Sources->second.empty())
-      return false;
-    return std::all_of(
-        Sources->second.begin(), Sources->second.end(), [&](va_t Slot) {
-          for (const auto &[BranchAddr, Info] : ResolvedTableInfo) {
-            const auto Branch = Insns.find(BranchAddr);
-            if (Branch == Insns.end() ||
-                Branch->second.JumpTableTargets.empty() ||
-                !PublishedReachableInsns.count(BranchAddr))
-              continue;
-            if (std::find(Info.SuppressibleRelocationSlots.begin(),
-                          Info.SuppressibleRelocationSlots.end(),
-                          Slot) != Info.SuppressibleRelocationSlots.end())
-              return true;
-          }
-          return false;
-        });
-  };
-  for (va_t Root : PersistentCFGRoots)
-    if (!FinalTableSuppressesRelocationRoot(Root))
-      AddAttempted(Root);
-  for (va_t Root : DiscoveredCodeRefs)
-    AddAttempted(Root);
-
-  for (va_t Address : PublishedReachableInsns) {
-    const auto It = Insns.find(Address);
-    if (It == Insns.end())
-      continue;
-    const InsnRecord &Rec = It->second;
-    if (Rec.IsRet) {
-      if (Rec.IsCond && Rec.IsBranch)
-        AddAttempted(Rec.BranchTarget);
-      continue;
-    }
-    if (Rec.IsBranch && !Rec.IsCall) {
-      if (Rec.IsIndirect)
-        for (va_t Target : Rec.JumpTableTargets)
-          AddAttempted(Target);
-      else
-        AddAttempted(Rec.BranchTarget);
-      if (Rec.IsCond && Rec.Size <= InvalidVA - Rec.Addr)
-        AddAttempted(Rec.Addr + Rec.Size);
-      continue;
-    }
-    if (Rec.IsNoReturnCall && !Rec.IsCond)
-      continue;
-    if (Rec.Size <= InvalidVA - Rec.Addr)
-      AddAttempted(Rec.Addr + Rec.Size);
-  }
-
   // Pending leaves belong to the final graph: an intermediate unresolved
   // selector must not poison a later complete proof, and added edges can
   // revoke an earlier specialization. Raw decoded instruction records stay
   // pending across every rebuild.
+  std::set<va_t> PendingLeaves;
   for (const auto &Block : Func.Blocks)
     for (const auto &Op : Block.Ops)
       if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
@@ -2381,25 +2333,127 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
           isX86BoundedLeafPending(
               static_cast<Intrinsic>(Op.Inputs[0].Offset))) {
         UnsupportedInstructionAddresses.insert(Op.Addr);
-        LiftedInstructionAddresses.erase(Op.Addr);
+        PendingLeaves.insert(Op.Addr);
       }
 
-  Func.DecodedInstructionCount = static_cast<uint64_t>(std::count_if(
-      DecodedInstructionAddresses.begin(), DecodedInstructionAddresses.end(),
-      [&](va_t Address) { return FinalAttemptedAddresses.count(Address); }));
-  Func.LiftedInstructionCount = static_cast<uint64_t>(std::count_if(
-      LiftedInstructionAddresses.begin(), LiftedInstructionAddresses.end(),
-      [&](va_t Address) { return FinalAttemptedAddresses.count(Address); }));
-  auto PublishFailures = [&](const std::set<va_t> &Failures,
-                             std::vector<va_t> &Published) {
-    for (va_t Address : Failures)
-      if (FinalAttemptedAddresses.count(Address))
-        Published.push_back(Address);
+  // A separately reached delay slot can also have been recorded with its
+  // branch. Keep the exact distinct starts, including on partial paths.
+  if (!PendingLeaves.empty())
+    std::erase_if(LiftedInstructionAddresses,
+                  [&](va_t Addr) { return PendingLeaves.contains(Addr); });
+  const bool SameStarts =
+      DecodedInstructionAddresses == LiftedInstructionAddresses;
+  const auto UniqueStarts = [](std::vector<va_t> &Starts) {
+    if (!std::is_sorted(Starts.begin(), Starts.end()))
+      llvm::sort(Starts);
+    Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
   };
-  PublishFailures(DecodeFailureAddresses, Func.DecodeFailureAddresses);
-  PublishFailures(UnsupportedInstructionAddresses,
-                  Func.UnsupportedInstructionAddresses);
-  PublishFailures(TruncatedPathAddresses, Func.TruncatedPathAddresses);
+  UniqueStarts(DecodedInstructionAddresses);
+  if (!SameStarts)
+    UniqueStarts(LiftedInstructionAddresses);
+  const auto &LiftedStarts =
+      SameStarts ? DecodedInstructionAddresses : LiftedInstructionAddresses;
+
+  // If every decoded and lifted address is already in the published graph,
+  // following its edges cannot add to either count. Compare actual ordered
+  // inventories, since equal totals alone can hide a withdrawn table arm.
+  const auto AllReached = [&](const std::vector<va_t> &Addresses) {
+    return Addresses.size() <= PublishedReachableInsns.size() &&
+           std::includes(PublishedReachableInsns.begin(),
+                         PublishedReachableInsns.end(), Addresses.begin(),
+                         Addresses.end());
+  };
+  if (DecodeFailureAddresses.empty() &&
+      UnsupportedInstructionAddresses.empty() &&
+      TruncatedPathAddresses.empty() &&
+      AllReached(DecodedInstructionAddresses) &&
+      (SameStarts || AllReached(LiftedStarts))) {
+    Func.DecodedInstructionCount = DecodedInstructionAddresses.size();
+    Func.LiftedInstructionCount = LiftedStarts.size();
+  } else {
+    // Recursive descent intentionally retains decoded provisional jump-table
+    // cases across fixed-point rounds.  Coverage is a property of the final
+    // public function, however, so derive its inventory from the final roots
+    // and edges instead of publishing the exploration cache wholesale. Terminal
+    // decode/lift failures have no LowInstructionBoundary of their own; retain
+    // them when a final edge (or an unsuppressed durable/address-taken root)
+    // attempted that address.
+    std::set<va_t> FinalAttemptedAddresses = PublishedReachableInsns;
+    auto AddAttempted = [&](va_t Address) {
+      if (Address != InvalidVA && ExploredAddrs.count(Address))
+        FinalAttemptedAddresses.insert(Address);
+    };
+    auto FinalTableSuppressesRelocationRoot = [&](va_t Root) {
+      if (DurableCFGRoots.count(Root))
+        return false;
+      const auto Sources = RelocationCFGRootSources.find(Root);
+      if (Sources == RelocationCFGRootSources.end() || Sources->second.empty())
+        return false;
+      return std::all_of(
+          Sources->second.begin(), Sources->second.end(), [&](va_t Slot) {
+            for (const auto &[BranchAddr, Info] : ResolvedTableInfo) {
+              const auto Branch = Insns.find(BranchAddr);
+              if (Branch == Insns.end() ||
+                  Branch->second.JumpTableTargets.empty() ||
+                  !PublishedReachableInsns.count(BranchAddr))
+                continue;
+              if (std::find(Info.SuppressibleRelocationSlots.begin(),
+                            Info.SuppressibleRelocationSlots.end(),
+                            Slot) != Info.SuppressibleRelocationSlots.end())
+                return true;
+            }
+            return false;
+          });
+    };
+    for (va_t Root : PersistentCFGRoots)
+      if (!FinalTableSuppressesRelocationRoot(Root))
+        AddAttempted(Root);
+    for (va_t Root : DiscoveredCodeRefs)
+      AddAttempted(Root);
+
+    for (va_t Address : PublishedReachableInsns) {
+      const auto It = Insns.find(Address);
+      if (It == Insns.end())
+        continue;
+      const InsnRecord &Rec = It->second;
+      if (Rec.IsRet) {
+        if (Rec.IsCond && Rec.IsBranch)
+          AddAttempted(Rec.BranchTarget);
+        continue;
+      }
+      if (Rec.IsBranch && !Rec.IsCall) {
+        if (Rec.IsIndirect)
+          for (va_t Target : Rec.JumpTableTargets)
+            AddAttempted(Target);
+        else
+          AddAttempted(Rec.BranchTarget);
+        if (Rec.IsCond && Rec.Size <= InvalidVA - Rec.Addr)
+          AddAttempted(Rec.Addr + Rec.Size);
+        continue;
+      }
+      if (Rec.IsNoReturnCall && !Rec.IsCond)
+        continue;
+      if (Rec.Size <= InvalidVA - Rec.Addr)
+        AddAttempted(Rec.Addr + Rec.Size);
+    }
+
+    Func.DecodedInstructionCount = static_cast<uint64_t>(std::count_if(
+        DecodedInstructionAddresses.begin(), DecodedInstructionAddresses.end(),
+        [&](va_t Address) { return FinalAttemptedAddresses.count(Address); }));
+    Func.LiftedInstructionCount = static_cast<uint64_t>(std::count_if(
+        LiftedStarts.begin(), LiftedStarts.end(),
+        [&](va_t Address) { return FinalAttemptedAddresses.count(Address); }));
+    auto PublishFailures = [&](const std::set<va_t> &Failures,
+                               std::vector<va_t> &Published) {
+      for (va_t Address : Failures)
+        if (FinalAttemptedAddresses.count(Address))
+          Published.push_back(Address);
+    };
+    PublishFailures(DecodeFailureAddresses, Func.DecodeFailureAddresses);
+    PublishFailures(UnsupportedInstructionAddresses,
+                    Func.UnsupportedInstructionAddresses);
+    PublishFailures(TruncatedPathAddresses, Func.TruncatedPathAddresses);
+  }
   // A dispatch by value proves no target: its jump stays among the unproved
   // ones, which every reader of that set treats with the same care as before.
   auto hasNoProvedTarget = [](const InsnRecord &Rec) {
@@ -2412,7 +2466,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   for (const auto &[Addr, Rec] : Insns)
     if ((Rec.RejectedScalarBranch || Rec.RejectedComputedTargets ||
          Rec.IsTableBranch) &&
-        ReachableInsnAddrs.count(Addr) && hasNoProvedTarget(Rec))
+        HasBoundary(Addr) && hasNoProvedTarget(Rec))
       Func.UnsafeIndirectBranchAddresses.insert(Addr);
   if (UnsafeJumpTableBranches)
     for (va_t Addr : *UnsafeJumpTableBranches)
@@ -2774,6 +2828,22 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
   // Known entries reached by a conditional branch or by falling through.
   std::vector<std::pair<va_t, std::optional<InstructionMode>>> TailCallEntries;
 
+  // One ordered lookup covers the interior of the current AArch64 kernel
+  // function. Use both inventories consulted by isKnownFunctionEntry, with
+  // no filtering for shared tails or exceptional roots. At and beyond the
+  // first candidate we still check the exact entry and the incoming edge.
+  // Modes with tagged addresses and tracked entry reads use the point query.
+  va_t NextCandidate = CurrentFuncEntry;
+  if (Img.Arch == Arch::AArch64 && Img.AArch64LinuxKernel &&
+      CurrentImg == &Img && !X87EntryReads && Addr == CurrentFuncEntry) {
+    NextCandidate = Img.nextKnownFunctionEntryAfter(CurrentFuncEntry);
+    if (KnownFuncEntries) {
+      const auto It = KnownFuncEntries->upper_bound(CurrentFuncEntry);
+      if (It != KnownFuncEntries->end())
+        NextCandidate = std::min(NextCandidate, *It);
+    }
+  }
+
   while (!Worklist.empty()) {
     auto [Cur, SourceBranch, PathMode, Replacement] = Worklist.front();
     Worklist.pop();
@@ -2790,6 +2860,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
                  : nullptr;
     };
 
+    // The next decoded word usually follows the one just published.
+    auto RecordHint = Insns.end();
     while (true) {
       if (ExploredAddrs.count(Cur)) {
         if (Img.Arch == Arch::ARM || Img.Mode == InstructionMode::MixedMIPS) {
@@ -2810,7 +2882,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       const bool ExternEntry = Img.ObjectExternFunctionEntries.count(Cur);
       if (!Replacement && Cur != CurrentFuncEntry &&
           (ExternEntry ||
-           (isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
+           ((Cur < CurrentFuncEntry || Cur >= NextCandidate) &&
+            isKnownFunctionEntry(Cur) && !isCurrentExceptionalEntry(Cur) &&
             !isCurrentOwnedFragment(Cur) &&
             (!SourceBranch ||
              (!x86LinuxColdBranch(Img, CurrentFuncEntry, *SourceBranch, Cur) &&
@@ -2891,10 +2964,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
           Trap.Inputs[1] = NdVar::cst(kAArch64LegacyBugWord, 4);
           Trap.NumInputs = 2;
           Insns[Cur] = std::move(Rec);
-          ++DecodedInstructionCount;
-          DecodedInstructionAddresses.insert(Cur);
-          ++LiftedInstructionCount;
-          LiftedInstructionAddresses.insert(Cur);
+          DecodedInstructionAddresses.push_back(Cur);
+          LiftedInstructionAddresses.push_back(Cur);
           break;
         }
         // Preserve the failed decode. A paged continuation may bind a known
@@ -2926,12 +2997,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         DecodeFailureAddresses.insert(Cur);
         break;
       }
-      ++DecodedInstructionCount;
-      DecodedInstructionAddresses.insert(Cur);
-      if (Unit.HasDelaySlot) {
-        ++DecodedInstructionCount;
-        DecodedInstructionAddresses.insert(Unit.Slot.Addr);
-      }
+      DecodedInstructionAddresses.push_back(Cur);
+      if (Unit.HasDelaySlot)
+        DecodedInstructionAddresses.push_back(Unit.Slot.Addr);
 
       const va_t InsnSize = static_cast<va_t>(Sz);
       if (InsnSize > std::numeric_limits<va_t>::max() - Cur) {
@@ -3018,12 +3086,9 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
           break;
         }
       }
-      ++LiftedInstructionCount;
-      LiftedInstructionAddresses.insert(Cur);
-      if (Unit.HasDelaySlot) {
-        ++LiftedInstructionCount;
-        LiftedInstructionAddresses.insert(Unit.Slot.Addr);
-      }
+      LiftedInstructionAddresses.push_back(Cur);
+      if (Unit.HasDelaySlot)
+        LiftedInstructionAddresses.push_back(Unit.Slot.Addr);
       Rec.FpuTopOut = Dec.getX86FpuTop();
       Rec.FpuReset = Dec.x86FpuDidReset();
 
@@ -3212,10 +3277,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         }
       }
 
-      // operator[]= returns the stored element, so bind to it directly rather
-      // than doing a second tree lookup for the same key on the decode hot
-      // path.
-      auto &Saved = (Insns[Cur] = std::move(Rec));
+      RecordHint = Insns.insert_or_assign(RecordHint, Cur, std::move(Rec));
+      auto &Saved = RecordHint->second;
 
       // AArch64 can spell a direct local transfer through an explicit RET
       // register (`adr x16, label; ret x16`).  Fold that dominating constant
@@ -3909,6 +3972,13 @@ void CFGBuilder::completeExactAArch64PageBases(const BinaryImage &Img) {
   // operating system's VM page size.
   constexpr uint64_t AArch64PageMask = 0xfff;
 
+  // Both later proofs start at a pointer-sized constant COPY. Keep the
+  // candidates from this walk in address order. The walk can promote a
+  // fragment to a data address, so each proof rechecks its own provenance.
+  const bool HasRelocationPairs =
+      !Img.InstructionPageAddressFragments.empty() &&
+      !Img.InstructionAddressMaterializations.empty();
+  llvm::SmallVector<decltype(Insns.begin()), 8> PageRoots;
   for (auto RootIt = Insns.begin(); RootIt != Insns.end(); ++RootIt) {
     InsnRecord &RootRec = RootIt->second;
     if (RootRec.Ops.size() != 1)
@@ -3916,8 +3986,15 @@ void CFGBuilder::completeExactAArch64PageBases(const BinaryImage &Img) {
     LowOp &Root = RootRec.Ops.front();
     if (Root.Opcode != NdOp::COPY || Root.NumInputs != 1 ||
         !Root.Output.isReg() || Root.Output.Size != Img.getPointerSize() ||
-        !Root.Inputs[0].isConst() ||
-        Root.Inputs[0].Provenance != ConstantAddressProvenance::AddressFragment)
+        !Root.Inputs[0].isConst())
+      continue;
+    const auto Source = Root.Inputs[0].Provenance;
+    if (JumpTableProofContextComplete &&
+        (Source == ConstantAddressProvenance::AddressFragment ||
+         (HasRelocationPairs &&
+          Source == ConstantAddressProvenance::DataAddress)))
+      PageRoots.push_back(RootIt);
+    if (Source != ConstantAddressProvenance::AddressFragment)
       continue;
 
     const va_t PageBase = Root.Inputs[0].Offset;
@@ -4060,13 +4137,18 @@ void CFGBuilder::completeExactAArch64PageBases(const BinaryImage &Img) {
                      }),
       RelocatedInstructionAddressOccurrences.end());
 
+  if (PageRoots.empty())
+    return;
   struct AuthenticatedPageDefinition {
     va_t TargetVA = InvalidVA;
     va_t TargetOwnerVA = InvalidVA;
     JumpTableValueOccurrence Occurrence;
   };
   std::vector<AuthenticatedPageDefinition> PageDefinitions;
-  for (const auto &[Addr, Rec] : Insns) {
+  for (auto It : PageRoots) {
+    if (!HasRelocationPairs)
+      break;
+    const auto &[Addr, Rec] = *It;
     const auto Materialized = Img.InstructionPageAddressFragments.find(Addr);
     if (Materialized == Img.InstructionPageAddressFragments.end() ||
         Materialized->second.TargetOwnerVA == InvalidVA ||
@@ -4098,7 +4180,11 @@ void CFGBuilder::completeExactAArch64PageBases(const BinaryImage &Img) {
   };
   std::vector<JumpTableValueQuery> Queries;
   std::vector<PendingMaterialization> Pending;
-  for (const auto &[Addr, Rec] : Insns) {
+  // An ADD cannot have a matching or possibly reaching PAGE definition
+  // when none were authenticated in this function.
+  for (auto It = PageDefinitions.empty() ? Insns.end() : Insns.begin();
+       It != Insns.end(); ++It) {
+    const auto &[Addr, Rec] = *It;
     const auto Materialized = Img.InstructionAddressMaterializations.find(Addr);
     if (Materialized == Img.InstructionAddressMaterializations.end() ||
         Materialized->second.TargetOwnerVA == InvalidVA ||
@@ -4320,7 +4406,7 @@ void CFGBuilder::completeExactAArch64PageBases(const BinaryImage &Img) {
   };
   std::vector<JumpTableValueQuery> RelocationFreeQueries;
   std::vector<RelocationFreeCandidate> RelocationFreeCandidates;
-  for (auto RootIt = Insns.begin(); RootIt != Insns.end(); ++RootIt) {
+  for (auto RootIt : PageRoots) {
     const InsnRecord &RootRec = RootIt->second;
     if (RootRec.IsInstructionGuard || RootRec.IsBranch || RootRec.IsCall ||
         RootRec.IsRet || RootRec.IsOpaqueTerminator ||
@@ -4971,6 +5057,22 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
 // multiStageResolve — retry unresolved INDIR_BR with more context
 //===----------------------------------------------------------------------===//
 
+bool CFGBuilder::hasStageTestingInjections() const {
+  return I386GOTModelEvidenceBudgetForTesting ||
+         I386GOTOFFProposalEvidenceBudgetForTesting ||
+         IncompleteBranchMarkerEvidenceBudgetForTesting ||
+         StackTableEvidenceBudgetForTesting ||
+         MaskFixedPointEvidenceBudgetForTesting ||
+         NestedMutationTrackingStageAllowanceForTesting ||
+         FiniteSetSymbolEvidenceBudgetForTesting ||
+         ExhaustUntrackedJumpTableCandidateForTesting ||
+         ExhaustStableI386AmbiguityCommitTailForTesting ||
+         ExhaustProposalStageCommitTailForTesting ||
+         ExhaustPublishedJumpTableGroupCommitTailForTesting ||
+         RevokePublishedJumpTableGroupOwnerForTesting ||
+         ProposalOldStateCleanupEvidenceExhaustionForTesting;
+}
+
 void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
                                    LowFunc &Func) {
   AmbiguousI386GOTPCBranches.clear();
@@ -5037,9 +5139,10 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
     std::set<I386GOTOFFAmbiguityReplayKey> PendingGOTPCKeys, CurrentGOTOFFKeys;
     std::set<va_t> PublishedReachable;
     std::vector<va_t> PublishedStarts;
-    uint64_t Decoded, Lifted;
-    std::set<va_t> DecodedAddrs, LiftedAddrs, DecodeFailures, Unsupported,
-        Truncated;
+    // These two logs only grow until the final publication. Equal lengths
+    // within a build imply identical occurrences, including duplicate slots.
+    size_t Decoded, Lifted;
+    std::set<va_t> DecodeFailures, Unsupported, Truncated;
     std::vector<RelocatedInstructionAddressOccurrence> AddressOccurrences;
     std::vector<I386GetPcOccurrence> GetPcOccurrences;
     std::vector<RelocatedInstructionScalarOperandOccurrence> ScalarOperands;
@@ -5100,10 +5203,8 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
                       CurrentI386GOTOFFAmbiguityKeys,
                       PublishedReachableInsns,
                       PublishedBlockStarts,
-                      DecodedInstructionCount,
-                      LiftedInstructionCount,
-                      DecodedInstructionAddresses,
-                      LiftedInstructionAddresses,
+                      DecodedInstructionAddresses.size(),
+                      LiftedInstructionAddresses.size(),
                       DecodeFailureAddresses,
                       UnsupportedInstructionAddresses,
                       TruncatedPathAddresses,
@@ -5122,20 +5223,7 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
                       Dec.getX86RetPopBytes(),
                       Func.FunctionTemporaries};
   };
-  const bool StageTestingInjections =
-      I386GOTModelEvidenceBudgetForTesting ||
-      I386GOTOFFProposalEvidenceBudgetForTesting ||
-      IncompleteBranchMarkerEvidenceBudgetForTesting ||
-      StackTableEvidenceBudgetForTesting ||
-      MaskFixedPointEvidenceBudgetForTesting ||
-      NestedMutationTrackingStageAllowanceForTesting ||
-      FiniteSetSymbolEvidenceBudgetForTesting ||
-      ExhaustUntrackedJumpTableCandidateForTesting ||
-      ExhaustStableI386AmbiguityCommitTailForTesting ||
-      ExhaustProposalStageCommitTailForTesting ||
-      ExhaustPublishedJumpTableGroupCommitTailForTesting ||
-      RevokePublishedJumpTableGroupOwnerForTesting ||
-      ProposalOldStateCleanupEvidenceExhaustionForTesting;
+  const bool StageTestingInjections = hasStageTestingInjections();
   std::optional<StageStart> PreviousStart;
   size_t PreviousMarkerEvidence = 0;
   bool PreviousStageGrew = true;

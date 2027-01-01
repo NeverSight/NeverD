@@ -7,9 +7,11 @@
 #include "FastParameters.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/BitVector.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/bit.h"
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -397,7 +400,8 @@ void ParameterReads::widths(
     llvm::ArrayRef<uint8_t> LeftOut, llvm::ArrayRef<uint8_t> Floats,
     std::vector<uint8_t> &Bytes,
     llvm::SmallVectorImpl<std::pair<va_t, bool>> *Narrowed,
-    llvm::SmallVectorImpl<ParameterPass> *Passes, uint8_t *OnlyPassed) {
+    llvm::SmallVectorImpl<ParameterPass> *Passes, uint8_t *OnlyPassed,
+    bool IncomingOnly) {
   Bytes.assign(Registers.CellCount, 0);
   if (OnlyPassed)
     *OnlyPassed = 0;
@@ -468,7 +472,7 @@ void ParameterReads::widths(
       for (unsigned K = 0;
            K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
         unsigned From = 0;
-        if (!isArgument(Operands[K], From, /*Variable=*/true)) {
+        if (!isArgument(Operands[K], From, /*Variable=*/!IncomingOnly)) {
           // An argument kept in another register, or in the frame, and passed
           // on from there was read whole to be kept; where it is passed on
           // to still says what it is.
@@ -560,9 +564,10 @@ void ParameterReads::widths(
     Shown[X] |= Whole;
     Top = std::max(Top, X);
     // What a statement reads of such a register as it found it ends the
-    // search for it here.
+    // search for it here. For a split parameter the backward walk first
+    // checks whether this entry value can still be the incoming argument.
     if (const ValueNode &N = Values.node(X);
-        N.Kind == ValueKind::Entry && !ReadWhole[N.A])
+        !IncomingOnly && N.Kind == ValueKind::Entry && !ReadWhole[N.A])
       Close(N.A);
   };
   for (uint32_t Id : Graph->Order) {
@@ -654,6 +659,11 @@ void ParameterReads::widths(
       case ValueKind::Entry:
         if (ReadWhole[N.A])
           break;
+        if (IncomingOnly) {
+          unsigned Position;
+          if (!isArgument(V, Position))
+            break;
+        }
         if (Marks & Whole)
           Close(N.A);
         else
@@ -707,6 +717,248 @@ void ParameterReads::widths(
         (ReadWhole[Cell] || Bytes[Cell] >= Registers.cellBytes(Cell)))
       Bytes[Cell] = 0;
   OnlyPasses();
+}
+
+// Only a verified call through the matching tracepoint descriptor
+// has the iterator's register ABI. Other indirect calls read whole cells.
+static llvm::ArrayRef<uint8_t> traceArguments(const BinaryImage &Image,
+                                              const Statement &S) {
+  if (S.Kind != StatementKind::Call || S.A == NoValue || S.ThroughSlot ||
+      !Image.AArch64LinuxKernel || !Image.BytePatchRanges.empty())
+    return {};
+  const auto &Calls = Image.AArch64LinuxKernel->TraceArguments;
+  const auto It = Calls.find(S.Address);
+  if (It == Calls.end())
+    return {};
+  return It->second;
+}
+
+// Follow the high bytes that would be lost by declaring a narrower input.
+// A compiler often moves a flag in a full W register before testing its
+// low bits in a successor. Within an expression, track which bits can
+// still depend on the discarded bytes, including through shifts and masks.
+// Keep the bit positions across edges too. Shifted copies can carry a
+// discarded bit below the original byte boundary or move it above a test.
+bool ParameterReads::usesOnlyLowBytes(uint32_t Cell, unsigned Bytes,
+                                      bool *WiderCall) const {
+  if (WiderCall)
+    *WiderCall = false;
+  // Without a named transfer the check is independent of other bodies.
+  if ((!Settled && !Transfers.empty()) || Graph->Entry == NoBlock || !Bytes ||
+      Bytes >= 8 || Graph->Blocks.size() > limits::kMaxParameterSliceWork)
+    return false;
+  if (!Flow->liveIn(Graph->Entry, Cell))
+    return true;
+  const unsigned Index = Flow->indexOf(Cell);
+  if (Index >= 64)
+    return false;
+  const uint64_t High = ~uint64_t{0} << (8 * Bytes);
+  llvm::SmallVector<uint64_t, 16> Incoming(Graph->Blocks.size(), 0);
+  llvm::SmallDenseMap<std::pair<uint32_t, unsigned>, uint64_t, 8> Masks;
+  llvm::SmallVector<uint32_t, 16> Work;
+  Incoming[Graph->Entry] = uint64_t{1} << Index;
+  Masks.try_emplace(std::make_pair(Graph->Entry, Index), High);
+  Work.push_back(Graph->Entry);
+  unsigned Budget = limits::kMaxParameterSliceWork;
+  while (!Work.empty()) {
+    const uint32_t Id = Work.pop_back_val();
+    const Block &B = Graph->Blocks[Id];
+    const BlockBody &Code = Body->Blocks[Id];
+    if (!Budget || B.ExceptionEntry || B.CaseCount >= Budget)
+      return false;
+    Budget -= B.CaseCount + 1;
+    const uint64_t In = Incoming[Id];
+    uint64_t Out = In;
+    std::array<uint64_t, 64> OutMasks{};
+    for (uint64_t Cells = In; Cells; Cells &= Cells - 1) {
+      const unsigned I = llvm::countr_zero(Cells);
+      OutMasks[I] = Masks.lookup({Id, I});
+    }
+    bool Safe = true;
+    const auto Carries = [&](auto &&Self, Value V, unsigned Depth) -> uint64_t {
+      if (!Safe || !Budget || Depth > limits::kMaxParameterSliceDepth) {
+        Safe = false;
+        return 0;
+      }
+      --Budget;
+      if (V == NoValue || !(Flow->leaves(V) & In))
+        return 0;
+      const ValueNode &N = Values.node(V);
+      if (!N.Size || N.Size > 8) {
+        Safe = false;
+        return 0;
+      }
+      const uint64_t Width = llvm::maskTrailingOnes<uint64_t>(8 * N.Size);
+      if (N.Kind == ValueKind::Entry) {
+        const unsigned From = Flow->indexOf(N.A);
+        Safe = N.B == Id && From < 64;
+        return Safe ? Masks.lookup({Id, From}) & Width : 0;
+      }
+      if (N.Kind != ValueKind::Operation) {
+        Safe = false;
+        return 0;
+      }
+      const uint64_t A = Self(Self, N.A, Depth + 1);
+      const uint64_t R = Self(Self, N.B, Depth + 1);
+      const uint64_t C = Self(Self, N.C, Depth + 1);
+      if (!Safe || !(A | R | C))
+        return 0;
+      const uint64_t Both = A | R;
+      if (!A && N.Opcode == NdOp::SELECT)
+        return (R | C) & Width;
+      if (!C) {
+        switch (N.Opcode) {
+        case NdOp::INT_AND:
+          if (auto Mask = Values.asConstant(A ? N.B : N.A))
+            return Both & *Mask & Width;
+          return Both & Width;
+        case NdOp::INT_OR:
+          if (auto Mask = Values.asConstant(A ? N.B : N.A))
+            return Both & ~*Mask & Width;
+          return Both & Width;
+        case NdOp::INT_XOR:
+        case NdOp::INT_NOT:
+          return Both & Width;
+        case NdOp::INT_ADD:
+        case NdOp::INT_SUB:
+        case NdOp::INT_NEG2:
+        case NdOp::INT_MULT:
+          // Carries and borrows travel toward more significant bits.
+          // Keep every bit from the lowest possible dependency upwards.
+          return (Both | -Both) & Width;
+        default:
+          break;
+        }
+      }
+      if (!R && !C) {
+        if (N.Opcode == NdOp::COPY || N.Opcode == NdOp::INT_ZEXT)
+          return A & Width;
+        const unsigned Bits = 8 * Values.node(N.A).Size;
+        const auto Extend = [&] {
+          const uint64_t Sign = uint64_t{1} << (Bits - 1);
+          return (A & Sign) ? A | ~(Sign - 1) : A;
+        };
+        if (N.Opcode == NdOp::INT_SEXT)
+          return Extend() & Width;
+        if (auto K = Values.asConstant(N.B); K && *K < Bits) {
+          if (N.Opcode == NdOp::INT_RIGHT)
+            return (A >> *K) & Width;
+          if (N.Opcode == NdOp::INT_LEFT)
+            return (A << *K) & Width;
+          if (N.Opcode == NdOp::INT_ASHR)
+            return (Extend() >> *K) & Width;
+          if (N.Opcode == NdOp::SUBBYTES && *K < Bits / 8)
+            return (A >> (*K * 8)) & Width;
+        }
+      }
+      Safe = false;
+      return 0;
+    };
+    for (uint32_t I = Code.FirstStatement;
+         I != Code.FirstStatement + Code.StatementCount; ++I) {
+      const Statement &S = Body->Statements[I];
+      if (!Budget || S.Kind == StatementKind::Gap)
+        return false;
+      --Budget;
+      // A declared result and a declared call argument observe only
+      // their low bytes. Keep the full value for a destination whose
+      // inputs can still grow, and for every other use of the register.
+      const auto Check = [&](Value V, unsigned Used = 0) {
+        if (!Safe)
+          return false;
+        auto Carry = Carries(Carries, V, 0);
+        if (Used && Used < sizeof(Carry))
+          Carry &= llvm::maskTrailingOnes<uint64_t>(8 * Used);
+        if (Carry)
+          Safe = false;
+        return Carry != 0;
+      };
+      const auto *To = Settled && isTransfer(S) && !S.ThroughSlot &&
+                               S.Kind != StatementKind::ComputedJump
+                           ? destination(S)
+                           : nullptr;
+      if (To && To->Stated && To->Declared && To->ArgumentsKnown &&
+          !To->Variadic) {
+        Flow->forEachUnplaced(*Body, S, Check);
+        Flow->forEachPassed(
+            *Body, S,
+            [&](Value V, unsigned P) {
+              unsigned Read = 0;
+              if (P < Registers.IntegerArguments.size() &&
+                  P < To->Arguments.Integers)
+                Read = To->declaredBytes(
+                    P, Registers.cellBytes(Registers.IntegerArguments[P]));
+              if (!Check(V, Read) || !WiderCall || !Read)
+                return;
+              // Compare with the original argument at this register. The
+              // settled shape can include bytes read by a callee even when
+              // its source declaration did not mention those bytes.
+              const uint32_t At =
+                  Registers.cellOffset(Registers.IntegerArguments[P]);
+              *WiderCall = llvm::any_of(
+                  To->Stated->Arguments, [&](const StatedArgument &A) {
+                    return A.In == StatedArgument::Place::IntegerRegister &&
+                           A.At == At && A.Bytes && A.Bytes < Read;
+                  });
+            },
+            /*Written=*/false);
+      } else if (const auto Widths = traceArguments(Image, S);
+                 !Widths.empty()) {
+        Flow->forEachUnplaced(*Body, S, Check);
+        Flow->forEachPassed(
+            *Body, S,
+            [&](Value V, unsigned P) {
+              Check(V, P < Widths.size() ? Widths[P] : 0);
+            },
+            /*Written=*/false);
+      } else {
+        const unsigned Returned =
+            S.Kind == StatementKind::Return && Flow->returnsInteger(S)
+                ? Flow->resultBytes()
+                : 0;
+        Flow->forEachUse(*Body, S, [&](Value V) { Check(V, Returned); });
+      }
+      if (!Safe)
+        return false;
+    }
+    for (const CellValue &Left : Body->outs(Code)) {
+      if (!Budget)
+        return false;
+      --Budget;
+      if (!Flow->liveOut(Id, Left.Cell))
+        continue;
+      const unsigned To = Flow->indexOf(Left.Cell);
+      const uint64_t Carry = Carries(Carries, Left.V, 0);
+      if (!Safe || (Carry && To >= 64))
+        return false;
+      if (To < 64) {
+        const uint64_t Bit = uint64_t{1} << To;
+        Out = Carry ? Out | Bit : Out & ~Bit;
+        OutMasks[To] = Carry;
+      }
+    }
+    Graph->forEachSuccessor(B, [&](uint32_t To) {
+      bool Changed = false;
+      for (uint64_t Cells = Out; Cells; Cells &= Cells - 1) {
+        if (!Budget) {
+          Safe = false;
+          return;
+        }
+        --Budget;
+        const unsigned I = llvm::countr_zero(Cells);
+        auto &Mask = Masks[{To, I}];
+        Changed |= (OutMasks[I] & ~Mask) != 0;
+        Mask |= OutMasks[I];
+      }
+      if (Changed) {
+        Incoming[To] |= Out;
+        Work.push_back(To);
+      }
+    });
+    if (!Safe)
+      return false;
+  }
+  return true;
 }
 
 uint64_t ParameterReads::places(const Candidate &W, bool &Unplaced) const {
@@ -1823,8 +2075,10 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       // from. So it is where all that is added to it is a number.
       if (Plain && (Offsets || Counted))
         W->Seen |= Based;
-      if (Plain && Offsets)
+      if (Plain && Offsets) {
         W->touches(Distance, Size);
+        W->DirectAccess |= Size > 1;
+      }
       addElement(*W, Access, Read);
       // In front of what it points to lies nothing of that, as the header an
       // allocator keeps there: it is a pointer, to nothing told.

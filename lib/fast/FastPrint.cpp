@@ -17,6 +17,7 @@
 #include "SPU/FastSPUArguments.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -25,6 +26,7 @@
 #include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/SPU/SPURegisters.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -558,22 +560,9 @@ void FunctionPrinter::address(uint64_t Address, bool Whole) {
   hex(Address);
 }
 
-const std::string &FunctionPrinter::quoted(uint64_t Address) {
-  static const std::string None;
-  if (!isAddressKey(Address))
-    return None;
-  const auto [Known, New] = Quoted.try_emplace(Address);
-  std::string &Text = Known->second;
-  if (!New)
-    return Text;
-  // Where the image's numbers are told to be addresses, one that names a place
-  // among code has said that no code is there.
-  const llvm::StringRef Characters =
-      stringAt(Image, Address, /*AmongCode=*/Names.Fixed != nullptr);
-  if (Characters.empty())
-    return Text;
+static void appendQuoted(std::string &Text, llvm::StringRef Characters) {
   Text.push_back('"');
-  for (const char C : Characters.take_front(limits::kMaxQuotedString)) {
+  for (const char C : Characters.take_front(fast::limits::kMaxQuotedString)) {
     switch (C) {
     case '\n':
       Text.append("\\n");
@@ -595,9 +584,26 @@ const std::string &FunctionPrinter::quoted(uint64_t Address) {
       break;
     }
   }
-  if (Characters.size() > limits::kMaxQuotedString)
+  if (Characters.size() > fast::limits::kMaxQuotedString)
     Text.append("...");
   Text.push_back('"');
+}
+
+const std::string &FunctionPrinter::quoted(uint64_t Address) {
+  static const std::string None;
+  if (!isAddressKey(Address))
+    return None;
+  const auto [Known, New] = Quoted.try_emplace(Address);
+  std::string &Text = Known->second;
+  if (!New)
+    return Text;
+  // Where the image's numbers are told to be addresses, one that names a place
+  // among code has said that no code is there.
+  const llvm::StringRef Characters =
+      stringAt(Image, Address, /*AmongCode=*/Names.Fixed != nullptr);
+  if (Characters.empty())
+    return Text;
+  appendQuoted(Text, Characters);
   return Text;
 }
 
@@ -618,6 +624,17 @@ FunctionPrinter::Shown FunctionPrinter::typed(unsigned Size,
   // C widens the types narrower than int to int.
   T.Signed = Size <= 2;
   T.Prec = static_cast<uint8_t>(Prec);
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::entryType(const ValueNode &N,
+                                                  unsigned Bytes) const {
+  Shown T = typed(Bytes, PrecPrimary);
+  if (!SignedParameters.empty() && llvm::is_contained(SignedParameters, N.A) &&
+      !padValue(N)) {
+    T.Signed = true;
+    T.Ext = Extension::Sign;
+  }
   return T;
 }
 
@@ -1182,6 +1199,15 @@ FunctionPrinter::Shown FunctionPrinter::arithmetic(
       Widen(Bytes);
   }
   Shown T = usual(TL, TR);
+  // A signed parameter can make both operands signed. The machine keeps
+  // the low bits on overflow, even when a following comparison tests for
+  // that overflow. Convert one operand before C does the arithmetic.
+  if (T.Signed && T.Bytes == Size && !SignedParameters.empty() &&
+      (Opcode == NdOp::INT_ADD || Opcode == NdOp::INT_SUB ||
+       Opcode == NdOp::INT_MULT)) {
+    TL = cast(AtL, EndL, Size, false, TL);
+    T = usual(TL, TR);
+  }
   const bool LeftZero = TL.Ext == Extension::Zero;
   const bool RightZero = TR.Ext == Extension::Zero;
   // Bits of numbers that are not negative stay so under these.
@@ -1630,6 +1656,11 @@ bool FunctionPrinter::pointerLoad(Value V, Pointee To) {
   return true;
 }
 
+FunctionPrinter::Shown FunctionPrinter::integerAssignment(Value V,
+                                                          unsigned Prec) {
+  return Image.AArch64LinuxKernel ? numberOperand(V, Prec) : value(V, Prec);
+}
+
 FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec,
                                                       unsigned Low) {
   // A pointer of C, as the machine computes on it: a number as wide as an
@@ -1776,11 +1807,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   case ValueKind::Entry:
     entryName(N);
     // A parameter the heading declares narrower is of that type.
-    return typed(N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
-                         !padValue(N)
-                     ? ParameterBytes[N.A]
-                     : Registers.cellBytes(N.A),
-                 PrecPrimary);
+    return entryType(N, N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
+                                !padValue(N)
+                            ? ParameterBytes[N.A]
+                            : Registers.cellBytes(N.A));
   case ValueKind::Load: {
     const bool Wrapped = PrecUnary < Parent;
     if (Wrapped)
@@ -1804,7 +1834,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     // A call its block's test alone reads is written where it is read.
     if (N.B == 0 && llvm::is_contained(CallsInTests, N.A)) {
       const Statement &Call = Body->Statements[N.A];
-      callee(Call);
+      callee(Call, /*AsBits=*/true);
       arguments(Call);
       return typed(N.Size, PrecPrimary);
     }
@@ -2199,7 +2229,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
           Whole.Kind == ValueKind::Entry && Whole.A < ParameterBytes.size() &&
           ParameterBytes[Whole.A] == N.Size && !padValue(Whole)) {
         entryName(Whole);
-        return typed(N.Size, PrecPrimary);
+        return entryType(Whole, N.Size);
       }
       const size_t At = Out->size();
       const Shown T = value(N.A, Parent, lowWanted(N.Size));
@@ -2232,10 +2262,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
     operand(N.A, PrecTernary + 1, Need::Number);
     Out->append(" ? ");
     const size_t AtB = Out->size();
-    Shown TB = value(N.B, PrecTernary + 1);
+    Shown TB = integerAssignment(N.B, PrecTernary + 1);
     const size_t EndB = Out->size();
     Out->append(" : ");
-    const Shown TC = value(N.C, PrecTernary);
+    const Shown TC = integerAssignment(N.C, PrecTernary);
     Shown T = usual(TB, TC);
     if (TB.Ext == Extension::Dirty || TC.Ext == Extension::Dirty) {
       T.Ext = Extension::Dirty;
@@ -3381,7 +3411,7 @@ void FunctionPrinter::define(Value V) {
   // with nothing above its own bytes.
   const auto Holds = [&](Value Of) {
     const size_t At = Out->size();
-    const Shown T = value(Of, PrecLowest);
+    const Shown T = integerAssignment(Of, PrecLowest);
     if (oddBytes(N.Size) && T.Ext != Extension::Zero)
       cast(At, Out->size(), N.Size, false, T);
   };
@@ -3416,7 +3446,9 @@ void FunctionPrinter::define(Value V) {
     temp(Name);
     Out->append(" = ");
     const size_t At = Out->size();
-    const Shown T = body(V, PrecLowest);
+    const Shown T = Image.AArch64LinuxKernel && pointerText(V)
+                        ? numberOperand(V, PrecLowest)
+                        : body(V, PrecLowest);
     if (oddBytes(N.Size) && T.Ext != Extension::Zero)
       cast(At, Out->size(), N.Size, false, T);
   }
@@ -3717,7 +3749,7 @@ llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
   return {};
 }
 
-void FunctionPrinter::callee(const Statement &S) {
+void FunctionPrinter::callee(const Statement &S, bool AsBits) {
   if (Image.Arch == Arch::SPU && S.Kind == StatementKind::Call &&
       S.A != NoValue) {
     Out->append(spelledIntrinsic(intrinsicName(Intrinsic::SPUCallIndirect)));
@@ -3729,6 +3761,20 @@ void FunctionPrinter::callee(const Statement &S) {
     value(jumpTarget(Values, Registers, S.A), PrecUnary);
     Out->push_back(')');
     return;
+  }
+  // Reinterpret the declared low bytes before a wider register, a test
+  // or a forwarding caller uses them. C's implicit sign extension would
+  // otherwise invent high bits that the declaration never specified.
+  if (AsBits && Image.AArch64LinuxKernel && Flow->facts()) {
+    const auto *Facts = Flow->facts()->find(S.Target, S.ThroughSlot);
+    const auto *D = Facts ? Facts->Stated : nullptr;
+    if (D && D->ResultSigned && D->Returns == StatedFunction::Result::Integer &&
+        (S.Kind == StatementKind::Call || !ResultBytes ||
+         D->ResultBytes < ResultBytes)) {
+      Out->push_back('(');
+      type(D->ResultBytes);
+      Out->push_back(')');
+    }
   }
   if (const llvm::StringRef Import = importCalled(S); !Import.empty()) {
     Out->append(Import);
@@ -3875,7 +3921,22 @@ void FunctionPrinter::arguments(const Statement &S) {
   // The argument after one the call leaves out says where it is. Where a
   // position has one register for both kinds, the one after a floating
   // argument is where the reader counts it.
+  llvm::StringRef Format;
+  if (Image.AArch64LinuxKernel && S.A == NoValue && !S.ThroughSlot &&
+      !Shape.ResultAddress && Flow->facts() && !Operands.empty()) {
+    const auto *Callee = Flow->facts()->find(S.Target, false);
+    const auto *Decl = Callee ? Callee->Stated : nullptr;
+    const auto V = Operands.front();
+    if (Decl && Decl->Variadic && V != NoValue && Values.isConstant(V) &&
+        Values.node(V).Aux == ValueGraph::IsAddress) {
+      Format = Image.AArch64LinuxKernel->formatString(Image, S.Target, 0,
+                                                      Values.constantBits(V));
+      if (Format.size() > limits::kMaxQuotedString)
+        Format = {};
+    }
+  }
   unsigned Expected = 0;
+  const uint8_t Unused = Flow->unusedKernelArguments(S);
   forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
     if (!Floating && Shape.IntegerPairs) {
       if (I && ((Shape.IntegerPairs >> (I - 1)) & 1))
@@ -3896,9 +3957,23 @@ void FunctionPrinter::arguments(const Statement &S) {
     const bool Counted = !Floating || Registers.SharesArgumentPositions;
     const uint32_t Cell =
         Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];
-    Argument(Operands[(Floating ? Registers.IntegerArguments.size() : 0) + I],
-             Counted && I != Expected ? Cell : UINT32_MAX, Floating,
-             !Floating && I < kParameterFacts && ((LibraryPointers >> I) & 1));
+    if (!Floating && I < 8 && ((Unused >> I) & 1)) {
+      if (!First)
+        Out->append(", ");
+      First = false;
+      Out->append("/* unused */ ");
+      cellName(Cell);
+    } else if (!Floating && !I && !Format.empty()) {
+      if (!First)
+        Out->append(", ");
+      First = false;
+      appendQuoted(*Out, Format);
+    } else {
+      Argument(Operands[(Floating ? Registers.IntegerArguments.size() : 0) + I],
+               Counted && I != Expected ? Cell : UINT32_MAX, Floating,
+               !Floating && I < kParameterFacts &&
+                   ((LibraryPointers >> I) & 1));
+    }
     if (Counted)
       Expected = I + 1;
   });
@@ -4063,8 +4138,11 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       return A.Number < B.Number;
     });
   };
+  const auto AssignsPrimary = [&] {
+    return !Results.empty() && Results.front().Number == 0;
+  };
   auto Assign = [&](unsigned Size) {
-    if (!Results.empty() && Results.front().Number == 0) {
+    if (AssignsPrimary()) {
       const NamedResult &R = Results.front();
       // Ten bytes are x87's: a long double.
       if (isFloatFormat(Size) && Size == 10) {
@@ -4181,14 +4259,15 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       UpdatedWith = S.B;
       UpdatedAt = S.A;
       UpdatedBytes = S.Size;
-      value(S.B, PrecLowest);
+      integerAssignment(S.B, PrecLowest);
       UpdatedWith = NoValue;
     }
     Out->append(";\n");
     break;
   }
-  case StatementKind::Call:
-    if (llvm::is_contained(StoredResults, Index)) {
+  case StatementKind::Call: {
+    const bool Stored = llvm::is_contained(StoredResults, Index);
+    if (Stored) {
       // The slot the next statement stores its result in takes it here.
       while (NextUsedResult < ResultsUsed.size() &&
              ResultsUsed[NextUsedResult].first <= Index)
@@ -4202,7 +4281,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       indent();
       Assign(S.Size);
     }
-    callee(S);
+    callee(S, /*AsBits=*/Stored || AssignsPrimary());
     arguments(S);
     Out->push_back(';');
     if (S.NeverReturns)
@@ -4218,6 +4297,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     Out->push_back('\n');
     Others();
     break;
+  }
   case StatementKind::Intrinsic: {
     NameResults();
     const auto Which = static_cast<Intrinsic>(S.Target);
@@ -4228,6 +4308,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       break;
     indent();
     Assign(S.Size);
+    if (Which == Intrinsic::Brk && Image.AArch64LinuxKernel &&
+        Image.AArch64LinuxKernel->isWarningAt(S.Address, Image)) {
+      const auto Operands = Body->operands(S);
+      if (Operands.size() == 1 &&
+          Values.asConstant(Operands.front()) == kAArch64LinuxBugBreakCode) {
+        Out->append(aarch64BreakC(kAArch64LinuxBugBreakCode));
+        Out->append(";\n");
+        Others();
+        break;
+      }
+    }
     // A status register instruction keeps the register and the fields it
     // names as a number: it is written as the instruction itself, with the
     // word an MSR writes after it.
@@ -4366,7 +4457,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       ReturnsCalled = true;
       Out->append("return ");
     }
-    callee(S);
+    callee(S, /*AsBits=*/!Flow->returnsNothing());
     arguments(S);
     Out->append(jumpNote(S.Target));
     if (Flow->returnsNothing()) {
@@ -4823,7 +4914,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Out->append(" *)&");
         cellName(A.Cell);
         Out->append(" = ");
-        value(Low, PrecLowest);
+        integerAssignment(Low, PrecLowest);
       } else {
         cellName(A.Cell);
         Out->append(" = ");
@@ -4836,7 +4927,9 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
           // A register the heading declares a pointer is given one.
           pointerValue(A.V, registerPointee(A.Cell));
         else
-          value(A.V, PrecLowest);
+          // A pointer copied to an integer register across a block edge
+          // carries its address bits, including on the short path of a loop.
+          integerAssignment(A.V, PrecLowest);
       }
       Out->append(";\n");
       Done[I] = 1;
@@ -5752,9 +5845,9 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       } else {
         tests(Whole, Whole.Tests.size(), /*Negated=*/false, PrecTernary + 1);
         Out->append(" ? ");
-        value(Both.Holds, PrecTernary + 1);
+        integerAssignment(Both.Holds, PrecTernary + 1);
         Out->append(" : ");
-        value(Both.Fails, PrecTernary);
+        integerAssignment(Both.Fails, PrecTernary);
       }
       Out->append(";\n");
       UseAssigned = false;
@@ -5799,14 +5892,17 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     return Kind == Arm::Continue || Kind == Arm::Break || Kind == Arm::Goto ||
            Kind == Arm::Leaves;
   };
-  auto If = [&](bool Negated) {
-    if (Dry)
-      return;
+  const auto BeginTest = [&] {
     mark(End.Address);
     for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
       for (const Statement &Joined : Body->statements(Body->Blocks[Test.Block]))
         mark(Joined.Address);
     indent();
+  };
+  auto If = [&](bool Negated) {
+    if (Dry)
+      return;
+    BeginTest();
     Out->append("if (");
     tests(Whole, Whole.Tests.size(), Negated, PrecLowest);
     Out->append(") ");
@@ -5984,8 +6080,19 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     }
   }
   if (Then == Arm::Falls && (Else == Arm::Falls || Else == Arm::None)) {
+    // The arms can disappear when their only result is dead. Calls folded
+    // into the condition must still run, with the same short-circuiting.
+    if (!Dry && !CallsInTests.empty() &&
+        llvm::any_of(Whole.Tests, [&](const JoinedTest &Test) {
+          return llvm::is_contained(CallsInTests, callInTest(Test.Block));
+        })) {
+      BeginTest();
+      Out->append("(void)(");
+      tests(Whole, Whole.Tests.size(), /*Negated=*/false, PrecLowest);
+      Out->append(");\n");
+    }
     Done();
-    return Else == Arm::Falls || Then == Arm::Falls;
+    return true;
   }
   if (Else == Arm::None) {
     // Only the jump continues in this function.
@@ -6424,7 +6531,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             ReturnsCalled = true;
             Out->append("return ");
           }
-          callee(*End);
+          callee(*End, /*AsBits=*/!Flow->returnsNothing());
           arguments(*End);
           Out->append(jumpNote(End->Target));
           if (Flow->returnsNothing()) {
@@ -7619,6 +7726,11 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     }
 }
 
+bool FunctionPrinter::returnsPointer() const {
+  return Stated && Stated->Returns == StatedFunction::Result::Integer &&
+         Stated->ResultPointer && Stated->ResultBytes == Registers.AddressBytes;
+}
+
 void FunctionPrinter::returnedInteger(Value Returned) {
   // The heading declares the result as wide as is stated, or as the bytes
   // the function wrote of the register, to which C cuts what a `return`
@@ -7626,9 +7738,11 @@ void FunctionPrinter::returnedInteger(Value Returned) {
   if (ResultBytes != 0) {
     returned(ResultBytes);
     const Value Low = lowPart(Returned, ResultBytes);
-    if (const ValueNode &L = Values.node(Low);
-        L.Kind == ValueKind::Constant && L.Aux == ValueGraph::NotAddress &&
-        L.Size > ResultBytes)
+    if (returnsPointer())
+      pointerValue(Low, Pointee::Nothing);
+    else if (const ValueNode &L = Values.node(Low);
+             L.Kind == ValueKind::Constant && L.Aux == ValueGraph::NotAddress &&
+             L.Size > ResultBytes)
       literal(Values.constantBits(Low) &
               llvm::maskTrailingOnes<uint64_t>(ResultBytes * 8u));
     else
@@ -7663,8 +7777,12 @@ void FunctionPrinter::returnedInteger(Value Returned) {
 }
 
 void FunctionPrinter::returnTypeName(std::string &To) const {
+  if (returnsPointer()) {
+    To.append("void *");
+    return;
+  }
   if (Stated && Stated->Returns == StatedFunction::Result::Integer) {
-    typeName(To, Stated->ResultBytes, /*Signed=*/false);
+    typeName(To, Stated->ResultBytes, Stated->ResultSigned);
     return;
   }
   if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
@@ -7776,9 +7894,20 @@ void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
     // The text may read more of the register than the argument has: where
     // the caller extends a narrower one, and where the register is given
     // other values, which are one variable with it.
-    if (Bytes < Read && (Bytes < Registers.ExtendedArgumentBytes ||
-                         ParameterReader.assigns(Cell)))
-      Bytes = Read;
+    if (Bytes < Read) {
+      if (Bytes < Registers.ExtendedArgumentBytes ||
+          ParameterReader.assigns(Cell))
+        Bytes = Read;
+      else if (Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64 &&
+               !NamedTransfers.empty() && Image.BytePatchRanges.empty() &&
+               Function->Gaps.empty() && !Body->ConditionalStack &&
+               !Body->UnverifiedReturn && !Body->StoppedAtGap) {
+        bool WiderCall;
+        ParameterReader.usesOnlyLowBytes(Cell, Bytes, &WiderCall);
+        if (WiderCall)
+          Bytes = Read;
+      }
+    }
     ParameterBytes[Cell] = static_cast<uint8_t>(Bytes < Width ? Bytes : 0);
   }
 }
@@ -8066,7 +8195,23 @@ const LoopTest *FunctionPrinter::testAtTop(uint32_t Head,
   return Known;
 }
 
-void FunctionPrinter::findPointers(uint32_t Listed) {
+const StatedArgument *FunctionPrinter::kernelParameter(uint32_t Cell) const {
+  if (!Stated || !Image.AArch64LinuxKernel)
+    return nullptr;
+  for (const auto &Arg : Stated->Arguments) {
+    uint32_t Register;
+    unsigned Within;
+    if (Arg.In == StatedArgument::Place::IntegerRegister &&
+        Registers.locate(Arg.At, Register, Within) && !Within &&
+        Register == Cell)
+      return &Arg;
+  }
+  return nullptr;
+}
+
+void FunctionPrinter::findPointers(
+    uint32_t Listed, const CalleeFacts *Prototype,
+    llvm::SmallVectorImpl<uint32_t> &IncomingPointers) {
   if (Graph->Entry == NoBlock)
     return;
   // The parameters as wide as an address, each with the slot the function
@@ -8083,14 +8228,24 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   llvm::SmallVector<Wide, 8> Candidates;
   for (unsigned P = 0; P < Registers.IntegerArguments.size() && P < 32; ++P) {
     const uint32_t Cell = Registers.IntegerArguments[P];
-    // One the function is not entered with a value in, which its heading
-    // lists for its position, is read by nothing.
+    // An unused register listed only for its position says nothing.
+    // A declared pointer still has an incoming type. The ordinary
+    // checks for reassignment and use as an index apply to it below.
+    const bool Pointer = Prototype && Prototype->Stated &&
+                         P < kParameterFacts &&
+                         (Prototype->Parameters[P].Uses & Anything);
     if (!((Listed >> P) & 1) ||
         Registers.cellBytes(Cell) != Registers.AddressBytes ||
         (Cell < CellFloat.size() && CellFloat[Cell]) ||
-        !Flow->liveIn(Graph->Entry, Cell))
+        (!Pointer && !Flow->liveIn(Graph->Entry, Cell)))
+      continue;
+    // Kernels also use unsigned long for a numeric address. A dereference
+    // in the body does not override an explicit integer parameter.
+    if (const auto *Arg = kernelParameter(Cell); Arg && !Arg->Pointer)
       continue;
     Wide W{Cell, 0, false, 0};
+    if (Pointer)
+      W.Seen |= Anything;
     for (const auto &[Kept, Offset] : Homes)
       if (Kept == Cell) {
         W.Home = Offset;
@@ -8226,8 +8381,19 @@ void FunctionPrinter::findPointers(uint32_t Listed) {
   for (size_t K = 0; K != Candidates.size(); ++K) {
     const Wide &W = Candidates[K];
     Pointee To = PointsTo(W);
-    if (To != Pointee::None && !W.Kept && Assigns(W.Cell))
+    if (To != Pointee::None && !W.Kept && Assigns(W.Cell)) {
+      if (W.DirectAccess && Record(W) && !Stated && Image.AArch64LinuxKernel &&
+          Image.Arch == Arch::AArch64 && Image.BytePatchRanges.empty() &&
+          Function->Gaps.empty() && !(Prototype && Prototype->Declared) &&
+          !Body->UnverifiedReturn && !Body->ConditionalStack &&
+          !Body->StoppedAtGap && W.Cell < ParameterBytes.size() &&
+          !ParameterBytes[W.Cell]) {
+        // Only the incoming value is a base address. Keep the register
+        // available as an integer for the unrelated value written later.
+        IncomingPointers.push_back(W.Cell);
+      }
       To = Pointee::None;
+    }
     Points.push_back(To);
     if (To != Pointee::None)
       declarePointer(W, To);
@@ -8474,6 +8640,52 @@ void FunctionPrinter::findGivenPointers(
   }
 }
 
+namespace {
+
+// A signed ceiling and three signed tests of the same sum pin the
+// interpretation of both operands and of the selected value. A sign test
+// of the result alone is also common in unsigned range checks.
+bool returnsClampedSum(const ValueGraph &Values, const RegisterModel &Registers,
+                       Value Result) {
+  const auto &Select = Values.node(Result);
+  if (!Values.isOperation(Result, NdOp::SELECT) || Select.Size != 8 ||
+      Values.asConstant(Select.B) != INT64_MAX ||
+      !Values.isOperation(Select.C, NdOp::INT_ADD) ||
+      !Values.isOperation(Select.A, NdOp::BOOL_OR))
+    return false;
+  const auto &Sum = Values.node(Select.C);
+  const auto IsInput = [&](Value V, unsigned I) {
+    const auto &N = Values.node(V);
+    return N.Kind == ValueKind::Entry && N.Size == 8 &&
+           N.A == Registers.IntegerArguments[I];
+  };
+  if (Sum.Size != 8 || !((IsInput(Sum.A, 0) && IsInput(Sum.B, 1)) ||
+                         (IsInput(Sum.B, 0) && IsInput(Sum.A, 1))))
+    return false;
+  const auto &Or = Values.node(Select.A);
+  Value Pair = Or.A, Last = Or.B;
+  if (!Values.isOperation(Pair, NdOp::BOOL_OR)) {
+    std::swap(Pair, Last);
+    if (!Values.isOperation(Pair, NdOp::BOOL_OR))
+      return false;
+  }
+  unsigned Tested = 0;
+  for (Value V : {Values.node(Pair).A, Values.node(Pair).B, Last}) {
+    const auto &Test = Values.node(V);
+    if (!Values.isOperation(V, NdOp::INT_SLESS) || Test.A != Select.C)
+      return false;
+    if (Test.B == Sum.A)
+      Tested |= 1;
+    else if (Test.B == Sum.B)
+      Tested |= 2;
+    else if (Values.asConstant(Test.B) == 0)
+      Tested |= 4;
+  }
+  return Tested == 7;
+}
+
+} // namespace
+
 void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                             const FunctionBody &B, FunctionFlow &Fl,
                             const FunctionStructure &St, llvm::StringRef Name,
@@ -8689,6 +8901,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   findEnds();
   floatTypes();
   findReturnFormat();
+  SignedParameters.clear();
   narrowParameters();
   if (Stated)
     stateParameters(Known->Arguments);
@@ -8728,8 +8941,21 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                                   : ~uint32_t(0)) &
              ~uint32_t(Takes.Skipped);
   }
+  // This inference is local to the text of a complete leaf. It must not
+  // overwrite a stated type or change what callers pass to the function.
+  const bool ClampedSum =
+      Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64 && !Stated &&
+      !(Known && Known->Declared) && !F.TakesStackInput && !Variadic &&
+      Image.BytePatchRanges.empty() && F.Gaps.empty() && !B.UnverifiedReturn &&
+      !B.ConditionalStack && !B.StoppedAtGap && G.Blocks.size() == 1 &&
+      Takes.Integers == 2 && Listed == 3 && !Takes.Floats && !Takes.Stack &&
+      !Takes.ResultAddress && B.Statements.size() == 1 &&
+      B.Statements.front().Kind == StatementKind::Return &&
+      Fl.returnsInteger(B.Statements.front()) &&
+      returnsClampedSum(Values, Registers, B.operands(B.Statements.front())[0]);
   findParameterHomes(Listed);
-  findPointers(Listed);
+  llvm::SmallVector<uint32_t, 4> IncomingPointers;
+  findPointers(Listed, Known, IncomingPointers);
   if (!Stated)
     narrowGivenParameters(Listed);
   // The blocks that write nothing and go on to one block: no statement of
@@ -8852,7 +9078,25 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       G.Blocks.size() >= ::neverd::limits::kMinCompareTreeTargets &&
       G.Blocks.size() <= ::neverd::limits::kMaxCompareTreeBlocks)
     Parameters.resize(Registers.CellCount);
+  // A machine cell can be reused as a counter or hold a later call's
+  // result. Keep its integer representation in the body without losing
+  // the incoming type the kernel states at the call boundary.
+  struct SplitParameter {
+    uint32_t Cell;
+    unsigned Bytes;
+    unsigned InputBytes;
+    bool SignedHome = false;
+  };
+  llvm::SmallVector<SplitParameter, 4> SplitInputs;
+  std::vector<uint8_t> InputWidths;
+  const auto InputName = [&](uint32_t Cell) {
+    Text.append("in_");
+    Text.append(registerName(Cell));
+  };
+  constexpr StatedArgument SignedWord{
+      StatedArgument::Place::IntegerRegister, 8, 0, {}, false, true};
   auto Parameter = [&](uint32_t Cell) {
+    const auto *Source = ClampedSum ? &SignedWord : kernelParameter(Cell);
     if (Cell < Parameters.size())
       Parameters[Cell] = 1;
     if (Cell < CellTaken.size())
@@ -8860,6 +9104,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     if (!First)
       Text.append(", ");
     First = false;
+    const bool HasHome =
+        llvm::is_contained(llvm::make_first_range(Homes), Cell);
+    bool AsBits = false;
     // What a call passes in a vector register is its first part, however the
     // function has the register.
     if (Registers.holdsVector(Cell)) {
@@ -8876,7 +9123,16 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append(floatTypeName(CellFloat[Cell]));
     else if (To != Pointee::None)
       Text.append(pointerType(To));
-    else {
+    else if ((Source && Source->Pointer &&
+              Source->Bytes == Registers.AddressBytes &&
+              Registers.cellBytes(Cell) == Registers.AddressBytes &&
+              Cell < ParameterBytes.size() && !ParameterBytes[Cell]) ||
+             (!Source && llvm::is_contained(IncomingPointers, Cell))) {
+      Text.append("void *");
+      AsBits = true;
+      SplitInputs.push_back(
+          {Cell, Registers.AddressBytes, Registers.AddressBytes});
+    } else {
       const unsigned Bytes =
           Cell < ParameterBytes.size() && ParameterBytes[Cell]
               ? ParameterBytes[Cell]
@@ -8884,19 +9140,64 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       // A parameter kept in a slot the text declares signed is declared
       // signed, as that slot.
       bool Signed = false;
-      for (const auto &[Kept, Offset] : Homes)
-        if (Kept == Cell)
-          if (const auto Use = SlotBytes.find(Offset);
-              Use != SlotBytes.end() && Use->second.Bytes == Bytes)
-            Signed = signedSlot(Offset, Use->second);
-      type(Bytes, Signed);
+      if (HasHome) {
+        for (const auto &[Kept, Offset] : Homes)
+          if (Kept == Cell)
+            if (const auto Use = SlotBytes.find(Offset);
+                Use != SlotBytes.end() && Use->second.Bytes == Bytes)
+              Signed = signedSlot(Offset, Use->second);
+        // The slot's later reads may use the opposite sign. Keep those
+        // operations in their original type and convert the input once.
+        if (Source && !Source->Pointer && Source->Bytes == Bytes &&
+            Source->Signed != Signed) {
+          SplitInputs.push_back({Cell, Bytes, Bytes, Signed});
+          AsBits = true;
+          Signed = Source->Signed;
+        }
+      } else if (Source && !Source->Pointer && Source->Bytes &&
+                 Source->Bytes < Bytes) {
+        // Only split off a narrower argument when every use reachable
+        // with the incoming value fits. A high-half read on even one
+        // predecessor must keep the wider input.
+        if (InputWidths.empty())
+          ParameterReader.widths(Saves, CellFloat, InputWidths, nullptr,
+                                 nullptr, nullptr, /*IncomingOnly=*/true);
+        if ((InputWidths[Cell] && InputWidths[Cell] <= Source->Bytes) ||
+            (F.Gaps.empty() && !Body->UnverifiedReturn &&
+             !Body->ConditionalStack &&
+             ParameterReader.usesOnlyLowBytes(Cell, Source->Bytes))) {
+          Signed = Source->Signed;
+          AsBits = true;
+          SplitInputs.push_back({Cell, Bytes, Source->Bytes});
+        }
+      } else if (Source && Source->Signed && Source->Bytes == Bytes) {
+        Signed = true;
+        if (ParameterReader.assigns(Cell)) {
+          AsBits = true;
+          SplitInputs.push_back({Cell, Bytes, Source->Bytes});
+        } else
+          SignedParameters.push_back(Cell);
+      }
+      type(AsBits ? Source->Bytes : Bytes, Signed);
     }
     if (Text.back() != '*' && Text.back() != ' ')
       Text.push_back(' ');
-    cellName(Cell);
+    if (AsBits)
+      InputName(Cell);
+    else
+      cellName(Cell);
+    // Keep a machine cell's name when it is overwritten or kept on the
+    // stack. The source parameter describes only its incoming value.
+    if (Source && !Source->Name.empty() && Source->Name != registerName(Cell) &&
+        llvm::all_of(Source->Name,
+                     [](char C) { return llvm::isAlnum(C) || C == '_'; })) {
+      Text.append(" /* ");
+      Text.append(Source->Name.data(), Source->Name.size());
+      Text.append(" */");
+    }
     // The slot's name says where the function keeps the parameter; the
     // register it arrives in follows.
-    if (llvm::is_contained(llvm::make_first_range(Homes), Cell)) {
+    if (HasHome) {
       Text.append(" /* ");
       Text.append(registerName(Cell));
       Text.append(" */");
@@ -9022,9 +9323,30 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   else if (Unprototyped)
     Text.append(
         "    // Prototype unknown. Incoming registers are shown directly.\n");
+  if (Flow->returnsNothing() && Stated &&
+      Stated->Returns == StatedFunction::Result::Integer &&
+      Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64)
+    Text.append("    // Declared result is unused. At least one exit leaves "
+                "no return value.\n");
   if (Protected)
     Text.append("    // Its stack protector is left out: the guard kept in "
                 "the frame and the\n    // check of it before returning.\n");
+  for (const auto &[Cell, Bytes, InputBytes, SignedHome] : SplitInputs) {
+    Text.append("    ");
+    type(Bytes, SignedHome);
+    Text.push_back(' ');
+    cellName(Cell);
+    Text.append(" = (");
+    type(Bytes, SignedHome);
+    Text.push_back(')');
+    if (InputBytes < Bytes) {
+      Text.push_back('(');
+      type(InputBytes);
+      Text.push_back(')');
+    }
+    InputName(Cell);
+    Text.append(";\n");
+  }
   EndingReturnBegin = EndingReturnEnd = 0;
   if (!writeRegions())
     walk();
@@ -9046,8 +9368,12 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (const uint8_t *Bytes = Image.readVA(F.Entry, 4);
           Bytes && x86BranchTargetMarkerLength(Bytes, 4) == 0)
         Type.append("__attribute__((nocf_check)) ");
-    returnTypeName(Type);
-    Type.push_back(' ');
+    if (ClampedSum)
+      typeName(Type, 8, true);
+    else
+      returnTypeName(Type);
+    if (!Type.ends_with('*'))
+      Type.push_back(' ');
     if (LineMarks)
       for (auto &[Byte, Address] : *LineMarks)
         if (Byte >= NameStart)

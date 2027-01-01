@@ -286,8 +286,9 @@ OmittedCalleeMemo::callIndexes(const BinaryImage &Img) const {
   return std::make_shared<const ImageCallIndexes>(Img);
 }
 
-void OmittedCalleeMemo::adopt(const BinaryImage &Img,
-                              const PipelineResult &Result) {
+void OmittedCalleeMemo::adopt(
+    const BinaryImage &Img, const PipelineResult &Result,
+    std::shared_ptr<const ExecutableCodeOwnerIndex> Owners) {
   if (Image == &Img && Calls->readFrom(Img) &&
       SymbolData == Img.Symbols.data() && SymbolCount == Img.Symbols.size() &&
       // 融合双方条件：上游按 SharedValue 比较来源表（指针或内容相等），
@@ -310,13 +311,12 @@ void OmittedCalleeMemo::adopt(const BinaryImage &Img,
   Calls.reset();
   Calls = callIndexes(Img);
   (void)Calls->pointerCallees();
-  CodeOwners.reset();
+  CodeOwners = std::move(Owners);
   AbsoluteRelocationRoots.reset();
   NoReturnTargets.reset();
   RuntimeRoutineCalls.reset();
   CodePointerTargets.reset();
   NoReturnCallees.reset();
-  NoReturnTargets.reset();
   Callees.clear();
   Bytes = 0;
   ++Adoptions;
@@ -330,7 +330,7 @@ const libc::NoReturnTargetIndex &OmittedCalleeMemo::noReturnTargets() {
   return *NoReturnTargets;
 }
 
-const NoReturnCalleeProver &OmittedCalleeMemo::noReturnCallees() {
+const InternalNoReturnIndex &OmittedCalleeMemo::noReturnCallees() {
   if (!NoReturnCallees)
     NoReturnCallees = std::make_shared<const InternalNoReturnIndex>(
         *Image, &FunctionEntries, &noReturnTargets(),
@@ -340,7 +340,7 @@ const NoReturnCalleeProver &OmittedCalleeMemo::noReturnCallees() {
 
 const ExecutableCodeOwnerIndex &OmittedCalleeMemo::codeOwners() {
   if (!CodeOwners)
-    CodeOwners.emplace(*Image);
+    CodeOwners = std::make_shared<const ExecutableCodeOwnerIndex>(*Image);
   return *CodeOwners;
 }
 
@@ -1075,25 +1075,20 @@ private:
     OwnersLent = true;
   }
   void lendIndexes(CFGBuilder &Into) {
-    Into.setExecutableCodeOwnerIndex(Memo ? &Memo->codeOwners() : &*Owners);
-    Into.setAbsoluteRelocationRootIndex(Memo ? &Memo->absoluteRelocationRoots()
-                                             : &*RelocationRoots);
     // Reuse the image's exact names across supplemental signature reads.
     // A callee's path ends at a call that never returns, as the run's own
     // lifts end it: the code after one is another function. A reader
     // without a retained memo builds one-off no-return indexes; emplace
     // has to keep the first one, or a later worker rebuilds them.
     if (Memo) {
-      Into.setNoReturnTargetIndex(&Memo->noReturnTargets());
-      Into.setNoReturnCalleeProver(&Memo->noReturnCallees());
+      Memo->noReturnCallees().configureCalleeBuilder(Into);
     } else {
       if (!OwnNoReturnTargets)
         OwnNoReturnTargets.emplace(Img);
       if (!OwnNoReturnCallees)
         OwnNoReturnCallees.emplace(Img, Entries, &*OwnNoReturnTargets,
                                    &*RelocationRoots, &*Owners);
-      Into.setNoReturnTargetIndex(&*OwnNoReturnTargets);
-      Into.setNoReturnCalleeProver(&*OwnNoReturnCallees);
+      OwnNoReturnCallees->configureCalleeBuilder(Into);
     }
   }
   /// Keeps \p Converted as \p Read's conversion used last: in the memo where

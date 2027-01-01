@@ -3199,8 +3199,7 @@ void HighCWriter::collectWindowsArguments(
         Arg->Type->Size == 8 && Roles.Forwarded[I].width() == 4)
       Text = "(uint64_t)" + castOperand(Text);
     if (!Text.empty())
-      WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
-                                       std::move(Text));
+      CallArgumentTexts.try_emplace(std::make_pair(&Call, I), std::move(Text));
   }
 }
 
@@ -4193,9 +4192,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                           ? c_detail::WindowsPrintfCall{PrintedArgs}
                           : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
-  const bool WindowsCall = !WindowsArgumentTexts.empty() &&
-                           (Defined || !External.empty()) &&
-                           PrintedArgs == E.Operands.size();
+  const bool HasArgumentText = !CallArgumentTexts.empty() &&
+                               (Defined || !External.empty()) &&
+                               PrintedArgs == E.Operands.size();
   // The scalar signature the call is bound to, where that declares the callee.
   std::optional<FloatingCallTypes> Bound;
   if (!Defined && !Prototype && HeaderCallee.empty() &&
@@ -4305,9 +4304,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    if (WindowsCall && Source == I) {
-      if (auto It = WindowsArgumentTexts.find({&E, static_cast<unsigned>(I)});
-          It != WindowsArgumentTexts.end()) {
+    if (HasArgumentText && Source == I) {
+      if (auto It = CallArgumentTexts.find({&E, static_cast<unsigned>(I)});
+          It != CallArgumentTexts.end()) {
         Note.clear();
         S += SourceRecorder && CurrentFunc
                  ? SourceRecorder->expression(CurrentFunc->Entry, *Op,

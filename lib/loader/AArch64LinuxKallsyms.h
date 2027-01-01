@@ -23,7 +23,15 @@
 #include <string>
 #include <vector>
 
+namespace neverd {
+struct LinuxKernelExport;
+}
+
 namespace neverd::linux_arm64 {
+
+/// Bytes in a single file-backed mapping of the loaded Image.
+const uint8_t *fileBytes(const BinaryImage &Image, va_t Address, uint64_t Size,
+                         bool Code = false);
 
 bool hasImageHeader(llvm::ArrayRef<uint8_t> Bytes);
 
@@ -62,12 +70,22 @@ struct KernelSymbols {
   std::optional<va_t> Alternatives;
   std::optional<va_t> AlternativesEnd;
   std::pair<va_t, uint64_t> NopCallback{};
+  std::pair<va_t, uint64_t> MaskCallback{}, CtrCallback{};
   std::optional<va_t> BugTable;
   std::optional<va_t> BugTableEnd;
   std::optional<va_t> JumpTable;
   std::optional<va_t> JumpTableEnd;
   std::optional<va_t> VersionBanner;
   std::optional<va_t> RodataStart, RodataEnd;
+  /// Half-open, file-backed linker ranges. Empty on missing or ambiguous
+  /// bounds. The CFI jump table may include alignment padding.
+  std::pair<va_t, va_t> BTF{}, CFIJumpTable{};
+  bool HasBTFLabel = false;
+  /// Address and upper bound on the length of a unique __cfi_check.
+  std::pair<va_t, uint64_t> CFICheck{};
+  /// Native and compat syscall tables. The second field is a maximum
+  /// byte length up to the next distinct symbol, possibly with padding.
+  std::array<std::pair<va_t, uint64_t>, 2> SyscallTables{};
   bool TextOnly = false;
   std::optional<va_t> BSSStart, BSSStop, EData;
   std::optional<va_t> ReadOnlyStart, ReadOnlyEnd;
@@ -84,10 +102,12 @@ struct KernelSymbols {
   std::optional<size_t> RelativeBaseField;
 
   /// The candidate text symbol containing an alternatives site or target.
-  /// These validated views borrow the file bytes only during loading.
-  /// A local inner label must also be the only symbol at that address.
+  /// Local inner labels must be the sole symbol at their address.
+  /// With a spelling, require an exact label at the address even if
+  /// another alias was emitted first.
   std::optional<Symbol> textSymbolAtOrBefore(va_t Address,
-                                             bool LocalLabel = false) const;
+                                             bool LocalLabel = false,
+                                             llvm::StringRef Exact = {}) const;
   /// Visit distinct rebased addresses in order, using the next symbol as the
   /// upper bound. The last address has no bound.
   void forEachAddress(llvm::function_ref<void(va_t, va_t, KernelAddressKind,
@@ -112,6 +132,13 @@ struct KernelSymbols {
 struct KernelTextNames {
   explicit KernelTextNames(const KernelSymbols &Symbols);
   void append(va_t Limit, llvm::ArrayRef<uint8_t> Group);
+  va_t limit(size_t Index) const { return Ends[Index].Limit; }
+  bool fits(size_t Index, va_t Address, uint64_t Length) const;
+  /// The spelling is borrowed for the callback. The second argument is
+  /// true for a strong global T, by default only if it is the sole label.
+  bool anyName(size_t Index,
+               llvm::function_ref<bool(llvm::StringRef, bool)> Match,
+               bool RequireUniqueGlobal = true) const;
   /// The spelling includes the kallsyms type byte. Its storage is valid
   /// during the callback only. Stop at the first accepted spelling.
   bool anyTextName(size_t Index,
@@ -119,7 +146,19 @@ struct KernelTextNames {
   bool supports(size_t Index, va_t Address, uint64_t Length,
                 llvm::StringRef Name) const;
 
+  /// A single weak definition, without a strong or local alias.
+  bool weakDefinition(size_t Index, llvm::StringRef Expected) const;
+  /// One plain local text name, optionally paired with its local LTO
+  /// spelling. Reject weak, global and non-text aliases.
+  bool localDefinition(size_t Index, llvm::StringRef Expected) const;
+  /// An unaliased local t with this exact spelling.
+  bool soleLocal(size_t Index, llvm::StringRef Expected) const;
+  /// A local jump-table slot and the local type label at the same address.
+  bool labelledSlot(size_t Index, llvm::StringRef Slot) const;
+
 private:
+  template <typename Predicate>
+  bool visitNames(size_t Index, Predicate Match) const;
   struct GroupEnd {
     va_t Limit;
     size_t End;
@@ -137,6 +176,39 @@ private:
   std::string LongTokens;
   bool Extended;
 };
+
+// Some runtime replacements change data flow only. These can invalidate
+// a parameter proof without changing a control-flow edge. An unmodelled
+// transfer must invalidate both proofs.
+struct AlternativeExclusions {
+  std::vector<std::pair<va_t, va_t>> Data;
+  std::vector<std::pair<va_t, va_t>> Control;
+  // Interior thread-pointer reads and checked linear callbacks leave
+  // the extent intact. Only the former can be used for an argument.
+  std::vector<std::pair<va_t, va_t>> GapData, ArgumentData;
+  // Track every replacement other than an equivalent acquire load
+  // independently so an overlap still blocks the iterator proof.
+  std::optional<std::vector<std::pair<va_t, va_t>>> TraceData;
+};
+
+/// The guest save and restore entry points need a release-specific
+/// declaration. Some releases supply only the restore operation.
+enum class GuestSVE { Unknown, RestoreOnly, SaveAndRestore, WithFFR };
+
+/// Publish corroborated entries after alternatives and special ABI routines.
+void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
+                              AArch64LinuxKernelMetadata &Kernel,
+                              const AlternativeExclusions &Excluded,
+                              GuestSVE GuestABI, llvm::StringRef ReleaseName,
+                              std::optional<size_t> FirstAlternativeSymbol);
+
+/// Read the linked tables while building the image's kernel metadata.
+std::vector<LinuxKernelExport>
+flatKernelExports(const BinaryImage &Image,
+                  const AArch64LinuxKernelMetadata &Kernel);
+
+/// Strip only a complete 32-hex-digit Clang local-name suffix.
+llvm::StringRef unhashedName(llvm::StringRef Name, char Separator);
 
 inline bool isVectorTable(llvm::StringRef Name) {
   return Name == "vectors" || Name == "__bp_harden_el1_vectors" ||

@@ -131,7 +131,7 @@ public:
   /// \p Facts says what known callees take, or is null before that is
   /// known: a call then passes the leading argument cells its block set.
   void analyze(const FunctionGraph &Graph, const FunctionBody &Body,
-               const CallFacts *Facts);
+               const CallFacts *Facts, va_t Entry = InvalidVA);
 
   /// The arguments the function itself reads as passed: the argument cells
   /// live where it starts. While the facts of the functions of the image
@@ -405,6 +405,9 @@ public:
   uint16_t passed(const Statement &S) const;
   /// The argument positions the text of \p S lists.
   uint16_t listed(const Statement &S) const;
+
+  /// Ignored arguments left unspecified on entry or clobbered by a call.
+  uint8_t unusedKernelArguments(const Statement &S) const;
 
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it
@@ -756,6 +759,7 @@ private:
   const ValueGraph &Values;
   const BinaryImage *Image;
   const CallFacts *Facts = nullptr;
+  va_t CallerEntry = InvalidVA;
   /// The block the function starts at, and whether what each block reads
   /// is known: the arguments of a call are asked for while that is still
   /// being counted, and again once it is.
@@ -858,6 +862,8 @@ private:
   /// By block: the argument positions whose cell every path to the block
   /// wrote after its last call.
   std::vector<uint16_t> SetIn;
+  /// Scratch for SetIn. Reused for possible x1 assignments on entry
+  /// when checking a kernel callee with an unused second parameter.
   std::vector<uint16_t> SetOut;
   /// Of those, the positions nothing read since the write on any path.
   std::vector<uint16_t> UnreadIn;

@@ -7707,16 +7707,8 @@ void recoverCallAbi(
           !HeaderVariadic && !PrototypeArguments && !Op.SourceCallHint) {
         const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
         if (const auto It = ABIs.find(CI.TargetAddr); It != ABIs.end()) {
-          if (It->second == AArch64LinuxRoutineABI::WarnSlowpathFormat)
-            FormatPrefix = 3;
-          else if (It->second ==
-                   AArch64LinuxRoutineABI::WarnSlowpathFormatTaint)
-            FormatPrefix = 4;
-          else if (It->second == AArch64LinuxRoutineABI::Printk ||
-                   It->second == AArch64LinuxRoutineABI::Panic) {
-            FormatPrefix = 1;
-            Printk = It->second == AArch64LinuxRoutineABI::Printk;
-          }
+          FormatPrefix = aarch64LinuxFormatPrefix(It->second);
+          Printk = It->second == AArch64LinuxRoutineABI::Printk;
         }
       }
       const bool KernelLog =

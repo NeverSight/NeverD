@@ -86,6 +86,8 @@ public:
     return NarrowedFrom;
   }
 
+  static void typeName(std::string &To, unsigned Size, bool Signed);
+
 private:
   /// Records that the line written next starts a statement made from the
   /// instruction at \p Address, where lines are recorded.
@@ -351,6 +353,8 @@ private:
   /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
   /// number as wide as an address.
   Shown numberOperand(Value V, unsigned Prec, unsigned Low = 0);
+  /// Preserve the address bits of a kernel pointer in an integer slot.
+  Shown integerAssignment(Value V, unsigned Prec);
   /// \p Bare, where it is one of the operands, is a pointer the sum moves
   /// by a number of bytes and is written as itself, not as a number.
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
@@ -423,6 +427,9 @@ private:
   /// The heading gives such a parameter that width, and the text reads its
   /// name at it: `uint32_t rdi`.
   std::vector<uint8_t> ParameterBytes;
+  /// Incoming integers whose declared sign is also the cell's sign.
+  llvm::SmallVector<uint32_t, 4> SignedParameters;
+  Shown entryType(const ValueNode &N, unsigned Bytes) const;
   /// What reads the body for them, as the first pass does for the facts
   /// callers are given.
   ParameterReads ParameterReader;
@@ -432,6 +439,8 @@ private:
   llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
   /// What is stated of the function printed, or null.
   const StatedFunction *Stated = nullptr;
+  /// The source argument in this arm64 kernel register, if known.
+  const StatedArgument *kernelParameter(uint32_t Cell) const;
   /// Sets ParameterBytes to the widths \p Told states, as far as the text
   /// keeps to them.
   void stateParameters(const ArgumentShape &Told);
@@ -576,7 +585,8 @@ private:
   /// Finds the variables the text declares pointers, RegisterPointers among
   /// the integer argument registers the heading lists, which \p Listed has a
   /// bit for by position, and the slots of the frame.
-  void findPointers(uint32_t Listed);
+  void findPointers(uint32_t Listed, const CalleeFacts *Prototype,
+                    llvm::SmallVectorImpl<uint32_t> &IncomingPointers);
   /// Tells pointers to pointers among \p Candidates, those findPointers()
   /// looked at, each with what it points to so far.
   void
@@ -712,6 +722,7 @@ private:
   /// register: only the bytes that are its result, where it is narrower
   /// (FunctionFlow::resultBytes()).
   void returnedInteger(Value Returned);
+  bool returnsPointer() const;
   /// A read or write of memory at \p Address, of \p Size bytes, as an
   /// integer, or as the floating format of \p Float bytes where that is
   /// not zero.
@@ -733,7 +744,7 @@ private:
   static const char *widthPrefix(unsigned Size, unsigned Float);
   void statement(const Statement &S, uint32_t Index, size_t &NextUsedResult);
   void followingTransfer(const Statement &S);
-  void callee(const Statement &S);
+  void callee(const Statement &S, bool AsBits = false);
   /// The comment after a jump that leaves the function for \p Target.
   llvm::StringRef jumpNote(va_t Target) const;
   void arguments(const Statement &S);
@@ -745,7 +756,6 @@ private:
   void hex(uint64_t Bits);
   void decimal(uint64_t Bits);
   void type(unsigned Size, bool Signed = false);
-  static void typeName(std::string &To, unsigned Size, bool Signed);
   void cellName(uint32_t Cell);
   void temp(uint32_t Number);
   /// Whether \p V is written where it is used however often that is: a

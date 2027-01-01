@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SMETransfer.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
@@ -23,6 +24,8 @@
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -459,10 +462,7 @@ struct PhysicalLeaf {
   }
 };
 
-std::shared_ptr<const std::string>
-contextAssembly(const LowFunc &Low, const BinaryImage &Image,
-                const uint8_t *Bytes, va_t End, va_t BankBegin, va_t BankEnd,
-                bool CheckLeaf = false) {
+bool contextCoverage(const LowFunc &Low, va_t End, bool CheckLeaf) {
   const va_t ReturnAddress = End - Width;
   va_t Next = Low.Entry;
   for (const auto &Block : Low.Blocks) {
@@ -470,16 +470,132 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
     if (Bounds.empty() || Bounds.front().Address < Low.Entry ||
         Bounds.back().Address > ReturnAddress ||
         !Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
-      return {};
+      return false;
     if (CheckLeaf)
       for (const auto &Bound : Bounds) {
         if (Bound.Address != Next || Bound.Size != Width || Next == End)
-          return {};
+          return false;
         Next += Width;
       }
   }
-  if (CheckLeaf && Next != End)
+  return !CheckLeaf || Next == End;
+}
+
+/// A complete bank copied through one base, or a conditional reset of
+/// the upper Z bits. The predicate bank must be present too. This is
+/// evidence for keeping the original instructions, not a C prototype.
+struct KernelBank {
+  BankTransfer Kind;
+  va_t Begin, End, Predicates, AfterPredicates;
+
+  bool allowsBranch(va_t At, va_t Target) const {
+    if (Target <= At)
+      return false;
+    if (At < Begin) {
+      // Only an optional upper reset may skip the vector bank. It
+      // must resume exactly at the first predicate clear.
+      return Target <= Begin || (Kind == BankTransfer::ClearUpper &&
+                                 At + Width == Begin && Target == Predicates);
+    }
+    return At >= AfterPredicates || Target <= Predicates;
+  }
+};
+
+std::optional<KernelBank> kernelBank(const uint8_t *Code, va_t Entry,
+                                     size_t Count) {
+  constexpr size_t Vectors = aarch64_sve::kVectorRegisterCount;
+  constexpr size_t Predicates = aarch64_sve::kPredicateRegisterCount;
+  const auto Word = [&](size_t N) {
+    return readLE<uint32_t>(Code + N * Width);
+  };
+  size_t Start = 0;
+  // A bank can follow BTI and a vector length update. Avoid searching
+  // arbitrary scalar code. Each prefix instruction is checked again
+  // when emitting the relocatable leaf.
+  if (Word(Start) == aarch64::kBTI_C || Word(Start) == aarch64::kBTI_JC)
+    ++Start;
+  const auto Head = Word(Start);
+  if (branch::A64CompareBranch.matches(Head) ||
+      (Head & 0xff800000u) == 0xd2800000u) // MOVZ Xd, #imm
+    ++Start;
+  else if ((Head & 0xfff00000u) == 0xd5300000u) { // MRS
+    while (Start < Count && bankTransfer(Word(Start)) == BankTransfer::None)
+      ++Start;
+  }
+  if (Start >= Count)
     return {};
+  const auto Kind = bankTransfer(Word(Start));
+  const bool Clear = Kind == BankTransfer::ClearUpper;
+  const bool Pairs = Kind == BankTransfer::QLoad;
+  if (!Clear && !Pairs && Kind != BankTransfer::ZLoad &&
+      Kind != BankTransfer::ZStore)
+    return {};
+  const size_t Stop = Start + (Pairs ? Vectors / 2 : Vectors);
+  if (Stop + Predicates >= Count)
+    return {};
+  const auto Base = (Word(Start) >> 5) & 31;
+  for (size_t I = Start; I != Stop; ++I) {
+    const auto W = Word(I);
+    if (bankTransfer(W) != Kind || (W & 31) != (I - Start) * (Pairs ? 2 : 1) ||
+        (!Clear && (Base == 31 || ((W >> 5) & 31) != Base)))
+      return {};
+  }
+  size_t At = Stop;
+  if (Kind == BankTransfer::ZLoad) {
+    // Optional restoration of FFR through P0. The subsequent full P
+    // bank must overwrite the temporary on both paths.
+    if (branch::A64CompareBranch.matches(Word(At))) {
+      if (branch::a64ConditionalBranchDisplacement(Word(At)) != 3 * Width)
+        return {};
+      ++At;
+    }
+    if (aarch64_sve::wrffrPredicate(Word(At + 1)) == 0) {
+      const auto W = Word(At);
+      if (!isAArch64SveRegisterTransferWord(W) ||
+          aarch64SveTransferIsVector(W) || !aarch64SveTransferIsLoad(W) ||
+          (W & 15) != 0 || ((W >> 5) & 31) != Base)
+        return {};
+      At += 2;
+    }
+  } else if (Pairs) {
+    // FPSR and FPCR can be set between Q31 and the predicate clear.
+    while (At + Predicates < Count && !isAArch64PfalseWord(Word(At)))
+      ++At;
+  }
+  if (At + Predicates >= Count)
+    return {};
+  const bool Reset = Clear || Pairs;
+  for (unsigned I = 0; I != Predicates; ++I) {
+    const auto W = Word(At + I);
+    if ((W & 15) != I)
+      return {};
+    if (Reset ? !isAArch64PfalseWord(W)
+              : !isAArch64SveRegisterTransferWord(W) ||
+                    aarch64SveTransferIsVector(W) ||
+                    aarch64SveTransferIsLoad(W) !=
+                        (Kind == BankTransfer::ZLoad) ||
+                    ((W >> 5) & 31) != Base)
+      return {};
+  }
+  if (Reset) {
+    // Only the immediately preceding clear bank can supply WRFFR.
+    const size_t Tail = At + Predicates;
+    if (aarch64_sve::wrffrPredicate(Word(Count - 2)) != 0 ||
+        !(Tail == Count - 2 ||
+          (Tail == Count - 3 && branch::A64TestBranch.matches(Word(Tail)) &&
+           branch::a64ConditionalBranchDisplacement(Word(Tail)) == 2 * Width)))
+      return {};
+  }
+  return KernelBank{Kind, Entry + Start * Width, Entry + Stop * Width,
+                    Entry + At * Width, Entry + (At + Predicates) * Width};
+}
+
+std::shared_ptr<const std::string>
+emitContextAssembly(va_t Entry, const BinaryImage &Image, const uint8_t *Bytes,
+                    va_t End, va_t BankBegin, va_t BankEnd, bool CheckLeaf,
+                    const KernelBank *Kernel = nullptr) {
+  const va_t ReturnAddress = End - Width;
+  GeneralRegisterContext Registers;
   PhysicalLeaf Leaf;
   Decoder Decode;
   if (!Decode.init(Arch::AArch64))
@@ -487,8 +603,8 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   bool NeedsSME = false, NeedsSME2 = false;
   constexpr llvm::StringLiteral Prefix = ".arch_extension sve";
   std::string Assembly = Prefix.str();
-  for (va_t A = Low.Entry; A < End; A += Width) {
-    const auto *At = Bytes + (A - Low.Entry);
+  for (va_t A = Entry; A < End; A += Width) {
+    const auto *At = Bytes + (A - Entry);
     const auto Word = readLE<uint32_t>(At);
     // Capstone reports a literal LDR as a memory operand too. Moving its
     // original displacement would redirect the access into the new function.
@@ -513,15 +629,17 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
     llvm::StringRef Operands(I.Raw->op_str);
     std::string Relative;
     if (I.Id == AARCH64_INS_B ||
-        (CheckLeaf && (I.Id == AARCH64_INS_CBZ || I.Id == AARCH64_INS_CBNZ ||
-                       I.Id == AARCH64_INS_TBZ || I.Id == AARCH64_INS_TBNZ))) {
+        ((CheckLeaf || Kernel) &&
+         (I.Id == AARCH64_INS_CBZ || I.Id == AARCH64_INS_CBNZ ||
+          I.Id == AARCH64_INS_TBZ || I.Id == AARCH64_INS_TBNZ))) {
       const auto &D = I.Raw->detail->aarch64;
       if (!D.op_count || D.operands[D.op_count - 1].type != AARCH64_OP_IMM)
         return {};
       const auto Target = static_cast<va_t>(D.operands[D.op_count - 1].imm);
-      if (Target < Low.Entry || Target > ReturnAddress ||
-          (!CheckLeaf &&
-           (Target <= A || (A < BankBegin && Target > BankBegin))))
+      if (Target < Entry || Target > ReturnAddress ||
+          (Kernel ? !Kernel->allowsBranch(A, Target)
+                  : !CheckLeaf &&
+                        (Target <= A || (A < BankBegin && Target > BankBegin))))
         return {};
       // Keep register and bit operands of CBZ/TBZ and rebase only the target.
       if (D.op_count > 1)
@@ -533,8 +651,14 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
       if (Word != kAArch64ContextReturnLR && !Leaf.accepts(I, Word))
         return {};
     } else if (A != ReturnAddress && (A < BankBegin || A >= BankEnd) &&
-               !positionIndependentContextOperation(I)) {
+               !positionIndependentContextOperation(I) &&
+               !(Kernel && I.Id == AARCH64_INS_MOVZ)) {
       return {};
+    }
+    if (Kernel) {
+      Registers.observe(I, Word);
+      if (Registers.StackChanged || (Registers.Defined & (1u << 30)))
+        return {};
     }
     Assembly += "\n";
     Assembly += Mnemonic;
@@ -545,7 +669,7 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   }
   // The dedicated WRFFR-tail proof binds its source to the local clear.
   if ((CheckLeaf && !Leaf.Transfer && (!Leaf.LocalWrite || Leaf.WritesFFR)) ||
-      hasRelocationProvenanceIn(Image, Low.Entry, End))
+      hasRelocationProvenanceIn(Image, Entry, End))
     return {};
   if (NeedsSME2 || NeedsSME)
     Assembly.insert(Prefix.size(), NeedsSME2 ? "\n.arch_extension sme2"
@@ -553,7 +677,265 @@ contextAssembly(const LowFunc &Low, const BinaryImage &Image,
   return std::make_shared<const std::string>(std::move(Assembly));
 }
 
+std::shared_ptr<const std::string>
+contextAssembly(const LowFunc &Low, const BinaryImage &Image,
+                const uint8_t *Bytes, va_t End, va_t BankBegin, va_t BankEnd,
+                bool CheckLeaf = false) {
+  if (!contextCoverage(Low, End, CheckLeaf))
+    return {};
+  return emitContextAssembly(Low.Entry, Image, Bytes, End, BankBegin, BankEnd,
+                             CheckLeaf);
+}
+
 } // namespace
+
+std::shared_ptr<const std::string>
+recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
+                           size_t InstructionCount) {
+  constexpr auto Minimum = aarch64_sve::kVectorRegisterCount / 2 +
+                           aarch64_sve::kPredicateRegisterCount + 1;
+  if (!Image.AArch64LinuxKernel || Image.Arch != Arch::AArch64 ||
+      Entry % Width || InstructionCount < Minimum ||
+      InstructionCount > (InvalidVA - Entry) / Width)
+    return {};
+  const size_t Size = InstructionCount * Width;
+  const auto *Body = Image.readVA(Entry, Size);
+  if (!Body || readLE<uint32_t>(Body + Size - Width) != kAArch64ContextReturnLR)
+    return {};
+  const auto Bank = kernelBank(Body, Entry, InstructionCount);
+  if (!Bank || !Image.hasExecutableCodeOwnerRange(Entry, Size) ||
+      Image.hasBytePatchIn(Entry, Size) ||
+      Image.hasUnappliedCodeRelocation(Entry, Size))
+    return {};
+  const auto End = Entry + Size;
+  if (auto It = Image.DataInCode.lower_bound(Entry);
+      It != Image.DataInCode.end() && *It < End)
+    return {};
+  const auto Patches = aarch64LinuxPhysicalPatches(Image, Entry, End);
+  if (!Patches || !Patches->empty() ||
+      llvm::any_of(Image.AArch64LinuxKernel->JumpLabels, [&](const auto &L) {
+        return L.Site >= Entry && L.Site < End;
+      }))
+    return {};
+  return emitContextAssembly(Entry, Image, Body, End, Bank->Begin, Bank->End,
+                             /*CheckLeaf=*/false, &*Bank);
+}
+
+// These helpers have a scalar interface in addition to the implicit physical
+// state. asm/fpsimd.h has several incompatible declarations under each name.
+// The ZCR update uses a vector length whereas the newer load tests a flag.
+std::optional<SourceFunctionTypeHint>
+linuxSVEBankSignature(const BinaryImage &Image, va_t Entry,
+                      AArch64LinuxRoutineABI ABI) {
+  if (!Image.AArch64LinuxKernel || !aarch64LinuxSVEContext(ABI) ||
+      !Image.BytePatchRanges.empty())
+    return std::nullopt;
+  const auto *S = Image.functionNameSymbolAt(Entry);
+  if (!S || S->Origin != NameOrigin::Stated || !S->IsFunc)
+    return std::nullopt;
+  // One BTI, at most six instructions to adjust ZCR, the Z and P banks,
+  // up to six FFR operations, four FP status operations and RET. A guest
+  // leaf can precede alignment padding, so its label may lack a size.
+  constexpr size_t Limit = 1 + 6 + aarch64_sve::kVectorRegisterCount +
+                           aarch64_sve::kPredicateRegisterCount + 6 + 4 + 1;
+  size_t Count = 0;
+  while (Count < Limit && (InvalidVA - Entry) / Width > Count) {
+    const auto *At = Image.readVA(Entry + Count * Width, Width);
+    if (!At)
+      return std::nullopt;
+    ++Count;
+    if (readLE<uint32_t>(At) == kAArch64ContextReturnLR)
+      break;
+  }
+  const auto Bytes = Count * Width;
+  if ((S->Size && S->Size != Bytes) ||
+      !Image.AArch64LinuxKernel->supportsTextLabel(Entry, S->Name, Bytes) ||
+      !recoverAArch64LinuxSVEBank(Image, Entry, Count))
+    return std::nullopt;
+
+  const auto *Body = Image.readVA(Entry, Bytes);
+  const auto Bank = kernelBank(Body, Entry, Count);
+  if (!Bank)
+    return std::nullopt;
+  const auto Word = [&](va_t A) {
+    return readLE<uint32_t>(Body + (A - Entry));
+  };
+  const va_t First =
+      Entry + (Word(Entry) == aarch64::kBTI_C || Word(Entry) == aarch64::kBTI_JC
+                   ? Width
+                   : 0);
+  const auto Return = Entry + Bytes - Width;
+  const auto Tail = Bank->AfterPredicates;
+  const auto Name = llvm::StringRef(S->Name);
+  const auto Kind = Bank->Kind;
+  const auto Flags = NdType::makeInt(4, true);
+  const auto Length = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  const auto Status = NdType::makePtr(NdType::makeInt(4, false));
+  SourceCallTypeHint Call;
+  auto &Hint = Call.Signature;
+  Hint.ReturnType = NdType::makeVoid();
+  auto &Args = Hint.Parameters;
+  const bool GuestSave =
+      Name == "__sve_save_state" || Name == "__kvm_nvhe___sve_save_state";
+  const bool GuestRestore =
+      Name == "__sve_restore_state" || Name == "__kvm_nvhe___sve_restore_state";
+  const bool Guest = GuestSave || GuestRestore;
+  if (!Guest && ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR)
+    return std::nullopt;
+
+  if (Kind == BankTransfer::ClearUpper) {
+    if (Name != "sve_flush_live")
+      return std::nullopt;
+    const bool TestFFR = Tail + 2 * Width == Return;
+    // CBZ Xn must skip exactly the vector clears. TBZ W0 tests bit zero.
+    if (First != Bank->Begin) {
+      if (First + Width != Bank->Begin ||
+          branch::a64ConditionalBranchDisplacement(Word(First)) !=
+              static_cast<int64_t>(Bank->Predicates - First) ||
+          (Word(First) & 0xff00001f) != (0xb4000000u | unsigned(TestFFR)) ||
+          (TestFFR && Word(Tail) != 0x36000040u))
+        return std::nullopt;
+      if (TestFFR)
+        Args.push_back({"flush_ffr", NdType::makeInt(1, false)});
+      Args.push_back({"vq_minus_1", Length});
+    } else if (TestFFR)
+      return std::nullopt;
+  } else {
+    if (((Word(Bank->Begin) >> 5) & 31) != 0)
+      return std::nullopt;
+    // MRS, mask the low bits, merge the requested length, then
+    // update ZCR_EL1 on change. The two scratch registers must not
+    // overwrite the incoming length or state pointers.
+    const auto SetsLength = [&](unsigned LengthReg) {
+      if (First + 6 * Width != Bank->Begin)
+        return false;
+      const unsigned Old = Word(First) & 31;
+      const unsigned New = Word(First + Width) & 31;
+      return Old > LengthReg && Old < 31 && New > LengthReg && New < 31 &&
+             Old != New && Word(First) == (0xd5381200u | Old) &&
+             Word(First + Width) == (0x9277d800u | Old << 5 | New) &&
+             Word(First + 2 * Width) ==
+                 (0xaa000000u | LengthReg << 16 | New << 5 | New) &&
+             Word(First + 3 * Width) == (0xeb00001fu | Old << 16 | New << 5) &&
+             Word(First + 4 * Width) == 0x54000040u &&
+             Word(First + 5 * Width) == (0xd5181200u | New);
+    };
+    if (Kind == BankTransfer::QLoad) {
+      if (Name != "sve_load_from_fpsimd_state" || !SetsLength(1) ||
+          Tail + Width != Return || Bank->End + 7 * Width != Bank->Predicates)
+        return std::nullopt;
+      // The registers are paired in memory order. The last pair
+      // advances X0 to the base of the final pair before FPSR/FPCR.
+      uint64_t Offset = 0;
+      for (auto A = Bank->Begin; A != Bank->End; A += Width) {
+        const AArch64WritebackMemoryInstruction Pair{Word(A)};
+        if (!Pair.preIndex() || Pair.displacement() != Offset ||
+            Pair.hasWriteback() != (A + Width == Bank->End))
+          return std::nullopt;
+        Offset += Pair.totalAccessBytes();
+      }
+      const auto At = Bank->End;
+      const auto Temp = Word(At) & 31;
+      if (Temp == 0 || Temp == 31 || Word(At) != (0xb9402000u | Temp) ||
+          Word(At + Width) != (0xd51b4420u | Temp) ||
+          Word(At + 2 * Width) != (0xb9402400u | Temp) ||
+          Word(At + 3 * Width) != 0xd53b4400u ||
+          Word(At + 4 * Width) != (0xeb00001fu | Temp << 16) ||
+          Word(At + 5 * Width) != 0x54000040u ||
+          Word(At + 6 * Width) != (0xd51b4400u | Temp))
+        return std::nullopt;
+      Args = {{"state", Pointer}, {"vq_minus_1", Length}};
+    } else {
+      // X0 points at FFR. The 16 stored predicates occupy two
+      // vector lengths immediately below FFR, above the 32 vectors.
+      const auto Packed = [&](va_t Begin, va_t End, int FirstOffset) {
+        for (va_t At = Begin; At != End; At += Width, ++FirstOffset)
+          if (aarch64SveTransferMultiple(Word(At)) != FirstOffset)
+            return false;
+        return true;
+      };
+      if (!Packed(Bank->Begin, Bank->End, -34) ||
+          !Packed(Bank->Predicates, Tail, -16))
+        return std::nullopt;
+      // FPSR and FPCR reside at consecutive words through X1.
+      const bool Save = Kind == BankTransfer::ZStore;
+      const va_t StatusAt = Return - 4 * Width;
+      const auto StatusWord = [&](unsigned Index, uint32_t Reg) {
+        const va_t Start = StatusAt + 2 * Index * Width;
+        const auto Mem = Word(Start + (Save ? Width : 0));
+        const auto Sys = Word(Start + (Save ? 0 : Width));
+        const auto Temp = Mem & 31;
+        return Temp > 1 && Temp < 31 &&
+               Mem ==
+                   ((Save ? 0xb9000020u : 0xb9400020u) | Index << 10 | Temp) &&
+               Sys == ((Save ? 0xd5200000u : 0xd5000000u) | Reg | Temp);
+      };
+      if (StatusAt < Tail || !StatusWord(0, 0x1b4420u) ||
+          !StatusWord(1, 0x1b4400u))
+        return std::nullopt;
+      Args = {{Guest ? "sve_pffr" : "state", Pointer},
+              {Guest ? "fpsr" : "pfpsr", Status}};
+      constexpr uint32_t SkipFFR = 0xb4000062u; // cbz x2, .+12
+      if (Save) {
+        const bool Optional = Tail + 6 * Width == StatusAt &&
+                              Word(Tail) == SkipFFR &&
+                              Word(Tail + Width) == 0x2519f000u &&
+                              Word(Tail + 2 * Width) == 0x14000002u &&
+                              Word(Tail + 3 * Width) == 0x2518e400u;
+        const bool Fixed = Tail + 3 * Width == StatusAt &&
+                           Word(Tail) == 0x2519f000u; // rdffr p0.b
+        // Store FFR (or zero) through P0 and restore the saved P0.
+        if (Word(StatusAt - 2 * Width) != 0xe5800000u ||
+            Word(StatusAt - Width) != 0x85be0000u)
+          return std::nullopt;
+        if ((!GuestSave && Name != "sve_save_state") || (!Optional && !Fixed) ||
+            (ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR && !Optional))
+          return std::nullopt;
+        // Some guest helpers set X2 to one internally. Do not infer an
+        // extra parameter from a test of this constant.
+        if (Guest && Optional) {
+          if (First + Width != Bank->Begin || Word(First) != 0xd2800022u)
+            return std::nullopt;
+        } else if (First != Bank->Begin)
+          return std::nullopt;
+        if (Guest ? ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR : Optional)
+          Args.push_back({"save_ffr", Flags});
+      } else {
+        if ((!GuestRestore && Name != "sve_load_state") || StatusAt != Tail)
+          return std::nullopt;
+        // Load FFR at [X0] into P0, then restore the full P bank.
+        if (Word(Bank->Predicates - 2 * Width) != 0x85800000u ||
+            aarch64_sve::wrffrPredicate(Word(Bank->Predicates - Width)) != 0)
+          return std::nullopt;
+        const bool Conditional = Bank->End + 3 * Width == Bank->Predicates &&
+                                 Word(Bank->End) == SkipFFR;
+        const bool Fixed = Bank->End + 2 * Width == Bank->Predicates;
+        if (GuestRestore) {
+          // Older leaves restore FFR unconditionally. The shared
+          // conditional sequence sets X2 to one inside the guest wrapper.
+          if (Conditional) {
+            if (First + Width != Bank->Begin || Word(First) != 0xd2800022u)
+              return std::nullopt;
+          } else if (!Fixed || First != Bank->Begin ||
+                     ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR)
+            return std::nullopt;
+          if (ABI == AArch64LinuxRoutineABI::SVEGuestWithFFR)
+            Args.push_back({"restore_ffr", Flags});
+        } else if (Conditional && First == Bank->Begin)
+          Args.push_back({"restore_ffr", Flags});
+        else if (Fixed && SetsLength(2))
+          Args.push_back({"vq_minus_1", Length});
+        else
+          return std::nullopt;
+      }
+    }
+  }
+  std::string Error;
+  if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))
+    return std::nullopt;
+  return std::move(Hint);
+}
 
 std::shared_ptr<const std::string>
 recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
@@ -573,6 +955,10 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
   const auto *Body = Image.readVA(Low.Entry, Size);
   if (!Body || readLE<uint32_t>(Body + Size - Width) != kAArch64ContextReturnLR)
     return {};
+  if (Image.AArch64LinuxKernel && contextCoverage(Low, End, true))
+    if (auto Asm = recoverAArch64LinuxSVEBank(Image, Low.Entry,
+                                              Low.DecodedInstructionCount))
+      return Asm;
   if (IsolatedUpperClears)
     return contextAssembly(Low, Image, Body, End, *IsolatedUpperClears,
                            Ret - Width);

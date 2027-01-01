@@ -19,6 +19,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/sdk/Limits.h"
@@ -4747,6 +4748,62 @@ TEST_F(SessionCAPITest, FastViewKeepsItsTextUntilTheBytesOrNamesChange) {
   EXPECT_EQ(Patched.find("return 7;"), std::string::npos) << Patched;
 }
 
+TEST_F(SessionCAPITest, FastKernelSingleReadsShareOnlyTheInventory) {
+  std::string Code(16, '\0');
+  using llvm::support::endian::write32le;
+  write32le(Code.data(), 0x528000e0); // mov w0, #7
+  write32le(Code.data() + 4, 0xd65f03c0);
+  write32le(Code.data() + 8, 0x52800120); // mov w0, #9
+  write32le(Code.data() + 12, 0xd65f03c0);
+  auto Image = makeDataELF("data", Code);
+  llvm::support::endian::write16le(Image.data() + 18, llvm::ELF::EM_AARCH64);
+  const auto Input = write("arm64-kernel-inventory.elf", Image);
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  auto &State = *neverd::sdk::toSession(Session);
+  State.Img.Entry = DataELFEntry;
+  State.Img.AArch64LinuxKernel =
+      std::make_shared<neverd::AArch64LinuxKernelMetadata>();
+  State.Img.Symbols.clear();
+  for (unsigned I : {0u, 1u}) {
+    auto F = neverd::Symbol::makeFunc(DataELFEntry + I * 8, 8);
+    F.Name = I ? "second_leaf" : "first_leaf";
+    F.Origin = neverd::NameOrigin::Stated;
+    State.Img.Symbols.push_back(std::move(F));
+  }
+  const auto read = [&](uint64_t Offset) {
+    return takeString(
+        neverd_fast_decompile_function(Session, DataELFEntry + Offset));
+  };
+  const auto First = read(0);
+  ASSERT_NE(First.find("first_leaf("), std::string::npos) << First;
+  const auto Kept = State.FastView;
+  ASSERT_TRUE(Kept);
+  ASSERT_TRUE(Kept->Reader);
+  const auto Second = read(8);
+  EXPECT_NE(Second.find("second_leaf("), std::string::npos) << Second;
+  EXPECT_EQ(First, read(0));
+  EXPECT_EQ(Kept, State.FastView);
+  EXPECT_FALSE(Kept->Complete);
+  EXPECT_TRUE(Kept->Pages.Output.Functions.empty());
+
+  ASSERT_EQ(neverd_rename_addr(Session, DataELFEntry, "renamed_leaf"), 0);
+  const auto Renamed = read(0);
+  EXPECT_NE(Renamed.find("renamed_leaf("), std::string::npos) << Renamed;
+  EXPECT_NE(Kept, State.FastView);
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = DataELFEntry;
+  Patch.kind = "bytes";
+  Patch.bytes = "c0"; // mov w0, #6
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty())
+      << takeString(neverd_last_error(Session));
+  const auto Patched = read(0);
+  EXPECT_NE(Patched.find("return 6;"), std::string::npos) << Patched;
+  EXPECT_EQ(Second, read(8));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  EXPECT_FALSE(State.FastView);
+}
+
 TEST_F(SessionCAPITest, StringsTakeTheLiteralsSymbolsSpell) {
   // A return, then L"SA" and "%d\n" among the code under the names MSVC
   // gives them, as ntoskrnl keeps its literals in PAGE and INIT.
@@ -7532,6 +7589,90 @@ TEST_F(SessionCAPITest, DataAccessWidthsRespectChangedUnsizedBoundaries) {
   }
 }
 
+TEST_F(SessionCAPITest, DataAccessWidthsReuseAArch64BranchAndLiteralLifts) {
+  // B.cond has both a fallthrough and a forward target. Each side loads
+  // a different width from the same word. The backward edge is a loop,
+  // not a reason to lift that instruction a second time.
+  const std::string Code("\x80\x00\x00\x54" // b.eq +16
+                         "\xe0\x00\x00\x58" // ldr x0, [pc, #28]
+                         "\xc0\x03\x5f\xd6" // ret
+                         "\xff\xff\xff\xff" // unreachable
+                         "\x81\x00\x00\x18" // ldr w1, [pc, #16]
+                         "\xff\xff\xff\x17" // b -4
+                         "\x1f\x20\x03\xd5"
+                         "\x1f\x20\x03\xd5"
+                         "\x11\x11\x11\x11\x11\x11\x11\x11",
+                         40);
+  const auto Path =
+      write("widths-arm64.elf", makeNativeELF(true, 0x400000, {}, Code));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto &State = *neverd::sdk::toSession(Session);
+  const auto Entry = State.Img.Entry;
+  State.Functions = {{Entry, 0, "reader"}};
+  const auto Check = [&](unsigned Width) {
+    const auto *Widths =
+        neverd::sdk::SessionTestAccess::dataAccessWidths(State);
+    ASSERT_NE(Widths, nullptr);
+    EXPECT_EQ(Widths->at(Entry + 32), Width);
+    const auto Full =
+        neverd::sdk::SessionTestAccess::collectDataAccessWidths(State);
+    ASSERT_TRUE(Full);
+    EXPECT_TRUE(
+        std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
+  };
+  Check(0); // Conflicting widths.
+  State.Functions[0].Size = 24;
+  Check(8); // Linear decode stops before the second literal.
+  State.Functions[0].Size = 12;
+  Check(8);
+  State.Functions.push_back({Entry + 16, 8, "second"});
+  Check(0);
+  State.Functions.erase(State.Functions.begin());
+  State.Functions[0].Size = 0;
+  Check(4);
+}
+
+TEST_F(SessionCAPITest, DataAccessWidthsUseTheMappedAArch64Words) {
+  const std::string Code("\x1f\x24\x03\xd5" // bti
+                         "\x20\x00\x40\xf9" // ldr x0, [x1]
+                         "\x00\x42\x3b\xd5" // mrs x0, nzcv
+                         "\xc0\x03\x5f\xd6" // ret
+                         "\x11\x11\x11\x11\x11\x11\x11\x11",
+                         24);
+  const auto Path =
+      write("mapped.elf", makeNativeELF(true, 0x400000, {}, Code));
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    auto &State = *neverd::sdk::toSession(Session);
+    const auto Entry = State.Img.Entry;
+    if (Overlap) {
+      // The first segment wins at +4. Scanning the segment at the
+      // entry alone would miss this literal load.
+      neverd::Segment Earlier;
+      Earlier.VA = Entry + 4;
+      Earlier.Flags =
+          neverd::SegmentFlags::Readable | neverd::SegmentFlags::Executable;
+      Earlier.Data = {0x60, 0, 0, 0x58}; // ldr x0, [pc, #12]
+      Earlier.Size = Earlier.FileSz = Earlier.Data.size();
+      State.Img.Segments.insert(State.Img.Segments.begin(), std::move(Earlier));
+    }
+    State.Functions = {{Entry, 16, "reader"}};
+    const auto *Widths =
+        neverd::sdk::SessionTestAccess::dataAccessWidths(State);
+    ASSERT_NE(Widths, nullptr);
+    if (Overlap)
+      EXPECT_EQ(Widths->at(Entry + 16), 8u);
+    else
+      EXPECT_EQ(Widths->at(Entry + 16), std::nullopt);
+    const auto Full =
+        neverd::sdk::SessionTestAccess::collectDataAccessWidths(State);
+    ASSERT_TRUE(Full);
+    EXPECT_TRUE(
+        std::equal(Widths->begin(), Widths->end(), Full->begin(), Full->end()));
+  }
+}
+
 TEST_F(SessionCAPITest, DataAccessWidthsReadOnlyTheExtentsThatChange) {
   for (const auto *Relative :
        {"Inputs/source-patch/native-processes/x64-original.exe",
@@ -7613,6 +7754,36 @@ TEST_F(SessionCAPITest, DataAccessWidthsReadOnlyTheExtentsThatChange) {
     State.Functions = Original;
     Agree();
   }
+}
+
+TEST_F(SessionCAPITest, DataAccessWidthsSurviveUnchangedTargetOptions) {
+  const auto Input = write("defaults.elf", accessWidthCacheELF());
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  seedAccessWidthFunctions(Session);
+  auto &State = *neverd::sdk::toSession(Session);
+  ASSERT_NE(neverd::sdk::SessionTestAccess::dataAccessWidths(State), nullptr);
+  const auto Revision = State.FunctionListRevision;
+
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "not-a-fork"), 0);
+  EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
+  ASSERT_EQ(neverd_evm_set_hardfork(Session, "latest"), 1);
+  EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+  neverd_evm_set_strict(Session, 2);
+  neverd_sbf_set_strict(Session, 1);
+  ASSERT_EQ(neverd_sbf_set_version(Session, "auto"), 1);
+  ASSERT_EQ(neverd_sbf_set_cluster(Session, "mainnet-beta"), 1);
+  neverd_sbf_set_slot(Session, neverd::sbf::kCurrentSlot);
+  ASSERT_EQ(neverd_sbf_set_loader(Session, "loader-v3"), 1);
+  ASSERT_EQ(neverd_sbf_set_purpose(Session, "execution"), 1);
+  EXPECT_EQ(State.FunctionListRevision, Revision);
+  ASSERT_TRUE(State.AccessWidths);
+  EXPECT_EQ(State.AccessWidths->at(DataELFData), 8u);
+
+  neverd_sbf_set_slot(Session, 42);
+  EXPECT_FALSE(State.AccessWidths);
+  ASSERT_NE(neverd::sdk::SessionTestAccess::dataAccessWidths(State), nullptr);
+  neverd_sbf_set_slot(Session, 42);
+  EXPECT_TRUE(State.AccessWidths);
 }
 
 TEST_F(SessionCAPITest, DataAccessWidthsRetireOnEditsPolicyAndSignatures) {
@@ -15306,6 +15477,58 @@ TEST_F(SessionCAPITest, AnalysisCacheRecoversASharedOmittedCalleeOnce) {
     ASSERT_EQ(neverd_session_load(Fresh, Path.c_str()), 1);
     ASSERT_EQ(Seed(Fresh), Entry);
     EXPECT_EQ(takeString(neverd_decompile(Fresh, Entry + 0x10)), Second);
+    neverd_session_destroy(Fresh);
+  }
+}
+
+TEST_F(SessionCAPITest, AArch64CachedAndUnsizedCalleesShareABatch) {
+  // The first caller warms one callee. The second adds an unsized
+  // callee, the only cache miss and a zero byte estimate. The third
+  // needs both again. Each selection must agree with a cold session.
+  std::string Code(0x70, '\0');
+  const auto Word = [&](unsigned At, uint32_t Insn) {
+    for (unsigned I = 0; I < 4; ++I)
+      Code[At + I] = static_cast<char>(Insn >> (I * 8));
+  };
+  for (unsigned At : {0u, 0x20u, 0x40u}) {
+    Word(At, 0xa9bf7bfd); // stp x29, x30, [sp, #-16]!
+    Word(At + 4, 0x94000000 | ((0x60 - At - 4) >> 2));
+    Word(At + 8, At ? 0x94000000 | ((0x68 - At - 8) >> 2) : 0xd503201f);
+    Word(At + 12, 0xa8c17bfd); // ldp x29, x30, [sp], #16
+    Word(At + 16, 0xd65f03c0);
+  }
+  Word(0x60, 0xaa0103e0); // mov x0, x1
+  Word(0x64, 0xd65f03c0);
+  Word(0x68, 0x91001c00); // add x0, x0, #7
+  Word(0x6c, 0xd65f03c0);
+  const auto Path = write("batch.elf", makeNativeELF(true, 0x400000, {}, Code));
+  const auto Seed = [](neverd_session_t Target) {
+    auto &State = *neverd::sdk::toSession(Target);
+    const auto Entry = neverd_session_entry_addr(Target);
+    for (unsigned Offset : {0u, 0x20u, 0x40u})
+      State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry + Offset, 20));
+    State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry + 0x60, 8));
+    State.Img.Symbols.push_back(neverd::Symbol::makeFunc(Entry + 0x68, 0));
+    neverd::sdk::SessionTestAccess::resetFunctions(State);
+    return Entry;
+  };
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = Seed(Session);
+  ASSERT_FALSE(takeString(neverd_decompile(Session, Entry)).empty());
+  for (unsigned Offset : {0x20u, 0x40u}) {
+    SCOPED_TRACE(Offset);
+    const auto Warm = takeString(neverd_decompile(Session, Entry + Offset));
+    ASSERT_FALSE(Warm.empty()) << takeString(neverd_last_error(Session));
+    const auto *Memo = neverd::PipelineTestPeer::calleeSignatures(
+        neverd::sdk::toSession(Session)->AnalysisCache);
+    ASSERT_NE(Memo, nullptr);
+    EXPECT_TRUE(Memo->Callees.count(Entry + 0x60));
+    EXPECT_TRUE(Memo->Callees.count(Entry + 0x68));
+
+    neverd_session_t Fresh = neverd_session_create();
+    ASSERT_EQ(neverd_session_load(Fresh, Path.c_str()), 1);
+    ASSERT_EQ(Seed(Fresh), Entry);
+    EXPECT_EQ(takeString(neverd_decompile(Fresh, Entry + Offset)), Warm);
     neverd_session_destroy(Fresh);
   }
 }

@@ -30,6 +30,7 @@ add_neverd_component_library(NeverDIR
   SourceParameterPlacementGo.cpp
   RISCV/SourceParameterPlacementRISCV.cpp
   MIPS/SourceParameterPlacementMIPS.cpp
+  AArch64/LinuxRoutineSignature.cpp
   AArch64/SourceParameterPlacementAAPCS64.cpp
   ARM/SourceParameterPlacementAAPCS32.cpp
   X86/SourceParameterPlacementI386.cpp
