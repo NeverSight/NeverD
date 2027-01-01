@@ -2364,6 +2364,13 @@ TEST(LowInstructionBoundary,
   EXPECT_NE(HighC.find("neverd_mem_store_gs_"), std::string::npos);
   EXPECT_NE(HighC.find("address_space(257)"), std::string::npos);
   EXPECT_NE(HighC.find("address_space(256)"), std::string::npos);
+  EXPECT_NE(HighC.find("__seg_fs struct __attribute__((packed, may_alias))"),
+            std::string::npos);
+  EXPECT_NE(HighC.find("__seg_gs struct __attribute__((packed, may_alias))"),
+            std::string::npos);
+  EXPECT_NE(HighC.find("*)address)->value = value;"), std::string::npos);
+  EXPECT_EQ(HighC.find("requires Clang target address spaces"),
+            std::string::npos);
 
   HighFunc StringHigh = MedToHighConverter().convert(StringMed, Arch::X64);
   bool SawHighSegmentedString = false;
@@ -3177,6 +3184,8 @@ TEST(LowInstructionBoundary,
   EXPECT_NE(AtomicHighC.find("__atomic_compare_exchange_n"), std::string::npos);
   EXPECT_EQ(AtomicHighC.find("__atomic_fetch_add"), std::string::npos);
   EXPECT_NE(AtomicHighC.find("address_space(256)"), std::string::npos);
+  EXPECT_NE(AtomicHighC.find("requires Clang target address spaces"),
+            std::string::npos);
   EXPECT_TRUE(validHighC(AtomicHighC));
 
   // A segment offset remains a raw integer even when its bit pattern and

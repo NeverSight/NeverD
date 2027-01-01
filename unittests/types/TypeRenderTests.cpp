@@ -1653,6 +1653,25 @@ TEST(TypeRender, UnitsSpellHeaderTypedefRecordsByTheirNames) {
   EXPECT_TRUE(llvm::is_contained(Embedded.HeaderTypes, "fd_set"));
 }
 
+TEST(TypeRender, HeaderChecksDoNotDependOnGlibcPaddingNames) {
+  TypeLibrary Library(DataModel::LP64);
+  const TypeLibrary *Glibc = headerLibrary(HeaderLibrary::LinuxX64);
+  ASSERT_NE(Glibc, nullptr);
+  mergeHeaderTypes(Library, *Glibc);
+  const auto *Record = Library.find("utmp");
+  ASSERT_NE(Record, nullptr);
+  RenderOptions Options = in(Language::C);
+  Options.Asserts = true;
+  Options.SystemLibrary = HeaderLibrary::LinuxX64;
+  const auto Text = renderEmbeddedC(Library, {Record}, Options).Text;
+  EXPECT_TRUE(contains(Text, "sizeof(struct utmp) == 0x180")) << Text;
+  EXPECT_TRUE(contains(Text, "offsetof(struct utmp, ut_addr_v6)")) << Text;
+  EXPECT_FALSE(contains(Text, "__glibc_reserved")) << Text;
+  Options.SystemLibrary.reset();
+  EXPECT_TRUE(contains(renderEmbeddedC(Library, {Record}, Options).Text,
+                       "offsetof(struct utmp, __glibc_reserved)"));
+}
+
 TEST(TypeRender, ARecordWithHiddenMembersStillComesFromItsHeader) {
   // A program compiled for a bare standard has glibc's struct tm with two
   // members under reserved names.  Its header declares no second one beside

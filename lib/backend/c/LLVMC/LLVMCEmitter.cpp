@@ -1913,7 +1913,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
     if (libc::headersReadWithGnuSource(libcVariant()))
       OS << "#define _GNU_SOURCE 1\n";
     for (auto &H : Headers)
-      OS << "#include <" << H << ">\n";
+      emitTargetCHeader(OS.stream(), Opts.TheArch, H);
     OS << c_library::messageLookupDirectives(Headers, libcVariant());
     OS << "\n";
     IncludedHeaders.insert(Headers.begin(), Headers.end());

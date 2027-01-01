@@ -2364,14 +2364,93 @@ class EntryParameterValues {
   const MedFunc &Function;
   unsigned PointerBytes;
   std::set<Key> Defined;
+  std::map<Key, size_t> Reloads;
 
   static Key key(const MedVar &Value) {
     return {Value.Kind, Value.Id, Value.SSAVer};
   }
 
+  // At low optimization levels an argument often goes straight to a
+  // frame slot. Follow only a whole-word reload of that same entry value,
+  // not every use of the slot or of the destination register.
+  void indexEntrySpills(const TargetRegInfo &TRI,
+                        const std::set<va_t> &FrameLocalLeaves) {
+    if (Function.SkippedSSA || Function.Params.empty() ||
+        Function.Blocks.empty())
+      return;
+    const auto &Entry = Function.Blocks.front();
+    if (!Entry.Preds.empty() || !Entry.ExceptionalPreds.empty())
+      return;
+    EntryStackOffsetProof Stack(Function, TRI.TheArch, BinaryFormat::Unknown,
+                                Function.EntryKind);
+    std::map<int64_t, size_t> Slots;
+    const int64_t Word = PointerBytes;
+    const MedVar *CurrentSP = nullptr;
+    for (const auto &Op : Entry.Ops) {
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer) {
+        Slots.clear();
+        CurrentSP = Op.Output.Size == PointerBytes ? &Op.Output : nullptr;
+        continue;
+      }
+      if (Op.Opcode == NdOp::CALL && TRI.TheArch == Arch::X64 && CurrentSP &&
+          !Slots.empty() && Op.NumInputs && Op.Inputs[0].isConst() &&
+          FrameLocalLeaves.count(Op.Inputs[0].ConstVal)) {
+        // The pushed return address and the leaf's writes are all below
+        // the pre-call SP. A spill in the red zone cannot survive on this
+        // proof. Use a fresh SP definition for a subsequent call.
+        if (const auto Bottom = Stack.offset(*CurrentSP)) {
+          Slots.erase(Slots.begin(), Slots.lower_bound(*Bottom));
+          CurrentSP = nullptr;
+          continue;
+        }
+      }
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC ||
+          safety::detail::isAtomicMemoryAccess(Op.Opcode) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+        Slots.clear();
+        CurrentSP = nullptr;
+        continue;
+      }
+      if (Op.Opcode == NdOp::STORE) {
+        // Only aligned words can coexist without overlap. A partial or
+        // unknown write invalidates all outstanding spill proofs.
+        const auto *Stored = safety::detail::storedValue(Op);
+        if (!Stored || Stored->Size != PointerBytes || Op.NumInputs != 2) {
+          Slots.clear();
+          continue;
+        }
+        const auto Index = incomingIndex(*Stored);
+        if (!Index && Slots.empty())
+          continue;
+        const auto Offset = Stack.offset(Op.Inputs[0]);
+        if (!Offset || *Offset % Word != 0) {
+          Slots.clear();
+          continue;
+        }
+        if (Index && *Offset <= -Word && !Op.Dead)
+          Slots[*Offset] = *Index;
+        else
+          Slots.erase(*Offset);
+      } else if (!Slots.empty() && Op.Opcode == NdOp::LOAD &&
+                 Op.NumInputs == 1 && Op.Output.Kind == MedVar::Temp &&
+                 Op.Output.Id >= 0 && Op.Output.Size == PointerBytes &&
+                 !Op.Dead) {
+        if (const auto Offset = Stack.offset(Op.Inputs[0])) {
+          const auto It = Slots.find(*Offset);
+          if (It != Slots.end())
+            Reloads.emplace(key(Op.Output), It->second);
+        }
+      }
+    }
+  }
+
 public:
-  EntryParameterValues(const MedFunc &Function, unsigned PointerBytes)
-      : Function(Function), PointerBytes(PointerBytes) {
+  EntryParameterValues(const MedFunc &Function, const TargetRegInfo &TRI,
+                       const std::set<va_t> &FrameLocalLeaves = {})
+      : Function(Function), PointerBytes(TRI.PointerSize) {
     auto Define = [&](const MedVar &Value) {
       if ((Value.Kind == MedVar::Reg || Value.Kind == MedVar::Param) &&
           Value.SSAVer == 0 && Value.Size >= PointerBytes)
@@ -2392,9 +2471,22 @@ public:
         Define(Op.Output);
       }
     }
+    indexEntrySpills(TRI, FrameLocalLeaves);
   }
 
   std::optional<size_t> parameterIndex(const MedVar &Value) const {
+    if (Value.Kind != MedVar::Temp)
+      return incomingIndex(Value);
+    if (Value.Size == PointerBytes) {
+      const auto It = Reloads.find(key(Value));
+      if (It != Reloads.end())
+        return It->second;
+    }
+    return std::nullopt;
+  }
+
+private:
+  std::optional<size_t> incomingIndex(const MedVar &Value) const {
     if ((Value.Kind != MedVar::Reg && Value.Kind != MedVar::Param) ||
         (Value.Kind == MedVar::Reg && Value.Id < 0) || Value.SSAVer != 0 ||
         Value.Size != PointerBytes || Defined.count(key(Value)))
@@ -2449,6 +2541,12 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     for (uint8_t I = 0; I < Dit->second->NumInputs; ++I) {
       const auto &Input = Dit->second->Inputs[I];
       if (TableIndices.isIndex(Read, Input))
+        continue;
+      // A reloaded index added to a base address isn't a pointer. Only
+      // extend a spill through a plain constant field displacement.
+      if (Input.Kind == MedVar::Temp &&
+          (Dit->second->NumInputs != 2 ||
+           !safety::detail::signedStackConstant(Dit->second->Inputs[1 - I])))
         continue;
       if (auto Index = EntryValues.parameterIndex(Input))
         Roles.insert(*Index);
@@ -2773,7 +2871,7 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
     if (isPowerPC(TheArch))
       Func.ReturnsVectorRegister = Func.ReturnType->Kind == NdTypeKind::Vector;
   }
-  inferParamTypes(Func, TRI, EntryParameterValues(Func, TRI.PointerSize));
+  inferParamTypes(Func, TRI, EntryParameterValues(Func, TRI));
   inferLocalTypes(Func);
 
   if (!Func.SourceTypeHint)
@@ -3107,18 +3205,23 @@ void refreshInferredMedParameters(MedFunc &Func, Arch TheArch) {
   if (Func.SourceTypeHint || Func.SourceParametersBound)
     return;
   const auto &TRI = getTargetRegInfo(TheArch);
-  inferParamTypes(Func, TRI, EntryParameterValues(Func, TRI.PointerSize));
+  inferParamTypes(Func, TRI, EntryParameterValues(Func, TRI));
 }
 
 void propagateForwardedPointerParams(std::vector<MedFunc> &Funcs,
                                      Arch TheArch) {
+  propagateForwardedPointerParams(Funcs, TheArch, {});
+}
+
+void propagateForwardedPointerParams(std::vector<MedFunc> &Funcs, Arch TheArch,
+                                     const std::set<va_t> &FrameLocalLeaves) {
   const auto &TRI = getTargetRegInfo(TheArch);
   std::map<va_t, size_t> ByEntry;
   std::vector<EntryParameterValues> EntryValues;
   EntryValues.reserve(Funcs.size());
   for (size_t I = 0; I < Funcs.size(); ++I) {
     ByEntry.emplace(Funcs[I].Entry, I);
-    EntryValues.emplace_back(Funcs[I], TRI.PointerSize);
+    EntryValues.emplace_back(Funcs[I], TRI, FrameLocalLeaves);
     // Call-ABI recovery may add a parameter after the local type pass. Keep
     // source declarations authoritative, and refresh only inferred signatures.
     if (!Funcs[I].SourceTypeHint)

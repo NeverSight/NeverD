@@ -17565,6 +17565,21 @@ edges; it supplies no missing register value or original-prototype proof.
 Both local and forwarded pointer carriers use the target register model's
 pointer width, including four-byte x86 and ARM32 pointers.
 
+In the entry block a complete, aligned argument spill below the incoming
+stack pointer can carry that same identity to a full-width SSA reload.
+The proof uses entry-stack offsets, not matching temporary names. Unknown calls,
+intrinsics, stack adjustments, ambiguous writes and ordered or segmented
+accesses end the slot proof. A spill by itself does not imply a pointer:
+the reloaded value must have an address role or be forwarded to a known
+pointer parameter. An added field displacement must be a plain constant,
+not an image base or a second register. A direct x64 ELF call can preserve
+slots at or above a proven pre-call SP when the callee was proved to write
+only below its own entry SP before ABI recovery. Red-zone slots and calls
+without that proof remain barriers. For x64, an empty interior block can
+still represent a constant folded into a PHI: the original machine extent
+must fall through to the adjacent join and the join must take a constant
+from that same incoming edge. An arbitrary empty block is not evidence.
+
 `LLVMSourceTypeHints` carries supported pointee spellings on individual LLVM
 arguments, so opaque pointers and IR serialization do not erase them. The
 reader checks the actual pointer carrier and data-layout width; malformed or
@@ -24700,6 +24715,10 @@ the compiler's storage-size check. This covers the observable converted value;
 full x87 exception, stack-tag and status state still belongs to the existing
 context and explicit-state paths.
 
+HighC retains the control-word load and the balancing ten-byte FSTPT even
+when an x87 constant's result is discarded. In that case the assembly only
+needs a ten-byte destination. A live result still needs a binary80 carrier.
+
 `MedTypePass` distinguishes a POP-shaped integer return from an unchanged
 entry-register save. A known reaching stack store of a computed value,
 including a partial overwrite, prevents the load from being ignored as an
@@ -31397,6 +31416,25 @@ Dead-value elimination normalizes native entry ownership before deleting PHI edg
 Objective-C call facts include bounded, entry-SP-relative private stack slots. Exact values intersect at CFG joins; possible frame-derived bytes unite so conflicting paths and partial register writes cannot hide an escape. Declared ABI calls retain only private, allocated storage outside outgoing arguments. Escapes, unknown calls, overlapping or atomic writes, and stack deallocation revoke the relevant proof. Backedges must converge before any binding is published.
 
 HighC represents partial integer carriers up to 128 bits with exact-width `_BitInt` types. Plain memory helpers transfer the IR byte count independently of C object padding; unsigned arithmetic preserves wrapping and shift bounds. Partial-width atomic accesses remain unsupported instead of becoming wider accesses.
+
+For ordinary FS/GS scalars HighC keeps Clang's target address spaces and
+uses GCC C's named segments when available. The packed, aliasing access
+preserves the segment even for unaligned addresses; passing that pointer
+to generic memcpy would lose it. This does not authorize ordinary pointers
+for segmented atomics, partial integers or unsupported compilers.
+For ARM32, HighC and LLVMC guard the NEON include by the target feature.
+GCC C without ACLE barrier macros uses inline DMB, DSB and ISB with the
+original immediate and a compiler memory clobber. Its ARM32 exclusive
+fallback selects the byte, halfword or word instruction from the pointee
+width. The load, clear and store remain separate; the caller sees the
+store's success or failure, not a synthetic retry.
+
+Signed 128-bit image initializers convert a constant unsigned bit pattern
+without a file-scope statement expression. A relocated pointer to an
+original-image scalar uses its address even if its bytes look like a string.
+Header-backed record checks verify size and public offsets independently
+of glibc's private padding spelling. For a local ELF definition a name-only
+variadic library declaration cannot supply missing fixed arguments.
 
 MedIR source parameter validation traces demanded bytes backward from declared results, control flow, memory effects and calls. COPY, PHI, CONCAT, extraction and extension preserve byte demands; other operations conservatively demand all inputs. Unused upper floating-register lanes do not invent extra arguments. Observable lanes, incomplete graphs and exhausted analysis budgets retain the original rejection. This analysis neither removes machine operations nor grants a rewriting ABI.
 
