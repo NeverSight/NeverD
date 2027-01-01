@@ -31,6 +31,15 @@ linuxKernelTypeBytes(const BinaryImage &Image);
 llvm::Expected<llvm::ArrayRef<uint8_t>>
 linuxModuleTypeBytes(const BinaryImage &Module);
 
+/// Paired module sections borrow the module's raw bytes. A distilled base
+/// maps references into the supplied kernel before importing the split table.
+struct LinuxModuleBTFSections {
+  llvm::ArrayRef<uint8_t> Split;
+  llvm::ArrayRef<uint8_t> Distilled;
+};
+llvm::Expected<LinuxModuleBTFSections>
+linuxModuleBTFSections(const BinaryImage &Module, const BinaryImage &Kernel);
+
 /// A conventional split .BTF from a recognized module. Check the target,
 /// kernel release and any shared export versions before using the kernel's
 /// type IDs. These checks cannot identify a build uniquely. The caller

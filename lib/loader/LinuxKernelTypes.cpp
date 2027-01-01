@@ -79,39 +79,57 @@ linuxKernelTypeBytes(const BinaryImage &Image) {
   return Result;
 }
 
-llvm::Expected<llvm::ArrayRef<uint8_t>>
-linuxModuleTypeBytes(const BinaryImage &Module) {
-  llvm::ArrayRef<uint8_t> Data;
+static llvm::Expected<LinuxModuleBTFSections>
+moduleBTFSections(const BinaryImage &Module) {
+  LinuxModuleBTFSections Sections;
   for (const auto &S : Module.Sections) {
-    if (S.Name == ".BTF.base")
-      return llvm::createStringError(
-          "distilled .BTF.base requires type relocation");
-    if (S.Name != ".BTF")
+    if (S.Name != ".BTF" && S.Name != ".BTF.base")
       continue;
+    auto &Data = S.Name == ".BTF" ? Sections.Split : Sections.Distilled;
     // A module's BTF may be non-allocated. A section-relative file span
     // identifies it even when several ET_REL sections have address zero.
     if (!Data.empty() || !S.Size || S.Type != llvm::ELF::SHT_PROGBITS ||
         S.isExecutable() || S.Size != S.FileSz ||
         !rangeInBounds(S.FileOff, S.FileSz, Module.Raw.size()))
-      return llvm::createStringError(
-          "ambiguous or invalid module .BTF section");
+      return llvm::createStringError("ambiguous or invalid module %s section",
+                                     S.Name.c_str());
     Data = llvm::ArrayRef<uint8_t>(Module.Raw).slice(S.FileOff, S.Size);
   }
-  return Data;
+  return Sections;
+}
+
+static llvm::Expected<llvm::ArrayRef<uint8_t>>
+conventionalBTF(llvm::Expected<LinuxModuleBTFSections> Sections) {
+  if (!Sections)
+    return Sections.takeError();
+  if (!Sections->Distilled.empty())
+    return llvm::createStringError(
+        "distilled .BTF.base requires type relocation");
+  return Sections->Split;
+}
+
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+linuxModuleTypeBytes(const BinaryImage &Module) {
+  return conventionalBTF(moduleBTFSections(Module));
 }
 
 llvm::Expected<llvm::ArrayRef<uint8_t>>
 linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel) {
+  return conventionalBTF(linuxModuleBTFSections(Module, Kernel));
+}
+
+llvm::Expected<LinuxModuleBTFSections>
+linuxModuleBTFSections(const BinaryImage &Module, const BinaryImage &Kernel) {
   auto Info = linuxModuleInfo(Module);
   if (!Info)
     return llvm::createStringError("split BTF requires a Linux module");
   if (!isLinuxKernelTypeImage(Kernel) || Module.Arch != Kernel.Arch)
     return llvm::createStringError(
         "expected a matching base kernel architecture");
-  auto Data = linuxModuleTypeBytes(Module);
+  auto Data = moduleBTFSections(Module);
   if (!Data)
     return Data.takeError();
-  if (Data->empty())
+  if (Data->Split.empty())
     return llvm::createStringError("module has no split .BTF section");
   auto Build = readLinuxKernelBuild(Kernel);
   if (!Build || Info->VersionMagic.split(' ').first != Build->Release)

@@ -120,13 +120,16 @@ class KUnitInventory(unittest.TestCase):
         m.headers = {"linux_module": {"btf_kind": "standalone"}}
         self.assertEqual(kunit.inventory(m, "Image")["suites"][0]["name"], "demo")
         self.assertIsNone(m.kernel)
-        m.headers["linux_module"]["btf_kind"] = "split"
-        with patch.object(m, "local_type", side_effect=kunit.NeverDError):
-            with self.assertRaisesRegex(ValueError, "--kernel"):
-                kunit.inventory(m)
-        self.assertEqual(kunit.inventory(m, "Image")["suites"][0]["name"], "demo")
-        self.assertEqual(kunit.inventory(m)["suites"][0]["name"], "demo")
-        self.assertEqual(m.kernel, "Image")
+        for kind in ("split", "distilled"):
+            with self.subTest(kind=kind):
+                m = Module("x86_64")
+                m.headers = {"linux_module": {"btf_kind": kind}}
+                with patch.object(m, "local_type", side_effect=kunit.NeverDError):
+                    with self.assertRaisesRegex(ValueError, "--kernel"):
+                        kunit.inventory(m)
+                self.assertEqual(kunit.inventory(m, "Image")["suites"][0]["name"], "demo")
+                self.assertEqual(kunit.inventory(m)["suites"][0]["name"], "demo")
+                self.assertEqual(m.kernel, "Image")
 
     def test_no_marker_skips_btf_but_requires_a_supported_module(self):
         m = Module("x86")

@@ -314,10 +314,10 @@ kernel and a single module. A compressed module works too. Use
 without `.BTF` omits the field. For `standalone`, the tool reads layouts
 from the module alone and keeps the kernel for configuration. For
 `split`, it combines the type IDs and string offsets of the two tables.
-The other values are `distilled` for a module with `.BTF.base` and
-`invalid` for an unreadable section or malformed table header. The
-classification checks the section, header and string boundaries.
-Importing the types still validates the records.
+The presence of `.BTF.base` marks the module as `distilled`. Other modules
+report `invalid` if the section or table header is unreadable. Classification
+does not validate the type records or resolve a dictionary. Import performs
+those checks.
 
 [GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383)
 can emit a named forward enum with size zero and no values. When reading
@@ -333,8 +333,15 @@ and have a zero-length string section. NeverD checks
 the architecture, the release in `vermagic` against the kernel's UTS
 release, and any comparable exported symbol versions. Two builds of
 the same release can still differ. Keep the original pair together.
-[Distilled bases](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872) in `.BTF.base` need type relocation and are
-rejected.
+For `distilled` modules, use the same pairing command. NeverD reads the
+[compact dictionary](https://docs.kernel.org/bpf/btf.html#btf-base-section)
+in `.BTF.base` and [relocates](https://github.com/torvalds/linux/blob/v6.12/tools/lib/bpf/btf_relocate.c)
+type IDs and string offsets in a private copy. Records embedded in module
+structures must match the kernel's size, including through arrays and
+typedefs. A pointer can refer to a uniquely named record whose size changed.
+If a required type is missing or multiple candidates still match, the
+import fails and the session retains its previous types. The original
+module and kernel remain unchanged.
 
 For a loaded module, call `session.load_split_btf(kernel)` followed by
 `session.local_type("virtio_driver")`. C callers can use

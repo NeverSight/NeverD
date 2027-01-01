@@ -230,7 +230,14 @@ def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, st
         (".BTF", 0, base if standalone else split),
     ]
     if distilled:
-        sections.append((".BTF.base", 0, base))
+        # Reverse the base IDs and move the member name into the local table.
+        compact = b"\0queue_tag\0int\0"
+        start = len(compact)
+        sections[-1] = (".BTF", 0, btf(
+            [start, 4 << 24 | 2, 8, start + 13, 2, 0, start + 19, 1, 32],
+            b"module_queue\0count\0tag\0"))
+        sections.append((".BTF.base", 0, btf(
+            [1, 4 << 24, 4, 11, 1 << 24, 4, 0x01000020], compact)))
     shstr = b"\0" + b"".join(k.encode() + b"\0" for k, _, _ in sections) + b".shstrtab\0"
     sections.append((".shstrtab", 0, shstr))
     module = bytearray(64)
@@ -2844,11 +2851,41 @@ class ExecutionCLI(unittest.TestCase):
         with self.assertRaises(NeverDError):
             session.local_type("module_queue")
 
+    def test_distilled_btf_pair_relocates_before_publishing(self):
+        kernel = self.root / "Image"
+        module = self.root / "external.ko.gz"
+        image, data = split_btf_pair(distilled=True)
+        kernel.write_bytes(image)
+        module.write_bytes(gzip.compress(data, mtime=0))
+        session = self.image_session()
+        session.load(module)
+        self.assertEqual(session.headers["linux_module"]["btf_kind"], "distilled")
+        with self.assertRaises(NeverDError):
+            session.local_type("module_queue")
+        session.load_split_btf(kernel)
+        record = session.local_type("module_queue")
+        self.assertEqual(record["size"], 8)
+        self.assertEqual([(m["name"], m["bitOffset"]) for m in record["members"]],
+                         [("count", 0), ("tag", 32)])
+        self.assertEqual(record["members"][1]["refers"], "queue_tag")
+        self.assertEqual(read_kernel_types(self.cli, kernel, 45, ["module_queue"], module), [record])
+
+        # Both duplicate definitions have the expected size. Choosing either
+        # would silently make a different build look like the requested one.
+        ambiguous = btf([1, 1 << 24, 4, 0x01000020,
+                         5, 4 << 24, 4, 5, 4 << 24, 4], b"\0int\0queue_tag\0")
+        other = self.root / "other"
+        other.write_bytes(split_btf_pair(base_table=ambiguous)[0])
+        with self.assertRaisesRegex(NeverDError, "ambiguous"):
+            session.load_split_btf(other)
+        self.assertEqual(session.local_type("module_queue"), record)
+
     def test_split_btf_rejects_incompatible_bases(self):
         kernel, module = self.root / "Image", self.root / "guest.ko"
         for options, reason in ((dict(machine=62), "architecture"),
                                 (dict(release=b"6.1"), "vermagic"),
-                                (dict(distilled=True), "type relocation")):
+                                (dict(distilled=True, base_table=btf(
+                                    [1, 1 << 24, 4, 0x01000020], b"\0int\0")), "type relocation")):
             with self.subTest(**options):
                 image, data = split_btf_pair(**options)
                 kernel.write_bytes(image)

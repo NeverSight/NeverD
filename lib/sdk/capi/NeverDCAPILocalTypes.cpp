@@ -627,7 +627,7 @@ readSplitBTF(const BinaryImage &Module, const std::filesystem::path &Path,
   auto Base = loadBinary(Path);
   if (!Base)
     return Base.takeError();
-  auto Split = linuxModuleTypeBytes(Module, *Base);
+  auto Split = linuxModuleBTFSections(Module, *Base);
   if (!Split)
     return Split.takeError();
   auto Data = linuxKernelTypeBytes(*Base);
@@ -635,7 +635,11 @@ readSplitBTF(const BinaryImage &Module, const std::filesystem::path &Path,
     return Data.takeError();
   if (Data->empty())
     return llvm::createStringError("base kernel has no BTF");
-  return types::importSplitBTFTypes(*Data, *Split, Library, !Base->isELF());
+  if (!Split->Distilled.empty())
+    return types::importDistilledBTFTypes(*Data, Split->Distilled, Split->Split,
+                                          Library, !Base->isELF());
+  return types::importSplitBTFTypes(*Data, Split->Split, Library,
+                                    !Base->isELF());
 }
 
 bool loadSplitBTF(Session &S, const std::filesystem::path &Path, bool Select) {
