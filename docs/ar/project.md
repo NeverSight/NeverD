@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center" dir="rtl">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | أعداد | معالجة كل دالة محمّلة بصيغة C الافتراضية؛ يُهمل متن كل دالة بعد فحصه |
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --stack-layout` | `.c` | عرض التخطيط الكامل للمكدس بدلاً من العرض المختصر للمتغيرات المحلية في نص C، ويعمل أيضاً مع `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | تسمية المتغيرات المحلية المستقلة بحسب [الإزاحة عن مؤشر المكدس (SP) عند دخول الدالة](../gui-stack-frame.md)، مثل `local_C` عند SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
 | `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |

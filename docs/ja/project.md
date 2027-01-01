@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 件数 | 読み込んだすべての関数を既定の C で処理。各関数の本体は検査後に破棄 |
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --stack-layout` | `.c` | C 出力の簡潔なローカル変数表示を完全なスタック配置に切り替えます。`--llvm` でも使用できます |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [関数入口のスタックポインター（SP）からのオフセット](../gui-stack-frame.md)に基づいて独立したローカル変数に名前を付けます。例えば SP − 12 の変数は `local_C` です |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
 | `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |

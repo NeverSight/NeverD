@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 计数 | 默认对每个已加载函数生成 C；每个函数体检查后即丢弃 |
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
 | `decompile --stack-layout` | `.c` | C 文本默认显示简洁的局部变量；用此选项展开完整栈布局，`--llvm` 也适用 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | 按[相对于函数入口处栈指针（SP）的偏移量](../gui-stack-frame.md)为独立局部变量命名，例如 SP − 12 处的变量名为 `local_C` |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
 | `wasm` | `.c` / JSON | [WebAssembly 二进制模块](wasm.md) |
