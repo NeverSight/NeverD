@@ -10769,6 +10769,12 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
+  // A function pointer has no declaration carrying the call site's
+  // noreturn proof. Keep the stop in the same statement as the call so it
+  // cannot close the other path of a conditional or an exception handler.
+  if (Call.IsIndirectCall && Call.DoesNotReturn &&
+      Call.IntrinsicId == Intrinsic::None)
+    Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
     Text = llvm::formatv(kAArch64PointerCDiscardExpression, Text).str();

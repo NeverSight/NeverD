@@ -13040,6 +13040,62 @@ TEST(HighControlFlowSemantics, ProvedNoReturnCalleeIsDeclaredNoreturn) {
   }
 }
 
+TEST(HighControlFlowSemantics, IndirectNoReturnEndsOnlyItsOwnPath) {
+  // An indirect call has no declaration to carry a noreturn attribute.
+  // The call can be a statement, a discarded result or an expression.
+  MedVar Target;
+  Target.Kind = MedVar::Param;
+  Target.Id = 0;
+  Target.Size = 8;
+  for (StmtKind Kind : {StmtKind::Call, StmtKind::Assign, StmtKind::ExprStmt})
+    for (bool NoReturn : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(Kind));
+      SCOPED_TRACE(NoReturn);
+      auto Call =
+          HighExpr::makeCall("indirect", 0, {HighExpr::makeConst(7, 8)});
+      Call->IsIndirectCall = true;
+      Call->IndirectTarget = HighExpr::makeVar(Target);
+      Call->DoesNotReturn = NoReturn;
+      HighStmt Invoke;
+      Invoke.Kind = Kind;
+      Invoke.Addr = 0x1004;
+      if (Kind == StmtKind::Call)
+        Invoke.CallExpr = Call;
+      else
+        Invoke.Val = Call;
+      if (Kind == StmtKind::Assign)
+        Invoke.Dst = local(1);
+      HighFunc F;
+      F.Name = "checked";
+      F.Entry = 0x1000;
+      F.Params = {{"target", NdType::makeInt(8, false)}};
+      F.ReturnType = NdType::makeInt(8);
+      HighStmt Test;
+      Test.Kind = StmtKind::If;
+      Test.Addr = 0x1000;
+      Test.Cond = HighExpr::makeVar(Target);
+      Test.Body = {Invoke};
+      F.Body = {Test, result(0x1008, HighExpr::makeConst(42, 8))};
+      std::string Source;
+      llvm::raw_string_ostream Stream(Source);
+      ASSERT_TRUE(HighCEmitter().emit({F}, Stream, {}));
+      Stream.flush();
+      const size_t Arm = Source.find("if (");
+      ASSERT_NE(Arm, std::string::npos) << Source;
+      const size_t End = Source.find('}', Arm);
+      ASSERT_NE(End, std::string::npos) << Source;
+      const size_t Stop = Source.find("__builtin_unreachable()", Arm);
+      const size_t Argument = Source.find("(uint64_t)7", Arm);
+      ASSERT_LT(Argument, End) << Source;
+      EXPECT_EQ(Stop != std::string::npos, NoReturn) << Source;
+      if (NoReturn) {
+        EXPECT_LT(Argument, Stop) << Source;
+        EXPECT_LT(Stop, End) << Source;
+      }
+      EXPECT_NE(Source.find("return ", End), std::string::npos) << Source;
+    }
+}
+
 TEST(HighControlFlowSemantics, UnreachableCleanupDropsCodeAfterAJump) {
   // v = 1; goto X; v = 2; X: return v; -- nothing enters `v = 2`.
   HighFunc F;
