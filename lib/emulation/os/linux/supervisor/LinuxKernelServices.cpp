@@ -160,8 +160,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "remove_wait_queue";
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
-      Name != "seq_write" && Name != "skb_unlink" && !RegisterAccess &&
-      !I2CAccess && !SMBusAccess &&
+      !KernelURBs::handles(Name) && Name != "seq_write" &&
+      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",

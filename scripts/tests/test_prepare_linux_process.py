@@ -2184,6 +2184,36 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "usb_urb_size"):
                 module_options(self.kernel, self.module, {"environment": bad})
 
+        usb = dict(usb_urb_size="btf", heap=env["heap"])
+        kernel, module = images("x86")[0], dict(self.module, arch="x86")
+        names = driver_types(usb, "x86", lambda: dict(arch="x86", imports=imports[:1]))
+        self.assertEqual(driver_btf_types(names, "x86", module_btf=True),
+                         ["urb", "usb_iso_packet_descriptor", "kref"])
+        with self.assertRaisesRegex(ValueError, "direct"):
+            driver_types(usb, "x86", lambda: dict(arch="x86", imports=imports[1:]))
+        for size in (124, 132):
+            urb = record("urb", size,
+                         field("kref", 0, 4, "struct kref"),
+                         field("urb_list", 20, 8, "struct list_head"),
+                         field("anchor_list", 28, 8, "struct list_head"),
+                         field("iso_frame_desc", size, 0, "struct usb_iso_packet_descriptor [0]"))
+            records = [urb, ref, packet]
+            layout = driver_layouts(records, names, i386=True)
+            self.assertEqual(layout, {"usb_urb_size": size})
+            opts = module_options(kernel, module, {"environment": usb}, driver_reader=lambda: layout,
+                                  driver_objects=lambda env: None)
+            self.assertEqual(opts["environment"]["usb_urb_size"], size)
+            with self.assertRaises(ValueError):
+                driver_layouts(records, names)
+            for item in urb["members"]:
+                item["offset"] += 4
+                with self.assertRaises(ValueError):
+                    driver_layouts(records, names, i386=True)
+                item["offset"] -= 4
+        for bad in (dict(usb, usb_urb_size=184), dict(usb_urb_size=132)):
+            with self.assertRaisesRegex(ValueError, "usb_urb_size"):
+                module_options(kernel, module, {"environment": bad})
+
     def test_serial_registration_matches_guest_word_width(self):
         row = dict(uart_driver="serial", driver_name="uart", dev_name="ttyDemo",
                    major=240, minor=12, nr=2, state=0x35000000, tty_driver=0x35100000, errno=0)

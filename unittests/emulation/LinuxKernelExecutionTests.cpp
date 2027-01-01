@@ -227,6 +227,7 @@ protected:
   void checkDriverFieldWidth();
   void checkFirmwarePolicy();
   void checkAccessories();
+  void checkIdleUSBRequest();
   void checkSeqFile();
   void checkSeqFileRefusals();
   void checkMutexInit();
@@ -7457,12 +7458,24 @@ void LinuxKernelExecution::checkSimpleLED() {
 }
 
 TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
+  checkIdleUSBRequest();
+}
+
+TEST_P(LinuxI386Execution, IdleUSBRequestTracksReferencesAndArray) {
+  checkIdleUSBRequest();
+}
+
+void LinuxKernelExecution::checkIdleUSBRequest() {
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
+  const auto Sizes = I386 ? std::vector<unsigned>{132, 124}
+                          : std::vector<unsigned>{184, 192, 216, 224};
+  const unsigned Primary = Sizes.front();
   for (const char *File : {"urb-O0.ko", "urb-O2.ko"}) {
     SCOPED_TRACE(File);
-    for (unsigned Size : {184u, 192u, 216u, 224u}) {
+    for (unsigned Size : Sizes) {
       SCOPED_TRACE(Size);
       for (unsigned Mode = 0; Mode <= 8; ++Mode) {
-        if (Size != 184 && Mode)
+        if (Size != Primary && Mode)
           continue;
         SCOPED_TRACE(Mode);
         auto Scene = create(
@@ -7471,7 +7484,7 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
                 std::to_string(Mode) + "," + std::to_string(Size) +
                 R"(],"heap":{"size":4096,"fill":165},"usb_urb_size":)" +
                 std::to_string(Size),
-            (!Mode && Size == 184)
+            (!Mode && Size == Primary)
                 ? R"({"instruction_quantum":1,"actions_per_run":1,"limits":{"instructions":3000}})"
                 : "{}");
         ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
@@ -7499,7 +7512,7 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
           ASSERT_EQ(E.Reason, Reason::Completed) << E.Diagnostic;
           auto Snapshot = report(*Scene);
           auto *O = Snapshot.getAsObject();
-          if (!Mode && Size == 184)
+          if (!Mode && Size == Primary)
             EXPECT_TRUE(Shared);
           EXPECT_EQ(O->getString("return_value"), Mode ? "0x7" : "0x2A");
           auto *Pool = O->getObject("usb_urbs");
@@ -7515,8 +7528,11 @@ TEST_P(LinuxKernelExecution, IdleUSBRequestTracksReferencesAndArray) {
       }
     }
   }
-  for (auto Bad : {R"(,"usb_urb_size":184)",
-                   R"(,"usb_urb_size":200,"heap":{"size":4096,"fill":0})"}) {
+  for (auto Bad :
+       {I386 ? R"(,"usb_urb_size":132)" : R"(,"usb_urb_size":184)",
+        I386 ? R"(,"usb_urb_size":184,"heap":{"size":4096,"fill":0})"
+             : R"(,"usb_urb_size":132,"heap":{"size":4096,"fill":0})",
+        R"(,"usb_urb_size":200,"heap":{"size":4096,"fill":0})"}) {
     auto Scene = create("urb-O2.ko", Bad);
     ASSERT_FALSE(bool(Scene));
     llvm::consumeError(Scene.takeError());

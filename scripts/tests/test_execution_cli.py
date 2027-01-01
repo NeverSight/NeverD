@@ -1611,14 +1611,20 @@ class ExecutionCLI(unittest.TestCase):
         self.check_driver_example("Register a UART driver", "uart", "0x2A", verify=verify)
 
     def test_documented_usb_requests_match_public_sdk(self):
+        def configure(isa, env):
+            if isa == "I386":
+                env["usb_urb_size"] = env["arguments"][1] = 132
+
         def verify(isa, env, report):
-            self.assertEqual(report["usb_urbs"], dict(size=184, allocations="0x1", frees="0x1",
+            size = 132 if isa == "I386" else 184
+            self.assertEqual(report["usb_urbs"], dict(size=size, allocations="0x1", frees="0x1",
                                                        live="0x0", failed="0x0", references="0x0"))
             self.assertEqual(report["heap"]["live"], "0x0")
             self.assertEqual(report["kernel_calls"]["usb_get_urb"], "0x2")
             self.assertEqual(report["kernel_calls"]["usb_free_urb"], "0x3")
 
-        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A", verify=verify)
+        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A",
+                                  verify=verify, configure=configure)
 
     def test_documented_net_device_matches_public_sdk(self):
         def verify(isa, env, report):
@@ -2445,7 +2451,7 @@ class ExecutionCLI(unittest.TestCase):
             "Flush an idle external workqueue", "Track private slab caches",
             "Track a workqueue and a block device major", "Queue and cancel deferred work",
             "Match SAS transport handles", "Match Fibre Channel and parallel SCSI transports",
-            "Flush an idle work item", "Supply bytes for random helpers")
+            "Flush an idle work item", "Supply bytes for random helpers", "Allocate an idle USB request")
         targets = ("I386", "X64", "AArch64") if i386 else ("X64", "AArch64")
         if fixture in ("x86_cpu", "cpuid"):
             targets = ("X64",) if heading == "Query a paravirtual CPU on x86-64" else ("I386", "X64")

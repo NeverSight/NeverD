@@ -1505,6 +1505,11 @@ def scoped_driver_types(env, arch, imports, providers, *, linked=False):
 
 
 MUTEX_TYPES = ("mutex", "optimistic_spin_queue", "raw_spinlock", "list_head")
+URB_TYPES = ("urb", "usb_iso_packet_descriptor", "kref")
+
+
+def urb_sizes(i386):
+    return (124, 132) if i386 else (184, 192, 216, 224)
 
 
 def driver_btf_types(names, arch, *, module_btf=False):
@@ -1514,8 +1519,10 @@ def driver_btf_types(names, arch, *, module_btf=False):
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
              "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
     requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if "urb" in names:
+        requested.extend(URB_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports mutex initialization only")
+        raise ValueError("i386 driver BTF supports mutex initialization and USB requests")
     return requested
 
 
@@ -1690,10 +1697,8 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         if arch != "x86":
             names.append("uart_driver")
     if urb:
-        if arch == "x86":
-            raise ValueError("usb_urb_size requires LP64")
         direct(("usb_alloc_urb",), "expected one direct usb_alloc_urb import")
-        names.extend(("urb", "usb_iso_packet_descriptor", "kref"))
+        names.extend(URB_TYPES)
     if generic_netlink:
         direct(("genl_register_family",), "expected a direct genl_register_family import")
         if arch != "x86":
@@ -1960,7 +1965,7 @@ def tty_termios(arch, imports, exports, read_bytes):
     return {"size": 4096, "bytes_hex": data.hex()}
 
 
-def driver_layouts(types, names, *, mutex_layout=None, pernet_member=None, work_members=()):
+def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member=None, work_members=()):
     """Check driver layouts, CPU hotplug enumerators and the owner offsets."""
     records = btf_records(types, names)
     layouts = {}
@@ -2132,16 +2137,17 @@ def driver_layouts(types, names, *, mutex_layout=None, pernet_member=None, work_
         require_field(members, "tty_driver", 56, 8, "struct tty_driver *")
 
     if "urb" in names:
-        urb = struct("urb")
+        word = 4 if i386 else 8
+        urb = struct("urb", word)
         ref = records["kref"]
         packets = struct("usb_iso_packet_descriptor")
-        if (urb["size"] not in (184, 192, 216, 224) or packets["size"] != 16 or
+        if (urb["size"] not in urb_sizes(i386) or packets["size"] != 16 or
                 ref["kind"] != "struct" or ref.get("defined") is not True or ref["size"] != 4):
-            raise ValueError("unsupported LP64 urb layout")
+            raise ValueError("unsupported urb layout for the guest ABI")
         require_field(ref["members"], "refcount", 0, 4, "refcount_t")
         require_field(urb["members"], "kref", 0, 4, "struct kref")
-        require_field(urb["members"], "urb_list", 24, 16, "struct list_head")
-        require_field(urb["members"], "anchor_list", 40, 16, "struct list_head")
+        require_field(urb["members"], "urb_list", 16 + word, 2 * word, "struct list_head")
+        require_field(urb["members"], "anchor_list", 16 + 3 * word, 2 * word, "struct list_head")
         require_field(urb["members"], "iso_frame_desc", urb["size"], 0,
                       "struct usb_iso_packet_descriptor [0]")
         layouts["usb_urb_size"] = urb["size"]
@@ -3031,9 +3037,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                                         not registrations and "xarray_mark_shift" not in env and
                                         "deferred_work" not in env and "x86_cpu" not in env and
                                         "module_timers" not in env and "rwsem_layout" not in env and
+                                        "usb_urb_size" not in env and
                                         "mutex_layout" not in env and "rwlock_layout" not in env))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, x86_cpu, rwsem_layout, mutex_layout, rwlock_layout or XArray")
+                                 "deferred work, module timers, usb_urb_size, x86_cpu, rwsem_layout, "
+                                 "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
                 if not isinstance(work, list) or not 1 <= len(work) <= 64:
@@ -3082,7 +3090,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
-                       "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control", "i2c", "regmap", "smbus"}
+                       "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
+                       "usb_urb_size", "i2c", "regmap", "smbus"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3261,8 +3270,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 if not expected or (size != "btf" and guest_unsigned(size) != expected):
                     raise ValueError("kernel BTF conflicts with usb_urb_size")
                 env["usb_urb_size"] = expected
-            if "heap" not in env or guest_unsigned(env["usb_urb_size"]) not in (184, 192, 216, 224):
-                raise ValueError("usb_urb_size requires a supported LP64 size and heap")
+            if "heap" not in env or guest_unsigned(env["usb_urb_size"]) not in urb_sizes(arch == "x86"):
+                raise ValueError("usb_urb_size requires a supported guest header size and heap")
         if isinstance(registrations, list):
             for row in registrations:
                 if isinstance(row, dict) and "genl_family" in row:
@@ -3508,7 +3517,7 @@ def main():
         def drivers():
             names = driver_btf_types(driver_names(), kernel["arch"], module_btf=args.module_btf)
             member = pernet_timer_member(base.get("environment", {}))
-            layouts = driver_layouts(types(), names, pernet_member=member,
+            layouts = driver_layouts(types(), names, i386=kernel["arch"] == "x86", pernet_member=member,
                                      mutex_layout=base.get("environment", {}).get("mutex_layout"),
                                      work_members=delayed_members(base.get("environment", {}))) if names else {}
             if "class_create" in layouts:

@@ -4974,7 +4974,7 @@ or inactive object. No host sysfs file is created.
 
 ### Allocate an idle USB request
 
-Use `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
+Use `I386-urb-O2.ko`, `AArch64-urb-O2.ko` or `X64-urb-O2.ko`. The guest allocates a USB
 request with space for three isochronous descriptors, checks its two empty
 lists and takes and drops a second reference before freeing the request.
 The header is initialized separately. The descriptor bytes use the heap's
@@ -4996,8 +4996,12 @@ fill policy.
 
 Set `usb_urb_size` to `"btf"` with `prepare_linux_kernel.py --driver-layouts`
 to check `struct urb`, `kref` and the 16-byte descriptor against the kernel.
-Supported LP64 header sizes are 184, 192, 216 and 224. The second argument
-in this fixture must also match the selected header size. `usb_init_urb`
+Use `--module-btf` for a standalone module with these types. The supported
+header sizes are 124 or 132 bytes on i386 and 184, 192, 216 or 224 bytes on
+LP64. On i386 the two list heads start at bytes 20 and 28 and contain
+32-bit links. Set both `usb_urb_size` and the second fixture argument
+to the selected size, for example 132 on i386 with 64-bit DMA addresses.
+`usb_init_urb`
 requires a sole reference, and `usb_get_urb` and `usb_free_urb` validate the
 idle header. Direct `kfree`, a second free or an externally changed header
 stops the run. The `usb_urbs` report counts allocations, failures, frees,
