@@ -454,6 +454,18 @@ void WorkspaceScreen::objectTransfer(QString object, bool importing) {
 }
 
 namespace {
+QString expertSetupHint(const WorkspaceClient &client, bool side, bool busy) {
+  const auto settings = client.modelSettings();
+  if (!busy && client.toolAccess() == "full" &&
+      settings.value("maxAgents").toInt() >= 2 &&
+      settings.value("maxDepth").toInt() >= 1 &&
+      (side || field(client.goal(), "status") != "active"))
+    return {};
+  return guiText("ExpertTeam",
+                 "Use an idle chat with full access, at least two agents and "
+                 "one level of delegation.");
+}
+
 QString questionStatus(const QVariantMap &row) {
   const auto status = field(row, "status");
   if (status == "queued")
@@ -531,6 +543,8 @@ QString WorkspaceScreen::expertStatus() const {
 }
 
 void WorkspaceScreen::experts() {
+  // Older CLIs advertise checked assignments without a question limit.
+  const bool canAsk = Client.expertLimits().value("questionLength").toInt() > 0;
   auto team = isSide() ? side()->expertTeam() : Client.expertTeam();
   const auto activity =
       isSide() ? side()->expertActivity() : Client.expertActivity();
@@ -545,7 +559,8 @@ void WorkspaceScreen::experts() {
     const auto row = item.toMap();
     auto job = field(row, "job_id");
     auto name = field(row, "task_name");
-    const bool question = !row.contains("target") && !row.contains("batch_id");
+    const bool question =
+        canAsk && !row.contains("target") && !row.contains("batch_id");
     const auto title = name + "  ·  " +
                        (question ? questionStatus(row) : field(row, "status"));
     const auto info = activity.value(job).toMap();
@@ -617,7 +632,9 @@ void WorkspaceScreen::experts() {
         Back = [this] { experts(); };
       };
   }
-  choose(guiText("ExpertTeam", "Ask an expert"), [this] { expertQuestion(); });
+  if (canAsk)
+    choose(guiText("ExpertTeam", "Ask an expert"),
+           [this] { expertQuestion(); });
   choose(guiText("ExpertTeam", "New assignment"),
          [this] { expertOptions({}, false); });
   choose(guiText("ExpertTeam", "Arm check"),
@@ -650,6 +667,9 @@ void WorkspaceScreen::expertQuestion(const QVariantMap &previous) {
         {"timeLimitSeconds", guiText("ExpertTeam", "Time limit (s)")}},
        title,
        [this](const QVariantMap &data) {
+         Feedback = expertSetupHint(Client, isSide(), !pending().isEmpty());
+         if (!Feedback.isEmpty())
+           return;
          if (Client.askExpert(isSide(), data))
            chat();
          else
@@ -657,6 +677,7 @@ void WorkspaceScreen::expertQuestion(const QVariantMap &previous) {
                               "Check the expert name, question and limits.");
        },
        [this] { experts(); }});
+  Feedback = expertSetupHint(Client, isSide(), !pending().isEmpty());
   Choices.back().Summary =
       guiText("ExpertTeam", "Receive an answer without a file or check. Time "
                             "includes the queue. Model charges may apply.");
@@ -695,16 +716,10 @@ void WorkspaceScreen::expertOptions(QString name, bool check) {
            rows,
            button,
            [this, button, check](const QVariantMap &data) {
-             if (Client.toolAccess() != "full" ||
-                 Client.modelSettings().value("maxAgents").toInt() < 2 ||
-                 Client.modelSettings().value("maxDepth").toInt() < 1 ||
-                 !pending().isEmpty() || running() ||
-                 (!isSide() && field(Client.goal(), "status") == "active")) {
-               Feedback = guiText("ExpertTeam",
-                                  "Use an idle chat with full access, at least "
-                                  "two agents and one level of delegation.");
+             Feedback = expertSetupHint(Client, isSide(),
+                                        !pending().isEmpty() || running());
+             if (!Feedback.isEmpty())
                return;
-             }
              if (field(data, "taskName").isEmpty() ||
                  field(data, "script").isEmpty() ||
                  field(data, "target").isEmpty() ||

@@ -277,6 +277,32 @@ std::string clipped(const QString &caption, int width, bool tail = false) {
   return result;
 }
 
+Elements feedbackRows(const QString &message, int width, int limit) {
+  if (message.isEmpty())
+    return {};
+  const auto indent = width >= 60 ? "  " : "";
+  const auto row = [indent](Element content) {
+    return hbox({text(indent), std::move(content) | color(Gold)});
+  };
+  if (limit == 1)
+    return {row(label(message))};
+
+  const int column = width - string_width(indent);
+  const auto visible = clipped(plain(message), column * limit);
+  std::vector<Line> lines;
+  appendLines(lines, QString::fromStdString(visible), column,
+              LineKind::Question);
+  if (lines.size() > static_cast<size_t>(limit)) {
+    lines.resize(limit);
+    auto &last = lines.back().Text;
+    last = clipped(QString::fromStdString(last).trimmed() + "…", column);
+  }
+  Elements rows;
+  for (const auto &line : lines)
+    rows.push_back(row(terminalLine(line.Text)));
+  return rows;
+}
+
 Element pickerLabel(const QString &value, const QString &query, int width) {
   auto caption = plain(value);
   for (const auto &word : query.simplified().split(' ', Qt::SkipEmptyParts)) {
@@ -2369,15 +2395,21 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
                           (Slash || Filter.startsWith('/')) &&
                           query.startsWith(command + " ", Qt::CaseInsensitive);
     auto caption = finding ? searchLabel(i, column) : choice->Label;
-    // Preserve the file name (notably the selected Collab token file)
-    // after its field label. The editor and filter keep the full path.
+    // Keep the entered value visible even when a translated label fills
+    // the row. A path keeps its filename. Filtering uses the full caption.
     if (Current == Page::Options && !choice->FullTitle.isEmpty() &&
         query.isEmpty()) {
-      const auto prefix = caption.chopped(choice->FullTitle.size());
-      const int room = space - 3 - columns(prefix);
+      const auto value = plain(choice->FullTitle);
+      auto prefix = caption.chopped(choice->FullTitle.size());
+      const int cells = space - 3; // Selection marker.
+      const int reserved = std::min(cells / 3, columns(value));
+      if (cells >= 12 && columns(prefix) + reserved > cells)
+        prefix = QString::fromStdString(
+                     clipped(prefix.simplified(), cells - reserved - 1)) +
+                 " ";
+      const int room = cells - columns(prefix);
       if (room > 0)
-        caption = prefix + QString::fromStdString(
-                               clipped(plain(choice->FullTitle), room, true));
+        caption = prefix + QString::fromStdString(clipped(value, room, true));
     }
     if (!location.isEmpty())
       caption += ":" + location;
@@ -2394,12 +2426,19 @@ Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
     rows.push_back(
         listItem(std::move(row), i, choice ? choice->Label : caption));
   }
-  if (count > PageRows && columns(Title) + columns(prompt) +
-                                  QString::number(count).size() * 2 + 5 <=
-                              column)
-    rows[0] = hbox({rows[0] | xflex,
-                    label(QString("  %1/%2").arg(Selected + 1).arg(count)) |
-                        color(Muted)});
+  if (count > PageRows) {
+    const auto position =
+        label(QString("  %1/%2").arg(Selected + 1).arg(count)) | color(Muted);
+    const auto needed = columns(Title) + QString::number(count).size() * 2 + 3;
+    if (needed + 2 + columns(prompt) <= column)
+      rows[0] = hbox({rows[0] | xflex, position});
+    else if (Current == Page::Options && needed <= column) {
+      // A long hint may leave just one field visible. Keep its position
+      // beside the title and use the second heading row for the filter.
+      rows[0] = hbox({title, filler(), position});
+      rows[1] = filter;
+    }
+  }
   if (!notes.isEmpty()) {
     rows.push_back(separator() | color(Rule));
     for (const auto &line : notes)
@@ -2764,8 +2803,13 @@ Element WorkspaceScreen::render() {
   // setup fields and their click targets in place.
   const bool showRule = Feedback.isEmpty() ||
                         (Current != Page::Chat && Current != Page::Provider);
-  const int height = dims.dimy - static_cast<int>(view.size()) - 1 - showRule -
-                     !Feedback.isEmpty();
+  const int availableRows =
+      dims.dimy - static_cast<int>(view.size()) - 1 - showRule;
+  // Keep the form title, filter and selected field visible as hints wrap.
+  const int noticeLimit =
+      Current == Page::Options ? std::clamp(availableRows - 3, 1, 5) : 1;
+  auto notices = feedbackRows(Feedback, width, noticeLimit);
+  const int height = availableRows - static_cast<int>(notices.size());
   if (Current == Page::Chat) {
     view.push_back(conversation(width, height, setup));
   } else if (Current == Page::Image) {
@@ -2824,9 +2868,8 @@ Element WorkspaceScreen::render() {
   } else {
     view.push_back(readerView(width, height));
   }
-  if (!Feedback.isEmpty())
-    view.push_back(
-        hbox({text(width >= 60 ? "  " : ""), label(Feedback) | color(Gold)}));
+  for (auto &notice : notices)
+    view.push_back(std::move(notice));
   if (showRule)
     view.push_back(separator() | color(Rule));
   QString hint = TerminalText::tr("Esc Back   PgUp/PgDn Scroll");
