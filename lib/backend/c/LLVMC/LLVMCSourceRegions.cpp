@@ -127,6 +127,107 @@ struct LabeledSection {
   }
 };
 
+// A group of guarded reads can retry a common header and end at a
+// pure return. With no other entrance, keep the reads on their paths
+// and close the loop directly instead of labelling each read.
+void closeGuardedRetry(llvm::ArrayRef<Block> Blocks,
+                       std::vector<LabeledSection> &Sections,
+                       std::vector<unsigned> &Which,
+                       std::vector<unsigned> &Position, size_t &Transfers,
+                       size_t Work) {
+  const unsigned N = Blocks.size();
+  std::vector<unsigned> Seen(N, N), Group;
+  for (auto &S : Sections) {
+    const unsigned Root = S.Layout.front();
+    if (!Root || S.Incoming < 2 || LabeledSection::repeatReturn(Blocks[Root]))
+      continue;
+    // Do not cross a second entrance. Each section contributes its
+    // distinct incoming transfers once; cancel each internal one once.
+    Group.assign(1, Root);
+    Seen[Root] = Root;
+    unsigned Missing = 0, Back = 0, Inside = 0;
+    for (size_t K = 0; K < Group.size(); ++K) {
+      const auto &Part = Sections[Which[Group[K]]];
+      Work += Part.Layout.size();
+      if (Work > limits::ir::kSourceRegionWork)
+        return;
+      for (unsigned T : llvm::ArrayRef(Part.Layout).drop_front(Part.Size)) {
+        if (LabeledSection::repeatReturn(Blocks[T]))
+          continue;
+        ++Inside;
+        if (T == Root) {
+          ++Back;
+          continue;
+        }
+        if (Seen[T] != Root) {
+          Seen[T] = Root;
+          Group.push_back(T);
+          Missing += Sections[Which[T]].Incoming;
+        }
+        --Missing;
+      }
+    }
+    if (Missing || !Back)
+      continue;
+
+    // Keep each original body and edge, with external pure returns
+    // still addressable for the copies on their incoming edges.
+    LabeledSection Combined;
+    for (unsigned From : Group) {
+      const auto &Part = Sections[Which[From]];
+      for (unsigned B : llvm::ArrayRef(Part.Layout).take_front(Part.Size)) {
+        Seen[B] = Root;
+        Position[B] = Combined.Layout.size();
+        Combined.Layout.push_back(B);
+      }
+    }
+    Combined.Size = Combined.Layout.size();
+    std::vector<Block> Local;
+    Local.reserve(Combined.Size);
+    for (size_t I = 0; I < Combined.Layout.size(); ++I) {
+      auto &B = Local.emplace_back(Blocks[Combined.Layout[I]]);
+      for (auto &E : B.Edges) {
+        const unsigned T = E.Target;
+        if (LabeledSection::repeatReturn(Blocks[T]) && Seen[T] != Root) {
+          Seen[T] = Root;
+          Position[T] = Combined.Layout.size();
+          Combined.Layout.push_back(T);
+        }
+        E.Target = Position[T];
+      }
+    }
+    // Only try one closed group. A failed read can make subsequent
+    // definitions unavailable: no saved choices or sibling-scope uses.
+    auto Plan =
+        source_regions::build(Local, 0, source_regions::LocalScope::Block);
+    if (!Plan || Plan->Flags)
+      return;
+    auto Shallow = [](auto &&Self, const Region::List &Code,
+                      unsigned Depth) -> bool {
+      if (Depth > limits::ir::kSourceRegionGuardDepth)
+        return Code.empty();
+      for (const auto &R : Code)
+        for (const auto &Arm : R.Arms)
+          if (!Self(Self, Arm, Depth + 1))
+            return false;
+      return true;
+    };
+    if (!Shallow(Shallow, Plan->Code, 0))
+      return;
+    Combined.Incoming = S.Incoming - Back;
+    Combined.Control = std::move(*Plan);
+    Transfers -= Inside;
+    for (unsigned From : Group)
+      Sections[Which[From]].Layout.clear();
+    S = std::move(Combined);
+    llvm::erase_if(Sections,
+                   [](const auto &Part) { return Part.Layout.empty(); });
+    for (unsigned I = 0; I < Sections.size(); ++I)
+      Which[Sections[I].Layout.front()] = I;
+    return;
+  }
+}
+
 // Start at the function entry and each guarded read. Two owners reaching
 // the same block make that join another entry. At the fixed point no edge
 // from outside can enter the middle of a section.
@@ -222,6 +323,8 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       return false;
     S.Control = std::move(*Plan);
   }
+
+  closeGuardedRetry(Blocks, Sections, Which, Position, Transfers, Work);
 
   // The last jump can fall through when the destination is next. Form
   // chains from their heads first, without moving a branch or edge copy.

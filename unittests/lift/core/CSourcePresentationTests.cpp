@@ -2367,6 +2367,74 @@ TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
       << Busy;
 }
 
+TEST(CSourcePresentation, OnlyTheFallthroughArmPublishesItsCopies) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "take";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"value", Word}};
+  HighStmt Choose, Yes, Done;
+  Choose.Kind = StmtKind::IfElse;
+  Choose.Cond = flowWord(0, 8, true);
+  Yes.Addr = 0x1004;
+  Yes.Kind = Done.Kind = StmtKind::Return;
+  Yes.RetVal = HighExpr::makeConst(7, 8);
+  auto Copy = flowAssign(flowWord(2), flowWord(1, 8, true));
+  Copy.Addr = 0x1008;
+  Done.RetVal = flowWord(2);
+  Choose.Body = {Yes};
+  Choose.ElseBody = {Copy};
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Yes.Addr, 0}, Yes),
+                           observeHighStatement(F.Entry, {Copy.Addr, 0}, Copy)};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    F.Body = {Choose, Done};
+    if (Reverse) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Choose.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto Text = Emit(&Map);
+    EXPECT_EQ(Text, Emit());
+    const auto Guard = Text.find("if (ready) return 7;");
+    const auto Set = Text.find(" = value;", Guard);
+    ASSERT_NE(Guard, std::string::npos) << Text;
+    ASSERT_NE(Set, std::string::npos) << Text;
+    EXPECT_EQ(Text.find("else"), std::string::npos) << Text;
+    EXPECT_GT(Text.rfind("return "), Set);
+    ASSERT_EQ(Map.Anchors.size(), 2u) << Text;
+    const auto &Exit = Map.Anchors[0].Span;
+    const auto &Write = Map.Anchors[1].Span;
+    EXPECT_EQ(Exit.Begin, Text.find("return 7;"));
+    EXPECT_LE(Exit.End, Write.Begin);
+    EXPECT_LE(Write.Begin, Set);
+    EXPECT_GT(Write.End, Set);
+  }
+  // Work before the return still belongs to that branch, not the
+  // fallthrough. It cannot be part of a one-line return.
+  HighStmt Before;
+  Before.Kind = StmtKind::Call;
+  Before.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Choose.Body = {Before, Yes};
+  F.Body = {Choose, Done};
+  const auto Together = Emit();
+  EXPECT_EQ(Together.find("if (ready) return 7;"), std::string::npos);
+  const auto At = Together.find("if (ready) {");
+  ASSERT_NE(At, std::string::npos) << Together;
+  EXPECT_LT(Together.find("observe(", At), Together.find("return 7;", At));
+  EXPECT_LT(Together.find("return 7;", At), Together.find(" = value;", At));
+}
+
 TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;

@@ -2099,6 +2099,57 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, AGuardedRetryExitsWithItsOwnValue) {
+  const char *IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %skip = icmp eq i32 %n, 0
+  br i1 %skip, label %done, label %check
+check:
+  %left = phi i32 [ %n, %entry ], [ %next, %step ]
+  call void @observe(i32 1, i32 %left)
+  %bad = icmp eq i32 %n, 7
+  br i1 %bad, label %fail, label %step
+fail:
+  %x = call i32 @missing()
+  call void @observe(i32 2, i32 %x)
+  %stop = icmp eq i32 %seed, 0
+  br i1 %stop, label %done, label %step
+step:
+  %next = sub i32 %left, 1
+  %last = icmp eq i32 %next, 0
+  br i1 %last, label %done, label %check
+done:
+  %answer = phi i32 [ %seed, %entry ], [ %x, %fail ], [ %left, %step ]
+  ret i32 %answer
+})";
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    // The missing value is consumed twice: by the cold observation
+    // and by its own incoming edge of the result PHI.
+    EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+    EXPECT_NE(C.find("observe(2, (__builtin_trap()"), std::string::npos) << C;
+    EXPECT_NE(C.find("return (__builtin_trap()"), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("observe(1, "), 1u) << C;
+    auto H = harness(R"(
+      if (n == 7) continue;
+      for (uint32_t i = n; i; --i) expect(1, i);
+      expected = n ? 1 : seed;
+    )");
+    H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
 TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
   // The normal path already fell into join. At first, invert the
   // decision so its other arm can fall through to second. Keep the

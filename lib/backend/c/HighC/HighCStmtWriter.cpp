@@ -3167,6 +3167,17 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    !isLabelAddress(S.Addr) && !ItaniumInvokes.count(&S);
           }))
         return false;
+      // The straight path may be nothing but assignments. A bare
+      // return, break or continue still guards all of them. Keep
+      // named entries and invokes in their original scopes.
+      if (Exit.size() == 1 && Last.Kind != StmtKind::Goto &&
+          llvm::all_of(Work, [&](const HighStmt &S) {
+            return S.Kind == StmtKind::Assign && !S.AbnormalExit &&
+                   !S.LeavesTry && S.CxxContinuationReturnTargets.empty() &&
+                   !isLabelAddress(S.Addr) && !BitFieldStatements.count(&S) &&
+                   !ItaniumInvokes.count(&S);
+          }))
+        return true;
       // An arm with one nested choice can contain more work than a
       // few edge copies. Count its immediate children, not the whole tree.
       size_t Size = Work.size();
@@ -3223,7 +3234,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     // Keep one short, copy-free transfer on the test line. A
     // finally transfer, va_end or a returned call may require work
     // before the return; those still need their normal scope.
-    if (!Other && PlainArm(*Then) && &Stmt != FinallyTest) {
+    if ((!Other || Guard) && PlainArm(*Then) && &Stmt != FinallyTest) {
       const auto &Exit = Then->front();
       const bool Loop =
           Exit.Kind == StmtKind::Break || Exit.Kind == StmtKind::Continue;
@@ -3237,20 +3248,22 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           !isLabelAddress(Exit.Addr) &&
           !SEHLandingsAtTest.count(ContinuedLoop) && !stmtHiddenFromC(Exit) &&
           !stmtSuppressedAsDead(Exit) && Simple(Stmt.Cond)) {
-        if (Leaf) {
-          writeGuardedReturn(OS, Condition, Indent, ElseIf == &Stmt,
-                             SourceRecorder, [&](llvm::raw_ostream &Buffer) {
-                               auto *Saved = OS.redirect(&Buffer);
-                               llvm::scope_exit Restore(
-                                   [&] { OS.redirect(Saved); });
-                               writeStmtsIsolated(*Then, 0);
-                             });
-          break;
-        }
-        if (fitsShortGuard(Condition, Indent, ElseIf == &Stmt,
-                           SourceRecorder)) {
-          OS << "if (" << Condition << ") ";
-          writeStmt(Exit, 0);
+        if (Leaf || fitsShortGuard(Condition, Indent, ElseIf == &Stmt,
+                                   SourceRecorder)) {
+          if (Leaf) {
+            writeGuardedReturn(OS, Condition, Indent, ElseIf == &Stmt,
+                               SourceRecorder, [&](llvm::raw_ostream &Buffer) {
+                                 auto *Saved = OS.redirect(&Buffer);
+                                 llvm::scope_exit Restore(
+                                     [&] { OS.redirect(Saved); });
+                                 writeStmtsIsolated(*Then, 0);
+                               });
+          } else {
+            OS << "if (" << Condition << ") ";
+            writeStmt(Exit, 0);
+          }
+          if (Guard)
+            writeStmtsIsolated(*Other, Indent);
           break;
         }
       }
