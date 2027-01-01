@@ -2888,6 +2888,129 @@ TEST(HighSourceExpressions, CallbackDeclaratorsBorrowIncompleteRecords) {
                 declarationToC(ByValue, "by_value") +
                 ";\nint main(void) { return visit!=0 || by_value!=0; }\n");
 }
+TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
+  const auto T = NdType::makeInt(8);
+  HighStmt Guard;
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = parameter(0, T, Arch::X64);
+  Guard.Body = {returning(nullptr)};
+  Guard.Body.front().Addr = 0x1010;
+  HighFunc F;
+  F.Body = {Guard,
+            store(HighExpr::makeConst(0x3000, 8), HighExpr::makeConst(0, 8)),
+            returning(nullptr)};
+  F.Body.back().Addr = 0x1020;
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.size(), 3u);
+  EXPECT_EQ(F.Body.front().Body.front().Addr, 0x1010u);
+  auto Branching = F;
+  Guard.Body = {F.Body[1]};
+  Branching.Body[1] = Guard;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(Branching));
+  // A copied exit is a real duplicate and can still be factored.
+  F.Body.front().Body.front().Addr = F.Body.back().Addr;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(F));
+  EXPECT_EQ(F.Body.size(), 2u);
+}
+
+TEST(HighSourceExpressions, CommonTerminalCallUsesTheValueActuallyPublished) {
+  const auto A = Arch::X64;
+  const auto T = NdType::makeInt(8, false);
+  const auto P = NdType::makePtr(T);
+  auto Example = [&] {
+    HighFunc F;
+    F.ReturnType = T;
+    F.Params = {{"arg0", P}, {"arg1", T}};
+    auto Slot = parameter(0, P, A);
+    auto Old = temporary(11, T, A);
+    auto Fresh = temporary(12, T, A);
+    Fresh->Var.Kind = MedVar::Reg;
+    auto Finish = [&](unsigned Id, ExprPtr Word) {
+      auto Value = temporary(Id, T, A);
+      Value->Var.Kind = MedVar::Reg;
+      auto Call =
+          HighExpr::makeCall("consume", 0x3000, {parameter(1, T, A), Word});
+      Call->CallSiteAddr = 0x1000 + Id;
+      Call->Type = T;
+      return std::vector<HighStmt>{assign(Value, Call), returning(Value)};
+    };
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond =
+        HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Old, HighExpr::makeConst(0, 8));
+    Guard.Body = Finish(20, Old);
+    auto Create = HighExpr::makeCall("create_word", 0x2000, {});
+    Create->Type = NdType::makeInt(8, true);
+    Create->CallSiteAddr = 0x1010;
+    F.Body = {assign(Old, HighExpr::makeLoad(Slot, T)), Guard,
+              assign(Fresh, Create), store(Slot, Fresh)};
+    auto Miss = Finish(30, Fresh);
+    F.Body.insert(F.Body.end(), Miss.begin(), Miss.end());
+    return F;
+  };
+  std::string Source;
+  for (bool Fold : {false, true}) {
+    auto F = Example();
+    F.Name = Fold ? "after_publish" : "before_publish";
+    if (Fold) {
+      ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+      ASSERT_EQ(F.Body.size(), 4u);
+      EXPECT_EQ(F.Body[2].Val->CallSiteAddr, 0u);
+      EXPECT_EQ(F.Body[1].Body.front().Val->CallSiteAddr, 0x1010u);
+      EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+    }
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  }
+  Source += R"(
+static uint64_t next;
+static unsigned creates, consumes;
+int64_t create_word(void) { ++creates; return (int64_t)next; }
+int64_t consume(uint64_t a, uint64_t b) { ++consumes; return (int64_t)(a ^ b); }
+int main(void) {
+  for (unsigned initial=0;initial<3;++initial)
+    for (next=0;next<3;++next) {
+      uint64_t word=initial;
+      creates=consumes=0;
+      uint64_t expected=before_publish(&word, 9);
+      if (consumes!=1 || creates!=(!initial)) return 1;
+      word=initial; creates=consumes=0;
+      if (after_publish(&word, 9)!=expected ||
+          word!=(initial ? initial : next) || creates!=(!initial) || consumes!=1)
+        return 2;
+    }
+  return 0;
+}
+)";
+  compileAndRun(Source);
+  for (unsigned Variant = 0; Variant != 6; ++Variant) {
+    auto F = Example();
+    switch (Variant) {
+    case 0:
+      F.Body[3].StoreAddr = HighExpr::makeConst(0x4000, 8);
+      break;
+    case 1:
+      F.Body[4].Val->Operands[0] = HighExpr::makeConst(1, 8);
+      break;
+    case 2:
+      F.Body[4].Val->CallAddr = 0x4000;
+      break;
+    case 3:
+      F.Body[3].ObservedStore = true;
+      break;
+    case 4:
+      F.Body[2].Val->Operands.push_back(F.Body.front().Dst);
+      break;
+    case 5:
+      F.Body[2].Val->Operands.push_back(F.Body[2].Dst);
+      break;
+    }
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(F)) << Variant;
+  }
+}
+
 HighFunc duplicatedContinuation() {
   const auto A = Arch::X64;
   const auto T = NdType::makeInt(8, false);

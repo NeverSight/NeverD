@@ -32328,6 +32328,15 @@ Likewise, when ordinary control falls through to a shared calculation
 A branch can skip setup without duplicating the calculation or the store.
 A bare write, multiple effects and detached tails can still replace jumps.
 
+When an early exit skips straight-line work, keep two bare returns at
+distinct instruction sites. A copied return at the same site can still
+be shared. For a lazy load, both paths can return the same direct call:
+one passes the loaded word, the other creates, stores and passes a fresh
+word. `foldDuplicateTerminalContinuations` can give those two values one
+private name without rereading the slot. It checks the full call and
+storage expressions, type conversions, confined uses and external entries.
+The producer keeps its call site; the shared consumer has no unique site.
+
 Late jump reduction merges `if (a) goto L; if (b) { L: S }` into
 `if (a || b) { S }` (`reduceSingleUseGotos`). The merged test evaluates `a`
 first, so a jump that entered the first test enters it, and it takes the first
