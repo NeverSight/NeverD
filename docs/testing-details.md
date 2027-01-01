@@ -19480,7 +19480,10 @@ a possible gap. Run
 `NeverDFastDecompileTests --gtest_filter=FastPrototype.*` for declaration
 precedence, signed versus logical shifts, a narrow result forwarded in a
 wider register and invalidation after a byte edit. The join tests compare
-a low bit with a high bit of a copied flag. The void tests contrast a
+a low bit with a high bit of a copied flag. A separate case passes a
+scaled 32-bit count to an allocator and returns its pointer in x0.
+Check the corresponding wide input when a test, the call itself or
+another return path can observe the high bits. The void tests contrast a
 caller that discards x0 with one that uses it after a direct or tail call.
 Vary the condition to read the incoming register, add a byte patch or
 provide an explicit prototype. An unobserved return alone must not

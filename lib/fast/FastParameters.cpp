@@ -768,7 +768,10 @@ bool ParameterReads::usesOnlyLowBytes(uint32_t Cell, unsigned Bytes,
       return false;
     Budget -= B.CaseCount + 1;
     const uint64_t In = Incoming[Id];
-    uint64_t Out = In;
+    // The call still reads its arguments from In. What it leaves in
+    // those cells no longer carries the incoming bits. Account for
+    // explicit definitions, including saved copies, below.
+    uint64_t Out = In & ~Flow->callWrites(Id);
     std::array<uint64_t, 64> OutMasks{};
     for (uint64_t Cells = In; Cells; Cells &= Cells - 1) {
       const unsigned I = llvm::countr_zero(Cells);

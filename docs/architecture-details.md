@@ -32633,8 +32633,11 @@ and the implementation must agree on the wider register input. Ordinary
 source recovery follows the tested bits back through masks, shifts and
 copies. The incoming paths must agree on the register and the bits.
 Fast recovery tracks which discarded bits can still reach each use,
-including shifted copies carried across a join. A checked CFI forwarder
-shares the corrected width when both entries use the same declaration.
+including shifted copies carried across a join. A call can read a narrow
+argument and leave a pointer in the same register. Check the inputs to
+the call before dropping the old register value. Keep tracking saved
+copies and values that bypass the call. A checked CFI forwarder shares
+the corrected width when both entries use the same declaration.
 
 In kernels with inline KCFI checks, the word before a function can hold
 a type identifier. Match

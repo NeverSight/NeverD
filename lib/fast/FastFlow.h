@@ -261,6 +261,8 @@ public:
   /// The cells, as a mask of tracked ones, the statements of \p Block read
   /// as they stand where it starts: every one its text names is among them.
   uint64_t reads(uint32_t Block) const { return Reads[Block]; }
+  /// Tracked cells holding what a call left at the end of this block.
+  uint64_t callWrites(uint32_t Block) const { return CallWrites[Block]; }
   /// The cells, as a mask of tracked ones, \p Block leaves another value
   /// in than it was entered with: what one of its calls left there, or
   /// anything it wrote but the cell's own value moved, with other values

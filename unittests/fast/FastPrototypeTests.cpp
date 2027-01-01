@@ -2418,6 +2418,59 @@ TEST(FastPrototype, KernelNarrowInputFollowsAWordCopyToALaterTest) {
   expectHas(Shift, "wide_test", {"wide_test(uint32_t "});
 }
 
+TEST(FastPrototype, KernelCallReplacesANarrowInputBeforeTheReturn) {
+  constexpr va_t Entry = 0x401000, Allocate = Entry + 28;
+  const auto Decode = [&](uint32_t Guard, uint32_t Scale, uint32_t Empty) {
+    uint8_t Code[36]{};
+    size_t Offset = 0;
+    for (uint32_t Word : {// cbz w0,empty; ubfiz x0,x0,#3,#32; mov w1,#4
+                          Guard, Scale, 0x52800081u,
+                          // bl allocate; b done; empty: mov x0,xzr; done: ret
+                          0x94000004u, 0x14000002u, Empty, 0xd65f03c0u,
+                          // allocate: add x0,x0,x1; ret
+                          0x8b010000u, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Entry;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    types::BTFScalarDefinition D;
+    D.Result = {8, false, true};
+    D.Parameters = {{{4, false, false}, "count"}};
+    Kernel->ScalarDefinitions.emplace_back(Entry, D);
+    D.Parameters = {{{8, false, false}, "bytes"}, {{4, false, false}, "flags"}};
+    Kernel->ScalarDefinitions.emplace_back(Allocate, std::move(D));
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    return fasttest::decompile(Image,
+                               {{Entry, "reserve"}, {Allocate, "allocate"}});
+  };
+  constexpr uint32_t WordTest = 0x340000a0, WordScale = 0xd37d7c00,
+                     Null = 0xaa1f03e0;
+  // The call takes the low 32 bits, scaled to bytes. Its pointer result
+  // reaches the return in x0. It is independent of the incoming high bits.
+  const auto Text = Decode(WordTest, WordScale, Null);
+  expectHas(Text, "*reserve",
+            {"void *reserve(uint32_t in_x0 /* count */)",
+             "allocate((x0 & 0xffffffff) << 3, 4)", "return 0;"});
+  expectHas(Text, "*allocate", {"void *allocate(uint64_t x0 /* bytes */"});
+
+  // A wide test, a wide call argument or an unchanged path to the
+  // return still observes the original high bits.
+  constexpr uint32_t FullTest = 0xb40000a0, FullScale = 0xd37df000,
+                     Nop = 0xd503201f;
+  for (const auto &Wide :
+       {Decode(FullTest, WordScale, Null), Decode(WordTest, FullScale, Null),
+        Decode(WordTest, WordScale, Nop)})
+    expectHas(Wide, "*reserve", {"void *reserve(uint64_t x0 /* count */)"});
+}
+
 TEST(FastPrototype, KernelInputsCanSurviveADirectCall) {
   constexpr va_t Entry = 0x401000;
   const std::vector<std::pair<va_t, std::string>> Functions{
