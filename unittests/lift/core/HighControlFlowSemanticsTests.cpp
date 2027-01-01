@@ -11810,6 +11810,88 @@ size_t countKind(const HighFunc &F, StmtKind Kind) {
 }
 } // namespace
 
+TEST(HighControlFlowSemantics, CountdownRetriesDoNotConsumeAnItem) {
+  auto Add = [](va_t At, int Id, unsigned Step) {
+    auto S = assign(At, Id, 0);
+    S.Val = HighExpr::makeBinop(NdOp::INT_ADD, local(Id),
+                                HighExpr::makeConst(Step, 8));
+    return S;
+  };
+  auto Test = [](va_t At, NdOp Op, int Id, unsigned Value) {
+    HighStmt S;
+    S.Kind = StmtKind::If;
+    S.Addr = At;
+    S.Cond = HighExpr::makeBinop(Op, local(Id), HighExpr::makeConst(Value, 8));
+    return S;
+  };
+  auto Init = assign(0x14, 1, 0);
+  Init.Val = local(0);
+  Init.IsPhiCopy = true;
+  auto Step = assign(0x40, 2, 0);
+  Step.Val =
+      HighExpr::makeBinop(NdOp::INT_SUB, local(1), HighExpr::makeConst(1, 8));
+  auto Latch = assign(0x44, 1, 0);
+  Latch.IsPhiCopy = true;
+  Latch.Val = local(2);
+  HighStmt Leave, Retry, Done, Scan, Loop;
+  Leave.Kind = StmtKind::Break;
+  Retry.Kind = StmtKind::Continue;
+  Done.Kind = StmtKind::Return;
+  auto Refilled = Test(0x28, NdOp::INT_LESS, 3, 2);
+  Refilled.Body = {Retry};
+  auto End = Test(0x44, NdOp::INT_EQUAL, 1, 1);
+  End.Body = {Leave};
+  Scan.Kind = Loop.Kind = StmtKind::While;
+  Scan.Cond = Loop.Cond = HighExpr::makeConst(1, 1);
+  auto Guard = Test(0x10, NdOp::INT_NOTEQUAL, 0, 0);
+  auto Run = [](HighFunc Copy, unsigned N) {
+    // Observe the counters just before every void exit.
+    walkStmts(Copy.Body, [&](HighStmt &S) {
+      if (S.Kind == StmtKind::Return)
+        S.RetVal = HighExpr::makeBinop(NdOp::INT_ADD, local(3), local(4));
+    });
+    return execute(Copy, N);
+  };
+  for (unsigned EmptyUntil : {1, 2, 3}) {
+    auto Miss = Test(0x24, NdOp::INT_LESS, 3, EmptyUntil);
+    Miss.Body = {Refilled, Done};
+    Scan.Body = {Add(0x20, 3, 1), Miss, Leave};
+    Loop.Body = {Scan, Add(0x30, 4, 16), Step, End, Latch};
+    Guard.Body = {Init, Loop};
+    HighFunc F;
+    F.ReturnsNoValue = true;
+    F.Body = {assign(4, 3, 0), assign(8, 4, 0), Guard, Done};
+    const auto Original = F;
+    ASSERT_TRUE(recoverHighSourceRegions(F));
+    ASSERT_EQ(F.Body.size(), 5u);
+    EXPECT_EQ(F.Body[3].Kind, StmtKind::While);
+    EXPECT_EQ(countKind(F, StmtKind::While), 1u);
+    EXPECT_EQ(countKind(F, StmtKind::Return), 1u);
+    EXPECT_EQ(countKind(F, StmtKind::Break), 1u);
+    EXPECT_EQ(countKind(F, StmtKind::Continue), 0u);
+    for (unsigned N : {0, 1, 2, 7}) {
+      EXPECT_EQ(Run(Original, N), Run(F, N));
+      EXPECT_EQ(Run(F, N), !N                ? 0u
+                           : EmptyUntil == 3 ? 2u
+                                             : N * 17 + EmptyUntil - 1);
+    }
+    EXPECT_FALSE(recoverHighSourceRegions(F));
+    auto Reject = [&](auto Edit) {
+      auto Other = Original;
+      Edit(Other.Body[2].Body.back().Body);
+      recoverHighSourceRegions(Other);
+      EXPECT_EQ(countKind(Other, StmtKind::While), 2u);
+    };
+    Reject([](auto &B) { B[0].Body.front().Dst = local(1); });
+    Reject([](auto &B) { B[1].Dst = local(1); });
+    Reject([](auto &B) { B[0].Body[1].Body.back().RetVal = local(3); });
+    Reject([&](auto &B) {
+      B[3] = Test(0x44, NdOp::INT_EQUAL, 1, 2);
+      B[3].Body = {Leave};
+    });
+  }
+}
+
 TEST(HighControlFlowSemantics, PositiveBoundAndUnitLatchMakeOneSignedTest) {
   // if (n > 0) { i = 0; do { next = i + 1; sum += next; i = next; }
   //              while (next != n); }

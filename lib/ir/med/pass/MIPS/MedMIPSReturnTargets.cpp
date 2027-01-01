@@ -957,8 +957,15 @@ bool hasMIPSSourceReturnTargets(
   std::vector<MedVar> MemoryAddresses;
   std::map<const MedBlock *, int> BlockIndices;
   const auto &TRI = getTargetRegInfo(Target);
+  const unsigned SPBytes = TRI.addressRegisterBytes();
+  const auto WritesSP = [&](const MedVar &Out) {
+    return Out.Kind == MedVar::Reg && Out.Size &&
+           Out.RegOff < TRI.StackPointer + SPBytes &&
+           Out.RegOff + Out.Size > TRI.StackPointer;
+  };
   bool QualifiedMemory = true;
   bool HasStores = false;
+  bool AdjustsStack = false;
   llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
@@ -976,6 +983,7 @@ bool hasMIPSSourceReturnTargets(
       return false;
     BlockIndices.emplace(&Block, I);
     for (const auto &Op : Block.Ops) {
+      AdjustsStack |= WritesSP(Op.Output);
       const bool NoDataWrite =
           Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
@@ -1138,13 +1146,17 @@ bool hasMIPSSourceReturnTargets(
        (isMIPSO32(Target) && !isMIPS64(Target) && HasStores)) &&
       Format == BinaryFormat::ELF && SavedFPRs.empty() &&
       !SourceResultOperands && MergeStores.empty();
+  // Stack adjustments also need offsets when a leaf reserves space but
+  // does not touch it. Keep those queries separate from the evidence of
+  // a read used to qualify argument origins below.
+  const bool NoMemory = MemoryAddresses.empty();
+  const bool CheckStackBounds = CheckStackLeaf && (!NoMemory || AdjustsStack);
   const bool LinearStackLeaf =
       CheckStackLeaf && Low.Blocks.size() == 1 && Function.Blocks.size() == 1;
-  const bool BranchedStackLeaf = CheckStackLeaf && !MemoryAddresses.empty() &&
-                                 Low.Blocks.size() > 1 &&
+  const bool BranchedStackLeaf = CheckStackBounds && Low.Blocks.size() > 1 &&
                                  Low.Blocks.size() == Function.Blocks.size();
   if ((MayForward || PrivateStores || BranchedStackLeaf ||
-       (LinearStackLeaf && !MemoryAddresses.empty())) &&
+       (LinearStackLeaf && CheckStackBounds)) &&
       QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
@@ -1206,12 +1218,6 @@ bool hasMIPSSourceReturnTargets(
        !usesOnlySavedFPRSpills(Function, SavedFPRs, SourceResultOperands,
                                Offset, Remaining)))
     return false;
-  const unsigned SPBytes = TRI.addressRegisterBytes();
-  const auto WritesSP = [&](const MedVar &Out) {
-    return Out.Kind == MedVar::Reg && Out.Size &&
-           Out.RegOff < TRI.StackPointer + SPBytes &&
-           Out.RegOff + Out.Size > TRI.StackPointer;
-  };
   safety::detail::ExactPhiGraph Graph(Function);
   // The write check also applies to multi-block saves. A leaf that closes
   // a caller's unknown stack extent must additionally account for every
@@ -1373,11 +1379,11 @@ bool hasMIPSSourceReturnTargets(
   // Keep the original block coverage for that proof. returnsLeafWord checks
   // every edge, branch predicate and returned word. External reads exclude
   // all register live-ins, including arguments.
-  const bool CheckReadOnlyLeaf =
-      Frames && !HasCalls && QualifiedMemory && !HasStores &&
-      MergeStores.empty() && !SourceResultOperands && SavedFPRs.empty() &&
-      (Function.Blocks.size() == 1 || MemoryAddresses.empty() ||
-       Function.Blocks.size() == Low.Blocks.size());
+  const bool CheckReadOnlyLeaf = Frames && !HasCalls && QualifiedMemory &&
+                                 !HasStores && MergeStores.empty() &&
+                                 !SourceResultOperands && SavedFPRs.empty() &&
+                                 (Function.Blocks.size() == 1 || NoMemory ||
+                                  Function.Blocks.size() == Low.Blocks.size());
   // A private spill can transport an argument just like a register copy.
   // Restrict its live-ins before caching any value proofs. Only publish
   // the result after checking the extent of every load and store below.
@@ -1461,8 +1467,7 @@ bool hasMIPSSourceReturnTargets(
       // spill slots. Only follow external reads rooted independently of
       // all register live-ins. Keep the loads and their guards intact.
       Safe = (!CheckReadOnlyLeaf && !CheckSpilledLeaf) ||
-             ((MemoryAddresses.empty() || CheckSpilledLeaf) &&
-              V.Size == TRI.FullRegWidth &&
+             ((NoMemory || CheckSpilledLeaf) && V.Size == TRI.FullRegWidth &&
               llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
@@ -2093,10 +2098,9 @@ bool hasMIPSSourceReturnTargets(
       (CheckReadOnlyLeaf || PrivateWord) &&
       mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining);
   if (ProvedLeafWord)
-    Frames->ReturnedWord = MemoryAddresses.empty() || PrivateWord
-                               ? WordOrigin::NonFrame
-                               : WordOrigin::ExternalRead;
-  if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty()) {
+    Frames->ReturnedWord = NoMemory || PrivateWord ? WordOrigin::NonFrame
+                                                   : WordOrigin::ExternalRead;
+  if (CheckStackLeaf && Function.Blocks.size() > 1 && !CheckStackBounds) {
     // A leaf can leave v0 undefined and still never access the caller's
     // stack. Reuse the closed edges of a proved result, or check the
     // original blocks independently without granting any result origin.

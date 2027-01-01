@@ -118,6 +118,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name == "of_get_property" || Name.starts_with("of_property_") ||
        Name.starts_with("device_property_") ||
        Name.starts_with("fwnode_property_"));
+  const bool ClockAccess =
+      !Clocks.Transactions.empty() &&
+      (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
                                             Name.starts_with("devm_gpiod_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
@@ -171,7 +174,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !PropertyAccess && !GPIOAccess &&
+      Name != "skb_unlink" && !PropertyAccess && !ClockAccess && !GPIOAccess &&
       !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
@@ -711,6 +714,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (ClockAccess)
+    return clockCall(CPU, ABI, Name, Args);
   if (GPIOAccess)
     return gpioCall(CPU, ABI, Name, Args);
   if (RegisterAccess)

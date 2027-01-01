@@ -25,6 +25,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -2832,12 +2833,124 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   return true;
 }
 
+// A scan can retry without consuming an item. A nonzero entry test and
+// an exit at one describe the same countdown if only the consuming edge
+// steps it. On a failed retry the only continuation must be a bare exit.
+static bool recoverRetryCountdown(HighFunc &Function,
+                                  const MovingBranchObserver &BeforeMove) {
+  auto &Body = Function.Body;
+  auto BareExit = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Return && !S.RetVal &&
+           S.CxxContinuationReturnTargets.empty();
+  };
+  if (Body.size() < 2 || !BareExit(Body.back()))
+    return false;
+  auto &Guard = Body[Body.size() - 2];
+  if (Guard.Kind != StmtKind::If || !Guard.ElseBody.empty() ||
+      Guard.Body.size() != 2)
+    return false;
+  auto &Init = Guard.Body.front();
+  auto &Loop = Guard.Body.back();
+  auto Forever = [](const HighStmt &S) {
+    return S.Kind == StmtKind::While &&
+           (!S.Cond || (S.Cond->Kind == ExprKind::Const && S.Cond->ConstVal));
+  };
+  auto Copy = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.IsPhiCopy && S.Dst && S.Val &&
+           S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var;
+  };
+  if (!Forever(Loop) || Loop.Body.size() < 4 || !Copy(Init) ||
+      (Init.Dst->Var.Kind != MedVar::Temp && Init.Dst->Var.Kind != MedVar::Reg))
+    return false;
+  auto &Scan = Loop.Body.front();
+  auto &Step = Loop.Body[Loop.Body.size() - 3];
+  auto &Stop = Loop.Body[Loop.Body.size() - 2];
+  auto &Latch = Loop.Body.back();
+  if (!Forever(Scan) || Scan.Body.size() < 2 ||
+      Scan.Body.back().Kind != StmtKind::Break ||
+      Step.Kind != StmtKind::Assign || !Step.Dst ||
+      Step.Dst->Kind != ExprKind::Var || Stop.Kind != StmtKind::If ||
+      Stop.Body.size() != 1 || Stop.Body.front().Kind != StmtKind::Break ||
+      !Copy(Latch))
+    return false;
+  const auto Count = highSourceLocalIdentity(Init.Dst->Var);
+  const auto Width = Init.Dst->Var.Size;
+  auto Word = [&](const ExprPtr &E) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == Width;
+  };
+  auto Binary = [&](const ExprPtr &E, NdOp Op, const ExprPtr &Name,
+                    uint64_t K) {
+    return E && E->Kind == ExprKind::BinOp && E->Op == Op &&
+           E->Operands[0]->structuralEq(*Name) && Word(E->Operands[0]) &&
+           E->Operands[1]->Kind == ExprKind::Const && Word(E->Operands[1]) &&
+           E->Operands[1]->ConstVal == K;
+  };
+  if (!Word(Init.Dst) || !Word(Init.Val) || !Word(Step.Dst) ||
+      !Word(Step.Val) || !Word(Latch.Dst) || !Word(Latch.Val) ||
+      !Latch.Dst->structuralEq(*Init.Dst) ||
+      !Latch.Val->structuralEq(*Step.Dst) ||
+      highSourceLocalIdentity(Step.Dst->Var) == Count ||
+      !Binary(Guard.Cond, NdOp::INT_NOTEQUAL, Init.Val, 0) ||
+      !Binary(Step.Val, NdOp::INT_SUB, Init.Dst, 1) ||
+      !Binary(Stop.Cond, NdOp::INT_EQUAL, Init.Dst, 1))
+    return false;
+  auto &Miss = Scan.Body[Scan.Body.size() - 2];
+  if (Miss.Kind != StmtKind::If || Miss.Body.size() < 2 ||
+      !BareExit(Miss.Body.back()))
+    return false;
+  auto &Retry = Miss.Body[Miss.Body.size() - 2];
+  if (Retry.Kind != StmtKind::If || !Retry.Cond || Retry.Body.size() != 1 ||
+      Retry.Body.front().Kind != StmtKind::Continue)
+    return false;
+  auto Straight = [&](const HighStmt &S) {
+    return isEmptyAnchor(S) || S.Kind == StmtKind::Store ||
+           S.Kind == StmtKind::Call ||
+           (S.Kind == StmtKind::Assign && S.Dst &&
+            S.Dst->Kind == ExprKind::Var &&
+            highSourceLocalIdentity(S.Dst->Var) != Count);
+  };
+  if (!llvm::all_of(llvm::ArrayRef(Scan.Body).drop_back(2), Straight) ||
+      !llvm::all_of(llvm::ArrayRef(Miss.Body).drop_back(2), Straight) ||
+      !llvm::all_of(llvm::ArrayRef(Loop.Body).drop_front().drop_back(3),
+                    Straight))
+    return false;
+
+  // Put the failed retry on the break and the consuming work on the
+  // opposite arm. No successful retry can reach the decrement.
+  Retry.Cond = invertHighCond(Retry.Cond);
+  Retry.Body.front() = std::move(Miss.Body.back());
+  Retry.Body.front().Kind = StmtKind::Break;
+  Miss.Body.pop_back();
+  Miss.Kind = StmtKind::IfElse;
+  for (size_t I = 1; I + 2 < Loop.Body.size(); ++I)
+    Miss.ElseBody.push_back(std::move(Loop.Body[I]));
+  Miss.ElseBody.push_back(std::move(Latch));
+  Loop.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Init.Dst,
+                                  Guard.Cond->Operands[1]);
+  Loop.NonEntryInstruction = Guard.sourceAddress();
+  if (BeforeMove) {
+    BeforeMove(Guard, Loop);
+    BeforeMove(Stop, Loop);
+  }
+  Scan.Body.pop_back();
+  auto Work = std::move(Scan.Body);
+  Loop.Body = std::move(Work);
+  // The copy and the header now live in the enclosing list. The only
+  // following statement is the exit both loops already reached.
+  auto Initial = std::move(Init);
+  auto Recovered = std::move(Loop);
+  Guard = std::move(Initial);
+  Body.insert(Body.end() - 1, std::move(Recovered));
+  return true;
+}
+
 // At the end of structuring a jump over the next iteration may already
 // have become a break. This no longer needs a post-loop goto. A continue
 // would skip that test in a while, but reach it in a do-while.
 bool recoverHighLoopTests(HighFunc &Function,
                           const MovingBranchObserver &BeforeMove) {
-  bool Changed = false;
+  bool Changed = recoverRetryCountdown(Function, BeforeMove);
   auto Recover = [&](HighStmt &Loop, std::vector<HighStmt> *Follow) {
     auto &Body = Loop.Body;
     size_t First = 0;

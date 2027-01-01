@@ -4173,6 +4173,10 @@ TEST(MIPSN32Calls, PointerSpillsPreserveTheIncomingLinkAcrossCalls) {
           *Overwritten, Decode, Overwritten->Entry, Caller.Name);
       ASSERT_TRUE(InvalidLow.hasCompleteLiftCoverage());
       Convert.setBinaryImage(&*Overwritten);
+      auto Failed =
+          Convert.tryConvert(InvalidLow, Target, BinaryFormat::ELF, nullptr);
+      ASSERT_FALSE(bool(Failed));
+      const auto Reason = llvm::toString(Failed.takeError());
       try {
         (void)Convert.convert(InvalidLow, Target, BinaryFormat::ELF);
         FAIL() << "An overwritten link must not qualify as a source return";
@@ -4180,7 +4184,15 @@ TEST(MIPSN32Calls, PointerSpillsPreserveTheIncomingLinkAcrossCalls) {
         EXPECT_NE(std::string(Error.what()).find("MIPS source return target"),
                   std::string::npos)
             << Error.what();
+        EXPECT_EQ(Reason, Error.what());
       }
+      // A worker can immediately convert an independent body after a
+      // refusal. The previous attempt must not supply a partial result.
+      Convert.setBinaryImage(&*Image);
+      auto Valid = Convert.tryConvert(Low, Target, BinaryFormat::ELF, nullptr);
+      ASSERT_TRUE(bool(Valid)) << llvm::toString(Valid.takeError());
+      EXPECT_EQ(Valid->Entry, Low.Entry);
+      EXPECT_FALSE(Valid->Blocks.empty());
       class NativeDebug final : public NullDebugContext {
       public:
         FunctionSym Function;
@@ -5042,24 +5054,33 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
     VoidRead,
     VoidWrite,
     VoidSP,
+    Balanced,
+    BalancedSplit,
+    BalancedOmitted,
+    BalancedVoid,
+    UnbalancedSplit,
+    AboveEntry,
+    DynamicSP,
     VoidPublication
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
     for (Case C :
-         {Case::Register,      Case::Local,          Case::Omitted,
-          Case::Split,         Case::LocalSplit,     Case::LocalJoin,
-          Case::OmittedSplit,  Case::SplitRead,      Case::SplitWrite,
-          Case::SplitIndirect, Case::SplitPop,       Case::JoinPop,
-          Case::SplitBelow,    Case::SplitByte,      Case::LateSP,
-          Case::Repeated,      Case::TwoLeaves,      Case::BothOmitted,
-          Case::SecondOmitted, Case::BothInvalid,    Case::SecondInvalid,
-          Case::PatchedSecond, Case::Read,           Case::Write,
-          Case::IndirectRead,  Case::CalleeSP,       Case::SecondCall,
-          Case::Indirect,      Case::Patched,        Case::Published,
-          Case::FrameArgument, Case::PartialStore,   Case::SplitVoid,
-          Case::OmittedVoid,   Case::VoidRead,       Case::VoidWrite,
-          Case::VoidSP,        Case::VoidPublication}) {
+         {Case::Register,        Case::Local,        Case::Omitted,
+          Case::Split,           Case::LocalSplit,   Case::LocalJoin,
+          Case::OmittedSplit,    Case::SplitRead,    Case::SplitWrite,
+          Case::SplitIndirect,   Case::SplitPop,     Case::JoinPop,
+          Case::SplitBelow,      Case::SplitByte,    Case::LateSP,
+          Case::Repeated,        Case::TwoLeaves,    Case::BothOmitted,
+          Case::SecondOmitted,   Case::BothInvalid,  Case::SecondInvalid,
+          Case::PatchedSecond,   Case::Read,         Case::Write,
+          Case::IndirectRead,    Case::CalleeSP,     Case::SecondCall,
+          Case::Indirect,        Case::Patched,      Case::Published,
+          Case::FrameArgument,   Case::PartialStore, Case::SplitVoid,
+          Case::OmittedVoid,     Case::VoidRead,     Case::VoidWrite,
+          Case::VoidSP,          Case::Balanced,     Case::BalancedSplit,
+          Case::BalancedOmitted, Case::BalancedVoid, Case::UnbalancedSplit,
+          Case::AboveEntry,      Case::DynamicSP,    Case::VoidPublication}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The caller saves FP in a slot above the call SP. With no declared
       // argument extent, only the original leaf can bound stack accesses.
@@ -5090,6 +5111,25 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
           Caller[5] = Caller[3];
           Caller[6] = 0xae020000; // sw v0,0(s0) before the second call
         }
+      }
+      // A leaf can reserve space without accessing it. Account for the
+      // adjustment even if the last use of SP is in a return delay slot.
+      if (C == Case::Balanced || C == Case::AboveEntry ||
+          C == Case::DynamicSP) {
+        Target = {0x67bdfff0, 0x00801025, 0x03e00008, 0x67bd0010};
+        if (C == Case::AboveEntry)
+          std::swap(Target.front(), Target.back());
+        if (C == Case::DynamicSP)
+          Target.front() = 0x03a4e82f; // dsubu sp,sp,a0
+      }
+      if (C == Case::BalancedSplit || C == Case::BalancedOmitted ||
+          C == Case::BalancedVoid || C == Case::UnbalancedSplit) {
+        Target = {0x67bdfff0, 0x10800003, 0x00801025, 0x03e00008,
+                  0x67bd0010, 0x24020009, 0x03e00008, 0x67bd0010};
+        if (C == Case::BalancedVoid)
+          Target[2] = Target[5] = 0;
+        if (C == Case::UnbalancedSplit)
+          Target.back() = 0x67bd0008;
       }
       if (C == Case::Split || C == Case::LateSP) {
         // beq a0,zero,second; nop. The last arm returns a constant.
@@ -5138,8 +5178,10 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
       if (C == Case::CalleeSP)
         Target.back() = 0;
       const bool OmitFirst = C == Case::Omitted || C == Case::OmittedSplit ||
-                             C == Case::OmittedVoid || C == Case::BothOmitted ||
-                             C == Case::BothInvalid || C == Case::PatchedSecond;
+                             C == Case::OmittedVoid ||
+                             C == Case::BalancedOmitted ||
+                             C == Case::BothOmitted || C == Case::BothInvalid ||
+                             C == Case::PatchedSecond;
       const bool SecondLeaf = C == Case::TwoLeaves || C == Case::BothOmitted ||
                               C == Case::SecondOmitted ||
                               C == Case::PatchedSecond;
@@ -5205,6 +5247,8 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
                       C == Case::LocalSplit || C == Case::LocalJoin ||
                       C == Case::OmittedSplit || C == Case::Repeated ||
                       C == Case::SplitVoid || C == Case::OmittedVoid ||
+                      C == Case::Balanced || C == Case::BalancedSplit ||
+                      C == Case::BalancedOmitted || C == Case::BalancedVoid ||
                       C == Case::TwoLeaves || C == Case::BothOmitted ||
                       C == Case::SecondOmitted)
             << Result.Error;
@@ -5227,6 +5271,8 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
 TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,
+    ReservedArgument,
+    ReservedStack,
     Spill,
     SliceFirst,
     SliceLast,
@@ -5366,6 +5412,8 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                    Case::SpillAbove,
                    Case::SpillJoinSaved,
                    Case::Argument,
+                   Case::ReservedArgument,
+                   Case::ReservedStack,
                    Case::Literal,
                    Case::LogicalShift,
                    Case::ArithmeticShift,
@@ -5424,6 +5472,12 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       std::vector<uint32_t> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
+      // Computing a stack offset must not turn an argument into an
+      // external read or turn a stack address into an integer result.
+      if (C == Case::ReservedArgument || C == Case::ReservedStack)
+        Callee = {Wide ? 0x67bdfff0u : 0x27bdfff0u,
+                  C == Case::ReservedArgument ? 0x00801025u : 0x03a01025u,
+                  0x03e00008, Wide ? 0x67bd0010u : 0x27bd0010u};
       if ((C >= Case::SliceFirst && C <= Case::SliceJoinClobber) ||
           C == Case::Spill || C == Case::SpillOmitted ||
           C == Case::SpillPatched || C == Case::SpillPartial ||
@@ -5681,13 +5735,13 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
                       C == Case::SplitOmitted || C == Case::JoinedResult ||
                       C == Case::SplitOverwritten || C == Case::SplitData ||
                       C == Case::SplitDataOmitted || C == Case::JoinedData ||
-                      C == Case::Argument || C == Case::Literal ||
-                      C == Case::LogicalShift || C == Case::ArithmeticShift ||
-                      C == Case::Compare || C == Case::SignedCompare ||
-                      C == Case::MoveZero || C == Case::MoveNonzero ||
-                      C == Case::DataRead || C == Case::DataChain ||
-                      C == Case::OmittedDataRead || C == Case::Omitted ||
-                      C == Case::OmittedLiteral)
+                      C == Case::Argument || C == Case::ReservedArgument ||
+                      C == Case::Literal || C == Case::LogicalShift ||
+                      C == Case::ArithmeticShift || C == Case::Compare ||
+                      C == Case::SignedCompare || C == Case::MoveZero ||
+                      C == Case::MoveNonzero || C == Case::DataRead ||
+                      C == Case::DataChain || C == Case::OmittedDataRead ||
+                      C == Case::Omitted || C == Case::OmittedLiteral)
             << Result.Error;
         if (!Result.Success)
           EXPECT_NE(Result.Error.find("MIPS source return target"),

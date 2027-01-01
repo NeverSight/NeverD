@@ -111,6 +111,7 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
   std::vector<I2CTransaction> I2C;
@@ -253,6 +254,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "clocks",
                          "gpio",
                          "regmap",
                          "i2c",
@@ -581,6 +583,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "io_mappings",
                            "port_io",
                            "device_tree",
+                           "clocks",
                            "gpio",
                            "regmap",
                            "i2c",
@@ -620,6 +623,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Tree.takeError();
     C.Tree = std::move(*Tree);
     C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
+  if (const auto *Records = O->get("clocks")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("clocks requires a module without kernel_id");
+    auto Clocks = decodeClocks(*Records, I386);
+    if (!Clocks)
+      return Clocks.takeError();
+    C.Clocks = std::move(*Clocks);
   }
   if (const auto *Records = O->get("gpio")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1306,6 +1317,14 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.Clocks.Transactions.empty()) {
+      const auto &C = Services.Clocks;
+      O["clocks"] = j::Object{{"transactions", hex(C.Transactions.size())},
+                              {"consumed", hex(C.Next)},
+                              {"live", hex(C.Current.Live)},
+                              {"prepared", hex(C.Current.Prepared)},
+                              {"enabled", hex(C.Current.Enabled)}};
+    }
     if (!Services.GPIO.empty())
       O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},
                             {"consumed", hex(Services.NextGPIO)},
@@ -1591,6 +1610,7 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);
     State->Services.I2C = std::move(Config.I2C);

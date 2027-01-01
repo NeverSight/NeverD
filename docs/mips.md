@@ -1585,6 +1585,10 @@ remains the default for r19 and r20 inputs.
   the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
+  `LowToMedConverter::tryConvert` returns a diagnostic when this proof
+  fails. The pipeline can retry after collecting direct callee facts
+  without publishing a partial body. Direct `convert` calls still raise
+  `LowToMedConversionError` on the same failure.
   On 32-bit o32, n32 and n64, a leaf may spill an argument in its own
   frame and reload it into `v0`. All memory accesses must stay within
   the active frame, and every return must restore the stack pointer.
@@ -1600,8 +1604,9 @@ remains the default for r19 and r20 inputs.
   current stack pointer and its entry stack pointer, excluding the entry
   address. Across branches each block needs a single reaching stack pointer
   definition, and every return must restore the entry value, including any
-  adjustment in the delay slot. This stack bound alone says nothing about
-  the origin of a returned value.
+  adjustment in the delay slot. A leaf that reserves space without touching
+  it must meet the same bounds. Computing its stack offsets does not count
+  as a memory read or establish the origin of a returned value.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both

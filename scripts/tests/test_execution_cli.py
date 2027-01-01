@@ -2294,6 +2294,15 @@ class ExecutionCLI(unittest.TestCase):
     def test_documented_firmware_lifetime_matches_public_sdk(self):
         self.check_driver_example("Replay firmware requests", "firmware", "0x2A")
 
+    def test_documented_clock_enable_failure_releases_preparation(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["clocks"], dict(transactions="0x8", consumed="0x8",
+                                                     live="0x0", prepared="0x0", enabled="0x0"))
+            self.assertNotIn("clk_disable", report["kernel_calls"])
+            self.assertEqual(report["kernel_calls"]["clk_unprepare"], "0x1")
+
+        self.check_driver_example("Replay clock consumer calls", "clocks", "0x2E", verify=verify)
+
     def test_documented_regmap_reads_exactly_one_word(self):
         self.check_driver_example("Replay driver register accesses", "regmap", "0x0",
                                   buffer="2a000000a5a5a5a5")
@@ -2438,7 +2447,7 @@ class ExecutionCLI(unittest.TestCase):
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "seq", "numbers", "tokens") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",

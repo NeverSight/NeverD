@@ -633,6 +633,117 @@ def check_device_tree(arch, nodes):
                 raise ValueError("device_tree requires up to 4096 hex properties within 1 MiB")
 
 
+def check_clocks(arch, spec):
+    maximum = (1 << (32 if arch == "x86" else 64)) - 1
+    address = maximum - 4095
+    if not isinstance(spec, dict) or spec.keys() - {"initial", "transactions"}:
+        raise ValueError("clocks requires initial handles and/or transactions")
+    initial, rows = spec.get("initial", []), spec.get("transactions")
+    if not isinstance(initial, list) or len(initial) > 4096:
+        raise ValueError("clocks.initial accepts up to 4096 handles")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("clocks requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid clocks.{section}[{i}] operation or handle lifetime")
+
+    def number(key, high=address, low=0):
+        n = guest_unsigned(row.get(key))
+        require(n is not None and low <= n <= high)
+        return n
+
+    # Owner is None for borrowed handles, zero for clk_get and the device
+    # for devm calls. Automatic references are released by devm_clk_put.
+    live = {}
+    section = "initial"
+    for i, row in enumerate(initial):
+        require(isinstance(row, dict) and row.keys() <= {"clock", "core", "prepared", "enabled"})
+        clock = number("clock", low=1)
+        if "core" in row:
+            number("core", low=1)
+        prepared = number("prepared", 4096) if "prepared" in row else 0
+        enabled = number("enabled", 4096) if "enabled" in row else 0
+        require(clock not in live and (not enabled or prepared))
+        live[clock] = None, prepared, enabled, 0, 0
+
+    section = "transactions"
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        op = row["op"]
+        error = number("errno", 4095) if "errno" in row else 0
+        if op in ("clk_get", "clk_get_optional", "devm_clk_get", "devm_clk_get_optional",
+                  "devm_clk_get_enabled", "devm_clk_get_optional_enabled", "devm_clk_get_prepared",
+                  "devm_clk_get_optional_prepared", "devm_clk_get_optional_enabled_with_rate"):
+            require(row.keys() <= {"op", "device", "connection", "rate", "clock", "core", "errno"})
+            managed = op.startswith("devm_")
+            device = number("device", low=int(managed))
+            if "connection" in row:
+                label = row["connection"]
+                require(isinstance(label, str) and "\0" not in label and
+                        len(label.encode("utf-8")) <= 256)
+            require(("rate" in row) == op.endswith("_with_rate"))
+            if "rate" in row:
+                number("rate", maximum)
+            if error:
+                require("clock" not in row and "core" not in row and
+                        not (op.endswith("_optional") and error == 2))
+                continue
+            clock = number("clock")
+            if not clock:
+                require("_optional" in op and "core" not in row)
+                continue
+            if "core" in row:
+                number("core", low=1)
+            require(clock not in live)
+            enabled = int("_enabled" in op)
+            prepared = int(enabled or op.endswith("_prepared"))
+            live[clock] = device if managed else 0, prepared, enabled, prepared, enabled
+            continue
+
+        clock = number("clock")
+        require(clock in live if clock else not error)
+        owner, prepared, enabled, auto_p, auto_e = live.get(clock, (None, 0, 0, 0, 0))
+        if op in ("clk_put", "devm_clk_put"):
+            managed = op == "devm_clk_put"
+            require(row.keys() == ({"op", "device", "clock"} if managed else {"op", "clock"}))
+            device = number("device", low=1) if managed else 0
+            if clock:
+                require(owner == device and (prepared, enabled) == (auto_p, auto_e))
+                del live[clock]
+        elif op == "clk_is_match":
+            require(row.keys() == {"op", "clock", "other"})
+            other = number("other")
+            require(not other or other in live)
+        elif op == "clk_get_rate":
+            require(row.keys() == {"op", "clock", "rate"})
+            require(number("rate", maximum) == 0 or clock)
+        elif op in ("clk_set_rate", "clk_round_rate"):
+            require(row.keys() <= {"op", "clock", "rate", "errno", "result"})
+            number("rate", maximum)
+            require(("result" in row) == (op == "clk_round_rate" and not error))
+            if "result" in row:
+                require(number("result", maximum // 2) == 0 or clock)
+        else:
+            require(op in ("clk_prepare", "clk_enable", "clk_disable", "clk_unprepare"))
+            require(row.keys() <= {"op", "clock", "errno"})
+            require("errno" not in row or op in ("clk_prepare", "clk_enable"))
+            if not clock or error:
+                continue
+            if op == "clk_prepare":
+                prepared += 1
+            elif op == "clk_enable":
+                require(prepared)
+                enabled += 1
+            elif op == "clk_disable":
+                require(enabled > auto_e)
+                enabled -= 1
+            else:
+                require(prepared > auto_p and (prepared > 1 or not enabled))
+                prepared -= 1
+            live[clock] = owner, prepared, enabled, auto_p, auto_e
+
+
 def check_gpio(arch, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("gpio requires 1 to 4096 transactions")
@@ -3116,7 +3227,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3232,7 +3343,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "clocks", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3380,7 +3491,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3391,6 +3502,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         check_transfer_handles(arch, env)
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
+        if "clocks" in env:
+            check_clocks(arch, env["clocks"])
         if "gpio" in env:
             check_gpio(arch, env["gpio"])
         if "port_io" in env:

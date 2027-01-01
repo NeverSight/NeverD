@@ -3505,6 +3505,49 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_clock_observations_match_lifetime_and_guest_word_size(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = (1 << (32 if arch == "x86" else 64)) - 1
+            get = dict(op="devm_clk_get_optional_enabled_with_rate", device=7, connection="aux",
+                       clock=hex(word - 4095), rate=hex(word), core=41)
+            put = dict(op="devm_clk_put", device="0x7", clock=word - 4095)
+            match = dict(op="clk_is_match", clock=2, other=get["clock"])
+            start = dict(op="clk_prepare", clock=2)
+            enable = dict(op="clk_enable", clock=2)
+            stop = dict(op="clk_unprepare", clock=2)
+            initial = [dict(clock=2, core=41)]
+            rows = [get, match, start, dict(enable, errno=5), enable,
+                    dict(op="clk_get_rate", clock=2, rate=hex(word)),
+                    dict(op="clk_round_rate", clock=2, rate=9, result=word // 2),
+                    dict(op="clk_disable", clock=2), stop, put,
+                    dict(op="clk_get_optional", device=0, clock=0),
+                    dict(op="clk_get_rate", clock=0, rate=0)]
+            clocks = dict(initial=initial, transactions=rows)
+            env = {"clocks": clocks}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["clocks"], clocks)
+            with self.assertRaisesRegex(ValueError, "clocks"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+            for invalid in ([], [get, get], [put], [get, put, match], [get, dict(put, device=1)],
+                            [get, dict(put, op="clk_put")], [get, dict(stop, clock=get["clock"])],
+                            [dict(get, rate=hex(word + 1))], [dict(get, clock=word - 4094)],
+                            [dict(get, connection="bad\0name")], [dict(get, errno=517)],
+                            [dict(get, op="devm_clk_get_enabled")],
+                            [dict(op="clk_put", clock=2)], [enable], [stop], [start, enable, stop],
+                            [dict(op="clk_get_rate", clock=0, rate=20)],
+                            [dict(op="clk_round_rate", clock=2, rate=1, result=word // 2 + 1)],
+                            [dict(op="clk_round_rate", clock=2, rate=1, result=0, errno=22)]):
+                with self.subTest(arch=arch, transactions=invalid), self.assertRaisesRegex(
+                        ValueError, "clocks"):
+                    module_options(kernel, module, {"environment": {
+                        "clocks": dict(clocks, transactions=invalid)}})
+            for invalid in (None, [False], initial * 2, [dict(clock=0)], [dict(clock=2, enabled=1)]):
+                with self.assertRaisesRegex(ValueError, "clocks"):
+                    module_options(kernel, module, {"environment": {
+                        "clocks": dict(clocks, initial=invalid)}})
+
     def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
