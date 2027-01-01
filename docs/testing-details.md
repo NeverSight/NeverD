@@ -8986,9 +8986,10 @@ retained text.
 one second apart, interruption by another key or focus change, timeout,
 auto-repeat, ordinary text input, reopening a closed assembly pane, and
 immediate single-Q operand formatting.
-`fileReviewWindowsOfferWindowControls` checks the offline
-package and binary-comparison dialogs; the title-bar unit cases exercise
-minimize, maximize and restore with default and customized dialog flags.
+`reviewActionsOpenReusableWorkbenchTabs` checks that Object Inspector,
+offline package review, binary comparison and the version graph reopen in
+the same workbench tabs. The title-bar unit cases exercise minimize,
+maximize and restore with default and customized dialog flags.
 
 `closedFloatingDocksReopenInWorkbench` closes floating panes through their
 native window and dock action, then reopens them in the main window. It covers

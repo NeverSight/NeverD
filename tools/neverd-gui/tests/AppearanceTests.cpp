@@ -2066,10 +2066,12 @@ private slots:
     theme.setChoice(Theme::Choice(choice));
     theme.apply();
     QStringList history;
+    // The full name must overflow even with the narrower Windows font.
+    const auto scope =
+        QStringLiteral("module::document::selection_controller::").repeated(3);
     for (int i = 1; i <= 20; ++i)
-      history << QStringLiteral("module::document::selection_controller::"
-                                "restore_selection_at_cursor+0x%1")
-                     .arg(16 * i, 2, 16);
+      history << scope + QStringLiteral("restore_selection_at_cursor+0x%1")
+                             .arg(16 * i, 2, 16);
     QSettings().setValue("jump/history", history);
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
@@ -2824,16 +2826,17 @@ private slots:
     auto large = original;
     large.setPixelSize(22);
     warning->setFont(large);
-    QCoreApplication::processEvents();
+    // On Cocoa the native resize can arrive after the layout request.
+    QTRY_COMPARE_GE(warning->height(),
+                    warning->heightForWidth(warning->width()));
+    QTRY_COMPARE_GE(dialog.height(),
+                    dialog.layout()->totalHeightForWidth(dialog.width()));
     const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     if (!folder.isEmpty()) {
       QVERIFY(QDir().mkpath(folder));
       QVERIFY(dialog.grab().save(folder + "/map-large-" +
                                  QTest::currentDataTag() + ".png"));
     }
-    QCOMPARE_GE(warning->height(), warning->heightForWidth(warning->width()));
-    QCOMPARE_GE(dialog.height(),
-                dialog.layout()->totalHeightForWidth(dialog.width()));
     QVERIFY(no->isDefault());
     warning->setFont(original);
     QTRY_COMPARE(dialog.height(), height);
@@ -5768,13 +5771,16 @@ private slots:
     header->resizeSection(0, 164);
     header->setSortIndicatorShown(true);
     header->setSortIndicator(0, Qt::AscendingOrder);
+    // Deliver pointer events through the window. Moving the system cursor
+    // need not produce a hover event before the next section grab on Cocoa.
+    auto *window = view.windowHandle();
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       view.setLayoutDirection(direction);
       const auto middle = [&](int column) {
-        return QPoint(header->sectionViewportPosition(column) +
-                          header->sectionSize(column) / 2,
-                      face->height() / 2);
+        const int x = header->sectionViewportPosition(column) +
+                      header->sectionSize(column) / 2;
+        return face->mapTo(&view, QPoint(x, face->height() / 2));
       };
       const auto section = [&] {
         return face
@@ -5783,26 +5789,26 @@ private slots:
             .toImage();
       };
       header->setSectionsClickable(false);
-      QTest::mouseMove(face, middle(0));
+      QTest::mouseMove(window, middle(0));
       const auto fixed = section();
-      QTest::mouseMove(face, middle(1));
+      QTest::mouseMove(window, middle(1));
       QCOMPARE(section(), fixed);
       header->setSectionsClickable(true);
-      QTest::mouseMove(face, middle(0));
+      QTest::mouseMove(window, middle(0));
       const auto idle = section();
-      QTest::mouseMove(face, middle(1));
+      QTest::mouseMove(window, middle(1));
       const auto hover = section();
       QVERIFY(hover != idle);
       QCOMPARE(header->sortIndicatorSection(), 0);
       if (!captures.isEmpty() && direction == Qt::LeftToRight)
         QVERIFY(view.grab().save(captures + "/headings-" +
                                  QTest::currentDataTag() + ".png"));
-      QTest::mousePress(face, Qt::LeftButton, {}, middle(1));
+      QTest::mousePress(window, Qt::LeftButton, {}, middle(1));
       const auto pressed = section();
-      QTest::mouseRelease(face, Qt::LeftButton, {}, middle(1));
+      QTest::mouseRelease(window, Qt::LeftButton, {}, middle(1));
       QVERIFY(pressed != hover);
       QCOMPARE(header->sortIndicatorSection(), 1);
-      QTest::mouseMove(face, middle(2));
+      QTest::mouseMove(window, middle(2));
       QVERIFY(section() != idle);
       header->setSortIndicator(0, Qt::AscendingOrder);
       QCOMPARE(section(), idle);
