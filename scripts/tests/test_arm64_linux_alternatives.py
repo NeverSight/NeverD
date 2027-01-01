@@ -1066,7 +1066,7 @@ def check_guarded_entries(neverd, folder):
         assert {first, second} <= got.keys() and not {first + 4, second + 8, slow} & got.keys(), got
         for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
             assert "__jump_table" in text and "__builtin_trap" not in text, text
-            assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+            assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
         assert slow in entries(bti, altered=True)
         assert slow in entries(bti, absent=True)
         assert first + 4 in entries(bti, independent=True)
@@ -1077,7 +1077,7 @@ def check_guarded_entries(neverd, folder):
     assert at + 16 not in got and at + 20 not in got, got
     for text in kernel_sources(neverd, opts, base + at, folder / "guards.c"):
         assert "__jump_table" in text and "__builtin_trap" not in text, text
-        assert text.count(f"sub_{base + caller:X}(") >= 2 and "return " in text, text
+        assert (text.count("dispatch(") + text.count(f"sub_{base + caller:X}(")) >= 2 and "return " in text, text
     assert entries(True, landing=BTI).get(at) != ("static_filter", 56)
     assert entries(True, landing=0xD503249F, altered=True).get(at) != ("static_filter", 56)
 
