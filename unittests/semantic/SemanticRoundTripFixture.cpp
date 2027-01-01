@@ -22,6 +22,7 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -52,8 +54,27 @@ struct SemanticRoundTripFixture::ExecResult {
 
 struct SemanticRoundTripFixture::FuncResult {
   uint64_t RetVal = 0;
+  std::vector<std::vector<uint8_t>> Outputs;
+  std::optional<uint64_t> LastWriter;
   bool OK = false;
   std::string Error;
+};
+
+// All routes use the same ABI, data seeds and completion checks. Both images
+// already include their allocated sections at the offsets from packSections.
+struct SemanticRoundTripFixture::FunctionRun {
+  const RoundTripTC &TC;
+  const std::vector<uint8_t> &Original;
+  uc_arch Arch;
+  uc_mode Mode;
+  const std::vector<int> &ParamRegs;
+  int SPReg, RetReg;
+  bool IsARM32;
+
+  FuncResult execute(const std::vector<uint8_t> &Code,
+                     std::optional<uint64_t> Watch = std::nullopt) const;
+  void compare(const FuncResult &Expected, const std::vector<uint8_t> &Code,
+               const std::string &Route, const std::string &Source = {}) const;
 };
 
 struct SemanticRoundTripFixture::DataSeg {
@@ -264,11 +285,13 @@ SemanticRoundTripFixture::runCmd(const std::string &Cmd) const {
   return R;
 }
 
-void SemanticRoundTripFixture::sourceRoundTrip(
-    const RoundTripTC &TC, const std::string &ObjPath,
-    const std::string &EffTarget, const std::string &ArchFlags, uc_arch UcArch,
-    uc_mode UcMode, int SPReg, const std::vector<int> &ParamRegs, int RetReg,
-    bool IsARM32, uint64_t Expected, bool LlvmRoute) {
+void SemanticRoundTripFixture::sourceRoundTrip(const FunctionRun &Run,
+                                               const std::string &ObjPath,
+                                               const std::string &EffTarget,
+                                               const std::string &ArchFlags,
+                                               const FuncResult &Expected,
+                                               bool LlvmRoute) {
+  const RoundTripTC &TC = Run.TC;
   const std::string Route = LlvmRoute ? "LLVM-C" : "HighC";
   const std::string Tag = LlvmRoute ? "_llvmc" : "_highc";
   const char *Raw =
@@ -319,11 +342,12 @@ void SemanticRoundTripFixture::sourceRoundTrip(
                  << "\n  Test: " << TC.Name;
   LinkFirst = Entry;
   if (MemHelperObj.empty() && objReferencesMemBuiltins(SourceObj))
-    MemHelperObj = compileMemHelper(EffTarget, IsARM32, TC.ClangTargetOverride);
+    MemHelperObj =
+        compileMemHelper(EffTarget, Run.IsARM32, TC.ClangTargetOverride);
   if (ConversionHelperObj.empty() &&
       objReferences(SourceObj, isLinkedConversionName))
     ConversionHelperObj =
-        compileConversionHelper(EffTarget, IsARM32, TC.ClangTargetOverride);
+        compileConversionHelper(EffTarget, Run.IsARM32, TC.ClangTargetOverride);
   auto Buffer = llvm::MemoryBuffer::getFile(SourceObj);
   ASSERT_TRUE(static_cast<bool>(Buffer)) << "could not read " << SourceObj;
   auto Recompiled = extractSectionsWithLink(
@@ -338,24 +362,13 @@ void SemanticRoundTripFixture::sourceRoundTrip(
       << Source;
   auto Sections = std::move(Recompiled.Sections);
   packSections(Sections);
-  auto State = emulateFunction(UcArch, UcMode, Sections.Text, TC.Args,
-                               ParamRegs, SPReg, RetReg, IsARM32, {}, 0,
-                               TC.UcCpuModel, TC.InitialAArch64FPCR);
-  ASSERT_TRUE(State.OK) << Route << " emulation failed: " << State.Error
-                        << "\n  Test: " << TC.Name << "\n"
-                        << Source;
-  EXPECT_EQ(Expected, State.RetVal)
-      << "Return value mismatch after " << Route << " roundtrip"
-      << "\n  Test: " << TC.Name << "\n  Original: 0x" << std::hex << Expected
-      << "\n  " << Route << ": 0x" << State.RetVal << std::dec << "\n"
-      << Source;
+  Run.compare(Expected, Sections.Text, Route, Source);
 }
 
-SemanticRoundTripFixture::FuncResult SemanticRoundTripFixture::emulateFunction(
-    uc_arch Arch, uc_mode Mode, const std::vector<uint8_t> &Code,
-    const std::vector<uint64_t> &Args, const std::vector<int> &ParamRegs,
-    int SPReg, int RetReg, bool IsARM32, const std::vector<uint8_t> &Rodata,
-    uint64_t RodataAddr, int UcCpuModel, uint64_t InitialAArch64FPCR) {
+SemanticRoundTripFixture::FuncResult
+SemanticRoundTripFixture::FunctionRun::execute(
+    const std::vector<uint8_t> &Code, std::optional<uint64_t> Watch) const {
+  const auto &Args = TC.Args;
   FuncResult R;
   uc_engine *UC = nullptr;
   uc_err Err = uc_open(Arch, Mode, &UC);
@@ -366,17 +379,24 @@ SemanticRoundTripFixture::FuncResult SemanticRoundTripFixture::emulateFunction(
 
   // Select a non-default CPU model (e.g. MAX for crypto) before any other
   // call.  uc_ctl_set_cpu_model must run immediately after uc_open.
-  if (UcCpuModel >= 0) {
-    int Model = UcCpuModel;
-    uc_ctl_set_cpu_model(UC, Model);
-  }
+  const std::unique_ptr<uc_engine, decltype(&uc_close)> Engine(UC, uc_close);
+  auto Failed = [&](uc_err Status, const char *Operation) {
+    if (Status == UC_ERR_OK)
+      return false;
+    R.Error = std::string(Operation) + ": " + uc_strerror(Status);
+    return true;
+  };
+  if (TC.UcCpuModel >= 0 &&
+      Failed(uc_ctl_set_cpu_model(UC, TC.UcCpuModel), "uc_ctl_set_cpu_model"))
+    return R;
   // A process starts with the x87 control word the System V psABI gives
   // it, 0x037F: every exception masked, round to nearest, 64-bit
   // precision.  Unicorn resets the word to zero, which code that saves it
   // with fnstcw and restores it with fldcw turns into 24-bit precision.
   if (Arch == UC_ARCH_X86) {
     uint64_t ControlWord = 0x037F;
-    uc_reg_write(UC, UC_X86_REG_FPCW, &ControlWord);
+    if (Failed(uc_reg_write(UC, UC_X86_REG_FPCW, &ControlWord), "write FPCW"))
+      return R;
   }
 
   // The function returns to (and emulation stops at) the address just past
@@ -389,56 +409,50 @@ SemanticRoundTripFixture::FuncResult SemanticRoundTripFixture::emulateFunction(
   uint64_t CodeMapSize = (RetLanding + 0x1000) & ~0xFFFULL;
   if (CodeMapSize < 0x10000)
     CodeMapSize = 0x10000;
-  uc_mem_map(UC, CODE_BASE, CodeMapSize, UC_PROT_ALL);
-  uc_mem_map(UC, STACK_BASE, STACK_SIZE, UC_PROT_ALL);
-  uc_mem_map(UC, DATA_BASE, DATA_SIZE, UC_PROT_ALL);
-
-  if (IsARM32 || Arch == UC_ARCH_ARM64) {
-    uc_mem_map(UC, 0xFFFF0000ULL, 0x10000, UC_PROT_ALL);
-    uc_mem_map(UC, 0x0, 0x10000, UC_PROT_ALL);
-  }
-
-  uc_mem_write(UC, CODE_BASE, Code.data(), Code.size());
-
-  if (!Rodata.empty()) {
-    uint64_t RoBase = CODE_BASE + ((Code.size() + 15) & ~15ULL);
-    if (RodataAddr != 0)
-      RoBase = CODE_BASE + RodataAddr;
-    if (RoBase < CODE_BASE || RoBase >= CODE_BASE + CodeMapSize) {
-      uint64_t MapBase = RoBase & ~0xFFFULL;
-      uint64_t RoMap = ((Rodata.size() + 0xFFF) & ~0xFFFULL);
-      if (RoMap < 0x10000)
-        RoMap = 0x10000;
-      uc_mem_map(UC, MapBase, RoMap, UC_PROT_ALL);
-    }
-    uc_mem_write(UC, RoBase, Rodata.data(), Rodata.size());
-  }
+  if (Failed(uc_mem_map(UC, CODE_BASE, CodeMapSize, UC_PROT_ALL), "map code") ||
+      Failed(uc_mem_map(UC, STACK_BASE, STACK_SIZE, UC_PROT_ALL),
+             "map stack") ||
+      Failed(uc_mem_map(UC, DATA_BASE, DATA_SIZE, UC_PROT_ALL), "map data"))
+    return R;
+  if ((IsARM32 || Arch == UC_ARCH_ARM64) &&
+      (Failed(uc_mem_map(UC, 0xFFFF0000ULL, 0x10000, UC_PROT_ALL),
+              "map high RAM") ||
+       Failed(uc_mem_map(UC, 0, 0x10000, UC_PROT_ALL), "map low RAM")))
+    return R;
+  if (Failed(uc_mem_write(UC, CODE_BASE, Code.data(), Code.size()),
+             "write code"))
+    return R;
+  for (const auto &Out : TC.Outputs)
+    if (Failed(uc_mem_write(UC, Args[Out.Argument] + Out.Offset,
+                            Out.Initial.data(), Out.Initial.size()),
+               "seed output"))
+      return R;
 
   uint64_t SP = STACK_BASE + STACK_SIZE - 0x100;
-  uc_reg_write(UC, SPReg, &SP);
 
   if (IsARM32) {
     uint32_t CPACR = 0x00F00000;
-    uc_reg_write(UC, UC_ARM_REG_C1_C0_2, &CPACR);
     uint32_t FPEXC = 0x40000000;
-    uc_reg_write(UC, UC_ARM_REG_FPEXC, &FPEXC);
-
     uint32_t LR = CODE_BASE + RetLanding;
-    uc_reg_write(UC, UC_ARM_REG_LR, &LR);
+    if (Failed(uc_reg_write(UC, UC_ARM_REG_C1_C0_2, &CPACR), "write CPACR") ||
+        Failed(uc_reg_write(UC, UC_ARM_REG_FPEXC, &FPEXC), "write FPEXC") ||
+        Failed(uc_reg_write(UC, UC_ARM_REG_LR, &LR), "write LR"))
+      return R;
   }
 
   if (Arch == UC_ARCH_ARM64) {
-    uint64_t FPCR = InitialAArch64FPCR;
-    uc_reg_write(UC, UC_ARM64_REG_FPCR, &FPCR);
+    uint64_t FPCR = TC.InitialAArch64FPCR;
     uint64_t LR = CODE_BASE + RetLanding;
-    uc_reg_write(UC, UC_ARM64_REG_X30, &LR);
+    if (Failed(uc_reg_write(UC, UC_ARM64_REG_FPCR, &FPCR), "write FPCR") ||
+        Failed(uc_reg_write(UC, UC_ARM64_REG_X30, &LR), "write LR"))
+      return R;
   }
 
   if (Arch == UC_ARCH_X86 && Mode == UC_MODE_64) {
     uint64_t RetAddr = CODE_BASE + RetLanding;
     SP -= 8;
-    uc_mem_write(UC, SP, &RetAddr, 8);
-    uc_reg_write(UC, SPReg, &SP);
+    if (Failed(uc_mem_write(UC, SP, &RetAddr, 8), "write return address"))
+      return R;
   }
 
   // i386 cdecl: the caller pushes args right-to-left then the return address,
@@ -447,48 +461,137 @@ SemanticRoundTripFixture::FuncResult SemanticRoundTripFixture::emulateFunction(
   if (Arch == UC_ARCH_X86 && Mode == UC_MODE_32) {
     uint64_t Base = (SP & ~0xFULL) - 4;
     uint32_t Ret32 = static_cast<uint32_t>(CODE_BASE + RetLanding);
-    uc_mem_write(UC, Base, &Ret32, 4);
+    if (Failed(uc_mem_write(UC, Base, &Ret32, 4), "write return address"))
+      return R;
     for (size_t I = 0; I < Args.size(); ++I) {
       uint32_t V = static_cast<uint32_t>(Args[I]);
-      uc_mem_write(UC, Base + 4 + 4 * I, &V, 4);
+      if (Failed(uc_mem_write(UC, Base + 4 + 4 * I, &V, 4), "write argument"))
+        return R;
     }
-    uint32_t ESP = static_cast<uint32_t>(Base);
-    uc_reg_write(UC, SPReg, &ESP);
+    SP = Base;
   }
 
+  if (Failed(uc_reg_write(UC, SPReg, &SP), "write SP"))
+    return R;
   for (size_t I = 0; I < Args.size() && I < ParamRegs.size(); ++I) {
     uint64_t V = Args[I];
-    uc_reg_write(UC, ParamRegs[I], &V);
+    if (Failed(uc_reg_write(UC, ParamRegs[I], &V), "write argument"))
+      return R;
   }
 
-  uint64_t EndAddr = CODE_BASE + RetLanding;
-  Err = uc_emu_start(UC, CODE_BASE, EndAddr, 10000000, 0);
-  if (Err != UC_ERR_OK) {
-    // Capture the faulting PC (relative to CODE_BASE) so a write/exception
-    // fault points at the offending instruction in the disassembly.
-    int PCReg = (Arch == UC_ARCH_X86 && Mode == UC_MODE_64)
-                    ? int(UC_X86_REG_RIP)
-                : (Arch == UC_ARCH_X86)   ? int(UC_X86_REG_EIP)
-                : (Arch == UC_ARCH_ARM64) ? int(UC_ARM64_REG_PC)
-                                          : int(UC_ARM_REG_PC);
-    uint64_t PC = 0;
-    uc_reg_read(UC, PCReg, &PC);
-    char Buf[96];
-    snprintf(Buf, sizeof(Buf), " (pc=0x%llx off=0x%llx)",
-             (unsigned long long)PC,
-             (unsigned long long)(PC >= CODE_BASE ? PC - CODE_BASE : PC));
-    R.Error = std::string("uc_emu_start: ") + uc_strerror(Err) + Buf;
-    uc_close(UC);
+  // Diagnostic replays only. A bounded Unicorn hook matches the start of
+  // a store, so check the whole committed span here, including wide stores.
+  struct Trace {
+    uint64_t Address;
+    std::optional<uint64_t> Instruction, Writer;
+  } Writes{Watch.value_or(0), {}, {}};
+  if (Watch) {
+    auto Instruction = +[](uc_engine *, uint64_t PC, uint32_t, void *Data) {
+      static_cast<Trace *>(Data)->Instruction = PC;
+    };
+    auto Store = +[](uc_engine *, uc_mem_type, uint64_t Address, int Size,
+                     int64_t, void *Data) {
+      auto &T = *static_cast<Trace *>(Data);
+      if (Size > 0 && Address <= T.Address &&
+          T.Address - Address < static_cast<uint64_t>(Size))
+        T.Writer = T.Instruction;
+    };
+    uc_hook CodeHook, WriteHook;
+    if (Failed(uc_hook_add(UC, &CodeHook, UC_HOOK_CODE,
+                           reinterpret_cast<void *>(Instruction), &Writes, 1,
+                           0),
+               "observe instructions") ||
+        Failed(uc_hook_add(UC, &WriteHook, UC_HOOK_MEM_WRITE_AFTER,
+                           reinterpret_cast<void *>(Store), &Writes, 1, 0),
+               "observe committed stores"))
+      return R;
+  }
+
+  const uint64_t EndAddr = CODE_BASE + RetLanding;
+  Err = uc_emu_start(UC, CODE_BASE, EndAddr, TC.TimeoutMicroseconds,
+                     kInstructionBudget);
+  // A timeout or HLT can return UC_ERR_OK with a plausible return register.
+  const int PCReg = Arch == UC_ARCH_X86
+                        ? (Mode == UC_MODE_64 ? UC_X86_REG_RIP : UC_X86_REG_EIP)
+                        : (IsARM32 ? int(UC_ARM_REG_PC) : int(UC_ARM64_REG_PC));
+  size_t TimedOut = 0;
+  uint64_t PC = 0;
+  const uc_err ReadPC = uc_reg_read(UC, PCReg, &PC);
+  if (Err == UC_ERR_OK &&
+      (Failed(uc_query(UC, UC_QUERY_TIMEOUT, &TimedOut), "query timeout") ||
+       Failed(ReadPC, "read PC")))
+    return R;
+  if (Err != UC_ERR_OK || TimedOut || PC != EndAddr) {
+    std::ostringstream OS;
+    OS << "uc_emu_start: "
+       << (Err != UC_ERR_OK ? uc_strerror(Err)
+           : TimedOut       ? "timed out"
+                            : "stopped before return");
+    if (ReadPC == UC_ERR_OK)
+      OS << " (pc=0x" << std::hex << PC << " off=0x"
+         << (PC >= CODE_BASE ? PC - CODE_BASE : PC) << " expected=0x" << EndAddr
+         << ")";
+    R.Error = OS.str();
     return R;
   }
-
-  uint64_t RetVal = 0;
-  uc_reg_read(UC, RetReg, &RetVal);
-  R.RetVal = RetVal;
+  if (Failed(uc_reg_read(UC, RetReg, &R.RetVal), "read return register"))
+    return R;
+  for (const auto &Out : TC.Outputs) {
+    auto &Bytes = R.Outputs.emplace_back(Out.Initial.size());
+    if (Failed(uc_mem_read(UC, Args[Out.Argument] + Out.Offset, Bytes.data(),
+                           Bytes.size()),
+               "read output"))
+      return R;
+  }
+  R.LastWriter = Writes.Writer;
   R.OK = true;
-
-  uc_close(UC);
   return R;
+}
+
+void SemanticRoundTripFixture::FunctionRun::compare(
+    const FuncResult &Expected, const std::vector<uint8_t> &Code,
+    const std::string &Route, const std::string &Source) const {
+  const auto Actual = execute(Code);
+  ASSERT_TRUE(Actual.OK) << Route << " emulation failed: " << Actual.Error
+                         << "\n  Test: " << TC.Name << "\n"
+                         << Source;
+  EXPECT_EQ(Expected.RetVal, Actual.RetVal)
+      << "Return value mismatch after " << (Source.empty() ? "" : Route + " ")
+      << "roundtrip\n  Test: " << TC.Name << "\n  Original: 0x" << std::hex
+      << Expected.RetVal << "\n  " << Route << ": 0x" << Actual.RetVal
+      << std::dec << "\n"
+      << Source;
+
+  for (size_t I = 0; I < TC.Outputs.size(); ++I) {
+    const auto &A = Expected.Outputs[I], &B = Actual.Outputs[I];
+    const auto [Left, Right] = std::mismatch(A.begin(), A.end(), B.begin());
+    if (Left == A.end())
+      continue;
+    const auto &Out = TC.Outputs[I];
+    const uint64_t Offset = Out.Offset + (Left - A.begin());
+    const uint64_t Address = TC.Args[Out.Argument] + Offset;
+    auto Writer = [&](const std::vector<uint8_t> &Image,
+                      const FuncResult &First) -> std::string {
+      const auto Replay = execute(Image, Address);
+      if (!Replay.OK)
+        return "replay failed: " + Replay.Error;
+      if (Replay.RetVal != First.RetVal || Replay.Outputs != First.Outputs)
+        return "replay diverged";
+      if (!Replay.LastWriter)
+        return "no store observed";
+      std::ostringstream OS;
+      OS << "pc=0x" << std::hex << *Replay.LastWriter;
+      return OS.str();
+    };
+    ADD_FAILURE() << Route << " output mismatch at arg[" << Out.Argument
+                  << "]+0x" << std::hex << Offset << " (test " << TC.Name << ")"
+                  << "\n  Original: 0x" << unsigned(*Left)
+                  << ", last writer: " << Writer(Original, Expected) << "\n  "
+                  << Route << ": 0x" << unsigned(*Right)
+                  << ", last writer: " << Writer(Code, Actual) << "\n"
+                  << Source;
+    return;
+  }
 }
 
 void SemanticRoundTripFixture::captureSections(
@@ -888,6 +991,29 @@ void SemanticRoundTripFixture::roundTripImpl(
     const RoundTripTC &TC, const char *Triple, const char *ClangTarget,
     uc_arch UcArch, uc_mode UcMode, int SPReg, std::vector<int> ParamRegs,
     int RetReg, bool IsARM32) {
+  ASSERT_NE(TC.TimeoutMicroseconds, 0u) << TC.Name << ": unbounded emulation";
+  // A range must have one unambiguous seed and a real ABI argument.
+  const bool CDecl = UcArch == UC_ARCH_X86 && UcMode == UC_MODE_32;
+  for (size_t I = 0; I < TC.Outputs.size(); ++I) {
+    const auto &Out = TC.Outputs[I];
+    ASSERT_TRUE(Out.Argument < TC.Args.size() &&
+                (CDecl || Out.Argument < ParamRegs.size()))
+        << TC.Name << ": missing output argument " << Out.Argument;
+    const uint64_t Base = TC.Args[Out.Argument];
+    const uint64_t End = DATA_BASE + DATA_SIZE;
+    ASSERT_TRUE(Base >= DATA_BASE && Base < End && Out.Offset < End - Base &&
+                !Out.Initial.empty() &&
+                Out.Initial.size() <= End - Base - Out.Offset)
+        << TC.Name << ": output " << I << " outside guest data or empty";
+    const uint64_t Begin = Base + Out.Offset;
+    for (size_t J = 0; J < I; ++J) {
+      const auto &Other = TC.Outputs[J];
+      const uint64_t Start = TC.Args[Other.Argument] + Other.Offset;
+      ASSERT_TRUE(Begin + Out.Initial.size() <= Start ||
+                  Start + Other.Initial.size() <= Begin)
+          << TC.Name << ": overlapping output ranges " << J << " and " << I;
+    }
+  }
   std::error_code MkEC;
   Work = TmpDir / ("t" + std::to_string(WorkSeq.fetch_add(1)));
   fs::create_directories(Work, MkEC);
@@ -997,9 +1123,9 @@ void SemanticRoundTripFixture::roundTripImpl(
   packSections(OrigSections);
 
   // ---- Step 4: Run original in Unicorn ----
-  auto OrigState = emulateFunction(UcArch, UcMode, OrigSections.Text, TC.Args,
-                                   ParamRegs, SPReg, RetReg, IsARM32, {}, 0,
-                                   TC.UcCpuModel, TC.InitialAArch64FPCR);
+  const FunctionRun Run{
+      TC, OrigSections.Text, UcArch, UcMode, ParamRegs, SPReg, RetReg, IsARM32};
+  const auto OrigState = Run.execute(OrigSections.Text);
   ASSERT_TRUE(OrigState.OK) << "Original emulation failed: " << OrigState.Error
                             << "\n  Test: " << TC.Name;
 
@@ -1007,8 +1133,7 @@ void SemanticRoundTripFixture::roundTripImpl(
   // The same comparison then checks the decompiled C by execution: the
   // module is compiled for the original target, linked and run.
   if (TC.SourceRoute) {
-    sourceRoundTrip(TC, ObjPath, EffTarget, ArchFlags, UcArch, UcMode, SPReg,
-                    ParamRegs, RetReg, IsARM32, OrigState.RetVal,
+    sourceRoundTrip(Run, ObjPath, EffTarget, ArchFlags, OrigState,
                     *TC.SourceRoute);
     return;
   }
@@ -1016,8 +1141,7 @@ void SemanticRoundTripFixture::roundTripImpl(
        {std::pair{"NEVERD_SEMANTIC_HIGHC", false},
         std::pair{"NEVERD_SEMANTIC_LLVMC", true}})
     if (const char *Value = std::getenv(Variable); Value && *Value) {
-      sourceRoundTrip(TC, ObjPath, EffTarget, ArchFlags, UcArch, UcMode, SPReg,
-                      ParamRegs, RetReg, IsARM32, OrigState.RetVal, LlvmRoute);
+      sourceRoundTrip(Run, ObjPath, EffTarget, ArchFlags, OrigState, LlvmRoute);
       return;
     }
 
@@ -1092,18 +1216,6 @@ void SemanticRoundTripFixture::roundTripImpl(
       << "\n  Test: " << TC.Name;
   packSections(RecompSections);
 
-  // ---- Step 7: Run recompiled in Unicorn (same ABI) ----
-  auto RecompState = emulateFunction(
-      UcArch, UcMode, RecompSections.Text, TC.Args, ParamRegs, SPReg, RetReg,
-      IsARM32, {}, 0, TC.UcCpuModel, TC.InitialAArch64FPCR);
-  ASSERT_TRUE(RecompState.OK)
-      << "Recompiled emulation failed: " << RecompState.Error
-      << "\n  Test: " << TC.Name;
-
-  // ---- Step 8: Compare return values ----
-  EXPECT_EQ(OrigState.RetVal, RecompState.RetVal)
-      << "Return value mismatch after roundtrip"
-      << "\n  Test: " << TC.Name << "\n  Original:   0x" << std::hex
-      << OrigState.RetVal << "\n  Recompiled: 0x" << RecompState.RetVal
-      << std::dec;
+  // ---- Steps 7–8: Run with the same ABI and compare observable results. ----
+  Run.compare(OrigState, RecompSections.Text, "Recompiled");
 }
