@@ -237,6 +237,7 @@ available. `neverd update` downloads and verifies that release for this install.
 | `decompile --check-all` | counts | Default C for every loaded function; each body is dropped once checked |
 | `decompile --llvm` | `.c` | Via LLVM IR and the optimizer |
 | `decompile --stack-layout` | `.c` | Show the full stack layout instead of compact locals in C text, also with `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Name standalone locals by [entry-SP offset](docs/gui-stack-frame.md), e.g. `local_C` at SP − 12 |
 | `decompile --devirtualize` | `.c` + optional JSON | Experimental x64 interpreter recovery; needs `--func`; see the [contract and examples](docs/interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Fast pseudocode for reading; not recompilable |
 | `wasm` | `.c` / JSON | [WebAssembly binary modules](docs/wasm.md) |

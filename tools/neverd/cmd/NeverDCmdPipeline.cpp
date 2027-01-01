@@ -1011,17 +1011,43 @@ static reading::StackProof sourceStackProof(const json::Object &Page) {
   return {};
 }
 
-// Ordinary CLI emission also accepts non-paged sources and has its own
-// refusal semantics. Only ask for a presentation proof on an explicitly
-// aligned or address-taken frame. Bind it to the *entire* unit, never to
-// a name or the page that happens to contain the declaration.
-static reading::StackProof matchingStackProof(neverd_session_t Sess,
-                                              uint64_t Entry, StringRef Text) {
-  if ((!Text.contains("} stack_storage;") && !Text.contains("} frame")) ||
-      (!Text.contains("_Alignas(") && !Text.contains("&frame") &&
-       !Text.contains("&stack_storage")))
-    return {};
+struct StackView {
   reading::StackProof Proof;
+  std::vector<reading::StackSlotName> Slots;
+};
+
+static StackView sourceStackView(const json::Object &Page) {
+  StackView View;
+  View.Proof = sourceStackProof(Page);
+  const auto *Variables =
+      StackOffsetNames ? Page.getArray("source_variables") : nullptr;
+  if (!Variables)
+    return View;
+  for (const auto &Item : *Variables) {
+    const auto *V = Item.getAsObject();
+    if (!V || V->getBoolean("parameter").value_or(true))
+      continue;
+    const auto At = V->getInteger("stack_offset");
+    const auto Name = V->getString("name");
+    if (At && Name &&
+        V->getString("id").value_or("") == "stack:" + std::to_string(*At))
+      View.Slots.push_back({Name->str(), *At});
+  }
+  return View;
+}
+
+// Ordinary CLI emission also accepts non-paged sources and has its own
+// refusal semantics. Bind presentation evidence to the *entire* unit,
+// never to a name or the page that happens to contain the declaration.
+static StackView matchingStackView(neverd_session_t Sess, uint64_t Entry,
+                                   StringRef Text) {
+  const bool NeedProof =
+      (Text.contains("} stack_storage;") || Text.contains("} frame")) &&
+      (Text.contains("_Alignas(") || Text.contains("&frame") ||
+       Text.contains("&stack_storage"));
+  if (!NeedProof && !(StackOffsetNames && Text.contains("var_")))
+    return {};
+  StackView View;
   size_t Offset = 0;
   for (;;) {
     const char *Raw = neverd_ir_view_json(
@@ -1038,15 +1064,18 @@ static reading::StackProof matchingStackProof(neverd_session_t Sess,
     if (!Page)
       return {};
     if (!Offset) {
-      Proof = sourceStackProof(*Page);
-      if (!Proof.Bytes)
+      View = sourceStackView(*Page);
+      if (!View.Proof.Bytes && View.Slots.empty())
         return {};
     }
     const auto Chunk = Page->getString("text");
     if (!Chunk || Chunk->empty() || !Text.consume_front(*Chunk))
       return {};
-    if (Page->getBoolean("complete").value_or(false))
-      return Text.empty() ? Proof : reading::StackProof{};
+    if (Page->getBoolean("complete").value_or(false)) {
+      if (!Text.empty())
+        return {};
+      return View;
+    }
     const auto Next = Page->getInteger("next_offset");
     if (!Next || *Next <= 0 || size_t(*Next) <= Offset)
       return {};
@@ -1062,7 +1091,7 @@ static int writeSourceViews(neverd_session_t Sess, ArrayRef<uint64_t> Entries,
   json::Array Pages;
   std::string Text;
   size_t Bytes = 0;
-  reading::StackProof Proof;
+  StackView View;
   for (uint64_t Entry : Entries) {
     size_t Offset = 0;
     for (;;) {
@@ -1111,8 +1140,8 @@ static int writeSourceViews(neverd_session_t Sess, ArrayRef<uint64_t> Entries,
                            << '\n';
         return 1;
       }
-      if (!Offset && CompactStack)
-        Proof = sourceStackProof(*Page);
+      if (!Offset && (CompactStack || StackOffsetNames))
+        View = sourceStackView(*Page);
       if (!JsonOutput)
         if (auto PageText = Page->getString("text")) {
           if (PageText->size() >
@@ -1150,8 +1179,11 @@ static int writeSourceViews(neverd_session_t Sess, ArrayRef<uint64_t> Entries,
     }
   }
   if (CompactStack)
-    if (auto Locals = reading::compactStacks(Text, Proof))
+    if (auto Locals = reading::compactStacks(Text, View.Proof))
       Text = std::move(*Locals);
+  if (!View.Slots.empty())
+    if (auto Named = reading::nameStackOffsets(Text, View.Slots))
+      Text = std::move(*Named);
   raw_ostream &OS = File ? *File : outs();
   if (JsonOutput)
     OS << Output << '\n';
@@ -1190,6 +1222,14 @@ bool decompileCToStdout() {
 }
 
 int runDecompile(neverd_session_t Sess) {
+  if (StackOffsetNames &&
+      (!decompileCText() || ExportFunc.empty() || DecompileCallees ||
+       DecompileExact || NoOpt || StackFrameFile.getNumOccurrences())) {
+    WithColor::error()
+        << "--stack-offset-names requires one --func in ordinary "
+           "C text without --exact, --no-opt or --stack-frame\n";
+    return 1;
+  }
   if (!InlineAssembly && AssemblySyntax.getNumOccurrences()) {
     WithColor::error() << "--asm-syntax requires --inline-asm\n";
     return 1;
@@ -1505,7 +1545,7 @@ int runDecompile(neverd_session_t Sess) {
     return writeSourceViews(Sess, Entries, SourceStage, nullptr, false, ToFile);
   }
   const char *Source = nullptr;
-  reading::StackProof Proof;
+  StackView View;
   if (!ExportFunc.empty()) {
     const auto SelectedEntry =
         resolveDecompileEntry(Sess, ExportFunc.getValue());
@@ -1736,8 +1776,8 @@ int runDecompile(neverd_session_t Sess) {
                                  OriginalCallState.getValue().c_str())
                : LlvmRoute ? neverd_decompile_llvm_ex(Sess, Entry, NoOpt)
                            : neverd_decompile_image_view(Sess, Entry);
-      if (Source && CompactStack && !(LlvmRoute && NoOpt))
-        Proof = matchingStackProof(Sess, Entry, Source);
+      if (Source && (CompactStack || StackOffsetNames) && !(LlvmRoute && NoOpt))
+        View = matchingStackView(Sess, Entry, Source);
     }
   } else {
     neverd_session_set_source_symbolic(Sess, SourceSymbolic ? 1 : 0);
@@ -1753,8 +1793,13 @@ int runDecompile(neverd_session_t Sess) {
     return 1;
   }
   const auto Locals =
-      CompactStack ? reading::compactStacks(Source, Proof) : std::nullopt;
-  const StringRef Text = Locals ? StringRef(*Locals) : StringRef(Source);
+      CompactStack ? reading::compactStacks(Source, View.Proof) : std::nullopt;
+  StringRef Text = Locals ? StringRef(*Locals) : StringRef(Source);
+  const auto Named = View.Slots.empty()
+                         ? std::nullopt
+                         : reading::nameStackOffsets(Text, View.Slots);
+  if (Named)
+    Text = *Named;
   const auto Compact =
       Language == NEVERD_OUTPUT_C && !Precall && !DecompileExact
           ? reading::compactX87Calls(Text)

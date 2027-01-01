@@ -1238,6 +1238,11 @@ cl::opt<bool>
                 cl::desc("Show the complete generated stack layout in C text "
                          "(default: compact locals, also with --llvm)"),
                 cl::sub(DecompileCmd));
+cl::opt<bool> StackOffsetNames(
+    "stack-offset-names",
+    cl::desc("Name standalone stack locals by entry-SP displacement "
+             "(local_HEX below, entry_HEX at or above; requires --func)"),
+    cl::sub(DecompileCmd));
 cl::opt<bool> StackFrameInfo(
     "stack-frame-info",
     cl::desc("Inspect entry-relative stack offsets and emit a reusable JSON "
