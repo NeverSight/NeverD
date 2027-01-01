@@ -50,22 +50,22 @@ def main():
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
     link = parser.add_mutually_exclusive_group()
     link.add_argument("--kernel", type=Path, help="linked image or boot wrapper")
-    link.add_argument("--kernel-image", help="stage this exact kernel .img entry from the selected ZIP")
+    link.add_argument("--kernel-image", help="stage this exact kernel .img from the ZIP or OTA payload")
     parser.add_argument("--image", action="append", default=[],
-                        help="exact .img entry inside a ZIP package, repeat for providers")
+                        help="exact .img name in a ZIP or OTA payload, repeat for providers")
     parser.add_argument("--check-symbols", action="store_true",
                         help="require matching exports, requested CRCs and namespaces with the selected kernel")
     parser.add_argument("--module-dir", type=Path, action="append", default=[],
                         help="search this explicit directory recursively, repeatable")
     parser.add_argument("--package", type=Path,
                         help="local tar, tar.gz, raw or Android sparse ext4/EROFS, initramfs, "
-                             "UKI, boot, init_boot, vendor_boot, single-device super or Android image ZIP")
+                             "UKI, boot, init_boot, vendor_boot, single-device super, Android ZIP or OTA payload.bin")
     parser.add_argument("--provider-package", type=Path, action="append", default=[],
                         help="search lib/modules in another package for dependencies, "
                              "repeatable up to four packages total")
     listing = parser.add_mutually_exclusive_group()
     listing.add_argument("--list-images", action="store_true",
-                         help="list exact .img names in an Android ZIP without extracting them")
+                         help="list exact .img names in an Android ZIP or OTA payload")
     listing.add_argument("--list-ramdisks", action="store_true",
                          help="show the vendor_boot table in --package and exit without staging")
     listing.add_argument("--list-partitions", action="store_true",
