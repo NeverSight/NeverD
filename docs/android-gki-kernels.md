@@ -485,6 +485,17 @@ Combining it with `O_DIRECTORY` gives `ENOTDIR`. Exclusive creation
 returns `EEXIST`. Memory files and directories preserve `O_NONBLOCK`
 across duplicates and discard `O_NOCTTY` on open.
 
+For [`openat2`](process-emulation.md#explicit-memory-files), all eight
+profiles accept `RESOLVE_CACHED`, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/open.c).
+Starting with [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/fs/open.c)
+the service rejects `O_CREAT | O_DIRECTORY` with `EINVAL`. Older profiles
+leave this creation mode unmodeled. Through
+[6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/open.c)
+the flag check clears internal bit 26.
+[6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c)
+rejects it as an unknown flag.
+
 With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
 directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on
 arm64 and `0x20000` on x86-64. The [path descriptor](process-emulation.md#explicit-memory-files)

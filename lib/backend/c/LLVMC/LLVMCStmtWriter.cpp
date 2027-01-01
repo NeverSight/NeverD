@@ -8535,6 +8535,20 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       else
         Argument = objectAddressArgument(*Operand, std::move(Argument),
                                          DeclaredParameter);
+    } else if (PointerSpelling && !Library && !Synthetic && !SourceImport &&
+               !RecordCall && Source < VariadicFrom &&
+               Operand->getType()->isPointerTy() &&
+               Operand->getType()->getPointerAddressSpace() == 0 &&
+               llvm::StringRef(Argument).starts_with("&")) {
+      // A field inherits the qualifiers of its record. With source and
+      // header parameters handled above, a fixed LLVM pointer parameter
+      // takes void * at both direct and indirect calls. Convert only the
+      // address, leaving the view intact for reads.
+      const auto Base = peelPointerOffset(Operand);
+      if (TypeRef View = Base ? typeOfValue(Base->first) : nullptr;
+          View && View->Kind == NdTypeKind::Ptr &&
+          (View->DisplayPointeeConst || View->DisplayPointeeVolatile))
+        Argument = "(void *)" + Argument;
     }
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)

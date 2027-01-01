@@ -164,7 +164,7 @@ python3 scripts/prepare_linux_modules.py --dtb /images/board.dtb \
 
 前两条命令列出所有候选模块、[Linux OF 别名](https://github.com/torvalds/linux/blob/v6.12/drivers/of/module.c)、原始顺序的兼容字符串和节点自身的可用状态。别名去掉节点的单元地址，将兼容值里的空格替换为下划线。没有设备类型时使用 `(null)`。节点状态为 `ok`、`okay` 或缺失时可用。禁用节点仍可能匹配别名。实际设备枚举和探测结果取决于总线及运行时环境。
 
-一次可指定最多 256 个不同的 `--node` 路径。可选择不超过 32 MiB 的文本索引，或最多 64 个 `--module` 文件。直接读模块时还会列出各文件声明的固件。匹配时将连字符视为下划线，支持 `*` 和 `?` 通配符，拒绝方括号表达式及转义。不会查询其他总线别名、内建驱动或宿主配置。
+一次可指定最多 256 个不同的 `--node` 路径。可选择不超过 32 MiB 的文本索引，或最多 64 个 `--module` 文件。直接读模块时还会列出各文件声明的固件。匹配时将连字符视为下划线，支持 `*` 和 `?` 通配符，拒绝方括号表达式及转义。不会查询其他总线别名或宿主配置。内建驱动可另用 `--builtin-modinfo` 查询。
 
 第三条命令要求选中的节点可用且模块名唯一，并在解析依赖前用文件实际的 `.modinfo` 复核。也可以把 `--module-dir` 换成 `--package` 和新的 `--stage-dir`，从包内选择主模块。索引过期、候选缺失或重复时停止。
 
@@ -216,7 +216,22 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 `requests` 按输入顺序输出。每个 `name` 最多 59 个可打印 ASCII 字节，不能是路径或包含冒号、通配符。来宾 ABI 的限制可能更短。优先匹配同名模块，命中时 `by_name` 为真。`package_matches` 是包内匹配的文件数。第二条命令要求唯一的文件，会核对真实模块名，按别名命中时还会核对模块自身的 `.modinfo`。
 
-查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、选择内建驱动、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
+查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
+
+### 查询编入内核的驱动
+
+使用同一内核构建的 [`modules.builtin.modinfo`](https://docs.kernel.org/kbuild/kbuild.html#modules-builtin-modinfo)。Kbuild 在每个字段前写入内建模块名。即使没有独立的 `.ko`，也可以按 `--node`、`--modalias` 或 `--request-name` 查询。
+
+```sh
+python3 scripts/match_linux_drivers.py --builtin-modinfo /gki/modules.builtin.modinfo \
+  --modalias platform:xhci-hcd
+python3 scripts/match_linux_drivers.py --package /images/modules.tar \
+  --package-builtin 6.12.0-gki/modules.builtin.modinfo --request-name xhci-hcd
+```
+
+例如 Android 16 的 GKI 6.12 构建中，`xhci_plat_hcd` 声明了 `platform:xhci-hcd`。第一条命令返回原始别名、规范化名称、`builtin: true` 和声明的 `module_files`、`firmware` 字符串。两个数组都可以为空，重复值按声明顺序只保留一次。请求名称直接命中时优先于请求别名。查询不会打开元数据里声明的路径。
+
+单独指定 `--package-builtin` 时，`--package-root` 下应当只有一份相应索引。包内有多个版本时给出精确的相对路径。查询只读选中的内建索引，不合并 `modules.alias`，也不暂存模块。输入上限为 32 MiB，字段以 NUL 结束。结果说明构建中包含哪些驱动，不能据此确定设备已经绑定。
 
 ### 从 Android super 镜像读取 DLKM 分区
 
@@ -2616,6 +2631,47 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 - `pm_runtime_get_if_active` 的 `ignore_usage_count` 在[双参数接口](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/include/linux/pm_runtime.h)中填写布尔值，在[单参数接口](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/include/linux/pm_runtime.h)中填写 `"implicit"`。`pm_runtime_get_if_in_use` 只对已有引用的活动设备增加计数。它作为独立导入时只能与单参数接口配合使用。旧版内核将它内联为 `pm_runtime_get_if_active(dev, false)`。
 
 模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
+
+### 回放自动挂起策略
+
+把 `I386-runtime_pm-O2.ko`、`X64-runtime_pm-O2.ko` 或 `AArch64-runtime_pm-O2.ko` 加载为 `demo`。驱动因负延迟持有一次引用，禁止运行时电源管理后再持有一次。两次引用独立释放。入口返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_autosuspend",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24},
+      "transactions": [
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1}
+      ]
+    }
+  }
+}
+```
+
+四个策略调用都需要 `layout.autosuspend_delay`，它指向 `runtime_error` 之后的四字节字段。这份扩展布局还约定从 `disable_depth` 起算的第 7 位是 `runtime_auto`，第 11 位是 `use_autosuspend`。使用 `--driver-layouts` 时，准备脚本核对 BTF 中的位偏移，支持无符号字和布尔存储。
+
+- `delay` 是有符号 32 位毫秒数。只有 `use` 为真时负延迟才阻止挂起。切换到另一个负值不会重复计数。
+- 改动任一设置都可能立即触发空闲处理。若设备活动、已启用且没有引用，`"defer":true` 表示正延迟尚未到期。其余符合条件的空闲处理立即完成。
+- 重复调用 `pm_runtime_forbid` 或 `pm_runtime_allow` 不重复调整引用。禁止时可以恢复设备，允许时释放引用，后续的异步空闲处理留在回放范围之外。
+
+策略调用假定回调成功，保留其他标志位。引用释放不配对或无法应用指定的延迟时停止执行。
 
 ### 回放复位控制调用
 

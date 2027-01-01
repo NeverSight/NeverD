@@ -486,6 +486,38 @@ class DriverAliasTests(unittest.TestCase):
         self.assertEqual(aliases.match("usb:v1234p00abd020Bdc01"), [])
         self.assertEqual(aliases.match("pci:v00"), [])
 
+    def test_builtin_metadata_keeps_aliases_without_a_file_or_a_module_image(self):
+        index = DriverAliases(("of", "platform"), requests=True)
+        stream = io.BytesIO(b"\0usb-plat.alias=platform:demo-hcd\0usb_plat.author=Ana \xc3\xa9\0"
+                            b"usb_plat.file=drivers/usb/platform\0usb-plat.file=drivers/usb/platform\0"
+                            b"usb_plat.alias=of:N*T*Cvendor,usb*\0usb_plat.firmware=usb/a=b\0"
+                            b"core.alias=platform:demo-*\0\0debugfs.alias=fs-debugfs\0"
+                            b"other.description=no file field\0")
+        builtins = index.load_builtin(stream)
+        self.assertEqual(builtins["usb_plat"], {"builtin": True, "module_files": ["drivers/usb/platform"],
+                                                "firmware": ["usb/a=b"]})
+        self.assertEqual(index.match("platform:demo_hcd"),
+                         [{"name": "core", "aliases": ["platform:demo-*"]},
+                          {"name": "usb_plat", "aliases": ["platform:demo-hcd"]}])
+        self.assertEqual(index.match("of:NusbTcontrollerCvendor,usb2")[0]["name"], "usb_plat")
+        self.assertEqual(index.match_request("fs-debugfs", builtins),
+                         [{"name": "debugfs", "aliases": ["fs-debugfs"]}])
+        self.assertEqual(index.match_request("other", builtins),
+                         [{"name": "other", "aliases": [], "by_name": True}])
+        self.assertEqual(builtins["debugfs"]["module_files"], [])
+
+    def test_builtin_metadata_requires_bounded_prefixed_records(self):
+        for invalid in (b"", b"\0\0", b"x.alias=usb:a", b"alias=usb:a\0", b".alias=usb:a\0",
+                        b"name.field\0", b"driver..alias=usb:a\0", b"a/b.file=x\0",
+                        b"x.alias=\xff\0", b"x.firmware=a\nb\0", b"x.file=\0",
+                        b"x.description=" + b"a" * 65536 + b"\0"):
+            with self.subTest(invalid=invalid[:24]), self.assertRaisesRegex(ValueError, "modules.builtin.modinfo"):
+                DriverAliases().load_builtin(io.BytesIO(invalid))
+        with mock.patch("linux_module_catalogue.MAX_INDEX", 8), self.assertRaisesRegex(ValueError, "size limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.file=abc\0"))
+        with mock.patch("linux_module_catalogue.MAX_PATTERNS", 1), self.assertRaisesRegex(ValueError, "record limit"):
+            DriverAliases().load_builtin(io.BytesIO(b"x.description=y\0" * 5))
+
     def test_device_alias_prefix_keeps_long_patterns_and_ambiguous_matches(self):
         prefix = "hid:" + "A" * 80
         aliases = DriverAliases(["hid", "acpi"])
@@ -3848,6 +3880,39 @@ class ModuleImageTests(unittest.TestCase):
             old = dict(types[1], members=[m for m in types[1]["members"] if m["name"] != "last_status"])
             legacy = driver_layouts([types[0], old, *types[2:]], names, i386=arch == "x86")
             self.assertNotIn("last_status", legacy["runtime_pm"])
+            extended = dict(layout, autosuspend_delay=56)
+            delay = dict(op="pm_runtime_set_autosuspend_delay", device=device, delay=-1)
+            enable = dict(op="__pm_runtime_use_autosuspend", device=device, use=True)
+            policy = [delay, enable, dict(op="pm_runtime_forbid", device=device, usage=1),
+                      dict(op="pm_runtime_allow", device=device, usage=2),
+                      dict(delay, delay=25, defer=True), dict(enable, use=False)]
+            with self.assertRaisesRegex(ValueError, "runtime_pm"):
+                module_options(kernel, module, {"environment": dict(runtime_pm=dict(layout=layout, transactions=policy))})
+            for size, spelling in ((4, "uint32_t"), (1, "bool")):
+                auto = dict(depth, size=size, type=spelling, bitWidth=1, name="runtime_auto", bitOffset=71)
+                pos = 8 if size == 4 else 9
+                use = dict(auto, name="use_autosuspend", bitOffset=75, offset=pos, storageOffset=pos)
+                fields = types[1]["members"] + [auto, use, field("autosuspend_delay", 24, 4, "int32_t")]
+
+                def extended_layout(members):
+                    record = dict(types[1], members=members)
+                    return driver_layouts([types[0], record, *types[2:]], names, i386=arch == "x86", pm_policy=True)
+
+                result = extended_layout(fields)
+                self.assertEqual(result["runtime_pm"], extended)
+                spec = dict(runtime_pm=dict(transactions=policy))
+                options = module_options(kernel, module, {"environment": spec}, driver_reader=lambda: result,
+                                         driver_objects=lambda _: None)
+                self.assertEqual(options["environment"]["runtime_pm"]["layout"], extended)
+                for bad in (dict(use, bitOffset=74), dict(use, bitWidth=2), dict(use, storageOffset=12),
+                            dict(use, kind="field"), dict(use, type="uint16_t")):
+                    with self.assertRaisesRegex(ValueError, "use_autosuspend"):
+                        extended_layout([*fields[:-2], bad, fields[-1]])
+            for bad in (dict(delay, delay=True), dict(delay, delay=1 << 31), dict(delay, delay=-(1 << 31) - 1),
+                        dict(delay, defer=1), dict(enable, use=0), dict(enable, errno=5), dict(policy[2], defer=True)):
+                spec = dict(runtime_pm=dict(layout=extended, transactions=[bad]))
+                with self.subTest(row=bad), self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    module_options(kernel, module, {"environment": spec})
             in_use = dict(op="pm_runtime_get_if_in_use", device=device)
             older = dict(test, ignore_usage_count=False)
             for invalid in ([], [dict(resume, flags=5)], [dict(resume, latch_error=0)],

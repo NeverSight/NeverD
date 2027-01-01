@@ -361,7 +361,8 @@ static std::vector<TypeRef> inferPointerParameters(
     const MedFunc &Function, unsigned PointerBytes,
     const std::map<va_t, std::vector<TypeRef>> *CalleeParameters,
     const std::map<va_t, std::vector<TypeRef>> *CalleeRegisterParameters =
-        nullptr) {
+        nullptr,
+    const MedSourcePointerEvidence *Sites = nullptr) {
   std::vector<TypeRef> Result(Function.Params.size());
   std::map<PointerValueKey, ValueUses> Values;
   std::set<PointerValueKey> Definitions;
@@ -385,6 +386,11 @@ static std::vector<TypeRef> inferPointerParameters(
   std::map<std::pair<int, int>, const MedCallInfo *> Calls;
   for (const auto &Call : Function.CallInfos)
     Calls.emplace(std::pair(Call.BlockId, Call.OpIdx), &Call);
+
+  std::set<const MedOp *> Spills;
+  if (Sites)
+    for (const auto &[Load, Store] : Sites->Reloads)
+      Spills.insert(Store);
 
   bool Ambiguous = false;
   std::map<PointerValueKey, std::pair<PointerValueKey, bool>> EntryUses;
@@ -472,6 +478,49 @@ static std::vector<TypeRef> inferPointerParameters(
           Seed(Op.Inputs[0], Scalar);
         continue;
       }
+      // The spill and its private reloads are copies, not conversions
+      // to an integer. A scalar observation of a reload still reaches
+      // the parameter by the same use graph as a register copy.
+      if (Sites && !Spills.empty()) {
+        if (Op.Opcode == NdOp::STORE && Spills.count(&Op)) {
+          Seed(Op.Inputs[0], Scalar);
+          Observe(Op.Inputs[1]);
+          continue;
+        }
+        if (Op.Opcode == NdOp::LOAD)
+          if (auto It = Sites->Reloads.find(&Op); It != Sites->Reloads.end()) {
+            Seed(Op.Inputs[0], Scalar);
+            Connect(Op.Output, It->second->Inputs[1]);
+            continue;
+          }
+      }
+      // A null check is compatible with a pointer role, but cannot prove
+      // one. In particular, do not transfer evidence from the boolean to
+      // the value being tested, or ignore tests of a narrower register.
+      if ((Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL) &&
+          Op.NumInputs == 2 && Op.Output.Size == 1 &&
+          Op.Inputs[0].Size == PointerBytes &&
+          Op.Inputs[1].Size == PointerBytes &&
+          ((Op.Inputs[0].isConst() && !Op.Inputs[0].ConstVal) ||
+           (Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal))) {
+        Observe(Op.Inputs[0]);
+        Observe(Op.Inputs[1]);
+        continue;
+      }
+      // TEST x,x and CMP x,0 can leave their identity operations
+      // alongside the comparison. Carry all uses of that result back
+      // to x, including conflicting scalar uses.
+      if (Op.NumInputs == 2 && Op.Output.Size == PointerBytes &&
+          Op.Inputs[0].Size == PointerBytes &&
+          Op.Inputs[1].Size == PointerBytes &&
+          ((Op.Opcode == NdOp::INT_AND &&
+            pointerKey(Op.Inputs[0]) == pointerKey(Op.Inputs[1])) ||
+           (Op.Opcode == NdOp::INT_SUB && Op.Inputs[1].isConst() &&
+            !Op.Inputs[1].ConstVal))) {
+        Observe(Op.Inputs[1]);
+        Connect(Op.Output, Op.Inputs[0]);
+        continue;
+      }
       std::string Error;
       const auto Parameters =
           Op.SourceCallHint ? sourceABIParameters(Op.SourceCallHint->Signature)
@@ -497,6 +546,14 @@ static std::vector<TypeRef> inferPointerParameters(
                 Declared != Declarations->end() &&
                 Declared->second.size() == Call.Args.size())
               Types = &Declared->second;
+          if (Sites && !Types && !Op.SourceCallHint &&
+              !Call.ArgumentsInCalleeRegisterOrder && !Call.IsIndirect &&
+              Op.NumInputs && Op.Inputs[0].isConst() &&
+              Op.Inputs[0].ConstVal == Call.TargetAddr)
+            if (auto It = Sites->CallParameters.find(&Call);
+                It != Sites->CallParameters.end() &&
+                It->second.size() == Call.Args.size())
+              Types = &It->second;
           // Explicit operands and a recovered list must describe the same
           // call before a declaration can assign roles to those operands.
           bool SameArguments = Op.NumInputs == 1;
@@ -628,6 +685,16 @@ std::vector<TypeRef> inferMedSourcePointerParameterTypes(
   return inferPointerParameters(Function,
                                 getTargetRegInfo(Architecture).PointerSize,
                                 &CalleeParameters, &CalleeRegisterParameters);
+}
+
+std::vector<TypeRef> inferMedSourcePointerParameterTypes(
+    const MedFunc &Function, Arch Architecture,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeParameters,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters,
+    const MedSourcePointerEvidence &Sites) {
+  return inferPointerParameters(
+      Function, getTargetRegInfo(Architecture).PointerSize, &CalleeParameters,
+      &CalleeRegisterParameters, &Sites);
 }
 
 std::vector<bool> inferMedSourcePointerParameters(const MedFunc &Function) {

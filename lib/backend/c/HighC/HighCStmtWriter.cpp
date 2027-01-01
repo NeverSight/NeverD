@@ -15,6 +15,7 @@
 #include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
+#include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86ReturnTransfer.h"
 #include "../render/X86/X86SystemState.h"
 #include "HighCWriter.h"
@@ -2204,10 +2205,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // A value C declares as a pointer, as such a local, a typed record's
       // pointer member or a pointer object of the image, gives an integer
       // its address.
-      if (const TypeRef Pointer = printedPointerType(*Stmt.Val);
-          Pointer &&
+      const TypeRef PrintedPointer = printedPointerType(*Stmt.Val);
+      if (PrintedPointer &&
           (!ProjectedValueType || ProjectedValueType->Kind != NdTypeKind::Ptr))
-        ProjectedValueType = Pointer;
+        ProjectedValueType = PrintedPointer;
       // So does an element of a typed pointer that is a pointer itself, as
       // `((void**)v)[i]` is, or whose member at its start is one, as
       // `map->buckets[i].items` is.
@@ -2279,12 +2280,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                    ProjectedValueType->Kind == NdTypeKind::Ptr &&
                    typeToC(ProjectedValueType) == typeToC(DeclaredType) &&
                    printsPointer(*Stmt.Val, ValueText)) ||
-                  sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType)))
-          OS << ValueText;
-        else if (PointerFromCallResult &&
-                 ((Printed && typeToC(Printed) == typeToC(DeclaredType)) ||
-                  (Stmt.Val->Kind == ExprKind::Const &&
-                   Stmt.Val->ConstVal == 0)))
+                  sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType))) {
+          // A local captures the member once. The member can point to a
+          // qualified object even when their machine pointer types agree.
+          if (Stmt.Val->Kind == ExprKind::Load && PrintedPointer &&
+              (PrintedPointer->DisplayPointeeConst ||
+               PrintedPointer->DisplayPointeeVolatile))
+            OS << "(" << typeToC(DeclaredType) << ")"
+               << castOperandText(ValueText);
+          else
+            OS << ValueText;
+        } else if (PointerFromCallResult &&
+                   ((Printed && typeToC(Printed) == typeToC(DeclaredType)) ||
+                    (Stmt.Val->Kind == ExprKind::Const &&
+                     Stmt.Val->ConstVal == 0)))
           OS << ValueText;
         else
           OS << "(" << typeToC(DeclaredType) << ")(uintptr_t)(" << ValueText
@@ -3393,6 +3402,36 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
 
   case StmtKind::ExprStmt:
     if (Stmt.Val) {
+      // With no observer of the old value an immediate locked add needs
+      // neither a scratch register nor a synthetic result. Preserve the
+      // memory transaction even at an unaligned address.
+      const auto &Value = *Stmt.Val;
+      if (Value.Kind == ExprKind::BinOp && Value.Op == NdOp::ATOMIC_ADD &&
+          Value.Type && Value.Type->Kind == NdTypeKind::Int &&
+          Value.MemoryOrdering != NdMemoryOrdering::None &&
+          Value.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !Value.SourceReturnSlotOffset && Value.Operands.size() == 2 &&
+          Value.Operands[1]->Kind == ExprKind::Const &&
+          (Value.Operands[1]->ConstProvenance ==
+               ConstantAddressProvenance::Scalar ||
+           Value.Operands[1]->ConstProvenance ==
+               ConstantAddressProvenance::Unknown)) {
+        if (const auto Plan =
+                x86AtomicRmwPlan(Opts.TheArch, Value.Op, Value.Type->Size,
+                                 Value.MemoryAddressSpace);
+            Plan &&
+            fitsX86AtomicAddImmediate(*Plan, Value.Operands[1]->ConstVal)) {
+          auto Text = renderX86AtomicAddImmediate(
+              *Plan, memoryAddress(*Value.Operands[0]),
+              Value.Operands[1]->ConstVal);
+          if (SourceRecorder && CurrentFunc)
+            Text = SourceRecorder->expression(CurrentFunc->Entry, Value,
+                                              std::move(Text));
+          emitIndent(Indent);
+          OS << Text << ";\n";
+          break;
+        }
+      }
       if (isCxxThrowExpr(Stmt.Val.get())) {
         emitIndent(Indent);
         writeCxxThrowExpr(Stmt, *Stmt.Val);

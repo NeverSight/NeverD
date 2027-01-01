@@ -913,7 +913,12 @@ TEST(BTFTypeImport, ScalarWitnessesCheckPointeesBeforeErasingTheType) {
       });
       auto Index = indexBTFIntegerCalls(Data, 8);
       ASSERT_TRUE(bool(Index)) << llvm::toString(Index.takeError());
-      ASSERT_TRUE(btfScalarDefinition(**Index, "count", 8));
+      const auto Def = btfScalarDefinition(**Index, "count", 8);
+      ASSERT_TRUE(Def);
+      ASSERT_EQ(Def->Parameters.size(), 1u);
+      const auto &Scalar = Result ? Def->Result : Def->Parameters[0].Type;
+      EXPECT_EQ(Scalar.RecordPointer, Type == 2 || Type == 4 || Type == 6 ||
+                                          Type == 10 || Type == 13);
       const bool Match = Type == 2 || Type == 6 || Type == 10;
       uint32_t Code = 0, Count = 0, Missing = 0;
       EXPECT_EQ(btfDefinitionName(**Index, "code", &Code), "code");

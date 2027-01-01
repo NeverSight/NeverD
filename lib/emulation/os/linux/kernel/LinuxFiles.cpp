@@ -94,6 +94,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return open(A0, A1, A2, Result);
   case ServiceKind::OpenAt:
     return open(A1, A2, A3, Result, A0);
+  case ServiceKind::OpenAt2:
+    return openAt2(A0, A1, A2, A3, Kernel, Result);
   case ServiceKind::Unlink:
     return unlinkPath(AtCurrentDirectory, A0, 0, Result);
   case ServiceKind::UnlinkAt:

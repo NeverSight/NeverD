@@ -467,6 +467,48 @@ TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
 }
 
+TEST(FastARM, AVariableLaneKeepsEachDeviceRead) {
+  // r1 = r0 & 1. Both r3+0 and r3+1 lie in the word at 0x040000a0.
+  auto Image = armWordsImage({0xe59f3010, 0xe2001001, 0xe7930001, 0xe7933001,
+                              0xe0400003, 0xe12fff1e, 0x040000a1},
+                             BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "diff"}});
+  EXPECT_EQ(llvm::StringRef(Text).count("volatile uint32_t"), 2u) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("0x40000A0"), 2u) << Text;
+  EXPECT_EQ(Text.find("return 0;"), std::string::npos) << Text;
+}
+
+TEST(FastARM, SignedHalfwordUsesOneByteAtAnOddAddress) {
+  const auto Read = [](uint32_t Port) {
+    auto Image = armWordsImage({0xe59f3004, 0xe1d300f0, 0xe12fff1e, Port},
+                               BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  const auto Odd = Read(0x040000a1);
+  EXPECT_NE(Odd.find("volatile uint8_t"), std::string::npos) << Odd;
+  EXPECT_NE(Odd.find("return (int8_t)"), std::string::npos) << Odd;
+  const auto Even = Read(0x040000a0);
+  EXPECT_NE(Even.find("volatile uint16_t"), std::string::npos) << Even;
+  EXPECT_NE(Even.find("return (int16_t)"), std::string::npos) << Even;
+}
+
+TEST(FastARM, OnlyARM7RotatesTheAlignedWord) {
+  // ldr r0,[pc,#1] points at the second byte of the first word.
+  auto Image = armWordsImage({0xe59f0001, 0xe12fff1e, 0x4f4e4d4c, 0x53525150},
+                             BinaryFormat::Raw);
+  const auto Run = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "read_word"}});
+  };
+  const auto Flat = Run();
+  EXPECT_NE(Flat.find("return 0x504f4e4d;"), std::string::npos) << Flat;
+  Image.ARMGameBoyAdvance = true;
+  const auto Cartridge = Run();
+  EXPECT_NE(Cartridge.find("return 0x4c4f4e4d;"), std::string::npos)
+      << Cartridge;
+}
+
 TEST(FastARM, DeviceReadsAndWritesAreSeparateStatements) {
   // Read the same halfword twice and subtract, discard an input sample,
   // or write two halfwords before reading the register back.

@@ -7485,8 +7485,18 @@ TypeRef HighCWriter::argumentPointerType(const HighExpr &E,
                   memberNamedAt(Record, Text.drop_front(), Peeled->second)) {
             // A member C cannot spell, as an untagged record the debug
             // information gives no layout, is no type the text has.
-            if (hasCSpelling(Member))
-              return NdType::makePtr(Member);
+            if (hasCSpelling(Member)) {
+              auto Address = NdType::makePtr(Member);
+              // &view->member points into the qualified record. Only the
+              // new address inherits its qualifiers, never the shared member.
+              if (const HighExpr *Base = printedPointerSource(*Peeled->first))
+                if (const auto View = typedPointerMemberLoad(*Base)) {
+                  Address->DisplayPointeeConst = View->DisplayPointeeConst;
+                  Address->DisplayPointeeVolatile =
+                      View->DisplayPointeeVolatile;
+                }
+              return Address;
+            }
             Unspelled = true;
           }
         }
@@ -7614,18 +7624,31 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
            Type->Pointee->Kind != NdTypeKind::Void &&
            Type->Pointee->Kind != NdTypeKind::Func;
   };
-  if (Declared && ObjectPointer(Expected)) {
+  const bool Opaque = Expected && Expected->Kind == NdTypeKind::Ptr &&
+                      Expected->Pointee &&
+                      Expected->Pointee->Kind == NdTypeKind::Void;
+  if (Declared && (ObjectPointer(Expected) || Opaque)) {
     bool CastsAcross = false;
     const TypeRef Held = argumentPointerType(E, Text, CastsAcross);
-    // A pointer to the same record, whatever its qualifiers, converts as C
-    // converts it, as does one to the type the machine gives the
-    // parameter's pointee, to which C adds the declaration's qualifiers
+    // The display qualifiers of a pointer member apply where C reads
+    // that member, not to the unqualified local that captured it.
+    const bool QualifiedMember =
+        Held && (Held->DisplayPointeeConst || Held->DisplayPointeeVolatile) &&
+        !declaredTypeNamed(Text);
+    if (Opaque && !QualifiedMember)
+      return Text;
+    // A pointer to the same record otherwise converts implicitly, as
+    // does one to the parameter's machine pointee type. C adds qualifiers
     // itself (`char *` to stat's `const char *`).  One to another type
     // converts by a cast to the parameter as the callee's declaration spells
     // it (debugExternPrototype): `struct T` names no type where a header's T
     // is a typedef of an untagged record.
     const std::string Wanted =
         Spelled ? *Spelled : declarationToC(Expected, "");
+    // C only adds qualifiers implicitly. Convert a qualified member at
+    // this fixed parameter even when the declaration takes void *.
+    if (QualifiedMember)
+      return "(" + Wanted + ")" + castOperand(Text);
     // An array of what the parameter points to passes as itself (`o->name`).
     if (Held && Held->Kind == NdTypeKind::Ptr && Held->Pointee &&
         Held->Pointee->Kind == NdTypeKind::Array &&

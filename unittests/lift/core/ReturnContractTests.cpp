@@ -3902,6 +3902,71 @@ TEST(ReturnContracts, ARMPLTStubUsesItsRegisteredImportReturnContract) {
   }
 }
 
+TEST(ReturnContracts, AnImportedTailDefinesOnlyItsDeclaredResult) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Code;
+  Code.VA = CalleeEntry;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data.resize(16);
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(std::move(Code));
+  Import Finish;
+  Finish.Name = "finish";
+  Finish.IATAddr = 0x4018;
+  Image.Imports.push_back(Finish);
+  Image.ImportStubIndices.emplace(CalleeEntry, 0);
+  ASSERT_NE(Image.findImportStubAt(CalleeEntry), nullptr);
+  DeclaringDebugContext Debug;
+  Debug.Prototypes["finish"] = NdType::makeInt(4, false);
+  MedOp First = callTo(CalleeEntry, 1), Last = callTo(CalleeEntry, 2);
+  First.IsTailCall = Last.IsTailCall = true;
+  MedFunc Body = function(
+      CallerEntry,
+      {block({operation(NdOp::COND_BR, {}, {temporary(9)})}, {}, {1, 2}),
+       block({First, returning(rax(1))}, {0}),
+       block({Last, returning(rax(2))}, {0})});
+  Body.CompleteLiftCoverage = true;
+  auto Recover = [&](MedFunc F,
+                     MedStackProjection P = MedStackProjection::Source,
+                     bool WithCaller = false) {
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(F));
+    if (WithCaller)
+      Result.MedFuncs.push_back(function(
+          0x3000, {block({callTo(CallerEntry, 1), returning(rax(1))})}));
+    settleReturnContracts(Image, Result, &Debug, P);
+    return std::move(Result.MedFuncs.front());
+  };
+  const auto Recovered = Recover(Body);
+  ASSERT_TRUE(Recovered.ReturnType);
+  EXPECT_EQ(Recovered.ReturnType->Size, 4u);
+  EXPECT_FALSE(Recovered.ReturnType->IsSigned);
+  EXPECT_EQ(Recovered.DefinedReturnBytes, 4u);
+  EXPECT_FALSE(Recovered.ReturnsNoValue);
+  EXPECT_EQ(Recover(Body, MedStackProjection::Machine).ReturnType->Size, 8u);
+  EXPECT_EQ(Recover(Body, MedStackProjection::Source, true).ReturnType->Size,
+            8u);
+
+  MedFunc Mixed = Body;
+  Mixed.Blocks[1].Ops.front().IsTailCall = false;
+  EXPECT_EQ(Recover(Mixed).ReturnType->Size, 8u);
+  Mixed.Blocks[1].Ops = {returning(MedVar::makeConst(1, 8))};
+  EXPECT_EQ(Recover(Mixed).ReturnType->Size, 8u);
+  Debug.Returns[CallerEntry] = NdType::makeInt(8);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+  Debug.Returns.clear();
+  Debug.Returns[CalleeEntry] = NdType::makeInt(8);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+  Debug.Returns[CalleeEntry] = NdType::makeInt(4);
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 4u);
+  EXPECT_TRUE(Recover(Body).ReturnType->IsSigned);
+  Debug.Returns.clear();
+  Debug.Prototypes.clear();
+  EXPECT_EQ(Recover(Body).ReturnType->Size, 8u);
+}
+
 TEST(ReturnContracts, AStubOfAVoidImportReturnsNoValue) {
   // A PLT stub hands back what __cxa_finalize, void by its prototype, left
   // in RAX: `jmp *slot`, the slot bound to the import.

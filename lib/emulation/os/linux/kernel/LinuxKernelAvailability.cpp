@@ -16,7 +16,8 @@ const GKIRules *gkiRules(AndroidGKIKernel Kernel) {
     Name, Label, Bool, ExtraTick, EmptyOF, ScanByte, WaitPriority, WakeCount,  \
     SeparateExclusive, WaitState, NextArgs, ClampNth, StackNumber, Flags,      \
     Import, NonLeader, NameFirst, ExactWrite, Query, SelfGroup, FutexMode,     \
-    ModeFirst, TimerIter, Epoll2, NullStat, ExtPolicy, RseqFields, MemFDExec)  \
+    ModeFirst, TimerIter, Epoll2, NullStat, ExtPolicy, RseqFields, MemFDExec,  \
+    RejectDirectoryCreate, StripNonotify)                                      \
   case AndroidGKIKernel::Name: {                                               \
     static constexpr GKIRules Rules{                                           \
         Flags,                                                                 \
@@ -34,7 +35,9 @@ const GKIRules *gkiRules(AndroidGKIKernel Kernel) {
         StatusNullPath::NullStat,                                              \
         ExtPolicy,                                                             \
         RseqFields,                                                            \
-        MemFDExec};                                                            \
+        MemFDExec,                                                             \
+        RejectDirectoryCreate,                                                 \
+        StripNonotify};                                                        \
     return &Rules;                                                             \
   }
 #include "neverd/emulation/LinuxGKIKernels.def"

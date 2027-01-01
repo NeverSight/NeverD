@@ -207,6 +207,7 @@ class ModulePackage:
         self.primary = None
         self.load_files = {}
         self.alias_files = {}
+        self.builtin_files = {}
         self.stage = stage
         self.written = []
         self.remaining = MAX_BYTES
@@ -220,6 +221,8 @@ class ModulePackage:
                 self.load_files.setdefault(relative, []).append((source, write))
             if primary and filename == "modules.alias":
                 self.alias_files.setdefault(relative, []).append((source, write))
+            if primary and filename == "modules.builtin.modinfo":
+                self.builtin_files.setdefault(relative, []).append((source, write))
             match = MODULE_FILE.fullmatch(filename)
             if match:
                 name = match[1].replace("-", "_")
@@ -229,17 +232,20 @@ class ModulePackage:
                     self.primary.setdefault(name, []).append(entry)
 
     @contextmanager
-    def alias_index(self, path, limit):
-        """Use one text index in the primary package and its release subtree."""
+    def alias_index(self, path, limit, *, builtin=False):
+        """Use one driver index in the primary package and its release subtree."""
+        files = self.builtin_files if builtin else self.alias_files
+        kind = "modules.builtin.modinfo" if builtin else "modules.alias"
+        option = "--package-builtin" if builtin else "--package-alias"
         if path is None:
-            if len(self.alias_files) != 1:
-                raise ValueError("expected one modules.alias, select a path with --package-alias PATH")
-            path, = self.alias_files
-        choices = self.alias_files.get(path)
+            if len(files) != 1:
+                raise ValueError(f"expected one {kind}, select a path with {option} PATH")
+            path, = files
+        choices = files.get(path)
         if not choices:
-            raise ValueError(f"missing modules.alias in primary package at {path!r}")
+            raise ValueError(f"missing {kind} in primary package at {path!r}")
         if len(choices) != 1:
-            raise ValueError(f"duplicate modules.alias at {path!r}")
+            raise ValueError(f"duplicate {kind} at {path!r}")
         member, write = choices[0]
         with io.BytesIO() as stream:
             write(member, limit, stream)

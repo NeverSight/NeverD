@@ -1234,12 +1234,43 @@ provide huge pages, shared mappings, execution or host files. Exhausting
 the observation budget stops execution. Exhausting the descriptor table
 returns `EMFILE`. Rebuild C++ clients using `LinuxFileOptions`.
 
+**Open a path with an explicit lookup policy**
+
+On x86-64 and arm64, `openat2` (syscall 437) takes a directory FD, a
+pathname pointer, a pointer to [`struct open_how`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/openat2.h)
+and its byte size. The guest supplies three consecutive little-endian
+64-bit fields for `flags`, `mode` and `resolve`. The size must be at least
+24 and at most the guest page size. Extensions must be zero. The service
+checks the size, structure and flags before reading the path.
+
+With a directory FD for `/files`, `resolve = RESOLVE_IN_ROOT` treats both
+`"/data"` and `"../data"` as `/files/data`. `RESOLVE_BENEATH` instead
+rejects those two lookups with `EXDEV`. The two scopes cannot be combined.
+
+- Components and declared `symbolic_links` resolve only within the guest
+  catalogue. Each lookup follows at most 40 links. `RESOLVE_NO_SYMLINKS`
+  prevents traversal but still permits a final `O_PATH | O_NOFOLLOW` link.
+  For `/proc/self` and `/proc/thread-self` in the live process view, use
+  `readlinkat(fd, "", buf, size)` on the resulting link descriptor.
+- `RESOLVE_NO_MAGICLINKS` rejects traversal of live descriptor links.
+  Following such links without a restriction remains unmodeled.
+  `RESOLVE_NO_XDEV` treats the catalogue as one mount with the optional
+  live `/proc` as a separate mount. It does not infer bind mounts.
+- `RESOLVE_CACHED` treats supplied entries as cached. The model has no
+  negative dentry cache and returns `EAGAIN` for a missing entry or a
+  request requiring creation or truncation.
+
+The supported data operations use the same descriptions as ordinary opens.
+Valid options beyond the replay contract, such as creation with `O_TMPFILE`,
+stop the run. See [GKI flag differences](android-gki-kernels.md).
+
 **Ordinary opens**
 
 For a final symbolic link, `O_NOFOLLOW` returns `ELOOP`.
 `O_DIRECTORY | O_NOFOLLOW` returns `ENOTDIR` and
 `O_CREAT | O_EXCL | O_NOFOLLOW` returns `EEXIST`. An intermediate link
-or a slash after the link still requires traversal and stops explicitly.
+or a slash after the link still requires traversal and stops explicitly
+for `open` and `openat`.
 
 Memory files and directories accept `O_NONBLOCK` and `O_NOCTTY`. The
 [open file description](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)

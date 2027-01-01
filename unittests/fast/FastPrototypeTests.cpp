@@ -2590,6 +2590,34 @@ TEST(FastPrototype, KernelLeafCanLeaveADeclaredArgumentUnused) {
   }
 }
 
+TEST(FastPrototype, RecordMemberAccessDoesNotRetypeTheReceiver) {
+  constexpr va_t Entry = 0x401000;
+  for (bool Record : {false, true}) {
+    // ldr w0, [x0]; ret
+    const uint8_t Code[]{0x00, 0x00, 0x40, 0xb9, 0xc0, 0x03, 0x5f, 0xd6};
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Entry;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    types::BTFScalarDefinition D;
+    D.Result = {4, true};
+    D.Parameters = {{{8, false, true, Record}, "owner"}};
+    Kernel->ScalarDefinitions.emplace_back(Entry, std::move(D));
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    const auto Text = fasttest::decompile(Image, {{Entry, "read_value"}});
+    const auto *Param =
+        Record ? "void *x0 /* owner */" : "uint32_t *x0 /* owner */";
+    EXPECT_NE(Text.find(Param), std::string::npos) << Text;
+    const auto *Load = Record ? "*(uint32_t *)x0" : "*x0";
+    EXPECT_NE(Text.find(Load), std::string::npos) << Text;
+  }
+}
+
 TEST(FastPrototype, KernelBTFPointerResultUsesTheIncomingPointer) {
   constexpr va_t Entry = 0x401000;
   // mov x0, x1; ret

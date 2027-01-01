@@ -1004,6 +1004,29 @@ ExpertTeam {
     QTRY_VERIFY(item("stopExpert"));
     QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
     QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
+
+    // A CLI predating questions still supports checked assignments and batches.
+    panel->setProperty("side", true);
+    QTRY_VERIFY(!item("submitExpert"));
+    auto limits =
+        backend->property("expertLimits").value<QJSValue>().toVariant().toMap();
+    QVERIFY(limits.remove("questionLength"));
+    limits.remove("seconds");
+    limits.remove("maxSeconds");
+    backend->setProperty("expertLimits", limits);
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertScript") && item("expertTarget"));
+    QVERIFY(!item("expertSeconds") && !item("switchQuestionMode"));
+    QVERIFY(item("switchExpertMode"));
+    QVERIFY(QMetaObject::invokeMethod(item("switchExpertMode"), "click"));
+    QTRY_VERIFY(item("batchManifest"));
+    QVERIFY(!item("switchQuestionMode"));
+    QVERIFY(item("switchExpertMode"));
+    QCOMPARE(item("switchExpertMode")->property("text").toString(),
+             "New assignment");
+    QVERIFY(QMetaObject::invokeMethod(item("switchExpertMode"), "click"));
+    QTRY_VERIFY(item("expertScript") && item("expertTarget"));
+    QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
   }
 
   void goalEditorKeepsRoundsIndependentOfTheBudget() {

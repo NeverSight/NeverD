@@ -246,9 +246,15 @@ use Markdown export or the terminal's own text selection.
 
 ## Ask an expert
 
+The terminal and desktop show **Ask an expert** when the connected Harness
+CLI supports questions. With an older CLI, `/experts` still offers checked
+assignments and batches. Update the CLI to enable questions and follow-ups.
+
 In a main or side chat choose **`/experts` → Ask an expert**. Enter a name
-and question. **F5** saves a multiline field; **F5** on the form dispatches
-the question. The optional token and time limits default to 0 (unlimited).
+and question. The form warns if the chat needs Full access, at least two
+agents or a delegation depth of one or more. Opening it leaves your settings
+unchanged. **F5** saves a multiline field. **F5** on the form dispatches the
+question. The optional token and time limits default to 0 (unlimited).
 Time includes the queue. The expert uses the configured model and its
 own history; it does not consume the draft. On a wide terminal the heading
 shows the active count or the latest question's status.

@@ -222,6 +222,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Getcwd:
   case ServiceKind::Open:
   case ServiceKind::OpenAt:
+  case ServiceKind::OpenAt2:
   case ServiceKind::Unlink:
   case ServiceKind::UnlinkAt:
   case ServiceKind::Rename:

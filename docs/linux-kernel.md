@@ -387,8 +387,8 @@ Choose up to 256 distinct `--node` paths. Use either a text index up
 to 32 MiB or up to 64 `--module` files. The latter mode also shows
 firmware declarations for each file. The matcher normalizes hyphens
 to underscores and supports `*` and `?` in OF aliases. It rejects
-bracket expressions and escapes. It ignores other bus aliases,
-built-in drivers and host configuration.
+bracket expressions and escapes. This query ignores other bus aliases
+and host configuration. Use `--builtin-modinfo` to query built-in drivers.
 
 The third command requires one available node and one matching
 module name. It checks the actual file's `.modinfo` before following
@@ -486,8 +486,36 @@ verifies its module name and, for an alias, checks its own `.modinfo`.
 With `--modules-alias` alone, the query can see only declared aliases.
 Add `--module-dir` to include direct names and `directory_matches`, or use
 `--module` to check specific files instead of an index. The query does not
-apply host configuration, resolve built-ins, load code or change a replay
-result. Use `--modalias` for device requests such as `pci:…`.
+apply host configuration, load code or change a replay result. Use `--modalias` for device requests such as `pci:…`.
+
+### Look up drivers built into the kernel
+
+Use [`modules.builtin.modinfo`](https://docs.kernel.org/kbuild/kbuild.html#modules-builtin-modinfo)
+from the same kernel build. Kbuild prefixes each field with the built-in
+module name. This index can answer a `--node`, `--modalias` or
+`--request-name` query even when there is no separate `.ko`.
+
+```sh
+python3 scripts/match_linux_drivers.py --builtin-modinfo /gki/modules.builtin.modinfo \
+  --modalias platform:xhci-hcd
+python3 scripts/match_linux_drivers.py --package /images/modules.tar \
+  --package-builtin 6.12.0-gki/modules.builtin.modinfo --request-name xhci-hcd
+```
+
+For example, the Android 16 GKI 6.12 build declares `platform:xhci-hcd`
+on `xhci_plat_hcd`. The first query reports the original alias, the
+normalized name, `builtin: true` and the declared `module_files` and
+`firmware` strings. The arrays can be empty. Repeated values appear only
+once, in declaration order. A direct name takes precedence over a request
+alias. The matcher never opens paths from metadata.
+
+With `--package-builtin` alone, select a package with exactly one such
+index under `--package-root`. Supply an exact relative path if the package
+has multiple releases. A built-in query reads only that index and does
+not merge it with `modules.alias` or stage a module. The input must fit in
+32 MiB and contain NUL-terminated fields. The index identifies drivers in the
+build. Establishing whether the device bound to a driver requires separate
+evidence.
 
 ### Read DLKM partitions from an Android super image
 
@@ -4913,6 +4941,61 @@ parent or supplier dependencies. It does not run callbacks, schedule
 workers, expire timers, maintain accounting clocks or control hardware.
 Unbalanced releases, transitions in progress and unused callback outcomes
 stop the run. The report gives `transactions` and `consumed`.
+
+### Replay autosuspend policy
+
+Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or
+`AArch64-runtime_pm-O2.ko` as `demo`. The driver holds one reference for
+a negative delay and a second while runtime PM is forbidden. It releases
+them independently. The entry returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_autosuspend",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24},
+      "transactions": [
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1}
+      ]
+    }
+  }
+}
+```
+
+The four policy calls require `layout.autosuspend_delay`, a four-byte
+offset after `runtime_error`. This extended layout also declares bits 7
+(`runtime_auto`) and 11 (`use_autosuspend`) relative to the start of
+`disable_depth`. With `--driver-layouts`, the preparer checks the exact
+BTF bit positions and accepts unsigned word or boolean storage.
+
+- `delay` is a signed 32-bit number of milliseconds. A negative delay
+  blocks suspend only while `use` is true. Changing one negative delay
+  to another keeps the same reference.
+- Changing either setting can cause an immediate idle. For an active,
+  enabled device with no references, `"defer":true` records a positive
+  delay that has not expired. Otherwise eligible idle completes immediately.
+- `pm_runtime_forbid` and `pm_runtime_allow` are idempotent. Forbidding
+  can resume the device. Allowing it drops the reference and leaves the
+  asynchronous idle pending outside the replay.
+
+The model assumes successful policy callbacks. It preserves unrelated
+bits and stops on an unbalanced release or a deferral that cannot apply.
 
 ### Replay reset control calls
 

@@ -186,7 +186,7 @@ llvm::Constant *MedLLVMEmitter::resolveSymbolStringLiteral(va_t Addr) {
 }
 
 bool MedLLVMEmitter::canResolveGlobalDataConstant(uint64_t Addr) const {
-  if (!Img)
+  if (!Img || (Img->ARMGameBoyAdvance && Img->mayAccessDeviceMemory(Addr, 1)))
     return false;
 
   // The value-only route can never distinguish null/scalar zero from a mapped

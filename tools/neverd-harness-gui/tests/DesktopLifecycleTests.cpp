@@ -141,9 +141,9 @@ bool exists(const QString &path) {
 }
 
 void cleanupTests() {
-  // macOS TMPDIR plus the default test name and socket suffix can exceed
-  // sockaddr_un::sun_path. Keep the socket fixtures under a short private root.
-  QTemporaryDir root(QStringLiteral("/tmp/nd-lifecycle-XXXXXX"));
+  // The platform's TMPDIR plus the full Harness socket name can exceed
+  // sockaddr_un::sun_path on macOS. Use a short, private POSIX fixture.
+  QTemporaryDir root(QStringLiteral("/tmp/neverd-lifecycle-XXXXXX"));
   check(root.isValid(), "cleanup test root");
   if (!root.isValid())
     return;

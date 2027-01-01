@@ -24,6 +24,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <string>
@@ -268,6 +269,68 @@ void expectLacks(const std::string &Text, const char *Name,
 }
 
 } // namespace
+
+TEST(FastX86Vector, ConcurrentPagesKeepTheirOwnVectorWidths) {
+  // Read a word, then copy 16, 32 and 64 bytes through the same register.
+  constexpr uint8_t Code[] = {
+      0x8b, 0x01, 0xc3, // movl (%rcx), %eax; ret
+      // vmovups (%rcx), %xmm4; vmovups %xmm4, (%rdx); ret
+      0xc5, 0xf8, 0x10, 0x21, 0xc5, 0xf8, 0x11, 0x22, 0xc3,
+      // vmovups (%rcx), %ymm4; vmovups %ymm4, (%rdx); ret
+      0xc5, 0xfc, 0x10, 0x21, 0xc5, 0xfc, 0x11, 0x22, 0xc3,
+      // vmovups (%rcx), %zmm4; vmovups %zmm4, (%rdx); ret
+      0x62, 0xf1, 0x7c, 0x48, 0x10, 0x21, 0x62, 0xf1, 0x7c, 0x48, 0x11, 0x22,
+      0xc3, 0xc3};
+  constexpr va_t Narrow = Base + 3, Medium = Base + 12, Wide = Base + 21;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Image.Entry = Base;
+  fasttest::mapBytes(Image, ".text", Base,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {Base, "word"},
+      {Narrow, "narrow"},
+      {Medium, "medium"},
+      {Wide, "wide"},
+      {Base + 34, "next"}};
+  const fast::FastViewReader Reader(Image, Functions);
+  // Keep each result alive across both the other read and reuse.
+  const auto Check = [&](va_t Entry, const fast::FastDecompileOutput &Got) {
+    fast::FastDecompileOutput Want;
+    auto Error = fast::fastDecompileFunction(Image, Functions, Entry, Want);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Want.Functions.size(), 1u);
+    ASSERT_EQ(Got.Functions.size(), 1u);
+    const auto &Actual = Got.Functions.front();
+    const auto &Expected = Want.Functions.front();
+    EXPECT_TRUE(Expected.LeftOut.empty());
+    EXPECT_FALSE(Expected.Partial);
+    EXPECT_EQ(Actual.Entry, Entry);
+    EXPECT_EQ(Actual.Text, Expected.Text);
+    EXPECT_EQ(Actual.Instructions, Expected.Instructions);
+    EXPECT_EQ(Actual.Lines, Expected.Lines);
+    EXPECT_EQ(Actual.LeftOut, Expected.LeftOut);
+    EXPECT_EQ(Actual.Partial, Expected.Partial);
+  };
+  for (va_t Entry : {Wide, Narrow, Medium, Base, Medium, Wide, Narrow}) {
+    SCOPED_TRACE(Entry);
+    const va_t Other = Entry == Wide ? Narrow : Wide;
+    fast::FastDecompileOutput First, Second, Next;
+    auto Pending = std::async(std::launch::async,
+                              [&] { return Reader.readLocal(Entry, First); });
+    auto Concurrent = Reader.readLocal(Other, Second);
+    auto Error = llvm::joinErrors(std::move(Concurrent), Pending.get());
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Error = Reader.readLocal(Entry, Next);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Check(Entry, First);
+    Check(Other, Second);
+    Check(Entry, Next);
+  }
+}
 
 // A compiler converts one number with the packed instruction, whose other
 // lanes nothing reads: the text has C's conversion of that number.

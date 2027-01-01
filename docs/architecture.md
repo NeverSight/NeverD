@@ -72,6 +72,8 @@ Build-time policy sits at the executable boundary:
 - `neverd fast-decompile` is a separate route in `lib/fast`. It reuses the loader, decoder and lifters but builds no MedIR or HighIR. Its output is for reading only.
 - The experimental [interpreter recovery](interpreter-recovery.md) stage specializes strictly lifted LowIR before MedIR. Its evidence stays separate from native instructions and patch certificates.
 
+A translation lookup can forward an incoming string as the format of a variadic call. Source parameter recovery uses the imported message role for that string. It infers a separate substitution type only at the matching call, with consistent read-only formats from direct callers and no conflicting use. A private stack spill transfers uses to its original parameter, not ownership of the storage. These observations never certify a native ABI or change the variadic declaration.
+
 `PipelineOptions::allowsAnalysisRecovery` separates display recovery from binary output. Display routes may keep tentative bodies, which LowIR, MedIR and HighIR mark `AnalysisOnly`. Patching, LLVM lifting and interpreter specialization stay strict, so a successful display does not qualify a function for patching or native exception handling.
 
 <a id="component-map"></a>

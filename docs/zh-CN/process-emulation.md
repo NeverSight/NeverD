@@ -275,7 +275,19 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 该模型不更新访问时间，不支持大页、共享映射或执行，不访问宿主文件。预留耗尽时明确停止，描述符表满则返回 `EMFILE`。使用 `LinuxFileOptions` 的 C++ 客户端需要重新编译。
 
-普通打开时，末级符号链接遇到 `O_NOFOLLOW` 返回 `ELOOP`。同时指定 `O_DIRECTORY` 返回 `ENOTDIR`，同时指定 `O_CREAT | O_EXCL` 返回 `EEXIST`。链接后还有路径分量或斜杠时仍需要跟随链接，执行会明确停止。
+**指定打开时的查找规则**
+
+x86-64 和 arm64 的 `openat2`（系统调用号 437）依次接收目录描述符、路径指针、[`struct open_how`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/openat2.h) 指针和字节数。来宾按顺序写入 `flags`、`mode`、`resolve` 三个小端 64 位字段。大小至少 24 字节，最多一页，扩展部分必须全为零。服务在读取路径前检查大小、结构和标志。
+
+以 `/files` 的目录描述符为起点，`RESOLVE_IN_ROOT` 把 `"/data"` 和 `"../data"` 都解释为 `/files/data`。`RESOLVE_BENEATH` 对这两个路径都返回 `EXDEV`。二者不能同时指定。
+
+- 路径分量和声明的 `symbolic_links` 只在来宾目录中解析，每次查找最多跟随 40 个链接。`RESOLVE_NO_SYMLINKS` 禁止跟随链接，仍允许用 `O_PATH | O_NOFOLLOW` 持有末级链接。启用进程视图后，可用 `readlinkat(fd, "", buf, size)` 读取这样打开的 `/proc/self` 和 `/proc/thread-self`。
+- `RESOLVE_NO_MAGICLINKS` 拒绝跟随动态描述符链接。未指定限制时也不模拟实际跟随这类链接。`RESOLVE_NO_XDEV` 将目录视为一个挂载点，将可选的动态 `/proc` 视为另一个挂载点，不推断绑定挂载。
+- `RESOLVE_CACHED` 把已提供的项视为已缓存。模型没有负目录项缓存。遇到缺失项或需要创建、截断时返回 `EAGAIN`。
+
+支持的数据操作沿用普通打开的文件描述。合法但超出回放范围的选项（如 `O_TMPFILE`）会停止执行。各版本标志差异见 [GKI 说明](android-gki-kernels.md)。
+
+使用 `open` 或 `openat` 普通打开时，末级符号链接遇到 `O_NOFOLLOW` 返回 `ELOOP`。同时指定 `O_DIRECTORY` 返回 `ENOTDIR`，同时指定 `O_CREAT | O_EXCL` 返回 `EEXIST`。链接后还有路径分量或斜杠时仍需要跟随链接，执行会明确停止。
 
 内存文件和目录接受 `O_NONBLOCK` 和 `O_NOCTTY`。[打开文件描述](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)在 `F_GETFL` 中保留 `O_NOFOLLOW` 和 `O_NONBLOCK`，去掉 `O_NOCTTY`。[`F_SETFL`](https://github.com/torvalds/linux/blob/v6.12/fs/fcntl.c#L34-L77) 改动的非阻塞位由所有副本共享。`FD_CLOEXEC` 仍按描述符分别保存。设备非阻塞打开仍限于 Binder。
 

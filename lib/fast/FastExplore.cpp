@@ -2248,7 +2248,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         break;
       AfterCall = Insn.Calls;
       if (Image.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
-        if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+        if (const auto Read = armLiteralRange(*DI.Raw, Dec.currentMode(),
+                                              Image.ARMGameBoyAdvance);
             Read && Literals.size() < limits::kMaxFunctionLiterals)
           Literals.push_back(*Read);
       Incoming = Dec.currentMode();

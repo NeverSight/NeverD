@@ -13,12 +13,15 @@
 //===----------------------------------------------------------------------===//
 
 #include "PipelineLowIRDetail.h"
+#include "X86/X64DirectBranchSites.h"
 
 #include "neverd/Limits.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -41,6 +44,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -360,9 +364,11 @@ using PrintfCallVisitor = llvm::function_ref<void(
 /// The constants \p Block of the function at \p Caller leaves each family
 /// when it begins with \p Constants, visiting its printf-family calls with
 /// \p OnCall, if given.
-FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
-                          const LowBlock &Block, FamilyConstants Constants,
-                          PrintfCallVisitor OnCall = nullptr) {
+FamilyConstants scanBlock(
+    const BinaryImage &Img, va_t Caller, const LowBlock &Block,
+    FamilyConstants Constants, PrintfCallVisitor OnCall = nullptr,
+    llvm::function_ref<void(const LowOp &, const FamilyConstants &)> OnValues =
+        nullptr) {
   const std::optional<unsigned> VectorCountFamily =
       Img.Arch == Arch::X64 && !isWin64(Img)
           ? gprFamilyOf(Img.Arch, x86reg::RAX)
@@ -400,6 +406,8 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
   };
   for (const LowOp &Op : Block.Ops) {
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      if (OnValues)
+        OnValues(Op, Constants);
       if (OnCall && Op.NumInputs > 0 && Op.Inputs[0].isConst())
         if (const auto Callee = printfCallee(Img, Op.Inputs[0].Offset)) {
           // The format itself, or the messages it is a translation of.
@@ -662,6 +670,126 @@ void selectLogOperands(const X86LinuxPatchSites::Logger &Log,
 }
 
 } // namespace
+
+std::optional<std::vector<TypeRef>>
+staticPrintfArguments(const BinaryImage &Img, va_t Format) {
+  const auto Units = constantFormat(Img, Format, false);
+  if (!Units || Img.hasBytePatchIn(Format, Units->size() + 1))
+    return std::nullopt;
+  return objcFormatArgumentTypes(*Units,
+                                 SourceCallTypeHint::FormatSyntax::Printf);
+}
+
+// These are source hints only. The absence of other direct callers does
+// not establish an internal ABI, or exclude calls through function pointers.
+ObservedArguments observeDirectArguments(const BinaryImage &Img,
+                                         const std::vector<LowFunc> &Bodies,
+                                         const std::set<va_t> &Targets) {
+  if (Targets.empty() || Img.Arch != Arch::X64 || !Img.isELF() ||
+      Img.ExceptionMetadata.GoModule)
+    return {};
+  size_t Left = ::neverd::limits::pipeline::kSourceCallerScanBytes;
+  for (const auto &S : Img.Segments)
+    if (S.isExecutable()) {
+      if (S.Data.size() > Left)
+        return {};
+      Left -= S.Data.size();
+    }
+  struct Caller {
+    const ExceptionFunction *Owner = nullptr;
+    std::map<va_t, va_t> Sites;
+  };
+  std::map<va_t, Caller> Pending;
+  std::set<va_t> Rejected;
+  size_t Bytes = ::neverd::limits::pipeline::kSourceCallerFrameBytes;
+  for (const auto &Site : findX64DirectBranchSites(Img, Targets)) {
+    const auto *Owner = Img.ExceptionMetadata.findFunction(Site.Opcode);
+    if (!Site.Call || !Owner ||
+        Owner->Encoding != ExceptionEncoding::DwarfFDE ||
+        Owner->ParseStatus != ExceptionParseStatus::Complete ||
+        !Owner->CodeRange.contains(Site.Opcode) ||
+        (Owner->FunctionEntry &&
+         Owner->FunctionEntry != Owner->CodeRange.Begin)) {
+      Rejected.insert(Site.Target);
+      continue;
+    }
+    const auto Range = Owner->CodeRange;
+    auto [It, Fresh] = Pending.try_emplace(Range.Begin);
+    if (Fresh) {
+      if (Pending.size() > ::neverd::limits::pipeline::kSourceCallerFrames ||
+          Range.End - Range.Begin > Bytes ||
+          Img.hasBytePatchIn(Range.Begin, Range.End - Range.Begin))
+        return {};
+      It->second.Owner = Owner;
+      Bytes -= Range.End - Range.Begin;
+    }
+    if (It->second.Owner != Owner ||
+        !It->second.Sites.emplace(Site.Opcode, Site.Target).second)
+      Rejected.insert(Site.Target);
+  }
+  if (Pending.empty())
+    return {};
+  // Do not choose a calling frame from overlapping unwind records.
+  for (const auto &F : Img.ExceptionMetadata.Functions) {
+    auto I = Pending.lower_bound(F.CodeRange.Begin);
+    if (I != Pending.begin() &&
+        std::prev(I)->second.Owner->CodeRange.contains(F.CodeRange.Begin))
+      return {};
+    if (I != Pending.end() && &F != I->second.Owner &&
+        F.CodeRange.contains(I->first))
+      return {};
+  }
+  std::map<va_t, const LowFunc *> Selected;
+  for (const LowFunc &F : Bodies)
+    if (Pending.count(F.Entry) && !Selected.emplace(F.Entry, &F).second)
+      return {};
+  Decoder Dec;
+  if (!Dec.init(Img))
+    return {};
+  Dec.readsWholeFunctions();
+  CFGBuilder Builder;
+  ObservedArguments Result;
+  for (auto &[Owner, Frame] : Pending) {
+    auto &Sites = Frame.Sites;
+    // An encoded displacement can be data inside another instruction.
+    // Require each CALL and target at its real instruction boundary in
+    // the recovered owner. Do not infer operands across basic blocks.
+    const auto Observe = [&](const LowFunc &F) {
+      if (F.AnalysisOnly || !F.hasCompleteInstructionLift())
+        return;
+      for (const auto &B : F.Blocks) {
+        const auto At = Sites.lower_bound(B.StartAddr);
+        if (At == Sites.end() || At->first >= B.EndAddr ||
+            B.StartAddr < Owner || B.EndAddr > Frame.Owner->CodeRange.End)
+          continue;
+        scanBlock(Img, Owner, B, {}, nullptr,
+                  [&](const LowOp &Op, const FamilyConstants &Constants) {
+                    auto Match = Sites.find(Op.Addr);
+                    if (Match == Sites.end() || Op.Opcode != NdOp::CALL ||
+                        !Op.NumInputs || !Op.Inputs[0].isConst() ||
+                        Op.Inputs[0].Offset != Match->second)
+                      return;
+                    auto &Values = Result[Match->second].emplace_back();
+                    for (uint64_t Reg : getTargetRegInfo(Img.Arch).IntParamRegs)
+                      if (auto Key = formatRegister(Img.Arch, Reg))
+                        if (const auto It = Constants.find(*Key);
+                            It != Constants.end() && It->second.size() == 1)
+                          Values.emplace(Reg, *It->second.begin());
+                    Sites.erase(Match);
+                  });
+      }
+    };
+    if (const auto It = Selected.find(Owner); It != Selected.end())
+      Observe(*It->second);
+    else
+      Observe(Builder.buildIntegerFrameProof(Img, Dec, Owner, ""));
+    for (const auto &[Site, Callee] : Sites)
+      Rejected.insert(Callee);
+  }
+  for (va_t Callee : Rejected)
+    Result.erase(Callee);
+  return Result;
+}
 
 void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F) {
   if (F.SkippedSSA || !F.CompleteLiftCoverage || Image.IsRelocatable ||

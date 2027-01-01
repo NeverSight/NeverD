@@ -879,6 +879,14 @@ def check_regulators(arch, spec):
 
 
 RUNTIME_PM_TYPES = ("device", "dev_pm_info", "atomic_t", "rpm_status")
+RUNTIME_PM_POLICY = ("pm_runtime_allow", "pm_runtime_forbid", "pm_runtime_set_autosuspend_delay",
+                     "__pm_runtime_use_autosuspend")
+
+
+def runtime_pm_policy(env):
+    pm = env.get("runtime_pm", {})
+    return ("autosuspend_delay" in pm.get("layout", {}) or
+            any(row["op"] in RUNTIME_PM_POLICY for row in pm.get("transactions", ())))
 
 
 def check_runtime_pm(arch, spec, *, infer=False):
@@ -890,11 +898,12 @@ def check_runtime_pm(arch, spec, *, infer=False):
     last = 0
     if "layout" in spec or not infer:
         layout = spec.get("layout")
-        fields = ("usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error")
+        fields = ("usage_count", "disable_depth", "runtime_status", "last_status", "runtime_error",
+                  "autosuspend_delay")
         if not isinstance(layout, dict) or layout.keys() - set(fields):
             raise ValueError("expected runtime_pm.layout")
         for name in fields:
-            if name == "last_status" and name not in layout:
+            if name in ("last_status", "autosuspend_delay") and name not in layout:
                 continue
             pos = guest_unsigned(layout.get(name))
             if pos is None or pos % 4 or not last < pos <= 65532:
@@ -917,7 +926,19 @@ def check_runtime_pm(arch, spec, *, infer=False):
         usage = guest_unsigned(row.get("usage", 0))
         require(dev is not None and 0 < dev <= address and not dev % 4 and
                 usage is not None and usage <= 0x7fffffff)
-        if op == "pm_runtime_enable":
+        if op in RUNTIME_PM_POLICY:
+            require((infer and "layout" not in spec) or "autosuspend_delay" in spec["layout"])
+            if op in ("pm_runtime_set_autosuspend_delay", "__pm_runtime_use_autosuspend"):
+                allowed.add("defer")
+                require(type(row.get("defer", False)) is bool)
+                if op == "pm_runtime_set_autosuspend_delay":
+                    allowed.add("delay")
+                    delay = row.get("delay")
+                    require(type(delay) is int and -(1 << 31) <= delay < 1 << 31)
+                else:
+                    allowed.add("use")
+                    require(type(row.get("use")) is bool)
+        elif op == "pm_runtime_enable":
             pass
         elif op == "pm_runtime_get_if_in_use":
             require(legacy is not True)
@@ -2804,7 +2825,8 @@ def tty_termios(arch, imports, exports, read_bytes):
     return {"size": 4096, "bytes_hex": data.hex()}
 
 
-def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member=None, work_members=()):
+def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member=None, work_members=(),
+                   pm_policy=False):
     """Check driver layouts, CPU hotplug enumerators and the owner offsets."""
     records = btf_records(types, names)
     layouts = {}
@@ -2881,7 +2903,22 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         if any(m["name"] == "last_status" for m in power["members"]):
             fields["last_status"] = base + offset(power, "last_status", 4, "enum rpm_status", 4)
         fields["runtime_error"] = base + offset(power, "runtime_error", 4, "int32_t", 4)
-        if list(fields.values()) != sorted(set(fields.values())) or fields["runtime_error"] > 65532:
+        if pm_policy:
+            # Android common kernels pack the bits into either a 32-bit
+            # unsigned word or individual bytes of the same storage.
+            for name, bit in (("runtime_auto", 7), ("use_autosuspend", 11)):
+                entries = [m for m in power["members"] if m["name"] == name]
+                if len(entries) != 1:
+                    raise ValueError(f"expected one runtime_pm {name} bitfield")
+                flag = entries[0]
+                style = (flag.get("type"), flag.get("size"), flag.get("offset"))
+                if (flag.get("kind") != "bitfield" or flag.get("bitWidth") != 1 or
+                        flag.get("bitOffset") != start * 8 + bit or
+                        flag.get("storageOffset") != flag.get("offset") or
+                        style not in (("uint32_t", 4, start), ("bool", 1, start + bit // 8))):
+                    raise ValueError(f"unsupported runtime_pm {name} layout")
+            fields["autosuspend_delay"] = base + offset(power, "autosuspend_delay", 4, "int32_t", 4)
+        if list(fields.values()) != sorted(set(fields.values())) or max(fields.values()) > 65532:
             raise ValueError("unsupported runtime_pm field order")
         layouts["runtime_pm"] = fields
 
@@ -4489,7 +4526,8 @@ def prepare(args, cli):
             member = pernet_timer_member(base.get("environment", {}))
             layouts = driver_layouts(types(), names, i386=kernel["arch"] == "x86", pernet_member=member,
                                      mutex_layout=base.get("environment", {}).get("mutex_layout"),
-                                     work_members=delayed_members(base.get("environment", {}))) if names else {}
+                                     work_members=delayed_members(base.get("environment", {})),
+                                     pm_policy=runtime_pm_policy(base.get("environment", {}))) if names else {}
             if "class_create" in layouts:
                 legacy = layouts["class_create"]["class_size"] in (120, 152)
                 records = base["environment"]["driver_registrations"]

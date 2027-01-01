@@ -11,6 +11,7 @@
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -218,6 +219,68 @@ static unsigned next_count(unsigned value) {
     return value;
 }
 )" + executionHarness(Checks);
+}
+
+TEST(HighCIntegerWidths, ADeadFetchStillAddsExactlyOnce) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(Word);
+  auto Body = [&](bool Read, uint64_t Amount) {
+    HighFunc F;
+    F.Name = "increment";
+    F.Params = {{"p", Pointer}};
+    F.ReturnType = Word;
+    MedVar Old;
+    Old.Kind = MedVar::Temp;
+    Old.TheArch = Arch::X64;
+    Old.Id = 12;
+    Old.Size = 8;
+    HighStmt Add;
+    Add.Kind = StmtKind::Assign;
+    Add.Addr = 0x1100;
+    Add.Dst = HighExpr::makeVar(Old, Word);
+    Add.Val = HighExpr::makeBinop(NdOp::ATOMIC_ADD, parameter(0, Pointer),
+                                  HighExpr::makeConst(Amount, 8));
+    Add.Val->Type = Word;
+    Add.Val->MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+    F.Body.push_back(Add);
+    returnValue(F, Read ? HighExpr::makeVar(Old, Word)
+                        : HighExpr::makeConst(0, 8));
+    return F;
+  };
+  auto F = Body(false, 1);
+  ASSERT_TRUE(eliminateHighDeadPhiCopies(F));
+  ASSERT_EQ(F.Body.front().Kind, StmtKind::ExprStmt);
+  EXPECT_EQ(F.Body.front().Addr, 0x1100u);
+  EXPECT_FALSE(F.Body.front().Dst);
+  ASSERT_TRUE(F.Body.front().Val);
+  EXPECT_EQ(F.Body.front().Val->Op, NdOp::ATOMIC_ADD);
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(F));
+  const auto Source = emitFunctions({F});
+  EXPECT_NE(Source.find("lock addq"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("lock xadd"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("\"memory\", \"cc\""), std::string::npos) << Source;
+  auto Live = Body(true, 1);
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Live));
+  EXPECT_NE(emitFunctions({Live}).find("lock xaddq"), std::string::npos);
+  auto Named = Body(false, 1);
+  Named.Body.front().KeepsName = true;
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Named));
+  auto Conditional = Body(false, 1);
+  HighStmt If;
+  If.Kind = StmtKind::If;
+  If.Cond = parameter(0, Pointer);
+  If.Body.push_back(Conditional.Body.back());
+  If.Body.front().RetVal = Conditional.Body.front().Dst;
+  Conditional.Body.insert(Conditional.Body.begin() + 1, std::move(If));
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Conditional));
+  auto Segment = Body(false, 1);
+  Segment.Body.front().Val->MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  ASSERT_TRUE(eliminateHighDeadPhiCopies(Segment));
+  EXPECT_NE(emitFunctions({Segment}).find("lock xaddq %0, %%gs:(%1)"),
+            std::string::npos);
+  auto Large = Body(false, uint64_t{1} << 32);
+  eliminateHighDeadPhiCopies(Large);
+  EXPECT_NE(emitFunctions({Large}).find("lock xaddq"), std::string::npos);
 }
 
 TEST(HighCIntegerWidths, BitsOfADoubleKeepTheirSourceLocations) {

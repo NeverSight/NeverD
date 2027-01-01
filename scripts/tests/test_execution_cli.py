@@ -2378,6 +2378,16 @@ class ExecutionCLI(unittest.TestCase):
 
         self.check_driver_example("Replay bulk regulator calls", "regulators", "0x2C", verify=verify)
 
+    def test_documented_autosuspend_tracks_policy_references(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["runtime_pm"], dict(transactions="0xB", consumed="0xB"))
+            self.assertEqual(report["kernel_calls"]["pm_runtime_set_autosuspend_delay"], "0x3")
+            self.assertEqual(report["kernel_calls"]["__pm_runtime_use_autosuspend"], "0x2")
+            self.assertEqual(report["kernel_calls"]["pm_runtime_forbid"], "0x3")
+            self.assertEqual(report["kernel_calls"]["pm_runtime_allow"], "0x3")
+
+        self.check_driver_example("Replay autosuspend policy", "runtime_pm", "0x2A", verify=verify)
+
     def test_documented_runtime_pm_reads_inline_usage_changes(self):
         def verify(isa, env, report):
             self.assertEqual(report["runtime_pm"], dict(transactions="0xB", consumed="0xB"))

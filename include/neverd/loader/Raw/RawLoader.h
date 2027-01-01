@@ -87,6 +87,13 @@ llvm::StringRef getRawPlatformName(BinaryFormat Format);
 /// "Apple"), empty for none.
 llvm::StringRef getRawPlatformText(BinaryFormat Format);
 
+namespace gba {
+/// ARM reset destination of a linear cartridge. Prefix must include the
+/// header. Check the branch destination against the complete file length.
+std::optional<uint32_t> resetTarget(llvm::ArrayRef<uint8_t> Prefix,
+                                    uint64_t FileBytes);
+} // namespace gba
+
 enum class RawHeader : uint8_t {
   None,
   M68KVectors,

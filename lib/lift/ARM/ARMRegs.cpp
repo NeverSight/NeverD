@@ -11,6 +11,7 @@
 
 #include "neverd/lift/ARM/ARMRegs.h"
 
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/support/ISAEncoding.h"
 
 namespace neverd {
@@ -57,6 +58,20 @@ std::optional<std::pair<va_t, va_t>> armLiteralRead(const cs_insn &Insn,
     return std::make_pair(Begin, Begin + Size);
   }
   return std::nullopt;
+}
+
+std::optional<std::pair<va_t, va_t>>
+armLiteralRange(const cs_insn &Insn, InstructionMode Mode, bool ARM7) {
+  const auto Nominal = armLiteralRead(Insn, Mode);
+  if (!ARM7 || !Nominal)
+    return Nominal;
+  va_t Begin = static_cast<uint32_t>(Nominal->first);
+  unsigned Size = Nominal->second - Nominal->first;
+  if (Insn.id == ARM_INS_LDR || Insn.id == ARM_INS_LDRH)
+    Begin = arm7RotatedLoad(Begin, Size).Address;
+  else if (Insn.id == ARM_INS_LDRSH)
+    Size = arm7SignedHalfwordBytes(Begin);
+  return std::make_pair(Begin, Begin + Size);
 }
 
 RegInfo mapCapstoneReg(arm_reg Reg) {

@@ -502,6 +502,160 @@ makeImportImage(std::vector<uint8_t> Code,
   return Img;
 }
 
+TEST(SysVCallContract, TheMessageAndItsSubstitutionHaveSeparateEvidence) {
+  enum Example {
+    Register,
+    Spill,
+    DifferentFormat,
+    NoOwner,
+    UnknownFormat,
+    Overwritten,
+    Writable,
+    IntegerUse,
+    NoConversion,
+    NullItem,
+    ExtraValue,
+    SplitFrame,
+    HeaderFormat,
+    OtherPrototype
+  };
+  for (Example Kind :
+       {Register, Spill, DifferentFormat, NoOwner, UnknownFormat, Overwritten,
+        Writable, IntegerUse, NoConversion, NullItem, ExtraValue, SplitFrame,
+        HeaderFormat, OtherPrototype}) {
+    SCOPED_TRACE(int(Kind));
+    constexpr va_t Lookup = Text + 0x100;
+    constexpr va_t Print = Text + 0x110;
+    constexpr va_t Literal = Text + 0x1000;
+    const bool Stack = Kind == Spill || Kind == Overwritten;
+    std::vector<uint8_t> Code(0x120, 0xCC);
+    std::vector<uint8_t> Body;
+    auto Emit = [&](std::initializer_list<uint8_t> Bytes) {
+      llvm::append_range(Body, Bytes);
+    };
+    auto Call = [&](va_t Target) {
+      Emit({0xE8});
+      llvm::append_range(Body, rel32(Text + Body.size() + 4, Target));
+    };
+    if (Stack) {
+      Emit({0x55, 0x48, 0x89, 0xE5,         // push rbp; mov rbp, rsp
+            0x48, 0x83, 0xEC, 0x20,         // sub rsp, 32
+            0x48, 0x89, 0x7D, 0xF8,         // mov [rbp - 8], rdi
+            0x48, 0x89, 0x75, 0xE8,         // mov [rbp - 24], rsi
+            0x48, 0x83, 0x7D, 0xF8, 0x00}); // cmp qword [rbp - 8], 0
+    } else {
+      Emit({0x53, 0x48, 0x85, 0xFF}); // push rbx; test rdi, rdi
+    }
+    Emit({0x74, 0});
+    size_t Branch = Body.size() - 1;
+    if (Stack)
+      Emit({0x48, 0x8B, 0x7D, 0xF8}); // mov rdi, [rbp - 8]
+    else
+      Emit({0x48, 0x89, 0xF3}); // mov rbx, rsi
+    Call(Lookup);
+    if (Kind == Overwritten)
+      Emit({0xC6, 0x45, 0xEB, 1}); // mov byte [rbp - 21], 1
+    if (Stack)
+      Emit({0x48, 0x8B, 0x75, 0xE8}); // mov rsi, [rbp - 24]
+    else if (Kind == IntegerUse)
+      Emit({0x48, 0x8D, 0x73, 0x01}); // lea rsi, [rbx + 1]
+    else
+      Emit({0x48, 0x89, 0xDE});           // mov rsi, rbx
+    Emit({0x48, 0x89, 0xC7, 0x31, 0xC0}); // mov rdi, rax; xor eax, eax
+    Call(Print);
+    Body[Branch] = rel8(Branch + 1, Body.size());
+    Emit({static_cast<uint8_t>(Stack ? 0xC9 : 0x5B),
+          0xC3}); // leave or pop rbx; ret
+    put(Code, Text, Body);
+    std::vector<std::pair<va_t, va_t>> Ranges;
+    for (unsigned I = 0; I < 2; ++I) {
+      va_t Caller = Text + 0x80 + I * 0x20;
+      Body.resize(Caller - Text, 0xCC);
+      Emit({0x48, 0x83, 0xEC, 8}); // sub rsp, 8
+      if (!I || Kind != UnknownFormat) {
+        Emit({0x48, 0x8D, 0x3D}); // lea rdi, [rip + message]
+        llvm::append_range(Body,
+                           rel32(Text + Body.size() + 4, Literal + I * 4));
+      }
+      if (Kind == NullItem && I)
+        Emit({0x31, 0xF6}); // xor esi, esi
+      if (Kind == ExtraValue && I)
+        Emit({0xBE, 1, 0, 0, 0}); // mov esi,1
+      Call(Text);
+      Emit({0x48, 0x83, 0xC4, 8, 0xC3}); // add rsp,8; ret
+      Ranges.emplace_back(Caller, Text + Body.size());
+    }
+    put(Code, Text, Body);
+    auto Img = makeImportImage(std::move(Code), {{Text, "display"}},
+                               {{Lookup, "gettext"}, {Print, "printf"}});
+    for (auto [Begin, End] : Ranges) {
+      if (Kind == NoOwner && Begin == Ranges.back().first)
+        continue;
+      auto &EH = Img.ExceptionMetadata.Functions.emplace_back();
+      EH.Encoding = ExceptionEncoding::DwarfFDE;
+      EH.CodeRange = {Begin, End};
+    }
+    if (Kind == SplitFrame) {
+      auto &Other = Img.ExceptionMetadata.Functions.emplace_back();
+      Other.Encoding = ExceptionEncoding::DwarfFDE;
+      Other.CodeRange = {Ranges.back().first - 1, Ranges.back().second};
+    }
+    Img.ExceptionMetadata.rebuildIndex();
+    Segment Messages;
+    Messages.VA = Literal;
+    Messages.Name = ".rodata";
+    Messages.Flags = SegmentFlags::Readable;
+    if (Kind == Writable)
+      Messages.Flags = Messages.Flags | SegmentFlags::Writable;
+    Messages.Data = {
+        '%', 's', 0,
+        0,   '%', static_cast<uint8_t>(Kind == DifferentFormat ? 'd' : 's'),
+        0};
+    if (Kind == NoConversion)
+      Messages.Data[0] = '!';
+    if (Kind == NoConversion || Kind == NullItem || Kind == ExtraValue)
+      Messages.Data[4] = '!';
+    Messages.Size = Messages.FileSz = Messages.Data.size();
+    Img.Segments.push_back(std::move(Messages));
+    class Prototypes final : public NullDebugContext {
+    public:
+      Example Kind = Register;
+      std::optional<FunctionSym>
+      resolvePrototype(llvm::StringRef Name) const override {
+        if (Name != "printf" ||
+            (Kind != HeaderFormat && Kind != OtherPrototype))
+          return std::nullopt;
+        FunctionSym S;
+        S.Name = Name.str();
+        S.ReturnType = NdType::makeInt(4);
+        S.Params = {{"format", NdType::makePtr(NdType::makeInt(1))}};
+        S.IsVariadic = true;
+        S.PrototypeFromHeader = Kind == HeaderFormat;
+        return S;
+      }
+    } Debug;
+    Debug.Kind = Kind;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    auto R = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    const auto &F = R.MedFuncs.front();
+    ASSERT_GE(F.TypedParams.size(), 2u);
+    auto Character = [](const TypeRef &T) {
+      return T && T->Kind == NdTypeKind::Ptr && T->Pointee &&
+             T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1;
+    };
+    if (Kind != Overwritten)
+      EXPECT_TRUE(Character(F.TypedParams[0].Type));
+    EXPECT_EQ(Character(F.TypedParams[1].Type),
+              Kind == Register || Kind == Spill || Kind == NullItem ||
+                  Kind == HeaderFormat);
+  }
+}
+
 TEST(SysVCallContract, LinuxSyscallImportsKeepTheirStackArgumentWhenRead) {
   class Declared final : public NullDebugContext {
     std::optional<FunctionSym>
@@ -3459,6 +3613,71 @@ TEST(SysVCallContract, AVariadicPrologueSpillReadsNoParameter) {
     ASSERT_FALSE(Body.empty()) << Source;
     EXPECT_NE(Body.find("wrapper(arg0)"), std::string::npos) << Body;
     EXPECT_EQ(Body.find("unknown"), std::string::npos) << Body;
+  }
+}
+
+TEST(SysVCallContract, AProbedStackStillHasARegisterSaveArea) {
+  enum class Case { Probe, ClobberAL, OtherStore };
+  for (auto Kind : {Case::Probe, Case::ClobberAL, Case::OtherStore}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const bool Clobber = Kind == Case::ClobberAL;
+    std::vector<uint8_t> Code = {
+        0x4C, 0x8D, 0x9C, 0x24, 0x00, 0xE0, 0xFF, 0xFF, // lea r11, [rsp-0x2000]
+        0x48, 0x81, 0xEC, 0,    0x10, 0,    0,          // page: sub rsp, 0x1000
+        0x48, 0x83, 0x0C, 0x24, 0};                     // or qword [rsp], 0
+    if (Kind == Case::OtherStore)
+      Code[Code.size() - 2] = 0x27; // or qword [rdi], 0 (SIB base rdi)
+    if (Clobber) {
+      Code.push_back(0x31);
+      Code.push_back(0xC0); // xor eax, eax
+    }
+    const std::vector<uint8_t> Tail = {
+        0x4C, 0x39,
+        0xDC,                                 // cmp rsp, r11
+        0x75, uint8_t(Clobber ? 0xED : 0xEF), // jne page
+        0x48, 0x81,
+        0xEC, 0xD8,
+        0,    0,
+        0, // sub rsp, 0xd8
+        0x4C, 0x89,
+        0x44, 0x24,
+        0x40, // mov [rsp+0x40], r8
+        0x4C, 0x89,
+        0x4C, 0x24,
+        0x48,       // mov [rsp+0x48], r9
+        0x84, 0xC0, // test al, al
+        0x74, 0x05, // je done
+        0x0F, 0x29,
+        0x44, 0x24,
+        0x50, // movaps [rsp+0x50], xmm0
+        0x48, 0x89,
+        0xC8, // done: mov rax, rcx
+        0x48, 0x81,
+        0xC4, 0xD8,
+        0x20, 0,
+        0,    0xC3}; // add rsp, 0x20d8; ret
+    llvm::append_range(Code, Tail);
+    const auto Img = makeImportImage(std::move(Code), {{Text, "record"}}, {});
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries = {Text};
+    const auto Result = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Reads = Result.CallEntryReadGPRs.find(Text);
+    ASSERT_NE(Reads, Result.CallEntryReadGPRs.end());
+    EXPECT_EQ(Reads->second[x86reg::RCX / 8], 8);
+    if (Kind != Case::Probe) {
+      EXPECT_FALSE(Result.CallVariadicFrom.count(Text));
+      EXPECT_EQ(Reads->second[x86reg::R9 / 8], 8);
+      continue;
+    }
+    EXPECT_EQ(Reads->second[x86reg::R8 / 8], 0);
+    EXPECT_EQ(Reads->second[x86reg::R9 / 8], 0);
+    EXPECT_EQ(Reads->second[kX64VectorFamilyBase], 0);
+    const auto First = Result.CallVariadicFrom.find(Text);
+    ASSERT_NE(First, Result.CallVariadicFrom.end());
+    EXPECT_EQ(First->second, 4);
   }
 }
 

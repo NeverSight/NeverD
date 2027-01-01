@@ -179,6 +179,45 @@ class LightEntry(unittest.TestCase):
         self.check_thumb_function(image, entry)
         self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
 
+    def test_plain_cartridge(self):
+        # The reset instruction and complete header fit in the probe,
+        # but the branch destination need not. The file name is immaterial.
+        image = self.root / "program blob"
+        body = bytes.fromhex("0700a0e3 1eff2fe1")
+        for start in (0xd0, 0x1800):
+            data = cartridge(bytes(start - 0xd0) + body)
+            data[:4] = (0xea000000 | ((start - 8) // 4)).to_bytes(4, "little")
+            image.write_bytes(data)
+            for flags in ((), ("--func=0x08000000",), ("-o", "out.c")):
+                args = ("fast-decompile", *flags, image)
+                with self.subTest(start=start, flags=flags):
+                    self.assertEqual(self.both(*args)[0], 0)
+                    self.assertTrue(self.alone(*args))
+
+        # Neither a branch outside the real file nor a failed header
+        # checksum is enough evidence to bypass the usual format choice.
+        image.write_bytes(data[:start + 3])
+        self.assertFalse(self.alone("fast-decompile", image))
+        data[0xbd] ^= 1
+        image.write_bytes(data)
+        self.assertFalse(self.alone("fast-decompile", image))
+
+    def test_cartridge_rotates_aligned_words(self):
+        # ldr r0,[pc,#-23] names 0x080000c1. Its bus access stops before
+        # the GPIO port at 0x080000c4, then r0 rotates right by eight.
+        image = self.root / "rotate.gba"
+        data = cartridge(bytes.fromhex("17001fe5 1eff2fe1"))
+        data[0xc0:0xc8] = bytes.fromhex("4c4d4e4f 50515253")
+        image.write_bytes(data)
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"return 0x4c4f4e4d;", text.lower())
+                self.assertNotIn(b"volatile", text)
+
     def test_cartridge_device_accesses_stay_observable(self):
         # Compare two samples, discard a read, or write twice and read
         # back. Each function ends in bx lr and a literal pool word.
@@ -194,6 +233,10 @@ class LightEntry(unittest.TestCase):
             ("01208fe2 12ff2fe1 024b1860 19601868 7047c046", 0x040000a0, 3),
             # Subtract four from the address in the pool.
             ("01208fe2 12ff2fe1 024b043b 18881988 401a7047", 0x04000134, 2),
+            # A masked register offset can change the rotate count while
+            # both ARM reads or both Thumb writes still hit a single port.
+            ("10309fe5 011000e2 010093e7 013093e7 030040e0 1eff2fe1", 0x040000a1, 2),
+            ("01208fe2 12ff2fe1 034b0121 01405a22 58525a52 03207047", 0x080000c4, 2),
             # Ordinary work RAM and the gap between the interrupt words.
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x02000088, 0),
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x03007ffa, 0),
@@ -208,6 +251,59 @@ class LightEntry(unittest.TestCase):
                     self.assertEqual(status, 0)
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
+
+    def test_cartridge_signed_halfword_access(self):
+        image = self.root / "signed.gba"
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            # ARM ldrsh reads 0x81 at 0x080000c1, not the halfword 0xfe81.
+            data = cartridge(bytes.fromhex("f7 01 5f e1 1e ff 2f e1"))
+            data[0xc0:0xc4] = bytes.fromhex("4c 81 fe 55")
+            image.write_bytes(data)
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertRegex(text.lower(), rb"return (-127|0xffffff81);")
+
+            # Thumb ldrsh r0,[r3,r2] with r2 set to zero.
+            body = bytes.fromhex("01208fe2 12ff2fe1 014b0022 985e7047")
+            for address, width in ((0x040000a1, 8), (0x040000a0, 16)):
+                with self.subTest(address=hex(address), args=args):
+                    image.write_bytes(cartridge(body + address.to_bytes(4, "little")))
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0)
+                    self.assertNotIn(b"not-decompiled", text)
+                    reads = [line for line in text.splitlines() if b"volatile" in line]
+                    self.assertEqual(len(reads), 1, text)
+                    self.assertIn(f"int{width}_t".encode(), reads[0])
+                    self.assertIn(hex(address).encode(), reads[0].lower())
+                    self.assertNotIn(b"return;", text)
+
+    def test_cartridge_rounds_only_the_bus_address(self):
+        image = self.root / "align.gba"
+        cases = (
+            # Thumb ldrh at an odd address and ARM strh at the same byte.
+            ("01208fe2 12ff2fe1 014b1888 7047c046", 0x040000a1, 16),
+            ("08309fe5 b000c3e1 0600b0e3 1eff2fe1", 0x040000a1, 16),
+            # str r0,[r3,#2]! accesses the word at r3 and writes r3+2 to r3.
+            ("08309fe5 0200a3e5 0300a0e1 1eff2fe1", 0x040000a0, 32),
+        )
+        for body, base, width in cases:
+            image.write_bytes(cartridge(bytes.fromhex(body) + base.to_bytes(4, "little")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(body=body, args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0)
+                    self.assertNotIn(b"not-decompiled", text)
+                    accesses = [line.lower() for line in text.splitlines() if b"volatile" in line]
+                    self.assertEqual(len(accesses), 1, text)
+                    self.assertIn(b"0x40000a0", accesses[0])
+                    self.assertIn(f"int{width}_t".encode(), accesses[0])
+                    if width == 32:
+                        self.assertIn(b"return 0x40000a2;", text.lower())
 
     def test_cartridge_io_does_not_prove_a_call_target(self):
         # ldr r3, [pc, #-20] reads the GPIO port, then bx r3. The file
@@ -227,6 +323,23 @@ class LightEntry(unittest.TestCase):
                 self.assertNotIn(b"sub_80000d8", text.lower())
                 self.assertNotIn(b"0x80000d9", text.lower())
                 self.assertIn(b"80000c4", text.lower())
+
+    def test_cartridge_rotated_function_pointer(self):
+        # ldr r3,[pc,#-23] loads the word at 0xc0 rotated right by 8.
+        # The byte at 0xc4 is a GPIO register outside the actual read.
+        image = self.root / "rotated.gba"
+        data = cartridge(bytes.fromhex("17 30 1f e5 13 ff 2f e1 07 30 70 47"))
+        data[0xc0:0xc4] = bytes.fromhex("08 d9 00 00")
+        image.write_bytes(data)
+        self.check_thumb_function(image, 0x80000d9)
+        for command in [("fast-decompile",), ("decompile", "--language=c"),
+                        ("decompile", "--language=c", "--llvm")]:
+            with self.subTest(command=command):
+                status, text, _, _ = self.both(*command, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"sub_80000d8", text.lower())
+                self.assertNotIn(b"not-decompiled", text.lower())
+                self.assertNotIn(b"is left out", text.lower())
 
     def test_discovered_thumb_function_pointer(self):
         # ARM reset code loads a Thumb pointer from a literal pool and

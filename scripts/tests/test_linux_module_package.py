@@ -707,6 +707,54 @@ class LinuxModulePackageTests(unittest.TestCase):
         with patch.object(cli, "module_records", return_value=records):
             self.load_command(*args, failure="expected I2C alias")
 
+    def test_builtin_aliases_are_separate_from_loadable_drivers(self):
+        data = (b"xhci_plat_hcd.alias=platform:xhci-hcd\0xhci_plat_hcd.file=drivers/usb/host/xhci-plat-hcd\0"
+                b"xhci_plat_hcd.firmware=vendor/usb.bin\0debugfs.alias=fs-debugfs\0")
+        self.archive([("lib/modules/modules.builtin.modinfo", data),
+                      ("lib/modules/modules.alias", b"alias platform:xhci-hcd other\n"),
+                      ("lib/modules/xhci-plat-hcd.ko", b"not a valid module")])
+        query = ["--modalias", "platform:xhci-hcd"]
+        providers = self.match_package(*query)["aliases"][0]["candidates"]
+        self.assertEqual(providers, [dict(name="other", aliases=["platform:xhci-hcd"], package_matches=0)])
+        result = self.match_package("--package-builtin", *query)
+        self.assertEqual(result.pop("package_builtin"), "modules.builtin.modinfo")
+        self.assertEqual(result["aliases"][0]["candidates"],
+                         [dict(name="xhci_plat_hcd", aliases=["platform:xhci-hcd"], builtin=True,
+                               module_files=["drivers/usb/host/xhci-plat-hcd"], firmware=["vendor/usb.bin"])])
+        local = self.root / "modules.builtin.modinfo"
+        local.write_bytes(data)
+        argv = ["match_linux_drivers.py", "--builtin-modinfo", str(local), "--neverd", "missing", *query]
+        out = io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(out):
+            self.assertEqual(match.main(), 0)
+        self.assertEqual(result, json.loads(out.getvalue()))
+        requests = self.match_package("--package-builtin", "--request-name", "fs-debugfs",
+                                      "--request-name", "xhci-plat-hcd", "--request-name", "other")["requests"]
+        self.assertEqual(requests[0]["candidates"][0]["name"], "debugfs")
+        self.assertTrue(requests[1]["candidates"][0]["by_name"])
+        self.assertEqual(requests[2]["candidates"], [])
+        self.assertFalse(self.stage.exists())
+
+    def test_builtin_metadata_stays_in_the_chosen_release(self):
+        a = "lib/modules/a/modules.builtin.modinfo"
+        b = "lib/modules/b/modules.builtin.modinfo"
+        data = b"display.alias=platform:display\0"
+        query = ["--modalias", "platform:display"]
+        self.archive([(a, b"other.alias=platform:display\0"), (b, data)])
+        self.match_package("--package-builtin", *query, failure="expected one modules.builtin.modinfo")
+        result = self.match_package("--package-builtin", "b/modules.builtin.modinfo", *query)
+        self.assertEqual(result["package_builtin"], "b/modules.builtin.modinfo")
+        self.assertEqual(result["aliases"][0]["candidates"],
+                         [dict(name="display", aliases=["platform:display"], builtin=True, module_files=[], firmware=[])])
+        self.match_package("--package-builtin", "x", *query, failure="missing modules.builtin.modinfo")
+        self.archive([(a, data), (a, data)])
+        self.match_package("--package-builtin", *query, failure="duplicate modules.builtin.modinfo")
+        self.archive([(a, b"missing prefix\0")])
+        self.match_package("--package-builtin", *query, failure="invalid module-prefixed")
+        with patch.object(match, "MAX_INDEX", 1):
+            self.match_package("--package-builtin", *query, failure="oversized module archive file")
+        self.assertFalse(self.stage.exists())
+
     def test_matching_a_package_counts_missing_and_ambiguous_files_without_loading_modules(self):
         aliases = (b"alias platform:demo driver-a\nalias platform:demo driver-b\n"
                    b"alias platform:demo driver-c\n")

@@ -15,6 +15,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-arm-value"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -100,6 +101,38 @@ llvm::Value *MedLLVMEmitter::emitARMIntrinsicValue(const MedOp &Op,
             llvm::FunctionType::get(Builder.getInt32Ty(), false), Asm,
             "=r,~{memory}", /*hasSideEffects=*/true),
         {}, "status.register");
+  }
+  if (IC == I::Arm7Ldrsh) {
+    if (!arm7LdrshMedShapeIsValid(Op))
+      throw std::runtime_error("invalid ARM7TDMI signed halfword load");
+    auto *Address = getVar(Op.Inputs[1], Builder);
+    auto *Ptr = Builder.CreateIntToPtr(Address, Builder.getPtrTy());
+    const auto Load = [&](unsigned Bytes) {
+      auto *Read = Builder.CreateLoad(sizeToType(Bytes), Ptr, "ldrsh");
+      Read->setVolatile(true);
+      return Builder.CreateSExt(Read, Builder.getInt32Ty());
+    };
+    if (const auto *At = llvm::dyn_cast<llvm::ConstantInt>(Address))
+      return Load(arm7SignedHalfwordBytes(At->getZExtValue()));
+
+    // A select over two loads would already have read the other width.
+    auto *F = Builder.GetInsertBlock()->getParent();
+    auto *Odd = llvm::BasicBlock::Create(*Ctx, "ldrsh.odd", F);
+    auto *Even = llvm::BasicBlock::Create(*Ctx, "ldrsh.even", F);
+    auto *Next = llvm::BasicBlock::Create(*Ctx, "ldrsh.next", F);
+    Builder.CreateCondBr(Builder.CreateTrunc(Address, Builder.getInt1Ty()), Odd,
+                         Even);
+    Builder.SetInsertPoint(Odd);
+    auto *Byte = Load(1);
+    Builder.CreateBr(Next);
+    Builder.SetInsertPoint(Even);
+    auto *Half = Load(2);
+    Builder.CreateBr(Next);
+    Builder.SetInsertPoint(Next);
+    auto *Result = Builder.CreatePHI(Builder.getInt32Ty(), 2, "signed.load");
+    Result->addIncoming(Byte, Odd);
+    Result->addIncoming(Half, Even);
+    return Result;
   }
   // The thread pointer __aeabi_read_tp returns, as LLVM reads it for the
   // target (an MRC, or that call where the core has no TPIDRURO).

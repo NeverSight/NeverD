@@ -754,10 +754,14 @@ complete guest exception or nonlocal continuation ABI.
 
 `X86AtomicRmw.h` owns native scalar XCHG and locked ADD widths, segments,
 assembly and operand constraints; the exchange header retains its existing
-entry point. LLVM and both C routes preserve one native XCHG or LOCK XADD,
-including unused old values. An arbitrary decoded address does not justify
-LLVM's natural-alignment promise, and an unaligned library-call expansion
-changes the original transaction. ADD declares its flags clobber. Both C
+entry point. LLVM and both C routes preserve one native transaction. Use
+XCHG or LOCK XADD when the old value is read. For a discarded fetch-add
+in ordinary memory, HighC can use LOCK ADD with an immediate that fits
+the instruction exactly. A segment override, a return-slot address or a
+value requiring truncation keeps the register form. An arbitrary decoded
+address does not justify LLVM's natural-alignment promise, and an unaligned
+library-call expansion changes the original transaction. ADD declares its
+flags clobber. Both C
 routes share one renderer; LLVMC validates owned assembly before normalization,
 including dead calls. Generic LLVM atomics and non-x86 emission keep their
 existing contracts. Completion tests do not qualify contention or hardware
@@ -7771,6 +7775,13 @@ Require a complete, undeclared integer candidate and a guard value
 at every normal return. An unknown exit, a byte patch or a different
 return value prevents the proof. It applies only to the forwarding
 transfer, not to ordinary calls, and adds no function to the selection.
+
+On that same route, a function returning the result of a single imported
+routine on every path can inherit its declared 32-bit integer result.
+The return register is wider than the value it carries. Require direct
+tail transfers to the same registered stub, complete coverage, no local
+definition behind that stub and no selected caller. A declaration or
+an established width of the forwarding function takes precedence.
 
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine
@@ -17695,9 +17706,12 @@ through its writes: a number, another flag or its negation, a comparison that
 is tested elsewhere. A comparison saved in a boolean stands for its operands
 only until one of them is written. A PHI copy is removed only when its scalar
 value is dead in every feasible context. Calls, loads, and stores keep their
-observable behavior; source labels survive removal. Adjacent byte slices of
-the same local are simplified in HighIR before this analysis, preserving their
-result type. This identity does not merge independent loads or calls.
+observable behavior; source labels survive removal. The same liveness
+proof can drop a temporary holding the unread old value of a fetch-add.
+Its address and addend remain live and the update still runs exactly once.
+Adjacent byte slices of the same local are simplified in HighIR before this
+analysis, preserving their result type. This identity does not merge
+independent loads or calls.
 Repeated single-bit tests also share a fact: `x & 2` and `(x >> 1) & 1`
 observe the same original bit when their integer widths agree. Narrowing,
 promoted byte operands and sign-extension bits do not establish this identity.
@@ -18933,6 +18947,12 @@ or a register-offset store of a frame address keeps the spills. A function whose
 whose unknown values still fail where it stores them. Windows ARM64 passes
 floating varargs in integer registers and Apple's arm64 every vararg on the
 stack; neither saves a vector register for va_arg.
+
+On System V x86-64 a stack probe can separate the entry from the test
+of AL and the argument spills. Follow a single-entry page loop only when
+its exit proves a fixed lower stack address and the loop preserves the
+argument registers and AL. Start slot tracking afresh at the exit. The
+ordinary register analysis still observes the probe itself.
 
 A call to a variadic routine of the image passes zero for each save-area
 register its caller does not set, as va_arg reads no more arguments than a
@@ -27256,6 +27276,13 @@ entry, operation or transfer between them keeps separate statements. A
 comparison of two names is short even when an integer cast is needed.
 Keep the casts in the output.
 
+When exclusive paths return the same final call on the same object,
+HighIR can put their work in separate arms and keep one call after
+the join. Compare the argument, the operation on the result and its
+returned view, including the low word of a wider register. Do not
+merge distinct arguments, unwind paths or independently entered tails.
+The shared expression must not identify just one of two call sites.
+
 In a retry loop a sentinel test can also guard a predicate call. When
 both failures reach the same break, HighC keeps the argument read, the
 call and the second comparison in order on the right of `&&`. A visible
@@ -33055,6 +33082,12 @@ the signed maximum. The selection must test the same sum against zero
 and each input using signed comparisons. This affects the displayed
 signature of the leaf alone. An image edit disables this inference.
 
+Fast preserves whether a BTF parameter points directly to a struct or
+union, including through qualifiers and typedefs. A load of one width
+at offset zero can read just the first field. In that case the parameter
+remains an opaque pointer and the access carries the load type. This
+does not establish a record layout or extend to a pointer to a pointer.
+
 An unaliased public caller with a declaration can corroborate a local
 definition when parameters point to the same complete named BTF record.
 If the positions differ, also require the same nonempty parameter name
@@ -33491,6 +33524,13 @@ declaration supplies no CFI group evidence. When the header fills a missing
 declaration, Fast can use the narrow argument widths at that loop's
 verified indirect call. The same W-register copies at an unrelated
 indirect call still require all 32 bits.
+
+When an Android 12 module or header supplies a missing declaration,
+a local `.cfi_jt` slot can share it without a type group. Require an
+unchanged, complete branch slot with a single local spelling, a single
+matching strong target and no competing slot for the same body. An
+existing declaration at either address takes precedence. Resolve the
+alias after group inference so it cannot justify a second declaration.
 
 With BTF, an iterator can already have its own declaration. For a narrow
 parameter passed to an indirect callback, prove the callback site from

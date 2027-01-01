@@ -709,6 +709,22 @@ TEST_P(LinuxPIDFDProcess, MemFDSealsAndAllocationFollowTheGuestPage) {
   }
 }
 
+TEST_P(LinuxPIDFDProcess, OpenAt2UsesTheGuestRootAndStrictArguments) {
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (auto K :
+       {AndroidGKIKernel::Android12_5_10, AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    for (const char *Opt : {"O0", "O2"}) {
+      SCOPED_TRACE(Opt);
+      auto R = run(K == AndroidGKIKernel::Android17_6_18 ? 'H' : 'h', Opt, 0,
+                   "truncate");
+      ASSERT_EQ(R.Stop, ProcessStopReason::Exited) << R.Diagnostic;
+      EXPECT_EQ(R.ExitStatus, 0u);
+    }
+  }
+}
+
 TEST_P(LinuxPIDFDProcess, OrdinaryOpenFlagsPreserveLookupErrors) {
   Options.LinuxFiles = fileWriteTestInput();
   Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};

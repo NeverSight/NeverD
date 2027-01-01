@@ -6146,6 +6146,63 @@ void LinuxKernelExecution::checkRuntimePM() {
     EXPECT_EQ(read32le(Bytes.data() + 16), 0u);
     EXPECT_EQ(read32le(Bytes.data() + 20), 0u);
   }
+  const std::string Extended =
+      R"({"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24})";
+  const std::string Policy = R"(
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+    {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+    {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+    {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+    {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+    {"op":"pm_runtime_allow","device":"0x60000000","usage":1})";
+  for (auto File : {"runtime_pm-O0.ko", "runtime_pm-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, Policy, Extended, "guest_autosuspend");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *State = Root.getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0xB");
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 28));
+    EXPECT_EQ(read32le(Bytes.data() + 8), 0xa5a50080u);
+    EXPECT_EQ(read32le(Bytes.data() + 24), 25u);
+  }
+  for (
+      const auto *Row :
+      {R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":24,"defer":true})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":24,"usage":1})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Extended,
+                        "guest_autosuspend_step", R"("0x60000000",0,24)");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    auto Bytes = llvm::cantFail(Scene->Run->readMemory(0x60000000, 28));
+    EXPECT_EQ(Bytes, std::vector<uint8_t>(28));
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("runtime_pm");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"), "0x0");
+  }
+  for (
+      const auto *Row :
+      {R"({"op":"pm_runtime_set_autosuspend_delay","device":4,"delay":2147483648})",
+       R"({"op":"pm_runtime_set_autosuspend_delay","device":4,"delay":-2147483649})",
+       R"({"op":"__pm_runtime_use_autosuspend","device":4,"use":1})",
+       R"({"op":"pm_runtime_forbid","device":4,"defer":true})"}) {
+    auto Scene = Create("runtime_pm-O2.ko", Row, Extended);
+    ASSERT_FALSE(bool(Scene)) << Row;
+    llvm::consumeError(Scene.takeError());
+  }
   const std::string Prefix =
       R"({"op":"__pm_runtime_resume","device":"0x60000000",)";
   struct ResumeCase {
@@ -6182,6 +6239,7 @@ void LinuxKernelExecution::checkRuntimePM() {
           Prefix + R"("flags":1,"errno":5,"latch_error":true})",
           Prefix + R"("flags":4,"defer":true})",
           R"({"op":"__pm_runtime_suspend","device":0,"flags":0})",
+          R"({"op":"pm_runtime_allow","device":4})",
           R"({"op":"pm_runtime_get_if_active","device":4})",
           R"({"op":"pm_runtime_get_if_active","device":4,"ignore_usage_count":false},
               {"op":"pm_runtime_get_if_in_use","device":4})",

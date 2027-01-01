@@ -900,6 +900,131 @@ TEST_P(LinuxFileNamespace, CreationQuerySurvivesNameLossAndDescriptorReuse) {
   EXPECT_NE(Report.Diagnostic.find("open history"), std::string::npos);
 }
 
+TEST_P(LinuxFileNamespace, OpenAt2ChecksSizedArgumentsBeforeNames) {
+  using namespace linux_model;
+  constexpr uint64_t H = Base + 4096;
+  auto Request = [&](uint64_t At, uint64_t Size, uint64_t Name = 1) {
+    return call(ServiceKind::OpenAt2, uint64_t(-100), Name, At, Size);
+  };
+  auto Store = [&](uint64_t Flags, uint64_t Mode, uint64_t Resolve) {
+    llvm::cantFail(cpu().writeInteger(H, Flags, 8));
+    llvm::cantFail(cpu().writeInteger(H + 8, Mode, 8));
+    llvm::cantFail(cpu().writeInteger(H + 16, Resolve, 8));
+  };
+  EXPECT_EQ(Request(0, 23), uint64_t(-22));
+  EXPECT_EQ(Request(0, 4097), uint64_t(-7));
+  EXPECT_EQ(Request(UINT64_MAX - 8, 24), uint64_t(-14));
+  EXPECT_EQ(Request(H + 4096 - 23, 24), uint64_t(-14));
+  EXPECT_EQ(Request(H + 4096 - 24, 25), uint64_t(-14));
+  Store(0, 0, 0);
+  llvm::cantFail(cpu().writeInteger(H + 4095, 1, 1));
+  EXPECT_EQ(Request(H, 4096), uint64_t(-7));
+  EXPECT_EQ(Request(H, 4095), uint64_t(-14));
+  llvm::cantFail(cpu().writeInteger(H + 4095, 0, 1));
+  path("/files/data");
+  EXPECT_EQ(Request(H, 4096, Base), 3u);
+  EXPECT_EQ(Request(H + 4096 - 24, 24, Base), 4u);
+  Store(0, 0, 1ULL << 32);
+  EXPECT_EQ(Request(H, 24), uint64_t(-22));
+  Store(OpenCreate, 010000, 0);
+  EXPECT_EQ(Request(H, 24), uint64_t(-22));
+  Store(OpenPathOnly | OpenNonBlock, 0, 0);
+  EXPECT_EQ(Request(H, 24), uint64_t(-22));
+  Store(OpenTruncate, 0, 32);
+  EXPECT_EQ(Request(H, 24), uint64_t(-11));
+  const auto Directory = GetParam() == GuestArchitecture::AArch64
+                             ? OpenDirectoryARM64
+                             : OpenDirectoryX64;
+  Store(Directory | OpenCreate, 0, 0);
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android14_6_1;
+  EXPECT_EQ(Request(H, 24), uint64_t(-22));
+  Store(0, 0, 0);
+  EXPECT_EQ(Request(H, 24, Base), 5u);
+}
+
+TEST_P(LinuxFileNamespace, OpenAt2WalksCatalogueLinksWithinTheSelectedRoot) {
+  using namespace linux_model;
+  auto &F = *Options.LinuxFiles;
+  F.WorkingDirectory = "/empty";
+  F.Files["/data"] = {'o'};
+  auto Link = [&](const std::string &Name, llvm::StringRef Target) {
+    F.SymbolicLinks["/files/" + Name] =
+        std::vector<uint8_t>(Target.begin(), Target.end());
+  };
+  Link("absolute", "/data");
+  Link("relative", "data");
+  Link("loop", "loop");
+  Link("dot", ".");
+  Link("parent", "../data");
+  Link("missing", "unknown/../data");
+  for (unsigned I = 0; I <= 40; ++I)
+    Link(std::to_string(I), I == 40 ? "data" : std::to_string(I + 1));
+  Kernel = std::make_unique<LinuxServices>(cpu(), Layout, Base + 8192, Options,
+                                           Report);
+  const auto Dir = open("/files", OpenPathOnly);
+  ASSERT_EQ(Dir, 3u);
+  auto Request = [&](const char *Name, uint64_t Resolve, uint32_t Flags = 0) {
+    path(Name);
+    llvm::cantFail(cpu().writeInteger(Base + 512, Flags, 8));
+    llvm::cantFail(cpu().writeInteger(Base + 520, 0, 8));
+    llvm::cantFail(cpu().writeInteger(Base + 528, Resolve, 8));
+    return call(ServiceKind::OpenAt2, Dir, Base, Base + 512, 24);
+  };
+  constexpr uint64_t NoXDev = 1, NoMagic = 2, NoLinks = 4, Beneath = 8,
+                     InRoot = 16, Cached = 32;
+  EXPECT_EQ(Request("/files/data", Beneath), uint64_t(-18));
+  EXPECT_EQ(Request("absolute", Beneath), uint64_t(-18));
+  EXPECT_EQ(Request("parent", Beneath), uint64_t(-18));
+  EXPECT_EQ(Request("missing", InRoot), uint64_t(-2));
+  EXPECT_EQ(Request("relative/..", InRoot), uint64_t(-20));
+  EXPECT_EQ(Request("dot/data", NoLinks), uint64_t(-40));
+  EXPECT_EQ(Request("loop", 0), uint64_t(-40));
+  EXPECT_EQ(Request("0", 0), uint64_t(-40));
+  EXPECT_EQ(Request("/proc/self/fd/3", NoXDev), uint64_t(-18));
+  EXPECT_EQ(Request("/proc/self/fd/3", NoMagic), uint64_t(-40));
+  EXPECT_EQ(Request("absent", Cached), uint64_t(-11));
+  EXPECT_EQ(Request("absent/", 0, OpenCreate), uint64_t(-21));
+  EXPECT_EQ(Request("relative/", NoLinks, OpenCreate), uint64_t(-21));
+  EXPECT_EQ(Request("absent/new/", 0, OpenCreate), uint64_t(-2));
+  EXPECT_EQ(Request("data/new/", 0, OpenCreate), uint64_t(-20));
+  EXPECT_EQ(Request("./", 0, OpenCreate | OpenExclusive), uint64_t(-17));
+  auto ExpectFirst = [&](const char *Name, uint64_t Scope, uint8_t Byte) {
+    SCOPED_TRACE(Name);
+    auto FD = Request(Name, Scope);
+    ASSERT_EQ(FD, 4u);
+    ASSERT_EQ(call(ServiceKind::Read, *FD, Base + 2048, 1), 1u);
+    EXPECT_EQ(bytes(Base + 2048, 1)[0], Byte);
+    EXPECT_EQ(call(ServiceKind::Close, *FD), 0u);
+  };
+  ExpectFirst("1", Beneath, 'a');
+  ExpectFirst("dot/relative", NoMagic, 'a');
+  ExpectFirst("parent", InRoot, 'a');
+  ExpectFirst("parent", 0, 'o');
+  ExpectFirst("absolute", 0, 'o');
+  ExpectFirst("absolute", InRoot, 'a');
+  ExpectFirst("/data", InRoot | Cached, 'a');
+  ExpectFirst("data", NoLinks | Beneath, 'a');
+
+  F.DynamicProc = LinuxProcOptions{"fixture", 12};
+  const bool ARM = GetParam() == GuestArchitecture::AArch64;
+  const auto NoFollow = ARM ? OpenNoFollowARM64 : OpenNoFollowX64;
+  const auto Directory = ARM ? OpenDirectoryARM64 : OpenDirectoryX64;
+  for (const auto *Name : {"/proc/self", "/proc/thread-self"}) {
+    SCOPED_TRACE(Name);
+    EXPECT_EQ(Request(Name, 0, NoFollow), uint64_t(-40));
+    EXPECT_EQ(Request(Name, NoLinks, NoFollow | Directory), uint64_t(-20));
+    auto LinkFD = Request(Name, NoLinks, NoFollow | OpenPathOnly);
+    ASSERT_EQ(LinkFD, 4u);
+    auto N =
+        call(ServiceKind::ReadlinkAt, uint64_t(-100), Base, Base + 128, 64);
+    ASSERT_TRUE(N && *N > 0 && *N <= 64);
+    path("");
+    ASSERT_EQ(call(ServiceKind::ReadlinkAt, *LinkFD, Base, Base + 256, 64), N);
+    EXPECT_EQ(bytes(Base + 128, *N), bytes(Base + 256, *N));
+    EXPECT_EQ(call(ServiceKind::Close, *LinkFD), 0u);
+  }
+}
+
 TEST_P(LinuxFileNamespace, MemFDRequiresPositiveBoundedReservations) {
   auto &F = *Options.LinuxFiles;
   path("test");

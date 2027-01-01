@@ -8,8 +8,10 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/Raw/RawLoader.h"
 
+#include "llvm/ADT/bit.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MemoryBuffer.h"
 
@@ -48,6 +50,102 @@ llvm::Expected<BinaryImage> loadCartridge(llvm::ArrayRef<uint8_t> Bytes) {
       {llvm::StringRef(reinterpret_cast<const char *>(Bytes.data()),
                        Bytes.size()),
        "homebrew.bin"});
+}
+
+TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Check = [&](bool Rotate) {
+    constexpr uint8_t Bytes[] = {0x00, 0x00, 0x91, 0xe5}; // ldr r0,[r1]
+    DecodedInsn Insn{};
+    ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Image->Entry, Insn), 4);
+    std::vector<LowOp> Ops;
+    Dec.liftToLow(Insn, Ops);
+    unsigned Loads = 0;
+    bool Right = false;
+    for (const auto &Op : Ops) {
+      Loads += Op.Opcode == NdOp::LOAD;
+      Right |= Op.Opcode == NdOp::INT_RIGHT;
+    }
+    EXPECT_EQ(Loads, 1u);
+    EXPECT_EQ(Right, Rotate);
+  };
+  Check(true);
+  for (bool Cartridge : {false, true}) {
+    Image->ARMGameBoyAdvance = Cartridge;
+    ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
+    Check(Cartridge);
+  }
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::ARM));
+  Check(false);
+}
+
+TEST(GameBoyAdvancePipeline, LiteralRangeCoversOnlyTheBusBytes) {
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::ARM, InstructionMode::ARM));
+  const auto Check = [&](uint32_t Word, unsigned Nominal, unsigned Size,
+                         unsigned First, unsigned Width) {
+    SCOPED_TRACE(Word);
+    uint8_t Bytes[sizeof(Word)];
+    llvm::support::endian::write32le(Bytes, Word);
+    DecodedInsn Insn{};
+    ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Base + 0xd0, Insn), 4);
+    ASSERT_NE(Insn.Raw, nullptr);
+    for (bool ARM7 : {false, true}) {
+      const auto Read = armLiteralRange(*Insn.Raw, Dec.currentMode(), ARM7);
+      ASSERT_TRUE(Read.has_value());
+      EXPECT_EQ(Read->first, Base + (ARM7 ? First : Nominal));
+      EXPECT_EQ(Read->second - Read->first, ARM7 ? Width : Size);
+    }
+  };
+  Check(0xe51f3017, 0xc1, 4, 0xc0, 4); // ldr r3,[pc,#-23]
+  Check(0xe15f01b7, 0xc1, 2, 0xc0, 2); // ldrh r0,[pc,#-23]
+  Check(0xe15f01f7, 0xc1, 2, 0xc1, 1); // ldrsh r0,[pc,#-23]
+  Check(0xe15f01f6, 0xc2, 2, 0xc2, 2); // ldrsh r0,[pc,#-22]
+  Check(0xe55f0017, 0xc1, 1, 0xc1, 1); // ldrb r0,[pc,#-23]
+}
+
+TEST(GameBoyAdvancePipeline, ExchangeUsesTheRotatedWordOfTheBusRead) {
+  // The aligned word contains the Thumb pointer rotated to the left.
+  // Reading four consecutive bytes from the encoded address is wrong.
+  for (uint32_t Pool : {0xc0u, 0xc4u, 0xc8u, 0xdcu}) {
+    for (unsigned Lane : {1u, 2u, 3u}) {
+      SCOPED_TRACE(Pool);
+      SCOPED_TRACE(Lane);
+      const uint32_t Effective = Pool + Lane;
+      const uint32_t Load = Effective < 0xd8 ? 0xe51f3000 + (0xd8 - Effective)
+                                             : 0xe59f3000 + (Effective - 0xd8);
+      auto Bytes = exchange(Load);
+      const uint32_t Pointer = Base + 0xe1;
+      llvm::support::endian::write32le(Bytes.data() + Pool,
+                                       llvm::rotl(Pointer, Lane * 8));
+      auto Image = loadCartridge(Bytes);
+      ASSERT_TRUE(static_cast<bool>(Image))
+          << llvm::toString(Image.takeError());
+      // The cartridge may supply live GPIO data at either of these words.
+      const bool Fixed = Pool != 0xc4 && Pool != 0xc8;
+      EXPECT_EQ(Image->ARMVeneerTargets.count(Base + 0xe0), Fixed);
+      EXPECT_FALSE(Image->instructionModeAt(Base + Pool));
+      if (Fixed)
+        EXPECT_EQ(Image->instructionModeAt(Base + 0xe0),
+                  InstructionMode::Thumb);
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(*Image));
+      CFGBuilder Builder;
+      const std::set<va_t> Entries{Base, Base + 0xe0};
+      Builder.setKnownFuncEntries(&Entries);
+      const auto F = Builder.build(*Image, Dec, Image->Entry);
+      bool Direct = false;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Addr == Base + 0xd4)
+            Direct |=
+                Op.Inputs[0].isConst() && Op.Inputs[0].Offset == Base + 0xe0;
+      EXPECT_EQ(Direct, Fixed);
+    }
+  }
 }
 
 TEST(GameBoyAdvancePipeline, ExchangeNeedsASameBlockConstant) {
@@ -191,6 +289,7 @@ TEST(GameBoyAdvancePipeline, ArmLinkedExchangeRequiresUnbrokenDefinitions) {
   constexpr uint32_t Move = 0xe1a00000; // mov r0,r0
   const Case Cases[] = {
       {Move, Load, Link, Jump, true},
+      {Move, Load + 1, Link, Jump, true},    // rotate the aligned word by 8
       {Move, 0xe28f3015, Link, Jump, true},  // adr r3,0x080000f5
       {Move, Load, 0x11a0e00f, Jump, false}, // movne lr,pc
       {Move, Load, 0xe1a0e002, Jump, false}, // mov lr,r2
@@ -215,7 +314,8 @@ TEST(GameBoyAdvancePipeline, ArmLinkedExchangeRequiresUnbrokenDefinitions) {
     Put(0xe4, 0xe2800003); // add r0,r0,#3
     Put(0xe8, 0xe8bd4010); // pop {r4,lr}
     Put(0xec, 0xe12fff1e); // bx lr
-    Put(0xf0, Base + 0xf5);
+    Put(0xf0, C.Load == Load + 1 ? llvm::rotl(uint32_t(Base + 0xf5), 8)
+                                 : Base + 0xf5);
     Put(0xf4, 0x47703007); // Thumb adds r0,#7; bx lr
     auto Image = loadCartridge(Bytes);
     ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
