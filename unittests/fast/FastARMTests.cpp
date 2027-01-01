@@ -467,6 +467,18 @@ TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
   EXPECT_NE(GBA.find("volatile uint32_t"), std::string::npos) << GBA;
 }
 
+TEST(FastARM, AVariableLaneKeepsEachDeviceRead) {
+  // r1 = r0 & 1. Both r3+0 and r3+1 lie in the word at 0x040000a0.
+  auto Image = armWordsImage({0xe59f3010, 0xe2001001, 0xe7930001, 0xe7933001,
+                              0xe0400003, 0xe12fff1e, 0x040000a1},
+                             BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "diff"}});
+  EXPECT_EQ(llvm::StringRef(Text).count("volatile uint32_t"), 2u) << Text;
+  EXPECT_EQ(llvm::StringRef(Text).count("0x40000A0"), 2u) << Text;
+  EXPECT_EQ(Text.find("return 0;"), std::string::npos) << Text;
+}
+
 TEST(FastARM, SignedHalfwordUsesOneByteAtAnOddAddress) {
   const auto Read = [](uint32_t Port) {
     auto Image = armWordsImage({0xe59f3004, 0xe1d300f0, 0xe12fff1e, Port},

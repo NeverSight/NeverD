@@ -210,6 +210,10 @@ class LightEntry(unittest.TestCase):
             ("01208fe2 12ff2fe1 024b1860 19601868 7047c046", 0x040000a0, 3),
             # Subtract four from the address in the pool.
             ("01208fe2 12ff2fe1 024b043b 18881988 401a7047", 0x04000134, 2),
+            # A masked register offset can change the rotate count while
+            # both ARM reads or both Thumb writes still hit a single port.
+            ("10309fe5 011000e2 010093e7 013093e7 030040e0 1eff2fe1", 0x040000a1, 2),
+            ("01208fe2 12ff2fe1 034b0121 01405a22 58525a52 03207047", 0x080000c4, 2),
             # Ordinary work RAM and the gap between the interrupt words.
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x02000088, 0),
             ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x03007ffa, 0),
