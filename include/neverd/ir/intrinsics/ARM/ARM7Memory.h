@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Access width of an ARM7TDMI signed halfword load.
+/// Bus addresses, widths and rotations of ARM7TDMI loads.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -15,6 +15,18 @@
 #include <cstdint>
 
 namespace neverd {
+
+struct ARM7RotatedLoad {
+  uint32_t Address;
+  unsigned Rotate;
+};
+
+/// LDR and LDRH read one aligned word or halfword, then rotate the
+/// zero-extended value right according to the original byte address.
+constexpr ARM7RotatedLoad arm7RotatedLoad(uint32_t Address, unsigned Bytes) {
+  const uint32_t Offset = Address & (Bytes - 1);
+  return {Address - Offset, Offset * 8};
+}
 
 /// LDRSH on the ARM7TDMI reads a signed byte at an odd address. Both
 /// addresses name the first byte of the actual access, including on a device.

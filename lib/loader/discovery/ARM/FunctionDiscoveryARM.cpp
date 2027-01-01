@@ -13,6 +13,7 @@
 #include "../FunctionDiscoveryDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -172,6 +173,26 @@ struct ControlStep {
 /// exit_group.  Neither returns.
 bool isExitSyscall(uint32_t Number) { return Number == 1 || Number == 248; }
 
+// A cartridge LDR can name any byte of the aligned word. Test immutability
+// at the address actually read, before interpreting its value as code.
+std::optional<uint32_t> literalWord(const BinaryImage &Img, va_t Address,
+                                    bool RequireFixed) {
+  unsigned Rotate = 0;
+  if (Img.ARMGameBoyAdvance) {
+    const auto Read = arm7RotatedLoad(Address, sizeof(uint32_t));
+    Address = Read.Address;
+    Rotate = Read.Rotate;
+  }
+  if (RequireFixed &&
+      (Address % sizeof(uint32_t) ||
+       !Img.readOnlyAfterRelocations(Address, sizeof(uint32_t))))
+    return std::nullopt;
+  const auto *Bytes = Img.readVA(Address, sizeof(uint32_t));
+  if (!Bytes)
+    return std::nullopt;
+  return llvm::rotr(readLE<uint32_t>(Bytes), Rotate);
+}
+
 /// The value a `mov`/`movw` or a PC-relative `ldr` gives register r7, the
 /// system call number, or nothing when it gives r7 some other value.
 std::optional<uint32_t> r7Value(const cs_insn &Insn, InstructionMode Mode,
@@ -185,8 +206,7 @@ std::optional<uint32_t> r7Value(const cs_insn &Insn, InstructionMode Mode,
     return static_cast<uint32_t>(Arm.operands[1].imm);
   if (Insn.id == ARM_INS_LDR)
     if (const auto Literal = armLiteralRead(Insn, Mode))
-      if (const uint8_t *Bytes = Img.readVA(Literal->first, 4))
-        return readLE<uint32_t>(Bytes);
+      return literalWord(Img, Literal->first, Img.ARMGameBoyAdvance);
   return std::nullopt;
 }
 
@@ -201,10 +221,10 @@ pcRelativeWord(const cs_insn &Insn, InstructionMode Mode,
   const auto Literal = armLiteralRead(Insn, Mode);
   if (!Literal || Literal->second - Literal->first != 4)
     return std::nullopt;
-  const uint8_t *Bytes = Img.readVA(Literal->first, 4);
-  if (!Bytes)
+  const auto Word = literalWord(Img, Literal->first, Img.ARMGameBoyAdvance);
+  if (!Word)
     return std::nullopt;
-  return std::make_pair(Arm.operands[0].reg, readLE<uint32_t>(Bytes));
+  return std::make_pair(Arm.operands[0].reg, *Word);
 }
 
 /// The register `add rN, pc` (Thumb) or `add rN, pc, rN` (ARM, either
@@ -453,13 +473,10 @@ std::optional<va_t> linkedExchange(const BinaryImage &Img, va_t At) {
     const auto Delta = branch::ArmLoadImm12.extract(Producer);
     const uint32_t Literal =
         branch::ArmPositiveOffset.extract(Producer) ? PC + Delta : PC - Delta;
-    if (Literal % sizeof(uint32_t) ||
-        !Img.readOnlyAfterRelocations(Literal, sizeof(uint32_t)))
-      return std::nullopt;
-    const auto *Word = Img.readVA(Literal, sizeof(uint32_t));
+    const auto Word = literalWord(Img, Literal, /*RequireFixed=*/true);
     if (!Word)
       return std::nullopt;
-    Pointer = readLE<uint32_t>(Word);
+    Pointer = *Word;
   } else if (branch::ArmAddPCImmediate.matches(Producer) ||
              branch::ArmSubtractPCImmediate.matches(Producer)) {
     const uint32_t Delta =
@@ -2197,7 +2214,8 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       F.R7 = *Value;
     }
   }
-  if (const auto Literal = armLiteralRead(*Insn, Mode)) {
+  if (const auto Literal =
+          armLiteralRange(*Insn, Mode, Img.ARMGameBoyAdvance)) {
     F.Flags |= InstructionFacts::ReadsLiteral;
     // Within the reach of a PC-relative load, which wraps as the address
     // arithmetic does.

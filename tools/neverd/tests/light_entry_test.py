@@ -324,6 +324,23 @@ class LightEntry(unittest.TestCase):
                 self.assertNotIn(b"0x80000d9", text.lower())
                 self.assertIn(b"80000c4", text.lower())
 
+    def test_cartridge_rotated_function_pointer(self):
+        # ldr r3,[pc,#-23] loads the word at 0xc0 rotated right by 8.
+        # The byte at 0xc4 is a GPIO register outside the actual read.
+        image = self.root / "rotated.gba"
+        data = cartridge(bytes.fromhex("17 30 1f e5 13 ff 2f e1 07 30 70 47"))
+        data[0xc0:0xc4] = bytes.fromhex("08 d9 00 00")
+        image.write_bytes(data)
+        self.check_thumb_function(image, 0x80000d9)
+        for command in [("fast-decompile",), ("decompile", "--language=c"),
+                        ("decompile", "--language=c", "--llvm")]:
+            with self.subTest(command=command):
+                status, text, _, _ = self.both(*command, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"sub_80000d8", text.lower())
+                self.assertNotIn(b"not-decompiled", text.lower())
+                self.assertNotIn(b"is left out", text.lower())
+
     def test_discovered_thumb_function_pointer(self):
         # ARM reset code loads a Thumb pointer from a literal pool and
         # branches through r3. The destination has no symbol table entry.

@@ -12,12 +12,14 @@
 
 #include "ARMLiftDetail.h"
 
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 
 #include "llvm/Support/Debug.h"
 
 #include <cstring>
+#include <optional>
 
 #define DEBUG_TYPE "neverd-lift-arm"
 
@@ -45,11 +47,11 @@ NdVar alignedAddress(ARMLifter::LiftState &S, NdVar Address, unsigned Size) {
 void loadRotated(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
                  NdVar Dst, NdVar Address, NdVar Val) {
   const auto Literal = armLiteralRead(*Insn, L.sourceMode());
-  const bool Fixed = Literal && !Insn->detail->writeback;
-  const uint32_t Mask = Val.Size - 1;
-  const NdVar BusAddress =
-      Fixed ? NdVar::address(static_cast<uint32_t>(Literal->first) & ~Mask, 4)
-            : alignedAddress(S, Address, Val.Size);
+  std::optional<ARM7RotatedLoad> Fixed;
+  if (Literal && !Insn->detail->writeback)
+    Fixed = arm7RotatedLoad(Literal->first, Val.Size);
+  const NdVar BusAddress = Fixed ? NdVar::address(Fixed->Address, 4)
+                                 : alignedAddress(S, Address, Val.Size);
   S.emit(NdOp::LOAD, Val, {BusAddress});
   NdVar Word = Val;
   if (Val.Size < 4) {
@@ -57,8 +59,8 @@ void loadRotated(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
     S.emit(NdOp::INT_ZEXT, Word, {Val});
   }
   if (Fixed) {
-    const unsigned Shift = (Literal->first & Mask) * 8;
-    S.emit(NdOp::COPY, Dst, {L.emitImmShift(S, Word, ARM_SFT_ROR, Shift)});
+    S.emit(NdOp::COPY, Dst,
+           {L.emitImmShift(S, Word, ARM_SFT_ROR, Fixed->Rotate)});
     return;
   }
   const NdVar Bytes = S.makeTemp(4);
@@ -67,7 +69,7 @@ void loadRotated(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
   const NdVar Left = S.makeTemp(4);
   const NdVar Low = S.makeTemp(4);
   const NdVar High = S.makeTemp(4);
-  S.emit(NdOp::INT_AND, Bytes, {Address, NdVar::cst(Mask, 4)});
+  S.emit(NdOp::INT_AND, Bytes, {Address, NdVar::cst(Val.Size - 1, 4)});
   S.emit(NdOp::INT_LEFT, Shift, {Bytes, NdVar::cst(3, 4)});
   S.emit(NdOp::INT_SUB, Opposite, {NdVar::cst(0, 4), Shift});
   S.emit(NdOp::INT_AND, Left, {Opposite, NdVar::cst(31, 4)});

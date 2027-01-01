@@ -1962,7 +1962,8 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
           return false;
         Visit->second = Dec.currentMode();
         if (Img.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
-          if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+          if (const auto Read = armLiteralRange(*DI.Raw, Dec.currentMode(),
+                                                Img.ARMGameBoyAdvance);
               Read && Literals.size() < limits::kMaxVerifyInsns)
             Literals.push_back(*Read);
 

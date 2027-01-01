@@ -51,6 +51,11 @@ When the address is dynamic, only the selected access takes place. Base register
 writeback uses the original address calculation. Byte transfers are unchanged.
 See [GBATEK, Mis-aligned Memory Accesses](https://rust-console.github.io/gbatek-gbaonly/).
 
+Function discovery uses the same read and rotation when a literal supplies
+the target of a `BX`. In the word example above the read ends before GPIO,
+so a fixed word there can establish a target. A word load at `0x080000c7`
+reads the port at `0x080000c4` and cannot establish one.
+
 ## Device accesses
 
 For a recognized cartridge or multiboot image, both C backends and the fast
