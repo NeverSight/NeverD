@@ -14049,6 +14049,16 @@ redecode the member ABI and check actual scalar arguments alongside the receiver
 chunks without claiming intervening cleanup relays. Canonical metadata schema
 11 and semantic-token schema 2 bind all code ranges. Cleanup relays retain their
 separate ABI and ordinary-entry conflicts remain explicit.
+
+An EH3 or EH4 handler can sit before a separate function followed by
+the parent's filter. A merged range may split before the filter if a
+reached `push` or `mov` has a current code relocation to a body in the
+gap. Verify the field and its executable owner. Decode the parent and
+handlers, the referenced body and the trailing filter entries within
+their own bounds. Each needs an immutable, closed instruction graph.
+The filter remains a fragment of the parent. The intervening function
+still needs its own calling convention and stack checks.
+
 `RegistrationReachability` removes only exact source-proven dead blocks before
 SSA, after authenticating no-return fallthrough removal. Independent entries,
 incomplete state or live incoming edges prevent that removal. This keeps an
