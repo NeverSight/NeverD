@@ -53,7 +53,7 @@ this skill is how to change it without breaking what keeps it honest.
 | Concern | Owner |
 | --- | --- |
 | Shared headings, the 25 categories, notes on mnemonic spellings | `resources/isa/common.json` |
-| One family's entries (`x86`, `arm64`, `arm`, `mips`, `riscv`, `ppc`, `evm`, `sbf`, `jvm`, `dex`, `python`, `lua`, `luajit`, `luau`, `luastack`, `wasm`, `cil`) | `resources/isa/<family>.json`, embedded by the list `NEVERD_ISA_HELP_DOCUMENTS` in [lib/sdk/CMakeLists.txt](../../../lib/sdk/CMakeLists.txt) |
+| One family's entries (`x86`, `arm64`, `arm`, `mips`, `riscv`, `ppc`, `evm`, `sbf`, `jvm`, `dex`, `python`, `lua`, `luajit`, `luau`, `luastack`, `wasm`, `cil`, `avr`, `m68k`, `sparc`, `xtensa`) | `resources/isa/<family>.json`, embedded by the list `NEVERD_ISA_HELP_DOCUMENTS` in [lib/sdk/CMakeLists.txt](../../../lib/sdk/CMakeLists.txt) |
 | Architecture to family, mnemonic spellings, language fallback, the reply | [InstructionHelp.cpp](../../../lib/sdk/capi/InstructionHelp.cpp): `familyOf`, `canonicalLanguage`, the `*Candidates` functions, `lookup`, `list` |
 | C API | [NeverDCAPIInstructionHelp.h](../../../include/neverd/sdk/NeverDCAPIInstructionHelp.h), [NeverDCAPIInstructionHelp.cpp](../../../lib/sdk/capi/NeverDCAPIInstructionHelp.cpp) |
 | CLI | [NeverDCmdIsa.cpp](../../../tools/neverd/cmd/NeverDCmdIsa.cpp) |
@@ -156,7 +156,7 @@ For the workbench also build `neverd-gui` and `neverd-gui-instruction-help-tests
 and run `check_gui_i18n.py --check-sources`. `check` needs nothing installed.
 `run` needs `pip install keystone-engine unicorn`, and for AArch64, ARM, MIPS,
 RISC-V and PowerPC an LLVM `llvm-mc` (on `PATH`, in a Homebrew or distribution
-LLVM, or in NeverD's LLVM cache). The EVM, SBF and bytecode evaluators need no tool.
+LLVM, or in NeverD's LLVM cache). The EVM, SBF, bytecode and CPU evaluators need no tool.
 After any change to a runner, run all of `run` without `--write`: it must end
 with `0 failed`.
 

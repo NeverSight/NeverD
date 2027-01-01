@@ -214,7 +214,7 @@ int runIsa() {
     llvm::WithColor::error()
         << "isa needs --arch=<name>: x86_64, x86, aarch64, arm, mips, "
            "riscv64, powerpc, evm, sbf, jvm, dex, python, lua, luajit, "
-           "luau, luastack, wasm or cil\n";
+           "luau, luastack, wasm, cil, avr, m68k, sparc or xtensa\n";
     return 1;
   }
   std::string Mnemonic;
