@@ -26361,6 +26361,10 @@ every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS
 at its assignment and map it to both the assignment and the shared
 return. Keep conversions, named objects and addressable storage explicit.
+An unconditional retry loop can end in the same choice if its only
+break is the synthetic exit after the choice. Retain every retry and
+evaluate both conditions of a nested 1/0/0 result as a short-circuit
+conjunction only when neither test has a separate visible action.
 For a void function, an empty final return after structured control can
 fall through to the closing brace. The brace retains the return address.
 This does not remove early returns or returns with work to do, and does

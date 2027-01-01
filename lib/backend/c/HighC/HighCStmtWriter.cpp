@@ -3780,7 +3780,7 @@ const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
 
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
                                       const HighStmt &Ret, int Indent) {
-  if (!Choice.Cond || InferredVoid || !FuncReturnType ||
+  if (InferredVoid || !FuncReturnType ||
       FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
       Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
     return false;
@@ -3817,8 +3817,85 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       return false;
     return true;
   };
-  if (!Defines(Defines, &Choice))
+  // A retry loop with a single synthetic break can have the same
+  // terminal choice: on every path either retry, or compute the word
+  // and proceed directly to the function's last return.
+  const bool Loop = Choice.Kind == StmtKind::While;
+  const HighStmt *Root = &Choice;
+  if (Loop) {
+    if ((Choice.Cond && (Choice.Cond->Kind != ExprKind::Const ||
+                         Choice.Cond->ConstVal != 1)) ||
+        Choice.Body.size() < 2 || !DeferredUnknownFlags.empty() ||
+        !SEHLandingsBehind.empty() || !SEHLandingsAtTest.empty() ||
+        !LeaveTargets.empty())
+      return false;
+    const auto &Exit = Choice.Body.back();
+    if (Exit.Kind != StmtKind::Break || Exit.sourceAddress())
+      return false;
+    Root = beforeAnchors(llvm::ArrayRef(Choice.Body).drop_back());
+    if (!Root || Root->Kind != StmtKind::IfElse)
+      return false;
+    bool OtherExit = false, Retry = false;
+    walkStmts(Choice.Body, [&](const HighStmt &S) {
+      OtherExit |= (S.Kind == StmtKind::Break && &S != &Exit) || S.LeavesTry ||
+                   S.AbnormalExit;
+      Retry |= S.Kind == StmtKind::Continue;
+    });
+    if (OtherExit || !Retry)
+      return false;
+  }
+  if (!Defines(Defines, Root))
     return false;
+
+  // A pair of tests whose only outputs are {1,0} and {0} is a
+  // short-circuit conjunction. Calls already forwarded into the tests
+  // stay at their evaluation sites; any visible prefix keeps the branch.
+  auto Solo = [&](const std::vector<HighStmt> &Body) -> const HighStmt * {
+    const auto *Last = beforeAnchors(Body);
+    for (const auto &S : Body) {
+      if (&S == Last)
+        continue;
+      if (S.Kind == StmtKind::Nop ||
+          (S.Kind == StmtKind::Block && S.Body.empty()))
+        continue;
+      if (S.Kind != StmtKind::Assign || !stmtHiddenFromC(S) ||
+          BitFieldStatements.count(&S))
+        return nullptr;
+    }
+    return Last;
+  };
+  auto Truth = [&](const HighStmt &S, int Level) {
+    const auto *Next = Solo(S.Body);
+    if (!Next || Next->Kind != StmtKind::IfElse)
+      return false;
+    auto Literal = [](const HighStmt *Set, unsigned Value) {
+      return Set && Set->Kind == StmtKind::Assign &&
+             Set->Val->Kind == ExprKind::Const && Set->Val->ConstVal == Value;
+    };
+    const auto *FirstZero = Solo(S.ElseBody);
+    const auto *SecondZero = Solo(Next->ElseBody);
+    const auto *One = Solo(Next->Body);
+    if (!Literal(FirstZero, 0) || !Literal(SecondZero, 0) || !Literal(One, 1))
+      return false;
+    auto Operand = [&](const HighStmt &Test, const HighStmt &Zero) {
+      writeMappedStmt(Test, [&] {
+        writeObserved(Zero, [&] {
+          OS << logicalConditionOperand(condStr(*Test.Cond), /*IsAnd=*/true);
+        });
+      });
+    };
+    writeMappedStmt(Ret, [&] {
+      emitIndent(Level);
+      OS << "return ";
+      writeObserved(*One, [&] {
+        Operand(S, *FirstZero);
+        OS << " && ";
+        Operand(*Next, *SecondZero);
+      });
+      OS << ";\n";
+    });
+    return true;
+  };
 
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
@@ -3832,6 +3909,8 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       });
       return;
     }
+    if (Truth(S, Level))
+      return;
     auto Arm = [&](const std::vector<HighStmt> &Body) {
       const auto *Last = beforeAnchors(Body);
       writeStmtsIsolated(Body, Level + 1, false, Last - Body.data());
@@ -3847,7 +3926,20 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       OS << "}\n";
     });
   };
-  Emit(Emit, Choice, Indent);
+  if (Loop) {
+    writeMappedStmt(Choice, [&] {
+      llvm::SaveAndRestore<const HighStmt *> Continued(ContinuedLoop, &Choice);
+      forgetProvedFlagsWrittenIn(Choice.Body);
+      emitIndent(Indent);
+      OS << "while (1) {\n";
+      writeStmts(Choice.Body, Indent + 1, Root - Choice.Body.data());
+      Emit(Emit, *Root, Indent + 1);
+      emitIndent(Indent);
+      OS << "}\n";
+    });
+  } else {
+    Emit(Emit, Choice, Indent);
+  }
   return true;
 }
 
@@ -4438,7 +4530,8 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
         });
         continue;
       }
-      if (&S == FinalJoin && S.Kind == StmtKind::IfElse &&
+      if (&S == FinalJoin &&
+          (S.Kind == StmtKind::IfElse || S.Kind == StmtKind::While) &&
           tryWriteFinalChoice(S, Stmts.back(), Indent))
         return nullptr;
       // Falling through the closing brace returns from a void function.

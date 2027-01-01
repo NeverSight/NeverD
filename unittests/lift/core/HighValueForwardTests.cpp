@@ -1125,6 +1125,87 @@ int main(void) {
 )");
 }
 
+TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
+  auto Call = [](const char *Name, va_t At) {
+    auto E = HighExpr::makeCall(Name, At, {input()});
+    E->Type = NdType::makeInt(8, true);
+    return E;
+  };
+  auto Nonzero = [](ExprPtr E) {
+    return op(NdOp::INT_NOTEQUAL, E, constant(0), true);
+  };
+  auto Set = [](unsigned Value) { return assign(local(3), constant(Value)); };
+  HighStmt Stop, Again;
+  Stop.Kind = StmtKind::Break;
+  Again.Kind = StmtKind::Continue;
+  auto Inner = when(Nonzero(local(2)), {Set(1)});
+  Inner.Kind = StmtKind::IfElse;
+  Inner.ElseBody = {Set(0)};
+  Inner.Addr = 0x1040;
+  auto Test = when(Nonzero(local(1)),
+                   {assign(local(2), Call("allow_word", 0x2200)), Inner});
+  Test.Kind = StmtKind::IfElse;
+  Test.ElseBody = {Set(0)};
+  Test.Addr = 0x1030;
+  auto Select =
+      when(Nonzero(input()), {when(Nonzero(Call("retry", 0x2100)), {Again}),
+                              assign(local(1), Call("present", 0x2300)), Test});
+  Select.Kind = StmtKind::IfElse;
+  Select.ElseBody = {Set(5)};
+  Select.Addr = 0x1010;
+  auto Exit = result(local(3));
+  Exit.Addr = 0x1050;
+  auto F = function("select_word", {loop(constant(1), {Select, Stop}), Exit});
+  EXPECT_EQ(emit({F}).find("break;"), std::string::npos);
+  F.Body.front().Cond.reset();
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {Select.Addr, 1}, Select),
+      observeHighStatement(F.Entry, {Test.Addr, 1}, Test),
+      observeHighStatement(F.Entry, {Inner.Addr, 1}, Inner),
+      observeHighStatement(F.Entry, {Exit.Addr, 1}, Exit)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_EQ(C.find("break;"), std::string::npos) << C;
+  EXPECT_EQ(declarationOf(C, "t3"), "") << C;
+  EXPECT_NE(C.find(" && "), std::string::npos) << C;
+  EXPECT_NE(C.find("continue;"), std::string::npos) << C;
+  for (va_t At : {Select.Addr, Test.Addr, Inner.Addr, Exit.Addr}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At;
+  }
+  compileAndRun(C + R"(
+static unsigned trips, probes, answers;
+int64_t retry(uint64_t n) { return ++trips < n; }
+int64_t present(uint64_t n) { ++probes; return n != 1; }
+int64_t allow_word(uint64_t n) { ++answers; return n == 3 ? -2 : 0; }
+int main(void) {
+  if (select_word(0) != 5 || trips || probes || answers) return 1;
+  if (select_word(1) || trips != 1 || probes != 1 || answers) return 2;
+  trips = 0;
+  if (select_word(2) || trips != 2 || probes != 2 || answers != 1) return 3;
+  trips = 0;
+  return select_word(3) != 1 || trips != 3 || probes != 3 || answers != 2;
+}
+)");
+  auto Reject = [&](auto Edit) {
+    auto G = F;
+    Edit(G.Body.front());
+    EXPECT_NE(emit({G}).find("break;"), std::string::npos);
+  };
+  Reject([&](HighStmt &L) { L.Cond = input(); });
+  Reject([&](HighStmt &L) { L.Body.front().ElseBody.front() = Stop; });
+  Reject([&](HighStmt &L) {
+    L.Body.insert(L.Body.begin(), when(Nonzero(input()), {Stop}));
+  });
+  auto &Arm = F.Body.front().Body.front().Body.back().Body;
+  Arm.insert(Arm.begin(), assign(local(5), Call("another", 0x2400)));
+  EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
+}
+
 TEST(HighValueForward, AFailedGuardAndAnEmptyRangeKeepTheResultZero) {
   auto Poll = HighExpr::makeCall("poll_status", 0x2000, {});
   Poll->Type = NdType::makeInt(8, true);
