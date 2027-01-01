@@ -111,7 +111,35 @@ if(TARGET neverd)
     endif()
     _neverd_cli_msvc_runtime_args(_neverd_cli_runtime_args "${_neverd_cli_redist_arch}")
   endif()
+  # CLI packaging reads the build directory directly and may run before the
+  # desktop installer, so stage the target libpython for it as well.
+  set(_neverd_cli_stage_commands)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CROSSCOMPILING
+     AND NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
+    set(_neverd_cli_stage_python "")
+    if(TARGET Python3::Python)
+      get_target_property(_neverd_cli_stage_python Python3::Python IMPORTED_LOCATION)
+      if(NOT _neverd_cli_stage_python)
+        get_target_property(_neverd_cli_stage_python Python3::Python IMPORTED_LOCATION_RELEASE)
+      endif()
+    endif()
+    if(NOT _neverd_cli_stage_python)
+      set(_neverd_cli_stage_python "${Python3_LIBRARY}")
+    endif()
+    set(_neverd_cli_stage_script "${CMAKE_BINARY_DIR}/neverd-stage-cli-linux-python.cmake")
+    file(WRITE "${_neverd_cli_stage_script}"
+      "set(CMAKE_SYSTEM_NAME \"Linux\")\n"
+      "set(CMAKE_CROSSCOMPILING ON)\n"
+      "set(NEVERD_STAGE_PYTHON_FOR_CLI ON)\n"
+      "set(NEVERD_PYTHON_PLUGIN_HOST_ENABLED ON)\n"
+      "set(Python3_LIBRARY \"${_neverd_cli_stage_python}\")\n"
+      "set(CMAKE_BINARY_DIR \"${CMAKE_BINARY_DIR}\")\n"
+      "include(\"${CMAKE_CURRENT_LIST_DIR}/NeverDStageLinuxPythonLibrary.cmake\")\n")
+    set(_neverd_cli_stage_commands COMMAND "${CMAKE_COMMAND}" -P "${_neverd_cli_stage_script}")
+  endif()
+
   add_custom_target(neverd-cli-archive
+    ${_neverd_cli_stage_commands}
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/package_cli.py"
       --source "${CMAKE_BINARY_DIR}"
       --release-id "${NEVERD_RELEASE_ID}"
