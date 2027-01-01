@@ -51,6 +51,7 @@
 #include "llvm/DebugInfo/PDB/PDB.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Allocator.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -250,6 +251,9 @@ public:
             bool Unindexed = false);
 
   llvm::Error write(const std::filesystem::path &Path, const GUID &Guid);
+  TypeIndex insert(llvm::ArrayRef<uint8_t> Record) {
+    return Types.insertRecordBytes(Record);
+  }
   llvm::ArrayRef<uint8_t> bytes(TypeIndex T) const {
     return Types.records()[T.toArrayIndex()];
   }
@@ -611,6 +615,48 @@ TEST(PDBProcedureSignatures, ScalarsKeepTheirClassAndSize) {
   EXPECT_EQ(at(Read, 0x030), Stated{"u8 (p64)"});
   EXPECT_EQ(at(Read, 0x040), Stated{"p64 (p64)"});
   EXPECT_EQ(Read.Undescribed, 0u);
+}
+
+TEST(PDBProcedureSignatures, IncompleteAndExtendedTypeRecords) {
+  Program P;
+  const TypeIndex Function = P.function(Int32, {Int64});
+  const TypeIndex Method =
+      P.method(Float64, P.pointer(P.forward("Vessel")), {Int32});
+  const TypeIndex List = P.list({Int64});
+  const auto Resize = [&](TypeIndex Type, bool Extend) {
+    const auto Bytes = P.bytes(Type);
+    std::vector<uint8_t> Copy(Bytes.begin(), Bytes.end());
+    if (Extend)
+      Copy.insert(Copy.end(), {0xf4, 0xf3, 0xf2, 0xf1});
+    else
+      Copy.resize(Copy.size() - sizeof(uint32_t));
+    llvm::support::endian::write16le(
+        Copy.data(), static_cast<uint16_t>(Copy.size() - sizeof(uint16_t)));
+    return P.insert(Copy);
+  };
+  const auto Taking = [&](TypeIndex Arguments) {
+    const auto Bytes = P.bytes(Function);
+    std::vector<uint8_t> Copy(Bytes.begin(), Bytes.end());
+    llvm::support::endian::write32le(
+        Copy.data() + Copy.size() - sizeof(uint32_t), Arguments.getIndex());
+    return P.insert(Copy);
+  };
+  // Even the adjustment following the argument list of a member function
+  // must be present. Extra padding after a complete record is harmless.
+  P.add({{0x000, Resize(Function, false)},
+         {0x010, Resize(Method, false)},
+         {0x020, Taking(Resize(List, false))},
+         {0x030, Resize(Function, true)},
+         {0x040, Resize(Method, true)},
+         {0x050, Taking(Resize(List, true))}});
+  const auto Read = P.signatures();
+  EXPECT_EQ(at(Read, 0x000), Stated{});
+  EXPECT_EQ(at(Read, 0x010), Stated{});
+  EXPECT_EQ(at(Read, 0x020), Stated{});
+  EXPECT_EQ(at(Read, 0x030), Stated{"i32 (i64)"});
+  EXPECT_EQ(at(Read, 0x040), Stated{"f64 object(i32)"});
+  EXPECT_EQ(at(Read, 0x050), Stated{"i32 (i64)"});
+  EXPECT_EQ(Read.Undescribed, 3u);
 }
 
 TEST(PDBProcedureSignatures, MethodsTakeTheirObject) {

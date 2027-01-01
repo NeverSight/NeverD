@@ -966,39 +966,29 @@ struct SignatureRecord {
   TypeIndex Result, Arguments;
 };
 
-SignatureRecord readSignature(PDBTypeStream::Reader &Types,
-                              PDBTypeStream::Reader &Identifiers,
-                              const TypeUse &Use) {
+SignatureRecord readSignatureRecord(TypeIndex Index, const CVType &Record) {
   SignatureRecord Result;
-  TypeIndex Index(Use.Type);
-  if (Use.Identifier) {
-    const auto Identifier = Identifiers.find(Index);
-    if (!Identifier)
-      return Result;
-    if (Identifier->kind() == LF_FUNC_ID) {
-      const auto Function = deserialized<FuncIdRecord>(*Identifier);
-      if (!Function)
-        return Result;
-      Index = Function->getFunctionType();
-    } else if (Identifier->kind() == LF_MFUNC_ID) {
-      const auto Method = deserialized<MemberFuncIdRecord>(*Identifier);
-      if (!Method)
-        return Result;
-      Index = Method->getFunctionType();
-    }
-  }
-  std::optional<CVType> Record = Types.find(Index);
-  // A call may name the pointer it goes through rather than what it calls.
-  if (Record && Record->kind() == LF_POINTER) {
-    const auto Pointer = deserialized<PointerRecord>(*Record);
-    if (!Pointer)
-      return Result;
-    Index = Pointer->getReferentType();
-    Record = Types.find(Index);
-  }
-  if (!Record)
-    return Result;
   Result.Type = Index;
+  // Both layouts start with the return type. A method inserts its class
+  // and this type before the calling convention and ends with a signed
+  // adjustment. Leave other lengths, including padding, to CodeView.
+  constexpr size_t ProcedureBytes = 12, MethodBytes = 24;
+  const auto Bytes = Record.content();
+  const bool Method = Record.kind() == LF_MFUNCTION;
+  if ((Record.kind() == LF_PROCEDURE && Bytes.size() == ProcedureBytes) ||
+      (Method && Bytes.size() == MethodBytes)) {
+    Result.Read = true;
+    Result.Result = TypeIndex(read32le(Bytes.data()));
+    Result.Instance =
+        Method && !TypeIndex(read32le(Bytes.data() + 8)).isNoneType();
+    const auto Suffix = Bytes.drop_front(Method ? 12 : 4);
+    Result.Convention = static_cast<CallingConvention>(Suffix[0]);
+    Result.Options = Suffix[1];
+    Result.ParameterCount = read16le(Suffix.data() + 2);
+    Result.Arguments = TypeIndex(read32le(Suffix.data() + 4));
+    return Result;
+  }
+
   const auto Take = [&](const auto &Type) {
     Result.Read = true;
     Result.Options = static_cast<uint8_t>(Type.getOptions());
@@ -1007,16 +997,70 @@ SignatureRecord readSignature(PDBTypeStream::Reader &Types,
     Result.Result = Type.getReturnType();
     Result.Arguments = Type.getArgumentList();
   };
-  if (Record->kind() == LF_PROCEDURE) {
-    if (const auto Type = deserialized<ProcedureRecord>(*Record))
+  if (Record.kind() == LF_PROCEDURE) {
+    if (const auto Type = deserialized<ProcedureRecord>(Record))
       Take(*Type);
-  } else if (Record->kind() == LF_MFUNCTION) {
-    if (const auto Type = deserialized<MemberFunctionRecord>(*Record)) {
+  } else if (Record.kind() == LF_MFUNCTION) {
+    if (const auto Type = deserialized<MemberFunctionRecord>(Record)) {
       Take(*Type);
       Result.Instance = !Type->getThisType().isNoneType();
     }
   }
   return Result;
+}
+
+SignatureRecord readSignature(PDBTypeStream::Reader &Types,
+                              PDBTypeStream::Reader &Identifiers,
+                              const TypeUse &Use) {
+  TypeIndex Index(Use.Type);
+  if (Use.Identifier) {
+    const auto Identifier = Identifiers.find(Index);
+    if (!Identifier)
+      return {};
+    if (Identifier->kind() == LF_FUNC_ID) {
+      const auto Function = deserialized<FuncIdRecord>(*Identifier);
+      if (!Function)
+        return {};
+      Index = Function->getFunctionType();
+    } else if (Identifier->kind() == LF_MFUNC_ID) {
+      const auto Method = deserialized<MemberFuncIdRecord>(*Identifier);
+      if (!Method)
+        return {};
+      Index = Method->getFunctionType();
+    }
+  }
+  std::optional<CVType> Record = Types.find(Index);
+  // A call may name the pointer it goes through rather than what it calls.
+  if (Record && Record->kind() == LF_POINTER) {
+    const auto Pointer = deserialized<PointerRecord>(*Record);
+    if (!Pointer)
+      return {};
+    Index = Pointer->getReferentType();
+    Record = Types.find(Index);
+  }
+  if (!Record)
+    return {};
+  return readSignatureRecord(Index, *Record);
+}
+
+using ArgumentList = llvm::SmallVector<TypeIndex, 4>;
+
+std::optional<ArgumentList> readArgumentList(const CVType &Record) {
+  // LF_ARGLIST is a count followed by that many 32-bit type indices.
+  // Check against the available words before reserving any storage.
+  const auto Bytes = Record.content();
+  constexpr size_t Word = sizeof(uint32_t);
+  if (Bytes.size() >= Word && Bytes.size() % Word == 0 &&
+      read32le(Bytes.data()) == Bytes.size() / Word - 1) {
+    ArgumentList List;
+    List.reserve(Bytes.size() / Word - 1);
+    for (size_t I = Word; I < Bytes.size(); I += Word)
+      List.emplace_back(read32le(Bytes.data() + I));
+    return List;
+  }
+  if (const auto List = deserialized<ArgListRecord>(Record))
+    return ArgumentList(List->getIndices());
+  return std::nullopt;
 }
 
 /// A signature in words, none if it is not described: its SignatureFlags,
@@ -1229,8 +1273,7 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
     if (Record.Read)
       Lists.push_back(Record.Arguments.getIndex());
   sortUnique(Lists);
-  std::vector<std::optional<llvm::SmallVector<TypeIndex, 4>>> Arguments(
-      Lists.size());
+  std::vector<std::optional<ArgumentList>> Arguments(Lists.size());
   forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
     PDBTypeStream::Reader Type(Types);
     for (size_t I = Begin; I < End; ++I) {
@@ -1239,8 +1282,7 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
         Arguments[I].emplace();
       else if (const auto Record = Type.find(Index);
                Record && Record->kind() == LF_ARGLIST)
-        if (const auto List = deserialized<ArgListRecord>(*Record))
-          Arguments[I].emplace(List->getIndices());
+        Arguments[I] = readArgumentList(*Record);
     }
   });
 
