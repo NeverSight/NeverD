@@ -27414,6 +27414,90 @@ TEST(X86LinuxKernelSource, TerminatedStringsKeepOnlyTheirLinkedInitializers) {
   }
 }
 
+TEST(X86LinuxKernelSource, LinkedWritableStringKeepsItsNamedObject) {
+  enum Case {
+    Valid,
+    Interior,
+    Alias,
+    NoExtent,
+    NoField,
+    Duplicate,
+    NonText,
+    Patched,
+    TargetRelocation,
+    Truncated,
+    WrongOwner
+  };
+  for (auto K : {Valid, Interior, Alias, NoExtent, NoField, Duplicate, NonText,
+                 Patched, TargetRelocation, Truncated, WrongOwner}) {
+    SCOPED_TRACE(K);
+    // mov eax,[record+4]; ret. Two equal words, one retained REL.
+    auto I =
+        linkedSiteImage(Arch::X86, {0xa1, 4, 0x21, 0, 0, 0xc3}, ".rodata", 32);
+    I.LoadsAtLinkAddress = true;
+    constexpr auto Name = SiteData + 32;
+    const auto Target = Name + (K == Interior);
+    I.addSymbol("record", SiteData, 16).Origin = NameOrigin::Stated;
+    if (K != NoExtent)
+      I.addSymbol("caption", Name, 8).Origin = NameOrigin::Stated;
+    if (K == Alias)
+      I.addSymbol("overlap", Name + 1, 4).Origin = NameOrigin::Stated;
+    if (K == Patched)
+      I.BytePatchRanges.emplace_back(Name + 7, 1);
+    auto &Storage = I.Sections.back();
+    Storage.Size = 48;
+    Storage.FileSz = K == Truncated ? 39 : Storage.Size;
+    auto &Segment = I.Segments.back();
+    Segment.Data.resize(SiteData - SiteTable + Storage.Size);
+    Segment.Size = Segment.FileSz = Segment.Data.size();
+    auto *Data = Segment.Data.data() + (SiteData - SiteTable);
+    std::memcpy(Data + 32, "example", 8);
+    if (K == NonText)
+      Data[35] = 1;
+    llvm::support::endian::write32le(Data, Target);
+    auto R = linkedRodataSlot(I, (SiteData - SiteTable + 4) / 4, 0,
+                              Target - SiteData, SiteData);
+    R.ELF->Symbol->SectionIndex = 3;
+    R.SectionName = ".rel.data";
+    R.ELF->TableFileOffset = 32;
+    auto Code = R;
+    Code.SectionName = ".rel.text";
+    Code.Address = Entry + 1;
+    Code.ELF->TableFileOffset = 64;
+    I.Relocations.push_back(Code);
+    if (K == WrongOwner)
+      R.ELF->Symbol->Value = SiteTable;
+    if (K != NoField)
+      I.Relocations.push_back(R);
+    if (K == Duplicate || K == TargetRelocation) {
+      R.ELF->Ordinal = 1;
+      if (K == TargetRelocation)
+        R.Address = Name + 4;
+      I.Relocations.push_back(R);
+    }
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites);
+    EXPECT_FALSE(I.X86LinuxSites->StringInitializers.count(SiteData));
+    EXPECT_EQ(I.X86LinuxSites->StringInitializers.count(SiteData + 4),
+              K == Valid);
+    EXPECT_FALSE(I.DataPtrRelocSlots.count(SiteData + 4));
+    EXPECT_FALSE(I.readOnlyAfterRelocations(Name, 8));
+    if (K == Valid)
+      checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        bool Read = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &O : B.Ops)
+            Read |= !O.Dead && O.Opcode == NdOp::LOAD && O.Addr == Entry;
+        EXPECT_TRUE(Read) << C.str();
+        if (C.contains("neverd.entry:")) {
+          EXPECT_TRUE(C.contains("caption")) << C.str();
+          EXPECT_FALSE(C.contains("const char caption")) << C.str();
+        }
+      });
+  }
+}
+
 TEST(X86LinuxKernelSource, MutableStringIteratorRetainsOnlyItsOwnField) {
   enum Case {
     Section,

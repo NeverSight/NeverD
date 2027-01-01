@@ -23627,6 +23627,12 @@ by one verified null word in read-only storage can supply the initializers
 for the linked fields, not a pointer relocation for the terminator or a
 bound for an indexed load.
 
+A field can point to a name stored in writable data. For an i386
+section-relative initializer, require an independent named object with
+complete file-backed bytes, no overlapping field and the terminator at
+the object's end. HighC references the writable object, not a copy of
+its initial characters.
+
 A pooled one-character string may end just before another literal. Its
 first two bytes alone do not decide between a byte string and a wide
 code unit. For a linked x86 table slot, HighC can keep distinct byte

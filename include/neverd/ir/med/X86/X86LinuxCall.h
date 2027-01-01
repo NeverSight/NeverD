@@ -303,9 +303,10 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// Rebind a retained register immediate only when the unchanged word
-/// reaches a call operand, word return or word store. Run after
-/// SSA, before copy propagation can merge a literal with the same bits.
+/// Rebind a retained register immediate when the unchanged word reaches
+/// a call operand, word return or word store. An indexed ADD needs a
+/// direct pointer read of that exact definition. Run after SSA, before
+/// copy propagation can merge a literal with the same bits.
 void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
                                  MedFunc &Func);
 

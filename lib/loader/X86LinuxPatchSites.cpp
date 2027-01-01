@@ -278,6 +278,16 @@ struct LinkedRecordIndex {
   }
 };
 
+// Include a field starting before the text but extending into it.
+bool touchesLinkedText(llvm::ArrayRef<RelocationEntry> Fields, va_t Target,
+                       uint64_t Size) {
+  const auto It = llvm::lower_bound(
+      Fields, Target, [](const auto &R, va_t At) { return R.Address < At; });
+  return (It != Fields.begin() &&
+          Target - (It - 1)->Address < sizeof(uint32_t)) ||
+         (It != Fields.end() && It->Address - Target < Size);
+}
+
 // The REL proves a pointer, not a string. A pooled suffix may have no
 // symbol or preceding NUL. Require its own file-backed terminator and
 // exclude relocations affecting any byte, including that terminator.
@@ -305,11 +315,7 @@ size_t linkedStringBytes(const BinaryImage &Image,
   if (Image.hasBytePatchIn(Target, Size) ||
       (Rodata.isWritable() && !inReadOnlyPrefix(Sites, Rodata, Target, Size)))
     return 0;
-  const auto Fields = Records.RodataFields;
-  const auto It = llvm::lower_bound(
-      Fields, Target, [](const auto &R, va_t At) { return R.Address < At; });
-  if ((It != Fields.begin() && Target - (It - 1)->Address < sizeof(uint32_t)) ||
-      (It != Fields.end() && It->Address - Target < Size))
+  if (touchesLinkedText(Records.RodataFields, Target, Size))
     return 0;
   return Size;
 }
@@ -334,6 +340,29 @@ bool intactDataRecord(const BinaryImage &Image, const LinkedRecordIndex &Index,
                        std::min<uint64_t>(
                            {Load->Size, Load->FileSz, Load->Data.size()})) &&
          Index.objectSize(Start) == Size;
+}
+
+// A writable name is an object, not a literal. For a retained i386 REL
+// against .data require a separate stated object, with the terminator at
+// its exact end. The address names that storage, not the initial text.
+bool namedWritableText(const BinaryImage &Image, const LinkedRecordIndex &Index,
+                       llvm::ArrayRef<RelocationEntry> Fields,
+                       const RelocationEntry &R, va_t Target) {
+  const auto &Sym = *R.ELF->Symbol;
+  const auto *Data = Image.getSectionFor(Target);
+  if (!Data || Data->Name != ".data" || Sym.Size ||
+      !pointsIntoSection(R, *Data, Target) ||
+      (Index.Sections && Index.Sections->lookup(Sym.SectionIndex) != Data))
+    return false;
+  const auto Length = Index.objectSize(Target);
+  if (Length < 2 || Length > limits::kMaxStringScanLen ||
+      !intactDataRecord(Image, Index, Target, Length) ||
+      Image.hasBytePatchIn(Target, Length) ||
+      touchesLinkedText(Fields, Target, Length))
+    return false;
+  const auto *Bytes = Image.readVA(Target, Length);
+  return Bytes && !Bytes[Length - 1] &&
+         strings::detail::textASCIIPrefix(Bytes, Length) == Length - 1;
 }
 
 // A table may consist entirely of string pointers or pair each one
@@ -462,7 +491,7 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
     if (Image.CodePtrRelocSlots.count(Slot.SlotVA))
       return;
     const auto Effect = decideAbsolutePointerRelocation(
-        Image, Slot.SlotVA, Slot.TargetVA, Rodata->VA);
+        Image, Slot.SlotVA, Slot.TargetVA, Slot.TargetOwnerVA);
     if (Effect.What == AbsolutePointerRelocationEffect::Kind::DataSlotToData)
       Sites.StringInitializers.insert(Slot.SlotVA);
   };
@@ -584,6 +613,12 @@ void linkedRecordFields(BinaryImage &Image, RelocationRun Run,
               Use && sameRecordSymbol(*It, *Use))
             MemberFields.emplace_back(&*It, Image.getSectionFor(Target)->VA);
         }
+      } else if (SelfLinks && Word == 4 && At != Start && It->ELF->Symbol &&
+                 It->ELF->Symbol->Type == llvm::ELF::STT_SECTION &&
+                 (Target < Start || Target - Start >= Size) &&
+                 namedWritableText(Image, Index, Fields, *It, Target) &&
+                 intactDataRecord(Image, Index, Start, Size)) {
+        NoteString({At, Target, It->ELF->Symbol->Value});
       } else if (TextOwner && Begin->Address == Start && At != Start &&
                  Begin->ELF->Symbol && It->ELF->Symbol) {
         // In another translation unit the same operations record can

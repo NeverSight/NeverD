@@ -244,9 +244,8 @@ struct X86LinuxPatchSites {
   llvm::DenseMap<va_t, AssemblyLabel> AssemblyLabels;
   const Symbol *assemblyLabel(const BinaryImage &Image, va_t Target) const;
 
-  // Initial bytes of mixed callback records only. An independently linked
-  // text field says nothing about the role of an indexed load or a call
-  // through another field of the same record.
+  // Linked text initializers only. They establish neither an immutable
+  // value nor the role of an indexed load or a call through another field.
   std::set<va_t> StringInitializers;
 
   // Guard is the displacement of the per-CPU word, not a flat address.
