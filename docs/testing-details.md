@@ -20889,6 +20889,15 @@ LowIR conversion case verifies pipeline integration. Run this target,
 the shared ABI suite and HighIR/control-flow regressions after changing
 the recomposition owner.
 
+`NeverDMedProjectionTests` shares the 42 word slices from
+`MedConstantPropagation.ByteProjectionSelectsOnlyOneConcatPart`. It compares
+values across the real propagation pass and full conversion, including six
+crossing reads, and checks unequal part sizes separately. Run
+`python3 scripts/build.py build-release --target NeverDMedProjectionTests`
+and `ctest --test-dir build-release -C Release -L '^NeverDMedProjectionTests$' --output-on-failure`.
+The [projection checks](ir-reference.md#checking-a-medir-byte-projection)
+use the built-in bitvector solver; they do not require Z3.
+
 `MedConstantPropagation` also checks full SSA identities at maximum integer
 IDs/versions, linear-budget propagation along reverse-ordered width chains,
 and width origins through seeded cycles and independent values. A complete
