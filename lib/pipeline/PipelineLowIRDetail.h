@@ -214,6 +214,12 @@ ObservedArguments observeDirectArguments(const BinaryImage &Img,
                                          const std::vector<LowFunc> &Bodies,
                                          const std::set<va_t> &Targets);
 
+/// Entries with at least one such call where every observed caller
+/// replaces the integer result on fall-through before reading any part.
+std::set<va_t> overwrittenDirectResults(const BinaryImage &Img,
+                                        const std::vector<LowFunc> &Bodies,
+                                        const std::set<va_t> &Targets);
+
 /// Types of the conversions of an unmodified, read-only printf format.
 std::optional<std::vector<TypeRef>>
 staticPrintfArguments(const BinaryImage &Img, va_t Format);

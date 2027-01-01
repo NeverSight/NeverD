@@ -7776,6 +7776,16 @@ at every normal return. An unknown exit, a byte patch or a different
 return value prevents the proof. It applies only to the forwarding
 transfer, not to ordinary calls, and adds no function to the selection.
 
+For a guarded call the two incoming values can instead be the zero
+that skipped the call and the zero that stopped its callee. Require
+a tested zero-extended load on the bypass and a complete, tested
+call result at the other definition's sole exit. A comparison of just
+part of that result is insufficient. Infer no source result only when
+there are direct callers and all the observed sites replace the whole
+register before reading it. An export, evidence of a read, a typed
+result or an unresolved site prevents that inference. This does not
+prove a private ABI or change the native result.
+
 On that same route, a function returning the result of a single imported
 routine on every path can inherit its declared 32-bit integer result.
 The return register is wider than the value it carries. Require direct
