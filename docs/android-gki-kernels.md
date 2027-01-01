@@ -467,6 +467,11 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+For ordinary opens `O_NOFOLLOW` on a final symbolic link reports `ELOOP`.
+Combining it with `O_DIRECTORY` gives `ENOTDIR`. Exclusive creation
+returns `EEXIST`. Memory files and directories preserve `O_NONBLOCK`
+across duplicates and discard `O_NOCTTY` on open.
+
 With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
 directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on
 arm64 and `0x20000` on x86-64. The [path descriptor](process-emulation.md#explicit-memory-files)

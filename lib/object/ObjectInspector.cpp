@@ -1026,7 +1026,11 @@ static json::Object inspectNativePage(MemoryBufferRef Buffer,
     }
     return Out.finish();
   }
-  if ((!InputKind || InputKind == "native") && Magic == file_magic::unknown)
+  // LLVM also identifies compact JSON objects as possible TAPI stubs.
+  // Let the metadata reader check the filename and the actual declaration.
+  if ((!InputKind || InputKind == "native") &&
+      (Magic == file_magic::unknown ||
+       (Magic == file_magic::tapi_file && File.starts_with("{"))))
     if (auto Unreal = inspectUnreal(Buffer, Request, Out))
       return std::move(*Unreal);
   if (InputKind == "evm" ||

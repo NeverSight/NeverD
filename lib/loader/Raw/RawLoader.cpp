@@ -351,6 +351,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
 
   const llvm::ArrayRef<uint8_t> Bytes(Img.Raw.data() + Options.Offset, Size);
   Img.Entry = Entry;
+  Img.ARMGameBoyAdvance = Mapping->Header == RawHeader::GameBoyAdvance ||
+                          Mapping->Header == RawHeader::GameBoyAdvanceMultiboot;
   const auto map = [&](llvm::StringRef Name, uint64_t At, uint64_t Length,
                        uint64_t FileSize, SegmentFlags Flags) {
     auto &Seg = Img.Segments.emplace_back();
@@ -481,8 +483,7 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
         Candidate.IsBoundaryGuess = true;
         Img.Symbols.push_back(std::move(Candidate));
       }
-  if (Mapping->Header == RawHeader::GameBoyAdvance ||
-      Mapping->Header == RawHeader::GameBoyAdvanceMultiboot) {
+  if (Img.ARMGameBoyAdvance) {
     // Only a cartridge executes the first word in the file.
     Img.ARMCodeModeEntries.emplace(Img.Base + Mapping->CodeOffset,
                                    InstructionMode::ARM);

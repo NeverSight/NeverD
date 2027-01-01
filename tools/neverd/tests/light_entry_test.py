@@ -179,6 +179,24 @@ class LightEntry(unittest.TestCase):
         self.check_thumb_function(image, entry)
         self.assertTrue(self.alone("fast-decompile", image, f"--func={entry:#x}"))
 
+    def test_cartridge_io_does_not_prove_a_call_target(self):
+        # ldr r3, [pc, #-20] reads the GPIO port, then bx r3. The file
+        # contains a plausible Thumb target that the device can replace.
+        image = self.root / "port.gba"
+        data = cartridge(bytes.fromhex("14 30 1f e5 13 ff 2f e1 03 20 70 47"))
+        data[0xc4:0xc8] = (0x080000d9).to_bytes(4, "little")
+        image.write_bytes(data)
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0)
+                self.assertIn(b"return ", text)
+                self.assertNotIn(b"not-decompiled", text)
+                self.assertNotIn(b"sub_80000d8", text.lower())
+                self.assertNotIn(b"0x80000d9", text.lower())
+
     def test_discovered_thumb_function_pointer(self):
         # ARM reset code loads a Thumb pointer from a literal pool and
         # branches through r3. The destination has no symbol table entry.

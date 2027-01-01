@@ -110,6 +110,8 @@ Android 16 的 6.12 内核和 Android 17 的 6.18 内核支持 [`F_CREATED_QUERY
 
 ## 路径描述符
 
+普通打开末级符号链接时，`O_NOFOLLOW` 返回 `ELOOP`，再加 `O_DIRECTORY` 返回 `ENOTDIR`，独占创建返回 `EEXIST`。内存文件和目录会在描述符副本之间共享 `O_NONBLOCK`，打开后去掉 `O_NOCTTY`。
+
 `open` 和 `openat` 收到 `O_PATH`（`0x200000`）时只保留路径、目录、不跟随链接和执行时关闭这四个标志。`O_NOFOLLOW` 在 arm64 上为 `0x8000`，在 x86-64 上为 `0x20000`。可以用[路径描述符](process-emulation.md#显式内存文件)进行相对目录查找，或引用已声明的末级符号链接。`poll` 返回 `POLLNVAL`。八个固定版本的 `pselect6` 在三个结果集合中都包含此位，见 [5.10 的回移实现](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/select.c)和 [6.18 的实现](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/select.c)。
 
 ## 复制普通文件

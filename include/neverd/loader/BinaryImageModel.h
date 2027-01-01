@@ -322,6 +322,9 @@ struct BinaryImage {
   /// An AArch32 image of a system whose routines take floating arguments in
   /// the VFP registers (AAPCS-VFP), where no ELF header says so.
   bool ARMFloatsInVFPRegisters = false;
+  /// Set only for validated Game Boy Advance cartridges and downloads.
+  /// The platform can overlay ordinary file addresses with device registers.
+  bool ARMGameBoyAdvance = false;
   /// Entry, function-symbol, and validated instruction-relocation evidence
   /// identifies one exact instruction address. It does not authorize decoding
   /// the rest of a function in that mode when mapping symbols are absent.
@@ -1334,6 +1337,10 @@ struct BinaryImage {
         return &Seg;
     return nullptr;
   }
+
+  /// True if any byte can be supplied by a device on this platform,
+  /// even when file bytes are also available at the same address.
+  bool mayAccessDeviceMemory(va_t Addr, uint64_t Width) const;
 
   /// Whether the \p Width bytes at \p Addr keep, once loading is done, what
   /// the loader left there: they lie in a read-only segment, in one the

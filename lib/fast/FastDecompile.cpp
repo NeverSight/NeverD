@@ -8844,9 +8844,58 @@ llvm::Error run(const BinaryImage &Image,
       if (!Kept)
         break;
     }
-    for (size_t I = 0; I < Count; ++I)
-      if (Void[I])
+    // A caller may discard a status even though every exit supplies one.
+    // A constant or a shared producer must corroborate the checked
+    // result on another path. Require a scalar result from each source.
+    // A read of an otherwise untouched register is insufficient.
+    const auto CheckedKernelStatus = [&](size_t I, const Summary &S) {
+      if (!CheckKernelCalls || !S.CheckVoidExit || !S.ResultUsed ||
+          S.ResultUnset || S.ResultUnknown || S.Shape.Open ||
+          S.ResultAgain.empty() || !S.SlotResultFrom.empty() || Unread(I))
+        return false;
+      const auto Scalar = [&](size_t J) {
+        if (J == NoFunction || J == I || Void[J] || Nothing[J] ||
+            !Summaries[J].Read || Summaries[J].ResultFloats)
+          return false;
+        if (StatesResult(J))
+          return ResultOf(J) == StatedFunction::Result::Integer;
+        return (ReadBy[J] & SeenRead) && Summaries[J].CheckVoidExit &&
+               !Summaries[J].ResultUnset && !Summaries[J].ResultUnknown;
+      };
+      if (!S.ResultConstant) {
+        // A wrapper can test a result on one path and call the same
+        // producer directly on the other. Require the tested function
+        // to forward exactly that producer. An unrelated call made
+        // under a guard alone provides no evidence of a result.
+        if (!HandedOn[I] || S.ResultSet || S.ResultAgain.size() != 1 ||
+            From[I].size() != 1)
+          return false;
+        const size_t Tested = Defined(S.ResultAgain.front());
+        const size_t Producer = From[I].front();
+        if (Tested == Producer || !Scalar(Tested) || !Scalar(Producer))
+          return false;
+        const Summary &Forwarder = Summaries[Tested];
+        return Forwarder.CheckVoidExit && !Forwarder.ResultSet &&
+               !Forwarder.ResultUsed && !Forwarder.ResultUnset &&
+               !Forwarder.ResultUnknown && Forwarder.SlotResultFrom.empty() &&
+               From[Tested].size() == 1 && From[Tested].front() == Producer;
+      }
+      return llvm::all_of(From[I], Scalar) &&
+             llvm::all_of(S.ResultAgain,
+                          [&](va_t Target) { return Scalar(Defined(Target)); });
+    };
+    for (size_t I = 0; I < Count; ++I) {
+      if (!Void[I])
+        continue;
+      // A caller that only ends with this call may discard its status.
+      // Resolve this local evidence after propagating actual reads so
+      // that the caller does not acquire a result just by forwarding x0.
+      if (!Nothing[I] && !StatesResult(I) &&
+          CheckedKernelStatus(I, Summaries[I]))
+        Void[I] = 0;
+      else
         Facts.VoidResults.insert(Entries[I]);
+    }
     // How many bytes the results have: by what callers read of them where the
     // code of the functions does not say. One that returns nothing says
     // nothing of what it hands on.

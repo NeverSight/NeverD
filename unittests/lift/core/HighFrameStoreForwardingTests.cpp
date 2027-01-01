@@ -2953,6 +2953,126 @@ TEST(HighSourceExpressions, CallbackDeclaratorsBorrowIncompleteRecords) {
                 ";\nint main(void) { return visit!=0 || by_value!=0; }\n");
 }
 
+TEST(HighSourceExpressions, AGuardedSentinelTestsTheWordJustRead) {
+  const auto A = Arch::X64;
+  const auto U = NdType::makeInt(8, false);
+  auto Example = [&] {
+    HighFunc F;
+    F.Params = {{"arg0", U}, {"arg1", U}, {"arg2", U}, {"arg3", U}};
+    F.ReturnsNoValue = true;
+    F.ReturnType = NdType::makeVoid();
+    auto Out = parameter(0, U, A);
+    auto Value = temporary(4, U, A);
+    auto Index = temporary(5, U, A);
+    auto Next = temporary(6, U, A);
+    // Phi elimination used the same source local for the initial item
+    // and for the distinct SSA definition on the backedge.
+    auto Again = temporary(7, U, A);
+    Value->Var.RenameTag = Again->Var.RenameTag = 1;
+    Index->Var.Kind = MedVar::Reg;
+    Index->Var.RenameTag = 0;
+    auto Zero = HighExpr::makeConst(0, 8);
+    auto One = HighExpr::makeConst(1, 8);
+    auto Guard = [&](ExprPtr V, std::vector<HighStmt> Arm) {
+      HighStmt S;
+      S.Kind = StmtKind::If;
+      S.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, V, Zero);
+      S.Body = std::move(Arm);
+      return S;
+    };
+    auto Init = assign(Index, Zero);
+    Init.IsPhiCopy = true;
+    HighStmt Loop;
+    Loop.Kind = StmtKind::DoWhile;
+    Loop.LoopHeaderAddr = 0x220;
+    Loop.Cond = HighExpr::makeUnary(
+        NdOp::BOOL_NOT, HighExpr::makeBinop(NdOp::INT_EQUAL, Next, Zero));
+    Loop.Body = {assign(Index, HighExpr::makeBinop(NdOp::INT_ADD, Index, One)),
+                 store(Out, Index),
+                 assign(Next, HighExpr::makeBinop(NdOp::INT_SUB, Value, One)),
+                 assign(Again, Next)};
+    auto Walk = Guard(Value, {Init, Loop, returning(nullptr)});
+    Walk.Addr = 0x210;
+    auto Ready =
+        Guard(parameter(2, U, A), {assign(Value, parameter(3, U, A)), Walk});
+    auto Outer = Guard(parameter(1, U, A), {Ready, returning(nullptr)});
+    F.Body = {Outer, store(Out, HighExpr::makeConst(42, 8)),
+              returning(nullptr)};
+    return F;
+  };
+  std::string Source;
+  for (bool Rewrite : {false, true}) {
+    auto F = Example();
+    F.Name = Rewrite ? "pretested" : "guarded";
+    if (Rewrite) {
+      unsigned Moves = 0;
+      ASSERT_TRUE(recoverHighSourceRegions(
+          F, [&](const HighStmt &From, const HighStmt &To) {
+            EXPECT_EQ(From.sourceAddress(), 0x210u);
+            EXPECT_EQ(To.sourceAddress(), From.sourceAddress());
+            EXPECT_EQ(To.LoopHeaderAddr, 0x220u);
+            ++Moves;
+          }));
+      EXPECT_EQ(Moves, 1u);
+      ASSERT_EQ(F.Body.size(), 6u);
+      EXPECT_EQ(F.Body[4].Kind, StmtKind::While);
+      EXPECT_FALSE(recoverHighSourceRegions(F));
+    }
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  }
+  compileAndRun(Source + R"(
+int main(void) {
+  for (unsigned a=0;a<2;++a) for (unsigned b=0;b<2;++b)
+    for (unsigned n=0;n<8;++n) {
+      uint64_t x=97, y=97;
+      guarded((uintptr_t)&x,a,b,n);
+      pretested((uintptr_t)&y,a,b,n);
+      if (x!=y || x!=(!a ? 42 : b && n ? n : 97)) return 1;
+    }
+  return 0;
+}
+)");
+  for (int I = 0; I < 9; ++I) {
+    auto F = Example();
+    auto &Head = F.Body.front().Body.front().Body.back();
+    auto &Init = Head.Body.front();
+    auto &Loop = Head.Body[1];
+    switch (I) {
+    case 0:
+      Loop.Body.back().Val = Init.Dst;
+      break;
+    case 1:
+      Loop.Body.front().Kind = StmtKind::Continue;
+      break;
+    case 2:
+      Init.Dst = Loop.Body.back().Dst;
+      break;
+    case 3:
+      F.Body.front().Body.insert(F.Body.front().Body.begin() + 1, F.Body[1]);
+      break;
+    case 4:
+      Loop.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Loop.Cond);
+      break;
+    case 5:
+      Init.IsPhiCopy = false;
+      break;
+    case 7:
+      Loop.Body.back().Dst->Var.RenameTag = 2;
+      break;
+    case 8:
+      Loop.Body.back().Dst->Var.Size = 4;
+      break;
+    case 6:
+      Head.Body.back().RetVal = HighExpr::makeConst(1, 8);
+      break;
+    }
+    EXPECT_FALSE(recoverHighSourceRegions(F)) << I;
+  }
+}
+
 TEST(HighSourceExpressions, AGuardedCursorKeepsTheFinalStoreOnZeroTrips) {
   const auto A = Arch::X64;
   const auto U = NdType::makeInt(8, false);

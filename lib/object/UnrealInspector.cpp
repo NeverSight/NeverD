@@ -73,16 +73,17 @@ static std::optional<json::Object> apiSymbolEvidence(StringRef Symbol,
 }
 
 std::optional<json::Object> unrealSymbolEvidence(StringRef Symbol,
-                                                  StringRef Lane) {
+                                                 StringRef Lane) {
   return apiSymbolEvidence(Symbol, Lane, false);
 }
 
 std::optional<json::Object> unrealItaniumSymbolEvidence(StringRef Symbol,
-                                                         StringRef Lane) {
+                                                        StringRef Lane) {
   return apiSymbolEvidence(Symbol, Lane, true);
 }
 
 void inspectUnrealFingerprint(Report &Out) {
+  Out.Summary["unreal_database"] = std::size(Defaults) != 0;
   const StringRef File = Out.data();
   std::string Digest;
   for (const auto &Record : Files) {
@@ -151,7 +152,7 @@ bool known(StringRef Series) {
                      [&](const auto &D) { return Series == D.Series; });
 }
 
-json::Object buildVersion(Report &Out) {
+std::optional<json::Object> buildVersion(Report &Out) {
   auto File = Out.data();
   if (File.size() > limits::kMaxUnrealManifestBytes)
     return failure("malformed", "Unreal build manifest exceeds the size limit");
@@ -160,6 +161,9 @@ json::Object buildVersion(Report &Out) {
   if (!Parsed)
     return failure("malformed", toString(Parsed.takeError()));
   const auto *Root = Parsed->getAsObject();
+  // A declared stub keeps its native reader even under this filename.
+  if (Root && Root->get("tapi_tbd_version"))
+    return std::nullopt;
   if (!Root || !Root->getString("BranchName"))
     return failure("unsupported_input",
                    "Expected an Unreal Build.version manifest");
@@ -206,7 +210,6 @@ std::optional<json::Object> inspectUnreal(MemoryBufferRef Buffer,
   if (Request.get("member") || Request.get("slice"))
     return failure("invalid_selection",
                    "Unreal metadata has no selectable member or slice");
-  Out.Summary["unreal_database"] = std::size(Defaults) != 0;
   if (!Package)
     return buildVersion(Out);
 

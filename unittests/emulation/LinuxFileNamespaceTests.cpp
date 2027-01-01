@@ -900,6 +900,30 @@ TEST_P(LinuxFileNamespace, CreationQuerySurvivesNameLossAndDescriptorReuse) {
   EXPECT_NE(Report.Diagnostic.find("open history"), std::string::npos);
 }
 
+TEST_P(LinuxFileNamespace, OrdinaryOpenFlagsCheckOnlyTheLastSymlink) {
+  const bool X64 = GetParam() == GuestArchitecture::X64;
+  const unsigned Dir = X64 ? 00200000 : 040000;
+  const unsigned NoFollow = X64 ? 00400000 : 0100000;
+  const unsigned Large = X64 ? 00100000 : 0400000;
+  constexpr unsigned Nonblock = 04000, NoCTTY = 0400;
+  auto &F = *Options.LinuxFiles;
+  F.SymbolicLinks["/files/link"] = {'n', 'o'};
+  EXPECT_EQ(openResult("/files/link", NoFollow), uint64_t(-40));
+  EXPECT_EQ(openResult("/files/link", NoFollow | Dir), uint64_t(-20));
+  EXPECT_EQ(openResult("/files/link", NoFollow | 0300), uint64_t(-17));
+  EXPECT_EQ(openResult("/files/link/", NoFollow | Dir), std::nullopt);
+  EXPECT_EQ(openResult("/files/link/more", NoFollow), std::nullopt);
+  EXPECT_EQ(openResult("/files/link", Nonblock), std::nullopt);
+  EXPECT_EQ(openResult("/files/absent", Nonblock), uint64_t(-2));
+  EXPECT_EQ(openResult("/files/data", Nonblock | Dir), uint64_t(-20));
+  ASSERT_EQ(openResult("/files/data", NoFollow | Nonblock | NoCTTY), 3u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), NoFollow | Nonblock | Large);
+  ASSERT_EQ(call(ServiceKind::Fcntl, 3, 4, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 3), NoFollow | Large);
+  ASSERT_EQ(openResult("/files", Nonblock | NoCTTY | Dir), 4u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 4, 3), Nonblock | Dir | Large);
+}
+
 TEST_P(LinuxFileNamespace, PathHandlesRespectTheLookupAndFlagContracts) {
   constexpr unsigned OPath = 010000000, Cloexec = 02000000;
   const bool X64 = GetParam() == GuestArchitecture::X64;

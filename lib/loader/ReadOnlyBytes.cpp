@@ -10,6 +10,7 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "ELF/ELFMIPSStaticGOT.h"
+#include "Raw/GameBoyAdvance.h"
 #include "ReadOnlyBytesIndex.h"
 
 #include "neverd/ArchSupport.h"
@@ -229,10 +230,21 @@ ReadOnlyBytesScope::ReadOnlyBytesScope(const ReadOnlyBytesIndex &Prepared)
 
 ReadOnlyBytesScope::~ReadOnlyBytesScope() { ActiveVectorFixups = Previous; }
 
+bool BinaryImage::mayAccessDeviceMemory(va_t Addr, uint64_t Width) const {
+  if (!ARMGameBoyAdvance || !Width)
+    return false;
+  // Game Pak GPIO can replace six bytes of the ROM on data reads.
+  // Keep the file mapping for decoding, including code at these addresses.
+  constexpr va_t Port = gba::kBase + gba::kGPIOOffset;
+  return Addr < Port + gba::kGPIOBytes && (Addr >= Port || Width > Port - Addr);
+}
+
 bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
   const Segment *Seg = getSegmentFor(Addr);
   if (!Seg || !Width || Seg->Size > InvalidVA - Seg->VA ||
       Width > Seg->Size - (Addr - Seg->VA))
+    return false;
+  if (mayAccessDeviceMemory(Addr, Width))
     return false;
   // arm64 EFI .text includes data that the kernel writes during boot.
   // Its on-disk value cannot substitute for a load after initialization.

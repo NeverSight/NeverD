@@ -438,6 +438,34 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, CartridgeDataPortIsNotAnImmutableNumber) {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::Raw;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x08000000;
+  Image.Entry = Image.Base + 0xd0;
+  Image.ARMCodeModeEntries[Image.Entry] = InstructionMode::ARM;
+  // ldr r0, [pc, #-20] reads a word at 0x080000c4, then bx lr.
+  constexpr uint8_t Bytes[] = {0x78, 0x56, 0x34, 0x12, 0,    0,    0,
+                               0,    0,    0,    0,    0,    0x14, 0x00,
+                               0x1f, 0xe5, 0x1e, 0xff, 0x2f, 0xe1};
+  fasttest::mapBytes(Image, "rom", Image.Base + 0xc4,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Decompile = [&] {
+    return fasttest::decompile(Image, {{Image.Entry, "sample"}});
+  };
+  const auto Flat = Decompile();
+  EXPECT_NE(Flat.find("return 0x12345678;"), std::string::npos) << Flat;
+  Image.ARMGameBoyAdvance = true;
+  const auto GBA = Decompile();
+  EXPECT_NE(GBA.find("return "), std::string::npos) << GBA;
+  EXPECT_EQ(GBA.find("0x12345678"), std::string::npos) << GBA;
+  EXPECT_NE(GBA.find("80000C4"), std::string::npos) << GBA;
+}
+
 TEST(FastARM, DirectBranchCarriesTheProvenEntryState) {
   BinaryImage Image;
   Image.Arch = Arch::ARM;

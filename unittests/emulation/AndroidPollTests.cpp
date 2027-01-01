@@ -241,6 +241,18 @@ TEST_P(AndroidPoll, CreationQueryFollowsTheSelectedKernel) {
   }
 }
 
+TEST_P(AndroidPoll, OrdinaryOpenFlagsKeepBionicErrnoAndStatus) {
+  selectFixture("truncate");
+  Options.LinuxFiles = fileWriteTestInput();
+  Options.LinuxFiles->SymbolicLinks["/fixture/link"] = {'d', 'a', 't', 'a'};
+  for (unsigned Route : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Route);
+    auto R = run("ordinary_open", {Route});
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, 0u);
+  }
+}
+
 TEST_P(AndroidPoll, PathDescriptorsUseBionicOpenAndOpenAtAliases) {
   selectFixture("truncate");
   Options.LinuxFiles = fileWriteTestInput();
