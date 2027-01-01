@@ -36,6 +36,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -1385,6 +1386,26 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
                 !Op.ExactArguments &&
                 VariadicBodies.count(Op.Inputs[0].ConstVal))
               return true;
+            // A translated format may itself be a forwarded parameter.
+            // Its consuming variadic call needs the same register bindings
+            // as in a selection containing indirect calls. A literal or a
+            // computed register is not an incoming message.
+            if (Dbg && Img.Arch == Arch::X64 && Img.isELF() &&
+                !F.Params.empty() && !F.SourceTypeHint && !F.IsVariadic &&
+                !F.SourceParametersBound && Op.NumInputs > 1 &&
+                Op.Inputs[0].isConst() && !Op.SourceCallHint &&
+                !Result.CallUserPrototypes.count(Op.Inputs[0].ConstVal)) {
+              auto Mask = libc::libintlFormatArguments(
+                  importCalleeCName(Img, Op.Inputs[0].ConstVal));
+              for (unsigned J = 1; J < Op.NumInputs && Mask; ++J, Mask >>= 1) {
+                const auto &V = Op.Inputs[J];
+                if ((Mask & 1) && V.Size == Registers.PointerSize &&
+                    (V.Kind == MedVar::Temp ||
+                     ((V.Kind == MedVar::Reg || V.Kind == MedVar::Param) &&
+                      V.SSAVer == 0)))
+                  return true;
+              }
+            }
             Direct = true;
             // A summary gives the last incoming stack position, not which
             // earlier positions the callee reads. Use the shared call proof

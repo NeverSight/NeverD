@@ -65,5 +65,23 @@ std::vector<TypeRef> inferMedSourcePointerParameterTypes(
     const MedFunc &Function, Arch Architecture,
     const std::map<va_t, std::vector<TypeRef>> &CalleeParameters = {},
     const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters = {});
+
+struct MedCallInfo;
+struct MedOp;
+
+/// Parameter roles of individual recovered calls, not of all calls to
+/// the same variadic import. A reload is an observed whole-word read of
+/// its unique private parameter spill. These annotations are valid only
+/// for the exact body and call bindings that supplied them.
+struct MedSourcePointerEvidence {
+  std::map<const MedCallInfo *, std::vector<TypeRef>> CallParameters;
+  std::map<const MedOp *, const MedOp *> Reloads;
+};
+
+std::vector<TypeRef> inferMedSourcePointerParameterTypes(
+    const MedFunc &Function, Arch Architecture,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeParameters,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters,
+    const MedSourcePointerEvidence &Sites);
 } // namespace neverd
 #endif
