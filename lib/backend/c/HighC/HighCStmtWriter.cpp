@@ -1363,16 +1363,18 @@ allowedTagTests(const HighStmt &First) {
   return Tests;
 }
 
-// A plain integer carrier needs neither a storage projection nor a second
+// A plain scalar carrier needs neither a storage projection nor a second
 // write for availability. It can participate in an expression at the same
 // point on the same path.
-static bool plainIntegerCarrier(HighCWriter &W, const HighExpr &E,
-                                unsigned Bytes) {
+static bool plainScalarCarrier(HighCWriter &W, const HighExpr &E,
+                               unsigned Bytes, bool AllowPointer = false) {
   if (E.Kind != ExprKind::Var ||
       (E.Var.Kind != MedVar::Temp && E.Var.Kind != MedVar::Reg))
     return false;
-  const auto Word = [Bytes](const TypeRef &T) {
-    return T && T->Kind == NdTypeKind::Int && !T->IsEnum && T->Size == Bytes;
+  const auto Word = [&](const TypeRef &T) {
+    return T && T->Size == Bytes &&
+           ((T->Kind == NdTypeKind::Int && !T->IsEnum) ||
+            (AllowPointer && T->Kind == NdTypeKind::Ptr));
   };
   const auto Name = W.varName(E.Var);
   return Word(E.Type) && Word(W.declaredTypeNamed(Name)) &&
@@ -1403,7 +1405,7 @@ static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
            S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
            !S.LeavesTry && !S.AbnormalExit && !W.stmtHiddenFromC(S) &&
            !W.stmtSuppressedAsDead(S) &&
-           plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size);
+           plainScalarCarrier(W, *S.Dst, S.Val->Type->Size);
   };
   const auto &Yes = Choice.Body.front();
   const auto &No = Choice.ElseBody.front();
@@ -1469,7 +1471,7 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
       !Call.Operands.empty() || !Call.Type ||
       Call.Type->Kind != NdTypeKind::Int || W.knownVoidCall(Call) ||
       isNoreturnCallExpr(Call) ||
-      !plainIntegerCarrier(W, *Capture.Dst, Call.Type->Size))
+      !plainScalarCarrier(W, *Capture.Dst, Call.Type->Size))
     return false;
   const auto Name = W.varName(Capture.Dst->Var);
   const auto Visible = [&](const HighStmt &S) {
@@ -1497,7 +1499,7 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
            highSourceLocalIdentity(E->Var) ==
                highSourceLocalIdentity(Capture.Dst->Var) &&
            W.varName(E->Var) == Name &&
-           plainIntegerCarrier(W, *E, Call.Type->Size);
+           plainScalarCarrier(W, *E, Call.Type->Size);
   };
   auto Sets = [&](const HighStmt *S, unsigned N) {
     return S && S->Kind == StmtKind::Assign && Same(S->Dst) && S->Val &&
@@ -1561,17 +1563,15 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
   return true;
 }
 
-// A sentinel check and a predicate guard the same retry. Keep the argument
-// read and the call sequenced *inside* the second operand: neither may run
-// on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
-static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
-                              int Indent) {
-  const auto *Loop = W.ContinuedLoop;
-  if (!Loop || Loop->Body.size() < 2 ||
-      &Loop->Body[Loop->Body.size() - 2] != &Guard ||
-      Loop->Body.back().Kind != StmtKind::Break || Guard.Kind != StmtKind::If ||
-      Guard.Body.size() < 2 || Guard.Cond->Kind != ExprKind::BinOp ||
-      Guard.Cond->Op != NdOp::INT_NOTEQUAL ||
+// A sentinel check guards a call and a second test. Keep the memory read
+// and call sequenced *inside* the second operand, in their original order.
+// In particular this is not an eager HighIR BOOL_AND.
+static bool writeGuardedCallTest(HighCWriter &W, const HighStmt &Guard,
+                                 int Indent) {
+  if (Guard.Kind != StmtKind::If || Guard.Body.size() < 2 ||
+      Guard.Cond->Kind != ExprKind::BinOp ||
+      (Guard.Cond->Op != NdOp::INT_NOTEQUAL &&
+       Guard.Cond->Op != NdOp::INT_EQUAL) ||
       Guard.Cond->Operands[1]->Kind != ExprKind::Const || W.GoLowered ||
       W.FinallyTest || !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
       !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
@@ -1583,10 +1583,28 @@ static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
       (Test.Cond->Op != NdOp::INT_EQUAL &&
        Test.Cond->Op != NdOp::INT_NOTEQUAL) ||
       Test.Cond->Operands[1]->Kind != ExprKind::Const ||
-      Test.Body.back().Kind != StmtKind::Continue || W.stmtHiddenFromC(Test) ||
-      W.stmtSuppressedAsDead(Test) || W.BitFieldStatements.count(&Test))
+      W.stmtHiddenFromC(Test) || W.stmtSuppressedAsDead(Test) ||
+      W.BitFieldStatements.count(&Test))
     return false;
   const auto Captures = llvm::ArrayRef(Guard.Body).drop_back();
+  const auto *Loop = W.ContinuedLoop;
+  const bool Retry = Loop && Loop->Body.size() >= 2 &&
+                     &Loop->Body[Loop->Body.size() - 2] == &Guard &&
+                     Loop->Body.back().Kind == StmtKind::Break &&
+                     Guard.Cond->Op == NdOp::INT_NOTEQUAL &&
+                     Test.Body.back().Kind == StmtKind::Continue;
+  // A failure path can ask a routine for the address of its status,
+  // returning early only for certain contents. Keep the captured pointer
+  // itself in the expression: a later use must read the very same result.
+  const auto &Read = Test.Cond->Operands[0];
+  const auto &Capture = Captures.back();
+  if (!Retry &&
+      (Test.Body.back().Kind != StmtKind::Return || Captures.size() != 1 ||
+       !Capture.Dst || Capture.Dst->Kind != ExprKind::Var ||
+       Read->Kind != ExprKind::Load ||
+       !Capture.Dst->structuralEq(*Read->Operands[0]) ||
+       W.stmtHiddenFromC(Capture)))
+    return false;
   llvm::SmallVector<const HighStmt *, 2> Visible;
   for (const auto &S : Captures) {
     if (S.Kind != StmtKind::Assign || !S.Val || S.IsPhiCopy || S.KeepsName ||
@@ -1604,8 +1622,11 @@ static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
       continue;
     if ((!Visible.empty() && &S != &Captures.back()) ||
         W.stmtSuppressedAsDead(S) || !S.Val->Type ||
-        S.Val->Type->Kind != NdTypeKind::Int || !S.Dst ||
-        !plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size))
+        (S.Val->Type->Kind != NdTypeKind::Int &&
+         (Retry || S.Val->Type->Kind != NdTypeKind::Ptr)) ||
+        !S.Dst ||
+        !plainScalarCarrier(W, *S.Dst, S.Val->Type->Size,
+                            /*AllowPointer=*/!Retry))
       return false;
     Visible.push_back(&S);
   }
@@ -2862,7 +2883,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       }
     }
-    if (ElseIf != &Stmt && writeGuardedRetry(*this, Stmt, Indent))
+    if (ElseIf != &Stmt && writeGuardedCallTest(*this, Stmt, Indent))
       break;
     if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
       const HighStmt &Inner = Stmt.Body.front();
@@ -3767,7 +3788,7 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   // A real object, a partial value or an intervening conversion must
   // retain its assignment. A full integer local is just a result carrier.
   const auto &Read = *Ret.RetVal;
-  if (!plainIntegerCarrier(*this, Read, FuncReturnType->Size))
+  if (!plainScalarCarrier(*this, Read, FuncReturnType->Size))
     return false;
   const auto Word = [&](const TypeRef &T) {
     return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&

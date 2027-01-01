@@ -1259,6 +1259,57 @@ int main(void) {
   EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
 }
 
+TEST(HighValueForward, AGuardedStatusReadOnlyCallsOnTheFailurePath) {
+  auto Getter = HighExpr::makeCall("status_address", 0x2400, {});
+  Getter->Type = NdType::makeInt(8, true);
+  auto Capture = assign(local(4), Getter);
+  Capture.Addr = 0x1010;
+  auto Read = HighExpr::makeLoad(local(4), NdType::makeInt(8, false));
+  auto Check = when(op(NdOp::INT_NOTEQUAL, Read, constant(2), true),
+                    {result(constant(9))});
+  Check.Addr = 0x1014;
+  auto Guard =
+      when(op(NdOp::INT_EQUAL, input(), constant(0), true), {Capture, Check});
+  Guard.Addr = 0x1008;
+  auto F = function("checked", {Guard, result(constant(0))});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {Guard.Addr, 1}, Guard),
+      observeHighStatement(F.Entry, {Capture.Addr, 1}, Capture),
+      observeHighStatement(F.Entry, {Check.Addr, 1}, Check)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto And = C.find(" && ");
+  EXPECT_NE(And, std::string::npos) << C;
+  for (va_t Address : {Capture.Addr, Check.Addr}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == Address && A.Span.Begin > And &&
+                  A.Span.End > A.Span.Begin;
+    EXPECT_TRUE(Mapped);
+  }
+  compileAndRun(C + R"(
+static unsigned calls;
+static uint64_t status;
+int64_t status_address(void) { ++calls; return (intptr_t)&status; }
+int main(void) {
+  if (checked(1) || calls) return 1;
+  if (checked(0) != 9 || calls != 1) return 2;
+  status = 2;
+  return checked(0) || calls != 2;
+}
+)");
+  auto &Arm = F.Body.front().Body;
+  Arm.front().KeepsName = true;
+  EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
+  Arm.front().KeepsName = false;
+  Arm.back().Cond = op(NdOp::INT_NOTEQUAL,
+                       HighExpr::makeLoad(input(), NdType::makeInt(8, false)),
+                       constant(2), true);
+  EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
+}
+
 TEST(HighValueForward, ALoopGuardKeepsTheSentinelReadAfterTheNullCheck) {
   HighStmt Break;
   Break.Kind = StmtKind::Break;
@@ -1354,12 +1405,13 @@ int main(void) {
   // Keep the signed view when the case spelling can depend on it.
   Table.Cases.front().Value = UINT64_MAX;
   const auto Signed = emit({function("dispatch_signed", {Table})});
-  EXPECT_NE(Signed.find("switch (__builtin_bit_cast"), std::string::npos)
+  EXPECT_NE(Signed.find("switch ((int64_t)(arg0 - 4))"), std::string::npos)
       << Signed;
+  EXPECT_NE(Signed.find("case -1:"), std::string::npos) << Signed;
   compileAndRun(Signed + R"(
 int main(void) {
     return dispatch_signed(3) != 7 || dispatch_signed(9) != 8 ||
-           dispatch_signed(0) != 9;
+           dispatch_signed(0) != 9 || dispatch_signed(UINT64_MAX) != 9;
 }
 )");
 }
