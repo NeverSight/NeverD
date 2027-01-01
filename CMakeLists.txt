@@ -20,6 +20,21 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 set(HAVE_ZLIB 1)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZstd.cmake)
 
+# MSVC embeds the absolute source path from __FILE__. Strip the checkout and
+# build prefixes so desktop release archives pass the build-machine path check.
+if(MSVC)
+  foreach(_neverd_trim_root IN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+    file(TO_CMAKE_PATH "${_neverd_trim_root}" _neverd_trim_posix)
+    file(TO_NATIVE_PATH "${_neverd_trim_root}" _neverd_trim_native)
+    add_compile_options(
+      "$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_neverd_trim_native}\\>"
+      "$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_neverd_trim_posix}/>")
+  endforeach()
+  unset(_neverd_trim_root)
+  unset(_neverd_trim_posix)
+  unset(_neverd_trim_native)
+endif()
+
 # --- LLVM ---
 # Keep the diagnostic cache field accurate when reconfiguring an old build.
 set(NEVERD_LLVM_PREBUILT OFF CACHE INTERNAL "LLVM is built from the submodule" FORCE)
@@ -48,7 +63,8 @@ set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/llvm-project/llvm EXCLUDE_FROM_ALL)
 
 # Swift's demangler includes source locations in Release diagnostics. Keep
-# absolute checkout paths out of the signed desktop engine.
+# absolute checkout paths out of the signed desktop engine. Windows uses the
+# MSVC /d1trimfile options above for the same reason.
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(LLVMSwiftDemangle PRIVATE
     "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-project=llvm-project")
