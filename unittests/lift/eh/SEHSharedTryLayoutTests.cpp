@@ -898,6 +898,8 @@ catch:
       EXPECT_EQ(countOf(Text, "work(9);"), 1u) << Text;
       EXPECT_EQ(countOf(Text, "return 3;"), 1u) << Text;
       EXPECT_EQ(countOf(Text, "goto L_b;"), 1u) << Text;
+      EXPECT_EQ(countOf(Text, "L_entry:"), 0u) << Text;
+      EXPECT_EQ(countOf(Text, "L_b:"), 1u) << Text;
       if (Shared) {
         EXPECT_EQ(countOf(Text, "goto L_reject;"), 1u) << Text;
         EXPECT_EQ(countOf(Text, "L_reject:"), 1u) << Text;

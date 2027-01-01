@@ -16079,6 +16079,12 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       const PrintedBlock &Block = *Layout[Place];
       if (&Block == LocalHandler || &Block == GuardedEnd)
         continue;
+      // The entry is reached by calling the function, not by
+      // jumping into its first try. Keep a real reference, including
+      // a later transfer in the rendered layout.
+      if (!Place && Block.BB == &Fn.getEntryBlock() &&
+          !Block.BB->hasAddressTaken())
+        EHFallthroughLabelCandidates.insert(Block.BB);
       OS << Block.Label << ":\n";
       if (ResetAt.count(Place))
         c_stub::writeSEHStateReset(OS.stream(),
