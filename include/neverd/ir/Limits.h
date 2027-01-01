@@ -181,6 +181,11 @@ inline constexpr unsigned kMedToHighMaxRecords = 4096;
 // lib/ir/high/pass/HighCleanup.cpp
 inline constexpr size_t kHighCleanupFrameBudget = 100000;
 
+// lib/ir/high/pass/HighNarrowLocals.cpp
+/// Bound the product of statement nodes and candidate byte mirrors before
+/// computing liveness. Larger bodies keep their separate comparison locals.
+inline constexpr size_t kHighByteMirrorLivePairs = 65536;
+
 // lib/ir/high/pass/HighDeadStoreElim.cpp
 inline constexpr size_t kHighDeadStoreElimNarrowSourceConcatLocalsBudget =
     100000;
