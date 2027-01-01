@@ -8009,9 +8009,12 @@ contract. Nested work receives a fresh stack. It preserves per-batch
 thread limits and synchronous exception delivery, and supplies no allocator.
 For synchronous SDK discovery without a cancellation callback and for native
 single-function fast reads, a small caller can borrow one guarded stack on
-its own thread for successive batches. The scheduler still checks headroom
-at each batch. A caller with enough room keeps its stack. When a switch is
-unavailable, the ordinary worker and coordinator rules apply.
+its own thread for successive batches. On supported glibc hosts the initial
+thread also borrows a stack because discovering its changing native bounds
+can require reading the process mappings at each batch. Other callers with
+enough room keep their stacks. The scheduler checks headroom at each batch,
+including on a borrowed stack. When a switch is unavailable, the ordinary
+worker and coordinator rules apply.
 On supported glibc hosts the scheduler can keep one idle request stack for
 the next caller. The caller takes it exclusively or maps its own without
 waiting. Each request creates a fresh context. Before reuse the scheduler
