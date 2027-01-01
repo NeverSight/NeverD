@@ -223,9 +223,14 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
       CxxGroups = detail::buildCxxFuncInfoGroups(Img);
     return &*CxxGroups;
   };
-  const detail::PrimaryFunctionByBegin PrimaryByBegin =
-      HasPendingHandler ? detail::indexPrimaryFunctionsByBegin(Img)
-                        : detail::PrimaryFunctionByBegin();
+  // Only an unnamed handler can need a primary frame lookup. The index
+  // borrows records from Functions, which a focused load can grow.
+  std::optional<detail::PrimaryFunctionByBegin> PrimaryByBegin;
+  auto PrimaryFunctions = [&]() {
+    if (!PrimaryByBegin)
+      PrimaryByBegin = detail::indexPrimaryFunctionsByBegin(Img);
+    return &*PrimaryByBegin;
+  };
 
   bool Progress = true;
   while (Progress) {
@@ -267,7 +272,7 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
                          GSWrapperBase.try_emplace(F.PersonalityVA);
                      if (Fresh)
                        Base->second = detail::gsWrapperBasePersonality(
-                           Img, F.PersonalityVA, &PrimaryByBegin);
+                           Img, F.PersonalityVA, PrimaryFunctions());
                      if (!Base->second)
                        return std::nullopt;
                      return detail::inferGSPersonality(F, Img, *Base->second);
@@ -416,6 +421,7 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
         if (CanMaterialize && ensureX64RuntimeFunction(Img, Body)) {
           // A newly materialized primary can belong to an existing group.
           CxxGroups.reset();
+          PrimaryByBegin.reset();
           Progress = true;
         }
       }
