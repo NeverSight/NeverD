@@ -242,11 +242,9 @@ TEST_F(ObjectInspector, UnrealImportSymbolEvidenceIsRowEvidence) {
   ASSERT_NE(Evidence, nullptr);
   const auto *Symbol = Evidence->getObject("unreal_symbol");
   ASSERT_NE(Symbol, nullptr);
-  EXPECT_EQ(Symbol->getString("id"),
-            "aplayercontroller_project_world_location_to_screen");
-  EXPECT_EQ(Symbol->getString("qualified_name"),
-            "APlayerController::ProjectWorldLocationToScreen");
-  EXPECT_EQ(Symbol->getString("feature"), "world_to_screen");
+  EXPECT_EQ(Symbol->getString("id"), "uobject_process_event");
+  EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
+  EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
   EXPECT_EQ(Symbol->getString("match"), "import_prefix");
 }
 
@@ -276,11 +274,9 @@ TEST_F(ObjectInspector, UnrealExportSymbolEvidenceIsRowEvidence) {
   ASSERT_EQ(Symbols->size(), 1u);
   const auto *Symbol = Symbols->front().getAsObject();
   ASSERT_NE(Symbol, nullptr);
-  EXPECT_EQ(Symbol->getString("id"),
-            "aplayercontroller_project_world_location_to_screen");
-  EXPECT_EQ(Symbol->getString("qualified_name"),
-            "APlayerController::ProjectWorldLocationToScreen");
-  EXPECT_EQ(Symbol->getString("feature"), "world_to_screen");
+  EXPECT_EQ(Symbol->getString("id"), "uobject_process_event");
+  EXPECT_EQ(Symbol->getString("qualified_name"), "UObject::ProcessEvent");
+  EXPECT_EQ(Symbol->getString("feature"), "event_dispatch");
   EXPECT_EQ(Symbol->getString("match"), "export_prefix");
 }
 
