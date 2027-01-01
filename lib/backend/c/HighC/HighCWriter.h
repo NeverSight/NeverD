@@ -533,6 +533,11 @@ public:
   /// call on mismatch. Consume the following call when success returns.
   bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
                           int Indent);
+  /// The control statement joined by the function's last return, if any.
+  static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
+  /// Print a terminal choice's result where each arm produces it.
+  bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
+                           int Indent);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
@@ -817,9 +822,11 @@ public:
   std::set<va_t> CatchContinuationLabels;
   /// Prints the statements from \p First up to \p End, where they stand: what
   /// the writer knows of a statement it knows by its address, so no caller
-  /// prints a copy of one.
-  void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                  size_t End = static_cast<size_t>(-1), size_t First = 0);
+  /// prints a copy of one. Only the complete function body can leave a
+  /// void return to be printed by its closing brace.
+  const HighStmt *writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
+                             size_t End = static_cast<size_t>(-1),
+                             size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
