@@ -462,7 +462,8 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   // instead, provided no chain already leads there. The old continuation
   // may include one straight-line block. Keep the whole path and its
   // copies together under the inverted test.
-  auto Alternate = [&](LabeledSection &S, bool AllowBody) {
+  auto Free = [&](unsigned To) { return !Placed[To] && !Follows[To]; };
+  auto Alternate = [&](LabeledSection &S, bool AllowBody, auto Accept) {
     auto &Code = S.Control.Code;
     if (Code.empty() || Code.back().K != Region::Body)
       return Count;
@@ -500,7 +501,7 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
         Arm.back().Index < S.Size)
       return Count;
     const unsigned To = Which[S.Layout[Arm.back().Index]];
-    if (Placed[To] || Follows[To])
+    if (!Accept(To))
       return Count;
     Region::List Tail;
     Tail.splice(Tail.end(), Code, Else, Code.end());
@@ -521,7 +522,7 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
         Placed[At] = true;
         auto &To = Next[At];
         if (To != Count && Placed[To])
-          To = Alternate(Sections[At], false);
+          To = Alternate(Sections[At], false, Free);
       }
     }
 
@@ -533,8 +534,7 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   auto Returns = [&](unsigned I) {
     return LabeledSection::repeatReturn(Blocks[Sections[I].Layout.front()]);
   };
-  std::vector<LabeledSection> Order;
-  Order.reserve(Count);
+  std::vector<unsigned> Start(Count, Count), Before(Count, Count);
   for (unsigned I : Heads) {
     if (Placed[I])
       continue;
@@ -542,18 +542,60 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       Placed[At] = true;
       if (Returns(At))
         break;
-      auto &S = Order.emplace_back(std::move(Sections[At]));
+      Start[At] = I;
+      auto &S = Sections[At];
       auto &To = Next[At];
       // A repeated return does not need the next section. Give the
       // other arm a chance to fall through to a real destination.
       if (To == Count || Returns(To))
-        To = Alternate(S, true);
+        To = Alternate(S, true, Free);
+      // Repeated returns are printed in place, after the PHI copies.
+      if (To != Count && !Returns(To))
+        continue;
+      To = Count;
+      const auto &Code = S.Control.Code;
+      if (!Code.empty() && Code.back().K == Region::Body &&
+          Code.back().Index >= S.Size)
+        Before[Which[S.Layout[Code.back().Index]]] = At;
+      break;
+    }
+  }
+
+  // If two straight paths converge and the earlier choice can instead
+  // fall through to a free chain, both paths can keep going. Replace
+  // A -> B with A -> C and D -> B. Use disjoint chains so no new link
+  // can close a cycle. D may be the last section of C's own chain.
+  std::vector<bool> Joined(Count);
+  for (unsigned I : Heads) {
+    if (Start[I] != I || Joined[I])
+      continue;
+    for (unsigned At = I; Next[At] != Count; At = Next[At]) {
+      unsigned D = Before[Next[At]];
+      if (D == Count || Start[D] == I || Joined[Start[D]])
+        continue;
+      unsigned C = Alternate(Sections[At], true, [&](unsigned To) {
+        return Start[To] == To && To != I && !Joined[To];
+      });
+      if (C == Count)
+        continue;
+      Joined[I] = Joined[C] = Joined[Start[D]] = true;
+      Next[D] = Next[At];
+      Next[At] = C;
+      Start[C] = I;
+      break;
+    }
+  }
+
+  std::vector<LabeledSection> Order;
+  Order.reserve(Count);
+  for (unsigned I : Heads) {
+    if (Start[I] != I)
+      continue;
+    for (unsigned At = I; At != Count; At = Next[At]) {
+      auto &S = Order.emplace_back(std::move(Sections[At]));
+      unsigned To = Next[At];
       if (To == Count)
         break;
-      // Keep the terminal, including on the fallthrough edge. The
-      // writer will emit the return after this edge's PHI transfers.
-      if (Returns(To))
-        continue;
       S.Control.Code.pop_back();
       --Sections[To].Incoming;
       --Transfers;
@@ -1020,6 +1062,26 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(V);
     return Cmp && Operand(Cmp->getOperand(0)) && Operand(Cmp->getOperand(1));
   };
+  // bool take = false; if (p) take = q;  ->  bool take = p && q;
+  // With a true default only the bypass sets the result unconditionally.
+  // Keep both original tests in order, including their source locations.
+  auto GuardedValue = [&](const Region &Init,
+                          const Region &Gate) -> std::optional<std::string> {
+    if (Init.Condition.K != Test::Constant || Gate.K != Region::If ||
+        !Gate.Arms[1].empty() || Gate.Arms[0].size() != 1)
+      return std::nullopt;
+    const auto &Update = Gate.Arms[0].front();
+    auto Operand = [&](Test T) {
+      return (T.K != Test::Flag || T.Index != Init.Index) && Simple(T);
+    };
+    if (Update.K != Region::Set || Update.Index != Init.Index ||
+        !Operand(Gate.Condition) || !Operand(Update.Condition))
+      return std::nullopt;
+    bool IsAnd = Init.Condition.Invert;
+    auto Left = Condition(IsAnd ? Gate.Condition : Gate.Condition.inverted());
+    auto Right = Condition(Update.Condition);
+    return joinLogicalConditions(std::move(Left), std::move(Right), IsAnd);
+  };
   auto Copies = [&](const llvm::BasicBlock *From, const llvm::BasicBlock *To,
                     int Level) {
     clearRegionPath();
@@ -1039,9 +1101,38 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
       FoldedLocalNames.push_back(getName(Phi));
     return Phi != nullptr;
   };
+  auto CanJoin = [](const Region::List &Arm) {
+    return Arm.size() == 1 && Arm.front().K == Region::If;
+  };
+  // Count references only in sections with an immediate consumer. Even
+  // a later write would still need the declaration in this scope.
+  llvm::SmallVector<unsigned> References;
+  auto SingleTest = [&](const Region &Use, unsigned Index) {
+    if (Use.K != Region::If || Use.Condition.K != Test::Flag ||
+        Use.Condition.Index != Index || !Use.Arms[1].empty() ||
+        CanJoin(Use.Arms[0]))
+      return false;
+    if (References.empty()) {
+      References.resize(Active->Control.Flags);
+      auto Visit = [&](auto &&Self, const Region::List &Body) -> void {
+        for (const auto &Step : Body) {
+          if (Step.K == Region::Set)
+            ++References[Step.Index];
+          if (Step.Condition.K == Test::Flag)
+            ++References[Step.Condition.Index];
+          for (const auto &Arm : Step.Arms)
+            Self(Self, Arm);
+        }
+      };
+      Visit(Visit, Active->Control.Code);
+    }
+    // The initializer, the guarded assignment and this one test.
+    return References[Index] == 3;
+  };
   auto Write = [&](auto &&Self, const Region::List &Code, int Level) -> void {
     for (auto Pos = Code.begin(); Pos != Code.end(); ++Pos) {
       const auto &R = *Pos;
+      std::optional<std::string> Direct;
       switch (R.K) {
       case Region::Body: {
         clearRegionPath();
@@ -1109,11 +1200,41 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
           Copies(Layout[Original(R.Index)], Layout[Original(R.Target)], Level);
         break;
       }
+      case Region::Declare: {
+        std::optional<std::string> Init;
+        if (auto Next = std::next(Pos); Next != Code.end() &&
+                                        Next->K == Region::Set &&
+                                        Next->Index == R.Index) {
+          Pos = Next;
+          auto Gate = std::next(Next);
+          if (Gate != Code.end())
+            Init = GuardedValue(*Next, *Gate);
+          if (Init) {
+            Pos = Gate;
+            auto Use = std::next(Gate);
+            if (Use != Code.end() && SingleTest(*Use, R.Index)) {
+              Direct =
+                  Use->Condition.Invert ? "!(" + *Init + ")" : std::move(*Init);
+              Pos = Use;
+            }
+          } else
+            Init = Condition(Next->Condition);
+        }
+        if (!Direct) {
+          emitIndent(Level);
+          // condStr may spell an i1 comparison as the original wide operand.
+          // Conversion to bool tests all its bits, not just the lowest byte.
+          OS << "bool " << Flags[Offset + R.Index];
+          if (Init)
+            OS << " = " << *Init;
+          OS << ";\n";
+          break;
+        }
+        [[fallthrough]];
+      }
       case Region::If: {
-        auto CanJoin = [](const Region::List &Arm) {
-          return Arm.size() == 1 && Arm.front().K == Region::If;
-        };
-        const Region *Current = &R;
+        const Region *First = &*Pos;
+        const Region *Current = First;
         emitIndent(Level);
         for (;;) {
           // Prefer a chain whichever successor supplied the next test.
@@ -1140,7 +1261,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
           const bool Flip =
               !Arms[1].empty() && !CanJoin(Arms[1]) && CanJoin(Arms[0]);
           Test T = Current->Condition;
-          auto Text = Condition(Flip ? T.inverted() : T);
+          auto Text =
+              Direct ? std::move(*Direct) : Condition(Flip ? T.inverted() : T);
           // No PHI, edge copy or continuation may be hidden by a
           // one-line guard. Let the normal instruction writer emit the return.
           if (Arms[1].empty() && Arms[0].size() == 1 &&
@@ -1151,7 +1273,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
             if (Active->local(Id, Blocks) && BB->size() == 1 &&
                 llvm::isa<llvm::ReturnInst>(BB->front())) {
               writeGuardedReturn(
-                  OS.stream(), Text, Level, Current != &R, SourceRecorder,
+                  OS.stream(), Text, Level, Current != First, SourceRecorder,
                   [&](llvm::raw_ostream &Buffer) {
                     llvm::SaveAndRestore Redirect(OS, LLVMCOut(Buffer));
                     Self(Self, Arms[0], 0);
@@ -1165,7 +1287,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
               (Arms[0].front().K == Region::Break ||
                Arms[0].front().K == Region::Continue) &&
               Simple(T) &&
-              fitsShortGuard(Text, Level, Current != &R, SourceRecorder)) {
+              fitsShortGuard(Text, Level, Current != First, SourceRecorder)) {
             OS << "if (" << Text << ") ";
             Self(Self, Arms[0], 0);
             break;
@@ -1239,19 +1361,6 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
         emitIndent(Level);
         OS << (R.K == Region::Break ? "break;\n" : "continue;\n");
         break;
-      case Region::Declare:
-        emitIndent(Level);
-        // condStr may spell an i1 comparison as the original wide operand.
-        // Conversion to bool tests all its bits, not just the lowest byte.
-        OS << "bool " << Flags[Offset + R.Index];
-        if (auto Next = std::next(Pos); Next != Code.end() &&
-                                        Next->K == Region::Set &&
-                                        Next->Index == R.Index) {
-          OS << " = " << Condition(Next->Condition);
-          Pos = Next;
-        }
-        OS << ";\n";
-        break;
       case Region::Set:
         emitIndent(Level);
         OS << Flags[Offset + R.Index] << " = " << Condition(R.Condition)
@@ -1262,6 +1371,7 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
   };
   for (const auto &S : Sections) {
     Active = &S;
+    References.clear();
     const auto &Code = S.Control.Code;
     const bool Label = S.Incoming != 0;
     // A label must be followed by a statement, not a declaration.

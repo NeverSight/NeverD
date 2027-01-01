@@ -1086,6 +1086,232 @@ catch:
 // so do the return and the jump past the scope's end: each says first that
 // it is no exception.  A jump on to the next block of the try says nothing,
 // and that block clears nothing.
+TEST(SEHSharedTryLayout, AFailingCallNeedsTheWholeChainOfHandlers) {
+  enum class Path { Same, Frame, Work, Record, Action, Other };
+  for (Path P : {Path::Same, Path::Frame, Path::Work, Path::Record,
+                 Path::Action, Path::Other}) {
+    const std::string Name =
+        "two_layers_" + std::to_string(static_cast<int>(P));
+    SCOPED_TRACE(Name);
+    std::string IR =
+        "declare void @halt() noreturn\n"
+        "declare void @outer(i64)\n"
+        "declare void @different(i64)\n"
+        "declare void @llvm.sideeffect()\n"
+        "define i32 @" +
+        Name +
+        R"ir((ptr %frame, ptr %other, i1 %fail) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %start unwind label %a
+start:
+  invoke void @llvm.seh.try.begin() to label %check unwind label %b
+check:
+  br i1 %fail, label %escape, label %run
+run:
+  invoke void @work(i32 1) to label %end unwind label %b
+end:
+  invoke void @llvm.seh.try.end() to label %exit unwind label %b
+exit:
+  invoke void @llvm.seh.try.end() to label %done unwind label %a
+done:
+  ret i32 4
+escape:
+  invoke void @llvm.seh.try.end() to label %leave unwind label %b
+leave:
+  invoke void @llvm.seh.try.end() to label %again unwind label %a
+again:
+  invoke void @llvm.seh.try.begin() to label %inside unwind label %c
+inside:
+  invoke void @llvm.seh.try.begin() to label %fatal unwind label %d
+fatal:
+)ir";
+    if (P == Path::Work)
+      IR += "  %live = load volatile i8, ptr %frame\n";
+    IR += R"ir(  invoke void @halt() to label %dead unwind label %d
+dead:
+  unreachable
+a:
+  %p = cleanuppad within none []
+  %x = ptrtoint ptr %frame to i64
+  call void @outer(i64 %x) [ "funclet"(token %p) ]
+  cleanupret from %p unwind to caller
+b:
+  %q = cleanuppad within none []
+  call void @llvm.sideeffect() [ "neverd.windows.eh.provenance"(i32 2, i8 1, i8 2, i64 4096, i64 0, i32 1, i32 0, i64 8192, i32 2), "funclet"(token %q) ]
+  invoke void @ended(i8 1, ptr %frame) [ "funclet"(token %q) ] to label %back unwind label %a
+back:
+  cleanupret from %q unwind label %a
+c:
+  %r = cleanuppad within none []
+)ir";
+    IR += P == Path::Frame ? "  %y = ptrtoint ptr %other to i64\n"
+                           : "  %y = ptrtoint ptr %frame to i64\n";
+    IR += P == Path::Other ? "  call void @different" : "  call void @outer";
+    IR += R"ir((i64 %y) [ "funclet"(token %r) ]
+  cleanupret from %r unwind to caller
+d:
+  %s = cleanuppad within none []
+  call void @llvm.sideeffect() [ "neverd.windows.eh.provenance"(i32 2, i8 1, i8 2, i64 4096, i64 0, i32 3, i32 0, i64 )ir";
+    IR += P == Path::Record ? "8288" : "8192";
+    IR += R"ir(, i32 2), "funclet"(token %s) ]
+  invoke void @ended(i8 )ir";
+    IR += P == Path::Action ? "0" : "1";
+    IR +=
+        R"ir(, ptr %frame) [ "funclet"(token %s) ] to label %finish unwind label %c
+finish:
+  cleanupret from %s unwind label %c
+}
+)ir";
+    const auto C = printedFunction(IR.c_str(), Name);
+    ASSERT_FALSE(C.empty());
+    EXPECT_EQ(jumpIntoATry(C), "") << C;
+    EXPECT_EQ(countOf(C, "halt();"), 1u) << C;
+    EXPECT_EQ(countOf(C, "__builtin_unreachable();"), 1u) << C;
+    const bool Same = P == Path::Same;
+    EXPECT_EQ(countOf(C, "goto L_done;"), 0u) << C;
+    EXPECT_EQ(countOf(C, "goto L_fatal;"), Same ? 0u : 1u) << C;
+    EXPECT_LT(C.find("work(1);"), C.find("} __finally {")) << C;
+    EXPECT_LT(C.find("outer("), C.find("return 4;")) << C;
+    EXPECT_EQ(countOf(C, "} __finally {"), Same ? 2u : 4u) << C;
+    EXPECT_EQ(countOf(C, "ended("), Same ? 1u : 2u) << C;
+    EXPECT_EQ(C.find("halt();") < C.find("work(1);"), Same) << C;
+    if (Same) {
+      EXPECT_EQ(countOf(C, "goto "), 0u) << C;
+      EXPECT_LT(C.find("__builtin_unreachable();"),
+                C.find("neverd_seh_normal = 1;"))
+          << C;
+      EXPECT_LT(C.find("ended("), C.find("outer(")) << C;
+    }
+  }
+}
+
+TEST(SEHSharedTryLayout, APrivateFailureCanUseTheSameOutlinedFinally) {
+  enum class Path { Take, Skip, Shared, Other, Address, Extra };
+  for (auto P : {Path::Take, Path::Skip, Path::Shared, Path::Other,
+                 Path::Address, Path::Extra}) {
+    const std::string Name = "fail_edge_" + std::to_string(static_cast<int>(P));
+    SCOPED_TRACE(Name);
+    std::string IR =
+        "declare void @halt() noreturn\n"
+        "declare void @different(i8, ptr)\n"
+        "define i32 @" +
+        Name +
+        R"ir((ptr %frame, i1 %fail, i1 %side) personality ptr @__C_specific_handler {
+entry:
+)ir";
+    IR += P == Path::Shared ? "  br i1 %side, label %other, label %start\n"
+                            : "  br label %start\n";
+    IR += R"ir(
+start:
+  invoke void @llvm.seh.try.begin() to label %check unwind label %first
+check:
+)ir";
+    IR += P == Path::Skip ? "  br i1 %fail, label %run, label %escape\n"
+                          : "  br i1 %fail, label %escape, label %run\n";
+    IR += R"ir(
+run:
+  invoke void @work(i32 1) to label %end unwind label %first
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %first
+done:
+  ret i32 4
+escape:
+  invoke void @llvm.seh.try.end() to label %other unwind label %first
+other:
+  invoke void @llvm.seh.try.begin() to label %fatal unwind label %last
+fatal:
+  invoke void @halt() to label %dead unwind label %last
+dead:
+  unreachable
+first:
+  %a = cleanuppad within none []
+  %f = getelementptr i8, ptr %frame, i64 8
+  call void @ended(i8 1, ptr %f) [ "funclet"(token %a) ]
+  cleanupret from %a unwind to caller
+last:
+  %b = cleanuppad within none []
+)ir";
+    if (P == Path::Extra)
+      IR += "  call void @work(i32 3) [ \"funclet\"(token %b) ]\n";
+    IR += "  %g = getelementptr i8, ptr %frame, i64 ";
+    IR += P == Path::Address ? "16\n" : "8\n";
+    IR += P == Path::Other ? "  call void @different" : "  call void @ended";
+    IR += R"ir((i8 1, ptr %g) [ "funclet"(token %b) ]
+  cleanupret from %b unwind to caller
+}
+)ir";
+    const auto Text = printedFunction(IR.c_str(), Name);
+    ASSERT_FALSE(Text.empty());
+    EXPECT_EQ(jumpIntoATry(Text), "") << Text;
+    EXPECT_EQ(countOf(Text, "halt();"), 1u) << Text;
+    EXPECT_EQ(countOf(Text, "__builtin_unreachable();"), 1u) << Text;
+    const bool Guard = P == Path::Take || P == Path::Skip;
+    EXPECT_EQ(countOf(Text, "} __finally {"), Guard ? 1u : 2u) << Text;
+    EXPECT_EQ(countOf(Text, "ended("), Guard || P == Path::Other ? 1u : 2u)
+        << Text;
+    EXPECT_EQ(Text.find("halt();") < Text.find("work(1);"), Guard) << Text;
+    if (Guard) {
+      EXPECT_EQ(countOf(Text, "goto "), 0u) << Text;
+      EXPECT_LT(Text.find("__builtin_unreachable();"),
+                Text.find("neverd_seh_normal = 1;"))
+          << Text;
+    }
+  }
+}
+
+TEST(SEHSharedTryLayout, AProtectedNoReturnCallEndsItsOwnPath) {
+  for (bool Shared : {false, true}) {
+    const std::string Name = Shared ? "halt_shared" : "halt_private";
+    std::string Body =
+        "declare void @stop() noreturn\ndefine void @" + Name +
+        R"ir((i1 %run, i1 %other) personality ptr @__C_specific_handler {
+entry:
+  br i1 %run, label %begin, label %panic
+begin:
+  invoke void @llvm.seh.try.begin() to label %step unwind label %clean
+step:
+  invoke void @work(i32 1) to label %end unwind label %clean
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %clean
+done:
+  ret void
+clean:
+  %normal = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %normal) ]
+  cleanupret from %normal unwind to caller
+panic:
+  invoke void @llvm.seh.try.begin() to label %head unwind label %pad
+head:
+)ir";
+    Body += Shared ? "  br i1 %other, label %call, label %dead\n"
+                   : "  br label %call\n";
+    Body += R"ir(
+call:
+  invoke void @stop() to label %dead unwind label %pad
+dead:
+  unreachable
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir";
+    const auto Text = printedFunction(Body.c_str(), Name);
+    ASSERT_FALSE(Text.empty());
+    EXPECT_EQ(jumpIntoATry(Text), "") << Text;
+    EXPECT_EQ(countOf(Text, "stop();"), 1u) << Text;
+    EXPECT_EQ(countOf(Text, "__builtin_unreachable();"), Shared ? 2u : 1u)
+        << Text;
+    EXPECT_EQ(countOf(Text, "} __finally {"), 2u) << Text;
+    const size_t Stop = Text.find("stop();");
+    EXPECT_LT(Text.find("__builtin_unreachable();", Stop),
+              Text.find("} __finally {", Stop))
+        << Text;
+    EXPECT_EQ(Text.find("neverd_seh_normal = 1;", Stop), std::string::npos)
+        << Text;
+  }
+}
+
 TEST(SEHSharedTryLayout, TheNormalExitFlagIsSetAndClearedWhereATryIsLeft) {
   const std::string Function = printedFunction(R"ir(
 define i32 @looped(i1 %again, i1 %early) personality ptr @__C_specific_handler {
@@ -1686,8 +1912,9 @@ catch:
 }
 
 TEST(SEHSharedTryLayout, TwoPostTryGuardsCanSkipTheSameWork) {
-  enum class Entry { Direct, Shared, Longer };
-  for (Entry Via : {Entry::Direct, Entry::Shared, Entry::Longer}) {
+  enum class Entry { Direct, Shared, Longer, Separate };
+  for (Entry Via :
+       {Entry::Direct, Entry::Shared, Entry::Longer, Entry::Separate}) {
     for (bool Take : {false, true}) {
       for (bool Run : {false, true}) {
         const auto Name = "after_guards_" +
@@ -1715,7 +1942,9 @@ start:
   )ir" +
             (Via == Entry::Direct   ? "br label %check"
              : Via == Entry::Shared ? "br i1 %pre, label %probe, label %check"
-                                    : "br i1 %pre, label %done, label %check") +
+             : Via == Entry::Separate
+                 ? "br i1 %pre, label %aside, label %check"
+                 : "br i1 %pre, label %done, label %check") +
             R"ir(
 check:
   br i1 %ready, )ir" +
@@ -1730,6 +1959,14 @@ probe:
 action:
   call void @work(i32 3)
   br label %done
+)ir" +
+            (Via == Entry::Separate ? R"ir(
+aside:
+  call void @work(i32 5)
+  ret i32 7
+)ir"
+                                    : "") +
+            R"ir(
 done:
   call void @work(i32 4)
   ret i32 5
@@ -1763,13 +2000,228 @@ catch:
         EXPECT_LT(Ready, Text.find("work(2);")) << Text;
         EXPECT_LT(Text.find("work(2);"), More) << Text;
         EXPECT_LT(More, Text.find("work(3);")) << Text;
-        EXPECT_EQ(countOf(Text, "goto L_done;"), Via == Entry::Longer ? 1u : 0u)
-            << Text;
-        EXPECT_EQ(countOf(Text, "L_done:"), Via == Entry::Longer ? 1u : 0u)
-            << Text;
+        const bool NeedsJump = Via == Entry::Longer || Via == Entry::Separate;
+        if (Via == Entry::Separate) {
+          EXPECT_EQ(countOf(Text, "work(5);"), 1u) << Text;
+          EXPECT_NE(Text.find("goto L_aside;"), std::string::npos) << Text;
+          EXPECT_LT(Text.find("work(3);"), Text.find("goto L_done;")) << Text;
+          EXPECT_LT(Text.find("goto L_done;"), Text.find("L_aside:")) << Text;
+          EXPECT_LT(Text.find("L_aside:"), Text.find("work(5);")) << Text;
+          EXPECT_LT(Text.find("work(5);"), Text.find("L_done:")) << Text;
+        }
+        EXPECT_EQ(countOf(Text, "goto L_done;"), NeedsJump ? 1u : 0u) << Text;
+        EXPECT_EQ(countOf(Text, "L_done:"), NeedsJump ? 1u : 0u) << Text;
       }
     }
   }
+}
+
+TEST(SEHSharedTryLayout, RepeatedFailureCanLeaveBeforeTheNormalPath) {
+  enum class Exit { Return, Edge, Other, Normal };
+  for (const auto Kind :
+       {Exit::Return, Exit::Edge, Exit::Other, Exit::Normal}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const std::string Name =
+        "checked_path_" + std::to_string(static_cast<int>(Kind));
+    const std::string IR =
+        "define i32 @" + Name +
+        R"ir((i1 %bad, i1 %late) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %a unwind label %pad
+a:
+  invoke void @work(i32 1) to label %test unwind label %pad
+test:
+  br i1 %bad, label %fast, label %b
+b:
+  invoke void @work(i32 2) to label %check unwind label %pad
+check:
+  br i1 %late, label %skip, label %c
+c:
+  invoke void @work(i32 3) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %proceed unwind label %pad
+fast:
+  invoke void @llvm.seh.try.end() to label %reject unwind label %pad
+skip:
+  invoke void @llvm.seh.try.end() to label %)ir" +
+        (Kind == Exit::Normal ? "proceed" : "reject") + R"ir( unwind label %pad
+proceed:
+  call void @work(i32 4)
+  br label %done
+reject:
+  call void @work(i32 5)
+)ir" +
+        (Kind == Exit::Other  ? "  br label %done\n"
+         : Kind == Exit::Edge ? "  br label %finish\nfinish:\n  ret i32 7\n"
+                              : "  ret i32 7\n") +
+        R"ir(
+done:
+  call void @work(i32 6)
+  ret i32 8
+pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir";
+    const auto Text = printedFunction(IR.c_str(), Name);
+    ASSERT_FALSE(Text.empty());
+    EXPECT_EQ(jumpIntoATry(Text), "") << Text;
+    EXPECT_EQ(countOf(Text, "__try {"), 1u) << Text;
+    EXPECT_EQ(countOf(Text, "} __finally {"), 1u) << Text;
+    EXPECT_EQ(countOf(Text, "neverd_seh_normal = 0;"), 1u) << Text;
+    EXPECT_EQ(countOf(Text, "neverd_seh_normal = 1;"), 3u) << Text;
+    for (int I = 1; I <= 6; ++I)
+      EXPECT_EQ(countOf(Text, "work(" + std::to_string(I) + ");"), 1u) << Text;
+    const auto Accept = Text.find("work(4);"), Fail = Text.find("work(5);");
+    EXPECT_LT(Text.find("} __finally {"), Accept) << Text;
+    EXPECT_LT(Text.find("} __finally {"), Fail) << Text;
+    if (Kind == Exit::Return || Kind == Exit::Edge) {
+      EXPECT_EQ(countOf(Text, "goto "), 1u) << Text;
+      EXPECT_EQ(countOf(Text, "goto L_proceed;"), 1u) << Text;
+      EXPECT_EQ(countOf(Text, "L_reject"), 0u) << Text;
+      EXPECT_EQ(countOf(Text, "L_done"), 0u) << Text;
+      EXPECT_EQ(countOf(Text, "__leave;"), 2u) << Text;
+      EXPECT_LT(Text.find("__leave;"), Text.find("work(2);")) << Text;
+      EXPECT_LT(Text.rfind("__leave;"), Text.find("work(3);")) << Text;
+      EXPECT_LT(Text.rfind("neverd_seh_normal = 1;"),
+                Text.find("goto L_proceed;"))
+          << Text;
+      EXPECT_LT(Text.find("goto L_proceed;"), Text.find("} __finally {"))
+          << Text;
+      EXPECT_LT(Fail, Text.find("return 7;")) << Text;
+      EXPECT_LT(Text.find("return 7;"), Text.find("L_proceed:")) << Text;
+      EXPECT_LT(Text.find("L_proceed:"), Accept) << Text;
+    } else {
+      EXPECT_EQ(countOf(Text, "goto L_proceed;"), 0u) << Text;
+      EXPECT_LT(Accept, Fail) << Text;
+    }
+    EXPECT_LT(Accept, Text.find("work(6);")) << Text;
+    EXPECT_LT(Text.find("work(6);"), Text.find("return 8;")) << Text;
+  }
+}
+
+TEST(SEHSharedTryLayout, OnlyTheLastTryCanLeaveToTheFollowingReturn) {
+  // The first checks want to reject. Every other exit proceeds.
+  // A second entrance splits the try, even though both use %pad.
+  auto Check = [](int Errors, int Successes, int Side, bool Local,
+                  bool Reverse = false) {
+    const std::string Name = (Reverse ? "reverse_"
+                              : Local ? "literal_"
+                                      : "branch_") +
+                             std::to_string(Errors) + "_" +
+                             std::to_string(Successes) + "_" +
+                             std::to_string(Side);
+    SCOPED_TRACE(Name);
+    const int Calls = Errors + Successes;
+    std::string IR = "define i32 @" + Name + "(i1 %x0";
+    for (int I = 1; I + 1 < Calls; ++I)
+      IR += ", i1 %x" + std::to_string(I);
+    if (Side)
+      IR += ", i1 %later";
+    IR += ") personality ptr @__C_specific_handler {\n";
+    auto Invoke = [](std::string Block, std::string Call, std::string Next) {
+      return Block + ":\n  invoke void @" + Call + " to label %" + Next +
+             " unwind label %pad\n";
+    };
+    if (Side) {
+      IR += "entry:\n  br i1 %later, label %begin.late, label %begin.first\n";
+      IR += Invoke("begin.first", "llvm.seh.try.begin()", "a0");
+      IR += Invoke("begin.late", "llvm.seh.try.begin()",
+                   "a" + std::to_string(Side));
+    } else {
+      IR += Invoke("entry", "llvm.seh.try.begin()", "a0");
+    }
+    std::string Exits;
+    for (int I = 0; I < Calls; ++I) {
+      const auto Id = std::to_string(I);
+      const auto Next = std::to_string(I + 1);
+      IR += Invoke("a" + Id, "work(i32 " + Next + ")",
+                   I + 1 == Calls ? "end" : "test" + Id);
+      if (I + 1 == Calls)
+        break;
+      std::string Take = "halt" + Id;
+      std::string Skip = "a" + Next;
+      if (Reverse)
+        std::swap(Take, Skip);
+      IR += "test" + Id + ":\n  br i1 %x" + Id + ", label %" + Take +
+            ", label %" + Skip + "\n";
+      Exits += Invoke("halt" + Id, "llvm.seh.try.end()",
+                      I < Errors ? "reject" : "proceed");
+    }
+    IR += Invoke("end", "llvm.seh.try.end()", "proceed") + Exits;
+    // The normal edge either skips the rejection or returns its
+    // own literal through a PHI, after the same pair of calls.
+    IR += R"ir(proceed:
+  call void @work(i32 11)
+)ir";
+    if (Local)
+      IR += R"ir(  br label %accept
+accept:
+  call void @work(i32 13)
+  br label %done
+reject:
+  call void @work(i32 12)
+  br label %done
+done:
+  %answer = phi i32 [ 8, %accept ], [ 7, %reject ]
+  ret i32 %answer
+)ir";
+    else
+      IR += R"ir(  br label %done
+reject:
+  call void @work(i32 12)
+  ret i32 7
+done:
+  call void @work(i32 13)
+  ret i32 8
+)ir";
+    IR += R"ir(pad:
+  %cleanup = cleanuppad within none []
+  call void @ended(i8 1, ptr null) [ "funclet"(token %cleanup) ]
+  cleanupret from %cleanup unwind to caller
+}
+)ir";
+    const auto Text = printedFunction(IR.c_str(), Name);
+    ASSERT_FALSE(Text.empty());
+    EXPECT_EQ(jumpIntoATry(Text), "") << Text;
+    EXPECT_EQ(countOf(Text, "__try {"), Side ? 2u : 1u) << Text;
+    EXPECT_EQ(countOf(Text, "} __finally {"), Side ? 2u : 1u) << Text;
+    for (const char *Step : {"work(0xB);", "work(0xC);", "work(0xD);"})
+      EXPECT_EQ(countOf(Text, Step), 1u) << Text;
+    // At a side entry the preceding guard reaches a closing brace.
+    // Only the other arm has to jump; each marks its normal edge.
+    if (Side) {
+      EXPECT_EQ(Text.find("__leave;\n        }\n    } __finally {"),
+                std::string::npos)
+          << Text;
+      EXPECT_LT(
+          Text.find("goto L_reject;"),
+          Text.find("}\n        neverd_seh_normal = 1;\n    } __finally {"))
+          << Text;
+      EXPECT_NE(
+          Text.find("}\n        neverd_seh_normal = 1;\n    } __finally {"),
+          std::string::npos)
+          << Text;
+    }
+    const bool RejectFirst = Errors - Side > Successes;
+    EXPECT_EQ(countOf(Text, "goto L_proceed;"),
+              RejectFirst ? static_cast<size_t>(Successes) : 0u)
+        << Text;
+    EXPECT_EQ(countOf(Text, "goto L_reject;"),
+              static_cast<size_t>(RejectFirst ? Side : Errors))
+        << Text;
+    EXPECT_EQ(Text.find("work(0xC);") < Text.find("work(0xB);"), RejectFirst)
+        << Text;
+  };
+  for (int Errors : {2, 3, 4})
+    for (int Successes : {1, 2, 3})
+      for (int Side : {0, 1, Errors})
+        for (bool Local : {false, true})
+          Check(Errors, Successes, Side, Local);
+  // The bare normal fallthrough also occurs in the true arm.
+  Check(3, 1, 1, true, true);
+  Check(2, 2, 1, true, true);
 }
 
 TEST(SEHSharedTryLayout, APrivatePathCanLeaveFromInsideItsGuard) {
@@ -1938,6 +2390,91 @@ catch:
   EXPECT_LT(Function.find("return 0;"), First) << Function;
   EXPECT_LT(Function.find("return 0;", First), Second) << Function;
   EXPECT_LT(Second, Function.find("} __except (")) << Function;
+}
+
+TEST(SEHSharedTryLayout, NormalLiteralCanSkipTheHandlerBeforeTheJoin) {
+  enum class Path { Literal, Argument, Work, Single };
+  for (auto P : {Path::Literal, Path::Argument, Path::Work, Path::Single}) {
+    const std::string Name =
+        "normal_literal_" + std::to_string(static_cast<int>(P));
+    SCOPED_TRACE(Name);
+    std::string IR = "define i32 @" + Name +
+                     R"ir((i32 %n) personality ptr @__C_specific_handler {
+entry:
+)ir";
+    if (P != Path::Single)
+      IR +=
+          R"ir(  invoke void @llvm.seh.try.begin() to label %early unwind label %first
+early:
+  invoke void @work(i32 0) to label %leave unwind label %first
+leave:
+  invoke void @llvm.seh.try.end() to label %next unwind label %first
+next:
+  call void @work(i32 5)
+)ir";
+    IR +=
+        R"ir(  invoke void @llvm.seh.try.begin() to label %act unwind label %pad
+act:
+  invoke void @work(i32 1) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+handler:
+  call void @work(i32 2)
+  br label %done
+done:
+  %answer = phi i32 [ )ir";
+    IR += P == Path::Argument ? "%n" : "3";
+    IR += ", %end ], [ 7, %handler ]\n";
+    if (P == Path::Work)
+      IR += "  call void @work(i32 4)\n";
+    IR += R"ir(  ret i32 %answer
+pad:
+  %s = catchswitch within none [label %catch] unwind to caller
+catch:
+  %c = catchpad within %s [ptr null]
+  catchret from %c to label %handler
+)ir";
+    if (P != Path::Single)
+      IR += R"ir(first:
+  %a = catchswitch within none [label %filter] unwind to caller
+filter:
+  %b = catchpad within %a [ptr null]
+  catchret from %b to label %handler
+)ir";
+    IR += "}\n";
+    const auto C = printedFunction(IR.c_str(), Name);
+    ASSERT_FALSE(C.empty());
+    EXPECT_EQ(jumpIntoATry(C), "") << C;
+    const auto Catch = C.rfind("} __except (");
+    ASSERT_NE(Catch, std::string::npos) << C;
+    EXPECT_EQ(countOf(C, "} __except ("), P == Path::Single ? 1u : 2u) << C;
+    EXPECT_EQ(countOf(C, "work(1);"), 1u) << C;
+    EXPECT_EQ(countOf(C, "work(2);"), 1u) << C;
+    EXPECT_LT(C.find("work(1);"), Catch) << C;
+    EXPECT_LT(Catch, C.find("work(2);")) << C;
+    if (P == Path::Single) {
+      EXPECT_EQ(countOf(C, "return "), 1u) << C;
+      EXPECT_EQ(countOf(C, "goto "), 0u) << C;
+      continue;
+    }
+    EXPECT_LT(C.find("work(0);"), C.find("goto L_handler;")) << C;
+    EXPECT_LT(C.find("goto L_handler;"), C.find("work(5);")) << C;
+    EXPECT_LT(C.find("work(5);"), C.find("work(1);")) << C;
+    if (P == Path::Literal) {
+      EXPECT_EQ(countOf(C, "goto "), 1u) << C;
+      EXPECT_EQ(countOf(C, "return 3;"), 1u) << C;
+      EXPECT_LT(Catch, C.find("L_handler:")) << C;
+      EXPECT_LT(C.find("L_handler:"), C.find("work(2);")) << C;
+      EXPECT_LT(C.find("work(1);"), C.find("return 3;")) << C;
+      EXPECT_LT(C.find("return 3;"), Catch) << C;
+      EXPECT_LT(C.find("work(2);"), C.rfind("return ")) << C;
+    } else {
+      EXPECT_EQ(countOf(C, "return "), 1u) << C;
+      EXPECT_EQ(countOf(C, "goto L_done;"), 1u) << C;
+      EXPECT_LT(C.find("work(2);"), C.find("L_done:")) << C;
+    }
+    EXPECT_EQ(countOf(C, "work(4);"), P == Path::Work ? 1u : 0u) << C;
+  }
 }
 
 TEST(SEHSharedTryLayout, ASourceMarkerOnOneEdgeDoesNotRequireASecondTransfer) {
@@ -2229,6 +2766,14 @@ pad:
   EXPECT_LT(Function.find(" = 5;"), Function.find("} else {")) << Function;
   EXPECT_LT(Function.find("work(2);"), Function.find(" = 7;")) << Function;
   EXPECT_LT(Function.find(" = 7;"), Function.rfind("goto L_join;")) << Function;
+  EXPECT_EQ(countOf(Function, "__leave;"), 0u) << Function;
+  EXPECT_EQ(countOf(Function, "neverd_seh_normal = 1;"), 2u) << Function;
+  EXPECT_LT(Function.find("goto L_join;"),
+            Function.rfind("neverd_seh_normal = 1;"))
+      << Function;
+  EXPECT_EQ(Function.find("} else {", Function.find("work(2);")),
+            std::string::npos)
+      << Function;
 }
 
 TEST(SEHSharedTryLayout, AnInnerFinallyFallsThroughUnderTheOuterTry) {

@@ -1055,6 +1055,68 @@ done:
     }
 }
 
+TEST(LLVMCImageRegions, AGuardedDecisionCanInitializeItsOwnFlag) {
+  // The first branch can enter the action directly. If the second
+  // decision has its own work, the guard must stay around that work.
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %n, label %first [i32 0, label %done
+                               i32 7, label %done]
+first:
+  %a = icmp ult i32 %seed, 9
+  br i1 %a, label %second, label %action
+second:
+  PREFIX
+  %b = icmp ult i32 %n, 5
+  br i1 %b, ARMS
+action:
+  call void @observe(i32 2, i32 %n)
+  br label %join
+join:
+  call void @observe(i32 3, i32 %seed)
+  br label %done
+done:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  for (bool Take : {false, true})
+    for (bool Prefix : {false, true}) {
+      SCOPED_TRACE(Take);
+      SCOPED_TRACE(Prefix);
+      auto IR = Template;
+      replaceAll(IR, "PREFIX",
+                 Prefix ? "call void @observe(i32 1, i32 %n)" : "");
+      replaceAll(IR, "ARMS",
+                 Take ? "label %action, label %join"
+                      : "label %join, label %action");
+      const auto C = emit(IR, &Image);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      const auto Op = Take ? " || " : " && ";
+      EXPECT_EQ(C.find(Op) == std::string::npos, Prefix) << C;
+      if (!Prefix) {
+        // The paired tests have no other consumer. Keep their address
+        // records on the if, not on a single-use temporary above it.
+        ASSERT_NE(C.find(Op), std::string::npos) << C;
+        auto Line = C.rfind('\n', C.find(Op));
+        EXPECT_LT(C.find("if (", Line), C.find(Op)) << C;
+        checkAddresses(IR, Image, {"first", "second"}, 4, Op, 1);
+      }
+      auto H = harness(R"(
+      if (n != 0 && n != 7) {
+        if (seed < 9 && PREFIX) expect(1, n);
+        if (seed >= 9 || ((n < 5) == TAKE)) expect(2, n);
+        expect(3, seed);
+      }
+      expected = seed;
+    )");
+      replaceAll(H, "PREFIX", Prefix ? "1" : "0");
+      replaceAll(H, "TAKE", Take ? "1" : "0");
+      runOracle(IR, C, H);
+    }
+}
+
 TEST(LLVMCImageRegions, ATestAgainstNullCanShareAHeader) {
   const std::string Template = R"(
 declare void @observe(i32, i32)
@@ -2335,6 +2397,56 @@ done:
       expected = n ? 1 : seed;
     )");
     H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, BothPathsCanFallThroughAtAGuardedJoin) {
+  // Entry can fall through to first instead of start. The guarded
+  // read then falls through to start with its own PHI input. The
+  // normal arm must still bypass the read, including after work.
+  for (bool Work : {false, true}) {
+    SCOPED_TRACE(Work);
+    auto IR = guardedReadProgram("i32", "");
+    replaceAll(IR,
+               "label %join, label %start\nstart:", R"(label %first, label %next
+first:
+  %one = call i32 @missing()
+  call void @observe(i32 8, i32 %one)
+  br label %start
+WORK
+start:
+  %result = phi i32 [ %n, %first ], [ %seed, %normal ])");
+    replaceAll(IR, "label %next", Work ? "label %work" : "label %start");
+    replaceAll(IR, "%normal", Work ? "%work" : "%entry");
+    replaceAll(IR, "WORK",
+               Work ? R"(work:
+  call void @observe(i32 10, i32 %n)
+  br label %start)"
+                    : "");
+    replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_LE(llvm::StringRef(C).count("goto "), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 1u) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("observe(10, "), Work ? 1u : 0u) << C;
+    auto H = harness(R"(
+      if (n < 7) continue;
+      WORK
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14, seed);
+      expected = seed;
+  )");
+    replaceAll(H, "WORK", Work ? "expect(10, n);" : "");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
 uint32_t missing(void) { __builtin_trap(); }
 )";
     runOracle(IR, C, H);
