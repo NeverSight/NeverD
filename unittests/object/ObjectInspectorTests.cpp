@@ -1027,6 +1027,30 @@ TEST_F(ObjectInspector, CartridgeSaveMarkersNeedEvidenceAndAgreement) {
   Check(StringRef("SRAM_V110\0\0\0FLASH1M_V102", 24), "conflicting", 2);
 }
 
+TEST_F(ObjectInspector, CartridgeMarkersCrossBlocksAndEndAtEOF) {
+  auto Bytes = cartridgeBytes();
+  Bytes.resize(0x1bc, 'A');
+  Bytes += "FLASH_V122"; // Starts in the last word of a block.
+  Bytes.resize(0x2c0);
+  Bytes += "FLASH512_V133";
+  Bytes.resize(0x100bc);
+  Bytes += "FLASH1M_V103"; // Straddles the cancellation check.
+  Bytes.resize(0x101c0);
+  Bytes += "SRAM_V110"; // No trailing NUL.
+  write("cart.gba", Bytes);
+  const auto Saves =
+      query("cart.gba", json::Object{{"table", "save_libraries"}});
+  ASSERT_EQ(Saves.getString("status"), "ok");
+  ASSERT_NE(Saves.getObject("summary"), nullptr);
+  EXPECT_EQ(Saves.getObject("summary")->getString("save_type"), "conflicting");
+  ASSERT_NE(Saves.getArray("rows"), nullptr);
+  ASSERT_EQ(Saves.getArray("rows")->size(), 4u);
+  EXPECT_EQ(row(Saves, 0).getString("value"), "FLASH_V122");
+  EXPECT_EQ(row(Saves, 1).getString("value"), "FLASH512_V133");
+  EXPECT_EQ(row(Saves, 2).getString("value"), "FLASH1M_V103");
+  EXPECT_EQ(row(Saves, 3).getString("value"), "SRAM_V110");
+}
+
 TEST_F(ObjectInspector, CartridgeBranchCanStartWithACoffMachineNumber) {
   auto Bytes = cartridgeBytes();
   Bytes.resize(0x53c);

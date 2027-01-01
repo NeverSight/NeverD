@@ -18,9 +18,12 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -42,24 +45,55 @@ constexpr SaveLibrary Libraries[] = {
 // Scan the ROM once, at the word alignment required by the library IDs.
 // Most words can be ruled out from their first byte.
 constexpr auto LibraryStarts = [] {
-  std::array<bool, UINT8_MAX + 1> Starts{};
+  std::array<uint8_t, UINT8_MAX + 1> Starts{};
   for (const auto &Library : Libraries)
-    Starts[static_cast<uint8_t>(Library.Prefix.data()[0])] = true;
+    ++Starts[static_cast<uint8_t>(Library.Prefix.data()[0])];
   return Starts;
 }();
+
+// A word can start a library ID only if it shares every bit common
+// to the prefixes. Compare bytes 1..4 so a uniform fill cannot
+// satisfy the filter. Byte 0 is tested separately on a hit.
+// Both sides use native byte order. Keep the full version check.
+static_assert([] {
+  for (const auto &Library : Libraries)
+    if (Library.Prefix.size() <= sizeof(uint32_t))
+      return false;
+  return true;
+}());
+constexpr auto PrefixBits = [] {
+  uint32_t All = UINT32_MAX;
+  uint32_t Any = 0;
+  for (const auto &Library : Libraries) {
+    std::array<char, sizeof(uint32_t)> Start{};
+    for (size_t I = 0; I < Start.size(); ++I)
+      Start[I] = Library.Prefix.data()[I + 1];
+    const auto Word = std::bit_cast<uint32_t>(Start);
+    All &= Word;
+    Any |= Word;
+  }
+  return std::pair{All | ~Any, All};
+}();
+
+using SaveBlock = std::array<uint32_t, gba::kSaveScanBlockWords>;
+static_assert(gba::kSaveScanPollBytes % sizeof(SaveBlock) == 0);
+
+bool mightContainID(const char *Data) {
+  SaveBlock Words;
+  std::memcpy(Words.data(), Data, sizeof(Words));
+  unsigned Found = 0;
+  for (const auto Word : Words)
+    Found |= (Word & PrefixBits.first) == PrefixBits.second;
+  return Found != 0;
+}
 
 /// Retain only the first complete ID for each prefix. A second copy of
 /// an SDK string contributes no more evidence for the backing device.
 void inspectSaveLibraries(StringRef File, Report &Out) {
   std::array<bool, std::size(Libraries)> Seen{};
   StringRef Inferred;
-  for (size_t At = gba::kHeaderBytes; At < File.size();
-       At += sizeof(uint32_t)) {
-    if ((At - gba::kHeaderBytes) % gba::kSaveScanPollBytes == 0 &&
-        Out.stopped())
-      return;
-    if (!LibraryStarts[static_cast<uint8_t>(File[At])])
-      continue;
+  auto Remaining = LibraryStarts;
+  const auto Check = [&](size_t At, uint8_t &Count) {
     const StringRef Tail = File.drop_front(At);
     for (auto [Index, Library] : llvm::enumerate(Libraries)) {
       if (Seen[Index] || !Tail.starts_with(Library.Prefix))
@@ -71,6 +105,7 @@ void inspectSaveLibraries(StringRef File, Report &Out) {
       if (Version != "nnn" && !llvm::all_of(Version, llvm::isDigit))
         continue;
       Seen[Index] = true;
+      --Count;
       if (Inferred.empty())
         Inferred = Library.Type;
       else if (Inferred != Library.Type)
@@ -86,6 +121,24 @@ void inspectSaveLibraries(StringRef File, Report &Out) {
       }
       break;
     }
+  };
+  for (size_t At = gba::kHeaderBytes; At < File.size();) {
+    if ((At - gba::kHeaderBytes) % gba::kSaveScanPollBytes == 0 &&
+        Out.stopped())
+      return;
+    const size_t Left = File.size() - At;
+    // Filter on bytes 1..4, so the final block needs one more byte
+    // than its length. Check the tail directly, including any ID
+    // that ends exactly at EOF.
+    if (Left <= sizeof(SaveBlock) || mightContainID(File.data() + At + 1)) {
+      const size_t Size = std::min(Left, sizeof(SaveBlock));
+      for (size_t I = 0; I < Size; I += sizeof(uint32_t)) {
+        auto &Count = Remaining[static_cast<uint8_t>(File[At + I])];
+        if (Count)
+          Check(At + I, Count);
+      }
+    }
+    At += sizeof(SaveBlock);
   }
   Out.Summary["save_type"] = Inferred.empty() ? StringRef("unknown") : Inferred;
 }

@@ -64,6 +64,7 @@ NEVERD_GBA_FIELD(Version, 0xbc)
 NEVERD_GBA_FIELD(Complement, 0xbd)
 NEVERD_GBA_FIELD(CheckBias, 0x19)
 NEVERD_GBA_FIELD(LibraryVersionBytes, 3)
+NEVERD_GBA_FIELD(SaveScanBlockWords, 64)
 NEVERD_GBA_FIELD(SaveScanPollBytes, 64 * 1024)
 #undef NEVERD_GBA_FIELD
 #endif
