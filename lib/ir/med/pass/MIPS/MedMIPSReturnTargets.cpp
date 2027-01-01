@@ -1985,24 +1985,35 @@ bool hasMIPSSourceReturnTargets(
           });
     }
   }
-  if (CheckLeaf &&
-      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining)) {
+  const bool ProvedLeafWord =
+      CheckLeaf &&
+      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining);
+  if (ProvedLeafWord)
     Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
                                                    : WordOrigin::ExternalRead;
-    // The result proof already closed every branch. Multiple blocks
-    // need no stack dataflow when none touch memory or change SP.
-    if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty())
-      Frames->UsesOnlyPrivateStack =
-          llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
-            return llvm::none_of(
-                       B.Phis,
-                       [&](const auto &Phi) { return WritesSP(Phi.Output); }) &&
-                   llvm::none_of(B.Ops, [&](const MedOp &Op) {
-                     return WritesSP(Op.Output) || Op.Opcode == NdOp::LOAD ||
-                            Op.Opcode == NdOp::STORE ||
-                            safety::detail::isAtomicMemoryAccess(Op.Opcode);
-                   });
-          });
+  if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty()) {
+    // A leaf can leave v0 undefined and still never access the caller's
+    // stack. Reuse the closed edges of a proved result, or check the
+    // original blocks independently without granting any result origin.
+    Frames->UsesOnlyPrivateStack =
+        llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+          if (!ProvedLeafWord) {
+            const size_t Cost = B.Ops.size() + B.Phis.size();
+            if (Function.Blocks.size() != Low.Blocks.size() || Cost > Remaining)
+              return false;
+            Remaining -= Cost;
+            if (!mips::isClosedLeafBlock(Function, B, Target, Graph))
+              return false;
+          }
+          return llvm::none_of(
+                     B.Phis,
+                     [&](const auto &Phi) { return WritesSP(Phi.Output); }) &&
+                 llvm::none_of(B.Ops, [&](const MedOp &Op) {
+                   return WritesSP(Op.Output) || Op.Opcode == NdOp::LOAD ||
+                          Op.Opcode == NdOp::STORE ||
+                          safety::detail::isAtomicMemoryAccess(Op.Opcode);
+                 });
+        });
   }
   if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
       SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&

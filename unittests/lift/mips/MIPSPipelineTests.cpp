@@ -4518,21 +4518,30 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
     Patched,
     Published,
     FrameArgument,
-    PartialStore
+    PartialStore,
+    SplitVoid,
+    OmittedVoid,
+    VoidRead,
+    VoidWrite,
+    VoidSP,
+    VoidPublication
   };
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (Case C : {Case::Register,      Case::Local,       Case::Omitted,
-                   Case::Split,         Case::LocalSplit,  Case::LocalJoin,
-                   Case::OmittedSplit,  Case::SplitRead,   Case::SplitWrite,
-                   Case::SplitIndirect, Case::SplitPop,    Case::JoinPop,
-                   Case::SplitBelow,    Case::SplitByte,   Case::LateSP,
-                   Case::Repeated,      Case::TwoLeaves,   Case::BothOmitted,
-                   Case::SecondOmitted, Case::BothInvalid, Case::SecondInvalid,
-                   Case::PatchedSecond, Case::Read,        Case::Write,
-                   Case::IndirectRead,  Case::CalleeSP,    Case::SecondCall,
-                   Case::Indirect,      Case::Patched,     Case::Published,
-                   Case::FrameArgument, Case::PartialStore}) {
+    for (Case C :
+         {Case::Register,      Case::Local,          Case::Omitted,
+          Case::Split,         Case::LocalSplit,     Case::LocalJoin,
+          Case::OmittedSplit,  Case::SplitRead,      Case::SplitWrite,
+          Case::SplitIndirect, Case::SplitPop,       Case::JoinPop,
+          Case::SplitBelow,    Case::SplitByte,      Case::LateSP,
+          Case::Repeated,      Case::TwoLeaves,      Case::BothOmitted,
+          Case::SecondOmitted, Case::BothInvalid,    Case::SecondInvalid,
+          Case::PatchedSecond, Case::Read,           Case::Write,
+          Case::IndirectRead,  Case::CalleeSP,       Case::SecondCall,
+          Case::Indirect,      Case::Patched,        Case::Published,
+          Case::FrameArgument, Case::PartialStore,   Case::SplitVoid,
+          Case::OmittedVoid,   Case::VoidRead,       Case::VoidWrite,
+          Case::VoidSP,        Case::VoidPublication}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << " case " << int(C));
       // The caller saves FP in a slot above the call SP. With no declared
       // argument extent, only the original leaf can bound stack accesses.
@@ -4546,6 +4555,24 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
           0xdfa20008, 0x03e00008, 0x67bd0010}; // ld v0,8(sp); jr ra; pop
       if (C == Case::Register)
         Target = {0x03e00008, 0x00801025}; // jr ra; move v0,a0
+      if (C == Case::SplitVoid || C == Case::OmittedVoid ||
+          C == Case::VoidRead || C == Case::VoidWrite || C == Case::VoidSP ||
+          C == Case::VoidPublication) {
+        // Neither return defines v0. The second delay slot must still be
+        // checked even though the caller supplies a nonzero argument.
+        Target = {0x10800003, 0,          0x03e00008,
+                  0x24050007, 0x03e00008, 0x24050009};
+        if (C == Case::VoidRead)
+          Target.back() = 0xdfa50030; // ld a1,48(sp)
+        if (C == Case::VoidWrite)
+          Target.back() = 0xffa50030; // sd a1,48(sp)
+        if (C == Case::VoidSP)
+          Target.back() = 0x67bdfff0; // daddiu sp,sp,-16
+        if (C == Case::VoidPublication) {
+          Caller[5] = Caller[3];
+          Caller[6] = 0xae020000; // sw v0,0(s0) before the second call
+        }
+      }
       if (C == Case::Split || C == Case::LateSP) {
         // beq a0,zero,second; nop. The last arm returns a constant.
         Target = {0x10800003, 0,          0x03e00008, 0x00041040,
@@ -4593,8 +4620,8 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
       if (C == Case::CalleeSP)
         Target.back() = 0;
       const bool OmitFirst = C == Case::Omitted || C == Case::OmittedSplit ||
-                             C == Case::BothOmitted || C == Case::BothInvalid ||
-                             C == Case::PatchedSecond;
+                             C == Case::OmittedVoid || C == Case::BothOmitted ||
+                             C == Case::BothInvalid || C == Case::PatchedSecond;
       const bool SecondLeaf = C == Case::TwoLeaves || C == Case::BothOmitted ||
                               C == Case::SecondOmitted ||
                               C == Case::PatchedSecond;
@@ -4659,6 +4686,7 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
                       C == Case::Omitted || C == Case::Split ||
                       C == Case::LocalSplit || C == Case::LocalJoin ||
                       C == Case::OmittedSplit || C == Case::Repeated ||
+                      C == Case::SplitVoid || C == Case::OmittedVoid ||
                       C == Case::TwoLeaves || C == Case::BothOmitted ||
                       C == Case::SecondOmitted)
             << Result.Error;
