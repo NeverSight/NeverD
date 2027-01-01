@@ -319,6 +319,14 @@ The other values are `distilled` for a module with `.BTF.base` and
 classification checks the section, header and string boundaries.
 Importing the types still validates the records.
 
+[GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383)
+can emit a named forward enum with size zero and no values. When reading
+standalone module BTF, NeverD preserves the tag in pointer and function
+declarations, including callbacks such as `device_get_dma_attr`. It keeps
+the type ID separate from any later definition. The declaration has no
+known size. A field or array that uses it directly by value still fails
+import. Kernel and split tables keep their existing validation.
+
 A split module can
 [reuse only base strings](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)
 and have a zero-length string section. NeverD checks
