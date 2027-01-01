@@ -33491,7 +33491,11 @@ widths must agree. Verify sorted names and string termination before
 using any entry. An export without a CRC cannot use a local declaration.
 Each declaration requires an existing function entry with a unique strong
 name, an exact PREL32 destination and the corresponding module version
-CRC. The declaration can fill a missing scalar type. Two such exports
+CRC. The declaration can fill a missing scalar type. For a named enum
+the module interface must give a complete 32-bit underlying type and
+explicit enumerators that all fit one signed or unsigned word. Keep the
+original type IDs when grouping signatures, even when the register
+layouts coincide. Two such exports
 can also corroborate an unlabelled group when their complete source
 types agree. This supplies no entry addresses or symbol names to the
 function detector. The build option is disabled by default.

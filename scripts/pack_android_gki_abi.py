@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 
 # Same restricted Itanium encodings as the arm64 CFI reader. A pointer's
-# pointee is immaterial to the register layout. Plain char, enums, aggregates,
+# pointee is immaterial to the register layout. Plain char, aggregates,
 # vectors, floating point and variable argument lists are deliberately absent.
 SCALARS = {
     "void": (0, "v"),
@@ -30,6 +30,37 @@ SCALARS = {
 }
 
 
+def enum_register(types, node):
+    # The arm64 interface records width separately from the enumerators.
+    # Only recover the carrier of a complete, ordinary C enum.
+    if (not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", node.get("name", ""))
+            or node.get("is-declaration-only") == "yes" or node.get("is-anonymous") == "yes"
+            or node.get("size-in-bits", "32") != "32"
+            or len(node) < 2 or node[0].tag != "underlying-type"):
+        return None
+    base = types.get(node[0].get("type-id"))
+    if (base is None or base.tag != "type-decl"
+            or base.get("name") != "unnamed-enum-underlying-type-32"
+            or base.get("is-anonymous") != "yes" or base.get("is-declaration-only") == "yes"
+            or base.get("size-in-bits") != "32" or base.get("alignment-in-bits") != "32"):
+        return None
+    names = set()
+    low = high = 0
+    for item in node[1:]:
+        name = item.get("name", "")
+        value = item.get("value", "")
+        if (item.tag != "enumerator" or name in names
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name)
+                or not re.fullmatch(r"0|-?[1-9][0-9]{0,9}", value)):
+            return None
+        names.add(name)
+        number = int(value)
+        low, high = min(low, number), max(high, number)
+    if low < -(1 << 31) or high >= 1 << 32 or (low < 0 and high >= 1 << 31):
+        return None
+    return "i" if low < 0 else "j"
+
+
 def scalar(types, ref):
     seen = set()
     while ref and ref not in seen:
@@ -40,6 +71,8 @@ def scalar(types, ref):
         if node.tag == "type-decl":
             bits, code = SCALARS.get(node.get("name"), (None, None))
             return code if node.get("size-in-bits", "0") == str(bits) else None
+        if node.tag == "enum-decl":
+            return enum_register(types, node)
         if node.tag == "pointer-type-def":
             target = node.get("type-id")
             if (node.get("size-in-bits") != "64" or target in seen
