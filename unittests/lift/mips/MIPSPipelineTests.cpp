@@ -5915,6 +5915,57 @@ TEST_P(MIPSPipeline, O32WideReturnUsesTargetWordOrderInLLVM) {
                                        : 0x1122334455667788ull);
 }
 
+TEST(MIPSCallTarget, N32ZeroShiftKeepsTheRuntimeCallee) {
+  for (Arch Container : {Arch::MIPS32, Arch::MIPS32EL}) {
+    SCOPED_TRACE(int(Container));
+    mips_test::ELFBytes File(Container);
+    File.put(36, 0x80000020, 4); // MIPS64r2, n32
+    const uint32_t Words[] = {
+        0x27bdfff0, // addiu sp,sp,-16
+        0xffbf0008, // sd ra,8(sp)
+        0x0005c800, // sll t9,a1,0
+        0x0320f809, // jalr t9
+        0,          // nop
+        0xdfbf0008, // ld ra,8(sp)
+        0x03e00008, // jr ra
+        0x27bd0010, // addiu sp,sp,16
+    };
+    for (unsigned I = 0; I < std::size(Words); ++I)
+      File.put(0x100 + 4 * I, Words[I], 4);
+    auto Image = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(isMIPSN32(Image->Arch));
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = true;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    if (!Result.Success)
+      continue;
+    ASSERT_TRUE(Result.LlvmModule);
+    EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+    unsigned Indirect = 0;
+    for (const auto &F : *Result.LlvmModule)
+      for (const auto &Block : F)
+        for (const auto &I : Block)
+          if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&I);
+              Call && Call->isIndirectCall()) {
+            ++Indirect;
+            ASSERT_EQ(F.arg_size(), 2u);
+            ASSERT_EQ(Call->arg_size(), 1u);
+            EXPECT_EQ(Call->getArgOperand(0), F.getArg(0));
+            const auto *Target = Call->getCalledOperand();
+            while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Target))
+              Target = Cast->getOperand(0);
+            EXPECT_EQ(Target, F.getArg(1));
+          }
+    EXPECT_EQ(Indirect, 1u);
+  }
+}
+
 TEST_P(MIPSPipeline, CapturedIndirectCalleeRetainsItsIncomingArguments) {
   for (bool WordWrite : {false, true}) {
     SCOPED_TRACE(WordWrite);
