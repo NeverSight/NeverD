@@ -1785,6 +1785,62 @@ TEST(ItaniumHandlerBodies, AConditionalConsumerCanEndTheSuccessArm) {
   }
 }
 
+TEST(ItaniumHandlerBodies, AGuardCanSkipTheFirstCallButNotTheSecond) {
+  constexpr va_t Outer = kPad + 16;
+  enum class Path { Both, Work, Suffix, Skip, Object };
+  for (auto P :
+       {Path::Both, Path::Work, Path::Suffix, Path::Skip, Path::Object}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("last", kRisky2, kOther, true), kOther);
+    auto Guard = branch(call("allowed", kDtor, {}), {A});
+    if (P == Path::Suffix)
+      Guard.Body.push_back(statement(call("after", kRelease, {}, true)));
+    std::vector<HighStmt> Steps{Guard};
+    if (P == Path::Work)
+      Steps.push_back(statement(call("prepare", kRelease, {}, true)));
+    if (P == Path::Skip)
+      Steps.push_back(branch(call("ready", kDtor + 16, {}), {B}));
+    else
+      Steps.push_back(B);
+    auto End =
+        P == Path::Object
+            ? resume(exception())
+            : ret(call("recover", kDtor + 32, {exception(), selector()}));
+    auto F =
+        cleanupFunction(cleanupSites({{kCall, Outer}, {kOther, Outer}}),
+                        {assign(1, constant(1)),
+                         branch(use(1), std::move(Steps)), ret(constant(0))},
+                        {statement(call("cleanup", kBeginCatch, {}, true)),
+                         anchor(Outer), End});
+    const auto Text = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef C(Text);
+    EXPECT_EQ(C.count("neverd_eh_invoke("), 2u) << Text;
+    EXPECT_EQ(C.count("allowed("), 1u) << Text;
+    EXPECT_EQ(C.count("ready("), unsigned(P == Path::Skip)) << Text;
+    EXPECT_EQ(C.count("after("), unsigned(P == Path::Suffix)) << Text;
+    if (P != Path::Both && P != Path::Work) {
+      EXPECT_FALSE(C.contains("eh_landed = 0;")) << Text;
+      EXPECT_EQ(C.count("goto L_401050;"), 2u) << Text;
+      continue;
+    }
+    EXPECT_FALSE(C.contains("do {")) << Text;
+    EXPECT_EQ(C.count("eh_landed = neverd_eh_invoke("), 2u) << Text;
+    EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+    const auto Ready = C.find("if (!eh_landed) {");
+    EXPECT_LT(C.find("eh_landed = 0;"), C.find("allowed(")) << Text;
+    EXPECT_LT(C.find("allowed("), C.find("neverd_eh_invoke(")) << Text;
+    EXPECT_LT(C.find("neverd_eh_invoke("), Ready) << Text;
+    EXPECT_LT(Ready, C.rfind("neverd_eh_invoke(")) << Text;
+    if (P == Path::Work) {
+      EXPECT_LT(Ready, C.find("prepare(")) << Text;
+      EXPECT_LT(C.find("prepare("), C.rfind("neverd_eh_invoke(")) << Text;
+    }
+    EXPECT_LT(C.rfind("neverd_eh_invoke("), C.find("if (eh_landed)")) << Text;
+    EXPECT_LT(C.find("if (eh_landed)"), C.find("goto L_401050;")) << Text;
+  }
+}
+
 TEST(ItaniumHandlerBodies, APlainSuccessCanSkipItsOptionalLastCall) {
   constexpr va_t Outer = kPad + 16;
   for (bool ReadKind : {false, true}) {

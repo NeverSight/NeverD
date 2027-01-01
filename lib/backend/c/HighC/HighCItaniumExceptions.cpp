@@ -947,12 +947,15 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
                                      size_t &Index, size_t End, int Indent) {
   const auto &First = Body[Index];
   const bool Choice = First.Kind == StmtKind::IfElse;
+  const bool Optional = First.Kind == StmtKind::If && First.ElseBody.empty() &&
+                        ItaniumException && ItaniumSelector && Index + 1 < End;
   const auto Start = ItaniumInvokes.find(&First);
-  if (GoLowered || (!Choice && Start == ItaniumInvokes.end()))
+  if (GoLowered || (!Choice && !Optional && Start == ItaniumInvokes.end()))
     return false;
   // Two calls to the same earlier pad have no fallthrough to reserve.
   // Keep both original records and the jump; share only the failure arm.
-  const bool Earlier = !Choice && EmittedLabels.count(Start->second.Landing);
+  const bool Earlier =
+      !Choice && !Optional && EmittedLabels.count(Start->second.Landing);
   llvm::SmallVector<ItaniumInvoke *, 4> Run;
   size_t Last = Index;
   auto SingleEntry = [&](const HighStmt &T) {
@@ -983,10 +986,9 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     Run.push_back(&Site);
     return true;
   };
-  if (Choice) {
-    // Each path must reach exactly one call, with no work left on
-    // success except its own result. No break or initial status is
-    // necessary, and the choice keeps its original indentation.
+  if (Choice || Optional) {
+    // An arm ends at the call, with no work left on success
+    // except its own result.
     auto EndsInCall = [&](const auto &Arm) {
       const size_t Before = Run.size();
       return !Arm.empty() && ItaniumInvokes.count(&Arm.back()) &&
@@ -994,11 +996,37 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     };
     if (!First.Cond || ElseIf == &First || FinallyTest == &First ||
         !MsvcInvokes.empty() || !SingleEntry(First) ||
-        BitFieldStatements.count(&First) || !EndsInCall(First.Body) ||
-        !EndsInCall(First.ElseBody))
+        BitFieldStatements.count(&First) || !EndsInCall(First.Body))
       return false;
-    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
-                    [&] { writeStmt(First, Indent); });
+    if (Choice) {
+      if (!EndsInCall(First.ElseBody))
+        return false;
+      writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
+                      [&] { writeStmt(First, Indent); });
+      return true;
+    }
+    // With one optional call, keep its guard at the original depth.
+    // The skipped path still reaches the unconditional call. Sharing
+    // both landing values pays for the initial success status; avoid
+    // nesting a second result guard to do so.
+    while (Run.size() == 1)
+      if (++Last == End || !Include(Body[Last]) ||
+          Steps > limits::backend::kHighCItaniumPairGap)
+        return false;
+    if (Run.front()->Result || Run.back()->Result)
+      return false;
+    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice, [&] {
+      const auto &Status = Run.front()->NormalExit->Shared->Status;
+      emitIndent(Indent);
+      OS << Status << " = 0;\n";
+      writeStmt(First, Indent);
+      emitIndent(Indent);
+      OS << "if (!" << Status << ") {\n";
+      writeStmts(Body, Indent + 1, Last + 1, Index + 1);
+      emitIndent(Indent);
+      OS << "}\n";
+    });
+    Index = Last;
     return true;
   }
   auto IncludeArm = [&](const auto &Arm) {
