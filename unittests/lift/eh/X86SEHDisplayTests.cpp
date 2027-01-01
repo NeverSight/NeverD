@@ -1441,6 +1441,7 @@ TEST(X86SEHDisplay, AWrapperCallsOnlyTheCallbackGivenAtThisSite) {
   enum Change {
     ThroughStack,
     ThroughRegister,
+    ReturnsReplacement,
     SavedBP,
     NoRelocation,
     NoFixup,
@@ -1458,6 +1459,8 @@ TEST(X86SEHDisplay, AWrapperCallsOnlyTheCallbackGivenAtThisSite) {
     Overwrite,
     Escape,
     IntoSlot,
+    IntoSlotViaResult,
+    InteriorResult,
     WrongResult,
     WrongPop,
     ReadAfterPop,
@@ -1524,8 +1527,9 @@ TEST(X86SEHDisplay, AWrapperCallsOnlyTheCallbackGivenAtThisSite) {
       F.bytes({0x8b, 0x54, 0x24, 0xfc});
     if (Edit == LeakRegister)
       F.bytes({0x88, 0x13}); // DL still contains address bits
-    F.bytes({0x80, 0x70, 2, 7, 0x80, 0x71, 1, 18, 0x80,
-             uint8_t(BP ? 0x75 : 0x73), uint8_t(Edit == Outside ? 8 : 7), 11});
+    F.bytes({0x80, 0x70, uint8_t(Edit == IntoSlotViaResult ? 4 : 2), 7, 0x80,
+             0x71, 1, 18, 0x80, uint8_t(BP ? 0x75 : 0x73),
+             uint8_t(Edit == Outside ? 8 : 7), 11});
     F.bytes({0x39, 0xc1, 0x0f, uint8_t(Edit == FlagResult ? 0x92 : 0x94),
              0xc0}); // cmp ecx,eax; sete al
     if (Edit != OldHighBytes)
@@ -1548,8 +1552,12 @@ TEST(X86SEHDisplay, AWrapperCallsOnlyTheCallbackGivenAtThisSite) {
       F.bytes({0x5f});
     if (Edit == ReplaceTwice)
       F.bytes({0x89, 0x02});
+    if (Edit == ReturnsReplacement || Edit == IntoSlotViaResult)
+      F.bytes({0x89, 0xc8}); // return Next
+    if (Edit == InteriorResult)
+      F.bytes({0x8d, 0x41, 1}); // return Next + 1
     if (Edit == WrongResult)
-      F.bytes({0x89, 0xc8});
+      F.bytes({0x89, 0xd0}); // return Slot
     if (Edit == WrongPop)
       F.bytes({0xc2, 8, 0});
     else
@@ -1572,11 +1580,18 @@ TEST(X86SEHDisplay, AWrapperCallsOnlyTheCallbackGivenAtThisSite) {
     EXPECT_EQ(View.has_value(), Edit <= SavedBP);
     if (!View)
       continue;
-    for (int At : {-56, -55, -54, -53, -50, -59, -45}) {
+    const int FieldAt = Edit == ReturnsReplacement ? -58 : -50;
+    const int Other = Edit == ReturnsReplacement ? -50 : -58;
+    for (const auto *Accesses : {&View->FrameReads, &View->FrameWrites}) {
+      const auto It = Accesses->find(Other);
+      EXPECT_TRUE(It == Accesses->end() ||
+                  !llvm::is_contained(It->second, Call));
+    }
+    for (int At : {-56, -55, -54, -53, FieldAt, -59, -45}) {
       ASSERT_TRUE(View->FrameReads.count(At));
       EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(At), Call));
     }
-    for (int At : {-56, -55, -54, -53, -47, -57, -50, -59, -45}) {
+    for (int At : {-56, -55, -54, -53, -47, -57, FieldAt, -59, -45}) {
       ASSERT_TRUE(View->FrameWrites.count(At));
       EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(At), Call));
     }

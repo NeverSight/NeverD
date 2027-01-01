@@ -28242,6 +28242,9 @@ a read of the stale register or an observed stack adjustment flag.
 `X86SEHDisplay.AWrapperCallsOnlyTheCallbackGivenAtThisSite` checks a
 call through a stack word and through its full register copy. Verify
 the exact byte reads and writes and a saved EBP used as a pointer.
+Return either the original object or the new one. A write through
+the result belongs to just that object. Returning an interior pointer
+or the slot, or writing into the slot through the result, must fail.
 Break relocation evidence, change the target or argument order, read
 an expired stack word, use carry from a pointer comparison
 or let the handler observe an address before a restoring pop. Each

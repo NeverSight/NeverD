@@ -293,14 +293,18 @@ class Activation {
       Cells.erase(It);
       At += Word;
     }
-    if (!Activation(Site, true, Words).run(Site.Target))
+    Activation Callee(Site, true, Words);
+    if (!Callee.run(Site.Target))
       return false;
+    // The wrapper can write through the returned pointer as well as
+    // through its snapshots of the slot before and after this call.
+    const auto Result = Callee.read(Op.Output);
     Called = true;
     Temps.clear();
     Regs.erase(x86reg::RCX);
     Regs.erase(x86reg::RDX);
     Regs.erase(Regs.lower_bound(x86reg::CF), Regs.upper_bound(x86reg::OF));
-    return write(Op.Output, {Original, Site.Initial});
+    return Result && write(Op.Output, *Result);
   }
 
   bool step(const LowOp &Op, size_t Index) {
@@ -343,7 +347,8 @@ class Activation {
         return false;
     const auto Result = read(Op.Inputs[0]);
     if (Leaf)
-      return Result == Value{Original, Site.Initial};
+      return Result == Value{Original, Site.Initial} ||
+             Result == Site.current();
     return Called && ReadNew && Result && Result->scalar();
   }
 

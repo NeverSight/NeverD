@@ -34871,9 +34871,11 @@ this invocation only. Both bodies must be straight-line code with an
 immutable instruction stream, balanced stack and restored nonvolatile
 registers. The wrapper must forward every other word in order. Track
 each activation's stack separately. The callback reads the slot, writes
-its replacement and returns the old pointer. A read through an image
-input may fault on either side of the update. No parent or activation
-address may escape to that input.
+its replacement and returns either the old pointer or the one it
+installed. Carry that exact result back to the wrapper. An interior
+address and the address of the slot itself are ineligible. A read
+through an image input may fault on either side of the update. No
+parent or activation address may escape to that input.
 
 Record byte accesses through the old, returned and reloaded pointers at
 the outer call. Check both argument lists if the caller can keep the
