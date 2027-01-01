@@ -204,5 +204,18 @@
       "029d79dfa8c729b52e5090cc5079b77190e19c7a66b28569c16ef632a7899e6f"
     ],
     "also_current": true
+  },
+  {
+    "path": "install.sh",
+    "rule": "private-path",
+    "commits": [
+      "dab710d1e329e40ed839661f7c28334555047f57"
+    ],
+    "line": "",
+    "reason": "The macOS installer asks dscl for the login user's UserShell. The argument selects a Directory Services record by account name, not a developer's home directory.",
+    "line_sha256": [
+      "15f0a37c9624abb159e0393f6140a628e3768213049676192789aaf4461d12e1"
+    ],
+    "also_current": true
   }
 ]

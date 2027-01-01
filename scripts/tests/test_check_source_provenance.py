@@ -680,6 +680,9 @@ class ReviewedCreditsAndFixturesTests(unittest.TestCase):
         ("tools/neverd-gui/tests/AppearanceTests.cpp", "7bc918904671406616b515158998b85f21ae64c9",
          "private-path", "studio",
          '        QStringLiteral("/Users/studio/Canvas/Gallery & Notes.pdb");'),
+        ("install.sh", "dab710d1e329e40ed839661f7c28334555047f57",
+         "private-path", "login_user",
+         '      login_shell=$(dscl . -read "/Users/$login_user" UserShell 2>/dev/null |'),
     )
 
     def test_current_lines_and_their_introducing_commits(self) -> None:
