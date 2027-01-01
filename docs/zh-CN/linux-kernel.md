@@ -186,11 +186,15 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 如果模块包自带 `modules.alias` 文本，使用 `--package-alias` 可以直接读取。下面的 USB 标识可以在匹配的 GKI 系统模块分区中选出 `ftdi_sio`。
 
 ```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00'
 python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
   --package /images/system_dlkm.img --package-alias \
   --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
   --stage-dir selected > modules.json
 ```
+
+第一条命令只预览索引，不提取模块。`package_alias` 是索引的相对路径，每个候选的 `package_matches` 是该版本目录中的同名模块文件数。零表示缺失，大于一表示文件有歧义。查询时可选一个 `--image` 和一个 `--partition`。如设备树也在同一归档中，可以同时传入 `--dtb-image` 和 `--node`。
 
 省略路径时，主包中必须只有一份 `modules.alias`。有多个发行版本时，可指定相对 `--package-root` 的完整路径，例如 `--package-alias 6.12.0-gki/modules.alias`。主包内仅从该索引所在目录及其子目录选择目标模块和依赖。显式指定的提供包仍可补充依赖。索引仅读入内存，最大 32 MiB。选中的模块还要通过 `.modinfo` 别名复核。这个选项也适用于带 `--node` 的设备树查询。
 

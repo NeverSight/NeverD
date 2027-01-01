@@ -31,7 +31,8 @@ if __package__:
     from .linux_initramfs import vendor_manifest
     from .linux_module_catalogue import MAX_INDEX, catalogue, select_driver, select_modalias
     from .linux_module_load import load_lists, load_target
-    from .linux_module_package import MAX_PACKAGES, module_package, package_bootconfig
+    from .linux_module_package import (MAX_PACKAGES, add_package_options, check_package_options,
+                                       module_package, package_bootconfig)
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
@@ -41,7 +42,8 @@ else:
     from linux_initramfs import vendor_manifest
     from linux_module_catalogue import MAX_INDEX, catalogue, select_driver, select_modalias
     from linux_module_load import load_lists, load_target
-    from linux_module_package import MAX_PACKAGES, module_package, package_bootconfig
+    from linux_module_package import (MAX_PACKAGES, add_package_options, check_package_options,
+                                      module_package, package_bootconfig)
     from linux_module_symbols import check_module_symbols
     from linux_super import SuperImage
 
@@ -52,15 +54,11 @@ def main():
     link = parser.add_mutually_exclusive_group()
     link.add_argument("--kernel", type=Path, help="linked image or boot wrapper")
     link.add_argument("--kernel-image", help="stage this exact kernel .img from the ZIP or OTA payload")
-    parser.add_argument("--image", action="append", default=[],
-                        help="exact .img name in a ZIP or OTA payload, repeat for providers")
     parser.add_argument("--check-symbols", action="store_true",
                         help="require matching exports, requested CRCs and namespaces with the selected kernel")
     parser.add_argument("--module-dir", type=Path, action="append", default=[],
                         help="search this explicit directory recursively, repeatable")
-    parser.add_argument("--package", type=Path,
-                        help="local tar, tar.gz, raw or Android sparse ext4/EROFS, initramfs, "
-                             "UKI, boot, init_boot, vendor_boot, single-device super, Android ZIP or OTA payload.bin")
+    add_package_options(parser, providers=True)
     parser.add_argument("--provider-package", type=Path, action="append", default=[],
                         help="search lib/modules in another package for dependencies, "
                              "repeatable up to four packages total")
@@ -78,16 +76,6 @@ def main():
     parser.add_argument("--load-list", help="exact modules.load path relative to --package-root")
     parser.add_argument("--load-index", type=int,
                         help="select a zero-based request from modules.load or --load-list")
-    parser.add_argument("--partition", action="append", default=[],
-                        help="exact super partition name, repeat for dependency partitions")
-    parser.add_argument("--metadata-slot", type=int,
-                        help="zero-based super metadata slot, default 0")
-    parser.add_argument("--backup-metadata", action="store_true",
-                        help="read the backup geometry and table of the selected super slot")
-    parser.add_argument("--ramdisk-index", type=int, action="append",
-                        help="zero-based vendor_boot v4 fragment index, repeat to share modules")
-    parser.add_argument("--package-root", help="relative module tree inside the package "
-                        "(default lib/modules, use unstripped for unstripped_modules.tar.gz)")
     parser.add_argument("--stage-dir", type=Path,
                         help="new directory for the selected package files")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per tool invocation")
@@ -124,13 +112,7 @@ def main():
         parser.error("use a nonnegative --load-index without a listing option")
     if args.check_symbols and not args.kernel and args.kernel_image is None:
         parser.error("--check-symbols requires --kernel or --kernel-image")
-    if args.partition and (not args.package or args.ramdisk_index):
-        parser.error("--partition requires --package without --ramdisk-index")
-    if args.metadata_slot is not None or args.backup_metadata:
-        if not (args.partition or args.list_partitions):
-            parser.error("super metadata options require --partition or --list-partitions")
-        if args.metadata_slot is not None and args.metadata_slot < 0:
-            parser.error("--metadata-slot must be nonnegative")
+    check_package_options(parser, args, list_partitions=args.list_partitions)
     if inspecting:
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
@@ -185,10 +167,6 @@ def main():
     packaged = bool(args.package or args.provider_package)
     if (packaged and not args.list_loads) != bool(args.stage_dir):
         parser.error("--stage-dir is required exactly when using a package")
-    if args.package_root is not None and not args.package:
-        parser.error("--package-root requires --package")
-    if args.ramdisk_index and (not args.package or min(args.ramdisk_index) < 0):
-        parser.error("--ramdisk-index requires --package and a nonnegative index")
 
     # The UKI may serve as both --package and --kernel, with the primary
     # module header read between the two requests.
@@ -221,14 +199,15 @@ def main():
                     metadata_slot=args.metadata_slot, backup_metadata=args.backup_metadata))
             driver = None
             if has_alias:
-                index = (package.alias_index(args.package_alias, MAX_INDEX) if packaged_alias
-                         else args.modules_alias.open("rb"))
-                with index as aliases:
-                    if args.modalias:
-                        driver = select_modalias(args.modalias, aliases)
-                    else:
-                        tree = selected_tree(args, files=images)
-                        driver = select_driver(tree, args.node, aliases)
+                if packaged_alias:
+                    _, aliases = stack.enter_context(package.alias_index(args.package_alias, MAX_INDEX))
+                else:
+                    aliases = stack.enter_context(args.modules_alias.open("rb"))
+                if args.modalias:
+                    driver = select_modalias(args.modalias, aliases)
+                else:
+                    tree = selected_tree(args, files=images)
+                    driver = select_driver(tree, args.node, aliases)
             if core is not None:
                 kernel = package.stage_kernel(core)
             if args.list_loads:

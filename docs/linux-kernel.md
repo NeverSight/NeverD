@@ -425,11 +425,20 @@ reads it directly. This USB ID can select `ftdi_sio` in a matching GKI
 system DLKM image.
 
 ```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00'
 python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
   --package /images/system_dlkm.img --package-alias \
   --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
   --stage-dir selected > modules.json
 ```
+
+The first command previews the index without extracting any module. It
+reports the relative index path in `package_alias` and counts files for
+each candidate in `package_matches`. A count of zero means the file is
+missing from that release. More than one file needs disambiguation.
+The query accepts one `--image` and one `--partition`. For a device tree
+in the same archive, use `--dtb-image` and `--node` together.
 
 Without a path, `--package-alias` requires exactly one index in the primary
 package. With multiple releases, specify an exact path relative to

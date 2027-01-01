@@ -166,6 +166,18 @@ class LinuxModulePackageTests(unittest.TestCase):
         else:
             return json.loads(out.getvalue())
 
+    def match_package(self, *args, failure=None):
+        argv = ["match_linux_drivers.py", "--neverd", "missing-neverd", "--package",
+                str(self.source), *map(str, args)]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(match.main(), int(failure is not None), err.getvalue())
+        if failure:
+            self.assertIn(failure, err.getvalue())
+            self.assertFalse(out.getvalue())
+        else:
+            return json.loads(out.getvalue())
+
     def test_ota_scatter_and_zero_match_raw_and_stored_zip(self):
         first = bytes(range(256)) * 16
         last = b"B" * 4096
@@ -220,6 +232,13 @@ class LinuxModulePackageTests(unittest.TestCase):
             else:
                 with zipfile.ZipFile(self.source, "w", zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr(name, vendor)
+            with patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)):
+                matched = self.match_package("--image", name, "--dtb-image", name, "--dtb-index", 1,
+                                             "--node", "/key@4")
+            self.assertEqual(matched["package_alias"], "modules.alias")
+            self.assertEqual(matched["nodes"][0]["candidates"],
+                             [{"name": "key", "aliases": [pattern], "package_matches": 1}])
+            self.assertFalse(self.stage.exists())
             aliases = ["--package-alias"] if suffix == "payload" else ["--modules-alias", index]
             args = ["--image", name, "--stage-dir", self.stage, *aliases,
                     "--node", "/key@4", "--dtb-image", name]
@@ -688,6 +707,25 @@ class LinuxModulePackageTests(unittest.TestCase):
         with patch.object(cli, "module_records", return_value=records):
             self.load_command(*args, failure="expected I2C alias")
 
+    def test_matching_a_package_counts_missing_and_ambiguous_files_without_loading_modules(self):
+        aliases = (b"alias platform:demo driver-a\nalias platform:demo driver-b\n"
+                   b"alias platform:demo driver-c\n")
+        self.archive([("lib/modules/kernel-a/modules.alias", b"alias platform:demo other\n"),
+                      ("lib/modules/kernel-a/driver-a.ko", b"belongs to another release"),
+                      ("lib/modules/kernel-b/modules.alias", aliases),
+                      ("lib/modules/kernel-b/driver-b.ko", b"invalid ELF"),
+                      ("lib/modules/kernel-b/driver_b.ko.xz", b"invalid XZ"),
+                      ("lib/modules/kernel-b/driver-c.ko", b"no headers")])
+        query = ["--modalias", "platform:demo", "--modalias", "spi:unknown"]
+        self.match_package(*query, failure="expected one modules.alias")
+        result = self.match_package("--package-alias", "kernel-b/modules.alias", *query)
+        found, missing = result["aliases"]
+        self.assertEqual(result["package_alias"], "kernel-b/modules.alias")
+        self.assertEqual([(r["name"], r["package_matches"]) for r in found["candidates"]],
+                         [("driver_a", 0), ("driver_b", 2), ("driver_c", 1)])
+        self.assertEqual(missing["candidates"], [])
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
     def test_modalias_requires_one_match_and_one_mode(self):
         for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
                              (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
@@ -695,6 +733,11 @@ class LinuxModulePackageTests(unittest.TestCase):
                 select_modalias("i2c:demo", io.BytesIO(text))
         for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
                             (match, ["--node", "/soc", "--modules-alias", "index"]),
+                            (match, ["--modalias", "spi:x", "--modules-alias", "a", "--package", "b"]),
+                            (match, ["--modalias", "spi:x", "--module", "a.ko", "--package-alias", "x"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--image", "a", "--image", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--partition", "a", "--partition", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--backup-metadata"]),
                             (cli, ["--modalias", "pci:v00", "driver.ko"]),
                             (cli, ["--package-alias", "--modalias", "pci:v00", "--module-dir", "."]),
                             (cli, ["--package", "a", "--package-alias", "--modules-alias", "local"]),
