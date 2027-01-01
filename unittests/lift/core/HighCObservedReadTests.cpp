@@ -20,6 +20,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/med/MedProbingLoads.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -208,6 +209,45 @@ TEST(HighCObservedReads, StackCheckKeepsTheReloadAndFailureEdge) {
     EXPECT_NE(Separate.find("if (a "), std::string::npos);
     EXPECT_LT(Separate.find("report();"),
               Separate.rfind("__stack_chk_fail();"));
+  }
+}
+
+TEST(HighCObservedReads, DiscardingACopyResultStillCopiesTheBytes) {
+  constexpr auto Copy = Intrinsic::X86RepMovsState;
+  const auto Descriptor = x86RepDescriptor(Copy, Arch::X64, 1, 8, 0, false);
+  ASSERT_TRUE(Descriptor);
+  for (bool Used : {false, true}) {
+    Function C;
+    auto Move = Function::called(
+        "move", {A, B, number(3), number(0, 4), number(*Descriptor, 4)});
+    Move->IntrinsicId = Copy;
+    for (unsigned I = 0; I < x86RepContract(Copy)->auxiliaryOutputs(); ++I)
+      Move->IntrinsicOutputs.push_back(
+          Function::variable(MedVar::Temp, I)->Var);
+    if (Used)
+      C.returns(Move);
+    else {
+      HighStmt S;
+      S.Kind = StmtKind::ExprStmt;
+      S.Val = Move;
+      C.add(std::move(S)).returns(A);
+    }
+    const auto Source = C.source();
+    ASSERT_NE(Source.find("rep movsb"), std::string::npos) << Source;
+#if defined(__x86_64__) || defined(_M_X64)
+    const std::string Program = Source + R"c(
+int main(void) {
+  unsigned char dst[5] = {1, 0, 0, 0, 2}, src[3] = {3, 4, 5};
+  const uintptr_t from = (uintptr_t)src;
+  const uintptr_t result = f(from, (uintptr_t)(dst + 1));
+  if (dst[0] != 1 || dst[1] != 3 || dst[2] != 4 || dst[3] != 5 || dst[4] != 2)
+    return 1;
+  return result != from)c" + (Used ? " + 3" : "") +
+                                ";\n}\n";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program, {Level, "-std=gnu17", "-Werror"});
+#endif
   }
 }
 

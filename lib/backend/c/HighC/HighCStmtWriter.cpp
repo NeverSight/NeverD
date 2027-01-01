@@ -31,6 +31,7 @@
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -3539,6 +3540,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
            riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCounterUpdate(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
+           isX86RepStateIntrinsic(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::X87LoadConstant ||
            Stmt.Val->IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
