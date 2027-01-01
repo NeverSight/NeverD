@@ -343,6 +343,11 @@ void refineSourcePointerParameters(const BinaryImage &Image,
   // banks.  Only the calls of these functions read what is admitted, below
   // and in inferMedSourcePointerParameterTypes: an image's summaries name
   // every routine of the image.
+
+  // A terminal import can have no argument setup and hence neither
+  // a CallInfo nor an integer placement. Do not let it seed a pointer
+  // proof. Collect only the targets of direct, operand-free exits.
+  std::set<va_t> Stops;
   for (const MedFunc &Function : Result.MedFuncs) {
     const auto AdmitDeclared = [&](va_t Target) {
       if (Result.CallEntryIntegerArguments.count(Target))
@@ -353,8 +358,13 @@ void refineSourcePointerParameters(const BinaryImage &Image,
     for (const auto &Block : Function.Blocks)
       for (const auto &Op : Block.Ops)
         if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-            Op.NumInputs && Op.Inputs[0].isConst())
+            Op.NumInputs && Op.Inputs[0].isConst()) {
           AdmitDeclared(Op.Inputs[0].ConstVal);
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+              Op.DoesNotReturn && !Op.SourceCallHint && !Op.ExactArguments &&
+              !Op.IntegerCallSignature && !Op.ScalarCallSignature)
+            Stops.insert(Op.Inputs[0].ConstVal);
+        }
   }
   for (size_t I = 0; I < Result.MedFuncs.size(); ++I) {
     auto &Function = Result.MedFuncs[I];
@@ -449,6 +459,25 @@ void refineSourcePointerParameters(const BinaryImage &Image,
         Relevant[Caller] = true;
         Reachable.push_back(Caller);
       }
+  // A noreturn attribute is not an arity. Only the bound, fixed
+  // library prototype can close these uses. An overriding declaration,
+  // unknown import or conflicting signature leaves the call opaque.
+  // Add these facts after scheduling: an empty list proves no role.
+  if (!Reachable.empty())
+    for (va_t Target : Stops) {
+      if (Result.CallUserPrototypes.count(Target) || Parameters.count(Target))
+        continue;
+      const auto Name = importCalleeCName(Image, Target);
+      const auto *P = libc::libcPrototype(Name, Image.Format);
+      if (!P || P->Variadic || P->ParamCount || P->Return != "void")
+        continue;
+      if (auto D = Debug->resolvePrototype(Name);
+          D &&
+          (D->IsVariadic || !D->Params.empty() || !D->ReturnType ||
+           D->ReturnType->Kind != NdTypeKind::Void || !D->takesParamsInOrder()))
+        continue;
+      Parameters.try_emplace(Target);
+    }
   // Only callers connected to declared evidence need a use graph. Evaluate
   // each at most once, after its relevant local callees. Independent functions
   // in a wave retain the weighted parallel path; publication is deterministic

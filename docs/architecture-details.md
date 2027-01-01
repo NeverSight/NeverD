@@ -17646,6 +17646,11 @@ Complete COPY/PHI forwarding preserves those roles; narrowed views, scalar uses,
 unknown calls and mismatched argument lists prevent refinement. A call-clobbered
 SSA version zero is not an incoming register, and a separately defined narrow
 register view does not redefine the full-width entry value.
+A direct no-return call with only a target operand can leave this proof
+intact if its import has a fixed void declaration taking no parameters.
+Check the binding and conflicting declarations separately: termination
+alone says nothing about arguments. An empty signature neither infers a
+pointer nor changes machine operands or the candidate work list.
 `PipelineSourcePointerParameters` owns declaration admission and runs candidate
 use graphs on the existing weighted workers. Explicit entry declarations remain
 authoritative. The shared use graph also meets compatible declared object
