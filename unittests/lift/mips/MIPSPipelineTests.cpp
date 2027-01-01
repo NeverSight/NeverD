@@ -5227,6 +5227,22 @@ TEST(MIPSSourceReturnTargets, PrivateSpillNeedsEveryCalleesStackBoundary) {
 TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   enum class Case {
     Argument,
+    Spill,
+    SpillOmitted,
+    SpillPatched,
+    SpillPartial,
+    SpillMissing,
+    SpillFrame,
+    SpillSaved,
+    SpillEscaped,
+    SpillFromSP,
+    SpillJoin,
+    SpillJoinOnly,
+    SpillJoinFrame,
+    SpillJoinMissing,
+    SpillJoinSaved,
+    SpillRestore,
+    SpillAbove,
     SplitResult,
     SplitMissing,
     SplitScratch,
@@ -5283,42 +5299,86 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
   };
   for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                  Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
-    for (auto C : {Case::SplitResult,      Case::SplitMissing,
-                   Case::SplitScratch,     Case::SplitStack,
-                   Case::SplitCondition,   Case::SplitScratchCondition,
-                   Case::SplitOmitted,     Case::SplitPatched,
-                   Case::SplitLoad,        Case::SplitData,
-                   Case::SplitDataOmitted, Case::SplitDataPatched,
-                   Case::SplitPriorStore,  Case::SplitDataStore,
-                   Case::SplitDataFrame,   Case::SplitDataSaved,
-                   Case::JoinedData,       Case::SplitReplaced,
-                   Case::SplitOverwritten, Case::SplitFrameArgument,
-                   Case::JoinedResult,     Case::JoinedStack,
-                   Case::Argument,         Case::Literal,
-                   Case::LogicalShift,     Case::ArithmeticShift,
-                   Case::Compare,          Case::SignedCompare,
-                   Case::MoveZero,         Case::MoveNonzero,
-                   Case::FrameShift,       Case::FrameCount,
-                   Case::FrameCompare,     Case::FrameCondition,
-                   Case::Missing,          Case::Scratch,
-                   Case::Memory,           Case::FrameRead,
-                   Case::SavedRead,        Case::DataRead,
-                   Case::DataChain,        Case::DataWithWrite,
-                   Case::DataWithArgument, Case::DataAfterStore,
-                   Case::OmittedDataRead,  Case::OmittedPatchedRead,
-                   Case::Replaced,         Case::FrameArgument,
-                   Case::Indirect,         Case::Omitted,
-                   Case::OmittedLiteral,   Case::OmittedScratch,
-                   Case::OmittedPatched,   Case::OmittedOutside}) {
+    for (auto C : {Case::SplitResult,
+                   Case::SplitMissing,
+                   Case::SplitScratch,
+                   Case::SplitStack,
+                   Case::SplitCondition,
+                   Case::SplitScratchCondition,
+                   Case::SplitOmitted,
+                   Case::SplitPatched,
+                   Case::SplitLoad,
+                   Case::SplitData,
+                   Case::SplitDataOmitted,
+                   Case::SplitDataPatched,
+                   Case::SplitPriorStore,
+                   Case::SplitDataStore,
+                   Case::SplitDataFrame,
+                   Case::SplitDataSaved,
+                   Case::JoinedData,
+                   Case::SplitReplaced,
+                   Case::SplitOverwritten,
+                   Case::SplitFrameArgument,
+                   Case::JoinedResult,
+                   Case::JoinedStack,
+                   Case::Spill,
+                   Case::SpillOmitted,
+                   Case::SpillPatched,
+                   Case::SpillPartial,
+                   Case::SpillMissing,
+                   Case::SpillFrame,
+                   Case::SpillSaved,
+                   Case::SpillEscaped,
+                   Case::SpillJoin,
+                   Case::SpillFromSP,
+                   Case::SpillJoinFrame,
+                   Case::SpillJoinOnly,
+                   Case::SpillRestore,
+                   Case::SpillJoinMissing,
+                   Case::SpillAbove,
+                   Case::SpillJoinSaved,
+                   Case::Argument,
+                   Case::Literal,
+                   Case::LogicalShift,
+                   Case::ArithmeticShift,
+                   Case::Compare,
+                   Case::SignedCompare,
+                   Case::MoveZero,
+                   Case::MoveNonzero,
+                   Case::FrameShift,
+                   Case::FrameCount,
+                   Case::FrameCompare,
+                   Case::FrameCondition,
+                   Case::Missing,
+                   Case::Scratch,
+                   Case::Memory,
+                   Case::FrameRead,
+                   Case::SavedRead,
+                   Case::DataRead,
+                   Case::DataChain,
+                   Case::DataWithWrite,
+                   Case::DataWithArgument,
+                   Case::DataAfterStore,
+                   Case::OmittedDataRead,
+                   Case::OmittedPatchedRead,
+                   Case::Replaced,
+                   Case::FrameArgument,
+                   Case::Indirect,
+                   Case::Omitted,
+                   Case::OmittedLiteral,
+                   Case::OmittedScratch,
+                   Case::OmittedPatched,
+                   Case::OmittedOutside}) {
       SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
       const bool Wide = isMIPS64(A);
       const bool Omitted =
-          C == Case::SplitOmitted || C == Case::SplitPatched ||
-          C == Case::SplitDataOmitted || C == Case::SplitDataPatched ||
-          C == Case::Omitted || C == Case::OmittedLiteral ||
-          C == Case::OmittedDataRead || C == Case::OmittedPatchedRead ||
-          C == Case::OmittedScratch || C == Case::OmittedPatched ||
-          C == Case::OmittedOutside;
+          C == Case::SpillOmitted || C == Case::SpillPatched ||
+          C == Case::SpillJoinOnly || C == Case::SplitOmitted ||
+          C == Case::SplitPatched || C == Case::SplitDataOmitted ||
+          C == Case::SplitDataPatched || C == Case::Omitted ||
+          C == Case::OmittedLiteral || C == Case::OmittedDataRead ||
+          C == Case::OmittedPatchedRead || C == Case::OmittedScratch ||
+          C == Case::OmittedPatched || C == Case::OmittedOutside;
       // Publish the first result, then call again. A terminal store proof
       // cannot cover this. The executed delay slots supply both arguments.
       std::array<uint32_t, 10> Caller{
@@ -5335,6 +5395,57 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       std::vector<uint32_t> Callee{
           0x00041040, 0x03e00008,
           0x00441021}; // sll v0,a0,1; jr ra; addu v0,v0,a0
+      if (C == Case::Spill || C == Case::SpillOmitted ||
+          C == Case::SpillPatched || C == Case::SpillPartial ||
+          C == Case::SpillMissing || C == Case::SpillFrame ||
+          C == Case::SpillSaved || C == Case::SpillEscaped ||
+          C == Case::SpillFromSP || C == Case::SpillJoin ||
+          C == Case::SpillJoinOnly || C == Case::SpillJoinFrame ||
+          C == Case::SpillJoinMissing || C == Case::SpillJoinSaved ||
+          C == Case::SpillRestore || C == Case::SpillAbove) {
+        const auto Push = Wide ? 0x67bdfff0u : 0x27bdfff0u;
+        const auto Pop = Wide ? 0x67bd0010u : 0x27bd0010u;
+        const auto Save = Wide ? 0xffa40008u : 0xafa40008u;   // save a0
+        const auto Reload = Wide ? 0xdfa20008u : 0x8fa20008u; // reload v0
+        const auto SaveSP = Wide ? 0xffbd0008u : 0xafbd0008u;
+        Callee = {Push, Save, 0, Reload, 0x03e00008, Pop};
+        if (C == Case::SpillPartial)
+          Callee[2] = 0xa3bd0009; // sb sp,9(sp)
+        if (C == Case::SpillMissing)
+          Callee[1] = 0xa7a40008; // sh a0,8(sp)
+        if (C == Case::SpillFrame)
+          Callee[1] = SaveSP;
+        if (C == Case::SpillSaved)
+          Callee[1] = Wide ? 0xffb10008u : 0xafb10008u; // save s1
+        if (C == Case::SpillEscaped)
+          Callee[2] = 0xace40000; // sw a0,0(a3)
+        if (C == Case::SpillFromSP)
+          Caller[3] = 0x03a02025; // move a0,sp
+        if (C == Case::SpillRestore)
+          Callee.back() = 0;
+        if (C == Case::SpillAbove)
+          Callee[3] = Wide ? 0xdfa20010u : 0x8fa20010u;
+        if (C == Case::SpillJoin || C == Case::SpillJoinOnly ||
+            C == Case::SpillJoinFrame || C == Case::SpillJoinMissing ||
+            C == Case::SpillJoinSaved) {
+          // Both paths reach the same reload. The fallthrough replaces
+          // a0 with zero. Check the condition as well as both stores.
+          Callee = {Push,
+                    Save,
+                    0x10800002,
+                    0,
+                    Wide ? 0xffa00008u : 0xafa00008u,
+                    Reload,
+                    0x03e00008,
+                    Pop};
+          if (C == Case::SpillJoinFrame)
+            Callee[4] = SaveSP;
+          if (C == Case::SpillJoinMissing)
+            Callee[1] = 0;
+          if (C == Case::SpillJoinSaved)
+            Callee[2] = 0x12200002; // beq s1,zero,reload
+        }
+      }
       if (C == Case::SplitResult || C == Case::SplitOmitted ||
           C == Case::SplitMissing || C == Case::SplitScratch ||
           C == Case::SplitStack || C == Case::SplitCondition ||
@@ -5490,6 +5601,8 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
       Image->Symbols.back().Name = "scale";
       if (C == Case::SplitPatched || C == Case::SplitDataPatched)
         Image->BytePatchRanges.emplace_back(0x10194, 4);
+      if (C == Case::SpillPatched)
+        Image->BytePatchRanges.emplace_back(0x1018c, 4);
       if (C == Case::OmittedPatched || C == Case::OmittedPatchedRead)
         Image->BytePatchRanges.emplace_back(0x10188, 4);
       for (bool LLVM : {false, true}) {
@@ -5503,7 +5616,9 @@ TEST(MIPSSourceReturnTargets, PublishedResultNeedsTheDirectLeafsValue) {
         Options.EmitDumpOutput = false;
         auto Result = Pipeline().run(*Image, Context, Options);
         EXPECT_EQ(Result.Success,
-                  C == Case::SplitResult || C == Case::SplitOmitted ||
+                  C == Case::Spill || C == Case::SpillOmitted ||
+                      C == Case::SpillJoin || C == Case::SpillJoinOnly ||
+                      C == Case::SplitResult || C == Case::SplitOmitted ||
                       C == Case::JoinedResult || C == Case::SplitOverwritten ||
                       C == Case::SplitData || C == Case::SplitDataOmitted ||
                       C == Case::JoinedData || C == Case::Argument ||

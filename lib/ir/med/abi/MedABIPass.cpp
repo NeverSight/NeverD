@@ -7942,6 +7942,16 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
+      if (PushedWords && (IsDirectImport || IsIndirectImport) &&
+          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
+          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+          !Op.IsTailCall && !IsTailJump && !CI.SourceCalleeType &&
+          IntPart.empty() && FoundFP.empty() && !StackPart.empty())
+        if (const auto Words =
+                PushedWords->printfSpills(Ctx, StackPart, StackPartOffsets)) {
+          StackPart.resize(*Words);
+          StackPartOffsets.resize(*Words);
+        }
       bool CompleteLogger = false;
       // Discard adjacent locals only after the entire proved argument
       // run is present, including both physical slots of wide integers.

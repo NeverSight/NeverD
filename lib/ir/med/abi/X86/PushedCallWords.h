@@ -41,6 +41,7 @@
 
 #include "neverd/ir/med/MedOwnFramePlaces.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstddef>
@@ -74,6 +75,12 @@ public:
   /// verified reload into the target register during argument setup.
   std::optional<int64_t> frameTarget(const MedBlock &Block, size_t Index,
                                      int64_t CallStack) const;
+
+  /// The end of the Win32 CRT arguments when every following word is
+  /// reloaded from a private spill to supply one of those arguments.
+  std::optional<size_t> printfSpills(const AbiCallContext &C,
+                                     llvm::ArrayRef<MedVar> Args,
+                                     llvm::ArrayRef<int64_t> Offsets) const;
 
   /// What recovery found at the call at \p Index: the bytes of stack words it
   /// takes, where their number is fixed, and whether its callee is known to
