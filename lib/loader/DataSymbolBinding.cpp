@@ -287,6 +287,65 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   return Bindings;
 }
 
+// A retained MIPS R_MIPS_32 or R_MIPS_64 can name a read-only word
+// initialized to &object. The linker has already consumed the addend. The
+// loader classified the word as a data pointer, but the bytes must also
+// name that very object. The object itself can hold a mutable callback.
+static void recordMIPSObjectCells(BinaryImage &Image) {
+  const unsigned Width = Image.getPointerSize();
+  if (Image.IsRelocatable || Image.DataPtrRelocSlots.empty() ||
+      (Width != 4 && Width != 8) || Width != getPointerSize(Image.is64Bit()))
+    return;
+  std::map<va_t, const RelocationEntry *> Cells;
+  for (const auto &R : Image.Relocations) {
+    const va_t Slot = R.Address;
+    if (R.Type != (Width == 4 ? llvm::ELF::R_MIPS_32 : llvm::ELF::R_MIPS_64) ||
+        !R.ELF || R.ELF->Source != ELFRelocationSource::SectionTable ||
+        !R.ELF->Symbol || (R.HasExplicitAddend && R.Addend) || Slot % Width ||
+        !Image.DataPtrRelocSlots.contains(Slot) ||
+        Image.CodePtrRelocSlots.contains(Slot))
+      continue;
+    const auto &Symbol = *R.ELF->Symbol;
+    if (!Symbol.isDefined() ||
+        Symbol.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
+        Symbol.Type != llvm::ELF::STT_OBJECT || !immutableSlot(Image, Slot) ||
+        Image.hasBytePatchIn(Slot, Width))
+      continue;
+    const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
+    const auto *Target = Image.getSectionFor(Symbol.Value);
+    if (!Target || Owner == Image.DataPtrRelocTargetOwners.end() ||
+        !Target->contains(Owner->second) ||
+        readPtr(Image.readVA(Slot, Width), Image.is64Bit(),
+                archLittleEndian(Image.Arch)) != Symbol.Value)
+      continue;
+    Cells.emplace(Slot, &R);
+  }
+  if (Cells.empty())
+    return;
+  // A second writer, even one starting in an adjacent word, invalidates
+  // the storage proof. Erase only the overlapping candidates.
+  auto Discard = [&](va_t Address, const RelocationEntry *Self = nullptr) {
+    auto It = Cells.lower_bound(Address >= Width ? Address - Width + 1 : 0);
+    while (It != Cells.end() &&
+           (It->first < Address || It->first - Address < Width)) {
+      if (It->second == Self)
+        ++It;
+      else
+        It = Cells.erase(It);
+    }
+  };
+  for (const auto &R : Image.Relocations)
+    Discard(R.Address, &R);
+  for (const auto &R : Image.BaseRelocations)
+    Discard(R.Address);
+  for (const auto &Slot : Image.RuntimeCallablePointerSlots)
+    Discard(Slot.SlotVA);
+  const auto Imports = Image.collectImportStorageSlots();
+  for (const auto &[Slot, R] : Cells)
+    if (!Imports.Slots.contains(Slot) && !Imports.Conflicts.contains(Slot))
+      Image.BoundObjectCells.emplace(Slot, R->ELF->Symbol->Value);
+}
+
 void recordBoundObjectCells(BinaryImage &Image) {
   Image.BoundObjectCells.clear();
   std::map<va_t, DataSymbolBinding> Bindings;
@@ -300,6 +359,8 @@ void recordBoundObjectCells(BinaryImage &Image) {
   for (const auto &[Cell, Binding] : Bindings)
     if (Binding.Immutable && Binding.Definition && !Binding.Addend)
       Image.BoundObjectCells.emplace(Cell, *Binding.Definition);
+  if (Image.isELF() && isMIPS(Image.Arch))
+    recordMIPSObjectCells(Image);
 }
 
 std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image) {
