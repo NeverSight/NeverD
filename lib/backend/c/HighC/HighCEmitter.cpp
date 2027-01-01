@@ -6879,6 +6879,15 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         noteObjectExternAddress(Target);
       } else if (sizedObjectAt(Target)) {
         NotePointee(Target);
+      } else if (Opts.Image->isCOFF() && !Opts.Image->IsRelocatable &&
+                 Opts.Image->DataPtrRelocSlots.count(*Slot) &&
+                 isImageDataAddress(Target)) {
+        // A relocated PE table can be the only reference to a writable
+        // array. Keep the storage and the offset each entry selects.
+        const auto *Data = Opts.Image->getSegmentFor(Target);
+        if (Data && Data->isWritable() && !Data->isExecutable())
+          Obj.HoldsPointers |= NoteWhole(Target, nullptr, false, nullptr,
+                                         llvm::MinAlign(Target, PointerBytes));
       } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
         // The address in a linked kernel table can escape through a load
         // or a whole-record copy. Give equal strings at distinct addresses

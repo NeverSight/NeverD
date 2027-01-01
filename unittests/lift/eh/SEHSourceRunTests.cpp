@@ -613,6 +613,23 @@ TEST(SEHSourceRuns, DataTablesKeepTheBytesAfterTheirFirstText) {
     }
 }
 
+/// A returned pointer and a slot overwritten by the same call can name
+/// different strings or the same bytes inside a writable character array.
+TEST(SEHSourceRuns, ACallbackWritesThroughARelocatedTable) {
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_text.c"},
+                                  "1 1 0 AXpha brMvo AXpha\n"
+                                  "0 1 1 BrMvo AYNha AYNha\n"
+                                  "1 1 1 CZOvo CZOvo CZOvo",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
+}
+
 /// An indirect callee may replace a pointer in its caller's frame. Exercise
 /// both choices with two words and with all three pointers aliasing one.
 TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
