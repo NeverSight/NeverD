@@ -1400,6 +1400,8 @@ struct Observation {
           Row["level"] = *R.Level;
         if (R.Device)
           Row["device"] = hex(*R.Device);
+        if (R.NetDevice)
+          Row["net_device"] = hex(*R.NetDevice);
         if (R.DebugDescriptor)
           Row["debug_descriptor"] = hex(*R.DebugDescriptor);
         if (R.DRMCategory)

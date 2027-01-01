@@ -657,6 +657,12 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
 
+### 检查网络设备日志
+
+在 i386、x86-64 和 arm64 上将 `device-O2.ko` 绑定为 `core`，用 `arguments` 为 `["0x1230", 0]` 的配置执行 `guest_net_log`。该样例返回 42，记录 9 条消息。[网络设备日志接口](https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c#L11087-L11143)在 `printk` 行中写入 `net_device`，保留原始 `struct net_device *`，包括空指针。`device` 字段仍用于 `struct device *`。消息只记录驱动提供的正文，省去未知的接口名称和注册状态。
+
+`netdev_emerg` 到 `netdev_info` 分别对应级别 0 到 6。`netdev_printk` 读取显式内核优先级字符串，首字节为 1，后跟字符 0 到 7。[`__dynamic_netdev_dbg`](https://github.com/torvalds/linux/blob/v6.12/lib/dynamic_debug.c#L860-L894) 记录级别 7 和来宾已选择的非零 `debug_descriptor`。无效级别、错误指针或缺失的调试描述符都会在写入日志前停止该次调用。
+
 ### 核对设备探测错误与延迟原因
 
 i386、x86-64 和 arm64 可用 `device-O2.ko` 的 `guest_probe`。下面的配置记录两条普通消息和两次延迟探测原因，所有调用都返回原错误码时，测试函数返回 42。

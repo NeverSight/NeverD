@@ -268,6 +268,7 @@ protected:
   void checkDynamicDebug();
   void checkManagedDevice();
   void checkDeviceProbeErrors();
+  void checkNetworkLogs();
   void checkGPIO();
   void checkTreeCells();
   void checkTreeStrings();
@@ -5851,6 +5852,69 @@ void LinuxKernelExecution::checkGPIO() {
     EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
     EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("GPIO"))
         << Stop.Diagnostic;
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetworkLogsRetainTheInterfaceAndPriority) {
+  checkNetworkLogs();
+}
+TEST_P(LinuxI386Execution, NetworkLogsRetainTheInterfaceAndPriority) {
+  checkNetworkLogs();
+}
+
+void LinuxKernelExecution::checkNetworkLogs() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    return create(
+        File,
+        std::string(R"(,"symbol":"guest_net_log","arguments":["0x1230",)") +
+            std::to_string(Mode) + "]");
+  };
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *Records = Root.getArray("printk");
+    ASSERT_TRUE(Records && Records->size() == 9);
+    constexpr const char *Text[] = {"power",
+                                    "alert",
+                                    "link -1",
+                                    "termination: -EINVAL",
+                                    "channel 2 12345678deadbeef",
+                                    "state:up",
+                                    "ids 1 2 3 4 5 6 7 -8",
+                                    "\0013no interface",
+                                    "queue 16"};
+    for (unsigned I = 0; I < 9; ++I) {
+      SCOPED_TRACE(I);
+      const auto *Row = (*Records)[I].getAsObject();
+      ASSERT_NE(Row, nullptr);
+      EXPECT_EQ(Row->getString("text"), Text[I]);
+      EXPECT_EQ(Row->getBoolean("newline"),
+                I == 1 || I == 3 || I == 6 || I == 8);
+      EXPECT_EQ(Row->getInteger("level"), I == 7 ? 5 : I == 8 ? 7 : I);
+      EXPECT_EQ(Row->getString("net_device"), I == 7 ? "0x0" : "0x1230");
+      EXPECT_FALSE(Row->get("device"));
+      if (I == 8)
+        EXPECT_EQ(Row->getString("debug_descriptor"), "0x4350");
+      else
+        EXPECT_FALSE(Row->get("debug_descriptor"));
+    }
+  }
+  for (auto [Mode, Error] :
+       {std::pair{1u, "kernel level prefix"}, std::pair{2u, "device pointer"},
+        std::pair{3u, "dynamic debug descriptor"}}) {
+    auto Scene = Create("device-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    EXPECT_FALSE(report(*Scene).getAsObject()->get("printk"));
   }
 }
 

@@ -1722,6 +1722,7 @@ functions never service a call.
 | `printk`, `_printk`, `sprintf`, `snprintf`, `scnprintf`, `kasprintf` | LP64 integer, byte string and character conversions, %% and bounded widths and precision |
 | `dev_err_probe`, `dev_warn_probe` | [Probe errors and deferrals](#check-probe-errors-and-deferrals) with the original errno |
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
+| `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
@@ -2072,6 +2073,23 @@ the caller's nonzero `debug_descriptor` address. The device form also
 reports `device`, including a null device. The caller must already
 have taken the logging branch. NeverD does not change static keys,
 read descriptor flags or synthesize source, driver or task prefixes.
+
+### Inspect network device logs
+
+On i386, x86-64 and arm64, bind `device-O2.ko` as `core` and run
+`guest_net_log` with `arguments` set to `["0x1230", 0]`. The fixture
+returns 42 and records nine messages. A [network logging call](https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c#L11087-L11143)
+adds `net_device` to its `printk` row. This is the original
+`struct net_device *`, including zero. The `device` field remains
+reserved for `struct device *`. NeverD records the driver-supplied
+message body without inventing an interface name or registration state.
+
+The `netdev_emerg` through `netdev_info` helpers select levels 0 through 6.
+`netdev_printk` reads an explicit kernel priority string (byte 1 and a
+digit from 0 through 7). [`__dynamic_netdev_dbg`](https://github.com/torvalds/linux/blob/v6.12/lib/dynamic_debug.c#L860-L894)
+records level 7 and the nonzero `debug_descriptor` from a site already
+selected by the guest. Invalid level strings, error pointers and missing
+debug descriptors stop the call before a message is added.
 
 ### Check probe errors and deferrals
 

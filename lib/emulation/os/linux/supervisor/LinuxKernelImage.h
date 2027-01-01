@@ -628,7 +628,7 @@ struct KernelServices {
     std::string Text;
     std::optional<unsigned> Level;
     std::optional<unsigned> DRMCategory;
-    std::optional<uint64_t> Device, DebugDescriptor;
+    std::optional<uint64_t> Device, NetDevice, DebugDescriptor;
     bool Newline = false, Continuation = false;
   };
   std::vector<LogRecord> Log;
@@ -707,6 +707,7 @@ struct KernelServices {
                                       llvm::StringRef Name, uint64_t A,
                                       uint64_t B, uint64_t C);
   static bool bitmapHelper(llvm::StringRef Name);
+  static bool netDeviceLog(llvm::StringRef Name);
   llvm::Expected<uint64_t> bitmapCall(ExecutionBackend &CPU,
                                       const IntegerABI &ABI,
                                       llvm::StringRef Name, uint64_t A,

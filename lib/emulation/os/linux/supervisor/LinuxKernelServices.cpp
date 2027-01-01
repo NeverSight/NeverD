@@ -105,7 +105,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
-  const bool DeviceLog = Name.starts_with("_dev_") ||
+  const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
                          Name == "__dynamic_dev_dbg";
   const bool USB = Name == "usb_control_msg" ||
