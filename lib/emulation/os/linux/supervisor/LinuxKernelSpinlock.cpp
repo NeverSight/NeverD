@@ -93,7 +93,7 @@ llvm::Expected<bool> queuedRWLock(KernelServices &S, ExecutionBackend &CPU,
 }
 
 template <size_t N>
-KernelGateCode x64Gate(uint8_t *Gate, const uint8_t (&Code)[N],
+KernelGateCode x86Gate(uint8_t *Gate, const uint8_t (&Code)[N],
                        unsigned Boundary) {
   static_assert(N <= GateStride);
   std::copy_n(Code, N, Gate);
@@ -112,8 +112,7 @@ KernelGateCode arm64Gate(uint8_t *Gate, const uint32_t (&Code)[N],
 
 std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
                                            uint8_t *Gate) {
-  // The i386 service set only admits plain locks and empty arrays.
-  if (ISA == Arch::X86)
+  if (ISA == Arch::X86 && isCompletionWait(Name))
     return std::nullopt;
   // Encodings are guest text. Every instruction, including RET, goes
   // through ordinary admission, memory checks and instruction accounting.
@@ -121,26 +120,34 @@ std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
   // already-complete path. Run its IRQ enable only after a successful wait.
   switch (isCompletionWait(Name) ? Spin::UnlockIRQ : operation(Name)) {
   case Spin::Save:
+    if (ISA == Arch::X86)
+      // regparm(3) carries the lock in EAX, also the return register.
+      // pushfd; pop edx; cli; [acquire] mov eax, edx; ret
+      return x86Gate(Gate, {0x9c, 0x5a, 0xfa, 0x89, 0xd0, 0xc3}, 3);
     if (ISA == Arch::X64)
       // pushfq; pop rax; cli; [acquire] ret
-      return x64Gate(Gate, {0x9c, 0x58, 0xfa, 0xc3}, 3);
+      return x86Gate(Gate, {0x9c, 0x58, 0xfa, 0xc3}, 3);
     // mrs x9, DAIF; msr DAIFSet, #3; [acquire] mov x0, x9; ret
     // X0 still holds the lock pointer at the service boundary.
     return arm64Gate(Gate, {0xd53b4229, 0xd50343df, 0xaa0903e0, 0xd65f03c0}, 8);
   case Spin::Restore:
+    if (ISA == Arch::X86)
+      // The second regparm argument holds the saved flags in EDX.
+      // [release] test edx, 0x200; jz ret; sti; ret
+      return x86Gate(Gate, {0xf7, 0xc2, 0, 2, 0, 0, 0x74, 1, 0xfb, 0xc3}, 0);
     if (ISA == Arch::X64)
       // [release] test esi, 0x200; jz ret; sti; ret. native_local_irq_restore
       // only enables IF when it was set in the saved flags.
-      return x64Gate(Gate, {0xf7, 0xc6, 0, 2, 0, 0, 0x74, 1, 0xfb, 0xc3}, 0);
+      return x86Gate(Gate, {0xf7, 0xc6, 0, 2, 0, 0, 0x74, 1, 0xfb, 0xc3}, 0);
     // [release] msr DAIF, x1; ret
     return arm64Gate(Gate, {0xd51b4221, 0xd65f03c0}, 0);
   case Spin::LockIRQ:
-    if (ISA == Arch::X64)
-      return x64Gate(Gate, {0xfa, 0xc3}, 1);             // cli; [acquire] ret
+    if (ISA == Arch::X64 || ISA == Arch::X86)
+      return x86Gate(Gate, {0xfa, 0xc3}, 1);             // cli; [acquire] ret
     return arm64Gate(Gate, {0xd50343df, 0xd65f03c0}, 4); // DAIFSet #3
   case Spin::UnlockIRQ:
-    if (ISA == Arch::X64)
-      return x64Gate(Gate, {0xfb, 0xc3}, 0);             // [release] sti; ret
+    if (ISA == Arch::X64 || ISA == Arch::X86)
+      return x86Gate(Gate, {0xfb, 0xc3}, 0);             // [release] sti; ret
     return arm64Gate(Gate, {0xd50343ff, 0xd65f03c0}, 0); // DAIFClr #3
   default:
     return std::nullopt;

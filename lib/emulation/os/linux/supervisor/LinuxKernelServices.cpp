@@ -141,7 +141,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "kmalloc_large_node" || Name == "__kmalloc_large_node_noprof";
   const bool Large = Ordered || LargeNode || Name == "kmalloc_large" ||
                      Name == "__kmalloc_large_noprof";
-  if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem &&
+  const bool Spin = Name.starts_with("_raw_spin_") || isRWSpin(Name);
+  if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
@@ -219,16 +220,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "xa_destroy",
                    "idr_destroy",
                    "xa_find",
-                   "xa_find_after",
-                   "_raw_spin_lock",
-                   "_raw_spin_trylock",
-                   "_raw_spin_unlock",
-                   "_raw_read_lock",
-                   "_raw_read_trylock",
-                   "_raw_read_unlock",
-                   "_raw_write_lock",
-                   "_raw_write_trylock",
-                   "_raw_write_unlock"},
+                   "xa_find_after"},
                   true)
            .Cases({"debugfs_initialized", "debugfs_lookup",
                    "debugfs_lookup_and_remove", "debugfs_remove",
@@ -656,7 +648,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       return Return(std::move(Result));
     return Result.takeError();
   }
-  if (Name.starts_with("_raw_spin_") || isRWSpin(Name))
+  if (Spin)
     return spinCall(CPU, ABI, Name, Args[0]);
   if (Name == "ida_alloc_range" || Name == "ida_free" ||
       Name == "ida_destroy" || Name == "xa_destroy" || Name == "idr_destroy") {

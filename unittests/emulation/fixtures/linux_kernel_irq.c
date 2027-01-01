@@ -13,11 +13,11 @@ section(".gnu.linkonce.this_module") Word descriptor;
 // Freestanding guest code. Only run in the checked kernel environment.
 Word guest_irq_masks(void) {
   Word before, disabled, enabled, after;
-#if defined(__x86_64__)
-  __asm__ volatile("pushfq; popq %0\n\t"
-                   "cli; pushfq; popq %1\n\t"
-                   "sti; pushfq; popq %2\n\t"
-                   "pushq %0; popfq; pushfq; popq %3"
+#if defined(__x86_64__) || defined(__i386__)
+  __asm__ volatile("pushf; pop %0\n\t"
+                   "cli; pushf; pop %1\n\t"
+                   "sti; pushf; pop %2\n\t"
+                   "push %0; popf; pushf; pop %3"
                    : "=&r"(before), "=&r"(disabled), "=&r"(enabled), "=r"(after)
                    :
                    : "cc", "memory");

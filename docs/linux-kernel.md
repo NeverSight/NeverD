@@ -894,11 +894,11 @@ listed below, [text search](#register-a-text-search-algorithm) and
 [network notifiers](#register-a-network-device-notifier). Supply offsets
 for the 32-bit module. Bus and ACPI registration, bus notifiers, firmware
 requests, DMI, private slab caches, [workqueues and block majors](#track-a-workqueue-and-a-block-device-major),
-plain qspinlocks, inline IDAs and empty IDR and XArray cleanup use the guest word size. Startup policy can declare
+qspinlocks and queued read/write locks (including IRQ variants), inline
+IDAs and empty IDR and XArray cleanup use the guest word size. Startup policy can declare
 USB and firmware driver settings, empty PCI, ACPI and network device
 inventories, a 32-bit DRM mask, disabled debugfs, no rescheduling and idle external queues.
-IRQ lock wrappers, 64-bit layouts and user process adapters
-do not apply to i386.
+64-bit layouts and user process adapters do not apply to i386.
 
 ### Call a kernel from Python
 
@@ -1598,7 +1598,7 @@ has no slab internals, DMA allocation or use-after-free detector.
 
 ### Save and restore interrupt masks
 
-Bind `X64-irq-O2.ko` or `AArch64-irq-O2.ko` from
+Bind `I386-irq-O2.ko`, `X64-irq-O2.ko` or `AArch64-irq-O2.ko` from
 `NeverDLinuxKernelFixtures` as `demo`. The guest saves its mask, disables
 and enables interrupts, then restores the initial value. The fixture
 checks every intermediate value and returns `0x2A` on success.
@@ -1617,7 +1617,9 @@ checks every intermediate value and returns `0x2A` on success.
 }
 ```
 
-Checked x86-64 executes unprefixed `CLI` and `STI` on the guest IF bit.
+On i386 and x86-64, checked `CLI` and `STI` operate on the
+[guest IF bit](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/irqflags.h#L53-L70).
+Use the unprefixed instructions.
 Checked arm64 EL1 implements the [Linux DAIF sequence](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
 using `MRS`, `MSR`, `DAIFSet` and `DAIFClr`. The four DAIF masks start
 set. The [checked CPU](cpu-execution.md) keeps these masks in each
@@ -6287,7 +6289,7 @@ warning and panic handling.
 
 Set `spinlock_layout` to `"qspinlock"` for a standalone module built
 with a four-byte, little-endian [queued spinlock](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)
-at the supplied address. Bind `X64-spinlock-O2.ko` or
+at the supplied address. Bind `I386-spinlock-O2.ko`, `X64-spinlock-O2.ko` or
 `AArch64-spinlock-O2.ko` as `demo`. This example saves and restores two
 nested interrupt masks. The result is `0x2A` and the report counts two
 acquisitions, two releases and `0x1A` helper bytes.
@@ -6317,8 +6319,10 @@ or releasing a lock with pending or queued waiters stops the run.
 
 `_raw_spin_lock_irqsave` and `_raw_spin_unlock_irqrestore` use the
 [guest interrupt mask](#save-and-restore-interrupt-masks). The `_irq`
-pair disables and then enables interrupts unconditionally. The checked
-CPU executes the mask instructions and charges them to the instruction
+pair disables and then enables interrupts unconditionally. On i386,
+[`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116)
+passes the lock address in EAX. The save call returns the flags in EAX
+and the restore call takes them in EDX. The checked CPU executes the mask instructions and charges them to the instruction
 budget. An import must be entered at its first byte. The model assumes
 one synchronous caller. It does not modify preemption counters, schedule
 waiters, emulate bottom halves, track lockdep or support RT/debug layouts.
@@ -6355,7 +6359,7 @@ A spinlock or a sleeping `rw_semaphore` uses a different layout.
   [reader increment of 512](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114).
   The write variants use `0xff` in the low byte. A conflicting trylock
   returns zero without changing either word.
-- On x86-64 and arm64, the `_irq` and `_irqsave`/`_irqrestore` pairs
+- On i386, x86-64 and arm64, the `_irq` and `_irqsave`/`_irqrestore` pairs
   change or save and restore the guest interrupt mask. Run
   `guest_rwlock_irq` without arguments to check nested restoration.
 - The model has a single caller and no scheduler. A blocking conflict,

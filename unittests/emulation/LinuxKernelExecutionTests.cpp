@@ -222,6 +222,10 @@ protected:
   void checkFirmwarePolicy();
   void checkAccessories();
   void checkPlainSpinlocks();
+  void checkSpinlockIRQs();
+  void checkSpinlockEntry();
+  void checkSpinlockRefusals();
+  void checkRWLockIRQs();
   void checkRWLocks();
   void checkACPIBus();
   void checkRandomBytes();
@@ -9352,7 +9356,7 @@ TEST_P(LinuxKernelExecution, CompletionRejectsSchedulingBeforeMutation) {
          R"(,"spinlock_layout":"qspinlock","gki":"android14-5.15")");
 }
 
-TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
+void LinuxKernelExecution::checkSpinlockIRQs() {
   for (auto Fixture : {"spinlock-O0.ko", "spinlock-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Mode : {0u, 1u, 2u}) {
@@ -9390,7 +9394,15 @@ TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
   }
 }
 
-TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
+TEST_P(LinuxKernelExecution, SpinlockGatesPreserveNestedInterruptMasks) {
+  checkSpinlockIRQs();
+}
+
+TEST_P(LinuxI386Execution, SpinlockGatesPreserveNestedInterruptMasks) {
+  checkSpinlockIRQs();
+}
+
+void LinuxKernelExecution::checkSpinlockEntry() {
   for (bool Interior : {false, true}) {
     SCOPED_TRACE(Interior);
     auto Scene = create(
@@ -9410,7 +9422,7 @@ TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
         Gate->getString("address").value_or("").getAsInteger(0, Address));
     // Jump directly to the service instruction after the prologue.
     if (Interior)
-      Address += X64 ? 3 : 8;
+      Address += GetParam().ISA == GuestArchitecture::AArch64 ? 8 : 3;
     GuestInvocationRequest Call;
     Call.Entry = symbol(R, "guest_spin_at");
     Call.ABI = ABI;
@@ -9430,7 +9442,15 @@ TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
   }
 }
 
-TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+TEST_P(LinuxKernelExecution, SpinlockRequiresThePublishedGateEntry) {
+  checkSpinlockEntry();
+}
+
+TEST_P(LinuxI386Execution, SpinlockRequiresThePublishedGateEntry) {
+  checkSpinlockEntry();
+}
+
+void LinuxKernelExecution::checkSpinlockRefusals() {
   for (auto [Args, Why] : {std::pair{"3,0", "aligned"},
                            {"3,1", "aligned"},
                            {"3,4", "not readable"},
@@ -9470,6 +9490,14 @@ TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
   ASSERT_FALSE(bool(Linked));
   EXPECT_NE(llvm::toString(Linked.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxKernelExecution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+  checkSpinlockRefusals();
+}
+
+TEST_P(LinuxI386Execution, SpinlockRejectsContentionQueuesAndBadLayouts) {
+  checkSpinlockRefusals();
 }
 
 TEST_P(LinuxKernelExecution, MutexInitializationWritesOnlyDeclaredFields) {
@@ -13340,7 +13368,7 @@ void LinuxKernelExecution::checkRWLocks() {
 TEST_P(LinuxKernelExecution, QueuedRWLocksCheckBothWords) { checkRWLocks(); }
 TEST_P(LinuxI386Execution, QueuedRWLocksCheckBothWords) { checkRWLocks(); }
 
-TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
+void LinuxKernelExecution::checkRWLockIRQs() {
   for (auto File : {"rwlock-O0.ko", "rwlock-O2.ko"}) {
     SCOPED_TRACE(File);
     auto Scene = create(
@@ -13361,6 +13389,14 @@ TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
           "_raw_write_unlock_irqrestore"})
       EXPECT_EQ(Calls.getString(Name), "0x1") << Name;
   }
+}
+
+TEST_P(LinuxKernelExecution, QueuedRWLocksRestoreNestedIRQState) {
+  checkRWLockIRQs();
+}
+
+TEST_P(LinuxI386Execution, QueuedRWLocksRestoreNestedIRQState) {
+  checkRWLockIRQs();
 }
 
 void LinuxKernelExecution::checkPlainSpinlocks() {

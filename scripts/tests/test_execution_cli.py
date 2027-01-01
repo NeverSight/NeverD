@@ -817,6 +817,30 @@ class ExecutionCLI(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr.strip(), b"duplicate JSON field module_id")
 
+    def test_guest_irq_masks_round_trip_with_and_without_imported_locks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            for kind, symbol, fields, transferred in (
+                    ("irq", "guest_irq_masks", {}, "0x0"),
+                    ("spinlock", "guest_spinlock",
+                     {"spinlock_layout": "qspinlock", "arguments": [0, 0]}, "0x1A"),
+                    ("rwlock", "guest_rwlock_irq", {"rwlock_layout": "qrwlock"}, "0x5A")):
+                for level in ("O0", "O2"):
+                    with self.subTest(isa=isa, kind=kind, level=level):
+                        path = directory / f"{isa}-{kind}-{level}.ko"
+                        modules = {"modules": [{"id": "core", "image": str(path)}]}
+                        env = {"kind": "linux-kernel", "module_id": "core",
+                               "cpu": {"backend": "unicorn"}, "symbol": symbol, **fields}
+                        cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                        with Execution(cfg, modules=modules, host=self.api) as guest:
+                            event = guest.command("run")
+                            self.assertEqual(event["state"], "completed", event)
+                            report = guest.command("inspect")["environment_report"]
+                            self.assertEqual(report["return_value"], "0x2A")
+                            self.assertEqual(report["helper_bytes"], transferred)
+
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")

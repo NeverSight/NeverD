@@ -365,7 +365,7 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 
 模块链接支持 `R_386_32`、`R_386_PC32` 和 `R_386_PLT32`。按 [Linux 模块加载器](https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/module.c#L52-L67)的方式，把符号地址加到字段原值上，PC 相对字段再减去重定位位置，写回低 32 位。独立模块支持函数入口与返回、寄存器跳板、`memcpy`、`memcmp` 等内存和字符串操作，以及固定签名的堆分配函数。请为 `__kmalloc`、`kfree`、`kmemdup`、`kmemdup_nul`、`kstrdup` 等配置私有 `heap`。i386 的 `kmalloc_caches` 每个槽位保存 4 字节来宾指针。来宾调用 `printk`、`_printk`、`sprintf`、`snprintf`、`scnprintf`、`alloc_workqueue`、`alloc_workqueue_noprof` 或 [`__request_module`](#回放模块请求) 时，变参助手从[栈上读取全部参数](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/x86-Function-Attributes.html)，包括固定前缀。`long`、`size_t`、`ptrdiff_t` 各占一个 32 位字，`long long` 占连续两个字，低字在前。驱动注册支持[下表列出的总线接口](#重放驱动注册和卸载)、[文本搜索算法](#注册文本搜索算法)和[网络设备通知器](#注册网络设备通知器)。偏移须取自对应的 32 位模块。
 
-i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、普通 qspinlock，内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。IRQ 锁包装函数、64 位结构布局和用户进程适配器不适用于 i386。
+i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、qspinlock 和排队读写锁（含 IRQ 变体）、内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。64 位结构布局和用户进程适配器不适用于 i386。
 
 ### 用 Python 调用内核函数
 
@@ -466,7 +466,7 @@ arm64 还可以用 `environment.per_cpu_offset` 指定来宾 `TPIDR_EL1` 的初�
 
 ### 保存与恢复中断掩码
 
-将 `NeverDLinuxKernelFixtures` 生成的 `X64-irq-O2.ko` 或 `AArch64-irq-O2.ko` 绑定为 `demo`。来宾先保存中断掩码，再依次屏蔽、开启中断并恢复原值。每一步都符合预期时，函数返回 `0x2A`。
+将 `NeverDLinuxKernelFixtures` 生成的 `I386-irq-O2.ko`、`X64-irq-O2.ko` 或 `AArch64-irq-O2.ko` 绑定为 `demo`。来宾先保存中断掩码，再依次屏蔽、开启中断并恢复原值。每一步都符合预期时，函数返回 `0x2A`。
 
 ```json
 {
@@ -482,7 +482,7 @@ arm64 还可以用 `environment.per_cpu_offset` 指定来宾 `TPIDR_EL1` 的初�
 }
 ```
 
-受检 x86-64 用无前缀的 `CLI` 和 `STI` 更新来宾 IF 位。受检 arm64 EL1 支持 [Linux 用于操作 DAIF 的指令](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)，包括 `MRS`、`MSR`、`DAIFSet` 和 `DAIFClr`。四个 DAIF 掩码初始均置位。[受检 CPU](cpu-execution.md) 按来宾上下文保存掩码，不投递异步中断，也不模拟中断控制器。用户态配置拒绝这些特权形式。
+i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF 位](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/irqflags.h#L53-L70)。受检 arm64 EL1 支持 [Linux 用于操作 DAIF 的指令](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)，包括 `MRS`、`MSR`、`DAIFSet` 和 `DAIFClr`。四个 DAIF 掩码初始均置位。[受检 CPU](cpu-execution.md) 按来宾上下文保存掩码，不投递异步中断，也不模拟中断控制器。用户态配置拒绝这些特权形式。
 
 ### 解析挂载选项
 
@@ -3639,7 +3639,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 ### 执行模块中的自旋锁操作
 
-独立模块采用四字节小端[排队自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)时，可将 `spinlock_layout` 设为 `"qspinlock"`。把 `X64-spinlock-O2.ko` 或 `AArch64-spinlock-O2.ko` 绑定为 `demo`。本例嵌套两次保存和恢复中断掩码。成功时返回 `0x2A`，报告记录两次加锁、两次解锁，助手共读写 `0x1A` 字节。
+独立模块采用四字节小端[排队自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)时，可将 `spinlock_layout` 设为 `"qspinlock"`。把 `I386-spinlock-O2.ko`、`X64-spinlock-O2.ko` 或 `AArch64-spinlock-O2.ko` 绑定为 `demo`。本例嵌套两次保存和恢复中断掩码。成功时返回 `0x2A`，报告记录两次加锁、两次解锁，助手共读写 `0x1A` 字节。
 
 ```json
 {
@@ -3660,7 +3660,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 [这些操作](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h)直接使用来宾内存。`_raw_spin_lock` 将空闲锁从 0 改成 1，`_raw_spin_unlock` 只清除最低字节。遇到非零锁值，`_raw_spin_trylock` 返回 0。阻塞式加锁遇到竞争、解锁未持有的锁或释放带有等待者的锁时，执行停止。
 
-`_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
+`_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。i386 的 [`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116) 用 EAX 传入锁地址。保存时用 EAX 返回标志位，恢复时用 EDX 传入标志位。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
 
 该模型限单个同步调用者，不修改抢占计数，不调度等待者，不模拟下半部或 lockdep，也不支持 RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
 
@@ -3683,7 +3683,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 使用明确指定的同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
-- x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
+- i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
 - 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。不会修改抢占计数、调度等待者或处理下半部，不支持 RT 和调试锁布局。
 
 ### 执行模块中的互斥锁操作
