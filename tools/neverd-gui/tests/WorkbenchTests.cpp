@@ -19382,6 +19382,70 @@ private slots:
     QVERIFY2(input.width() >= 420, qPrintable(QString::number(input.width())));
   }
 
+  void localTypeFilterKeepsFocusWhileBrowsing() {
+    Theme::instance().apply();
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(writeFixture(directory, "local-types.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.action(ActionId::ViewLocalTypes)->trigger();
+    auto *types = bench.window->findChild<LocalTypesView *>();
+    QVERIFY(types);
+    auto *filter = types->findChild<QLineEdit *>("localTypesFilter");
+    auto *list = types->findChild<QTreeView *>("localTypesList");
+    QVERIFY(filter && list);
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QTRY_VERIFY(filter->hasFocus());
+
+    const int width = list->columnWidth(2) + 24;
+    list->setColumnWidth(2, width);
+    filter->setText(QStringLiteral("list"));
+    QTRY_COMPARE(list->model()->rowCount(), 1);
+    checkOpenTypeView(*types, "local-types-match", [](const Theme &) {});
+    filter->setText(QStringLiteral("no_matching_type"));
+    QTRY_COMPARE(list->model()->rowCount(), 0);
+    checkOpenTypeView(*types, "local-types-empty", [](const Theme &) {});
+    auto *empty = list->viewport()->findChild<QLabel *>("localTypesNoMatch");
+    QVERIFY(empty && empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY(empty->testAttribute(Qt::WA_TransparentForMouseEvents));
+    QTest::keyClick(filter, Qt::Key_Down);
+    QVERIFY(filter->hasFocus() && !list->currentIndex().isValid());
+
+    filter->clear();
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QVERIFY(!empty->isVisible());
+    QTRY_COMPARE(list->currentIndex().row(), 0);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(list->currentIndex().row(), 1);
+    QCOMPARE(types->currentType(),
+             list->model()->index(1, 1).data().toString());
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(list->currentIndex().row(), 0);
+    QVERIFY(filter->hasFocus());
+    QTest::keyClicks(filter, QStringLiteral("list"));
+    QTRY_COMPARE(list->model()->rowCount(), 1);
+    QCOMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
+    QVERIFY(!empty->isVisible());
+    QCOMPARE(list->columnWidth(2), width);
+    QCOMPARE(filter->accessibleName(), filter->placeholderText());
+
+    // Filtering only by origin is still a search, not a file without types.
+    auto *origin = types->findChild<QComboBox *>("localTypesOrigin");
+    QVERIFY(origin);
+    filter->clear();
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    const int declared = origin->findData(QStringLiteral("user"));
+    QVERIFY(declared > 0);
+    origin->setCurrentIndex(declared);
+    QTRY_VERIFY(empty->isVisible());
+    QCOMPARE(list->model()->rowCount(), 0);
+    origin->setCurrentIndex(0);
+    QTRY_COMPARE(list->model()->rowCount(), 3);
+    QVERIFY(!empty->isVisible());
+    QTest::keyClick(filter, Qt::Key_Tab);
+    QTRY_VERIFY(list->hasFocus());
+  }
+
   void localTypesPageAndLocateBeyondTheFirstPage() {
     QTemporaryDir directory;
     Workbench bench;
@@ -19823,6 +19887,9 @@ private slots:
     QVERIFY(selected.contains("_LIST_ENTRY"));
     QVERIFY(evidence->topLevelItemCount() > 0);
     const QPersistentModelIndex first(evidence->model()->index(0, 0));
+    // Keep a width chosen by the reader while the palette changes.
+    const int bytesWidth = evidence->columnWidth(2) + 12;
+    evidence->setColumnWidth(2, bytesWidth);
     checkOpenTypeView(picker, "type-picker", [&](const Theme &theme) {
       QVERIFY(first.isValid());
       QCOMPARE(preview->text(), selected);
@@ -19832,7 +19899,16 @@ private slots:
           evidence->topLevelItem(evidence->topLevelItemCount() - 1);
       QCOMPARE(last->foreground(0).color(), theme.color(ColorRole::FitOutside));
       QCOMPARE(last->foreground(4).color(), theme.color(ColorRole::FitOutside));
+      QCOMPARE(evidence->columnWidth(2), bytesWidth);
+      // The high-contrast outline must not truncate the access or member.
+      for (int column : {3, 4}) {
+        const auto cell = evidence->indexFromItem(last, column);
+        QVERIFY(evidence->columnWidth(column) >=
+                evidence->sizeHintForIndex(cell).width());
+      }
     });
+    QVERIFY(list->property("readPanel").toBool());
+    QVERIFY(evidence->property("readPanel").toBool());
     filter->setText("no-such-type");
     QVERIFY(!apply->isEnabled());
     // First Return submits the pending search. A second one cannot apply
@@ -20662,6 +20738,7 @@ private slots:
         choices->viewport()->rect().intersects(choices->visualItemRect(uefi)));
     QTRY_COMPARE(choices->header()->length(), choices->viewport()->width());
     capture("rtl");
+    QVERIFY(choices->property("readPanel").toBool());
     QTest::keyClick(filter, Qt::Key_Return);
     QTRY_VERIFY(!dialog);
     QTRY_COMPARE_WITH_TIMEOUT(table->topLevelItemCount(), 2, OpenTimeoutMs);
@@ -26721,10 +26798,23 @@ private slots:
     QVERIFY(empty && empty->isVisible());
     QCOMPARE(empty->text(), result->accessibleDescription());
     QVERIFY(result->toPlainText().isEmpty());
+    const auto hintFont = empty->font();
     result->setPlainText(QStringLiteral("{}"));
     QVERIFY(!empty->isVisible());
-    result->clear();
-    QVERIFY(empty->isVisible());
+    result->selectAll();
+    {
+      auto &theme = Theme::instance();
+      const auto font = theme.codeFont();
+      const auto restore = qScopeGuard([&] { theme.setCodeFont(font); });
+      theme.zoomCodeFont(3);
+      QCOMPARE(result->font().pointSizeF(), theme.codeFont().pointSizeF());
+      QCOMPARE(result->textCursor().selectedText(), QStringLiteral("{}"));
+      QVERIFY(result->accessibleDescription().isEmpty());
+      result->clear();
+      QVERIFY(empty->isVisible());
+      QCOMPARE(empty->font(), hintFont);
+      QCOMPARE(result->accessibleDescription(), empty->text());
+    }
     splitter->setSizes({160, 800});
     QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
     for (auto *action : bar->actions()) {

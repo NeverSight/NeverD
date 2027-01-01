@@ -133,8 +133,8 @@ QListWidget[readPanel="true"]::item { padding: 3px 5px; margin: 1px 0; border-ra
 QListView[readPanel="true"]::item:hover:!selected,
 QTreeView[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
 QListView[readPanel="true"]::item:selected,
-QTreeWidget#processors::item:selected,
-QTreeWidget#processors::branch:selected { background: ${ReadPanelSelection}; }
+QTreeWidget[readPanel="true"]::item:selected,
+QTreeWidget[readPanel="true"]::branch:selected { background: ${ReadPanelSelection}; }
 /* Leave the command row breathing room without reducing the visible log. */
 QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }
@@ -239,10 +239,11 @@ QAbstractScrollArea::corner { background: transparent; border: none; }
    padding and label. A tab rule here would take the tab back and paint
    its lines across device pixels. */
 QTabBar { background: ${TabBar}; }
-/* Qt positions the close button at the tab edge, outside the text padding.
-   Leave room on its outer side without shrinking the glyph or click target. */
-QTabBar::close-button { image: url(:/neverd/icons/close_small.svg); subcontrol-position: right; border-radius: 3px; padding: 1px; margin-right: 4px; }
-QTabBar::close-button:hover { background: ${ToolBarHover}; }
+/* WorkbenchStyle already insets the button at the trailing edge.
+   Center the cross in the hit area and reserve the press edge at rest. */
+QTabBar::close-button { image: url(:/neverd/icons/close_small.svg); border-radius: 4px; border: 1px solid transparent; padding: 1px; }
+QTabBar::close-button:hover { background: ${Hover}; }
+QTabBar::close-button:pressed { border-color: ${ButtonBorder}; }
 /* The scrollers keep the whole hit area. Dim only the direction at its end. */
 QTabBar QToolButton { background: transparent; border: none; padding: 4px; }
 QTabBar QToolButton::left-arrow:disabled { image: url(:/neverd/icons/chevron_left_disabled-${Mode}.svg); }
