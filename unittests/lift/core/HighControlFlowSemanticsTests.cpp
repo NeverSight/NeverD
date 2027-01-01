@@ -3226,6 +3226,56 @@ TEST(HighControlFlowSemantics, SwitchAbsorbsTheRangeCheckItsDefaultRepeats) {
     EXPECT_EQ(execute(Jumping, Inputs[I]), Expected[I]) << Inputs[I];
 }
 
+TEST(HighControlFlowSemantics, RangeFailuresCanLeaveASparseSwitchDirectly) {
+  // A branch over a table and the holes in that table both reach the
+  // continuation. An address-only block records the start of the dispatch.
+  auto guarded = [] {
+    HighStmt Label, Leave, Guard;
+    Label.Kind = StmtKind::Block;
+    Label.Addr = 0x1008;
+    Leave.Kind = StmtKind::Break;
+    Guard.Kind = StmtKind::If;
+    Guard.Addr = 0x1000;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_LESSEQUAL, local(0),
+                                     HighExpr::makeConst(5, 8));
+    Guard.Cond->Type = NdType::makeInt(1, false);
+    Guard.Body = {Label, dispatch({caseOf(1, {returning(12)}),
+                                   caseOf(5, {returning(23)})},
+                                  {Leave})};
+    HighFunc F;
+    F.Body = {Guard, returning(42)};
+    return F;
+  };
+  for (bool ExplicitBreak : {false, true}) {
+    HighFunc F = guarded();
+    if (!ExplicitBreak)
+      F.Body[0].Body.back().DefaultBody.clear();
+    const uint64_t Inputs[] = {0, 1, 2, 4, 5, 6, UINT64_MAX};
+    for (uint64_t X : Inputs)
+      ASSERT_EQ(execute(F, X), X == 1 ? 12U : X == 5 ? 23U : 42U);
+    ASSERT_TRUE(absorbSwitchRangeGuards(F.Body));
+    ASSERT_GE(F.Body.size(), 2U);
+    EXPECT_EQ(F.Body[F.Body.size() - 2].Kind, StmtKind::Switch);
+    for (uint64_t X : Inputs)
+      EXPECT_EQ(execute(F, X), X == 1 ? 12U : X == 5 ? 23U : 42U) << X;
+    EXPECT_FALSE(absorbSwitchRangeGuards(F.Body));
+  }
+  HighFunc F = guarded();
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body, {0x1008}));
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body, {0x1010}));
+  F.Body[0].Body.front().Body.push_back(assign(0x100C, 0, 5));
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body));
+  F = guarded();
+  F.Body[0].Body.back().Cases.back().Value = 6;
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body));
+  F = guarded();
+  F.Body[0].Body.back().DefaultBody = {returning(7)};
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body));
+  F = guarded();
+  F.Body[0].Cond->Operands[0] = local(1);
+  EXPECT_FALSE(absorbSwitchRangeGuards(F.Body));
+}
+
 TEST(HighControlFlowSemantics, DefaultWordIdentitiesPreserveBitsWithoutSearch) {
   for (unsigned Bytes : {1u, 2u, 4u, 8u})
     for (bool Signed : {false, true})

@@ -3397,7 +3397,7 @@ static bool sameStatements(const std::vector<HighStmt> &AllA,
 bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
   const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
-  auto Entered = [&](const std::vector<HighStmt> &L) {
+  auto Entered = [&](llvm::ArrayRef<HighStmt> L) {
     return std::any_of(L.begin(), L.end(), [&](const HighStmt &T) {
       return anyAddressEntered(T,
                                [&](va_t A) { return Targets.count(A) != 0; });
@@ -3411,16 +3411,20 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
-        for (size_t K = 0; K + 1 < L.size(); ++K) {
+        for (size_t K = 0; K < L.size(); ++K) {
           HighStmt &Guard = L[K];
           if (Guard.Kind != StmtKind::If || !Guard.Cond ||
-              !Guard.ElseBody.empty() || Guard.Body.size() != 1 ||
-              Guard.Body[0].Kind != StmtKind::Switch ||
-              Targets.count(Guard.Body[0].Addr))
+              !Guard.ElseBody.empty() || Guard.Body.empty() ||
+              Guard.Body.back().Kind != StmtKind::Switch)
             continue;
-          HighStmt &Switch = Guard.Body[0];
-          if (!Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
-              !Switch.SwitchExpr->Type || Switch.DefaultBody.empty())
+          HighStmt &Switch = Guard.Body.back();
+          const auto Prefix = llvm::ArrayRef<HighStmt>(Guard.Body).drop_back();
+          if (Targets.count(Switch.Addr) ||
+              !llvm::all_of(Prefix, isEmptyAnchor) || Entered(Prefix) ||
+              !Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
+              !Switch.SwitchExpr->Type ||
+              Switch.SwitchExpr->Type->Kind != NdTypeKind::Int ||
+              Switch.SwitchExpr->MemoryOrdering != NdMemoryOrdering::None)
             continue;
           // Every case label must pass the guard: a value that fails it then
           // matches no case and takes the default.
@@ -3439,18 +3443,21 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           if (!Covered)
             continue;
           // A failing value continues after the guard at D; the default must
-          // run D too: by jumping to it, or by a copy of all of it.  A copy
+          // run D too: by leaving the switch, jumping to D or by a copy. A copy
           // stands for D only when D never falls out (the default would
           // then run D twice) and has no break (one in the default leaves
           // the switch instead).
           std::vector<HighStmt> &Default = Switch.DefaultBody;
-          const va_t RestLabel = L[K + 1].Addr;
+          const bool FallsOut =
+              Default.empty() ||
+              (Default.size() == 1 && Default.front().Kind == StmtKind::Break);
+          const va_t RestLabel = K + 1 < L.size() ? L[K + 1].Addr : InvalidVA;
           const bool JumpsToRest = Default.size() == 1 &&
                                    Default[0].Kind == StmtKind::Goto &&
                                    RestLabel != 0 && RestLabel != InvalidVA &&
                                    Default[0].GotoTarget == RestLabel;
           bool KeepDefault = false;
-          if (!JumpsToRest) {
+          if (!FallsOut && !JumpsToRest) {
             std::vector<HighStmt> Rest(L.begin() + K + 1, L.end());
             const HighStmt *RestLast = lastLeafStatement(Rest);
             if (!RestLast || !endsItsBlock(*RestLast) || hasLooseBreak(Rest) ||
@@ -3471,7 +3478,7 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           }
           HighStmt Absorbed = std::move(Switch);
           // Falling out of the switch reaches D, as a failing value did.
-          if (!KeepDefault)
+          if (!KeepDefault && !FallsOut)
             Absorbed.DefaultBody.clear();
           size_t After = K + 1;
           if (Guard.Addr != 0 && Guard.Addr != InvalidVA &&

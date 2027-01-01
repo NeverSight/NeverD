@@ -2782,6 +2782,20 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     if (printsPointer(*Stmt.SwitchExpr, Selector) ||
         callPrintsPointer(*Stmt.SwitchExpr))
       Selector = "(uintptr_t)(" + Selector + ")";
+    else if (auto Bits = unsignedCarrierText(*Stmt.SwitchExpr, 0)) {
+      // Dispatch compares for equality. Where every label denotes the
+      // same value in both views, the modular arithmetic needs no signed
+      // reinterpretation. Leave promoted small integers and named cases
+      // on the original path.
+      const auto Type = printedIntegerType(*Stmt.SwitchExpr);
+      if (Type && Type->second && Type->first >= 4 &&
+          !enumTypeOfExpr(*Stmt.SwitchExpr) &&
+          llvm::all_of(Stmt.Cases, [&](const SwitchCase &C) {
+            return !CaseTexts.count(&C) &&
+                   llvm::isUIntN(Type->first * 8 - 1, C.Value);
+          }))
+        Selector = std::move(*Bits);
+    }
     OS << "switch (" << Selector << ") {\n";
     // A body that already leaves the case needs no `break` after it.
     auto endsInJump = [&](const std::vector<HighStmt> &Body) {

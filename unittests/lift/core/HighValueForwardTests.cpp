@@ -1107,6 +1107,33 @@ TEST(HighValueForward, ADirectFlagOrAnEagerOperatorIsNotACursorGuard) {
   Test(NdOp::INT_OR, input());
 }
 
+TEST(HighValueForward, ADispatchCanReadTheUnsignedArithmeticCarrier) {
+  HighStmt Table;
+  Table.Kind = StmtKind::Switch;
+  Table.SwitchExpr = op(NdOp::INT_SUB, input(), constant(4));
+  Table.Cases = {{0, {result(constant(7))}}, {5, {result(constant(8))}}};
+  Table.DefaultBody = {result(constant(9))};
+  const auto C = emit({function("dispatch", {Table})});
+  EXPECT_NE(C.find("switch (arg0 - 4)"), std::string::npos) << C;
+  compileAndRun(C + R"(
+int main(void) {
+    return dispatch(0) != 9 || dispatch(4) != 7 || dispatch(9) != 8 ||
+           dispatch(UINT64_MAX) != 9;
+}
+)");
+  // Keep the signed view when the case spelling can depend on it.
+  Table.Cases.front().Value = UINT64_MAX;
+  const auto Signed = emit({function("dispatch_signed", {Table})});
+  EXPECT_NE(Signed.find("switch (__builtin_bit_cast"), std::string::npos)
+      << Signed;
+  compileAndRun(Signed + R"(
+int main(void) {
+    return dispatch_signed(3) != 7 || dispatch_signed(9) != 8 ||
+           dispatch_signed(0) != 9;
+}
+)");
+}
+
 TEST(HighValueForward, AnAllowedSetKeepsTheAddressOfEachTest) {
   auto Match = [](uint64_t Value) {
     return op(NdOp::INT_NOTEQUAL, input(), constant(Value), true);
