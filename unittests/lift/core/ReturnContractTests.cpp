@@ -4963,7 +4963,9 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
 TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
   // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
   // clears EAX before the x87 stack, not among the discarded registers.
-  for (bool ZeroResult : {false, true}) {
+  enum class Tail { Void, Zero, Word, Partial };
+  for (auto Kind : {Tail::Void, Tail::Zero, Tail::Word, Tail::Partial}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
     BinaryImage Image;
     Image.Arch = Arch::X64;
     Image.Format = BinaryFormat::ELF;
@@ -4974,13 +4976,15 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
     auto &B = Code.Data;
     B = {0x89, 0x37}; // *rdi = esi
-    if (ZeroResult)
+    if (Kind == Tail::Zero)
       B.insert(B.end(), {0x31, 0xc0});
+    if (Kind == Tail::Word || Kind == Tail::Partial)
+      B.insert(B.end(), {0x89, 0xf0}); // mov eax, esi
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xd9, 0xee}); // fldz
     for (int I = 0; I < 8; ++I)
       B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
-    if (!ZeroResult)
+    if (Kind == Tail::Void)
       B.insert(B.end(), {0x31, 0xc0});
     B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
     for (unsigned I = 0; I < 8; ++I)
@@ -4990,6 +4994,8 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     for (unsigned I = 0; I < 8; ++I)
       B.insert(B.end(),
                {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    if (Kind == Tail::Partial)
+      B.resize(B.size() - 5); // XMM15 left intact
     B.push_back(0xc3);
     Code.Size = Code.FileSz = B.size();
     auto Function = Symbol::makeFunc(CalleeEntry, B.size());
@@ -5003,7 +5009,7 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     auto Result = Pipeline().run(Image, Context, Options);
     ASSERT_TRUE(Result.Success) << Result.Error;
     ASSERT_EQ(Result.MedFuncs.size(), 1u);
-    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, Kind == Tail::Void);
     CEmitterOptions COptions;
     COptions.TheArch = Image.Arch;
     COptions.Format = Image.Format;
@@ -5011,10 +5017,16 @@ TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
     std::string Source;
     llvm::raw_string_ostream Out(Source);
     ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
-    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos,
+              Kind == Tail::Void);
     EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
-              !ZeroResult);
-    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+              Kind != Tail::Partial);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, Kind == Tail::Partial);
+    if (Kind != Tail::Void) {
+      const auto At = Source.find(" set_value(");
+      ASSERT_NE(At, std::string::npos);
+      EXPECT_NE(Source.find("return ", At), std::string::npos);
+    }
   }
 }
 

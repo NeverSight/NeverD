@@ -7383,11 +7383,13 @@ The return instruction and any calls on the path still execute.
 On x86-64 ELF, clearing all call-used registers can include RAX. Only a
 complete register scrub ending at every return, in its returning block,
 distinguishes this zero from a result. A declaration, a caller or a byte
-patch takes precedence. In a single-exit void function HighC can express
-the matching x87 effects with `zero_call_used_regs("all")`, which also
-preserves the integer and vector clears. A zero calculated before the
-scrub, a partial sequence or an ordinary floating-point computation does
-not establish this contract.
+patch takes precedence. For a single exit, HighC can express the matching
+x87 effects with `zero_call_used_regs("all")`, which also preserves the
+integer and vector clears. A void exit clears EAX with the other registers.
+An integer result in RAX (even a zero set before the scrub) instead requires
+the complete sequence **without** that clear. Keep the result, and keep the
+explicit operations for a partial sequence, a live x87 result or a return
+that would move an ordinary computation across the scrub.
 
 The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that

@@ -3861,11 +3861,23 @@ static bool isFlagUpdateChoice(const HighStmt &S) {
          Mask.Operands[0]->ConstVal == Bit;
 }
 
-const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
+const HighStmt *
+HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) const {
   if (Body.empty() || Body.back().Kind != StmtKind::Return ||
       !Body.back().CxxContinuationReturnTargets.empty())
     return nullptr;
-  const auto *S = beforeAnchors(Body.drop_back());
+  // A register scrub already represented by the function attribute
+  // need not separate the result from the choice that computes it.
+  auto Prefix = Body.drop_back();
+  while (!Prefix.empty() && stmtSuppressedAsDead(Prefix.back())) {
+    const auto &Call = Prefix.back().Val;
+    if (!Call || Call->Kind != ExprKind::Call ||
+        (Call->IntrinsicId != Intrinsic::X87ReadControl &&
+         Call->IntrinsicId != Intrinsic::X87LoadConstant))
+      break;
+    Prefix = Prefix.drop_back();
+  }
+  const auto *S = beforeAnchors(Prefix);
   if (S && S->Kind == StmtKind::Store && !Body.back().RetVal &&
       isFlagUpdateChoice(*S))
     return S;
