@@ -1125,6 +1125,50 @@ int main(void) {
 )");
 }
 
+TEST(HighValueForward, AFinalCallCannotFollowAProvedStop) {
+  auto Callee = [](const char *Name, va_t Address) {
+    auto E = HighExpr::makeCall(Name, Address, {input()});
+    E->Type = NdType::makeInt(8, true);
+    return E;
+  };
+  auto Stop = assign(local(4), Callee("fail_path", 0x2100));
+  Stop.Addr = 0x1010;
+  Stop.Val->DoesNotReturn = true;
+  auto Check = when(input(), {Stop});
+  Check.Addr = 0x1000;
+  auto Value = assign(local(2), Callee("normal_path", 0x2200));
+  Value.Addr = 0x1020;
+  auto Ret = result(local(2));
+  Ret.Addr = 0x1030;
+  auto F = function("call_paths", {Check, Value, Ret});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {Check.Addr, 1}, Check),
+      observeHighStatement(F.Entry, {Stop.Addr, 1}, Stop),
+      observeHighStatement(F.Entry, {Value.Addr, 1}, Value),
+      observeHighStatement(F.Entry, {Ret.Addr, 1}, Ret)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_NE(C.find("} else {"), std::string::npos) << C;
+  for (va_t At : {Check.Addr, Stop.Addr, Value.Addr, Ret.Addr}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At << C;
+  }
+  compileAndRun(C + R"(
+static int calls;
+int64_t normal_path(uint64_t n) { ++calls; return 17 + n; }
+int64_t fail_path(uint64_t n) { __builtin_trap(); }
+int main(void) {
+  return call_paths(0) != 17 || calls != 1;
+}
+)");
+  Stop.Val->DoesNotReturn = false;
+  EXPECT_EQ(emit({F}).find("} else {"), std::string::npos);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});

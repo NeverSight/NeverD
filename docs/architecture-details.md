@@ -26340,6 +26340,10 @@ ends in a proven non-returning call, HighIR can place the failure reports
 inside guards. Verify the entire path to the return first. The operations
 before each test stay before it; each report runs only on its original
 edge. A reporting function that can return does not end a failure path.
+When the final successful action is itself a call supplying the return,
+HighC can show the two calls as alternatives. The normal arm keeps the
+result conversion and the source of the capture even when it is folded
+into the return.
 
 HighC can show nested rejections of distinct scalar constants as one
 `switch` on the same integer local. Each accepted value reaches the same
