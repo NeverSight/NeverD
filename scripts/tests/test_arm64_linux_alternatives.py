@@ -2520,6 +2520,11 @@ def check_word_argument_joins(neverd, folder):
                     wide = (call(text, "take_double", base + 0x640) if caller == 0x800
                             else call(text, "take_after_call", base + 0xA00))
                     assert "__builtin_trap" in wide, text
+                    # HighC also checks partial values. A four-byte guard
+                    # would let a truncated X2 through despite the trap.
+                    if "_known_bytes" in wide:
+                        assert "_known_bytes >= 8" in wide, text
+                        assert "_known_bytes >= 4" not in wide, text
                 for line in narrow:
                     assert "__builtin_trap" not in line or "_known_bytes >= 4" in line, text
                     assert "_known_bytes >= 8" not in line, text
