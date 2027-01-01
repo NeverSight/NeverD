@@ -2957,14 +2957,17 @@ c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
             isUnknownCallOperand(&Arg))
           return {};
         std::optional<va_t> Immediate;
-        if (const auto *Value = unwrapIntegerView(&Arg);
-            Value && Value->Kind == ExprKind::Const &&
+        const auto *Value = unwrapIntegerView(&Arg);
+        if (Value && Value->Kind == ExprKind::Const &&
             Value->ConstProvenance !=
                 ConstantAddressProvenance::AddressFragment &&
             (!Value->ConstVal ||
              Value->ConstProvenance != ConstantAddressProvenance::Scalar))
           Immediate = constAddress(Arg);
-        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+        const bool Address = Value && Value->Kind == ExprKind::Const &&
+                             isAddressProvenance(Value->ConstProvenance);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate,
+                Address};
       });
 }
 
@@ -3006,16 +3009,16 @@ void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
         userDeclaresCallee(Name))
       continue;
     auto Printf = printfArguments(*Call, Name, debugCallArgLimit(*Call));
-    for (size_t I = 0; I < Printf.Tail.size(); ++I) {
-      const auto &Arg = Call->Operands[Printf.Fixed + I];
-      const auto *Value = printfValue(Arg.get(), Printf.Tail[I]);
+    for (const auto &Expected : Printf.Tail) {
+      const auto &Arg = Call->Operands[Expected.Operand];
+      const auto *Value = printfValue(Arg.get(), Expected);
       if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp)
         continue;
       const auto Local = varName(Value->Var);
       if (ValueForward.count(Local) || CopyForward.count(Local) ||
           AddressTakenNames.count(Local) || JoinPhiNames.count(Local))
         continue;
-      if (auto View = printfIntegerView(*Value, Printf.Tail[I]);
+      if (auto View = printfIntegerView(*Value, Expected);
           View && PrintfLoads.emplace(Local, PrintfLoad{View}).second)
         Arguments.insert(&Arg);
     }
@@ -3199,8 +3202,7 @@ void HighCWriter::collectWindowsArguments(
         Arg->Type->Size == 8 && Roles.Forwarded[I].width() == 4)
       Text = "(uint64_t)" + castOperand(Text);
     if (!Text.empty())
-      WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
-                                       std::move(Text));
+      CallArgumentTexts.try_emplace(std::make_pair(&Call, I), std::move(Text));
   }
 }
 
@@ -4193,9 +4195,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                           ? c_detail::WindowsPrintfCall{PrintedArgs}
                           : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
-  const bool WindowsCall = !WindowsArgumentTexts.empty() &&
-                           (Defined || !External.empty()) &&
-                           PrintedArgs == E.Operands.size();
+  const bool HasArgumentText = !CallArgumentTexts.empty() &&
+                               (Defined || !External.empty()) &&
+                               PrintedArgs == E.Operands.size();
   // The scalar signature the call is bound to, where that declares the callee.
   std::optional<FloatingCallTypes> Bound;
   if (!Defined && !Prototype && HeaderCallee.empty() &&
@@ -4305,9 +4307,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    if (WindowsCall && Source == I) {
-      if (auto It = WindowsArgumentTexts.find({&E, static_cast<unsigned>(I)});
-          It != WindowsArgumentTexts.end()) {
+    if (HasArgumentText && Source == I) {
+      if (auto It = CallArgumentTexts.find({&E, static_cast<unsigned>(I)});
+          It != CallArgumentTexts.end()) {
         Note.clear();
         S += SourceRecorder && CurrentFunc
                  ? SourceRecorder->expression(CurrentFunc->Entry, *Op,
@@ -4316,6 +4318,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
+    // At a proved CRT format operand only the bytes through NUL are
+    // read. The same address can also escape, including via %p in this
+    // call. Keep the complete object at those other uses.
+    if (Source == I && I + 1 == Printf.Fixed && NarrowStringAt(I))
+      if (auto Addr = constAddress(*Op))
+        if (auto Text = imageStringLiteral(
+                Opts.Image, *Addr, /*AllowEmpty=*/false,
+                /*Narrow=*/true, SharedRelocations, &SymbolSizes)) {
+          S += SourceRecorder && CurrentFunc
+                   ? SourceRecorder->expression(CurrentFunc->Entry, *Op, *Text)
+                   : *Text;
+          continue;
+        }
     // A Go string passes its address and then its length, and has no
     // terminator: the length the call passes beside the address ends the
     // text the note reads, which would otherwise run on into the next
@@ -4332,6 +4347,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Count = Length->ConstVal;
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
+      if (Expected->Split) {
+        const auto Low = exprStr(*Op);
+        ++I;
+        const auto High = exprStr(*E.Operands[I]);
+        S += c_detail::printfWordPair(*Expected, Low, High);
+        continue;
+      }
       const auto *Value = printfValue(Op, *Expected);
       MemoryLoadDestination Read;
       if (Value->Kind == ExprKind::Load)
@@ -4342,7 +4364,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (auto Printed = printedIntegerType(*Value);
           Printed && c_detail::printfIntegerSign(*Expected, Printed->first) ==
                          Printed->second) {
-        S += Text;
+        S += c_detail::printfTypedArgument(*Expected, Text);
         continue;
       }
       S += c_detail::printfArgument(*Expected, Text,

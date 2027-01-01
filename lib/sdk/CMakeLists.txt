@@ -114,7 +114,7 @@ endif()
 # at run time. common.json holds the labels, categories and spelling notes
 # every reply uses; each other document is one instruction-set family.
 set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf
-    jvm dex python lua luajit luau luastack wasm cil avr m68k sparc xtensa)
+    jvm dex python lua luajit luau luastack wasm cil avr m68k sparc xtensa spu)
 set(NEVERD_ISA_HELP_DIR "${CMAKE_CURRENT_BINARY_DIR}/isa")
 set(NEVERD_ISA_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
@@ -330,9 +330,28 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         endif()
     endif()
     if(WIN32 AND _neverd_python_type STREQUAL "SHARED_LIBRARY")
+        # The Python found by CMake can be the host x64 runtime when the ARM64
+        # engine is cross-compiled. Stage a DLL whose PE machine matches the
+        # target, falling back to the matching embeddable runtime.
+        set(_neverd_python_dll_dirs)
+        foreach(_neverd_python_dir IN LISTS NEVERD_WINDOWS_PYTHON_RUNTIME_DIRS)
+            list(APPEND _neverd_python_dll_dirs --search-dir "${_neverd_python_dir}")
+        endforeach()
+        if(NEVERD_DESKTOP_PYTHON_RUNTIME)
+            list(APPEND _neverd_python_dll_dirs --search-dir "${NEVERD_DESKTOP_PYTHON_RUNTIME}")
+        endif()
+        set(_neverd_python_target "${CMAKE_SYSTEM_PROCESSOR}")
+        # The compiler identifies the Windows target when cross-compiling.
+        if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+            set(_neverd_python_target "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        endif()
         add_custom_command(TARGET neverd_shared POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:Python3::Python>" "$<TARGET_FILE_DIR:neverd_shared>"
+            COMMAND "${Python3_EXECUTABLE}" -I
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/stage_windows_python_dll.py"
+                --target "${_neverd_python_target}"
+                --source "$<TARGET_FILE:Python3::Python>"
+                --destination "$<TARGET_FILE_DIR:neverd_shared>"
+                ${_neverd_python_dll_dirs}
             COMMENT "Staging the embedded CPython runtime DLL next to NeverD"
             VERBATIM)
     endif()

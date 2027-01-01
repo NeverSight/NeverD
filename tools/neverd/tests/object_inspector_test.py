@@ -177,6 +177,53 @@ class ObjectInspector(unittest.TestCase):
                          [{"kind": "file", "start": "0x94", "size": "0x8"}])
         self.assertEqual(cli["rows"][0]["bytes"], b"Original".hex())
 
+    def test_unreal_prefix_evidence_is_shared_and_read_only(self):
+        source = self.root / "versions.uasset"
+        for words, expected in [
+            ((-9, 864, 522, 1018, 0), ["5.7", "5.8", "5.9"]),
+            ((-7, 864, 519, 0), ["4.26"]),
+            ((-7, 864, 522, 0), ["4.26", "4.27"]),
+            ((-9, 864, 522, 1018, 1), []),
+            ((-9, 864, 522, 0, 0), []),
+            ((868,), []),
+        ]:
+            with self.subTest(words=words):
+                data = struct.pack("<I" + "i" * len(words), 0x9E2A83C1, *words)
+                source.write_bytes(data.ljust(32, b"\0"))
+                cli = self.cli("objdump", source, "--headers", "--json")
+                self.assertEqual(cli, self.sdk(source, {"table": "headers"}))
+                if WORKERS:
+                    self.assertEqual(cli, self.worker(source, {"table": "headers"}))
+                summary = cli["summary"]
+                self.assertEqual(summary["format"], "unreal")
+                self.assertNotIn("unreal_file", summary)
+                evidence = summary["unreal_serialization"]
+                labels = expected if summary["unreal_database"] else []
+                self.assertEqual(evidence["candidates"], labels)
+                self.assertEqual(evidence["status"], "ambiguous" if labels else "unknown")
+                self.assertTrue(all(not row["editable"] and "copy_edit" not in row
+                                    for row in cli["rows"]))
+                if words[0] == -9:
+                    row = next(r for r in cli["rows"] if r["id"] == "unreal.FileVersionUE5")
+                    self.assertEqual(row["encoding"][0]["start"], "0x10")
+        source.write_bytes(data[:7])
+        error = self.cli("objdump", source, "--headers", "--json", code=2)
+        self.assertEqual(error["diagnostic"]["code"], "malformed")
+
+    def test_unreal_manifest_preserves_declared_version(self):
+        source = self.root / "Build.version"
+        build = dict(MajorVersion=5, MinorVersion=9, PatchVersion=0, Changelist=0, BranchName="UE5")
+        source.write_text(json.dumps(build), encoding="utf-8")
+        cli = self.cli("objdump", source, "--headers", "--json")
+        self.assertEqual(cli, self.sdk(source, {"table": "headers"}))
+        declared = cli["summary"]["unreal_build"]
+        self.assertEqual(declared["version"], "5.9.0")
+        self.assertIsNone(declared["changelist"])
+        self.assertNotIn("unreal_file", cli["summary"])
+        build["Changelist"] = -1
+        source.write_text(json.dumps(build), encoding="utf-8")
+        self.assertEqual(self.sdk(source, {})["diagnostic"]["code"], "malformed")
+
     def test_native_symbol_pages_keep_sort_ties_and_validate_off_page_names(self):
         source = self.root / "symbols.obj"
         symbols = [(b"probe0", 0x400), (b"probe1", 0xf), (b"probe2", 0xf),

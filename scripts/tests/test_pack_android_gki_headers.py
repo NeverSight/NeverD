@@ -668,10 +668,5 @@ TRACE_EVENT(802154_work, TP_PROTO(task_t task), TP_ARGS(task))
             self.assertNotIn('"802154_work"', output.read_text())
 
 
-ENTRY = 0x200
-ITERATOR = "__traceiter_initcall_level"
-LINK = 0xFFFF800012000000
-
-
 if __name__ == "__main__":
     unittest.main()

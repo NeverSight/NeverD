@@ -7,9 +7,15 @@
 #include "PushedCallWords.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/low/SourceFrameAnalysis.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/WindowsPrintf.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
 
 #include <algorithm>
@@ -31,18 +37,147 @@ std::optional<int64_t> PushedCallWords::frameTarget(const MedBlock &Block,
   if (!Win32Image || !Index || Index >= Block.Ops.size())
     return std::nullopt;
   const auto &Call = Block.Ops[Index];
-  const auto &Load = Block.Ops[Index - 1];
-  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 || Load.Dead ||
-      Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
-      Load.Addr != Call.Addr || Load.Output != Call.Inputs[0] ||
-      Load.Output.Size != Word ||
-      Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Load.MemoryOrdering != NdMemoryOrdering::None)
+  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+      Call.Inputs[0].Size != Word)
     return std::nullopt;
-  const auto Slot = Deltas.query(Load.Inputs[0]);
+  const MedOp *Load = &Block.Ops[Index - 1];
+  const bool Reload = Load->Addr != Call.Addr;
+  if (Reload) {
+    if (Func.SkippedSSA || !Func.CompleteLiftCoverage ||
+        Call.Inputs[0].isConst())
+      return std::nullopt;
+    const auto Site = Deltas.definitions().find(Call.Inputs[0]);
+    if (Site.Ambiguous || Site.Phi || !Site.Op || Site.Block != &Block ||
+        Site.Op->Addr >= Call.Addr)
+      return std::nullopt;
+    Load = Site.Op;
+  }
+  if (Load->Dead || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+      Load->Output != Call.Inputs[0] || Load->Output.Size != Word ||
+      Load->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load->MemoryOrdering != NdMemoryOrdering::None)
+    return std::nullopt;
+  const auto Slot = Deltas.query(Load->Inputs[0]);
   if (!Slot || *Slot <= CallStack || *Slot > -Word)
     return std::nullopt;
-  return Slot;
+  if (!Reload)
+    return Slot;
+
+  // A call through a register can reload its target before the last
+  // outgoing stores. Require a local addressed from the earlier stack
+  // pointer and follow the exact SSA value used as the target.
+  if ((*Slot - CallStack) % Word ||
+      !addressedBelowItsStackPointer(Func, TRI, Load->Inputs[0],
+                                     &Deltas.definitions()))
+    return std::nullopt;
+  bool Stored = false;
+  const auto Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+  for (size_t I = Index; I > Index - Window;) {
+    const MedOp &Op = Block.Ops[--I];
+    if (&Op == Load)
+      return Stored ? Slot : std::nullopt;
+    if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
+      return std::nullopt;
+    if (Op.Output.Kind == MedVar::Temp &&
+        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_ZEXT ||
+         Op.Opcode == NdOp::COPY))
+      continue;
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+        Op.Inputs[1].Size != Word)
+      return std::nullopt;
+    const auto At = Deltas.query(Op.Inputs[0]);
+    if (!At || *At < CallStack || *At >= *Slot || (*At - CallStack) % Word)
+      return std::nullopt;
+    Stored = true;
+  }
+  return std::nullopt;
+}
+
+std::optional<size_t>
+PushedCallWords::printfSpills(const AbiCallContext &C,
+                              llvm::ArrayRef<MedVar> Args,
+                              llvm::ArrayRef<int64_t> Offsets) const {
+  if (!Win32Image || Func.SkippedSSA || !Func.CompleteLiftCoverage ||
+      Win32Image->IsRelocatable || Win32Image->getPointerSize() != Word ||
+      C.CI.ArgumentsFromPrototype || !C.CI.Args.empty() || Args.empty() ||
+      Args.size() != Offsets.size() ||
+      Args.size() > limits::kMaxBoundSourceCallArgs)
+    return std::nullopt;
+  const auto *Import = Win32Image->findImportAt(C.CI.TargetAddr);
+  if (!Import || Import->IsDelayImport || Import->Name != C.CI.TargetName ||
+      !(coff_loader::isX86LegacyCRTProvider(Import->Module) ||
+        coff_loader::isUCRTStdioProvider(Import->Module)))
+    return std::nullopt;
+  const auto *Routine = libc::windowsPrintfRoutine(Import->Name);
+  if (!Routine || !Routine->FixedCount || Routine->FixedCount >= Args.size())
+    return std::nullopt;
+  for (size_t I = 0; I < Args.size(); ++I)
+    if (Args[I].Size != Word || Offsets[I] != static_cast<int64_t>(I) * Word)
+      return std::nullopt;
+  const auto &Format = Args[Routine->FixedCount - 1];
+  if (!Format.isConst() || !isDataAddressProvenance(Format.Provenance))
+    return std::nullopt;
+  const auto Text =
+      libc::windowsFormatText(*Win32Image, Format.ConstVal, *Routine,
+                              /*CodeOnly=*/false);
+  if (!Text)
+    return std::nullopt;
+  const auto Tail = libc::windowsPrintfArguments(
+      Text->Text, Text->Kind == strings::Encoding::UTF16LE, Word);
+  if (!Tail)
+    return std::nullopt;
+  size_t Required = Routine->FixedCount;
+  for (const auto &Argument : *Tail)
+    Required += Argument.Bytes / Word;
+  if (Required >= Args.size())
+    return std::nullopt;
+
+  // At a fixed ESP the outgoing stores may run right up to a local.
+  // Verify the complete suffix. Each candidate must have been written
+  // before the argument stores, then loaded in full to supply one of
+  // those stores. A duplicate value is not evidence of a reload.
+  const auto Index = static_cast<size_t>(C.CallIdx);
+  const auto Window = std::min(Index, limits::kMaxCallSetupStackProofWork);
+  llvm::SmallPtrSet<const MedOp *, 8> Sources;
+  std::vector<bool> Stored(Args.size()), Reloaded(Args.size());
+  size_t Seen = 0;
+  for (size_t I = Index; I > Index - Window;) {
+    const auto &Op = C.Blk.Ops[--I];
+    if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        (Op.Output.Kind == MedVar::Reg && TRI.isStackPointer(Op.Output.RegOff)))
+      return std::nullopt;
+    if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1) {
+      if (Sources.contains(&Op) && Op.Output.Size == Word)
+        if (const auto Offset = C.CallStackOffset(Op.Inputs[0]);
+            Offset && *Offset >= Offsets[Required] &&
+            *Offset <= Offsets.back() && *Offset % Word == 0)
+          Reloaded[*Offset / Word] = true;
+      continue;
+    }
+    if (isSourceFrameScalarTransfer(Op.Opcode))
+      continue;
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+        Op.Inputs[1].Size != Word)
+      return std::nullopt;
+    const auto Offset = C.CallStackOffset(Op.Inputs[0]);
+    if (!Offset || *Offset < 0 || *Offset > Offsets.back() || *Offset % Word)
+      return std::nullopt;
+    const size_t Slot = *Offset / Word;
+    if (Stored[Slot] || Args[Slot] != Op.Inputs[1])
+      return std::nullopt;
+    Stored[Slot] = true;
+    if (Slot < Required) {
+      const auto Source = Deltas.definitions().find(Op.Inputs[1]);
+      if (!Source.Ambiguous && Source.Block == &C.Blk && Source.Op)
+        Sources.insert(Source.Op);
+    } else if (Seen < Required || !Reloaded[Slot])
+      return std::nullopt;
+    if (++Seen == Args.size())
+      return Required;
+  }
+  return std::nullopt;
 }
 
 void PushedCallWords::record(const MedBlock &Block, size_t Index,

@@ -1,4 +1,4 @@
-//===- linux_kernel_of.c - LP64 device tree property reads ---------------===//
+//===- linux_kernel_of.c - Device tree property reads --------------------===//
 //
 // NeverD Decompiler
 //

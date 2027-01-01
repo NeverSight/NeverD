@@ -239,6 +239,7 @@ protected:
   void checkPacketQueues();
   void checkPacketQueueRefusals();
   void checkWaitEvent();
+  void checkWaitResume();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -266,6 +267,12 @@ protected:
   void checkTimerWheel();
   void checkDynamicDebug();
   void checkManagedDevice();
+  void checkDeviceProbeErrors();
+  void checkNetworkLogs();
+  void checkGPIO();
+  void checkTreeCells();
+  void checkTreeStrings();
+  void checkTreeOutputs();
   void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
@@ -278,6 +285,17 @@ protected:
   void checkMissingSymbols();
   void checkSimpleLED();
   void checkSerial();
+  std::string serialRegistration(unsigned Mode, unsigned Layout,
+                                 unsigned Fail = 0, bool Heap = true);
+  void checkTTYDriverLifetime();
+  void checkTTYDriverFailures();
+  void checkTTYDriverBaud();
+  std::string serialCore(unsigned Mode, unsigned Fail = 0);
+  void checkUSBSerialArray();
+  void checkUSBSerialMemberCannotRegisterTwice();
+  void checkUSBSerialCore();
+  void checkUSBSerialDetach();
+  void checkUSBSerialOwnership();
   void checkPlatformDelete();
   void checkCPUID();
   void checkX86CPUIds();
@@ -1971,14 +1989,16 @@ TEST_P(LinuxKernelExecution, DriverRegistrationRejectsUndeclaredCPUCallbacks) {
   }
 }
 
-std::string serialRegistration(unsigned Mode, unsigned Layout,
-                               unsigned Fail = 0, bool Heap = true) {
+std::string LinuxKernelExecution::serialRegistration(unsigned Mode,
+                                                     unsigned Layout,
+                                                     unsigned Fail, bool Heap) {
   std::string Fields = R"(,"symbol":"guest_serial","arguments":[)";
   Fields += std::to_string(Mode) + "," + std::to_string(Layout) + "]";
   if (Heap)
     Fields += R"(,"heap":{"size":4096,"fill":165})";
-  const char *Layouts[] = {"lp64-magic", "lp64-short", "lp64-enum"};
+  const char *Layouts[] = {"magic", "short", "enum"};
   Fields += R"(,"driver_registrations":[{"tty_alloc":4,"layout":")";
+  Fields += GetParam().ISA == GuestArchitecture::X86 ? "ilp32-" : "lp64-";
   Fields += Layouts[Layout];
   Fields += Mode == 16 ? R"(","flags":524)"
             : Layout   ? R"(","flags":12)"
@@ -1996,6 +2016,14 @@ std::string serialRegistration(unsigned Mode, unsigned Layout,
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
+  checkTTYDriverLifetime();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialDriverLifetime) {
+  checkTTYDriverLifetime();
+}
+
+void LinuxKernelExecution::checkTTYDriverLifetime() {
   for (auto Fixture : {"drivers-O0.ko", "drivers-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Layout : {0, 1, 2}) {
@@ -2026,6 +2054,10 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
         ASSERT_EQ(Records->size(), 3u);
         const auto &A = *(*Records)[0].getAsObject();
         EXPECT_EQ(A.getInteger("tty_alloc"), 4);
+        const char *Suffix[] = {"magic", "short", "enum"};
+        const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
+        EXPECT_EQ(A.getString("layout"),
+                  std::string(ILP32 ? "ilp32-" : "lp64-") + Suffix[Layout]);
         EXPECT_EQ(A.getString("flags"), Layout ? "0xC" : "0x0");
         EXPECT_EQ(bool(A.get("address")), Fail != 1);
         EXPECT_EQ((*Records)[1].getAsObject()->getString("bus_type"),
@@ -2059,6 +2091,22 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverLifetime) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverRejectsInvalidUse) {
+  checkTTYDriverFailures();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialDriverRejectsInvalidUse) {
+  checkTTYDriverFailures();
+}
+
+void LinuxKernelExecution::checkTTYDriverFailures() {
+  const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
+  auto Wrong = serialRegistration(0, 1);
+  const std::string Prefix = ILP32 ? "ilp32-" : "lp64-";
+  Wrong.replace(Wrong.find(Prefix), Prefix.size(), ILP32 ? "lp64-" : "ilp32-");
+  auto BadWidth = create("drivers-O2.ko", Wrong);
+  ASSERT_FALSE(bool(BadWidth));
+  EXPECT_NE(llvm::toString(BadWidth.takeError()).find("pointer width"),
+            std::string::npos);
   const char *Why[] = {"explicit heap",
                        "owner or flags",
                        "or allocator",
@@ -2118,6 +2166,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationSerialDriverRejectsInvalidUse) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationSerialInitialSpeeds) {
+  checkTTYDriverBaud();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationSerialInitialSpeeds) {
+  checkTTYDriverBaud();
+}
+
+void LinuxKernelExecution::checkTTYDriverBaud() {
   for (unsigned Layout : {1, 2}) {
     for (unsigned Mode : {16, 17, 18}) {
       SCOPED_TRACE(Layout);
@@ -2175,6 +2231,14 @@ std::string serialArray(unsigned Mode) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialArray) {
+  checkUSBSerialArray();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialArray) {
+  checkUSBSerialArray();
+}
+
+void LinuxKernelExecution::checkUSBSerialArray() {
   for (unsigned Mode = 0; Mode <= 11; ++Mode) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialArray(Mode));
@@ -2225,23 +2289,35 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialArray) {
   }
 }
 
-std::string serialCore(unsigned Mode, unsigned Fail = 0) {
+std::string LinuxKernelExecution::serialCore(unsigned Mode, unsigned Fail) {
+  const bool ILP32 = GetParam().ISA == GuestArchitecture::X86;
   std::string Fields = R"(,"symbol":"guest_serial_core","arguments":[)";
   Fields += std::to_string(Mode) + R"(],"heap":{"size":4096,"fill":165},)";
   Fields += R"("driver_registrations":[{"bus_type":"serial_bus","errno":0},)";
   Fields +=
       R"({"usb_heap":"guest_usb","module_name":"guest_drivers","size":64,)";
-  Fields += R"("driver_offset":16,"attach_empty":true,"errno":)";
+  Fields += ILP32 ? R"("driver_offset":8,"attach_empty":true,"errno":)"
+                  : R"("driver_offset":16,"attach_empty":true,"errno":)";
   Fields += Fail == 2 ? "19}," : "0},";
   Fields += R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus",)";
-  Fields +=
-      R"("driver_offset":16,"usb_driver_offset":64,"remove_file":"child_file","errno":)";
+  Fields += ILP32 ? R"("driver_offset":12,"usb_driver_offset":44,)"
+                  : R"("driver_offset":16,"usb_driver_offset":64,)";
+  Fields += R"("remove_file":"child_file","errno":)";
   Fields += Fail == 3 ? "16}]" : "0}]";
   return Fields;
 }
 
 TEST_P(LinuxKernelExecution,
        DriverRegistrationUSBSerialMemberCannotRegisterTwice) {
+  checkUSBSerialMemberCannotRegisterTwice();
+}
+
+TEST_P(LinuxI386Execution,
+       DriverRegistrationUSBSerialMemberCannotRegisterTwice) {
+  checkUSBSerialMemberCannotRegisterTwice();
+}
+
+void LinuxKernelExecution::checkUSBSerialMemberCannotRegisterTwice() {
   for (unsigned Mode : {13, 14}) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialArray(Mode));
@@ -2259,6 +2335,14 @@ TEST_P(LinuxKernelExecution,
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialCore) {
+  checkUSBSerialCore();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialCore) {
+  checkUSBSerialCore();
+}
+
+void LinuxKernelExecution::checkUSBSerialCore() {
   for (auto Fixture : {"drivers-O0.ko", "drivers-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     for (unsigned Fail : {0, 2, 3}) {
@@ -2300,6 +2384,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialCore) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialDetach) {
+  checkUSBSerialDetach();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialDetach) {
+  checkUSBSerialDetach();
+}
+
+void LinuxKernelExecution::checkUSBSerialDetach() {
   for (unsigned Mode : {13, 14}) {
     SCOPED_TRACE(Mode);
     auto Scene = create("drivers-O2.ko", serialCore(Mode));
@@ -2339,6 +2431,14 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialDetach) {
 }
 
 TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialOwnership) {
+  checkUSBSerialOwnership();
+}
+
+TEST_P(LinuxI386Execution, DriverRegistrationUSBSerialOwnership) {
+  checkUSBSerialOwnership();
+}
+
+void LinuxKernelExecution::checkUSBSerialOwnership() {
   const char *Why[] = {"",
                        "declared guest allocation",
                        "or allocator",
@@ -2367,8 +2467,11 @@ TEST_P(LinuxKernelExecution, DriverRegistrationUSBSerialOwnership) {
       auto Bad :
       {R"({"usb_serial":"usb_group","driver_name":"x","ids":"usb_ids","drivers":[],"errno":0})",
        R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":16,"errno":0})",
-       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":48,"attach_empty":true,"errno":0})",
-       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":32,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":56,"attach_empty":true,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":63,"driver_offset":8,"attach_empty":true,"errno":0})",
+       R"({"usb_heap":"x","module_name":"guest_drivers","size":64,"driver_offset":6,"attach_empty":true,"errno":0})",
+       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":24,"errno":0})",
+       R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":42,"errno":0})",
        R"({"usb_serial_driver":"serial_child","bus_type":"serial_bus","driver_offset":16,"usb_driver_offset":96,"errno":0})"}) {
     SCOPED_TRACE(Bad);
     auto Scene = create(
@@ -2432,7 +2535,7 @@ void LinuxKernelExecution::checkReschedulePolicy() {
     const auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("__cond_resched"), "0x1");
-    if (X64) {
+    if (X64 || GetParam().ISA == GuestArchitecture::X86) {
       EXPECT_EQ(Calls->getString("__SCT__might_resched"), "0x1");
       EXPECT_EQ(Calls->getString("__SCT__cond_resched"), "0x1");
     }
@@ -5766,6 +5869,233 @@ void LinuxKernelExecution::checkDynamicDebug() {
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
   }
+}
+
+TEST_P(LinuxKernelExecution, GPIOTransactionsCheckLifetimeAndABI) {
+  checkGPIO();
+}
+TEST_P(LinuxI386Execution, GPIOTransactionsCheckLifetimeAndABI) { checkGPIO(); }
+
+void LinuxKernelExecution::checkGPIO() {
+  auto Create = [&](const char *File, const std::string &Rows) {
+    return create(File,
+                  R"(,"symbol":"guest_gpio","arguments":["0x1230"],"gpio":[)" +
+                      Rows + "]");
+  };
+  const std::string Get =
+      R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"reset","index":9,"flags":11,)";
+  const auto Line = Get + R"("descriptor":"0x4567"})";
+  const std::string Put =
+      R"({"op":"devm_gpiod_put","device":"0x1230","descriptor":"0x4567"})";
+  const auto Sequence = Line + R"(,
+    {"op":"gpiod_direction_input","descriptor":"0x4567","errno":0},
+    {"op":"gpiod_get_value_cansleep","descriptor":"0x4567","value":1},
+    {"op":"gpiod_direction_output","descriptor":"0x4567","value":0,"errno":0},
+    {"op":"gpiod_set_value_cansleep","descriptor":"0x4567","value":1,"errno":5},
+    {"op":"gpiod_to_irq","descriptor":"0x4567","value":33},)" +
+                        Put + R"(,
+    {"op":"gpiod_get","device":"0x1230","flags":1,"descriptor":"0x4567"},
+    {"op":"gpiod_set_value","descriptor":"0x4567","value":0},
+    {"op":"gpiod_get_value","descriptor":"0x4567","errno":22},
+    {"op":"gpiod_put","descriptor":"0x4567"})";
+  for (auto File : {"gpio-O0.ko", "gpio-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value) {
+      auto Scene = Create(File, Rows);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("gpio");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), "0x0");
+    };
+    Check(Sequence, "0xB", "0x2A");
+    Check(Get + R"("errno":517})", "0x1", "0x2B");
+    Check(
+        Get +
+            R"("errno":2},{"op":"gpiod_get","device":"0x1230","flags":1,"errno":2})",
+        "0x2", "0x2C");
+  }
+  for (
+      auto &Rows : std::vector<std::string>{
+          "", Line + "," + Line, Put, Line + "," + Put + "," + Put,
+          Line + R"(,{"op":"gpiod_put","descriptor":"0x4567"})",
+          Line + R"(,{"op":"devm_gpiod_put","descriptor":"0x4567","device":7})",
+          Get + R"("errno":2,"descriptor":17})", Get + R"("errno":4096})",
+          Line + R"(,{"op":"gpiod_to_irq","descriptor":"0x4567","value":0})",
+          Line +
+              R"(,{"op":"gpiod_get_value","descriptor":"0x4567","value":2})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("gpio-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      auto &Rows : std::vector<std::string>{
+          Line, Line + "," + Put,
+          R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"other","index":9,"flags":11,"errno":2})",
+          R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"reset","index":9,"flags":7,"errno":2})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("gpio-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("GPIO"))
+        << Stop.Diagnostic;
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetworkLogsRetainTheInterfaceAndPriority) {
+  checkNetworkLogs();
+}
+TEST_P(LinuxI386Execution, NetworkLogsRetainTheInterfaceAndPriority) {
+  checkNetworkLogs();
+}
+
+void LinuxKernelExecution::checkNetworkLogs() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    return create(
+        File,
+        std::string(R"(,"symbol":"guest_net_log","arguments":["0x1230",)") +
+            std::to_string(Mode) + "]");
+  };
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *Records = Root.getArray("printk");
+    ASSERT_TRUE(Records && Records->size() == 9);
+    constexpr const char *Text[] = {"power",
+                                    "alert",
+                                    "link -1",
+                                    "termination: -EINVAL",
+                                    "channel 2 12345678deadbeef",
+                                    "state:up",
+                                    "ids 1 2 3 4 5 6 7 -8",
+                                    "\0013no interface",
+                                    "queue 16"};
+    for (unsigned I = 0; I < 9; ++I) {
+      SCOPED_TRACE(I);
+      const auto *Row = (*Records)[I].getAsObject();
+      ASSERT_NE(Row, nullptr);
+      EXPECT_EQ(Row->getString("text"), Text[I]);
+      EXPECT_EQ(Row->getBoolean("newline"),
+                I == 1 || I == 3 || I == 6 || I == 8);
+      EXPECT_EQ(Row->getInteger("level"), I == 7 ? 5 : I == 8 ? 7 : I);
+      EXPECT_EQ(Row->getString("net_device"), I == 7 ? "0x0" : "0x1230");
+      EXPECT_FALSE(Row->get("device"));
+      if (I == 8)
+        EXPECT_EQ(Row->getString("debug_descriptor"), "0x4350");
+      else
+        EXPECT_FALSE(Row->get("debug_descriptor"));
+    }
+  }
+  for (auto [Mode, Error] :
+       {std::pair{1u, "kernel level prefix"}, std::pair{2u, "device pointer"},
+        std::pair{3u, "dynamic debug descriptor"}}) {
+    auto Scene = Create("device-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    EXPECT_FALSE(report(*Scene).getAsObject()->get("printk"));
+  }
+}
+
+TEST_P(LinuxKernelExecution, DeviceProbeErrorsRetainErrnoAndReason) {
+  checkDeviceProbeErrors();
+}
+TEST_P(LinuxI386Execution, DeviceProbeErrorsRetainErrnoAndReason) {
+  checkDeviceProbeErrors();
+}
+
+void LinuxKernelExecution::checkDeviceProbeErrors() {
+  auto Create = [&](const char *Fixture, unsigned Mode, const char *Policy) {
+    std::string Fields = R"(,"symbol":"guest_probe","arguments":["0x1230",)";
+    Fields += std::to_string(Mode) + "]";
+    if (Policy)
+      Fields += std::string(R"(,"driver_policy":)") + Policy;
+    return create(Fixture, Fields);
+  };
+  constexpr auto Modern =
+      R"({"probe_enomem_log":false,"probe_deferred_debug":false})";
+  constexpr auto Verbose =
+      R"({"probe_enomem_log":true,"probe_deferred_debug":true})";
+  for (auto File : {"device-O0.ko", "device-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (bool Print : {false, true}) {
+      SCOPED_TRACE(Print);
+      auto Scene = Create(File, 0, Print ? Verbose : Modern);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      ASSERT_EQ(Root.getString("return_value"), "0x2A");
+      auto *Records = Root.getArray("printk");
+      ASSERT_TRUE(Records && Records->size() == (Print ? 5u : 2u));
+      auto Check = [&](unsigned I, unsigned Level, llvm::StringRef Text) {
+        auto *Entry = (*Records)[I].getAsObject();
+        ASSERT_NE(Entry, nullptr);
+        EXPECT_EQ(Entry->getString("text"), Text);
+        EXPECT_EQ(Entry->getInteger("level"), Level);
+        EXPECT_EQ(Entry->getString("device"), "0x1230");
+        EXPECT_EQ(Entry->getBoolean("newline"), I != 1 && I != 4);
+      };
+      Check(0, 3, "error -EINVAL: sensor 7/v1/-9 12345678deadbeef 4 -2");
+      Check(1, 4, "error -4095: code 8");
+      if (Print) {
+        Check(2, 3, "error -ENOMEM: allocation");
+        Check(3, 7, "error -EPROBE_DEFER: clock slow");
+        Check(4, 7, "error -EPROBE_DEFER: bus 9");
+      }
+      auto *Deferred = Root.getArray("deferred_probes");
+      ASSERT_TRUE(Deferred && Deferred->size() == 2);
+      EXPECT_EQ(Deferred->front().getAsObject()->getString("device"), "0x1230");
+      EXPECT_EQ(Deferred->front().getAsObject()->getString("reason"),
+                "clock slow\n");
+      EXPECT_EQ(Deferred->back().getAsObject()->getString("reason"), "bus 9");
+    }
+    // Suppressing ENOMEM does not access the unused format string.
+    for (unsigned Mode : {4u, 7u}) {
+      auto Scene = Create(File, Mode, Mode == 4 ? Modern : nullptr);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+      EXPECT_EQ(bool(Snapshot.getAsObject()->get("printk")), Mode == 7);
+    }
+  }
+  auto Reject = [&](unsigned Mode, const char *Policy, llvm::StringRef Error) {
+    auto Scene = Create("device-O2.ko", Mode, Policy);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains(Error))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_FALSE(Snapshot.getAsObject()->get("deferred_probes"));
+  };
+  Reject(1, Modern, "negative Linux errno");
+  Reject(2, Modern, "negative Linux errno");
+  Reject(3, Verbose, "requires a device");
+  Reject(4, nullptr, "probe_enomem_log");
+  Reject(5, nullptr, "probe_deferred_debug");
+  Reject(5, Modern, "unsupported kernel format");
+  Reject(6, Verbose, "kernel log record budget");
 }
 
 TEST_P(LinuxKernelExecution, DeviceAllocationsAndMessagesKeepTheirOwner) {
@@ -9349,6 +9679,76 @@ void LinuxKernelExecution::checkWaitEvent() {
   }
 }
 
+TEST_P(LinuxKernelExecution, WaitEventResumesOnlyRecordedCalls) {
+  checkWaitResume();
+}
+TEST_P(LinuxI386Execution, WaitEventResumesOnlyRecordedCalls) {
+  checkWaitResume();
+}
+
+void LinuxKernelExecution::checkWaitResume() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_wait_resume","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields +=
+        R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",)"
+        R"("wait_event":{"task":"0x60000000","state_offset":16,)"
+        R"("wake_function":"0x51000200","prepare":[)";
+    Fields +=
+        Mode == 7 ? R"({"state":2},)" : R"({"state":2,"resume":"event"},)";
+    Fields +=
+        R"({"state":8450,"resume":"signal"},{"state":8450,"interrupted":true}]})";
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *E = Root.getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("event_wakes"), "0x1");
+    EXPECT_EQ(E->getString("signal_wakes"), "0x1");
+    EXPECT_EQ(E->getString("interruptions"), "0x1");
+    EXPECT_EQ(E->getString("finishes"), "0x0");
+    EXPECT_EQ(E->getString("consumed"), "0x3");
+    EXPECT_EQ(E->getInteger("state"), 0);
+    EXPECT_EQ(E->getString("active_entry"), "0x0");
+    ASSERT_NE(Root.getObject("kernel_calls"), nullptr);
+    EXPECT_EQ(Root.getObject("kernel_calls")->getString("schedule"), "0x2");
+  }
+  const char *Errors[] = {"",
+                          "schedule requires an active",
+                          "missing schedule",
+                          "callback mismatch",
+                          "schedule requires an active",
+                          "signal wake must",
+                          "schedule requires an active",
+                          "unexpected schedule"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *E = Snapshot.getAsObject()->getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("interruptions"), "0x0");
+    EXPECT_EQ(E->getString("finishes"), "0x0");
+    EXPECT_EQ(E->getString("event_wakes"),
+              Mode >= 4 && Mode <= 6 ? "0x1" : "0x0");
+    EXPECT_EQ(E->getString("signal_wakes"),
+              Mode == 5 || Mode == 6 ? "0x1" : "0x0");
+  }
+}
+
 TEST_P(LinuxKernelExecution, WaitQueuesFollowBranchFlagsAndReturnTypes) {
   constexpr struct {
     const char *Fields;
@@ -11457,6 +11857,13 @@ void LinuxKernelExecution::checkFirmwareInputs() {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
+  checkTreeCells();
+}
+TEST_P(LinuxI386Execution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
+  checkTreeCells();
+}
+
+void LinuxKernelExecution::checkTreeCells() {
   for (auto Fixture : {"of-O0.ko", "of-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(Fixture, R"(,"symbol":"guest_properties",
@@ -11479,6 +11886,13 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
+  checkTreeStrings();
+}
+TEST_P(LinuxI386Execution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
+  checkTreeStrings();
+}
+
+void LinuxKernelExecution::checkTreeStrings() {
   const std::string Fields = R"(,"device_tree":[
     {"device":"0x5a00","fwnode":"0x5b00","of_node":"0x5c00",
      "properties":{"colors":"7265640000626c75650072656400","flag":"",
@@ -11501,17 +11915,22 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
       EXPECT_EQ(Tree->getString("bytes"), "0x12");
     }
   }
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
   for (
       auto [Request, Text] :
       {std::pair{R"(,"symbol":"guest_overwrite_property")", "not writable"},
        std::pair{
-           R"(,"symbol":"guest_string_range","arguments":["0x60000ff8",2,0])",
+           I386
+               ? R"(,"symbol":"guest_string_range","arguments":["0x60000ffc",2,0])"
+               : R"(,"symbol":"guest_string_range","arguments":["0x60000ff8",2,0])",
            "not writable"},
        std::pair{
            R"(,"symbol":"guest_string_range","arguments":[0,0,"0xffffffff"])",
            "negative"},
        std::pair{
-           R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffffffffffff",1])",
+           I386
+               ? R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffff",1])"
+               : R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffffffffffff",1])",
            "overflows"}}) {
     SCOPED_TRACE(Request);
     auto Scene = create(
@@ -11521,7 +11940,8 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     EXPECT_EQ(E->State, ExecutionRunState::Failed);
     EXPECT_NE(E->Diagnostic.find(Text), std::string::npos) << E->Diagnostic;
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), 0xa5a5a5a5a5a5a5a5ULL);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), 0xa5a5a5a5a5a5a5a5ULL);
   }
 }
 
@@ -11546,6 +11966,13 @@ TEST_P(LinuxKernelExecution, EmptyOFStringFollowsGKIPropertyLengthCheck) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
+  checkTreeOutputs();
+}
+TEST_P(LinuxI386Execution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
+  checkTreeOutputs();
+}
+
+void LinuxKernelExecution::checkTreeOutputs() {
   const std::string Fields = R"(,"heap":{"size":4096,"fill":165},
     "device_tree":[
       {"device":"0x5a00","of_node":"0x5c00","properties":{"cells":"0102030480ff0042"}},
@@ -11568,7 +11995,8 @@ TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
     EXPECT_EQ(report(*Scene).getAsObject()->getString("return_value"), "0x0");
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), Expected);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), Expected);
   }
   for (
       auto [Request, Reason] :
@@ -11598,7 +12026,19 @@ TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     EXPECT_EQ(E->State, ExecutionRunState::Failed);
     EXPECT_NE(E->Diagnostic.find(Reason), std::string::npos) << E->Diagnostic;
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), 0xa5a5a5a5a5a5a5a5ULL);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), 0xa5a5a5a5a5a5a5a5ULL);
+  }
+}
+
+TEST_P(LinuxI386Execution, DeviceTreeRejectsWideAndErrorHandles) {
+  for (auto Handle : {"0x100000000", "0xfffff001", "0xffffffff"}) {
+    auto Scene =
+        create("of-O2.ko", std::string(R"(,"device_tree":[{"fwnode":")") +
+                               Handle + R"(","properties":{}}])");
+    ASSERT_FALSE(bool(Scene)) << Handle;
+    EXPECT_NE(llvm::toString(Scene.takeError()).find("device_tree handle"),
+              std::string::npos);
   }
 }
 
@@ -12239,6 +12679,54 @@ TEST_P(LinuxI386Execution, PrivateCallBufferAndOriginalEntry) {
   auto End = llvm::cantFail(Run.run());
   ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
   EXPECT_EQ(Read(), 42u);
+}
+
+TEST_P(LinuxI386Execution, FSImportsPersistAcrossNestedCalls) {
+  for (unsigned Offset : {0u, 64u, 4092u}) {
+    SCOPED_TRACE(Offset);
+    std::string Fields =
+        R"(,"symbol":"add_ticks","arguments":[1],"per_cpu":{"size":4096,"bytes_hex":"ffffffff"},"import_data":{"kernel_ticks":{"size":4,"per_cpu_offset":)" +
+        std::to_string(Offset) + "}}";
+    auto Scene = create("percpu.ko", Fields, R"({"pause_stages":["loaded"]})");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &Run = *Scene->Run;
+    auto Loaded = llvm::cantFail(Run.run());
+    ASSERT_EQ(Loaded.Stage, "loaded") << Loaded.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("per_cpu_source"), "declared");
+    uint64_t Base = 0;
+    ASSERT_FALSE(
+        O.getString("per_cpu_base").value_or("").getAsInteger(0, Base));
+    ASSERT_LE(Base, UINT32_MAX - 4095u);
+    ASSERT_TRUE(O.getObject("declared_imports"));
+    auto *Slot = O.getObject("declared_imports")->getObject("kernel_ticks");
+    ASSERT_TRUE(Slot);
+    EXPECT_EQ(Slot->getString("address"),
+              "0x" + llvm::utohexstr(Base + Offset));
+    EXPECT_EQ(Slot->getString("size"), "0x4");
+    GuestInvocationRequest Call;
+    Call.Entry = symbol(Run, "add_ticks");
+    Call.ABI = ABI;
+    Call.Arguments = {{Offset ? 41u : 42u, {}}};
+    ASSERT_EQ(llvm::toString(Run.invoke(Call)), "");
+    auto Nested = llvm::cantFail(Run.run());
+    ASSERT_TRUE(Nested.Invocation) << Nested.Diagnostic;
+    EXPECT_EQ(Nested.Invocation->Value, 41u);
+    EXPECT_EQ(word(Run, Base + Offset), 41u);
+    ASSERT_EQ(llvm::toString(Run.resume()), "");
+    auto End = llvm::cantFail(Run.run());
+    ASSERT_EQ(End.Reason, Reason::Completed) << End.Diagnostic;
+    EXPECT_EQ(word(Run, Base + Offset), 42u);
+    if (Offset)
+      EXPECT_EQ(word(Run, Base), UINT32_MAX);
+  }
+  auto Bad = create(
+      "percpu.ko",
+      R"(,"per_cpu":{"size":4096},"import_data":{"kernel_ticks":{"size":4,"per_cpu_offset":4093}})");
+  ASSERT_FALSE(bool(Bad));
+  EXPECT_NE(llvm::toString(Bad.takeError()).find("exceeds CPU block"),
+            std::string::npos);
 }
 
 TEST_P(LinuxI386Execution, RejectsWideValuesAndWrongCPU) {

@@ -894,6 +894,38 @@ struct NodeProgram {
   }
 };
 
+TEST(LLVMCSourcePointers, AddressArithmeticCanWrapBeforeTheNullTest) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @next_address(ptr %node) {
+      %bits = ptrtoint ptr %node to i64
+      %next = add i64 %bits, 8
+      %wrapped = icmp eq i64 %next, 0
+      br i1 %wrapped, label %end, label %more
+    end:
+      ret i64 91
+    more:
+      ret i64 %next
+    }
+  )");
+  const std::string Text =
+      Program.print("next_address", "node", NdType::makePtr(Program.Node));
+  // Neither the addition nor the comparison reads a node.
+  EXPECT_EQ(Text.find("node->"), std::string::npos) << Text;
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Text + R"(
+      int main(void) {
+        Node item = {0, 43};
+        return next_address(0) != 8 ||
+               next_address(&item) != (uintptr_t)&item.value ||
+               (sizeof(uintptr_t) == 8 &&
+                next_address((Node *)(UINTPTR_MAX - 7)) != 91);
+      }
+    )",
+        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
 // Behind a pointer to a record's pointer lies that pointer. It is no member
 // of the record, which would be read one pointer too early.
 TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {

@@ -348,6 +348,8 @@ TEST(WindowsPrintf, UsesOnlyExactOutputRoutinesAndPromotedArguments) {
   for (size_t I = 0; I < Args->size(); ++I)
     EXPECT_EQ((*Args)[I].Type, Types[I]) << I;
   EXPECT_EQ((*Args)[5].Bytes, 4u);
+  for (size_t I = 0; I < Args->size(); ++I)
+    EXPECT_EQ((*Args)[I].IsLong, I == 5) << I;
   EXPECT_EQ((*Args)[7].Bytes, 8u);
   const auto Strings = windowsPrintfArguments("%s %S %hs %ls %ws", true);
   ASSERT_TRUE(Strings);
@@ -357,6 +359,24 @@ TEST(WindowsPrintf, UsesOnlyExactOutputRoutinesAndPromotedArguments) {
   EXPECT_EQ((*Strings)[2].Type, "const char *");
   EXPECT_EQ((*Strings)[3].Type, "const wchar_t *");
   EXPECT_EQ((*Strings)[4].Type, "const wchar_t *");
+}
+
+TEST(WindowsPrintf, Win32UsesPointerWidthOnlyForPointerSizedConversions) {
+  const auto Args = windowsPrintfArguments(
+      "%Iu %zu %td %ld %I32x %p %s %*.*ls %lld %I64u %jd", false, 4);
+  ASSERT_TRUE(Args);
+  const std::string_view Types[] = {
+      "uint32_t", "uint32_t",     "int32_t", "int32_t", "uint32_t",
+      "void *",   "const char *", "int32_t", "int32_t", "const wchar_t *",
+      "int64_t",  "uint64_t",     "int64_t"};
+  ASSERT_EQ(Args->size(), std::size(Types));
+  for (size_t I = 0; I < Args->size(); ++I) {
+    EXPECT_EQ((*Args)[I].Type, Types[I]) << I;
+    EXPECT_EQ((*Args)[I].Bytes, I < 10 ? 4u : 8u) << I;
+    EXPECT_EQ((*Args)[I].IsLong, I == 3) << I;
+  }
+  EXPECT_FALSE(windowsPrintfArguments("%p", false, 2));
+  EXPECT_FALSE(windowsPrintfArguments("%lld %n", false, 4));
 }
 
 TEST(WindowsPrintf, UnsupportedConversionsInvalidateTheEntireContract) {

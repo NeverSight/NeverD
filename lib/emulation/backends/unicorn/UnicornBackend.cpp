@@ -915,6 +915,13 @@ llvm::Error UnicornBackend::writeRegister(CPURegister R,
   if (isX64FPRegister(R))
     if (auto E = validateX64FPRegister(R, V))
       return E;
+  if (R == CPURegister::X86FSBase) {
+    // UC_MODE_32 reads FS_BASE directly but only sets the hidden base
+    // through the emulated MSR interface.
+    const uc_x86_msr Base{0xc0000100, V[0]};
+    return check(uc_reg_write(State->Engine, UC_X86_REG_MSR, &Base),
+                 diagnostic::UnicornWriteRegister);
+  }
   if (R == CPURegister::X64FPTag) {
     // Unicorn takes a full tag word and retains its physical empty bits.
     X64FPState FP;

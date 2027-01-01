@@ -16,6 +16,7 @@
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <iterator>
 
@@ -25,8 +26,6 @@ using namespace execution_json;
 namespace j = llvm::json;
 using namespace llvm::support::endian;
 
-// In the supported LP64 layouts, the first 56 bytes have common fields
-// after kref. Kernels using enum tty_driver_type have two wider type fields.
 constexpr uint32_t Magic = 0x5402, Installed = 1, RawDynamic = 4 | 8;
 // RESET_SAVED_TERMIOS only affects reuse of a minor on port registration.
 constexpr uint32_t ResetSaved = 1u << 9;
@@ -65,20 +64,29 @@ void encodeBaud(uint8_t *Termios, uint32_t Input, uint32_t Output) {
 }
 
 struct Offsets {
-  unsigned KRef, Flags, TTYs, Ops;
-  uint32_t Type;
+  unsigned KRef, CDevs, Major, Termios, Flags;
   bool Wide;
+
+  unsigned type() const { return Major + 12; }
+  unsigned ttys(unsigned W) const { return Flags + 3 * W; }
+  unsigned ops(unsigned W) const { return Flags + 7 * W; }
 };
 } // namespace
+
+bool KernelDrivers::ttyHelper(llvm::StringRef Name) {
+  return Name == "__tty_alloc_driver" || Name == "tty_register_driver" ||
+         Name == "tty_unregister_driver" || Name == "tty_driver_kref_put" ||
+         Name == "tty_termios_encode_baud_rate";
+}
 
 llvm::StringRef KernelDrivers::TTYAllocation::layoutName() const {
   switch (Format) {
   case Layout::Magic:
-    return "lp64-magic";
+    return I386 ? "ilp32-magic" : "lp64-magic";
   case Layout::Short:
-    return "lp64-short";
+    return I386 ? "ilp32-short" : "lp64-short";
   case Layout::Enum:
-    return "lp64-enum";
+    return I386 ? "ilp32-enum" : "lp64-enum";
   }
   llvm_unreachable("invalid tty_driver layout");
 }
@@ -107,14 +115,16 @@ llvm::Error KernelDrivers::decodeTTY(const j::Object &O) {
     A.Lines = static_cast<uint32_t>(*Lines);
     A.Flags = static_cast<uint32_t>(*Flags);
     auto Layout = O.getString("layout");
-    if (Layout == "lp64-magic")
+    A.I386 = Layout && Layout->starts_with("ilp32-");
+    if (Layout == "lp64-magic" || Layout == "ilp32-magic")
       A.Format = TTYAllocation::Layout::Magic;
-    else if (Layout == "lp64-short")
+    else if (Layout == "lp64-short" || Layout == "ilp32-short")
       A.Format = TTYAllocation::Layout::Short;
-    else if (Layout == "lp64-enum")
+    else if (Layout == "lp64-enum" || Layout == "ilp32-enum")
       A.Format = TTYAllocation::Layout::Enum;
     else
-      return failure("expected TTY layout lp64-magic, lp64-short or lp64-enum");
+      return failure("expected TTY layout with lp64- or ilp32- prefix and "
+                     "magic, short or enum suffix");
     R.Resource = A;
   } else {
     if (auto E = keys(O, {"tty", "driver_name", "ops", "major", "minor_start",
@@ -187,13 +197,30 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
                                               llvm::ArrayRef<uint64_t> Args) {
   using Layout = TTYAllocation::Layout;
   constexpr auto Source = KernelHeap::Allocator::TTY;
-  auto Fields = [](Layout L) -> Offsets {
-    if (L == Layout::Enum)
-      return {0, 112, 136, 168, 2, true};
-    return {L == Layout::Magic ? 4u : 0u, 104, 128, 160, 3, false};
+  const unsigned W = ABI.info().WordSize;
+  auto Fields = [W](Layout L) -> Offsets {
+    // On i386 a short layout puts cdevs directly after kref. The older
+    // magic field shifts all subsequent fields by four bytes. LP64
+    // consumes that space as alignment padding when magic is absent.
+    const bool Legacy = L == Layout::Magic, Wide = L == Layout::Enum;
+    const unsigned CDevs = Legacy ? 8 : W;
+    const unsigned Major = CDevs + 4 * W + 4;
+    const unsigned Termios = Major + (Wide ? 20 : 16);
+    const unsigned Flags = llvm::alignTo(Termios + 44, W);
+    return {Legacy ? 4u : 0u, CDevs, Major, Termios, Flags, Wide};
+  };
+  auto Read = [W](const uint8_t *P) -> uint64_t {
+    return W == 4 ? read32le(P) : read64le(P);
+  };
+  auto Write = [W](uint8_t *P, uint64_t Value) {
+    if (W == 4)
+      write32le(P, static_cast<uint32_t>(Value));
+    else
+      write64le(P, Value);
   };
   auto Finish = [&](uint64_t Result) -> llvm::Expected<bool> {
-    if (auto E = CPU.writeRegister(ABI.info().Result, {Result, 0}))
+    if (auto E = CPU.writeRegister(ABI.info().Result,
+                                   {Result & ABI.info().wordMax(), 0}))
       return std::move(E);
     ++Next;
     return true;
@@ -211,7 +238,7 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
       return Finish(uint64_t(0) - R.Error);
     // Keep cdevs, ttys, ports and termios as distinct zeroed arrays in one
     // owned arena. No host object or guest allocator can release this block.
-    const uint64_t Bytes = uint64_t(A->Lines) * 8;
+    const uint64_t Bytes = uint64_t(A->Lines) * W;
     auto P = Services.Heap.allocate(CPU, DriverBytes + 4 * Bytes, GFPZero,
                                     Services.Transferred, {}, Source);
     if (!P)
@@ -223,12 +250,12 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
     if (F.KRef)
       write32le(Data, Magic);
     write32le(Data + F.KRef, 1);
-    write64le(Data + 8, *P + DriverBytes);
-    write64le(Data + 16, Owner);
-    write32le(Data + 52, A->Lines);
-    write64le(Data + F.Flags, A->Flags);
+    Write(Data + F.CDevs, *P + DriverBytes);
+    Write(Data + F.CDevs + W, Owner);
+    write32le(Data + F.Major + 8, A->Lines);
+    Write(Data + F.Flags, A->Flags);
     for (unsigned I = 0; I < 3; ++I)
-      write64le(Data + F.TTYs + I * 8, *P + DriverBytes + (I + 1) * Bytes);
+      Write(Data + F.ttys(W) + I * W, *P + DriverBytes + (I + 1) * Bytes);
     if (auto E = Services.store(CPU, *P, Data))
       return std::move(E);
     R.Address = *P;
@@ -242,7 +269,7 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
     if (!R.active())
       continue;
     if (const auto *A = std::get_if<TTYAllocation>(&R.Resource)) {
-      const unsigned Offset = SetBaud ? (Fields(A->Format).Wide ? 64 : 60) : 0;
+      const unsigned Offset = SetBaud ? Fields(A->Format).Termios : 0;
       if (R.Address + Offset == Args[0]) {
         Allocation = &R;
         Address = R.Address;
@@ -263,20 +290,21 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
     return std::move(E);
   Services.Transferred += sizeof(Data);
   if ((F.KRef && read32le(Data) != Magic) || read32le(Data + F.KRef) != 1 ||
-      read64le(Data + 16) != Owner || read32le(Data + 52) != A.Lines)
+      Read(Data + F.CDevs + W) != Owner ||
+      read32le(Data + F.Major + 8) != A.Lines)
     return failure("TTY owner, reference count or line count changed");
-  if (read64le(Data + 8) != Address + DriverBytes)
+  if (Read(Data + F.CDevs) != Address + DriverBytes)
     return failure("TTY cdev array changed");
   for (unsigned I = 0; I < 3; ++I)
-    if (read64le(Data + F.TTYs + I * 8) !=
-        Address + DriverBytes + (I + 1) * uint64_t(A.Lines) * 8)
+    if (Read(Data + F.ttys(W) + I * W) !=
+        Address + DriverBytes + (I + 1) * uint64_t(A.Lines) * W)
       return failure("TTY line array changed");
-  const auto Flags = read64le(Data + F.Flags);
+  const auto Flags = Read(Data + F.Flags);
   const uint32_t Required = A.Flags ? A.Flags : RawDynamic;
   if (SetBaud) {
     if (A.Installed)
       return failure("TTY initial baud rate must precede registration");
-    auto *Termios = Data + (F.Wide ? 64 : 60);
+    auto *Termios = Data + F.Termios;
     encodeBaud(Termios, static_cast<uint32_t>(Args[1]),
                static_cast<uint32_t>(Args[2]));
     if (auto E =
@@ -307,21 +335,25 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
     return registrationError(Name, "missing or duplicate TTY registration");
   auto &R = Records[Next];
   auto *T = std::get_if<TTYRegistration>(&R.Resource);
-  if (!T || Flags != Required || read64le(Data + F.Ops) != T->Ops ||
-      read32le(Data + 44) != T->Major || read32le(Data + 48) != T->Minor ||
+  if (!T || Flags != Required || Read(Data + F.ops(W)) != T->Ops ||
+      read32le(Data + F.Major) != T->Major ||
+      read32le(Data + F.Major + 4) != T->Minor ||
       A.Lines > MinorCount - T->Minor)
     return registrationError(
         Name,
         "TTY registration order, flags, operations or device number mismatch");
-  const uint32_t Type = F.Wide ? read32le(Data + 56) : read16le(Data + 56);
-  const uint32_t Subtype = F.Wide ? read32le(Data + 60) : read16le(Data + 58);
-  if (Type != F.Type || Subtype != 1)
+  const auto *TypeField = Data + F.type();
+  const uint32_t Type = F.Wide ? read32le(TypeField) : read16le(TypeField);
+  const uint32_t Subtype =
+      F.Wide ? read32le(TypeField + 4) : read16le(TypeField + 2);
+  if (Type != (F.Wide ? 2u : 3u) || Subtype != 1)
     return failure("TTY registration requires a normal serial driver");
-  auto Driver =
-      Services.string(CPU, read64le(Data + 24), T->DriverName.size() + 1);
+  auto Driver = Services.string(CPU, Read(Data + F.CDevs + 2 * W),
+                                T->DriverName.size() + 1);
   if (!Driver)
     return Driver.takeError();
-  auto Device = Services.string(CPU, read64le(Data + 32), R.Symbol.size() + 1);
+  auto Device =
+      Services.string(CPU, Read(Data + F.CDevs + 3 * W), R.Symbol.size() + 1);
   if (!Device)
     return Device.takeError();
   if (*Driver != T->DriverName || *Device != R.Symbol)
@@ -332,8 +364,8 @@ llvm::Expected<bool> KernelDrivers::handleTTY(KernelServices &Services,
       return failure("TTY device numbers already in use");
     // Keep the guest's operations and termios intact. The installed bit
     // stays set through unregister until tty_driver_kref_put.
-    write32le(Data + 44, T->majorNumber());
-    write64le(Data + F.Flags, Flags | Installed);
+    write32le(Data + F.Major, T->majorNumber());
+    Write(Data + F.Flags, Flags | Installed);
     if (auto E = Services.store(CPU, Address, Data))
       return std::move(E);
     A.Installed = true;

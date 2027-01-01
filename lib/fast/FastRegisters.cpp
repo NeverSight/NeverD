@@ -96,7 +96,9 @@ bool RegisterModel::isProtectorCheck(
          (IsFrameWord(N.B) && readsProtectorGuard(Values, N.A, ImportAt));
 }
 
-bool neverd::fast::goRuntimeImage(const BinaryImage &Image) {
+// A restricted read can omit the module. In that case the header check
+// scans the image, so share its answer with the target's stack convention.
+static bool goRuntimeImage(const BinaryImage &Image) {
   if (Image.ExceptionMetadata.GoModule)
     return true;
   return !Image.LoadOnlyFunctionEntries.empty() &&
@@ -252,11 +254,17 @@ void RegisterModel::holdVectors(VectorView View) {
 namespace {
 
 /// The model of the image's machine, as each machine's file makes it.
-RegisterModel machineModel(const BinaryImage &Image) {
+RegisterModel machineModel(const BinaryImage &Image, bool Go) {
+  const auto Build = [&](auto Make) {
+    if constexpr (requires { Make(Image, Go); })
+      return Make(Image, Go);
+    else
+      return Make(Image);
+  };
   switch (Image.Arch) {
 #define NEVERD_FAST_TARGET(Id, Model)                                          \
   case Arch::Id:                                                               \
-    return Model(Image);
+    return Build(Model);
 #include "FastTargets.def"
   default:
     break;
@@ -268,9 +276,9 @@ RegisterModel machineModel(const BinaryImage &Image) {
 } // namespace
 
 RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
-  RegisterModel Model = machineModel(Image);
-  Model.LittleEndian = archLittleEndian(Image.Arch);
   const bool Go = goRuntimeImage(Image);
+  RegisterModel Model = machineModel(Image, Go);
+  Model.LittleEndian = archLittleEndian(Image.Arch);
   Model.KeepsPreservedRegisters = !Go;
   Model.DedicatedIntegerResult =
       !Go && Model.IntegerResult != UINT32_MAX &&

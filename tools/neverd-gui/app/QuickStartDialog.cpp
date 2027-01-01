@@ -701,8 +701,7 @@ protected:
 
 } // namespace
 
-QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
-                                   QMenu *reviewTools)
+QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
     : QDialog(parent), pickFile_(std::move(pickFile)) {
   setObjectName(QStringLiteral("quickStartDialog"));
   setWindowIcon(icon(QStringLiteral("app")));
@@ -719,8 +718,8 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   side_ = side;
   side->setFixedWidth(::neverd::limits::gui_config::kQuickStartDialogSideWidth);
   auto *sideLayout = new QVBoxLayout(side);
-  // Share spare height between the brand and the footer. Even with a
-  // version and Review tools visible, neither can touch the frame.
+  // Leave room for the brand and the startup preference even when the
+  // version is shown and the translated subtitle wraps.
   constexpr int edge = 10;
   constexpr int gap = ::neverd::limits::gui_config::kQuickStartDialogSideTop;
   sideLayout->setContentsMargins(16, edge, 17, edge);
@@ -772,41 +771,6 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   sideLayout->addWidget(previous);
   sideLayout->addSpacing(12);
   sideLayout->addStretch(1);
-  constexpr int glyphSide =
-      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
-  if (reviewTools) {
-    // These tools start their own tasks, not actions on the selected file.
-    // Keep them with the secondary controls, away from the recent list.
-    auto *review = new QToolButton(side);
-    review->setObjectName(QStringLiteral("quickStartReviews"));
-    review->setIcon(reviewTools->icon());
-    review->setIconSize(QSize(glyphSide, glyphSide));
-    review->setFont(sized(review->font(), BodyPixels));
-    review->setFocusPolicy(Qt::StrongFocus);
-    review->setCursor(Qt::PointingHandCursor);
-    review->setAutoRaise(true);
-    review->setPopupMode(QToolButton::InstantPopup);
-    review->setProperty("menuChevron", true);
-    auto *menu = new QMenu(review);
-    menu->addActions(reviewTools->actions());
-    review->setMenu(menu);
-    const auto caption = [review, reviewTools, sideLayout] {
-      const auto title = reviewTools->title();
-      review->setText(title);
-      review->setAccessibleName(title);
-      review->setToolTip(title);
-      // A longer translation must not widen the rail or shrink the list.
-      review->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-      const auto margins = sideLayout->contentsMargins();
-      if (review->sizeHint().width() + margins.left() + margins.right() >
-          ::neverd::limits::gui_config::kQuickStartDialogSideWidth)
-        review->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    };
-    connect(reviewTools->menuAction(), &QAction::changed, review, caption);
-    caption();
-    sideLayout->addWidget(review, 0, Qt::AlignLeading);
-    sideLayout->addSpacing(8);
-  }
   auto *atStartup = new QCheckBox(side);
   atStartup->setObjectName(QStringLiteral("quickStartAtStartup"));
   atStartup->setFont(sized(atStartup->font(), BodyPixels));
@@ -849,6 +813,8 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent,
   auto *pick = bar->pick;
   pick->setObjectName(QStringLiteral("quickStartChooseFile"));
   pick->setIcon(rowIcon(QStringLiteral("open")));
+  constexpr int glyphSide =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
   pick->setIconSize(QSize(glyphSide, glyphSide));
   pick->setAutoRaise(true);
   pick->setContextMenuPolicy(Qt::PreventContextMenu);

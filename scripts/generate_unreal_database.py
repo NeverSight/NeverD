@@ -1,0 +1,54 @@
+"""Compile the pinned Unreal metadata into typed Object Inspector tables."""
+
+import json
+from pathlib import Path
+import re
+import sys
+
+
+def load(root, name):
+    data = json.loads((root / name).read_text(encoding="utf-8"))
+    if data["format_version"] != 1:
+        raise ValueError(f"unsupported Unreal database format in {name}")
+    return data
+
+
+def generate(root):
+    series = load(root, "serialization.json")["series"]
+    files = load(root, "fingerprints.json")
+    if not series or not files["files"]:
+        raise ValueError("empty Unreal database")
+    lines = ["// Generated from signatures/engines/unreal.",
+             "constexpr VersionDefault Defaults[] = {"]
+    for label, sources in series.items():
+        if not re.fullmatch(r"[45]\.[0-9]+", label) or not sources:
+            raise ValueError(f"invalid series {label}")
+        values = set(sources.values())
+        for value in sorted(values):
+            if type(value) is not int or not 0 < value <= 0x7fffffff:
+                raise ValueError(f"invalid serialization version for {label}")
+            disputed = "true" if len(values) > 1 else "false"
+            lines.append(f'  {{"{label}", {value}, {disputed}}},')
+    lines += ["};", "constexpr Fingerprint Files[] = {"]
+    seen = set()
+    for group in ("files", "controls"):
+        for item in files[group]:
+            size, digest, blob = item["size"], item["sha256"], item["git_blob"]
+            if (type(size) is not int or not 0 < size <= 0x7fffffffffffffff
+                    or not re.fullmatch("[a-f0-9]{64}", digest) or digest in seen
+                    or not re.fullmatch("[a-f0-9]{40}", blob)):
+                raise ValueError(f"invalid or repeated fingerprint {digest}")
+            seen.add(digest)
+            kind = item["kind"]
+            field = {"legacy_package": "series", "asset": None,
+                     "editor_module": "file_version", "source_manifest": "version"}[kind]
+            version = item[field] if field else ""
+            if field and not re.fullmatch(r"UE[12]|UE3/UDK|[0-9]+(?:\.[0-9]+){2,3}", version):
+                raise ValueError(f"invalid {kind} version")
+            control = "true" if group == "controls" else "false"
+            lines.append(f'  {{{size}ULL, "{digest}", "{blob}", "{kind}", "{version}", {control}}},')
+    return "\n".join(lines + ["};", ""])
+
+
+if __name__ == "__main__":
+    Path(sys.argv[2]).write_text(generate(Path(sys.argv[1])), encoding="utf-8")

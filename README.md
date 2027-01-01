@@ -158,7 +158,9 @@ Windows CLI and desktop ZIPs contain `bin/` at the archive root. For a manual in
 
 The default channel is nightly. Pin a channel or a published tag with `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`. After install, `neverd update` downloads the matching CLI archive for this install.
 
-The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clear the quarantine attribute with `xattr -dr com.apple.quarantine ~/.neverd`, or use the extracted directory path. `install.sh` also runs that `xattr` command on macOS when `xattr` is available.
+Starting with nightly `v3389.0.1-nightly.20270101`, the standalone macOS CLI is signed with Developer ID and notarized by Apple. The `curl ... | sh` installer uses `neverd-<version>-cli-macos-arm64.tar.xz`, and `neverd-<version>-cli-macos-arm64.zip` is available for manual download. Installations with `curl ... | sh` work directly. If you download the ZIP manually in a browser, you no longer need to run `xattr`: macOS verifies the notarization online on first run.
+
+CLI packages do not bundle the signature database on any platform; it is downloaded on demand.
 
 **Using an AI assistant:** Paste the path printed after `AI skill:` into a prompt like this:
 
@@ -202,6 +204,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Build the unit tests |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn-dependent semantic tests (when `BUILD_TESTING=ON`) |
 
+If Gatekeeper blocks a self-compiled macOS build because of quarantine, run `xattr -dr com.apple.quarantine <path>` on that build before launching it.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Desktop workbench
@@ -209,6 +213,13 @@ cmake --build build --target check-neverd
 The optional [desktop workbench](docs/gui.md) follows the classic interactive-disassembler layout and shortcuts, with disassembly, graph, pseudocode, IR, hex and list views, a Visual Studio Code-style theme, 11 UI languages and `.nddb` project databases. Analysis runs in a separate Qt-free worker, so CLI-only builds stay independent. The [qualification record](docs/gui-qualification.md) lists supported workflows and the platform validation still required before release.
 
 ![NeverD desktop workbench in the dark theme: function list, AArch64 disassembly, pseudocode and Output window](docs/assets/neverd-workbench.jpg)
+
+**Desktop installation.** Download the desktop packages from [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Starting with nightly `v3389.0.1-nightly.20270101`, macOS has two desktop packages:
+
+- **Signed and notarized (recommended):** `neverd-<version>-macos-arm64.pkg` is signed with Developer ID and notarized by Apple. Install it directly, with no Gatekeeper warning and no `xattr` step. It does not include the large signature database. The first time you apply signatures, the desktop workbench offers to download the database from GitHub into `~/Library/Application Support/NeverD/signature`; this requires an internet connection. If `NEVERD_SIGNATURE_DIR` is set to a directory containing an existing signature database, NeverD can read it from there instead.
+- **Unsigned:** `neverd-<version>-macos-arm64.tar.xz` is not signed but includes the signature database, so it works offline. Before launching it for the first time, run `xattr -dr com.apple.quarantine <path>`.
+
+On Linux and Windows, the full desktop packages continue to include the signature database.
 
 <!-- i18n-section: cli -->
 
@@ -237,6 +248,7 @@ available. `neverd update` downloads and verifies that release for this install.
 | `decompile --check-all` | counts | Default C for every loaded function; each body is dropped once checked |
 | `decompile --llvm` | `.c` | Via LLVM IR and the optimizer |
 | `decompile --stack-layout` | `.c` | Show the full stack layout instead of compact locals in C text, also with `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Name standalone locals by [entry-SP offset](docs/gui-stack-frame.md), e.g. `local_C` at SP − 12 |
 | `decompile --devirtualize` | `.c` + optional JSON | Experimental x64 interpreter recovery; needs `--func`; see the [contract and examples](docs/interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Fast pseudocode for reading; not recompilable |
 | `wasm` | `.c` / JSON | [WebAssembly binary modules](docs/wasm.md) |

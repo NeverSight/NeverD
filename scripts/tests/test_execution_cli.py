@@ -3121,7 +3121,7 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        for isa in ("X64", "AArch64"):
+        for isa in ("I386", "X64", "AArch64"):
             image, library, user = (directory / (isa + "-percpu" + ext)
                                     for ext in (".elf", ".ko", "-user.ko"))
             if not all(p.is_file() for p in (image, library, user)):
@@ -3142,13 +3142,14 @@ class ExecutionCLI(unittest.TestCase):
             self.assertEqual(env["dependency_ids"], ["provider"])
             self.assertIs(env["share_imports"], True)
             self.assertNotIn("import_kinds", env)
-            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": 8}})
+            width = 4 if library.name.startswith("I386-") else 8
+            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": width}})
             self.assertEqual(bytes.fromhex(env["per_cpu"]["bytes_hex"]),
-                             bytes(64) + (35).to_bytes(8, "little"))
+                             bytes(64) + (35).to_bytes(width, "little"))
             # The consumer has no version record for the kernel variable.
             # Changing only the provider must still fail before execution.
             raw = library.read_bytes()
-            crc = struct.pack("<Q", 0x11228384) + b"kernel_ticks\0"
+            crc = (0x11228384).to_bytes(width, "little") + b"kernel_ticks\0"
             self.assertEqual(raw.count(crc), 1)
             changed = self.root / "wrong-ticks.ko"
             changed.write_bytes(raw.replace(crc, bytes(1) + crc[1:]))

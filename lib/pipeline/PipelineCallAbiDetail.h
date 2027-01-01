@@ -88,11 +88,11 @@ namespace libc {
 class NoReturnTargetIndex;
 } // namespace libc
 // 融合双方的前向声明：上游需要 GlobalCalleeSolve 与 RelocationSymbolIndex，
-// 补丁新增的 NoReturnCalleeProver 同样被本文件引用（noReturnCallees 接口）。
+// 补丁新增的 InternalNoReturnIndex 同样被本文件引用（noReturnCallees 接口）。
 
 struct GlobalCalleeSolve;
 class RelocationSymbolIndex;
-class NoReturnCalleeProver;
+class InternalNoReturnIndex;
 
 /// Both the selected functions and their omitted callees read these maps
 /// from the same unchanged image. Build each at its first use, before the
@@ -378,7 +378,9 @@ struct OmittedCalleeMemo {
   size_t maxBytes() const;
   /// Read of \p Img with \p Result's function-pointer variables; starts
   /// again when this was read of another image or with other variables.
-  void adopt(const BinaryImage &Img, const PipelineResult &Result);
+  /// A selected kernel run can share its immutable code owner index.
+  void adopt(const BinaryImage &Img, const PipelineResult &Result,
+             std::shared_ptr<const ExecutableCodeOwnerIndex> Owners = {});
   /// A selection may create its inventory before or after this memo.
   /// Only the adopted image keeps a strong reference on the memo's behalf.
   std::weak_ptr<const ImageCallIndexes> InventoryCalls;
@@ -428,7 +430,7 @@ struct OmittedCalleeMemo {
   /// cache is reset.
   const ExecutableCodeOwnerIndex &codeOwners();
   const ExecutableCodeOwnerIndex *existingCodeOwners() const {
-    return CodeOwners ? &*CodeOwners : nullptr;
+    return CodeOwners.get();
   }
   /// The name of the function at each address an export or a symbol of the
   /// image the memo adopted names (imageFunctionNames), which the callee
@@ -453,7 +455,7 @@ struct OmittedCalleeMemo {
   /// and by proof, for the lifts of the callees read of it: a call to one
   /// ends the path it is on, as in a run's own lifts. Kept like codeOwners.
   // 注：noReturnTargets() 已在上方声明，此处仅补充 fork 的 prover 接口。
-  const NoReturnCalleeProver &noReturnCallees();
+  const InternalNoReturnIndex &noReturnCallees();
 
   std::map<va_t, Callee> Callees;
 
@@ -481,14 +483,14 @@ private:
   std::shared_ptr<const std::set<va_t>> KnownEntries;
   std::set<va_t> FunctionEntries;
   std::shared_ptr<const ImageCallIndexes> Calls;
-  std::optional<ExecutableCodeOwnerIndex> CodeOwners;
+  std::shared_ptr<const ExecutableCodeOwnerIndex> CodeOwners;
   std::shared_ptr<const detail::AbsoluteRelocationRootIndex>
       AbsoluteRelocationRoots;
   std::shared_ptr<const libc::NoReturnTargetIndex> NoReturnTargets;
   std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
   std::optional<std::vector<va_t>> CodePointerTargets;
   // 注：NoReturnTargets 成员已在上方声明；此处仅保留 fork 的 prover 成员。
-  std::shared_ptr<const NoReturnCalleeProver> NoReturnCallees;
+  std::shared_ptr<const InternalNoReturnIndex> NoReturnCallees;
   size_t Limit;
   size_t Bytes = 0;
   uint64_t Clock = 0;

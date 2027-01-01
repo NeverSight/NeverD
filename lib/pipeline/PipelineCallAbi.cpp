@@ -33,6 +33,7 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSEntryRegisters.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -44,6 +45,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -56,6 +58,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -285,8 +288,9 @@ OmittedCalleeMemo::callIndexes(const BinaryImage &Img) const {
   return std::make_shared<const ImageCallIndexes>(Img);
 }
 
-void OmittedCalleeMemo::adopt(const BinaryImage &Img,
-                              const PipelineResult &Result) {
+void OmittedCalleeMemo::adopt(
+    const BinaryImage &Img, const PipelineResult &Result,
+    std::shared_ptr<const ExecutableCodeOwnerIndex> Owners) {
   if (Image == &Img && Calls->readFrom(Img) &&
       SymbolData == Img.Symbols.data() && SymbolCount == Img.Symbols.size() &&
       // 融合双方条件：上游按 SharedValue 比较来源表（指针或内容相等），
@@ -309,13 +313,12 @@ void OmittedCalleeMemo::adopt(const BinaryImage &Img,
   Calls.reset();
   Calls = callIndexes(Img);
   (void)Calls->pointerCallees();
-  CodeOwners.reset();
+  CodeOwners = std::move(Owners);
   AbsoluteRelocationRoots.reset();
   NoReturnTargets.reset();
   RuntimeRoutineCalls.reset();
   CodePointerTargets.reset();
   NoReturnCallees.reset();
-  NoReturnTargets.reset();
   Callees.clear();
   Bytes = 0;
   ++Adoptions;
@@ -329,7 +332,7 @@ const libc::NoReturnTargetIndex &OmittedCalleeMemo::noReturnTargets() {
   return *NoReturnTargets;
 }
 
-const NoReturnCalleeProver &OmittedCalleeMemo::noReturnCallees() {
+const InternalNoReturnIndex &OmittedCalleeMemo::noReturnCallees() {
   if (!NoReturnCallees)
     NoReturnCallees = std::make_shared<const InternalNoReturnIndex>(
         *Image, &FunctionEntries, &noReturnTargets(),
@@ -339,7 +342,7 @@ const NoReturnCalleeProver &OmittedCalleeMemo::noReturnCallees() {
 
 const ExecutableCodeOwnerIndex &OmittedCalleeMemo::codeOwners() {
   if (!CodeOwners)
-    CodeOwners.emplace(*Image);
+    CodeOwners = std::make_shared<const ExecutableCodeOwnerIndex>(*Image);
   return *CodeOwners;
 }
 
@@ -1074,25 +1077,20 @@ private:
     OwnersLent = true;
   }
   void lendIndexes(CFGBuilder &Into) {
-    Into.setExecutableCodeOwnerIndex(Memo ? &Memo->codeOwners() : &*Owners);
-    Into.setAbsoluteRelocationRootIndex(Memo ? &Memo->absoluteRelocationRoots()
-                                             : &*RelocationRoots);
     // Reuse the image's exact names across supplemental signature reads.
     // A callee's path ends at a call that never returns, as the run's own
     // lifts end it: the code after one is another function. A reader
     // without a retained memo builds one-off no-return indexes; emplace
     // has to keep the first one, or a later worker rebuilds them.
     if (Memo) {
-      Into.setNoReturnTargetIndex(&Memo->noReturnTargets());
-      Into.setNoReturnCalleeProver(&Memo->noReturnCallees());
+      Memo->noReturnCallees().configureCalleeBuilder(Into);
     } else {
       if (!OwnNoReturnTargets)
         OwnNoReturnTargets.emplace(Img);
       if (!OwnNoReturnCallees)
         OwnNoReturnCallees.emplace(Img, Entries, &*OwnNoReturnTargets,
                                    &*RelocationRoots, &*Owners);
-      Into.setNoReturnTargetIndex(&*OwnNoReturnTargets);
-      Into.setNoReturnCalleeProver(&*OwnNoReturnCallees);
+      OwnNoReturnCallees->configureCalleeBuilder(Into);
     }
   }
   /// Keeps \p Converted as \p Read's conversion used last: in the memo where
@@ -1351,6 +1349,79 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   return std::nullopt;
 }
 
+// A join can carry the last trip's result in r0, or the loop's state in
+// another argument register. This only selects calls for a callee read;
+// no join by itself says anything about arity. Preserve an explicitly
+// prepared first argument as a lower bound for the extra query.
+static llvm::DenseMap<const MedOp *, unsigned>
+callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
+  const auto ResultReg = Layout.Registers.front();
+  llvm::DenseMap<const MedOp *, unsigned> Calls;
+  // An input to the join can be the *clobber* of a previous iteration's
+  // call. A loop test may separate that join from the setup of r0. Only
+  // follow the second argument, the first slot this query can disprove.
+  llvm::DenseSet<MedValueKey, MedValueKeyInfo> Clobbers;
+  for (const auto &C : F.CallClobbers)
+    if (C.Value.Kind == MedVar::Reg && !C.PreservedPrefixSize &&
+        Layout.registerIndex(C.Value.RegOff) == 1)
+      Clobbers.insert(medValueKey(C.Value));
+  auto SetsFirst = [&](const MedBlock &B) {
+    return B.Ops.size() >= 2 && B.Ops[0].Opcode == NdOp::COPY &&
+           B.Ops[0].Output.Kind == MedVar::Reg &&
+           B.Ops[0].Output.RegOff == ResultReg &&
+           B.Ops[0].Inputs[0].isConst() && B.Ops[1].Opcode == NdOp::CALL;
+  };
+  llvm::SmallVector<int, 8> Pending, Clobbered;
+  for (const auto &B : F.Blocks) {
+    if (B.Phis.empty())
+      continue;
+    // A join followed immediately by "set r0 to a literal; bl" can
+    // leave a secondary argument register holding either predecessor's
+    // scratch data. Only an actual clobber warrants looking further.
+    for (const auto &Phi : B.Phis) {
+      if (Phi.ExceptionalEntry || Phi.Args.size() < 2 ||
+          Phi.Output.Kind != MedVar::Reg)
+        continue;
+      if (Phi.Output.RegOff == ResultReg)
+        Pending.push_back(B.Id);
+      else if (SetsFirst(B) && Layout.registerIndex(Phi.Output.RegOff) > 0)
+        Calls.try_emplace(&B.Ops[1], 1);
+      else if (!Clobbers.empty() &&
+               Layout.registerIndex(Phi.Output.RegOff) == 1 &&
+               llvm::any_of(Phi.Args, [&](const auto &Arg) {
+                 return Clobbers.count(medValueKey(Arg.second));
+               }))
+        Clobbered.push_back(B.Id);
+    }
+  }
+  auto Trace = [&](llvm::SmallVectorImpl<int> &Work, unsigned Slot) {
+    if (Work.empty())
+      return;
+    llvm::DenseMap<int, const MedBlock *> Unseen;
+    for (const auto &B : F.Blocks)
+      Unseen.try_emplace(B.Id, &B);
+    while (!Work.empty()) {
+      auto It = Unseen.find(Work.pop_back_val());
+      if (It == Unseen.end())
+        continue;
+      const MedBlock &B = *It->second;
+      Unseen.erase(It);
+      auto First = llvm::find_if(B.Ops, [&](const MedOp &Op) {
+        return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+               (Op.Output.Kind == MedVar::Reg &&
+                Op.Output.RegOff == Layout.Registers[Slot]);
+      });
+      if (First == B.Ops.end())
+        llvm::append_range(Work, B.Succs);
+      else if (First->Opcode == NdOp::CALL && (!Slot || SetsFirst(B)))
+        Calls.try_emplace(&*First, Slot);
+    }
+  };
+  Trace(Clobbered, 1);
+  Trace(Pending, 0);
+  return Calls;
+}
+
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
@@ -1456,6 +1527,60 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         if (!Result.CallPrototypeArguments.count(Target) &&
             !Result.CallUserPrototypes.count(Target))
           enqueue(Target);
+  }
+  // A stripped M-profile image can have neither a symbol nor an unwind
+  // record at the destination of BL. The original direct call and its
+  // executable Thumb target suffice for a bounded argument read, not for
+  // adding a new function to the image or following an indirect call.
+  llvm::DenseMap<va_t, unsigned> ArgumentJoinReads;
+  if (SourceParameterReads && Img.Arch == Arch::ARM &&
+      Img.ARMMicrocontrollerProfile) {
+    const size_t Width = getDirectBranchLength(Arch::ARM);
+    const auto Layout =
+        getTargetRegInfo(Img.Arch).sourceIntegerArgumentLayout(Img.abiFormat());
+    for (const auto &F : Result.MedFuncs) {
+      if (Img.functionHasBytePatch(F.Entry))
+        continue;
+      auto AfterJoin = callsAfterArgumentJoins(F, Layout);
+      if (AfterJoin.empty())
+        continue;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.IsTailCall ||
+              Op.ExactArguments)
+            continue;
+          const auto Request = AfterJoin.find(&Op);
+          if (Request == AfterJoin.end())
+            continue;
+          const auto Target = Op.Inputs[0].ConstVal;
+          if (auto Prior = ArgumentJoinReads.find(Target);
+              Prior != ArgumentJoinReads.end()) {
+            Prior->second = std::max(Prior->second, Request->second);
+            continue;
+          }
+          if (Present.count(Target) || Queued.count(Target) ||
+              Result.CallPrototypeArguments.count(Target) ||
+              Result.CallUserPrototypes.count(Target) ||
+              !Reader.entersOwnCode(Target) ||
+              Img.functionHasBytePatch(Target) ||
+              Img.instructionModeAt(Op.Addr) != InstructionMode::Thumb ||
+              Img.instructionModeAt(Target) != InstructionMode::Thumb ||
+              !Img.hasExecutableCodeOwnerRange(Op.Addr, Width))
+            continue;
+          const auto *Code = Img.readVA(Op.Addr, Width);
+          if (!Code)
+            continue;
+          const auto Branch =
+              decodeDirectBranch(Arch::ARM, InstructionMode::Thumb, Code, Width,
+                                 Op.Addr, {.Calls = true});
+          if (Branch && Branch->TargetIsThumb && Branch->target() == Target &&
+              Queued.insert(Target).second) {
+            Pending.push_back(Target);
+            ArgumentJoinReads.try_emplace(Target, Request->second);
+          }
+        }
+    }
   }
   // For a caller-only EH4 startup selection, the image's inventory may
   // lack the local functions behind the startup calls. An original E8
@@ -1575,6 +1700,19 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
+      // This extra query checks for no inputs or just the first one.
+      // Do not turn an unproved higher live-in into additional arguments
+      // at every call to a previously unnamed entry.
+      if (auto Join = ArgumentJoinReads.find(Target);
+          Join != ArgumentJoinReads.end()) {
+        const auto &Callee = *Conversion.Body;
+        if (Callee.IsVariadic || Callee.SkippedSSA ||
+            Callee.Params.size() < Join->second || Callee.Params.size() > 1 ||
+            (!Callee.Params.empty() &&
+             Callee.Params.front().RegOff !=
+                 getTargetRegInfo(Img.Arch).IntReturnReg))
+          continue;
+      }
       if (Inspected <= MaxReads) {
         if (Conversion.Summary)
           enqueueCallees(Conversion.CalleesRead);

@@ -24,9 +24,16 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
   if (!QSpinlocks)
     return failure("wait queue requires spinlock_layout");
   const bool Prepare = Name == "prepare_to_wait_event";
-  const bool Finish = Name == "finish_wait";
-  if ((Prepare || Finish || Name == "init_wait_entry") && !WaitEvent)
+  const bool Schedule = Name == "schedule";
+  const bool FinishOrSchedule = Name == "finish_wait" || Schedule;
+  if ((Prepare || FinishOrSchedule || Name == "init_wait_entry") && !WaitEvent)
     return failure(Name + " requires wait_event");
+  if (Schedule) {
+    if (!WaitEvent->ActiveEntry || !WaitEvent->ActiveState)
+      return failure("schedule requires an active wait_event");
+    Head = WaitEvent->ActiveHead;
+    Entry = WaitEvent->ActiveEntry;
+  }
   if (Name == "init_wait_entry") {
     if (auto E = WaitEvent->initialize(CPU, *this, Head, uint32_t(Entry)))
       return std::move(E);
@@ -108,7 +115,7 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
   for (uint64_t At = Ends->Next; At != Sentinel;) {
     if (At <= EntryLinks || !ValidEntry(At - EntryLinks))
       return failure("invalid wait queue link");
-    if ((Prepare || Finish) &&
+    if ((Prepare || FinishOrSchedule) &&
         At - EntryLinks <=
             WaitEvent->Task + WaitEvent->Offset + WaitEvent->StateSize - 1 &&
         WaitEvent->Task <= At - EntryLinks + (EntrySize - 1))
@@ -119,7 +126,7 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
     if (L->Prev != Prior)
       return failure("inconsistent wait queue backlinks");
     if (At == Node) {
-      if (!Remove && !Prepare && !Finish)
+      if (!Remove && !Prepare && !FinishOrSchedule)
         return failure("wait queue insertion requires a detached entry");
       Member = true;
       Next = L->Next;
@@ -130,7 +137,7 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
     Nodes.push_back(At);
     // Ordinary and priority additions follow the leading priority entries.
     // Old kernels without WQ_FLAG_PRIORITY always insert at the front.
-    if (!Remove && !Finish && !Member && !Tail && At == Next &&
+    if (!Remove && !FinishOrSchedule && !Member && !Tail && At == Next &&
         (!WaitQueue || WaitQueue->PriorityFlag)) {
       auto Flags = ReadFlags(At - EntryLinks);
       if (!Flags)
@@ -156,9 +163,14 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
     for (uint64_t P : {Next, Prev, Prepare ? Ends->Prev : Sentinel})
       if (P != Sentinel && P != At && Overlap(At, P))
         return failure("overlapping wait queue neighbours");
-  if (Prepare || Finish)
-    return WaitEvent->transition(CPU, *this, Head, Entry, State, Finish, Member,
+  if (Prepare || FinishOrSchedule) {
+    using Step = KernelWaitEvent::Step;
+    auto Call = Prepare    ? Step::Prepare
+                : Schedule ? Step::Schedule
+                           : Step::Finish;
+    return WaitEvent->transition(CPU, *this, Head, Entry, State, Call, Member,
                                  Prev, Next, Ends->Prev);
+  }
   if (Remove) {
     if (!Member)
       return failure("wait queue entry is not in the queue");

@@ -1,4 +1,5 @@
 """Test offline DLKM selection without requiring a host module tree."""
+import argparse
 import bz2
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
@@ -8,6 +9,7 @@ import json
 import lzma
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -164,6 +166,18 @@ class LinuxModulePackageTests(unittest.TestCase):
         else:
             return json.loads(out.getvalue())
 
+    def match_package(self, *args, failure=None):
+        argv = ["match_linux_drivers.py", "--neverd", "missing-neverd", "--package",
+                str(self.source), *map(str, args)]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(match.main(), int(failure is not None), err.getvalue())
+        if failure:
+            self.assertIn(failure, err.getvalue())
+            self.assertFalse(out.getvalue())
+        else:
+            return json.loads(out.getvalue())
+
     def test_ota_scatter_and_zero_match_raw_and_stored_zip(self):
         first = bytes(range(256)) * 16
         last = b"B" * 4096
@@ -195,6 +209,69 @@ class LinuxModulePackageTests(unittest.TestCase):
                         self.assertEqual(others, [])
                         self.assertEqual(path.read_bytes(), original)
                 self.assertFalse(path.exists())
+
+    def test_vendor_boot_tree_and_module_share_one_package_image(self):
+        names = b"compatible\0"
+        body = struct.pack(">3I", 1, 0, 1) + b"key@4\0\0\0"
+        body += struct.pack(">3I", 3, 9, 0) + b"demo,key\0\0\0\0" + struct.pack(">3I", 2, 2, 9)
+        dtb = (struct.pack(">10I", 0xd00dfeed, 56 + len(body + names), 56, 56 + len(body),
+                           40, 17, 16, 0, len(names), len(body)) + bytes(16) + body + names)
+        target = module("key")
+        pattern = "of:N*T*Cdemo,key"
+        index = self.root / "modules.alias"
+        index.write_text(f"alias {pattern} key\n")
+        ramdisk = (newc("lib/modules/key.ko", target) +
+                   newc("lib/modules/modules.alias", index.read_bytes()) + newc("TRAILER!!!"))
+        vendor = vendor_boot(4, [(b"dlkm", 3, ramdisk)], dtb=dtb * 2)
+        records = [{"key": "name", "value": "key"}, {"key": "alias", "value": pattern}]
+        program = [sys.executable, str(Path(cli.__file__).with_name("linux_device_tree.py"))]
+        for suffix, name in (("payload", "vendor_boot.img"), ("zip", "IMAGES/vendor_boot.img")):
+            if suffix == "payload":
+                op = ota_operation(0, 0, vendor, [(0, len(vendor) // 4096)])
+                self.source.write_bytes(ota_file(ota_partition(b"vendor_boot", vendor, op), vendor))
+            else:
+                with zipfile.ZipFile(self.source, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr(name, vendor)
+            with patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)):
+                matched = self.match_package("--image", name, "--dtb-image", name, "--dtb-index", 1,
+                                             "--node", "/key@4")
+            self.assertEqual(matched["package_alias"], "modules.alias")
+            self.assertEqual(matched["nodes"][0]["candidates"],
+                             [{"name": "key", "aliases": [pattern], "package_matches": 1}])
+            self.assertFalse(self.stage.exists())
+            aliases = ["--package-alias"] if suffix == "payload" else ["--modules-alias", index]
+            args = ["--image", name, "--stage-dir", self.stage, *aliases,
+                    "--node", "/key@4", "--dtb-image", name]
+            self.load_command(*args, failure="--dtb-index")
+            args.extend(["--dtb-index", 1])
+            self.load_command(*args, "--dtbo-image", "other.img", failure="missing Android")
+            self.load_command(*args, "--dtbo-image", name, "--dtbo-index", 0, failure="expected a DTBO")
+            with (patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)),
+                  patch.object(cli, "module_records", return_value=records)):
+                modules = self.load_command(*args)["modules"]
+            self.assertEqual(len(modules), 1)
+            self.assertEqual(Path(modules[0]["image"]).read_bytes(), target)
+            listing = subprocess.run([*program, self.source, "--dtb-image", name, "--list-dtbs"],
+                                     text=True, capture_output=True, timeout=60, check=True)
+            rows = json.loads(listing.stdout)["entries"]
+            self.assertEqual([row["offset"] for row in rows], [8192, 8192 + len(dtb)])
+            self.stage = self.root / ("next-" + suffix)
+
+    def test_package_tree_names_require_explicit_archive_selection(self):
+        base = ["--node", "/key", "--modules-alias", "index"]
+        for program, args in ((cli, ["--dtb-image", "vendor_boot.img", *base]),
+                              (cli, ["--package", "a.zip", "--image", "a.img", "--dtb", "raw",
+                                     "--dtb-image", "vendor_boot.img", *base]),
+                              (match, ["--modalias", "pci:v0000", "--dtb-image", "a.img",
+                                       "--modules-alias", "index"])):
+            with (patch.object(sys, "argv", ["program", *args]), redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as raised):
+                program.main()
+            self.assertEqual(raised.exception.code, 2)
+        parser = argparse.ArgumentParser()
+        cli.add_overlay_arguments(parser)
+        with self.assertRaisesRegex(ValueError, "--dtbo-image requires --dtb-image"):
+            cli.tree_image_names(parser.parse_args(["--dtbo-image", "board.img"]))
 
     def test_ota_checks_selected_images_before_staging(self):
         target = module("leaf")
@@ -591,6 +668,130 @@ class LinuxModulePackageTests(unittest.TestCase):
                 self.assertEqual([r["id"] for r in json.loads(out.getvalue())["modules"]], ["linux.target", "core"])
                 self.assertTrue(self.stage.is_dir())
 
+    def test_packaged_alias_selects_the_index_release_and_keeps_explicit_providers(self):
+        target = module("k_bus", "core", "extra")
+        aliases = b"alias i2c:demo k-bus\n"
+        self.archive([("lib/modules/v1/modules.alias", aliases),
+                      ("lib/modules/v1/k_bus.ko", b"wrong target"),
+                      ("lib/modules/v1/core.ko", b"wrong dependency"),
+                      ("lib/modules/v2/modules.alias", aliases),
+                      ("lib/modules/v2/kernel/k-bus.ko", target),
+                      ("lib/modules/v2/core.ko", module("core"))])
+        provider = self.root / "vendor.cpio"
+        provider.write_bytes(newc("lib/modules/extra.ko", module("extra")) +
+                             newc("lib/modules/modules.alias", b"invalid provider index") + newc("TRAILER!!!"))
+        args = ["--stage-dir", self.stage, "--provider-package", provider,
+                "--modalias", "i2c:demo", "--package-alias"]
+        self.load_command(*args, failure="expected one modules.alias")
+        self.load_command(*args, "../v1/modules.alias", failure="missing modules.alias")
+        records = [{"key": "name", "value": "k_bus"}, {"key": "alias", "value": "i2c:demo"}]
+        with patch.object(cli, "module_records", return_value=records):
+            rows = self.load_command(*args, "v2/modules.alias")["modules"]
+        self.assertEqual([x["id"] for x in rows], ["linux.target", "core", "extra"])
+        self.assertEqual(Path(rows[0]["image"]).read_bytes(), target)
+        self.assertEqual(len(list(self.stage.iterdir())), 3)
+
+    def test_packaged_alias_requires_an_exact_bounded_file_and_matching_target(self):
+        aliases = ("lib/modules/modules.alias", b"alias i2c:demo leaf\n")
+        target = ("lib/modules/leaf.ko", module("leaf"))
+        args = ["--stage-dir", self.stage, "--package-alias", "--modalias", "i2c:demo"]
+        for entries, error in (([target, (aliases[0], None)], "expected one modules.alias"),
+                               ([target, aliases, aliases], "duplicate modules.alias"),
+                               ([target, (aliases[0], b"alias broken")], "expected modules.alias records")):
+            self.archive(entries)
+            self.load_command(*args, failure=error)
+        self.archive([target, aliases])
+        with patch.object(cli, "MAX_INDEX", len(aliases[1]) - 1):
+            self.load_command(*args, failure="oversized")
+        records = [{"key": "name", "value": "leaf"}, {"key": "alias", "value": "i2c:other"}]
+        with patch.object(cli, "module_records", return_value=records):
+            self.load_command(*args, failure="expected I2C alias")
+
+    def test_matching_a_package_counts_missing_and_ambiguous_files_without_loading_modules(self):
+        aliases = (b"alias platform:demo driver-a\nalias platform:demo driver-b\n"
+                   b"alias platform:demo driver-c\n")
+        self.archive([("lib/modules/kernel-a/modules.alias", b"alias platform:demo other\n"),
+                      ("lib/modules/kernel-a/driver-a.ko", b"belongs to another release"),
+                      ("lib/modules/kernel-b/modules.alias", aliases),
+                      ("lib/modules/kernel-b/driver-b.ko", b"invalid ELF"),
+                      ("lib/modules/kernel-b/driver_b.ko.xz", b"invalid XZ"),
+                      ("lib/modules/kernel-b/driver-c.ko", b"no headers")])
+        query = ["--modalias", "platform:demo", "--modalias", "spi:unknown"]
+        self.match_package(*query, failure="expected one modules.alias")
+        result = self.match_package("--package-alias", "kernel-b/modules.alias", *query)
+        found, missing = result["aliases"]
+        self.assertEqual(result["package_alias"], "kernel-b/modules.alias")
+        self.assertEqual([(r["name"], r["package_matches"]) for r in found["candidates"]],
+                         [("driver_a", 0), ("driver_b", 2), ("driver_c", 1)])
+        self.assertEqual(missing["candidates"], [])
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_request_names_prefer_real_modules_and_verify_alias_only_selections(self):
+        aliases = b"alias char-major-108-* ppp-generic\nalias demo_net other\nalias tty-ldisc-? absent\n"
+        self.archive([("lib/modules/modules.alias", aliases),
+                      ("lib/modules/demo-net.ko", module("demo_net")),
+                      ("lib/modules/other.ko", module("other")),
+                      ("lib/modules/ppp_generic.ko", module("ppp_generic", "core")),
+                      ("lib/modules/core.ko", module("core"))])
+        names = ["char-major-108-0", "demo_net", "demo-net", "tty-ldisc-7", "core", "missing"]
+        result = self.match_package(*(arg for name in names for arg in ("--request-name", name)))
+        self.assertEqual([row["name"] for row in result["requests"]], names)
+        self.assertEqual([[(c["name"], c["package_matches"], c.get("by_name", False))
+                           for c in row["candidates"]] for row in result["requests"]],
+                         [[("ppp_generic", 1, False)], [("demo_net", 1, True)], [("demo_net", 1, True)],
+                          [("absent", 0, False)], [("core", 1, True)], []])
+        args = ["--package-alias", "--request-name", "char-major-108-0", "--stage-dir", self.stage]
+        for pattern, failure in (("char-major-107-*", "expected REQUEST alias"), ("char_major_108_*", None)):
+            rows = [{"key": "name", "value": "ppp_generic"}, {"key": "alias", "value": pattern}]
+            with patch.object(cli, "module_records", return_value=rows):
+                chosen = self.load_command(*args, failure=failure)
+        self.assertEqual([r["id"] for r in chosen["modules"]], ["linux.target", "core"])
+
+    def test_request_name_conflicts_and_literal_limits(self):
+        index = ("lib/modules/modules.alias", b"alias rtnl-link-* generic\nalias rtnl-link-can other\n")
+        args = ["--stage-dir", self.stage, "--package-alias", "--request-name"]
+        self.archive([index, ("lib/modules/net-demo.ko", module("wrong"))])
+        self.load_command(*args, "net_demo", failure="provides wrong")
+        self.load_command(*args, "rtnl-link-can", failure="ambiguous REQUEST")
+        self.load_command(*args, "other", failure="no REQUEST module")
+        for name in ("", "   ", "too\nlong", "x" * 60, "pci:demo", "net*", "a?", "demo[0]", "a/b", "a\\b", "é"):
+            self.match_package("--request-name", name, failure="literal module request")
+        self.assertEqual(self.match_package("--request-name", "x" * 59)["requests"][0]["candidates"], [])
+        self.archive([index, ("lib/modules/v1/net-demo.ko", module("net_demo")),
+                      ("lib/modules/v2/net_demo.ko", module("net_demo"))])
+        self.assertEqual(self.match_package("--request-name", "net-demo")["requests"][0]
+                         ["candidates"][0]["package_matches"], 2)
+        self.load_command(*args, "net-demo", failure="ambiguous files")
+
+    def test_request_name_uses_only_explicit_directories_and_module_records(self):
+        local = self.root / "demo-net.ko"
+        local.write_bytes(module("demo_net"))
+        alias = self.root / "modules.alias"
+        alias.write_text("alias demo-net alternate\n")
+        base = ["--modules-alias", str(alias)]
+        directory = ["--module-dir", str(self.root)]
+        for flags, expected in ((base, "alternate"), (base + directory, "demo_net"),
+                                (["--module", str(local)], "demo_net")):
+            argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *flags]
+            rows = [{"key": "name", "value": "demo-net"}, {"key": "firmware", "value": "demo.bin"}]
+            out = io.StringIO()
+            with (patch.object(sys, "argv", argv), redirect_stdout(out),
+                  patch.object(match, "module_records", return_value=rows)):
+                self.assertEqual(match.main(), 0)
+            candidate, = json.loads(out.getvalue())["requests"][0]["candidates"]
+            self.assertEqual(candidate["name"], expected)
+            if "--module-dir" in flags:
+                self.assertEqual(candidate["directory_matches"], 1)
+            if "--module" in flags:
+                self.assertEqual(candidate["firmware"], ["demo.bin"])
+        argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *base, *directory]
+        out = io.StringIO()
+        with (patch.object(sys, "argv", argv), redirect_stdout(out),
+              patch.object(cli, "image_headers", side_effect=lambda _, path, t: self.headers(path)),
+              patch.object(cli, "module_records", side_effect=AssertionError("direct record lookup"))):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(json.loads(out.getvalue())["modules"][0]["image"], str(local))
+
     def test_modalias_requires_one_match_and_one_mode(self):
         for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
                              (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
@@ -598,7 +799,21 @@ class LinuxModulePackageTests(unittest.TestCase):
                 select_modalias("i2c:demo", io.BytesIO(text))
         for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
                             (match, ["--node", "/soc", "--modules-alias", "index"]),
+                            (match, ["--node", "/soc", "--modules-alias", "index", "--request-name", "foo"]),
+                            (match, ["--request-name", "foo", "--module-dir", ".", "--package", "a"]),
+                            (match, ["--request-name", "foo", "--modules-alias", "index", "board.dtb"]),
+                            (cli, ["--request-name", "foo", "--modalias", "spi:bar"]),
+                            (cli, ["--request-name", "foo", "--dtb", "board.dtb", "--node", "/"]),
+                            (cli, ["--request-name", "foo", "--package", "a", "--list-loads"]),
+                            (match, ["--modalias", "spi:x", "--modules-alias", "a", "--package", "b"]),
+                            (match, ["--modalias", "spi:x", "--module", "a.ko", "--package-alias", "x"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--image", "a", "--image", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--partition", "a", "--partition", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--backup-metadata"]),
                             (cli, ["--modalias", "pci:v00", "driver.ko"]),
+                            (cli, ["--package-alias", "--modalias", "pci:v00", "--module-dir", "."]),
+                            (cli, ["--package", "a", "--package-alias", "--modules-alias", "local"]),
+                            (cli, ["--package", "a", "--package-alias", "--list-loads"]),
                             (cli, ["--modalias", "pci:v00", "--dtb", "board.dtb"]),
                             (cli, ["--modalias", "pci:v00", "--module-dir", "."]),
                             (cli, ["--modalias", "pci:v00", "--package", "super", "--list-partitions"])):

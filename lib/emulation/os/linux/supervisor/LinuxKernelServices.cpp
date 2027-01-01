@@ -104,7 +104,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Delay = !Delays.empty() &&
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));
-  const bool DeviceLog = Name.starts_with("_dev_") ||
+  const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
+  const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
                          Name == "__dynamic_dev_dbg";
   const bool USB = Name == "usb_control_msg" ||
@@ -112,6 +113,13 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    Name == "usb_control_msg_recv";
   const auto BufferOp = UserBuffer.operation(
       Name, Info.Architecture == GuestArchitecture::AArch64);
+  const bool PropertyAccess =
+      !Tree.Nodes.empty() &&
+      (Name == "of_get_property" || Name.starts_with("of_property_") ||
+       Name.starts_with("device_property_") ||
+       Name.starts_with("fwnode_property_"));
+  const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
+                                            Name.starts_with("devm_gpiod_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
   const bool I2CAccess =
       !I2C.empty() && (Name == "i2c_transfer" || Name == "__i2c_transfer" ||
@@ -158,11 +166,13 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
       Name == "add_wait_queue_priority_exclusive" ||
       Name == "remove_wait_queue" || Name == "init_wait_entry" ||
-      Name == "prepare_to_wait_event" || Name == "finish_wait";
+      Name == "prepare_to_wait_event" || Name == "finish_wait" ||
+      (Name == "schedule" && WaitEvent);
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      Name != "skb_unlink" && !PropertyAccess && !GPIOAccess &&
+      !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -220,6 +230,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "kmem_cache_alloc_noprof", "kmem_cache_free"},
                   true)
            .Cases({"__cond_resched",
+                   "__SCT__might_resched",
+                   "__SCT__cond_resched",
                    "usb_disabled",
                    "hv_is_hyperv_initialized",
                    "drm_firmware_drivers_only",
@@ -252,9 +264,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "debugfs_create_file_unsafe", "debugfs_create_file_size"},
                   true)
            .Default(false) &&
-      !TimeHelper && !Delay && !DeviceLog && !KernelDMI::handles(Name) &&
-      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
-      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
+      !TimeHelper && !Delay && !DeviceLog && !Probe &&
+      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
+      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
+      !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -276,7 +289,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     // PREEMPT_DYNAMIC calls. With no reschedule pending both return 0.
     if (DriverPolicy->NoReschedule &&
         (Name == "__cond_resched" ||
-         (Info.Architecture == GuestArchitecture::X64 &&
+         ((I386 || Info.Architecture == GuestArchitecture::X64) &&
           (Name == "__SCT__might_resched" || Name == "__SCT__cond_resched"))))
       return Return(0);
     if (Name == "hv_is_hyperv_initialized" && DriverPolicy->HyperVInitialized)
@@ -307,7 +320,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
-  if ((Name == "__request_module" && !ModuleRequests.empty()) ||
+  if (Probe || (Name == "__request_module" && !ModuleRequests.empty()) ||
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||
@@ -631,10 +644,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
     return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
-  if (!Tree.Nodes.empty() &&
-      (Name == "of_get_property" || Name.starts_with("of_property_") ||
-       Name.starts_with("device_property_") ||
-       Name.starts_with("fwnode_property_")))
+  if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
     return delayCall(CPU, Name, Args[0], Args[1], Args[2]);
@@ -701,6 +711,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (GPIOAccess)
+    return gpioCall(CPU, ABI, Name, Args);
   if (RegisterAccess)
     return Return(regmapCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (USB && !USBControl.empty())

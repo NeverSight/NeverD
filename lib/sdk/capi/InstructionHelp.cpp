@@ -108,6 +108,9 @@ constexpr unsigned char SPARCData[] = {
 constexpr unsigned char XtensaData[] = {
 #include "xtensa.json.inc"
 };
+constexpr unsigned char SPUData[] = {
+#include "spu.json.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -143,6 +146,7 @@ llvm::ArrayRef<FamilyInfo> familyTable() {
       {Family::M68K, "m68k", "M68000", bytes(M68KData)},
       {Family::SPARC, "sparc", "SPARC", bytes(SPARCData)},
       {Family::Xtensa, "xtensa", "Xtensa", bytes(XtensaData)},
+      {Family::SPU, "spu", "Cell SPU", bytes(SPUData)},
   };
   return Table;
 }
@@ -655,6 +659,34 @@ Candidates xtensaCandidates(llvm::StringRef Base) {
   return Out;
 }
 
+Candidates spuCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  // bie, bid, hbrp and syncc: the listing prints interrupt, prefetch and
+  // channel-sync suffixes after the name.
+  if (Base == "hbrp") {
+    add(Out, "hbr", {"spu.prefetch"});
+    return Out;
+  }
+  if (Base == "syncc") {
+    add(Out, "sync", {"spu.channel.sync"});
+    return Out;
+  }
+  static constexpr llvm::StringLiteral Interrupt[] = {
+      "bi", "biz", "binz", "bihz", "bihnz", "bisl", "bisled", "iret"};
+  if (Base.ends_with("e") || Base.ends_with("d")) {
+    llvm::StringRef Stem = Base.drop_back();
+    for (llvm::StringLiteral Name : Interrupt) {
+      if (Stem == Name) {
+        add(Out, Stem, {Base.ends_with("e") ? "spu.interrupt.enable"
+                                            : "spu.interrupt.disable"});
+        break;
+      }
+    }
+  }
+  return Out;
+}
+
 Candidates candidatesFor(Family F, llvm::StringRef Base) {
   switch (F) {
   case Family::X86:
@@ -693,6 +725,8 @@ Candidates candidatesFor(Family F, llvm::StringRef Base) {
     return sparcCandidates(Base);
   case Family::Xtensa:
     return xtensaCandidates(Base);
+  case Family::SPU:
+    return spuCandidates(Base);
   }
   llvm_unreachable("every instruction-set family spells its mnemonics");
 }
@@ -928,6 +962,8 @@ std::optional<Family> familyOf(llvm::StringRef Architecture) {
     return Family::SPARC;
   if (S == "xtensa" || S == "xtensa-call0" || S.starts_with("xtensa"))
     return Family::Xtensa;
+  if (S == "spu")
+    return Family::SPU;
   return std::nullopt;
 }
 

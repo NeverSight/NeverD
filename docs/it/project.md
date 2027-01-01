@@ -160,7 +160,9 @@ Gli archivi ZIP della CLI e della versione desktop per Windows contengono `bin/`
 
 Il canale predefinito è nightly. Fissare un canale o un tag pubblicato con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Dopo l’installazione, `neverd update` scarica l’archivio CLI corrispondente a questa installazione.
 
-Il pacchetto CLI per macOS non è ancora firmato. Se Gatekeeper blocca `neverd`, rimuovere l’attributo di quarantena con `xattr -dr com.apple.quarantine ~/.neverd` oppure usare il percorso della directory estratta. `install.sh` esegue lo stesso comando `xattr` su macOS quando `xattr` è disponibile.
+A partire dalla versione nightly `v3389.0.1-nightly.20270101`, la CLI autonoma per macOS è firmata con Developer ID e autenticata da Apple (notarizzazione). L’installazione con `curl ... | sh` usa `neverd-<version>-cli-macos-arm64.tar.xz`, mentre `neverd-<version>-cli-macos-arm64.zip` è disponibile per il download manuale. Le installazioni con `curl ... | sh` funzionano direttamente. Se si scarica manualmente lo ZIP con un browser, non è più necessario eseguire `xattr`: macOS verifica online la notarizzazione al primo avvio.
+
+I pacchetti CLI non includono il database delle firme su nessuna piattaforma; il database viene scaricato quando serve.
 
 **Con un assistente IA:** inserire il percorso visualizzato dopo `AI skill:` in una richiesta come questa:
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Compila i test unitari |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Test semantici che dipendono da Unicorn (con `BUILD_TESTING=ON`) |
 
+Se Gatekeeper blocca una build macOS compilata autonomamente a causa della quarantena, eseguire `xattr -dr com.apple.quarantine <path>` su tale build prima di avviarla.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Ambiente desktop
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
 
 ![Ambiente desktop di NeverD con tema scuro: elenco delle funzioni, disassemblato AArch64, pseudocodice e finestra Output](../assets/neverd-workbench.jpg)
+
+**Installazione della versione desktop.** Scaricare i pacchetti desktop da [GitHub Releases](https://github.com/NeverSight/NeverD/releases). A partire dalla versione nightly `v3389.0.1-nightly.20270101`, macOS offre due pacchetti desktop:
+
+- **Firmato e autenticato da Apple (consigliato):** `neverd-<version>-macos-arm64.pkg` è firmato con Developer ID e autenticato da Apple. Installarlo direttamente, senza avvisi di Gatekeeper e senza eseguire `xattr`. Non include il voluminoso database delle firme. La prima volta che si applicano le firme, l’ambiente desktop propone di scaricare il database da GitHub in `~/Library/Application Support/NeverD/signature`; è necessaria una connessione a Internet. Se `NEVERD_SIGNATURE_DIR` indica una directory contenente un database delle firme esistente, NeverD può leggerlo da lì.
+- **Non firmato:** `neverd-<version>-macos-arm64.tar.xz` non è firmato, ma include il database delle firme e quindi funziona offline. Prima del primo avvio, eseguire `xattr -dr com.apple.quarantine <path>`.
+
+Su Linux e Windows, i pacchetti desktop completi continuano a includere il database delle firme.
 
 <!-- i18n-section: cli -->
 

@@ -16,8 +16,10 @@
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/Limits.h"
+#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/AArch64LinuxBug.h"
@@ -38,27 +40,11 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <set>
 
 namespace neverd {
-namespace {
 
-constexpr size_t MagicOffset = 0x38;
-constexpr uint32_t ImageMagic = 0x644d5241;
-constexpr unsigned RecordSize = 12;
-constexpr uint32_t BugInstruction =
-    0xd4200000 | (uint32_t(kAArch64LinuxBugBreakCode) << 5);
-constexpr unsigned VerboseBugSize = 12;
-
-bool hasImageMagic(const BinaryImage &Image, va_t Header) {
-  if (Header > InvalidVA - MagicOffset)
-    return false;
-  const uint8_t *Word = Image.readVA(Header + MagicOffset, 4);
-  return Word && readLE<uint32_t>(Word) == ImageMagic;
-}
-
-const uint8_t *fileBytes(const BinaryImage &Image, va_t Address, uint64_t Size,
-                         bool Code = false) {
+const uint8_t *linux_arm64::fileBytes(const BinaryImage &Image, va_t Address,
+                                      uint64_t Size, bool Code) {
   const Segment *Segment = Image.getSegmentFor(Address);
   if (!Segment || (Code && !Segment->isExecutable()))
     return nullptr;
@@ -69,6 +55,21 @@ const uint8_t *fileBytes(const BinaryImage &Image, va_t Address, uint64_t Size,
   return Segment->Data.data() + Offset;
 }
 
+namespace {
+using linux_arm64::fileBytes;
+
+constexpr size_t MagicOffset = 0x38;
+constexpr uint32_t ImageMagic = 0x644d5241;
+constexpr unsigned RecordSize = 12;
+constexpr unsigned VerboseBugSize = 12;
+
+bool hasImageMagic(const BinaryImage &Image, va_t Header) {
+  if (Header > InvalidVA - MagicOffset)
+    return false;
+  const uint8_t *Word = Image.readVA(Header + MagicOffset, 4);
+  return Word && readLE<uint32_t>(Word) == ImageMagic;
+}
+
 std::optional<va_t> relativeAddress(va_t Field, int64_t Offset) {
   const auto Bits = static_cast<uint64_t>(Offset);
   if (Offset < 0 ? Field < uint64_t(0) - Bits : Field > InvalidVA - Bits)
@@ -76,8 +77,33 @@ std::optional<va_t> relativeAddress(va_t Field, int64_t Offset) {
   return Field + Bits;
 }
 
+using PatchRanges = std::vector<std::pair<va_t, va_t>>;
+
+// The gap, argument and general data exclusions form nested sets.
+// Collect their differences so that a common address is sorted only once.
+struct PendingPatches {
+  PatchRanges Gaps, Callbacks, ThreadPointers, Control;
+  std::optional<PatchRanges> TraceData;
+  unsigned AcquireCapability = 0;
+
+  enum class Patch { Other, ThreadPointer, LinearCallback, AcquireLoad };
+  void excludeData(va_t Begin, va_t End, Patch Kind = Patch::Other) {
+    if (Kind == Patch::ThreadPointer)
+      ThreadPointers.emplace_back(Begin, End);
+    else if (Kind == Patch::LinearCallback)
+      Callbacks.emplace_back(Begin, End);
+    else
+      Gaps.emplace_back(Begin, End);
+    if (TraceData && Kind != Patch::AcquireLoad)
+      TraceData->emplace_back(Begin, End);
+  }
+
+  linux_arm64::AlternativeExclusions finish();
+};
+
 void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
-                   AArch64LinuxKernelMetadata &Metadata) {
+                   AArch64LinuxKernelMetadata &Metadata,
+                   PendingPatches *Excluded = nullptr) {
   constexpr unsigned EntrySize = 16;
   const uint64_t Size = End - Start;
   if (Start >= End || Start % 8 || Size % EntrySize)
@@ -87,6 +113,14 @@ void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
     return;
   auto &Jumps = Metadata.JumpLabels;
   Jumps.reserve(Size / EntrySize);
+  // A rejected selector must not turn its NOP into evidence of a
+  // stable path. Keep doubtful sites out of the embedded proofs.
+  const auto Reject = [&](va_t Site) {
+    if (Excluded) {
+      Excluded->Control.emplace_back(Site, Site + 4);
+      Excluded->excludeData(Site, Site + 4);
+    }
+  };
   for (uint64_t I = 0; I < Size; I += EntrySize) {
     const uint8_t *Bytes = Records + I;
     const va_t Record = Start + I;
@@ -97,8 +131,7 @@ void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
         *Target == *Site || *Target == *Site + 4 ||
         !Image.getSegmentFor(*Key & ~va_t(3)) ||
         !fileBytes(Image, *Target, 4, true) ||
-        Metadata.isReplacementStorage(*Site) ||
-        Metadata.isReplacementStorage(*Target))
+        Metadata.isReplacementStorage(*Site))
       continue;
     const uint8_t *Code = fileBytes(Image, *Site, 4, true);
     if (!Code)
@@ -109,6 +142,10 @@ void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
     if (!Delta || (Taken ? branch::a64BranchDisplacement(Word) != *Delta
                          : Word != 0xd503201f))
       continue;
+    if (Metadata.isReplacementStorage(*Target)) {
+      Reject(*Site);
+      continue;
+    }
     Jumps.push_back({*Site, *Target, *Key, Record, Taken});
   }
   llvm::sort(Jumps,
@@ -120,6 +157,8 @@ void readJumpTable(const BinaryImage &Image, va_t Start, va_t End,
       ++Next;
     if (Next == I + 1)
       Jumps[Kept++] = Jumps[I];
+    else
+      Reject(Jumps[I].Site);
     I = Next;
   }
   Jumps.resize(Kept);
@@ -150,7 +189,7 @@ void readBugTable(const BinaryImage &Image, va_t Start, va_t End,
           relativeAddress(Start + Offset, readLE<int32_t>(Records + Offset));
       const auto *Code =
           Site && *Site % 4 == 0 ? fileBytes(Image, *Site, 4, true) : nullptr;
-      if (!Code || readLE<uint32_t>(Code) != BugInstruction)
+      if (!Code || readLE<uint32_t>(Code) != kAArch64LinuxBugWord)
         return std::nullopt;
       const uint16_t Flags = readLE<uint16_t>(Records + Offset + FlagsAt);
       Found.emplace_back(*Site, !(Flags & Warning));
@@ -202,8 +241,8 @@ void readBugTable(const BinaryImage &Image, va_t Start, va_t End,
   va_t Previous = InvalidVA;
   for (const auto &[Site, Fatal] : Found) {
     // A warning sorts first at a shared site and keeps the possible resume.
-    if (Site != Previous && Fatal)
-      Metadata.FatalBugSites.push_back(Site);
+    if (Site != Previous)
+      (Fatal ? Metadata.FatalBugSites : Metadata.WarningSites).push_back(Site);
     Previous = Site;
   }
 }
@@ -221,7 +260,7 @@ void readTextOnlyBugTable(const BinaryImage &Image,
   std::optional<size_t> Anchor;
   for (size_t I = 0; I + 4 <= Bytes.size(); I += 4) {
     const auto Word = readLE<uint32_t>(&Bytes[I]);
-    if (Word == BugInstruction) {
+    if (Word == kAArch64LinuxBugWord) {
       if (!Count)
         First = I;
       ++Count;
@@ -237,7 +276,7 @@ void readTextOnlyBugTable(const BinaryImage &Image,
   const auto IsSite = [&](size_t At) {
     const auto Site = relativeAddress(At, readLE<int32_t>(&Bytes[At]));
     return Site && *Site % 4 == 0 && *Site <= Bytes.size() - 4 &&
-           readLE<uint32_t>(&Bytes[*Site]) == BugInstruction;
+           readLE<uint32_t>(&Bytes[*Site]) == kAArch64LinuxBugWord;
   };
   size_t Begin = *Anchor;
   while (Begin >= VerboseBugSize && IsSite(Begin - VerboseBugSize))
@@ -332,7 +371,7 @@ bool continuesKernelFrame(const BinaryImage &Image, const Symbol &Hot,
 
 bool hasControlTransfer(uint32_t Word) {
   return isAArch64BlockEndWord(Word) || branchDisplacement(Word).has_value() ||
-         (Word & 0xfe000000u) == 0xd6000000u;
+         aarch64::isBranchRegisterGroup(Word);
 }
 
 // A separately requested cold label has no C call frame. A linear
@@ -443,6 +482,25 @@ struct LinuxRelease {
   bool Android13HostSetup = false;
   unsigned Major = 0;
   unsigned Minor = 0;
+  unsigned Android = 0;
+  llvm::StringRef Name;
+
+  // kvm_hyp.h added a third argument even on configurations where the
+  // assembly overwrites X2 before reading it. Those bodies alone cannot
+  // establish the source declaration. Limit this to known common ABIs.
+  linux_arm64::GuestSVE guestSVE() const {
+    using ABI = linux_arm64::GuestSVE;
+    if (Android == 16 && Major == 6 && Minor == 12)
+      return ABI::WithFFR;
+    if (Android == 13 && Major == 5 && (Minor == 10 || Minor == 15))
+      return ABI::RestoreOnly;
+    if ((Android == 12 && Linux510) ||
+        (Android == 14 && Major == 5 && Minor == 15) ||
+        (Android == 14 && Major == 6 && Minor == 1) ||
+        (Android == 15 && Major == 6 && Minor == 6))
+      return ABI::SaveAndRestore;
+    return ABI::Unknown;
+  }
 
   bool atLeast(unsigned M, unsigned N) const {
     return Major > M || (Major == M && Minor >= N);
@@ -536,8 +594,16 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   llvm::StringRef Banner(
       reinterpret_cast<const char *>(Seg->Data.data() + Offset), End - Offset);
   unsigned Major, Minor, Patch, Android;
-  if (!Banner.consume_front("Linux version ") ||
-      Banner.consumeInteger(10, Major) || !Banner.consume_front(".") ||
+  if (!Banner.consume_front("Linux version "))
+    return {};
+  // UTS_RELEASE has 64 bytes before its terminator. Only a complete,
+  // space-delimited field can select a build's tracepoint declarations.
+  const auto Field = Banner.take_front(65);
+  const auto EndOfName = Field.find(' ');
+  const auto Name = EndOfName == llvm::StringRef::npos
+                        ? llvm::StringRef()
+                        : Field.take_front(EndOfName);
+  if (Banner.consumeInteger(10, Major) || !Banner.consume_front(".") ||
       Banner.consumeInteger(10, Minor) || !Banner.consume_front(".") ||
       Banner.consumeInteger(10, Patch))
     return {};
@@ -545,9 +611,13 @@ LinuxRelease linuxReleaseAt(const BinaryImage &Image, va_t Address) {
   const bool Common = Banner.consume_front("-android") &&
                       !Banner.consumeInteger(10, Android) &&
                       Banner.starts_with("-");
-  return {Linux510, Linux510 && Common && Android == 12,
+  return {Linux510,
+          Linux510 && Common && Android == 12,
           Common && Android == 13 && Major == 5 && (Minor == 10 || Minor == 15),
-          Major, Minor};
+          Major,
+          Minor,
+          Common ? Android : 0,
+          Name};
 }
 
 struct KVMHostService {
@@ -588,11 +658,7 @@ constexpr uint64_t KVMHostCallSlots = 1 << 16;
 
 llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
   Name.consume_front("__kvm_nvhe_");
-  const auto [Base, Suffix] = Name.rsplit('$');
-  if (!Base.empty() && Suffix.size() == 32 &&
-      llvm::all_of(Suffix, llvm::isHexDigit))
-    return Base;
-  return Name;
+  return linux_arm64::unhashedName(Name, '$');
 }
 
 constexpr unsigned RelaSize = 24;
@@ -819,8 +885,89 @@ relocateReplacementWord(uint32_t Word, const AArch64LinuxAlternative &Alt,
   return Word;
 }
 
+void coalescePatchRanges(PatchRanges &Storage) {
+  size_t Ranges = 0;
+  for (const auto &Span : Storage) {
+    if (Ranges && Span.first <= Storage[Ranges - 1].second)
+      Storage[Ranges - 1].second =
+          std::max(Storage[Ranges - 1].second, Span.second);
+    else
+      Storage[Ranges++] = Span;
+  }
+  Storage.resize(Ranges);
+}
+
+constexpr auto EarlierPatch = [](const auto &L, const auto &R) {
+  return L.first < R.first;
+};
+
+void mergePatchRanges(PatchRanges &Storage) {
+  // Linker tables contain long ordered runs. Equal starts always merge.
+  llvm::stable_sort(Storage, EarlierPatch);
+  coalescePatchRanges(Storage);
+}
+
+PatchRanges extendPatchRanges(const PatchRanges &Base, PatchRanges Extra) {
+  if (Extra.empty())
+    return Base;
+  mergePatchRanges(Extra);
+  if (Base.empty())
+    return Extra;
+  PatchRanges Result;
+  Result.reserve(Base.size() + Extra.size());
+  std::merge(Base.begin(), Base.end(), Extra.begin(), Extra.end(),
+             std::back_inserter(Result), EarlierPatch);
+  coalescePatchRanges(Result);
+  return Result;
+}
+
+linux_arm64::AlternativeExclusions PendingPatches::finish() {
+  mergePatchRanges(Gaps);
+  mergePatchRanges(Control);
+  if (TraceData)
+    mergePatchRanges(*TraceData);
+  auto Arguments = extendPatchRanges(Gaps, std::move(Callbacks));
+  auto Data = extendPatchRanges(Arguments, std::move(ThreadPointers));
+  return {std::move(Data), std::move(Control), std::move(Gaps),
+          std::move(Arguments), std::move(TraceData)};
+}
+
+// arm64 KVM rewrites the immediates in these sequences, or replaces
+// the address calculation by NOPs. Neither form branches. Match the
+// complete placeholder and the unique callback before using that fact
+// for control flow. Keep every byte out of register and value proofs.
+bool linearKVMCallback(const BinaryImage &Image,
+                       const linux_arm64::KernelSymbols &Symbols, va_t Callback,
+                       const uint8_t *Code, unsigned Size) {
+  const auto Matches = [&](const auto &Bound) {
+    return Bound.first == Callback && Bound.second >= 4 &&
+           fileBytes(Image, Callback, Bound.second, true);
+  };
+  const auto Word = [&](unsigned Index) {
+    return readLE<uint32_t>(Code + Index * 4);
+  };
+  const uint32_t Rd = Word(0) & 31;
+  if (Rd == 31)
+    return false;
+  if (Size == 20 && Matches(Symbols.MaskCallback)) {
+    // and xN,xN,#1; ror #1; add #0; add #0,lsl #12; ror #63
+    const uint32_t Pair = Rd | (Rd << 5);
+    const uint32_t Rotate = Pair | (Rd << 16);
+    return Word(0) == (0x92400000u | Pair) &&
+           Word(1) == (0x93c00400u | Rotate) &&
+           Word(2) == (0x91000000u | Pair) && Word(3) == (0x91400000u | Pair) &&
+           Word(4) == (0x93c0fc00u | Rotate);
+  }
+  // movz xN,#0; movk xN,#0,lsl #16 / #32 / #48
+  return Size == 16 && Matches(Symbols.CtrCallback) &&
+         Word(0) == (0xd2800000u | Rd) && Word(1) == (0xf2a00000u | Rd) &&
+         Word(2) == (0xf2c00000u | Rd) && Word(3) == (0xf2e00000u | Rd);
+}
+
 void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
-                      AArch64LinuxKernelMetadata &Metadata) {
+                      AArch64LinuxKernelMetadata &Metadata,
+                      PendingPatches *Excluded = nullptr,
+                      const linux_arm64::KernelSymbols *Symbols = nullptr) {
   auto &Alternatives = Metadata.Alternatives;
   const uint8_t *Records = fileBytes(Image, Start, Size);
   if ((Start & 3) || Size % RecordSize || Size > InvalidVA - Start ||
@@ -836,59 +983,119 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
   const auto [Callback, Extent] = Metadata.NopCallback;
   const bool HasNopCallback =
       Extent >= 4 && fileBytes(Image, Callback, Extent, true);
+  // A valid site can overwrite evidence even when no single selector
+  // describes it. Keep the range if a later conflict drops the record.
+  const auto ExcludeControl = [&](va_t Site, uint64_t Bytes) {
+    if (Excluded) {
+      Excluded->Control.emplace_back(Site, Site + Bytes);
+      Excluded->excludeData(Site, Site + Bytes);
+    }
+  };
   unsigned Unsupported = 0;
   for (size_t I = 0; I < Size; I += RecordSize) {
     const uint8_t *Record = Records + I;
     uint16_t Cap = readLE<uint16_t>(Record + 8);
     const uint8_t Bytes = Record[10];
     const bool PatchNop = Cap & kAArch64LinuxAlternativeCallback;
-    if (PatchNop) {
-      if (!HasNopCallback || Bytes != 4 || Record[11] != 0)
-        continue;
-      Cap &= ~kAArch64LinuxAlternativeCallback;
-    } else if (!Bytes || (Bytes & 3) || Record[11] != Bytes) {
+    if (!Bytes || (Bytes & 3))
       continue;
-    }
     const auto Site = relativeAddress(Start + I, readLE<int32_t>(Record));
-    const auto Replacement =
-        relativeAddress(Start + I + 4, readLE<int32_t>(Record + 4));
-    if (!Site || !Replacement || ((*Site | *Replacement) & 3) ||
-        Bytes > InvalidVA - std::max(*Site, *Replacement))
-      continue;
-    if (PatchNop && *Replacement != Callback)
+    if (!Site || (*Site & 3) || Bytes > InvalidVA - *Site)
       continue;
     const uint8_t *Old = fileBytes(Image, *Site, Bytes, true);
-    if (!Old || (*Site < *Replacement + Bytes && *Replacement < *Site + Bytes))
+    if (!Old)
       continue;
+    const auto Replacement =
+        relativeAddress(Start + I + 4, readLE<int32_t>(Record + 4));
+    const bool Separate =
+        Replacement && !(*Replacement & 3) &&
+        Bytes <= InvalidVA - *Replacement &&
+        (*Site >= *Replacement + Bytes || *Replacement >= *Site + Bytes);
     const uint32_t Original = readLE<uint32_t>(Old);
     const uint8_t *New = nullptr;
-    bool Nops = true;
+    bool Nops = true, LinearReplacement = false;
     if (PatchNop) {
       // cpus_have_cap() uses B -> NOP. The second displacement names
       // executable callback code, not bytes to copy into the patch site.
-      if (!branch::A64Branch.matches(Original))
+      // Other callbacks can overwrite whole instruction sequences. Keep
+      // their sites out of caller and ABI proofs even without a model.
+      if (Separate && Record[11] == 0 && Excluded && Symbols &&
+          linearKVMCallback(Image, *Symbols, *Replacement, Old, Bytes)) {
+        Excluded->excludeData(*Site, *Site + Bytes,
+                              PendingPatches::Patch::LinearCallback);
         continue;
+      }
+      if (!Separate || !HasNopCallback || *Replacement != Callback ||
+          Bytes != 4 || Record[11] != 0) {
+        ExcludeControl(*Site, Bytes);
+        continue;
+      }
+      if (!branch::A64Branch.matches(Original)) {
+        // DSB SY and NOP both preserve general registers and fall
+        // through. Leave the barrier visible in the stored image.
+        if (Original != 0xd5033f9fu) {
+          if (hasControlTransfer(Original))
+            ExcludeControl(*Site, Bytes);
+          else if (Excluded)
+            Excluded->excludeData(*Site, *Site + Bytes);
+        }
+        continue;
+      }
+      Cap &= ~kAArch64LinuxAlternativeCallback;
     } else {
+      if (!Separate || Record[11] != Bytes)
+        continue;
       New = fileBytes(Image, *Replacement, Bytes);
       if (!New)
         continue;
       // Storage is reserved even when neither arm changes control flow.
       Storage.emplace_back(*Replacement, *Replacement + Bytes);
       bool Controls = false;
+      LinearReplacement = !hasControlTransfer(Original);
       for (unsigned At = 0; At < Bytes; At += 4) {
         const uint32_t Installed = readLE<uint32_t>(New + At);
         Nops &= Installed == aarch64::kNop;
-        Controls |= hasControlTransfer(readLE<uint32_t>(Old + At)) ||
-                    hasControlTransfer(Installed);
+        const bool Transfer = hasControlTransfer(Installed);
+        LinearReplacement &= !Transfer;
+        Controls |= Transfer || hasControlTransfer(readLE<uint32_t>(Old + At));
       }
-      if (!Controls)
+      if (!Controls) {
+        // Even a straight-line alternative may change an argument or the
+        // access itself. The arm64 io.h LDR -> LDAR pair keeps both
+        // registers, the unsigned width and zero displacement. Only the
+        // ordering differs. This exception applies to the ABI proof only.
+        if (Excluded &&
+            !(Bytes == 4 && (Original & 0x3ffffc00u) == 0x39400000u &&
+              readLE<uint32_t>(New) ==
+                  ((Original & 0xc00003ffu) | 0x08dffc00u))) {
+          // MRS TPIDR_EL1 -> MRS TPIDR_EL2 with the same destination
+          // always falls through. Keep the data-flow exclusion.
+          const bool ThreadPointer =
+              Bytes == 4 && (Original & 0xffffffe0u) == 0xd538d080u &&
+              (Original & 31) != 31 &&
+              readLE<uint32_t>(New) == (0xd53cd040u | (Original & 31));
+          using Patch = PendingPatches::Patch;
+          // In the checked iterator only, rwonce.h may relax LDAR to
+          // LDAPR on ARM64_HAS_LDAPR. Require the same X registers.
+          const bool AcquireLoad =
+              Excluded->TraceData && Bytes == 4 &&
+              Cap == Excluded->AcquireCapability &&
+              (Original & 0xfffffc00u) == 0xc8dffc00u &&
+              readLE<uint32_t>(New) == ((Original & 0x3ffu) | 0xf8bfc000u);
+          Excluded->excludeData(*Site, *Site + Bytes,
+                                ThreadPointer ? Patch::ThreadPointer
+                                : AcquireLoad ? Patch::AcquireLoad
+                                              : Patch::Other);
+        }
         continue;
+      }
     }
     AArch64LinuxAlternative Alt{.Site = *Site,
                                 .Replacement = *Replacement,
                                 .Capability = Cap,
                                 .Size = Bytes,
-                                .ReplacementNops = Nops};
+                                .ReplacementNops = Nops,
+                                .LinearReplacement = LinearReplacement};
     const uint32_t Patched = Nops ? aarch64::kNop : readLE<uint32_t>(New);
     if (Bytes == 4 &&
         ((Original == aarch64::kNop && branch::A64Branch.matches(Patched)) ||
@@ -899,8 +1106,10 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
       const auto Target =
           Word ? branch::a64BranchTarget(*Word, *Site) : std::nullopt;
       if (!Target || *Target == Alt.continuation() ||
-          !fileBytes(Image, *Target, 4, true))
+          !fileBytes(Image, *Target, 4, true)) {
+        ExcludeControl(*Site, Bytes);
         continue;
+      }
       Alt.DirectTarget = *Target;
     } else {
       // A selector can guard a fallthrough instruction, a direct returning
@@ -914,6 +1123,7 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
           // A conditional call's ordinary continuation is shared with a NOP.
           (Call && (!Nops || Bytes != 4))) {
         ++Unsupported;
+        ExcludeControl(*Site, Bytes);
         continue;
       }
       if (Nops) {
@@ -930,6 +1140,7 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
       }
       if (Relocated.size() * sizeof(uint32_t) != Bytes) {
         ++Unsupported;
+        ExcludeControl(*Site, Bytes);
         continue;
       }
       Alt.CodeOffset = Metadata.ReplacementCode.size();
@@ -942,16 +1153,7 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
     }
     Alternatives.push_back(Alt);
   }
-  llvm::sort(Storage);
-  size_t Ranges = 0;
-  for (const auto &Span : Storage) {
-    if (Ranges && Span.first <= Storage[Ranges - 1].second)
-      Storage[Ranges - 1].second =
-          std::max(Storage[Ranges - 1].second, Span.second);
-    else
-      Storage[Ranges++] = Span;
-  }
-  Storage.resize(Ranges);
+  mergePatchRanges(Storage);
   if (Unsupported)
     Image.addLoadDiagnostic("linux.arm64.unsupported_alternatives_control",
                             std::to_string(Unsupported) +
@@ -983,7 +1185,12 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
     }
   }
   size_t I = 0;
-  llvm::erase_if(Alternatives, [&](const auto &) { return Owners[I++] != 1; });
+  llvm::erase_if(Alternatives, [&](const auto &Alt) {
+    if (Owners[I++] == 1)
+      return false;
+    ExcludeControl(Alt.Site, Alt.Size);
+    return true;
+  });
   // Distinct runtime copies cannot share one CFG address in replacement
   // storage. Single-word NOP selectors never decode storage as a CFG block.
   std::vector<size_t> ByStorage;
@@ -1016,8 +1223,12 @@ void readAlternatives(BinaryImage &Image, va_t Start, uint64_t Size,
                                                     Alt.continuation());
   }
   I = 0;
-  llvm::erase_if(Alternatives,
-                 [&](const auto &) { return SharedStorage[I++]; });
+  llvm::erase_if(Alternatives, [&](const auto &Alt) {
+    if (!SharedStorage[I++])
+      return false;
+    ExcludeControl(Alt.Site, Alt.Size);
+    return true;
+  });
 
   for (const auto &Alt : Alternatives) {
     if (Alt.DirectTarget != InvalidVA || Alt.ReplacementNops)
@@ -1156,11 +1367,15 @@ std::optional<uint64_t> userReturnWorkSize(const BinaryImage &Image,
 
 void publishAlternativeEntries(BinaryImage &Image,
                                const linux_arm64::KernelSymbols &Symbols,
-                               const AArch64LinuxKernelMetadata &Metadata) {
-  std::set<va_t> Published;
+                               const AArch64LinuxKernelMetadata &Metadata,
+                               size_t FirstRoutine) {
+  // A no-return label can be a patch owner without a source ABI. Keep
+  // just the symbol whose size is refined by the subsequent extent walk.
+  llvm::DenseSet<va_t> Published;
+  for (size_t I = FirstRoutine; I != Image.Symbols.size(); ++I)
+    Published.insert(Image.Symbols[I].Addr);
   const auto publish = [&](const Symbol &Sym) {
-    if (Metadata.RoutineABIs.contains(Sym.Addr) ||
-        Published.contains(Sym.Addr) || Metadata.isReplacementStorage(Sym.Addr))
+    if (Published.contains(Sym.Addr) || Metadata.isReplacementStorage(Sym.Addr))
       return;
     const auto *Bytes = fileBytes(Image, Sym.Addr, 4, true);
     if (!Bytes)
@@ -1435,6 +1650,51 @@ AArch64LinuxKernelMetadata::embeddedDataAt(va_t Address) const {
   return std::nullopt;
 }
 
+llvm::StringRef
+AArch64LinuxKernelMetadata::formatString(const BinaryImage &Image, va_t Target,
+                                         unsigned Argument, va_t Addr) const {
+  const auto It = RoutineABIs.find(Target);
+  const unsigned Prefix =
+      It == RoutineABIs.end() ? 0 : aarch64LinuxFormatPrefix(It->second);
+  if (!Prefix || Argument != Prefix - 1 || !Image.BytePatchRanges.empty() ||
+      Image.IsRelocatable || Image.Format != BinaryFormat::COFF ||
+      Image.Arch != Arch::AArch64)
+    return {};
+
+  // EFI .text holds the kernel's string pool too. A pair of kallsyms
+  // labels bounds storage, not an individual string. Only this parameter
+  // proves a read through its terminator and no use of the other bytes.
+  const auto *Seg = Image.getSegmentFor(Addr);
+  if (!Seg || !Seg->isReadable() || Seg->isWritable() ||
+      Addr - Seg->VA >= Seg->Data.size())
+    return {};
+  const size_t Offset = Addr - Seg->VA;
+  uint64_t Room =
+      std::min<uint64_t>(limits::kMaxStringScanLen, Seg->Data.size() - Offset);
+  const auto Span = embeddedDataAt(Addr);
+  const bool ReadOnly =
+      ReadOnlyData.first <= Addr && Addr < ReadOnlyData.second;
+  if (!Span && !ReadOnly)
+    return {};
+  if (Span)
+    Room = std::min(Room, Span->second - (Addr - Span->first));
+  if (ReadOnly)
+    Room = std::min(Room, ReadOnlyData.second - Addr);
+
+  const auto Bytes = llvm::toStringRef(Seg->Data).substr(Offset, Room);
+  const size_t N = Bytes.find('\0');
+  if (!N || N == llvm::StringRef::npos || N + 1 > InvalidVA - Addr ||
+      !Image.readOnlyAfterRelocations(Addr, N + 1) ||
+      overlapsRuntimeCallablePointerSlot(Image, Addr, N + 1) ||
+      hasRelocationProvenanceIn(Image, Addr > 7 ? Addr - 7 : 0, Addr + N + 1))
+    return {};
+  const auto Text = Bytes.take_front(N);
+  for (unsigned char C : Text)
+    if ((C < 32 || C > 126) && C != '\n' && C != '\r' && C != '\t')
+      return {};
+  return Text;
+}
+
 bool AArch64LinuxKernelMetadata::supportsTextLabel(va_t Address,
                                                    llvm::StringRef Name,
                                                    uint64_t Length) const {
@@ -1446,9 +1706,33 @@ bool AArch64LinuxKernelMetadata::supportsTextLabel(va_t Address,
                                      Length, Name);
 }
 
+bool AArch64LinuxKernelMetadata::isNoReturnTextLabel(
+    va_t Address, llvm::StringRef Name) const {
+  if (!libc::isLinuxKernelNoReturnName(Name))
+    return false;
+  // An exact public definition keeps its termination contract when an
+  // alias shares its address. A private homonym at another address does not.
+  if (!EmbeddedTextNames ||
+      libc::isLinuxKernelNoReturnName(Name, /*GlobalText=*/false))
+    return true;
+  const auto It = llvm::lower_bound(EmbeddedTextStarts, Address);
+  return It != EmbeddedTextStarts.end() && *It == Address &&
+         EmbeddedTextNames->anyName(
+             It - EmbeddedTextStarts.begin(),
+             [&](llvm::StringRef Label, bool Global) {
+               return Global && Label == Name;
+             },
+             /*RequireUniqueGlobal=*/false);
+}
+
 bool AArch64LinuxKernelMetadata::hasEmbeddedTextStart(va_t Address) const {
   return std::binary_search(EmbeddedTextStarts.begin(),
                             EmbeddedTextStarts.end(), Address);
+}
+
+bool AArch64LinuxKernelMetadata::hasEmbeddedFunctionStart(va_t Address) const {
+  return std::binary_search(EmbeddedFunctionStarts.begin(),
+                            EmbeddedFunctionStarts.end(), Address);
 }
 
 bool AArch64LinuxKernelMetadata::isFatalBugAt(va_t Address,
@@ -1457,6 +1741,15 @@ bool AArch64LinuxKernelMetadata::isFatalBugAt(va_t Address,
                             Address) &&
          (Image.BytePatchRanges.empty() ||
           !Image.hasBytePatchIn(BugTableStart, BugTableSize));
+}
+
+bool AArch64LinuxKernelMetadata::isWarningAt(va_t Address,
+                                             const BinaryImage &Image) const {
+  return std::binary_search(WarningSites.begin(), WarningSites.end(),
+                            Address) &&
+         (Image.BytePatchRanges.empty() ||
+          (!Image.hasBytePatchIn(BugTableStart, BugTableSize) &&
+           !Image.hasBytePatchIn(Address, 4)));
 }
 
 std::optional<std::vector<AArch64LinuxPhysicalPatch>>
@@ -1646,6 +1939,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
                                          llvm::ArrayRef<uint8_t> ImageBytes,
                                          const KernelSymbols *Symbols) {
   AArch64LinuxKernelMetadata Metadata;
+  PendingPatches Excluded;
+  std::optional<size_t> FirstAlternativeSymbol;
   LinuxRelease Release;
   // Linker assignments can inherit the preceding section's type. They
   // establish a single address, not the contents of a loadable segment.
@@ -1980,11 +2275,30 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     if (!Relas.empty())
       Metadata.BootRelocations = {*Symbols->RelaStart, Relas.size()};
     Metadata.NopCallback = Symbols->NopCallback;
+    // ARM64_HAS_LDAPR moved between arm64 capability tables.
+    // Only the checked LDAR to LDAPR load with unchanged registers is
+    // eligible. Other branches use the full data exclusions.
+    if (Symbols->HasBTFLabel && Release.Major == 5) {
+      if (Release.Android == 13 && Release.Minor == 10)
+        Excluded.AcquireCapability = 59;
+      else if (Release.Android == 13 && Release.Minor == 15)
+        Excluded.AcquireCapability = 20;
+      else if (Release.Android == 14 && Release.Minor == 15)
+        Excluded.AcquireCapability = 23;
+    }
+#if defined(NEVERD_ANDROID12_GKI_BUILD)
+    if (Release.Android12 && !Symbols->HasBTFLabel)
+      Excluded.AcquireCapability = 59;
+#endif
+    if (Excluded.AcquireCapability)
+      Excluded.TraceData.emplace();
+    // Unmodelled patches can invalidate extent evidence even without BTF.
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
-        *Symbols->Alternatives < *Symbols->AlternativesEnd)
+        *Symbols->Alternatives < *Symbols->AlternativesEnd) {
       readAlternatives(Image, *Symbols->Alternatives,
                        *Symbols->AlternativesEnd - *Symbols->Alternatives,
-                       Metadata);
+                       Metadata, &Excluded, &*Symbols);
+    }
     if (Symbols->BugTable && Symbols->BugTableEnd)
       readBugTable(Image, *Symbols->BugTable, *Symbols->BugTableEnd, Metadata,
                    false, Symbols->LinkText);
@@ -1992,7 +2306,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       readTextOnlyBugTable(Image, ImageBytes, Metadata);
     if (Symbols->JumpTable && Symbols->JumpTableEnd)
       readJumpTable(Image, *Symbols->JumpTable, *Symbols->JumpTableEnd,
-                    Metadata);
+                    Metadata, &Excluded);
+    const size_t FirstRoutine = Image.Symbols.size();
     for (const auto &Routine : Symbols->Routines) {
       uint64_t Size = kernelTextSize(Metadata, Routine.Entry, Routine.Size);
       if (Symbols->KVMExStart && Symbols->KVMExEnd &&
@@ -2025,7 +2340,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         Image.addSymbol(Routine.Name, Routine.Entry, Size, true);
     }
     publishUserReturnWork();
-    publishAlternativeEntries(Image, *Symbols, Metadata);
+    FirstAlternativeSymbol = Image.Symbols.size();
+    publishAlternativeEntries(Image, *Symbols, Metadata, FirstRoutine);
     for (const auto &Part : Symbols->ColdParts)
       if (const auto Exit = linearColdExit(Image, Part))
         if (const auto Owner = Symbols->textSymbolAtOrBefore(*Exit);
@@ -2088,6 +2404,12 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         Chosen && knownABI(*Chosen) &&
         (*Chosen != AArch64LinuxRoutineABI::UserReturnWork || *Chosen == ABI))
       ABI = Release.signature(*Chosen);
+  // The general pass preserves these specialized entries. Resolve their
+  // shared spellings before appending the rest of the kernel symbol table.
+  if (Symbols && Metadata.EmbeddedTextNames)
+    linux_arm64::publishEmbeddedFunctions(Image, *Symbols, Metadata,
+                                          Excluded.finish(), Release.guestSVE(),
+                                          Release.Name, FirstAlternativeSymbol);
   // The stored bytes become code only when copied to a selected patch site.
   // An executable output section alone does not give them function entries.
   for (const auto &[Start, End] : Metadata.ReplacementRanges) {
@@ -2100,7 +2422,8 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       Metadata.UnnamedHypROData.second || Metadata.TableSize ||
       !Metadata.RoutineABIs.empty() || !Metadata.KVMHostCalls.empty() ||
       !Metadata.EmbeddedData.empty() || !Metadata.EmbeddedTextStarts.empty() ||
-      !Metadata.FatalBugSites.empty() || !Metadata.JumpLabels.empty())
+      !Metadata.FatalBugSites.empty() || !Metadata.WarningSites.empty() ||
+      !Metadata.JumpLabels.empty())
     Image.AArch64LinuxKernel =
         std::make_shared<const AArch64LinuxKernelMetadata>(std::move(Metadata));
 }

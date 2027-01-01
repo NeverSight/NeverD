@@ -1280,34 +1280,6 @@ Value ValueGraph::assumed(Value V, Value Cond, bool Holds, unsigned &Budget) {
   return operation(N.Opcode, N.Size, A, B, C);
 }
 
-Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
-  // The sign of a difference against the signed borrow of its operands is
-  // their signed order: SF != OF is Left < Right, SF == OF is Right <= Left.
-  auto SignedOrder = [&](Value Sign, Value Borrow, Value &Left, Value &Right) {
-    const ValueNode S = Nodes[Sign], O = Nodes[Borrow];
-    if (S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_SLESS ||
-        O.Kind != ValueKind::Operation || O.Opcode != NdOp::INT_SBOR)
-      return false;
-    const std::optional<uint64_t> Zero = asConstant(S.B);
-    if (!Zero || *Zero != 0 || Nodes[O.A].Size != Nodes[S.A].Size ||
-        Nodes[O.B].Size != Nodes[S.A].Size)
-      return false;
-    // The sign is that of the borrow's own operands' difference, however
-    // the difference came to be written.
-    if (operation(NdOp::INT_SUB, Nodes[S.A].Size, O.A, O.B) != S.A)
-      return false;
-    Left = O.A;
-    Right = O.B;
-    return true;
-  };
-  Value Left = NoValue, Right = NoValue;
-  if (SignedOrder(A, B, Left, Right) || SignedOrder(B, A, Left, Right))
-    return Opcode == NdOp::INT_NOTEQUAL
-               ? operation(NdOp::INT_SLESS, 1, Left, Right)
-               : operation(NdOp::INT_SLESSEQUAL, 1, Right, Left);
-  return NoValue;
-}
-
 /// A mask selecting exactly one side of a rotation keeps that shift.
 /// In particular, clearing the low word after a swap leaves the original
 /// low word shifted up, even if the low word is later written again.
@@ -1367,6 +1339,132 @@ static bool isTruthValue(const ValueNode &N) {
 }
 
 bool ValueGraph::isTruth(Value V) const { return isTruthValue(Nodes[V]); }
+
+Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
+  // The sign of a difference against the signed borrow of its operands is
+  // their signed order: SF != OF is Left < Right, SF == OF is Right <= Left.
+  auto SignedOrder = [&](Value Sign, Value Borrow, Value &Left, Value &Right) {
+    const ValueNode S = Nodes[Sign], O = Nodes[Borrow];
+    if (S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_SLESS ||
+        O.Kind != ValueKind::Operation || O.Opcode != NdOp::INT_SBOR)
+      return false;
+    const std::optional<uint64_t> Zero = asConstant(S.B);
+    if (!Zero || *Zero != 0 || Nodes[S.B].Aux != NotAddress ||
+        Nodes[O.A].Size != Nodes[S.A].Size ||
+        Nodes[O.B].Size != Nodes[S.A].Size)
+      return false;
+    // The sign is that of the borrow's own operands' difference, however
+    // the difference came to be written.
+    if (operation(NdOp::INT_SUB, Nodes[S.A].Size, O.A, O.B) != S.A)
+      return false;
+    Left = O.A;
+    Right = O.B;
+    return true;
+  };
+  Value Left = NoValue, Right = NoValue;
+  const auto Matches = [&](Value X, Value Y) {
+    return SignedOrder(X, Y, Left, Right) || SignedOrder(Y, X, Left, Right);
+  };
+  const auto Order = [&] {
+    return Opcode == NdOp::INT_NOTEQUAL
+               ? operation(NdOp::INT_SLESS, 1, Left, Right)
+               : operation(NdOp::INT_SLESSEQUAL, 1, Right, Left);
+  };
+  if (Matches(A, B))
+    return Order();
+
+  // A conditional compare chooses the sign and overflow together. A
+  // fallback bit of 0 gives guard && flag, a 1 gives !guard || flag.
+  // Recover the order only when both flags select the same subtraction
+  // under the same condition. Their fallback bits need not be equal.
+  const auto Guarded = [&](Value V) {
+    return (isOperation(V, NdOp::BOOL_AND) || isOperation(V, NdOp::BOOL_OR)) &&
+           Nodes[V].Size == 1 && isTruthValue(Nodes[Nodes[V].A]);
+  };
+  if (!Guarded(A) || !Guarded(B))
+    return NoValue;
+  const ValueNode X = Nodes[A], Y = Nodes[B];
+  if (!Matches(X.B, Y.B))
+    return NoValue;
+  const auto Guard = [&](const ValueNode &N) {
+    return N.Opcode == NdOp::BOOL_AND ? N.A : operation(NdOp::BOOL_NOT, 1, N.A);
+  };
+  const Value Cond = Guard(X);
+  if (Cond != Guard(Y))
+    return NoValue;
+  const bool Fallback = (Opcode == NdOp::INT_EQUAL) == (X.Opcode == Y.Opcode);
+  return operation(NdOp::SELECT, 1, Cond, Order(), constant(Fallback, 1));
+}
+
+std::optional<uint64_t> ValueGraph::packedComparisonMask(Value V) const {
+  // A compare can set bit zero. Track possible one bits, not just a
+  // numerical upper bound: the latter cannot be combined with OR.
+  unsigned Remaining = fast::limits::kMaxGuardSteps;
+  const auto Visit = [&](const auto &Self, Value Part,
+                         unsigned Depth) -> std::optional<uint64_t> {
+    if (!Part || !Remaining || Depth > fast::limits::kMaxGuardExpressionDepth)
+      return std::nullopt;
+    --Remaining;
+    const ValueNode &N = Nodes[Part];
+    if (N.Kind != ValueKind::Operation || !N.Size || N.Size > 8 || !N.A)
+      return std::nullopt;
+    if (isTruthValue(N))
+      return 1;
+    const unsigned Width = N.Size * 8u;
+    const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(Width);
+    const auto Of = [&](Value Input) { return Self(Self, Input, Depth + 1); };
+    const auto Literal = [&](Value Input) -> std::optional<uint64_t> {
+      if (Input && Nodes[Input].Aux == NotAddress)
+        return asConstant(Input);
+      return std::nullopt;
+    };
+    switch (N.Opcode) {
+    case NdOp::INT_ZEXT:
+      return Of(N.A);
+    case NdOp::SUBBYTES:
+      if (Literal(N.B) == 0)
+        if (const auto Bits = Of(N.A))
+          return *Bits & Mask;
+      break;
+    case NdOp::INT_AND:
+    case NdOp::INT_LEFT:
+    case NdOp::INT_RIGHT:
+      if (const auto Count = Literal(N.B)) {
+        const auto Bits = Of(N.A);
+        if (!Bits)
+          break;
+        if (N.Opcode == NdOp::INT_AND)
+          return *Bits & *Count;
+        if (*Count < Width)
+          return N.Opcode == NdOp::INT_LEFT ? (*Bits << *Count) & Mask
+                                            : *Bits >> *Count;
+      }
+      break;
+    case NdOp::INT_OR:
+      if (const auto Left = Of(N.A))
+        if (const auto Right = Of(N.B))
+          return *Left | *Right;
+      break;
+    case NdOp::SELECT:
+      // CINC chooses between a value and that value plus one. Only
+      // an empty low bit makes the increment a one-bit insertion.
+      for (const auto Arm : {N.B, N.C}) {
+        const Value Other = Arm == N.B ? N.C : N.B;
+        if (!Arm || !Other || !isOperation(Arm, NdOp::INT_ADD))
+          continue;
+        const ValueNode &Sum = Nodes[Arm];
+        if (Sum.A == Other && Literal(Sum.B) == 1 && Sum.Size == N.Size)
+          if (const auto Bits = Of(Other); Bits && !(*Bits & 1))
+            return *Bits | 1;
+      }
+      break;
+    default:
+      break;
+    }
+    return std::nullopt;
+  };
+  return Visit(Visit, V, 0);
+}
 
 unsigned ValueGraph::knownTrailingZeros(Value V, unsigned Depth) const {
   const ValueNode &N = Nodes[V];
@@ -2196,10 +2294,23 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     break;
 
   case NdOp::INT_CARRY:
+    // At width W, adding a nonzero immediate K carries precisely from
+    // 2^W - K onwards. An image address is not a fixed threshold.
+    if (Size == 1 && B && ASize == Nodes[B].Size && ASize <= 8 &&
+        KA.has_value() != KB.has_value()) {
+      const Value K = KA ? A : B;
+      if (Nodes[K].Aux != NotAddress)
+        break;
+      if (uint64_t Bits = constantBits(K))
+        return operation(NdOp::INT_LESSEQUAL, 1, constant(-Bits, ASize),
+                         KA ? B : A);
+      return constant(0, 1);
+    }
+    [[fallthrough]];
   case NdOp::INT_SOVF:
   case NdOp::INT_SBOR:
     // Adding or subtracting zero neither carries nor overflows.
-    if (KB && *KB == 0 && Size == 1)
+    if (KB && *KB == 0 && Size == 1 && Nodes[B].Aux == NotAddress)
       return constant(0, 1);
     break;
 

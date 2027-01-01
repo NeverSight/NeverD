@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../FuncDetectorDetail.h"
+#include "AArch64EntryMasks.h"
 
 #include "neverd/decode/AArch64/AArch64FastClassify.h"
 #include "neverd/ir/Limits.h"
@@ -23,6 +24,7 @@
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -33,6 +35,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace neverd {
 namespace func_detect_detail {
@@ -96,6 +99,24 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
   const auto Marker = wordAt(Img, Addr);
   if (!Marker || !isFunctionEntryMarkerWordAArch64(*Marker))
     return false;
+  // A shrink-wrapped PAC or frame push can follow a conditional fast
+  // exit. Never borrow a terminator from *before* the enclosing text
+  // label as evidence for that interior marker. A genuine terminator
+  // after the label still works in regions omitted from kallsyms.
+  if (const auto *Kernel = Img.AArch64LinuxKernel.get()) {
+    if (Img.BytePatchRanges.empty() &&
+        llvm::binary_search(Kernel->EmbeddedSwitchMarkers, Addr))
+      return false;
+    const auto &Starts = Kernel->EmbeddedTextStarts;
+    const auto It = llvm::lower_bound(Starts, Addr);
+    // A lone marker falls straight into the next label. It cannot by
+    // itself establish a separate body in an otherwise unlabelled gap.
+    // Direct call targets and named entries have independent evidence.
+    if (It != Starts.end() && *It - Addr == 4)
+      return false;
+    if (It != Starts.begin() && (It == Starts.end() || *It != Addr))
+      LastConditionalTarget = std::max(LastConditionalTarget, *std::prev(It));
+  }
   // Any terminator after the last incoming branch suffices. Check the cheap
   // instruction boundaries before proving that a preceding call cannot
   // return. A previous prologue closes this marker's search window.
@@ -155,6 +176,54 @@ va_t aarch64KernelMarkerStart(const BinaryImage &Img, va_t Addr) {
   return Start;
 }
 
+// The exception trampoline links to a label in its own vector.
+// The link points at a self-loop and the continuation reads TTBR1_EL1
+// into x30. Only ignore this BL as evidence for a separate entry.
+struct VectorPatches {
+  va_t Base = InvalidVA;
+  std::optional<std::vector<AArch64LinuxPhysicalPatch>> Sites;
+};
+
+static bool isVectorLink(const BinaryImage &Img, va_t At, VectorPatches &Seen) {
+  const auto *Kernel = Img.AArch64LinuxKernel.get();
+  if (!Kernel || Img.IsRelocatable || !Img.BytePatchRanges.empty() ||
+      (Img.Format != BinaryFormat::Raw && Img.Format != BinaryFormat::COFF))
+    return false;
+  const auto *Code = Img.readVA(At, 16);
+  if (!Code || readLE<uint32_t>(Code + 4) != 0x14000000u ||
+      readLE<uint32_t>(Code + 8) != 0xd538203eu ||
+      readLE<uint32_t>(Code + 12) != 0x91400bdeu)
+    return false;
+  const auto &Starts = Kernel->EmbeddedTextStarts;
+  const auto End = llvm::upper_bound(Starts, At);
+  if (End == Starts.begin() || End == Starts.end() || *End - At < 16)
+    return false;
+  const auto Base = *std::prev(End);
+  const auto Length = At + 16 - Base;
+  if (!Kernel->supportsTextLabel(Base, "tramp_vectors", Length) ||
+      !Kernel->supportsTextLabel(Base, "__entry_tramp_text_start", Length))
+    return false;
+  // The control-flow index omits patches to system and arithmetic
+  // instructions. Read the physical records once per vector table in
+  // this scan and check all four instructions, including the ADD.
+  if (Seen.Base != Base) {
+    Seen.Base = Base;
+    Seen.Sites = aarch64LinuxPhysicalPatches(Img, Base, *End);
+  }
+  if (!Seen.Sites || llvm::any_of(*Seen.Sites, [&](const auto &Patch) {
+        return Patch.Site < At + 16 && Patch.Site + Patch.Size > At;
+      }))
+    return false;
+  const auto &Keys = Kernel->JumpLabels;
+  const auto Key = llvm::lower_bound(
+      Keys, At, [](const auto &K, va_t PC) { return K.Site < PC; });
+  const auto Data = Img.DataInCode.lower_bound(At);
+  return (Key == Keys.end() || Key->Site >= At + 16) &&
+         (Data == Img.DataInCode.end() || *Data >= At + 16) &&
+         Img.hasExecutableCodeOwnerRange(At, 16) &&
+         !Img.hasUnappliedCodeRelocation(At, 16);
+}
+
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
                              va_t Start, va_t End, AArch64EntryScan &Entries,
                              const Cancellation *Control) {
@@ -187,40 +256,136 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     return DataPage;
   };
 
+  // Forward branches usually land in the same scan range. Accumulate
+  // each group locally before merging it once into the worker's map.
+  // An edge can cross a worker boundary or the end of the mapping.
+  constexpr va_t WordBytes = branch::A64InstructionBytes;
+  constexpr va_t GroupBytes = WordBytes * TargetGroupWords;
+  const va_t First = Cur / GroupBytes;
+  std::vector<uint64_t> Pending;
+  if (Img.AArch64LinuxKernel && Cur < End)
+    Pending.resize(std::min<va_t>(DataSize, End - Cur) / GroupBytes + 1);
+  const auto Record = [&](va_t Target) {
+    const auto I = Target / GroupBytes - First;
+    if (I < Pending.size())
+      Pending[I] |= uint64_t{1} << (Target / WordBytes % TargetGroupWords);
+    else
+      Entries.recordConditionalTarget(Target);
+  };
+
+  const auto Owned = [&](va_t At) {
+    return Ownership.contains(At, WordBytes) ||
+           Img.hasExecutableCodeOwnerRange(At, WordBytes);
+  };
+  VectorPatches Vectors;
+  const auto Call = [&](va_t At, uint32_t Word) {
+    if (Word == 0x94000002u && isVectorLink(Img, At, Vectors))
+      return;
+    const va_t Target = a64fast::directCallTarget(Word, At);
+    if (Target != InvalidVA && !Entries.DirectTargets.contains(Target) &&
+        Owned(At) &&
+        (Ownership.contains(Target, 1) ||
+         Img.hasExecutableCodeOwnerAt(Target)) &&
+        !(MayHoldData && InDataPage(At)))
+      Entries.DirectTargets.insert(Target);
+  };
+  const auto Forward = [&](va_t At, int64_t Disp) {
+    if (Disp > 0 && static_cast<uint64_t>(Disp) <= InvalidVA - At && Owned(At))
+      Record(At + Disp);
+  };
+  const auto Marker = [&](va_t At, uint32_t Word) {
+    // An unindexed frame save needs an adjacent link return. Direct calls
+    // and BTI/PAC markers keep their independent evidence in either scan.
+    if (Owned(At) &&
+        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, At) ||
+         followsLinkReturn(Img, At)))
+      Entries.EntryCandidates.push_back(At);
+  };
+
+  // Data and instruction addresses advance together through a scan.
+  // Filter KCFI preambles even when their bits encode a call or branch.
+  const auto DataEnd = Img.DataInCode.end();
+  auto NextData = Img.AArch64LinuxKernel && Img.BytePatchRanges.empty()
+                      ? Img.DataInCode.lower_bound(Cur)
+                      : DataEnd;
+  // Classify only complete, mapped groups. Keep each collection in
+  // address order and let the scalar loop handle a short tail.
+  if (!Pending.empty() && Cur >= Seg->VA && Cur - Seg->VA < DataSize) {
+    const size_t Offset = Cur - Seg->VA;
+    llvm::ArrayRef<uint8_t> Bytes(Data + Offset,
+                                  std::min<va_t>(End - Cur, DataSize - Offset));
+    AArch64EntryMasks Masks;
+    constexpr size_t GroupSize = AArch64EntryMasks::Words * WordBytes;
+    while (Bytes.size() >= GroupSize) {
+      const size_t Count = scanAArch64EntryMasks(Bytes, Masks);
+      if (!Count)
+        break;
+      for (size_t B = 0; B < Count; ++B) {
+        // Check once per word before publishing this group's hits to
+        // the worker. Cancellation discards the entire worker result.
+        if (Control)
+          for (size_t I = 0; I != AArch64EntryMasks::Words; ++I)
+            Control->check();
+        const auto Group = Cur + B * GroupSize;
+        while (NextData != DataEnd && *NextData < Group + GroupSize) {
+          const auto I = (*NextData++ - Group) / WordBytes;
+          const auto Keep = ~(uint64_t{1} << I);
+          Masks.Calls[B] &= Keep;
+          Masks.Forward[B] &= Keep;
+          Masks.Markers[B] &= Keep;
+        }
+        const auto ForEach = [&](uint64_t Bits, auto Visit) {
+          for (; Bits; Bits &= Bits - 1)
+            Visit(B * GroupSize + std::countr_zero(Bits) * WordBytes);
+        };
+        ForEach(Masks.Calls[B], [&](size_t I) {
+          Call(Cur + I, readLE<uint32_t>(Bytes.data() + I));
+        });
+        ForEach(Masks.Forward[B], [&](size_t I) {
+          const auto Word = readLE<uint32_t>(Bytes.data() + I);
+          if (const auto Disp = branch::a64ConditionalBranchDisplacement(Word))
+            Forward(Cur + I, *Disp);
+        });
+        ForEach(Masks.Markers[B], [&](size_t I) {
+          Marker(Cur + I, readLE<uint32_t>(Bytes.data() + I));
+        });
+      }
+      Cur += Count * GroupSize;
+      Bytes = Bytes.drop_front(Count * GroupSize);
+    }
+  }
+
   for (; Cur <= End && End - Cur >= 4; Cur += 4) {
     func_detect_detail::checkCancellation(Control);
     size_t Off = static_cast<size_t>(Cur - Seg->VA);
     if (Off + 4 > DataSize)
       break;
-    const uint32_t Word = readLE<uint32_t>(Data + Off);
-    const va_t Tgt = a64fast::directCallTarget(Word, Cur);
-    const auto Displacement = branch::a64ConditionalBranchDisplacement(Word);
-    const bool Forward =
-        Displacement && *Displacement > 0 &&
-        static_cast<uint64_t>(*Displacement) <= InvalidVA - Cur;
-    const bool Marker = isFunctionEntryMarkerWordAArch64(Word);
-    // Only these words contribute entry evidence. Check the ownership of
-    // every contributing instruction, including all four bytes of a marker.
-    if ((Tgt == InvalidVA && !Forward && !Marker) ||
-        (!Ownership.contains(Cur, 4) &&
-         !Img.hasExecutableCodeOwnerRange(Cur, 4)))
+    if (NextData != DataEnd && *NextData < Cur + WordBytes) {
+      do {
+        ++NextData;
+      } while (NextData != DataEnd && *NextData < Cur + WordBytes);
       continue;
-    if (Tgt != InvalidVA && !Entries.DirectTargets.contains(Tgt) &&
-        (Ownership.contains(Tgt, 1) || Img.hasExecutableCodeOwnerAt(Tgt)) &&
-        !(MayHoldData && InDataPage(Cur)))
-      Entries.DirectTargets.insert(Tgt);
-    // Targets from every scan chunk participate before any marker is
-    // admitted, including branches into filler before a distant prologue.
-    if (Forward)
-      Entries.recordConditionalTarget(Cur + *Displacement);
-    // A frame save after zero padding is the same weak evidence the
-    // loader checked. Do not reintroduce a rejected interior prologue.
-    // Keep independent BL targets above and BTI/PAC markers here.
-    if (Marker &&
-        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur) ||
-         followsLinkReturn(Img, Cur)))
-      Entries.EntryCandidates.push_back(Cur);
+    }
+    const uint32_t Word = readLE<uint32_t>(Data + Off);
+    // BL, conditional branches, PAC and BTI share the branch/system
+    // class. A frame push is the only other possible entry marker.
+    if (!aarch64::isBranchOrSystem(Word) && !isAArch64FramePushWord(Word))
+      continue;
+    if (branch::A64BranchLink.matches(Word))
+      Call(Cur, Word);
+    else if (const auto Disp = branch::a64ConditionalBranchDisplacement(Word))
+      Forward(Cur, *Disp);
+    else if (isFunctionEntryMarkerWordAArch64(Word))
+      Marker(Cur, Word);
   }
+
+  if (Pending.empty())
+    return;
+  const auto Count = llvm::count_if(Pending, [](uint64_t M) { return M != 0; });
+  Entries.ConditionalTargets.reserve(Entries.ConditionalTargets.size() + Count);
+  for (size_t I = 0; I < Pending.size(); ++I)
+    if (Pending[I])
+      Entries.ConditionalTargets[First + I] |= Pending[I];
 }
 
 } // namespace func_detect_detail

@@ -13,6 +13,7 @@
 #include "MainWindow.h"
 #include "SingleLineText.h"
 
+#include <QAbstractButton>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -60,6 +61,20 @@ bool writeLayouts(const QString &desktop, const QJsonObject &layouts) {
   return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
          file.commit();
 }
+
+bool confirmLayoutChange(QWidget *parent, const QString &title,
+                         const QString &question) {
+  QMessageBox box(QMessageBox::Question, title, {},
+                  QMessageBox::Yes | QMessageBox::Cancel, parent);
+  // The workbench draws its own title even where native alerts omit it.
+  box.QWidget::setWindowTitle(title);
+  box.setTextFormat(Qt::PlainText);
+  box.setText(question);
+  box.button(QMessageBox::Yes)->setText(title);
+  box.setDefaultButton(QMessageBox::Cancel);
+  box.setEscapeButton(QMessageBox::Cancel);
+  return box.exec() == QMessageBox::Yes;
+}
 } // namespace
 
 void MainWindow::populateWorkspaceMenu(QMenu *menu, QAction *before) {
@@ -67,11 +82,17 @@ void MainWindow::populateWorkspaceMenu(QMenu *menu, QAction *before) {
   auto *remove = actions_.menu(QStringLiteral("LayoutDelete"));
   rename->clear();
   remove->clear();
-  for (auto *item : menu->actions())
+  for (auto *list : {menu, rename, remove})
+    list->setToolTipsVisible(true);
+  for (auto *item : menu->actions()) {
     if (item->property("workspace").toBool()) {
       menu->removeAction(item);
       item->deleteLater();
+    } else if (item->shortcuts().isEmpty() && !item->statusTip().isEmpty()) {
+      // Explain the built-in commands instead of repeating their titles.
+      item->setToolTip(item->statusTip());
     }
+  }
   for (auto id : {ActionId::WindowsLayoutReading, ActionId::WindowsLayoutTypes,
                   ActionId::WindowsLayoutCompare}) {
     auto *item = actions_.action(id);
@@ -99,11 +120,13 @@ void MainWindow::populateWorkspaceMenu(QMenu *menu, QAction *before) {
                                                              QLatin1Char(' '));
     auto label = menu->fontMetrics().elidedText(
         full, Qt::ElideMiddle, ::neverd::limits::gui_config::kMenuLabelWidth);
+    const bool elided = label != full;
     label.replace(QLatin1Char('&'), QStringLiteral("&&"));
     const auto makeItem = [&](QMenu *parent) {
       auto *item = new QAction(glyph, label, parent);
       item->setData(name);
-      item->setToolTip(Qt::convertFromPlainText(full));
+      if (elided)
+        item->setToolTip(Qt::convertFromPlainText(full));
       item->setStatusTip(full);
       parent->insertAction(parent == menu ? before : nullptr, item);
       return item;
@@ -155,11 +178,8 @@ void MainWindow::saveWorkspaceAs(const QString &rename) {
                            tr("A layout with this name already exists."));
       return;
     }
-    if (QMessageBox::question(
-            commandWindow(), title,
-            Qt::convertFromPlainText(tr("Replace layout “%1”?").arg(name)),
-            QMessageBox::Yes | QMessageBox::Cancel,
-            QMessageBox::Cancel) != QMessageBox::Yes)
+    if (!confirmLayoutChange(commandWindow(), title,
+                             tr("Replace layout “%1”?").arg(name)))
       return;
   }
   if (rename.isEmpty()) {
@@ -181,11 +201,8 @@ void MainWindow::saveWorkspaceAs(const QString &rename) {
 
 void MainWindow::deleteWorkspace(const QString &name) {
   const auto title = actions_.menu(QStringLiteral("LayoutDelete"))->title();
-  if (QMessageBox::question(
-          commandWindow(), title,
-          Qt::convertFromPlainText(tr("Delete layout “%1”?").arg(name)),
-          QMessageBox::Yes | QMessageBox::Cancel,
-          QMessageBox::Cancel) != QMessageBox::Yes)
+  if (!confirmLayoutChange(commandWindow(), title,
+                           tr("Delete layout “%1”?").arg(name)))
     return;
   auto layouts = readLayouts(layoutPath());
   if (!layouts) {

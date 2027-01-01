@@ -114,8 +114,15 @@ void recoverRegistrationCallbackRanges(ExceptionFunction &F,
       for (va_t Callback : Callbacks)
         if (Chunk.contains(Callback))
           Roots.push_back(Callback);
-      if (auto End = checkedRegistrationRangeEnd(Img, Chunk, Roots, Work))
+      if (auto End = checkedRegistrationRangeEnd(Img, Chunk, Roots, Work)) {
         Chunk.End = *End;
+        if (KnownSEH && Chunks.size() == 1 && Chunk.contains(Entry))
+          if (auto Gap = checkedRegistrationFilterGap(Img, Chunk, Roots, Chain,
+                                                      Work)) {
+            F.FragmentRanges.push_back({Gap->End, Chunk.End});
+            Chunk.End = Gap->Begin;
+          }
+      }
     }
     if (Chunk.contains(Entry))
       F.CodeRange = Chunk;

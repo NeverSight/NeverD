@@ -489,9 +489,7 @@ KernelDrivers::handleResource(KernelServices &Services, ExecutionBackend &CPU,
       Name == "alloc_chrdev_region" || Name == "register_chrdev_region" ||
       Name == "unregister_chrdev_region")
     return handleCharacter(Services, CPU, ABI, Name, Args);
-  if (Name == "__tty_alloc_driver" || Name == "tty_register_driver" ||
-      Name == "tty_unregister_driver" || Name == "tty_driver_kref_put" ||
-      Name == "tty_termios_encode_baud_rate")
+  if (ttyHelper(Name))
     return handleTTY(Services, CPU, ABI, Name, Args);
   const auto Major = static_cast<uint32_t>(Args[0]);
   if (Name == "__cpuhp_setup_state" || Name == "__cpuhp_remove_state")

@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -2507,17 +2508,342 @@ private:
     return Index;
   }
 };
+
+// The address of a narrow target may be carried by a wider memory op.
+// Strip that extension only from an entire pointer-width address.
+struct ParameterMemory {
+  unsigned Word;
+  const std::map<ValueKey, const MedOp *> &Defs;
+
+  const MedOp *definition(const MedVar &V) const {
+    if (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp)
+      return nullptr;
+    auto It = Defs.find({V.Id, V.SSAVer});
+    return It != Defs.end() && It->second->Output == V &&
+                   It->second->Output.Size == V.Size
+               ? It->second
+               : nullptr;
+  }
+  const MedVar &address(const MedVar &V) const {
+    if (V.Size > Word)
+      if (auto *D = definition(V);
+          D && D->Opcode == NdOp::INT_ZEXT && D->Inputs[0].Size == Word)
+        return D->Inputs[0];
+    return V;
+  }
+  const MedVar &stored(const MedVar &V) const {
+    auto *D = definition(V);
+    if (!D)
+      return V;
+    const auto &Input = D->Inputs[0];
+    if (D->Opcode == NdOp::COPY && Input.Size == V.Size)
+      return Input;
+    // A low word taken from the zero extension of that same word.
+    if (D->Opcode == NdOp::SUBBYTES && V.Size == Word &&
+        D->Inputs[1].isConst() && !D->Inputs[1].ConstVal && Input.Size > Word &&
+        address(Input).Size == Word)
+      return address(Input);
+    return V;
+  }
+};
+
+static bool plainAccess(const MedOp &Op) {
+  return !Op.Dead && !Op.SourceObserved &&
+         (Op.Opcode != NdOp::STORE || Op.NumInputs == 2) &&
+         Op.MemoryOrdering == NdMemoryOrdering::None &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         !x86NativeMemoryHasSegmentOffset(Op);
+}
+
+// A mutable incoming slot is not an immutable spill. What identifies its
+// entry type is a whole-word reload used as a byte address and advanced in
+// place. Never replace the memory reads with the incoming value.
+static void findHomeCursors(const MedFunc &F, Arch A, ParameterMemory Memory,
+                            const EntryParameterValues &Entry,
+                            std::set<size_t> &Bytes) {
+  if (F.MutableStackParamHomes.empty() || F.SkippedSSA || F.SourceTypeHint ||
+      F.SourceParametersBound ||
+      (F.ExceptionMetadata && F.ExceptionMetadata->hasLanguageTable()))
+    return;
+  struct Home {
+    size_t Index;
+    const MedOp *Read = nullptr;
+    bool Rejected = false;
+  };
+  std::map<int64_t, Home> Homes;
+  const auto Word = Memory.Word;
+  for (const auto &[Index, At] : F.MutableStackParamHomes) {
+    if (size_t(Index) >= F.Params.size() || F.Params[Index].Size != Word ||
+        F.Params[Index].RegOff != kNoParamReg)
+      continue;
+    if (!Homes.emplace(At, Home{size_t(Index)}).second)
+      return;
+  }
+  if (Homes.empty())
+    return;
+  EntryStackOffsetProof Stack(F, A, BinaryFormat::Unknown, F.EntryKind);
+  llvm::SmallPtrSet<const MedOp *, 8> ByteReads;
+  for (const auto &B : F.Blocks)
+    for (const auto &Op : B.Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC ||
+          safety::detail::isAtomicMemoryAccess(Op.Opcode))
+        return;
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      const auto &Addr = Memory.address(Op.Inputs[0]);
+      const auto Size =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      // Include wider reads through a second reload of the same home, or
+      // through that reload plus a field offset.
+      const auto *Base = Memory.definition(Addr);
+      bool Direct = true;
+      if (Base && Base->Opcode == NdOp::INT_ADD && Base->Inputs[1].isConst()) {
+        Direct = false;
+        Base = Memory.definition(Base->Inputs[0]);
+      }
+      if (Base && Base->Opcode == NdOp::LOAD) {
+        if (Direct && Size == 1 && plainAccess(Op)) {
+          ByteReads.insert(Base);
+        } else if (auto At = Stack.offset(Memory.address(Base->Inputs[0]))) {
+          if (auto It = Homes.find(*At); It != Homes.end())
+            It->second.Rejected = true;
+        }
+      }
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      auto At = Stack.offset(Addr);
+      if (!At) {
+        // Require distinct origin evidence for a non-frame write. This
+        // permits a second pointer argument, but proves no disjointness.
+        if (!Entry.parameterIndex(Addr))
+          return;
+        continue;
+      }
+      auto It = Homes.lower_bound(*At);
+      if (It != Homes.begin() && safety::detail::stackRangesOverlap(
+                                     std::prev(It)->first, Word, *At, Size))
+        return;
+      if (It == Homes.end() ||
+          !safety::detail::stackRangesOverlap(It->first, Word, *At, Size))
+        continue;
+      if (*At != It->first || Size != Word || !plainAccess(Op))
+        return;
+      auto &H = It->second;
+      auto *Next = Memory.definition(Memory.stored(Op.Inputs[1]));
+      if (H.Read || !Next || Next->Opcode != NdOp::INT_ADD ||
+          Next->Inputs[0].Size != Word ||
+          safety::detail::signedStackConstant(Next->Inputs[1]) != 1) {
+        H.Rejected = true;
+        continue;
+      }
+      auto *Read = Memory.definition(Next->Inputs[0]);
+      if (!Read || Read->Opcode != NdOp::LOAD || !plainAccess(*Read) ||
+          Stack.offset(Memory.address(Read->Inputs[0])) != At)
+        return;
+      H.Read = Read;
+    }
+  for (const auto &[At, H] : Homes)
+    if (!H.Rejected && H.Read && ByteReads.contains(H.Read))
+      Bytes.insert(H.Index);
+}
+
+// Infer the width of an integer cell from a read-modify-write through the
+// same entry pointer. A store alone might be a pointer or a record copy.
+static std::map<size_t, uint16_t>
+integerCells(const MedFunc &F, const EntryParameterValues &Entry,
+             ParameterMemory Memory) {
+  if (F.SkippedSSA || F.Params.empty() || F.SourceTypeHint ||
+      F.SourceParametersBound)
+    return {};
+  struct Use {
+    uint16_t Width = 0;
+    bool Mixed = false;
+    bool Updated = false;
+  };
+  llvm::SmallVector<Use, 8> Uses(F.Params.size());
+  for (const auto &B : F.Blocks)
+    for (const auto &Op : B.Ops) {
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      const auto &Addr = Memory.address(Op.Inputs[0]);
+      auto Index = Entry.parameterIndex(Addr);
+      if (!Index) {
+        if (auto *D = Memory.definition(Addr);
+            D && (D->Opcode == NdOp::INT_ADD || D->Opcode == NdOp::INT_SUB))
+          for (unsigned I = 0; I != 2; ++I)
+            if (auto Base = Entry.parameterIndex(Memory.address(D->Inputs[I])))
+              Uses[*Base].Mixed = true;
+        continue;
+      }
+      auto &U = Uses[*Index];
+      const auto Size =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      if ((Size != 1 && Size != 2 && Size != 4 && Size != 8) ||
+          !plainAccess(Op) || (U.Width && U.Width != Size)) {
+        U.Mixed = true;
+        continue;
+      }
+      U.Width = Size;
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      auto *Update = Memory.definition(Memory.stored(Op.Inputs[1]));
+      if (!Update ||
+          (Update->Opcode != NdOp::INT_XOR && Update->Opcode != NdOp::INT_OR &&
+           Update->Opcode != NdOp::INT_AND))
+        continue;
+      for (unsigned I = 0; I != 2; ++I) {
+        auto *Read = Memory.definition(Update->Inputs[I]);
+        if (Read &&
+            (Read->Opcode == NdOp::INT_RIGHT ||
+             Read->Opcode == NdOp::INT_LEFT) &&
+            Read->Inputs[1].isConst())
+          Read = Memory.definition(Read->Inputs[0]);
+        if (Read && Read->Opcode == NdOp::LOAD && Read->Output.Size == Size &&
+            Entry.parameterIndex(Memory.address(Read->Inputs[0])) == Index)
+          U.Updated = true;
+      }
+    }
+  std::map<size_t, uint16_t> Cells;
+  for (size_t I = 0; I < Uses.size(); ++I)
+    if (Uses[I].Updated && !Uses[I].Mixed)
+      Cells.emplace(I, Uses[I].Width);
+  return Cells;
+}
+
+// A byte access alone could be a record field. Require a cursor that
+// starts at the entry parameter and advances by one on every latch.
+// This is evidence for a byte pointer, not for a string or array extent.
+static std::set<size_t>
+byteCursorParameters(const MedFunc &F, unsigned Word,
+                     const EntryParameterValues &Entry,
+                     const std::map<ValueKey, const MedOp *> &Defs) {
+  if (F.SkippedSSA || F.Params.empty() || F.SourceTypeHint ||
+      F.SourceParametersBound)
+    return {};
+  const ParameterMemory Memory{Word, Defs};
+  auto Definition = [&](const MedVar &V) { return Memory.definition(V); };
+  auto Uncopy = [&](const MedVar &V) -> const MedVar & {
+    if (auto *Op = Definition(V); Op && Op->Opcode == NdOp::COPY &&
+                                  V.Size == Word && Op->Inputs[0].Size == Word)
+      return Op->Inputs[0];
+    return V;
+  };
+  auto StepBase = [&](const MedVar &V, int Offset) -> const MedVar * {
+    auto *Op = Definition(V);
+    if (!Op || V.Size != Word || Op->Opcode != NdOp::INT_ADD ||
+        Op->Inputs[0].Size != Word ||
+        safety::detail::signedStackConstant(Op->Inputs[1]) != Offset)
+      return nullptr;
+    return &Op->Inputs[0];
+  };
+  std::map<ValueKey, const PhiNode *> Joins;
+  for (const auto &Block : F.Blocks)
+    for (const auto &Phi : Block.Phis)
+      if (!Phi.ExceptionalEntry && Phi.Output.Size == Word &&
+          Phi.Args.size() >= 2)
+        Joins.emplace(ValueKey{Phi.Output.Id, Phi.Output.SSAVer}, &Phi);
+
+  auto Join = [&](const MedVar &V) -> const PhiNode * {
+    if (V.Size != Word || (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp))
+      return nullptr;
+    auto It = Joins.find({V.Id, V.SSAVer});
+    return It != Joins.end() && It->second->Output == V ? It->second : nullptr;
+  };
+  llvm::DenseMap<const PhiNode *, size_t> Cursors;
+  for (const auto &[Key, Phi] : Joins) {
+    std::optional<size_t> Seed;
+    auto Advances = [&](const MedVar &V) {
+      auto *Base = StepBase(Uncopy(V), 1);
+      return Base && *Base == Phi->Output;
+    };
+    auto Accept = [&](const auto &Arm) {
+      const auto &V = Uncopy(Arm.second);
+      if (auto P = Entry.parameterIndex(V)) {
+        if (Seed)
+          return false;
+        Seed = P;
+        return true;
+      }
+      if (Advances(V))
+        return true;
+      // Several paths can advance the same cursor before a shared latch.
+      const auto *Latch = Join(V);
+      return Latch && llvm::all_of(Latch->Args, [&](const auto &A) {
+               return Advances(A.second);
+             });
+    };
+    if (llvm::all_of(Phi->Args, Accept) && Seed)
+      Cursors.try_emplace(Phi, *Seed);
+  }
+  if (Cursors.empty())
+    return {};
+  std::set<size_t> Bytes, Conflicts;
+  for (const auto &Block : F.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      const auto Size =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      const auto *Address = &Memory.address(Op.Inputs[0]);
+      const bool Byte =
+          Size == 1 && Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !x86NativeMemoryHasSegmentOffset(Op);
+      if (!Byte) {
+        // A wider field at a constant displacement is also evidence
+        // against a homogeneous byte span.
+        if (auto *Add = Definition(*Address);
+            Add && Add->Opcode == NdOp::INT_ADD && Add->Inputs[1].isConst())
+          Address = &Add->Inputs[0];
+        if (auto P = Entry.parameterIndex(Uncopy(*Address)))
+          Conflicts.insert(*P);
+      }
+      // Both *++p and the postincrement form *(next - 1) are byte uses.
+      if (const auto *Next = StepBase(*Address, -1))
+        Address = Next;
+      if (const auto *Base = StepBase(*Address, 1))
+        Address = Base;
+      if (auto Cursor = Cursors.find(Join(*Address)); Cursor != Cursors.end())
+        (Byte ? Bytes : Conflicts).insert(Cursor->second);
+    }
+  for (size_t P : Conflicts)
+    Bytes.erase(P);
+  return Bytes;
+}
 } // namespace
 
 static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             const EntryParameterValues &EntryValues) {
-  std::map<std::pair<int, int>, const MedOp *> DefMap;
+  std::map<ValueKey, const MedOp *> DefMap;
+  bool HasByteAccess = false, HasUnitStep = false, HasCellStore = false,
+       HasBitUpdate = false;
   for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
+    for (const auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0 && Op.Output.Size > 0)
         DefMap[{Op.Output.Id, Op.Output.SSAVer}] = &Op;
+      HasByteAccess |= (Op.Opcode == NdOp::LOAD && Op.Output.Size == 1) ||
+                       (Op.Opcode == NdOp::STORE && Op.Inputs[1].Size == 1);
+      HasCellStore |= Op.Opcode == NdOp::STORE && !Op.Inputs[1].isConst();
+      HasBitUpdate |= Op.Opcode == NdOp::INT_XOR || Op.Opcode == NdOp::INT_OR ||
+                      Op.Opcode == NdOp::INT_AND;
+      HasUnitStep |= Op.Opcode == NdOp::INT_ADD &&
+                     Op.Output.Size == TRI.PointerSize &&
+                     Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 1;
+    }
 
-  std::set<size_t> PtrParameters;
+  ParameterMemory Memory{TRI.PointerSize, DefMap};
+  auto ByteCursors =
+      HasByteAccess && HasUnitStep
+          ? byteCursorParameters(Func, TRI.PointerSize, EntryValues, DefMap)
+          : std::set<size_t>{};
+  if (HasByteAccess && HasUnitStep)
+    findHomeCursors(Func, TRI.TheArch, Memory, EntryValues, ByteCursors);
+  const auto Cells = HasCellStore && HasBitUpdate
+                         ? integerCells(Func, EntryValues, Memory)
+                         : std::map<size_t, uint16_t>{};
+  std::set<size_t> PtrParameters = ByteCursors;
+  for (const auto &[Index, Width] : Cells)
+    PtrParameters.insert(Index);
   std::set<size_t> RawAddressParameters;
   for (const auto &Value : x86PhysicalAddressInputValues(Func))
     if (auto Index = EntryValues.parameterIndex(Value))
@@ -2597,7 +2923,14 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             : Func.FPParamScalarBytes.find(MP.RegOff);
     if (PtrParameters.count(PI) && !RawAddressParameters.count(PI) &&
         !IndexParameters.count(PI) && !TRI.isFrameOrLinkReg(MP.RegOff)) {
-      TP.Type = NdType::makePtr();
+      const auto Cell = Cells.find(PI);
+      TypeRef Element;
+      if (ByteCursors.contains(PI)) {
+        if (Cell == Cells.end() || Cell->second == 1)
+          Element = NdType::makeInt(1, false);
+      } else if (Cell != Cells.end())
+        Element = NdType::makeInt(Cell->second, false);
+      TP.Type = NdType::makePtr(Element);
       TP.Type->Size = TRI.PointerSize;
     } else if (isPowerPC(TRI.TheArch) && TRI.isVectorReg(MP.RegOff))
       TP.Type = ppc::byteVectorType();

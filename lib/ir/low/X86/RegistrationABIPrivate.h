@@ -136,6 +136,11 @@ checkedRegistrationImportStackPop(const BinaryImage &Image, va_t Target);
 /// No result, frame, dispatch or unconditional-return authority follows.
 bool preservesRegistrationImportBindings(const BinaryImage &Image, va_t Target);
 const Import *checkedImportSlot(const BinaryImage &Image, va_t Target);
+/// Check the immediate format, imported Win32 printf and total stack
+/// words including the format. The caller must prove every word.
+bool isCheckedRegistrationPrint(const BinaryImage &Image, const LowOp &Call,
+                                const LowOp &Format, size_t Words,
+                                size_t &Work);
 /// Authenticate the exact eager PE32 RaiseException IAT slot. A returning
 /// stack adjustment alone cannot identify exception dispatch or its effects.
 bool isCheckedRegistrationRaiseSlot(const BinaryImage &Image, va_t Target);

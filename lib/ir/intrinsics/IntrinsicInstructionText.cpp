@@ -239,10 +239,7 @@ std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
     return {};
   const bool Load = aarch64SveTransferIsLoad(Word);
   const char Register = aarch64SveTransferIsVector(Word) ? 'z' : 'p';
-  int Multiple =
-      static_cast<int>(((Word >> 16) & 0x3F) << 3 | ((Word >> 10) & 0x7));
-  if (Multiple & 0x100)
-    Multiple -= 0x200;
+  const int Multiple = aarch64SveTransferMultiple(Word);
   std::string Text = std::string(Load ? "ldr " : "str ") + Register +
                      std::to_string(Word & 0x1F) + ", [$0";
   if (Multiple)

@@ -20,8 +20,9 @@ using namespace execution_json;
 
 bool allowedState(uint64_t State) {
   // TASK_INTERRUPTIBLE, UNINTERRUPTIBLE, NORMAL, KILLABLE, IDLE.
+  // INTERRUPTIBLE and KILLABLE may also carry TASK_FREEZABLE.
   return State == 1 || State == 2 || State == 3 || State == 0x102 ||
-         State == 0x402;
+         State == 0x402 || State == 0x2001 || State == 0x2102;
 }
 
 bool overlaps(uint64_t A, uint64_t SizeA, uint64_t B, uint64_t SizeB) {
@@ -102,7 +103,7 @@ llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
     auto *P = Row.getAsObject();
     if (!P)
       return failure("wait_event prepare requires an object");
-    if (auto E = keys(*P, {"state", "interrupted"}))
+    if (auto E = keys(*P, {"state", "interrupted", "resume"}))
       return E;
     auto State = number(P->get("state"), "wait_event.state");
     if (!State)
@@ -112,8 +113,26 @@ llvm::Expected<KernelWaitEvent> KernelWaitEvent::decode(const j::Value &V,
       return E;
     if (!allowedState(*State) || (Interrupted && !(*State & 0x101)))
       return failure("invalid wait_event state or interrupt");
-    R.Plan.push_back({uint32_t(*State), Interrupted});
+    Resume OnSchedule = Resume::None;
+    if (P->get("resume")) {
+      auto Name = P->getString("resume");
+      if (Name == "event")
+        OnSchedule = Resume::Event;
+      else if (Name == "signal" && (*State & 0x101))
+        OnSchedule = Resume::Signal;
+      else
+        return failure("invalid wait_event resume");
+      if (Interrupted)
+        return failure("interrupted wait_event cannot schedule");
+    }
+    if (!R.Plan.empty() && R.Plan.back().OnSchedule == Resume::Signal &&
+        (!Interrupted || R.Plan.back().State != *State))
+      return failure(
+          "wait_event signal requires a matching interrupted prepare");
+    R.Plan.push_back({uint32_t(*State), Interrupted, OnSchedule});
   }
+  if (R.Plan.back().OnSchedule == Resume::Signal)
+    return failure("missing interrupted prepare after wait_event signal");
   return R;
 }
 
@@ -127,6 +146,8 @@ j::Object KernelWaitEvent::report() const {
                    {"consumed", Hex(Next)},
                    {"remaining", Hex(Plan.size() - Next)},
                    {"interruptions", Hex(Interruptions)},
+                   {"event_wakes", Hex(EventWakes)},
+                   {"signal_wakes", Hex(SignalWakes)},
                    {"finishes", Hex(Finishes)},
                    {"active_head", Hex(ActiveHead)},
                    {"active_entry", Hex(ActiveEntry)},
@@ -159,7 +180,7 @@ llvm::Error KernelWaitEvent::initialize(ExecutionBackend &CPU,
 llvm::Expected<uint64_t>
 KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
                             uint64_t Head, uint64_t Entry, uint32_t State,
-                            bool Finish, bool Member, uint64_t Before,
+                            Step Call, bool Member, uint64_t Before,
                             uint64_t After, uint64_t Last) {
   const unsigned W = CPU.architecture() == GuestArchitecture::X86 ? 4 : 8;
   const auto Node = Entry + 3 * W;
@@ -191,15 +212,42 @@ KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
       return failure("wait_event requires an initialized entry");
   }
   llvm::SmallVector<QueueMemory::Field, 5> Writes;
-  if (Finish) {
-    // finish_wait restores TASK_RUNNING and list_del_init. An entry already
-    // removed by an interrupted wait retains its self-links, never poison.
+  // Only successfully prepared entries can be active. Next already points
+  // past the observation that established the pending schedule.
+  const auto Pending = Member ? Plan[Next - 1].OnSchedule : Resume::None;
+  auto Detach = [&] {
+    Writes.append({{Before, After, W},
+                   {After + W, Before, W},
+                   {Node, Node, W},
+                   {Node + W, Node, W}});
+  };
+  if (Call == Step::Schedule) {
+    if (Pending == Resume::None)
+      return failure("unexpected schedule without wait_event resume");
+    // A successful autoremove wake unlinks the waiter. A signal makes the
+    // task runnable directly and leaves the entry for the next prepare.
+    Writes.push_back({Task + Offset, 0, StateSize});
+    if (Pending == Resume::Event)
+      Detach();
+    if (auto E = Memory.update(Writes))
+      return std::move(E);
+    ActiveState = 0;
+    if (Pending == Resume::Event) {
+      ActiveEntry = ActiveHead = 0;
+      ++EventWakes;
+    } else {
+      ++SignalWakes;
+    }
+    return 0;
+  }
+  if (Pending != Resume::None && ActiveState)
+    return failure("missing schedule for wait_event resume");
+  if (Call == Step::Finish) {
+    if (Pending == Resume::Signal)
+      return failure("signal wake must be followed by interrupted prepare");
     Writes.push_back({Task + Offset, 0, StateSize});
     if (Member)
-      Writes.append({{Before, After, W},
-                     {After + W, Before, W},
-                     {Node, Node, W},
-                     {Node + W, Node, W}});
+      Detach();
     if (auto E = Memory.update(Writes))
       return std::move(E);
     ActiveEntry = ActiveHead = 0;
@@ -211,9 +259,15 @@ KernelWaitEvent::transition(ExecutionBackend &CPU, KernelServices &Services,
   if (Next >= Plan.size() || State != Plan[Next].State)
     return failure("unexpected or exhausted wait_event prepare observation");
   if (Plan[Next].Interrupted) {
-    // No intervening scheduler can have made a linked caller runnable.
-    if (Member)
-      return failure("wait_event interrupt of an active task requires a wake");
+    if (Member) {
+      if (Pending != Resume::Signal || ActiveState)
+        return failure(
+            "wait_event interrupt of an active task requires a wake");
+      Detach();
+      if (auto E = Memory.update(Writes))
+        return std::move(E);
+      ActiveEntry = ActiveHead = 0;
+    }
     ++Interruptions;
     ++Next;
     return uint64_t(0) - 512; // -ERESTARTSYS

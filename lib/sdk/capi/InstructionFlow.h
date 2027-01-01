@@ -52,11 +52,14 @@ struct ReferenceImageIndex;
 /// this image. A consumer that already knows the length
 /// and its complete result for this instruction can account for it in
 /// \p Reuse and return the length. Zero requests a fresh decode and visit.
+/// An AArch64 lift-only visitor can use native operands without rendering
+/// disassembly text.
 template <typename VisitorT>
 bool decodeNativeRange(
     const BinaryImage &Img, Decoder &Dec, va_t Addr, uint64_t Span,
     uint64_t Limit, VisitorT Visit,
-    llvm::function_ref<unsigned(const uint8_t *, size_t)> Reuse = {}) {
+    llvm::function_ref<unsigned(const uint8_t *, size_t)> Reuse = {},
+    bool LiftOnly = false) {
   va_t Cur = Addr;
   bool UniformX86 = false;
   std::optional<InstructionMode> PathMode = Img.instructionModeAt(Addr);
@@ -94,8 +97,14 @@ bool decodeNativeRange(
     unsigned Sz = Reuse ? Reuse(Bytes, Avail64) : 0;
     if (!Sz) {
       DecodedInsn DI;
+      // Go UNDEF has a distinct execution decode. A physical range
+      // still ends at the first word its disassembler rejects.
       const int Decoded =
-          Dec.decodeOne(Bytes, static_cast<size_t>(Avail64), Cur, DI);
+          LiftOnly && Img.Arch == Arch::AArch64 &&
+                  !Img.ExceptionMetadata.GoModule
+              ? Dec.decodeOneForLift(Bytes, static_cast<size_t>(Avail64), Cur,
+                                     DI)
+              : Dec.decodeOne(Bytes, static_cast<size_t>(Avail64), Cur, DI);
       if (Decoded <= 0)
         break;
       Sz = Decoded;

@@ -111,6 +111,7 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
   std::vector<I2CTransaction> I2C;
   std::vector<SMBusTransaction> SMBus;
@@ -252,6 +253,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "gpio",
                          "regmap",
                          "i2c",
                          "smbus",
@@ -468,13 +470,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       C.Time.*Field = *N;
     }
   }
-  if (const auto *Records = O->get("device_tree")) {
-    auto Tree = decodeDeviceTree(*Records);
-    if (!Tree)
-      return Tree.takeError();
-    C.Tree = std::move(*Tree);
-    C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
-  }
   if (O->get("random_bytes_hex")) {
     const auto H = O->getString("random_bytes_hex");
     constexpr size_t MaxRandomBytes = 64 * 1024;
@@ -576,6 +571,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "import_kinds",
                            "import_data",
                            "share_imports",
+                           "per_cpu",
                            "user_buffer",
                            "kstrtobool",
                            "match_number",
@@ -584,6 +580,8 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "firmware",
                            "io_mappings",
                            "port_io",
+                           "device_tree",
+                           "gpio",
                            "regmap",
                            "i2c",
                            "smbus",
@@ -616,6 +614,21 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       if (Q % 8 || Q >= (I386 ? uint64_t(UINT32_MAX) : UINT64_MAX) - 4094 ||
           (Q >= CacheHandleBase && Q - CacheHandleBase < PageSize))
         return failure("invalid idle workqueue handle");
+  if (const auto *Records = O->get("device_tree")) {
+    auto Tree = decodeDeviceTree(*Records, I386);
+    if (!Tree)
+      return Tree.takeError();
+    C.Tree = std::move(*Tree);
+    C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
+  if (const auto *Records = O->get("gpio")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("gpio requires a module without kernel_id");
+    auto Transactions = decodeGPIO(*Records, I386);
+    if (!Transactions)
+      return Transactions.takeError();
+    C.GPIO = std::move(*Transactions);
+  }
   if (const auto *Records = O->get("regmap")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("regmap requires a module without kernel_id");
@@ -1293,6 +1306,10 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.GPIO.empty())
+      O["gpio"] = j::Object{{"transactions", hex(Services.GPIO.size())},
+                            {"consumed", hex(Services.NextGPIO)},
+                            {"live", hex(Services.LiveGPIO)}};
     if (!Services.Regmap.empty())
       O["regmap"] = j::Object{{"transactions", hex(Services.Regmap.size())},
                               {"consumed", hex(Services.NextRegisterAccess)}};
@@ -1364,6 +1381,18 @@ struct Observation {
         (*Fields)["kmalloc_cache_count"] = hex(H.Caches.size());
       }
     }
+    if (!Services.DeferredProbes.empty()) {
+      j::Array Items;
+      for (const auto &P : Services.DeferredProbes) {
+        j::Object Row{{"device", hex(P.Device)}};
+        if (j::isUTF8(P.Reason))
+          Row["reason"] = P.Reason;
+        else
+          Row["reason_hex"] = llvm::toHex(P.Reason, true);
+        Items.push_back(std::move(Row));
+      }
+      O["deferred_probes"] = std::move(Items);
+    }
     if (!Services.Log.empty()) {
       j::Array Records;
       for (const auto &R : Services.Log) {
@@ -1372,6 +1401,8 @@ struct Observation {
           Row["level"] = *R.Level;
         if (R.Device)
           Row["device"] = hex(*R.Device);
+        if (R.NetDevice)
+          Row["net_device"] = hex(*R.NetDevice);
         if (R.DebugDescriptor)
           Row["debug_descriptor"] = hex(*R.DebugDescriptor);
         if (R.DRMCategory)
@@ -1560,6 +1591,7 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);
     State->Services.I2C = std::move(Config.I2C);
     State->Services.SMBus = std::move(Config.SMBus);
@@ -1845,7 +1877,10 @@ public:
                               *State->InitialPerCPUOffset))
         return E;
     } else if (const auto &PC = State->perCPU()) {
-      if (auto E = CPU.setGSBase(PC->Guest))
+      const auto Base = Config.CPU.Architecture == GuestArchitecture::X86
+                            ? CPURegister::X86FSBase
+                            : CPURegister::X64GSBase;
+      if (auto E = CPU.writeRegister(Base, {PC->Guest, 0}))
         return E;
     }
     return CPU.writeRegister(ABI.info().StackPointer,

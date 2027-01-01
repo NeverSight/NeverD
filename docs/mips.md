@@ -1496,6 +1496,12 @@ remains the default for r19 and r20 inputs.
   upper half of the n32 address space retain their ELF32 storage identity
   when generated code is relinked. Each later register write takes effect
   normally.
+- In a fixed-address ELF, the address used by a load or store can be a
+  constant plus a bounded index or a choice between two constants. Each
+  possible access must fit its data section without crossing a known
+  object boundary. Only the memory operand uses the relocated storage.
+  A separate integer use keeps the original value. An n32 address in a
+  wide register must have the sign extension of the ELF32 address.
 - In linked MIPS o32, n32 and n64 PIC and CPIC code, the ordinary entry can
   establish GP from its incoming `$t9` and a linker displacement. A
   microMIPS function receives its tagged entry address in `$t9`. The
@@ -1540,8 +1546,14 @@ remains the default for r19 and r20 inputs.
   A local GOT cell in a static or dynamically linked image can also hold
   a rounded 64 KiB page address outside the mapped image. After the two
   reserved words a dynamic GOT's local range ends at `DT_MIPS_LOCAL_GOTNO`.
-  Source conversion reports a proved load of such a cell when the page
-  and its displacement lack relocatable storage identity.
+  If the signed 16-bit displacement window overlaps only the GOT's own
+  writable load segment, the leading data section can supply the storage
+  for the page. Source conversion checks the full width of each access
+  in the block, including masked array indices. Both C views initialize
+  the writable GOT word relative to the section and keep subsequent loads
+  live. Direct references to objects inside the section share its bytes.
+  A partial load, a competing mapping or an unproved use of the page
+  still prevents conversion.
   Scoped GP records cannot supply the image-wide GP proof.
 - On n32, a load or store through a sign-extended ELF32 symbol uses that
   symbol's 32-bit address when the program is relinked. Other uses of the
@@ -1573,6 +1585,15 @@ remains the default for r19 and r20 inputs.
   the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
+  On 32-bit o32, n32 and n64, a leaf may spill an argument in its own
+  frame and reload it into `v0`. All memory accesses must stay within
+  the active frame, and every return must restore the stack pointer.
+  Each byte read from a spill needs a reaching store on every path.
+  A narrower reload can select bytes of a naturally aligned integer
+  spill. The entire containing store must reach the load on all paths
+  with no partial overwrite. Its byte offset follows the target byte
+  order. The same origin checks apply to the stored values and to
+  branch conditions. A private slot alone does not establish what it contains.
   On n32 and n64, a direct call with an unknown stack argument count can
   still leave the caller's saved frame pointer private. The original leaf
   must have closed control flow. All loads and stores must fit between its

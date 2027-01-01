@@ -1029,6 +1029,158 @@ int main(void) {
   compileAndRun(Inherited + Check);
 }
 
+TEST(HighValueForward, AZeroTestSelectsTheIntegerLiteralAtTheJoin) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Choice = when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true),
+                     {assign(local(3, Word), constant(37))});
+  Choice.Kind = StmtKind::IfElse;
+  Choice.ElseBody = {assign(local(3, Word), constant(42))};
+  Choice.Body.front().Addr = 0x1020;
+  Choice.ElseBody.front().Addr = 0x1030;
+  const auto Value = op(NdOp::INT_ADD, local(3, Word), constant(1));
+  auto F = function("picked", {Choice, result(Value)});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1020, 1}, Choice.Body.front()),
+      observeHighStatement(F.Entry, {0x1030, 1}, Choice.ElseBody.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto Question = C.find(" ? ");
+  const auto Colon = C.find(" : ", Question);
+  EXPECT_NE(Question, std::string::npos) << C;
+  EXPECT_NE(Colon, std::string::npos) << C;
+  bool Yes = false, No = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences) {
+      Yes |= Occurrence.Address == 0x1020 && A.Span.Begin > Question &&
+             A.Span.End <= Colon;
+      No |= Occurrence.Address == 0x1030 && A.Span.Begin > Colon;
+    }
+  EXPECT_TRUE(Yes && No);
+  compileAndRun(C + R"(
+int main(void) {
+  return picked(0) != 43 || picked(1) != 38 || picked(UINT64_MAX) != 38;
+}
+)");
+  F.Body.front().ElseBody.front().Val = HighExpr::makeLoad(input(), Word);
+  EXPECT_EQ(emit({F}).find(" ? "), std::string::npos);
+  // With -1 and an unsigned 32-bit literal a conditional could first
+  // convert -1 to UINT32_MAX, then extend the wrong value to the carrier.
+  F.Body.front().Body.front().Val = constant(0x80000000);
+  F.Body.front().ElseBody.front().Val = constant(UINT64_MAX);
+  EXPECT_EQ(emit({F}).find(" ? "), std::string::npos);
+}
+
+TEST(HighValueForward, ALogicalDiamondMaterializesOneTruthValue) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Nonzero = [](ExprPtr X) {
+    return op(NdOp::INT_NOTEQUAL, X, constant(0), true);
+  };
+  const auto Read = HighExpr::makeLoad(input(), Word);
+  auto Both = op(NdOp::BOOL_AND, Nonzero(input()), Nonzero(Read), true);
+  auto Set = when(Both, {assign(local(3, Word), constant(1))});
+  Set.Kind = StmtKind::IfElse;
+  Set.Addr = 0x1010;
+  Set.Body.front().Addr = 0x1020;
+  Set.ElseBody = {assign(local(3, Word), constant(0))};
+  Set.ElseBody.front().Addr = 0x1030;
+  const auto Value = op(NdOp::INT_ADD, local(3, Word), constant(5));
+  auto F = function("truth_sum", {Set, result(Value)});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1020, 1}, Set.Body.front()),
+      observeHighStatement(F.Entry, {0x1030, 1}, Set.ElseBody.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_EQ(C.find("if ("), std::string::npos) << C;
+  EXPECT_NE(C.find(" && "), std::string::npos) << C;
+  for (va_t At : {0x1020, 0x1030}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped);
+  }
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t zero = 0, high = UINT64_MAX;
+  return truth_sum(0) != 5 || truth_sum((uintptr_t)&zero) != 5 ||
+         truth_sum((uintptr_t)&high) != 6;
+}
+)");
+  F.Body.front().Body.front().Val = constant(2);
+  EXPECT_NE(emit({F}).find("if ("), std::string::npos);
+
+  Set.Cond = op(NdOp::BOOL_OR, op(NdOp::INT_EQUAL, input(), constant(0), true),
+                Nonzero(Read), true);
+  std::swap(Set.Body, Set.ElseBody);
+  const auto Inverse = emit({function("inverse_truth", {Set, result(Value)})});
+  EXPECT_EQ(Inverse.find("if ("), std::string::npos) << Inverse;
+  compileAndRun(Inverse + R"(
+int main(void) {
+  uint64_t zero = 0, high = UINT64_MAX;
+  return inverse_truth(0) != 5 || inverse_truth((uintptr_t)&zero) != 6 ||
+         inverse_truth((uintptr_t)&high) != 5;
+}
+)");
+}
+
+TEST(HighValueForward, AGuardedRetryCallsOnlyForPresentCells) {
+  const auto Word = NdType::makeInt(8, false);
+  auto Cursor = [&] { return local(7, Word); };
+  auto Read = HighExpr::makeLoad(Cursor(), Word);
+  auto Next =
+      HighExpr::makeLoad(op(NdOp::INT_ADD, Cursor(), constant(8)), Word);
+  auto Check = HighExpr::makeCall("keep_searching", 0x2100, {local(3, Word)});
+  Check->Type = NdType::makeInt(8, true);
+  auto Nonzero = [](ExprPtr V) {
+    return op(NdOp::INT_NOTEQUAL, V, constant(0), true);
+  };
+  HighStmt Retry, Leave;
+  Retry.Kind = StmtKind::Continue;
+  Leave.Kind = StmtKind::Break;
+  auto Again = when(Nonzero(local(4)), {assign(Cursor(), Next), Retry});
+  Again.Addr = 0x1020;
+  auto Present = when(Nonzero(Cursor()), {assign(local(3, Word), Read),
+                                          assign(local(4), Check), Again});
+  Present.Addr = 0x1010;
+  auto F = function("scan_cells",
+                    {assign(Cursor(), input()),
+                     loop(constant(1), {Present, Leave}), result(Cursor())});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x1010, 1}, Present),
+      observeHighStatement(F.Entry, {0x1020, 1}, Again)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  const auto And = C.find(" && ");
+  EXPECT_NE(And, std::string::npos) << C;
+  bool Mapped = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences)
+      if (Occurrence.Address == 0x1020 && A.Span.Begin > And)
+        Mapped = true;
+  EXPECT_TRUE(Mapped);
+  compileAndRun(C + R"(
+static unsigned calls;
+int64_t keep_searching(uint64_t x) { ++calls; return x != 3; }
+int main(void) {
+  uint64_t end[] = {3, 0}, start[] = {2, (uintptr_t)end};
+  if (scan_cells(0) || calls) return 1;
+  if (scan_cells((uintptr_t)start) != (uintptr_t)end || calls != 2) return 2;
+  end[0] = 9;
+  return scan_cells((uintptr_t)end) != 0 || calls != 3;
+}
+)");
+  auto &Arm = F.Body[1].Body.front().Body;
+  HighStmt Write;
+  Write.Kind = StmtKind::Store;
+  Write.StoreAddr = Cursor();
+  Write.StoreVal = constant(2);
+  Arm.insert(Arm.begin(), Write);
+  EXPECT_EQ(emit({F}).find(" && "), std::string::npos);
+}
+
 TEST(HighValueForward, ALoopGuardKeepsTheSentinelReadAfterTheNullCheck) {
   HighStmt Break;
   Break.Kind = StmtKind::Break;
@@ -1057,6 +1209,38 @@ int main(void) {
   }
 }
 
+TEST(HighValueForward, ALoopLimitAndASampledBitKeepSeparateExits) {
+  HighStmt Break;
+  Break.Kind = StmtKind::Break;
+  auto Count = local(1, NdType::makeInt(8, false));
+  auto Sample = local(2, NdType::makeInt(8, false));
+  auto Read = HighExpr::makeLoad(input(), Sample->Type);
+  auto Limit = op(NdOp::INT_LESSEQUAL, Count, constant(3), true);
+  auto View = std::make_shared<HighExpr>();
+  View->Kind = ExprKind::Cast;
+  View->CastTo = View->Type = NdType::makeInt(8, true);
+  View->Operands = {Sample};
+  auto Busy = op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, View, constant(8)),
+                 constant(0), true);
+  auto Exit = HighExpr::makeUnary(NdOp::BOOL_NOT,
+                                  op(NdOp::BOOL_AND, Limit, Busy, true));
+  auto F = function(
+      "wait_bit",
+      {assign(Count, constant(0)),
+       loop(constant(1), {assign(Sample, Read),
+                          assign(Count, op(NdOp::INT_ADD, Count, constant(1))),
+                          when(Exit, {Break})}),
+       result(Count)});
+  const auto C = emit({F});
+  EXPECT_EQ(llvm::StringRef(C).count("break;"), 2u) << C;
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t done = 1, busy = 9;
+  return wait_bit((uintptr_t)&done) != 1 || wait_bit((uintptr_t)&busy) != 4;
+}
+)");
+}
+
 TEST(HighValueForward, ADirectFlagOrAnEagerOperatorIsNotACursorGuard) {
   HighStmt Break;
   Break.Kind = StmtKind::Break;
@@ -1073,6 +1257,33 @@ TEST(HighValueForward, ADirectFlagOrAnEagerOperatorIsNotACursorGuard) {
   };
   Test(NdOp::BOOL_OR, constant(0x1000));
   Test(NdOp::INT_OR, input());
+}
+
+TEST(HighValueForward, ADispatchCanReadTheUnsignedArithmeticCarrier) {
+  HighStmt Table;
+  Table.Kind = StmtKind::Switch;
+  Table.SwitchExpr = op(NdOp::INT_SUB, input(), constant(4));
+  Table.Cases = {{0, {result(constant(7))}}, {5, {result(constant(8))}}};
+  Table.DefaultBody = {result(constant(9))};
+  const auto C = emit({function("dispatch", {Table})});
+  EXPECT_NE(C.find("switch (arg0 - 4)"), std::string::npos) << C;
+  compileAndRun(C + R"(
+int main(void) {
+    return dispatch(0) != 9 || dispatch(4) != 7 || dispatch(9) != 8 ||
+           dispatch(UINT64_MAX) != 9;
+}
+)");
+  // Keep the signed view when the case spelling can depend on it.
+  Table.Cases.front().Value = UINT64_MAX;
+  const auto Signed = emit({function("dispatch_signed", {Table})});
+  EXPECT_NE(Signed.find("switch (__builtin_bit_cast"), std::string::npos)
+      << Signed;
+  compileAndRun(Signed + R"(
+int main(void) {
+    return dispatch_signed(3) != 7 || dispatch_signed(9) != 8 ||
+           dispatch_signed(0) != 9;
+}
+)");
 }
 
 TEST(HighValueForward, AnAllowedSetKeepsTheAddressOfEachTest) {

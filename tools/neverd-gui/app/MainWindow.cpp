@@ -8398,7 +8398,7 @@ void MainWindow::showQuickStart() {
   const bool greeting = !isVisible();
   auto *dialog = new QuickStartDialog(
       [this](QWidget *parent) { return askForFile(parent); },
-      greeting ? nullptr : this, actions_.menu(QStringLiteral("ReviewTools")));
+      greeting ? nullptr : this);
   // Qt would quit when the greeting closes as the last window, even once
   // the user chose how to start; closing it quits below instead.
   dialog->setAttribute(Qt::WA_QuitOnClose, false);

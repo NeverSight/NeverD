@@ -173,19 +173,49 @@ TEST_F(UnicornObservation, FaultingStoreKeepsPriorityOverAWriteWatch) {
   EXPECT_EQ(CPU->fault()->PC, Code);
 }
 
-TEST(UnicornI386, InspectsShortInstructionsAtTheLastGuestAddress) {
-  auto Backend = createExecutionBackend(ExecutionBackendKind::Unicorn,
-                                        ExecutionContract::Software, 16 * Page,
-                                        GuestArchitecture::X86);
-  if (!Backend) {
-    auto E = Backend.takeError();
-    const bool Unavailable = E.isA<BackendUnavailableError>();
-    auto Text = llvm::toString(std::move(E));
-    if (Unavailable)
-      GTEST_SKIP() << Text;
-    FAIL() << Text;
+class UnicornI386 : public testing::Test {
+protected:
+  std::unique_ptr<ExecutionBackend> Guest;
+  void SetUp() override {
+    auto Backend = createExecutionBackend(ExecutionBackendKind::Unicorn,
+                                          ExecutionContract::Software,
+                                          16 * Page, GuestArchitecture::X86);
+    if (!Backend) {
+      auto E = Backend.takeError();
+      const bool Unavailable = E.isA<BackendUnavailableError>();
+      auto Text = llvm::toString(std::move(E));
+      if (Unavailable)
+        GTEST_SKIP() << Text;
+      FAIL() << Text;
+    }
+    Guest = std::move(Backend->CPU);
   }
-  auto &CPU = *Backend->CPU;
+};
+
+TEST_F(UnicornI386, SavedFSBaseRetainsAll32Bits) {
+  constexpr auto FS = CPURegister::X86FSBase;
+  llvm::cantFail(Guest->writeRegister(FS, {0xfffff000u, 0}));
+  auto Saved = llvm::cantFail(Guest->saveContext());
+  llvm::cantFail(Guest->writeRegister(FS, {Data, 0}));
+  const auto Registers = llvm::cantFail(Guest->readRegisters(*Saved));
+  bool Found = false;
+  for (const auto &[R, V] : Registers) {
+    if (R == FS) {
+      Found = true;
+      EXPECT_EQ(V[0], 0xfffff000u);
+    }
+  }
+  EXPECT_TRUE(Found);
+  auto Wide = Guest->writeRegister(FS, {uint64_t{1} << 32, 0});
+  EXPECT_TRUE(bool(Wide));
+  llvm::consumeError(std::move(Wide));
+  EXPECT_EQ(llvm::cantFail(Guest->readRegister(FS))[0], Data);
+  llvm::cantFail(Guest->restoreContext(*Saved));
+  EXPECT_EQ(llvm::cantFail(Guest->readRegister(FS))[0], 0xfffff000u);
+}
+
+TEST_F(UnicornI386, InspectsShortInstructionsAtTheLastGuestAddress) {
+  auto &CPU = *Guest;
   constexpr uint64_t Top = uint64_t{1} << 32;
   auto Outside = CPU.map(Top, Page, Read | Write);
   EXPECT_TRUE(bool(Outside));

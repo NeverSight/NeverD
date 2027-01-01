@@ -1130,10 +1130,14 @@ bool hasMIPSSourceReturnTargets(
   // One static call can produce and consume different words on a loop edge.
   const bool MayForward = (isMIPSN32(Target) || isMIPSN64(Target)) &&
                           (!NativeCalls.empty() || !DestinationCalls.empty());
+  // n32/n64 also use the bounds to check a caller's outgoing area.
+  // For classic 32-bit o32 only a spilled result needs the stack walk.
   const bool CheckStackLeaf =
       Frames && !HasCalls && !PrivateStores && QualifiedMemory &&
-      (isMIPSN32(Target) || isMIPSN64(Target)) && Format == BinaryFormat::ELF &&
-      SavedFPRs.empty() && !SourceResultOperands && MergeStores.empty();
+      (isMIPSN32(Target) || isMIPSN64(Target) ||
+       (isMIPSO32(Target) && !isMIPS64(Target) && HasStores)) &&
+      Format == BinaryFormat::ELF && SavedFPRs.empty() &&
+      !SourceResultOperands && MergeStores.empty();
   const bool LinearStackLeaf =
       CheckStackLeaf && Low.Blocks.size() == 1 && Function.Blocks.size() == 1;
   const bool BranchedStackLeaf = CheckStackLeaf && !MemoryAddresses.empty() &&
@@ -1367,13 +1371,18 @@ bool hasMIPSSourceReturnTargets(
   using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
   // A read-only leaf can choose among external reads in different blocks.
   // Keep the original block coverage for that proof. returnsLeafWord checks
-  // every edge, branch predicate and returned word. With memory present,
-  // NonFrameBytes below excludes all register live-ins, including arguments.
-  const bool CheckLeaf =
+  // every edge, branch predicate and returned word. External reads exclude
+  // all register live-ins, including arguments.
+  const bool CheckReadOnlyLeaf =
       Frames && !HasCalls && QualifiedMemory && !HasStores &&
       MergeStores.empty() && !SourceResultOperands && SavedFPRs.empty() &&
       (Function.Blocks.size() == 1 || MemoryAddresses.empty() ||
        Function.Blocks.size() == Low.Blocks.size());
+  // A private spill can transport an argument just like a register copy.
+  // Restrict its live-ins before caching any value proofs. Only publish
+  // the result after checking the extent of every load and store below.
+  const bool CheckSpilledLeaf =
+      HasStores && (LinearStackLeaf || BranchedStackLeaf);
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
@@ -1451,8 +1460,9 @@ bool hasMIPSSourceReturnTargets(
       // A load through an incoming argument can observe the caller's
       // spill slots. Only follow external reads rooted independently of
       // all register live-ins. Keep the loads and their guards intact.
-      Safe = !CheckLeaf ||
-             (MemoryAddresses.empty() && V.Size == TRI.FullRegWidth &&
+      Safe = (!CheckReadOnlyLeaf && !CheckSpilledLeaf) ||
+             ((MemoryAddresses.empty() || CheckSpilledLeaf) &&
+              V.Size == TRI.FullRegWidth &&
               llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
@@ -1525,34 +1535,52 @@ bool hasMIPSSourceReturnTargets(
               const unsigned End = std::min(Begin + Size, First + Bytes);
               if (Start >= End)
                 return true;
-              if (!Remaining)
-                return false;
-              --Remaining;
-              const unsigned MemoryByte = archLittleEndian(Target)
-                                              ? Begin
-                                              : Op.Output.Size - Begin - Size;
-              const auto Reaching = [&](auto Preserves) {
-                return safety::detail::reachingStackValues(
-                    StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
-                    *At + MemoryByte, Size, Offset,
-                    [&](const MedVar &Address) { return !IsNonFrame(Address); },
-                    [](const MedVar &) { return true; }, true, true, Preserves);
-              };
-              const auto Preserved = [&](const MedOp &, int64_t At,
-                                         uint16_t Width) {
-                return At >= *ConfinedStart && At <= -int64_t(Width);
-              };
-              if (HasStore(*At + MemoryByte, Size)) {
+              const bool Little = archLittleEndian(Target);
+              const unsigned MemoryByte =
+                  Little ? Begin : Op.Output.Size - Begin - Size;
+              const int64_t Address = *At + MemoryByte;
+              // A narrower reload may select part of an aligned GPR spill.
+              // Check the whole enclosing slot at the load, then translate
+              // the memory displacement to the stored value's byte order.
+              const unsigned MaxWidth =
+                  CheckSpilledLeaf && Size == Op.Output.Size &&
+                          llvm::isPowerOf2_32(Size)
+                      ? std::max<unsigned>(TRI.FullRegWidth, Size)
+                      : Size;
+              for (unsigned Width = Size; Width <= MaxWidth; Width *= 2) {
+                if (!Remaining)
+                  return false;
+                --Remaining;
+                const unsigned Skip =
+                    Width == Size ? 0 : uint64_t(Address) % Width;
+                const int64_t Slot = Address - Skip;
+                if (Skip + Size > Width || !HasStore(Slot, Width))
+                  continue;
+                const auto Reaching = [&](auto Preserves) {
+                  return safety::detail::reachingStackValues(
+                      StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
+                      Slot, Width, Offset,
+                      [&](const MedVar &Address) {
+                        return !IsNonFrame(Address);
+                      },
+                      [](const MedVar &) { return true; }, true, true,
+                      Preserves);
+                };
+                const auto Preserved = [&](const MedOp &, int64_t At,
+                                           uint16_t Width) {
+                  return At >= *ConfinedStart && At <= -int64_t(Width);
+                };
                 const auto Reached =
                     ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
                 if (!Reached.Reachable)
                   return false;
-                if (Reached.Complete)
-                  return llvm::all_of(Reached.Values,
-                                      [&](const MedVar &Stored) {
-                                        return NonFrameBytes(
-                                            Stored, Start - Begin, End - Start);
-                                      });
+                if (!Reached.Complete)
+                  continue;
+                const unsigned Lane = Little ? Skip : Width - Skip - Size;
+                return llvm::all_of(Reached.Values, [&](const MedVar &Stored) {
+                  return NonFrameBytes(Stored, Lane + Start - Begin,
+                                       End - Start);
+                });
               }
               // GCC can assemble one double from separate word stores.
               // Prove every requested byte on every predecessor, retaining
@@ -2060,12 +2088,14 @@ bool hasMIPSSourceReturnTargets(
           });
     }
   }
+  const bool PrivateWord = CheckSpilledLeaf && Frames->UsesOnlyPrivateStack;
   const bool ProvedLeafWord =
-      CheckLeaf &&
+      (CheckReadOnlyLeaf || PrivateWord) &&
       mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining);
   if (ProvedLeafWord)
-    Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
-                                                   : WordOrigin::ExternalRead;
+    Frames->ReturnedWord = MemoryAddresses.empty() || PrivateWord
+                               ? WordOrigin::NonFrame
+                               : WordOrigin::ExternalRead;
   if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty()) {
     // A leaf can leave v0 undefined and still never access the caller's
     // stack. Reuse the closed edges of a proved result, or check the

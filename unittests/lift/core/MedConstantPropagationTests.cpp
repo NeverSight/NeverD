@@ -824,6 +824,171 @@ TEST(MedConstantPropagation, OnlyTheDereferenceCanUseAnUnrelocatedWord) {
   }
 }
 
+TEST(MedConstantPropagation, FixedMIPSAccessRebasesOnlyTheMemoryOperand) {
+  enum class Case {
+    Plain,
+    Swapped,
+    Direct,
+    Unbounded,
+    Short,
+    Movable,
+    Code,
+    Dispatch,
+    Choice,
+    PartialChoice,
+    Wide,
+    Copied,
+    WrongUpper,
+    MovableWord
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C : {Case::Plain, Case::Swapped, Case::Direct, Case::Unbounded,
+                   Case::Short, Case::Movable, Case::Code, Case::Dispatch,
+                   Case::Choice, Case::PartialChoice, Case::Wide, Case::Copied,
+                   Case::WrongUpper, Case::MovableWord}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << '/' << int(C));
+      const bool Single = C == Case::Wide || C == Case::Copied ||
+                          C == Case::WrongUpper || C == Case::MovableWord;
+      if (Single && !isMIPSN32(A))
+        continue;
+      const va_t Base = isMIPSN32(A) ? 0x80402040 : 0x402040;
+      const auto Bits = isMIPSN32(A) && C != Case::WrongUpper
+                            ? uint64_t(int64_t(int32_t(Base)))
+                            : Base;
+      BinaryImage Image;
+      Image.Arch = A;
+      Image.Bits = isMIPSN64(A) ? Bitness::Bits64 : Bitness::Bits32;
+      Image.MIPS.emplace();
+      Image.Format = BinaryFormat::ELF;
+      Image.Base = 0x400000;
+      Image.LoadsAtLinkAddress = C != Case::Movable && C != Case::MovableWord;
+      Segment Data;
+      Data.VA = Base;
+      Data.Size = Data.FileSz = 20;
+      Data.Data.resize(Data.Size);
+      Data.Flags =
+          SegmentFlags::Readable |
+          (C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+      Image.Segments.push_back(Data);
+      Section Storage;
+      Storage.Name = ".data";
+      Storage.Type = llvm::ELF::SHT_PROGBITS;
+      Storage.VA = Base;
+      Storage.Flags = Data.Flags;
+      Storage.Size = Storage.FileSz = Data.Size;
+      Image.Sections.push_back(Storage);
+      Image.Symbols.push_back({"values", Base, C == Case::Short ? 15u : 16u});
+      Image.Symbols.push_back({"other", Base + 16, 4});
+
+      LowFunc Low;
+      Low.Name = "fixed_update";
+      Low.Entry = 0x401000;
+      auto &Block = Low.Blocks.emplace_back();
+      Block.Id = 0;
+      Block.StartAddr = Low.Entry;
+      Block.EndAddr = Low.Entry + 0x40;
+      const unsigned W = Image.getPointerSize();
+      const unsigned G = isMIPS64(A) ? 8 : 4;
+      const auto Arg = NdVar::reg(mipsreg::A0, G);
+      const auto Raw = NdVar::tmp(0x100, G);
+      const bool Choice = C == Case::Choice || C == Case::PartialChoice;
+      if (Single)
+        addAnchorOp(Block, NdOp::COPY, Raw, {NdVar::scalar(Bits, G)});
+      else if (Choice) {
+        const auto Test = NdVar::tmp(0x108, 1);
+        addAnchorOp(Block, NdOp::INT_EQUAL, Test, {Arg, NdVar::scalar(0, G)});
+        const auto Other = C == Case::Choice ? Bits + 16 : Bits + 17;
+        addAnchorOp(Block, NdOp::SELECT, Raw,
+                    {Test, NdVar::scalar(Bits, G), NdVar::scalar(Other, G)});
+      } else {
+        auto Count = NdVar::tmp(0x108, W);
+        auto Bytes = NdVar::tmp(0x110, W);
+        const auto Input = NdVar::reg(mipsreg::A0, W);
+        addAnchorOp(Block, NdOp::INT_AND, Count, {Input, NdVar::scalar(3, W)});
+        addAnchorOp(
+            Block, NdOp::INT_LEFT, Bytes,
+            {C == Case::Unbounded ? Input : Count, NdVar::scalar(2, W)});
+        auto Sum = G == W ? Raw : NdVar::tmp(0x118, W);
+        const auto Anchor = NdVar::scalar(Base, W);
+        if (C == Case::Swapped)
+          addAnchorOp(Block, NdOp::INT_ADD, Sum, {Bytes, Anchor});
+        else
+          addAnchorOp(Block, NdOp::INT_ADD, Sum, {Anchor, Bytes});
+        if (W != G)
+          addAnchorOp(Block, NdOp::INT_SEXT, Raw, {Sum});
+      }
+      auto Address = Raw;
+      if (Single && C != Case::Copied)
+        Address = NdVar::scalar(Bits, G);
+      else if (!Single && C != Case::Direct) {
+        Address = NdVar::tmp(0x120, G);
+        addAnchorOp(Block, NdOp::INT_ADD, Address, {Raw, NdVar::scalar(0, G)});
+      }
+      const auto Read = NdVar::tmp(0x128, 4);
+      addAnchorOp(Block, NdOp::LOAD, Read, {Address});
+      addAnchorOp(Block, NdOp::STORE, {}, {Address, Read});
+      addAnchorOp(Block, NdOp::RETURN, {}, {Raw});
+      if (C == Case::Dispatch) {
+        auto &Table = Low.JumpTables.emplace_back();
+        Table.BaseAddr = Base + 8;
+        Table.EntrySize = Table.EntryStride = 4;
+        Table.StorageRanges.push_back({Table.BaseAddr, 4, 4, 1});
+      }
+      LowToMedConverter Converter;
+      Converter.setBinaryImage(&Image);
+      const auto Med = Converter.convert(Low, A, Image.Format);
+      ASSERT_TRUE(verifyMedFunc(Med, "fixed-mips"));
+      unsigned Accesses = 0, Returns = 0;
+      for (const auto &B : Med.Blocks)
+        for (const auto &Op : B.Ops) {
+          if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE &&
+              Op.Opcode != NdOp::RETURN)
+            continue;
+          const bool Return = Op.Opcode == NdOp::RETURN;
+          if (Return)
+            ++Returns;
+          else
+            ++Accesses;
+          if (Single) {
+            const auto &Operand = Op.Inputs[0];
+            const auto *Copy = sumOf(Med, Operand);
+            const auto &V =
+                Copy && Copy->Opcode == NdOp::COPY ? Copy->Inputs[0] : Operand;
+            ASSERT_TRUE(V.isConst());
+            if (!Return && (C == Case::Wide || C == Case::Copied))
+              EXPECT_EQ(V, MedVar::makeConst(
+                               Base, W, ConstantAddressProvenance::DataAddress,
+                               Base));
+            else {
+              EXPECT_EQ(V.ConstVal, Bits);
+              EXPECT_FALSE(isAddressProvenance(V.Provenance));
+            }
+            continue;
+          }
+          const auto *Source = sumOf(Med, Op.Inputs[0]);
+          if (Source && Source->Opcode == NdOp::INT_SEXT)
+            Source = sumOf(Med, Source->Inputs[0]);
+          ASSERT_TRUE(Source);
+          const bool Expected =
+              !Return && (C == Case::Plain || C == Case::Swapped ||
+                          C == Case::Direct || C == Case::Choice);
+          unsigned Based = 0;
+          for (unsigned I = 0; I < Source->NumInputs; ++I) {
+            const auto &V = Source->Inputs[I];
+            if (!V.isConst() || !isDataAddressProvenance(V.Provenance))
+              continue;
+            EXPECT_EQ(V.AddressOwnerVA, Base);
+            EXPECT_EQ(V.ConstVal, Choice && I == 2 ? Base + 16 : Base);
+            ++Based;
+          }
+          EXPECT_EQ(Based, Expected ? (Choice ? 2u : 1u) : 0u);
+        }
+      EXPECT_EQ(Accesses, 2u);
+      EXPECT_EQ(Returns, 1u);
+    }
+}
+
 TEST(MedConstantPropagation, AnIndexedSectionAnchorNamesTheAccessedObject) {
   constexpr va_t Base = 0x402000, Array = Base + 4;
   enum class Case {

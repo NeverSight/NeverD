@@ -31,6 +31,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -652,6 +653,35 @@ void invalidateWrittenVariable(std::map<int64_t, StoredFrameValue> &Stores,
       ++It;
   }
 }
+
+// An immediate step on a captured cell is an in-place counter update.
+// Forwarding its old value can collapse the entire sequence to a constant.
+// Keep the normal capture of a dynamic addend: later reads may need the
+// exact value computed before that operand changes.
+bool stepsCapture(const HighStmt &Read, const HighStmt &Write) {
+  if (Read.Kind != StmtKind::Assign || Write.Kind != StmtKind::Store ||
+      !Read.Addr || Read.Addr == InvalidVA || Read.Addr != Write.Addr ||
+      Read.Dst->Kind != ExprKind::Var || Read.Val->Kind != ExprKind::Load ||
+      !sameIntegerWidth(Read.Val->Type, Write.StoreVal->Type))
+    return false;
+  const auto Bits = [](const HighExpr *E) -> const HighExpr * {
+    if (E->Kind == ExprKind::Cast &&
+        sameIntegerWidth(E->Type, E->Operands[0]->Type))
+      return E->Operands[0].get();
+    return E;
+  };
+  const auto *Value = Bits(Write.StoreVal.get());
+  if (Value->Kind != ExprKind::BinOp ||
+      (Value->Op != NdOp::INT_ADD && Value->Op != NdOp::INT_SUB))
+    return false;
+  const auto *Input = Bits(Value->Operands[0].get());
+  const auto *Step = Bits(Value->Operands[1].get());
+  if (Value->Op == NdOp::INT_ADD && Input->Kind == ExprKind::Const)
+    std::swap(Input, Step);
+  return Input->Kind == ExprKind::Var && Input->Var == Read.Dst->Var &&
+         sameIntegerWidth(Input->Type, Read.Val->Type) &&
+         Step->Kind == ExprKind::Const && Step->ConstVal;
+}
 } // namespace
 
 // The region stays in its owning statement vector. Synthetic trailing reads
@@ -697,14 +727,25 @@ static void forwardLinearPrivateFrameLoads(
     Statement.Kind = StmtKind::Block;
     Statement.Addr = Address;
   };
-  for (HighStmt &Stmt : llvm::concat<HighStmt>(Body, Reads)) {
+  bool NextIsUpdate = false;
+  for (auto [I, Stmt] : llvm::enumerate(llvm::concat<HighStmt>(Body, Reads))) {
     if (!Budget)
       break;
     const bool Calls = statementCall(Stmt) != nullptr;
-    forEachRhsExpr(Stmt, [&](ExprPtr &E) {
-      E = replaceFrameLoads(E, Stores, Func, Architecture, Budget,
-                            ExpansionBudget, Aliases);
-    });
+    const bool Update = std::exchange(NextIsUpdate, false);
+    if (I + 1 < Body.size() && stepsCapture(Stmt, Body[I + 1])) {
+      const auto Bytes = Stmt.Val->Type->Size;
+      const auto At = privateFrameOffset(Stmt.Val->Operands[0], Bytes, Func,
+                                         Architecture, Budget, Aliases);
+      if (At && At == privateFrameOffset(Body[I + 1].StoreAddr, Bytes, Func,
+                                         Architecture, Budget, Aliases))
+        NextIsUpdate = true;
+    }
+    if (!NextIsUpdate)
+      forEachRhsExpr(Stmt, [&](ExprPtr &E) {
+        E = replaceFrameLoads(E, Stores, Func, Architecture, Budget,
+                              ExpansionBudget, Aliases);
+      });
     if (Calls)
       Stores.clear();
     // Within this effect-free region, a complete overwrite makes an earlier
@@ -724,6 +765,8 @@ static void forwardLinearPrivateFrameLoads(
           recordFrameStore(Stmt.StoreAddr, Stmt.StoreVal,
                            Stmt.StoreVal ? Stmt.StoreVal->Type : nullptr,
                            Stores, Func, Architecture, Budget, Aliases);
+      if (Update && At)
+        Stores.erase(*At);
       if (Redundant && !Stmt.Dst && !Stmt.Val && !Stmt.Cond && !Stmt.RetVal &&
           !Stmt.CallExpr && !Stmt.SwitchExpr) {
         Anchor(Stmt);

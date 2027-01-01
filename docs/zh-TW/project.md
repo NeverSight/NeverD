@@ -160,7 +160,9 @@ Windows 的獨立 CLI 套件和完整桌面套件都將 `bin/` 放在 ZIP 根目
 
 預設通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已發佈標籤。安裝後，`neverd update` 會下載適用於此安裝的 CLI 封存。
 
-macOS CLI 套件目前未簽署。如果 Gatekeeper 阻止執行 `neverd`，請用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔離屬性，或改用解壓目錄路徑。當系統提供 `xattr` 時，`install.sh` 也會在 macOS 上執行該 `xattr` 命令。
+從 nightly `v3389.0.1-nightly.20270101` 開始，macOS 獨立 CLI 已使用 Developer ID 簽署並經過 Apple 公證。`curl ... | sh` 安裝程式使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手動下載 `neverd-<version>-cli-macos-arm64.zip`。透過 `curl ... | sh` 安裝後即可直接使用。如果透過瀏覽器手動下載 ZIP，則無須再執行 `xattr`：macOS 會在首次執行時連線驗證公證。
+
+所有平台的 CLI 套件均不內建簽章資料庫，需要時會依需求下載。
 
 **使用 AI 助理：** 安裝成功後，請用 `AI skill:` 這一行顯示的路徑取代下方的預留位置：
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | 建置單元測試 |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | 依賴 Unicorn 的語意測試（需 `BUILD_TESTING=ON`） |
 
+如果自行編譯的 macOS 版本因隔離屬性而被 Gatekeeper 阻止執行，請在啟動前對該版本執行 `xattr -dr com.apple.quarantine <path>`。
+
 <!-- i18n-section: desktop-workbench -->
 
 ## 桌面工作台
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 選用的[桌面工作台](gui.md)沿用經典互動式反組譯器的版面與快速鍵，提供反組譯、圖形、虛擬碼、IR、十六進位與清單檢視，佈景主題採用 Visual Studio Code 風格，支援 11 種介面語言與 `.nddb` 專案資料庫。分析在獨立且不依賴 Qt 的 worker 行程中執行，因此只建置 CLI 時不會引入 Qt 相依性。[驗收紀錄](gui-qualification.md)列出了已支援的工作流程，以及發布前仍須完成的平台驗證。
 
 ![NeverD 桌面工作台（深色佈景主題）：函式清單、AArch64 反組譯、虛擬碼與輸出視窗](../assets/neverd-workbench.jpg)
+
+**桌面版安裝。** 可從 [GitHub Releases](https://github.com/NeverSight/NeverD/releases) 下載桌面版套件。從 nightly `v3389.0.1-nightly.20270101` 開始，macOS 提供兩種桌面版套件：
+
+- **已簽署並公證（建議）：** `neverd-<version>-macos-arm64.pkg` 使用 Developer ID 簽署並經過 Apple 公證，可直接安裝，不會出現 Gatekeeper 警告，也無須執行 `xattr`。此套件不包含體積較大的簽章資料庫。首次套用簽章時，桌面工作台會提示從 GitHub 下載簽章資料庫並儲存至 `~/Library/Application Support/NeverD/signature`，這需要網際網路連線。如果將 `NEVERD_SIGNATURE_DIR` 設定為包含現有簽章資料庫的目錄，NeverD 也可以從該目錄讀取。
+- **未簽署：** `neverd-<version>-macos-arm64.tar.xz` 未簽署，但內建簽章資料庫，可離線使用。首次啟動前，請執行 `xattr -dr com.apple.quarantine <path>`。
+
+Linux 和 Windows 的完整桌面版套件仍然內建簽章資料庫。
 
 <!-- i18n-section: cli -->
 

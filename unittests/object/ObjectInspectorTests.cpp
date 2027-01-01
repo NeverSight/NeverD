@@ -151,6 +151,40 @@ TEST_F(ObjectInspector, CertificateAndRvaHaveDifferentAddressSpaces) {
             "0x140001002");
 }
 
+TEST_F(ObjectInspector, UnrealModuleRequiresConsistentVersionEvidence) {
+  if (tool("llvm-rc").empty() || tool("lld-link").empty())
+    GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
+  write(
+      "Build.version",
+      R"({"MajorVersion":5,"MinorVersion":2,"PatchVersion":0,"Changelist":0,"BranchName":"UE5"})");
+  const auto Manifest = query("Build.version", json::Object{});
+  const auto *Summary = Manifest.getObject("summary");
+  ASSERT_NE(Summary, nullptr);
+  const bool Database = Summary->getBoolean("unreal_database").value_or(false);
+  const auto Check = [&](StringRef Product, StringRef Expected) {
+    write("version.rc", "1 VERSIONINFO\nFILEVERSION 5,2,1,0\n"
+                        "BEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n"
+                        " BLOCK \"040904B0\"\n BEGIN\n"
+                        " VALUE \"ProductVersion\", \"" +
+                            Product.str() + "\"\n END\n END\nEND\n");
+    ASSERT_TRUE(resourceDLL("version.rc", "version.dll"));
+    const auto Page = query("version.dll", json::Object{{"table", "version"}});
+    const auto *Info = Page.getObject("summary");
+    ASSERT_NE(Info, nullptr);
+    const auto *Evidence = Info->getObject("unreal_module");
+    if (Expected.empty() || !Database) {
+      EXPECT_EQ(Evidence, nullptr);
+      return;
+    }
+    ASSERT_NE(Evidence, nullptr);
+    EXPECT_EQ(Evidence->getString("status"), Expected);
+    EXPECT_EQ(Evidence->getString("file_series"), "5.2");
+  };
+  Check("++UE5+Release-5.2-CL-26001984", "module_declaration");
+  Check("++UE5+Release-5.1-CL-12", "conflict");
+  Check("5.2.1", "");
+}
+
 // A PE image's resources, as llvm-rc compiles them and lld-link links them:
 // the resource tree, and the text of its version information, string
 // tables, message table and manifest.

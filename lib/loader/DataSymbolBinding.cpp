@@ -9,8 +9,10 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -189,13 +191,21 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   }
   if (!Image.isELF())
     return Bindings;
-  if (Image.MIPS)
+  if (Image.MIPS) {
+    ReadOnlyBytesScope Reads(Image, /*AnyFormat=*/true);
+    for (va_t Slot : Image.MIPS->UnmappedGOTPageSlots)
+      if (const auto Page = mipsGOTPageBinding(Image, Slot)) {
+        auto &Binding = Bindings[Slot];
+        Binding.Definition = Page->Base;
+        Binding.Addend = Page->Addend;
+      }
     for (const auto &Object : Image.MIPS->GOTDataBindings) {
       auto &Binding = Bindings[Object.Slot];
       Binding.Name = Object.Name;
       Binding.Weak = Object.Weak;
       Binding.Immutable = immutableSlot(Image, Object.Slot);
     }
+  }
   // The words two absolute relocations bind differently: neither binding
   // is the word's, and the rest of the image keeps its own.
   std::set<va_t> Ambiguous;

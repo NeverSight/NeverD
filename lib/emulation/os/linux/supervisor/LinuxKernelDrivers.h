@@ -32,6 +32,7 @@ struct KernelServices;
 /// fields never inherit the host's boot options or logging settings.
 struct KernelDriverPolicy {
   std::optional<bool> USBDisabled, FirmwareDriversOnly, HyperVInitialized;
+  std::optional<bool> ProbeENOMEMLog, ProbeDeferredDebug;
   std::optional<bool> ACPIResourcesEnforced;
   struct BacklightSelection {
     unsigned Type;
@@ -375,6 +376,7 @@ private:
     enum class Layout { Magic, Short, Enum };
     Layout Format;
     uint32_t Lines, Flags;
+    bool I386 = false;
     bool Installed = false;
     llvm::StringRef layoutName() const;
   };
@@ -666,6 +668,8 @@ private:
                                    llvm::ArrayRef<uint64_t> Args);
 
   static bool irqActionHelper(llvm::StringRef Name);
+  static bool ttyHelper(llvm::StringRef Name);
+  static bool usbHelper(llvm::StringRef Name);
   llvm::Error decodeIRQAction(const llvm::json::Object &O);
   llvm::Expected<bool> handleIRQAction(KernelServices &Services,
                                        ExecutionBackend &CPU,

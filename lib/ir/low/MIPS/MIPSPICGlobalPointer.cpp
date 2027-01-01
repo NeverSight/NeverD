@@ -317,7 +317,10 @@ public:
   }
 };
 
+using DataPageRead = std::pair<size_t, MIPSGOTPageBinding>;
+
 struct BlockProof {
+  llvm::SmallVector<DataPageRead, 0> DataReads;
   llvm::SmallVector<std::pair<size_t, uint64_t>, 4> Words;
   llvm::SmallVector<size_t, 1> Writes;
   llvm::SmallVector<std::pair<size_t, va_t>, 0> StaticSlotLoads;
@@ -369,6 +372,137 @@ bool pageEscapes(const LowFunc &Function, const LowBlock &Dispatch,
       llvm::append_range(Work, Block.Succs);
   }
   return false;
+}
+
+// A page cell can be shared by several address computations. Check all
+// uses together, before either source view gives the word an initializer.
+// Track only the low pointer bits: n32 widens them between word operations.
+bool pageDataUsesFit(const LowFunc &Function, const LowBlock &Block,
+                     llvm::ArrayRef<DataPageRead> Reads, Arch Target,
+                     VisitedUses &Visited) {
+  struct Range {
+    uint64_t Low, High;
+    bool Page;
+    uint16_t Width = 0;
+  };
+  const auto &Storage = Reads.front().second;
+  const auto Fits = [&](const Range &A, unsigned Bytes) {
+    return Bytes && A.Low >= Storage.Base &&
+           rangeInBounds(A.High - Storage.Base, Bytes, Storage.Size);
+  };
+  const unsigned W = Block.Ops[Reads.front().first].Output.Size;
+  const uint64_t Mask = W == 4 ? UINT32_MAX : UINT64_MAX;
+  llvm::SmallDenseMap<uint64_t, Range, 8> Regs, Temps;
+  auto values = [&](const NdVar &V) -> auto & {
+    return V.isReg() ? Regs : Temps;
+  };
+  va_t Insn = InvalidVA;
+  for (size_t I = 0; I < Block.Ops.size(); ++I) {
+    const auto &Op = Block.Ops[I];
+    if (Insn != Op.Addr) {
+      Insn = Op.Addr;
+      Temps.clear();
+    }
+    if (Op.NumInputs > std::size(Op.Inputs) ||
+        (Op.Opcode == NdOp::COND_BR && I + 1 != Block.Ops.size()) ||
+        Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      return false;
+    // SELECT has three inputs. Reject page operands in any other position.
+    std::optional<Range> In[3];
+    bool UsesPage = false;
+    for (unsigned N = 0; N < Op.NumInputs; ++N) {
+      const auto &V = Op.Inputs[N];
+      if (V.isConst() && !isAddressProvenance(V.Provenance)) {
+        if (N < std::size(In))
+          In[N] = Range{V.Offset & Mask, V.Offset & Mask, false, V.Size};
+        continue;
+      }
+      if (!V.isReg() && !V.isTemp())
+        continue;
+      auto &Map = values(V);
+      const auto It = Map.find(V.Offset);
+      if (It == Map.end())
+        continue;
+      if (N >= std::size(In) || It->second.Width != V.Size) {
+        if (It->second.Page)
+          return false;
+        continue;
+      }
+      In[N] = It->second;
+      UsesPage |= It->second.Page;
+    }
+    if (Op.Opcode == NdOp::RETURN) {
+      const auto V = Regs.find(mipsreg::V0);
+      if (V != Regs.end() && V->second.Page && !Fits(V->second, 1))
+        return false;
+    }
+    const auto &Out = Op.Output;
+    if (Out.isReg() || Out.isTemp())
+      values(Out).erase(Out.Offset);
+    const auto &[A, B, C] = In;
+    std::optional<Range> Result;
+    if (!Reads.empty() && I == Reads.front().first) {
+      const auto &Page = Reads.front().second;
+      if (UsesPage || Page.Base != Storage.Base ||
+          Page.Addend != Storage.Addend || Out.Size != W)
+        return false;
+      const va_t Bits = Page.Base + Page.Addend;
+      Result = Range{Bits, Bits, true};
+      Reads = Reads.drop_front();
+    } else if (UsesPage && Op.Opcode == NdOp::INTRINSIC && B && B->Page &&
+               (isDefaultAddressAlignmentGuard(Op) ||
+                (mipsScalarLowShapeIsValid(Op, Target) &&
+                 Op.Inputs[0].Offset ==
+                     unsigned(Intrinsic::MIPSRequireWord)))) {
+      continue;
+    } else if (UsesPage && A && A->Page &&
+               (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE)) {
+      const bool Store = Op.Opcode == NdOp::STORE;
+      if (Op.NumInputs != (Store ? 2 : 1) || (B && B->Page) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          !Fits(*A, Store ? Op.Inputs[1].Size : Out.Size))
+        return false;
+      continue;
+    } else if (A && A->Width >= W &&
+               ((Op.NumInputs == 1 &&
+                 (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+                  Op.Opcode == NdOp::INT_SEXT)) ||
+                (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                 Op.Inputs[1].isConst() && !Op.Inputs[1].Offset))) {
+      Result = A;
+    } else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 && A && B &&
+               A->Width >= W && B->Width >= W && !(A->Page && B->Page)) {
+      uint64_t Low = (A->Low + B->Low) & Mask;
+      const auto Span = A->High - A->Low;
+      if (Span <= Mask - Low && B->High - B->Low <= Mask - Low - Span)
+        Result = Range{Low, Low + Span + (B->High - B->Low), UsesPage};
+    } else if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 && B && C &&
+               (!A || !A->Page) && B->Page && C->Page) {
+      Result =
+          Range{std::min(B->Low, C->Low), std::max(B->High, C->High), true};
+    } else if (!UsesPage && Op.NumInputs == 2 && B && B->Low == B->High) {
+      if (Op.Opcode == NdOp::INT_AND)
+        Result = Range{0, B->High, false};
+      else if (Op.Opcode == NdOp::INT_LEFT && A && B->Low < W * kBitsPerByte &&
+               A->High <= (Mask >> B->Low))
+        Result = Range{A->Low << B->Low, A->High << B->Low, false};
+    }
+    if (Result && Out.Size >= W && (Out.isReg() || Out.isTemp())) {
+      Result->Width = Out.Size;
+      values(Out)[Out.Offset] = *Result;
+    } else if (UsesPage)
+      return false;
+  }
+  return Reads.empty() && llvm::none_of(Regs, [&](const auto &Reg) {
+           if (!Reg.second.Page)
+             return false;
+           // A second result could otherwise carry a raw data page across a
+           // return without an explicit LowIR operand.
+           if (Reg.first == mipsreg::V1 && !Fits(Reg.second, 1))
+             return true;
+           return pageEscapes(Function, Block, Reg.first, Visited);
+         });
 }
 
 // The rounded page need not name a mapped object. Its only consumer must
@@ -477,11 +611,13 @@ struct SkippedSlot {
 
 /// The final register state follows the executed slot. A guarded unit also
 /// publishes the state just before its slot for the annulled edge.
-bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
-                llvm::ArrayRef<va_t> UnmappedGOTPageSlots, EntryValues &Values,
-                BlockProof &Proof, std::optional<SkippedSlot> &Skipped,
+bool scanPrefix(const LowBlock &Block, const BinaryImage &Image, uint64_t GP,
+                EntryValues &Values, BlockProof &Proof,
+                std::optional<SkippedSlot> &Skipped,
                 llvm::function_ref<bool(va_t, bool)> StaticSlot,
                 llvm::function_ref<bool(va_t)> PreservesFrame) {
+  const Arch Target = Image.Arch;
+  const auto &UnmappedGOTPageSlots = Image.MIPS->UnmappedGOTPageSlots;
   const uint16_t GPRBytes = isMIPS64(Target) ? 8 : 4;
   const bool SignedWordPointers = hasMIPS32BitAddressIn64BitGPR(Target);
   const bool Dispatch =
@@ -581,8 +717,19 @@ bool scanPrefix(const LowBlock &Block, Arch Target, uint64_t GP,
         }
       if (Op.Opcode == NdOp::LOAD && !UnmappedGOTPageSlots.empty() &&
           Values.readsGOTPage(Op.Inputs[0], Op.Output.Size,
-                              UnmappedGOTPageSlots))
-        ++Proof.UnmappedReads;
+                              UnmappedGOTPageSlots)) {
+        const auto Key = Values.linkedSlot(Op.Inputs[0], Op.Output.Size);
+        const auto Page =
+            Key && Op.NumInputs == 1 &&
+                    Op.MemoryOrdering == NdMemoryOrdering::None &&
+                    Op.MemoryAddressSpace == NdMemoryAddressSpace::Default
+                ? mipsGOTPageBinding(Image, *Key)
+                : std::nullopt;
+        if (Page)
+          Proof.DataReads.emplace_back(I, *Page);
+        else
+          ++Proof.UnmappedReads;
+      }
       auto V = Values.write(Op, Slot, GP);
       if (Call && Op.Output.isReg() && Op.Output.Offset == mipsreg::RA &&
           Op.Output.Size == GPRBytes &&
@@ -670,9 +817,8 @@ analyzePICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
     const LowBlock &Block = Function.Blocks[Id];
     BlockProof Proof;
     std::optional<SkippedSlot> Skipped;
-    const bool Full =
-        scanPrefix(Block, Image.Arch, GP, Image.MIPS->UnmappedGOTPageSlots,
-                   Values, Proof, Skipped, StaticSlot, PreservesFrame);
+    const bool Full = scanPrefix(Block, Image, GP, Values, Proof, Skipped,
+                                 StaticSlot, PreservesFrame);
     if (Complete && (Full || Skipped)) {
       for (int Succ : Block.Succs) {
         const auto &Next = Function.Blocks[Succ];
@@ -794,6 +940,10 @@ analyzePICGlobalPointer(const LowFunc &Function, const BinaryImage &Image,
     return true;
   };
   for (const auto &[Id, State] : Inputs) {
+    if (!State.Proof.DataReads.empty() &&
+        !pageDataUsesFit(Function, Function.Blocks[Id], State.Proof.DataReads,
+                         Image.Arch, Visited))
+      return PICStatus::UnmappedGOTPage;
     if (!recoverPage(Id, State.Proof) && State.Proof.UnmappedReads)
       return PICStatus::UnmappedGOTPage;
     if (!State.Proof.Writes.empty())

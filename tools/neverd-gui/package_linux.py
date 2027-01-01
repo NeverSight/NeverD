@@ -68,6 +68,12 @@ def build_arch(work, version, arch, glibc):
                                   .replace("@ARCH@", shlex.quote(arch))
                                   .replace("@GLIBC@", shlex.quote("glibc>=" + glibc)), encoding="utf-8")
     env = dict(os.environ, PKGDEST=str(work), PKGEXT=".pkg.tar.zst")
+    # makepkg refuses a PKGBUILD whose arch differs from the build host unless
+    # CARCH names the target, which a cross-built arm64 package needs on x86_64.
+    carch = {"aarch64": "aarch64", "arm64": "aarch64",
+             "x86_64": "x86_64", "amd64": "x86_64"}.get(arch)
+    if carch:
+        env["CARCH"] = carch
     subprocess.run(["makepkg", "--nodeps"], cwd=work, env=env, check=True)
     return work / f"neverd-{version}-1-{arch}.pkg.tar.zst"
 

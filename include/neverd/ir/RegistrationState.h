@@ -508,6 +508,17 @@ struct RegistrationDisplayFacts {
     bool operator==(const FinallyClobber &) const = default;
   };
   std::map<std::pair<va_t, int>, FinallyClobber> FinallyClobbers;
+  /// Stores into private outgoing words, in argument order. The source
+  /// view can leave out these physical writes only once it has recovered
+  /// the same words at this exact call. Both keys and stores identify an
+  /// instruction and its operation sequence.
+  struct PrivateStackCall {
+    va_t Target;
+    std::vector<std::pair<va_t, int>> Stores;
+
+    bool operator==(const PrivateStackCall &) const = default;
+  };
+  std::map<std::pair<va_t, int>, PrivateStackCall> PrivateStackCalls;
   /// Where the code reads and writes each byte of the frame, by its distance
   /// from the frame pointer, and the locations whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;

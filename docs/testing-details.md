@@ -1418,6 +1418,8 @@ terminator and unsupported conversions must leave the call unbound.
 whose longer format reads a fifth argument. The shorter path receives
 a null pointer and must skip the load. The output and the two formats'
 return counts must agree with the original at all three optimization levels.
+Compile both projections with format diagnostics enabled. Both paths
+read a `long` after the field width, even though `int` has the same size.
 `SysVCallContract.EachPathToASharedCallPassesWhatItsFormatNames` checks
 that LLVM C sees the two argument lists and machine lifting keeps a single
 call.
@@ -3133,6 +3135,14 @@ conditional system-register update and a pre-indexed Q-register pair load.
 A missing pair and a branch into the sequence retain the admission error.
 The full upper-vector reset also round-trips its entry instruction and return
 through native LLVM and both C outputs.
+`check_kernel_sve_context` checks the physical bank and the source
+parameters separately. Test guest restore with and without the FFR flag,
+a missing landing pad and the nVHE prefix. Change the flag setup, branch,
+predicate, status address, release or symbol binding. None of these
+counterexamples should acquire a guest declaration. When WRFFR uses
+P1 after loading P0, ordinary C must report the unverified physical
+return and leave no output. Fast must not mark that listing for
+physical replay.
 `FixedAndScalableBankTransfersKeepTheirPhysicalRegisters` compares native
 LLVM and both recompiled C bodies to the complete Q/Z save and restore
 instructions. Its counterexamples change one transfer direction, enter the
@@ -4089,6 +4099,11 @@ are compiled and executed with an independent `va_arg` provider checking the
 forwarded fixed argument, each integer tail value and the returned low bits.
 The matrix includes zero and multiple tail arguments, x64/ARM64 stack overflow,
 register-loaded import slots, and ARM64 selection/omitted-callee cache reuse.
+For a fully cached batch, `SessionCAPITest.AnalysisCacheRecoversASharedOmittedCalleeOnce`
+compares the second caller's C output with a fresh session.
+`SessionCAPITest.AArch64CachedAndUnsizedCalleesShareABatch` adds a callee
+whose byte count is unknown to a batch of cached callees. Verify the
+emitted bytes for every selection at the same worker count.
 These host C tests do not qualify native Windows execution or arbitrary FP,
 record or split-width variadic tails. `check_windows_ucrt_calls.py --function
 UseCRTVarargs` separately compiles the actual `_wopen` output against the
@@ -6412,6 +6427,9 @@ operand storage counts against the memo's byte budget, including retained
 allocations after the active operand list shrinks.
 `CalleeSignatureMemo.NoReturnNamesFollowTheAdoptedImage` checks name-index reuse
 and replacement across image and symbol inventories.
+`CalleeSignatureMemo.KernelIndexesFollowTheAdoptedImage` checks that a
+selection can release its references, an export change replaces the
+shared names and switching images releases the shared code owners.
 `InternalNoReturn.ZeroPaddingBeforeTheNextFunctionReturnsNothing` screens a
 callee that ends in a call of a routine stated never to return and zero
 bytes up to the next function, the last of which begins no instruction that
@@ -7133,6 +7151,9 @@ section symbols and empty names. It also checks export precedence.
 and exports whose spelling resembles a generated label, and distinguishes
 recognized names from unnamed entries. `SessionFunctionDiscovery` checks origin
 retention before and after native pipeline publication.
+Its AArch64 kernel fixture puts a provisional entry between the two
+other entries. Compare synchronous and asynchronous discovery with
+a complete rebuild, including names, origins and sizes.
 The desktop's `savedProjectsCompareThroughTheSharedReader` case preserves
 analyst names containing template delimiters, exposes the analyzed names in
 tooltips and the Evidence pane, and checks access to the complete identity text
@@ -8325,9 +8346,16 @@ letters on their actual backgrounds in all four themes.
 `quickStartHistoryFocus` compares the keyboard cue with the selected file
 under it, including a missing file at minimum width in a mirrored layout.
 `quickStartWrapsAtTheNextStep` checks the two sentences and their punctuation.
-The Review tools menu belongs to the Quick Start sidebar, not the
-selected file. Verify that it shares the workbench actions and still
-fits at minimum size in a mirrored window.
+In `quickStartLeavesReviewToolsInView`, check the startup preference at
+minimum size. Review tools should not appear in the sidebar or above the
+recent files. Press Esc to enter the workbench, then open a comparison
+from **View → Review tools**. Run `reviewDropLeavesQuickStartInTheWorkbench`
+to check the direct route from Quick Start too.
+
+`workspaceMenusRevealOnlyElidedNames` checks the full name on hover in
+the layout, rename and delete menus. Include literal markup and ampersands.
+`namedWorkspacesSurviveRestartWithoutReplacingTheDesktop` checks the
+confirmation buttons across themes and cancels with Return or Esc.
 
 Check `quickStartKeepsReturnDistinctFromHover` with no history and with
 a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
@@ -8416,11 +8444,15 @@ the fifth row and reaches the next one by keyboard. Run
 `loadGroupsFitTranslatedOptions` for the enlarged captions and checkboxes.
 `loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
 question open. Its icon should match a fresh rendering, and its focused
-answer must remain the default.
+answer must remain the default. `loadQuestionRefitsAnOpenWarning` enlarges
+a warning in a narrow dialog and restores its original type size. Check
+that the warning fits both times and **No** stays the default.
 `messageBoxesKeepSmallStatusIcons` checks the four standard message types.
 `messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
-open with a large font through all four themes. Check the title, first-line
-icon and default answer against a fresh dialog.
+open with a large font through all four themes. Check the title and first-line
+icon. Press Return with Cancel focused and after moving focus to Yes. Check
+which button was clicked, not only the configured default. Run the named
+workspace test on its own too, so it can exercise the first style change.
 `messageBoxFitsTheDetailsToggle` checks the action row before and after
 expanding the details. Try both with a long translation.
 The controller's `appearanceChoicesPreviewOnlyUntilAccepted:font` exercises
@@ -8972,6 +9004,9 @@ moving the keyboard selection and mirroring the list. Filter to one match
 and then none. The field stays put and the empty state uses the footer space.
 `findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
 switches languages without changing the selection or dropping the message.
+`findOptionsFitANarrowWindow` narrows the Spanish dialog and widens it
+again. Whole options should move between rows without clipping the scope
+or boundary message or taking focus from the query.
 `findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
 keyboard access and the boundary message in both directions.
 `calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,
@@ -9737,6 +9772,9 @@ that eagerly scanned; the HighC data view must obtain the complete qword width.
 fallthrough and nonadjacent direct-jump boundaries, with shared and conflicting
 widths, both sized and unsized inventories, and size publication/retraction. Its
 explicit width expectations are also compared with a complete independent sweep.
+`DataAccessWidthsReuseAArch64BranchAndLiteralLifts` checks the same contract
+for a conditional access, a loop and a PC-relative literal across boundary
+changes and conflicting access sizes.
 `DataAccessWidthsSurviveDiscoveryPublication` checks actual synchronous and
 background discovery of an unlisted direct callee, retained decoding facts,
 withdrawn old source and a newly conflicting width against full recomputation.
@@ -13340,6 +13378,11 @@ short-circuit loads, loop reloads, and temporary-name collisions. It repeats the
 checks with `UseUnalignedPointers`. `HighCIntegerWidths.*`,
 `HighCPointerAddresses.*`, `HighCStoreForwarding.*`, `LLVMCValues.*`, and the
 frame-memory, atomic and segmented-memory suites cover the surrounding paths.
+
+`HighCPointerAddresses.PreparedFunctionNamesKeepTheFirstOfEqualRank`
+compares the first and highest-ranked function names when an address
+has several labels. The prepared image test also checks that an import
+can change which link identifiers refer to defined functions.
 
 `HighCPointerAddresses.NarrowConstantsDoNotBecomeImageStringPointers` executes
 8/16/32-bit integer occurrences that collide with image text for x86, x64,
@@ -18395,7 +18438,10 @@ argument refinement. `NeverDSessionCAPITests` pages the `fast`
 representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
 anchored to its instruction, a function left out paged as its note with the
 reason, the text kept through the default pipeline's analysis and selection
-of a function, and read again after a rename and a byte patch. The
+of a function, and read again after a rename and a byte patch.
+`BorrowedInventoryKeepsDisambiguatedNamesAndLines` compares both name
+lifetimes with a leading digit and a colliding spelling. Check text and
+both directions of the source map across repeated local reads. The
 workbench's `pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode`,
 `optionsSayWhetherEachStartIsFast` and
 `fastPseudocodeFallsBackOnlyForUnsupportedPrograms` check the pseudocode window's Fast
@@ -18412,7 +18458,21 @@ a floating result read through a work register, jump tables that count
 instructions, the parameters a variadic function names, that a function
 is written the same whatever its worker read before it, and that a result
 left in its register across a branch for a call that takes it there is
-returned. On the RISC-V image:
+returned. `FastAArch64.BoundsAJumpTableIndexedByPackedComparisons`
+checks all sixteen cases of a selector built with shifts and OR or with
+bitfield inserts. A seventeenth word names valid code outside the table.
+Tighter unsigned comparisons of both register widths limit the same
+table to eight entries.
+The negative cases allow a carry, introduce an arbitrary register or
+bypass the selector entirely.
+
+`FastDecompile.ConditionalSignedOrderRequiresPairedFlags` covers all
+fallback flag pairs, both operand orders and distinct guards or
+subtractions. `FastDecompile.ImmediateCarryUsesTheMachineWidth` checks
+both operand orders at four integer widths and leaves relocated
+thresholds alone.
+
+On the RISC-V image:
 a saved link register that is left out although the return goes to its
 masked value, a far call made by two instructions and the end of a path at
 such a call of something that never returns, a computed jump named
@@ -19128,7 +19188,346 @@ exclusive and LSE operations. Run `NeverDAArch64ShadowCallStack` alongside
 these groups for the x18 and ordinary-register controls. Kallsyms checks
 versioned scheduler signatures, the masked preemption argument at the
 RCU call site, text-only BUG/WARN evidence and the boot clearing loop
-in Images without an allocation size. The same group compares split and
+in Images without an allocation size. The compressed names include
+tokens that combine a type and a prefix. Exercise dictionary words of
+7, 8, 9 and 32 bytes in the presence of aliases. A final dictionary token and
+a short suffix reach the 512-byte limit, including the type byte.
+Appending one more byte must suppress the name. The flat `kernel` fixtures exercise
+ordinary and Fast selection by embedded name with `--no-debug`, a typed
+leaf, ambiguous definitions, external declarations, malformed BTF, hashed
+aliases, CFI slots and an interior frame marker. Scalar declaration tests
+distinguish a strong global from weak, local, aliased and multiply
+defined entries. A fixed definition with no arguments is distinct from
+an ellipsis or an external declaration. A test on a third incoming argument
+invalidates a two-argument declaration. The same test on a locally loaded
+value keeps it. CFI fixtures place the public spelling on either side of
+the jump and check a body without a landing pad, a conflicting input read,
+a weak slot and a local pair. A byte edit invalidates the shared signature.
+For a static void definition with no parameters, branch twice to an
+epilogue beyond the entry budget. Only the earlier edge preserves X0.
+Reading X0 there or leaving X8 live through the long path must reject
+the declaration in both listings.
+At a section boundary the tests move the matching label to a nearby
+address, change its name and remove the landing instruction.
+Both CFI slot strides have fixtures for a checked no-argument group, a
+static BTF name collision, a hashed local body and a slot beyond the
+bound. Changing the unsigned test or the failure exit removes the proof.
+Place a shared range test before and after its address calculation.
+Replace the connecting branch with a call, a conditional branch or a
+second hop, and move its target outside the checker. None may supply
+the local declaration.
+Check a single labelled address both inline and through a shared
+comparison. Change its registers, condition, branch targets, label,
+success return and failure transfer, patch either the comparison or the
+conditional branch, and verify that the adjacent slot stays independent.
+The parameterized cases include a pointer to a named record, an integer
+and a public slot without BTF. They reject malformed names, a ninth
+argument, an ellipsis and an incomplete save or restore of the link
+register on the failure edge.
+Unlabelled Android 12 cases vary the global declarations, pointer types,
+slot stride, aliases, alternative instructions and release banner.
+The BTF cases also vary pointer targets behind equal register types.
+Both listings check that only the original global keeps its argument name.
+Use one or two directly bound globals in a range of three definitions.
+Both slot strides must keep each local's own parameter name. Try an alias,
+a conflicting pointer, a repeated name, a contradicted declaration and
+a damaged branch in the same range.
+When a slot supplies types first, a separate call in the local body
+must still establish its own parameter name at both addresses. Vary the
+return sign, parameter type and count, and the callee's declaration.
+For shared returns, change the target of one call, the restoration of
+the link register, the branch into the epilogue and the entry reads.
+Put a NOP/branch selector before both calls, immediately after a call
+or on an exit. Only the first placement can corroborate a void return.
+Include a field access followed by a system instruction before a call.
+An exit cannot certify that earlier access.
+The static function between two globals must have the same neighbors in
+both orders. Vary the linkage, prototype, aliases, argument registers
+and patch sites. Exercise a direct call from each neighbor and a call
+in unreachable code.
+Remove one global anchor and add a call from another declared global.
+Try both orders, two calls from a single body, an unreachable call, a
+branch to the local, an interior target and an extra caller alias.
+Changing any landing pad or patching either call must prevent the
+one-sided match.
+For local record arguments, test sign-extending loads and both lanes
+of a paired load or store. Cover writeback, bit fields, undeclared
+inputs, nested fields and padding in an embedded struct.
+Read SP_EL0 into a temporary and repeat the checks with a copied
+pointer. Overwriting the copy must prevent its use as field evidence.
+Replace an earlier TPIDR_EL1 read with TPIDR_EL2 into the same
+register. Change its destination, replace it with a write or remove it.
+Pass an unchanged pointer to a function taking a different record,
+then overwrite the outgoing argument. Exercise first members at zero
+and nonzero offsets through an anonymous union in both directions.
+Jump from a field read to a loop test. Remove the back edge, jump
+outside the function or change the field width. A skipped instruction
+must remain reachable on a later path.
+Give the local function an alternative after its first field read.
+Test both directions of a NOP/branch replacement. Change the field,
+the registers and both exits, then branch outside the assigned size.
+The traced MMIO fixtures cover repeated local names, inline logging and
+two static keys. They change the width, pointer, memory direction, value,
+exit, hook linkage and declaration independently. LDR and LDAR must name
+the same registers at the same width. A store of a constant cannot
+establish an incoming value.
+The logger test preserves an explicitly passed variadic argument.
+A reachable direct call singles out one of two local
+copies. The test also checks an unreachable call, an interior target
+and an alias at the same entry. It repeats the check with an unbound
+next label and a caller that owns a runtime patch. A data-only change
+can preserve a call. An unsupported control transfer invalidates it.
+Check the name origin and extent separately from ordinary discovery
+of an unnamed call destination.
+Give a local and a strong global the same spelling in both address
+orders. Check the called global's name and extent. Vary the binding,
+add an alias, bypass the call or remove the callee's only return.
+For a callee without a unique definition, branch back to an earlier
+block with a return. Compare a self-loop, an outgoing edge and an
+unreachable return. Test a checked inline type word and a gap before
+a declared global. Change the check, the linkage and the incoming edges
+independently. An ambiguous third declaration at a repeated word must
+still prevent a match based on only two globals.
+For initcalls, test both slot widths and signed frames with and without
+a shadow call stack. Check the local result in both decompilers with
+a matching BTF definition and with only a checked CFI group. Change
+the name, level, linkage, argument setup, call target, result handling,
+frame restoration and group check independently. Move a jump label
+across the first call and change the setup of an argument to that
+callee. An alias or an invalid BTF section must not turn a name
+match into a declaration.
+
+The list cases vary the scratch registers, which arm comes first,
+the checker target, link offsets and conditional comparison flags.
+Both decompilers must retain the parameter names for a validated
+update. A repeated name alone cannot supply the signature.
+The Fast prototype tests check a kernel callee that makes a direct
+call. Compare an unused second input with an explicit read, a forwarded
+argument and an unknown prototype. Add a separate endless loop with no
+callers and require the same output for both the unused and the read
+argument. At a join, set the second argument along only one edge.
+Check an explicit setup before or after a call and vary whether that
+call preserves x1, writes it on every exit or writes it conditionally.
+Check a void exit with and without the caller selected, then add a
+caller that uses the result. Read a wrapper alone through both the
+function API and the cached Fast reader. Vary the callee declaration,
+use its result in arithmetic, patch the image and override the wrapper.
+For the flat scheduler fixture, the final void call consumes the earlier
+integer result and must appear as a standalone statement.
+Pair a void exit with an integer exit in a private function whose
+callers discard its declared result. Require both calls in the listing.
+Change the linkage, use the result, remove a declaration, override it
+or replace the void exit with another integer exit to reject the proof.
+`FastPrototype.DiscardedBranchKeepsEachCallInItsCondition` uses one
+call or two short-circuited calls. Make the branch result live or dead
+and count each call in the emitted body.
+Without BTF the destination-return tests check that a byte copy and
+a halfword fill return their unchanged first argument. Local linkage,
+an incompatible store width or a write to w0 excludes that declaration.
+Native and compat syscall cases require the matching read-only table
+entry, including a wrapper reached through a CFI slot. Outside the table,
+both listings preserve a separate BTF parameter name with a matching
+register frame. Change the frame type on either side, the result sign,
+the table pointer or the incoming register test. Duplicate definitions
+and aliases must also reject the declaration.
+
+The extent fixture mutates each word of a KCFI check and its identifier
+independently. It checks the extent of the caller and distinguishes a
+verified warning from a fatal or unrecorded trap. Removing a branch around an interior
+BRK leaves the remaining words unproved. Terminal BRKs before a checked
+identifier or a BTF definition have separate tests for the debug and
+Linux resume codes, a broken inline check and an unrelated trap.
+For a conditional edge to the last BRK, test both static key states,
+an alternative stored immediately after the trap and a gap before the
+next entry. Redirect the key into storage, give it a second record, or
+patch the guard or a landing pad. Each change must prevent this proof.
+Split functions place a cold fragment on either side of the main
+body. The tests require a reachable return edge into the main body
+and reject competing names, patched fragments, missing terminators
+and jumps into a gap.
+The BTF import tests reuse and overwrite a lookup buffer. A unique
+definition must keep the same spelling and address in the table.
+Duplicate definitions and externs must still return an empty view.
+Put the same name at three different string offsets and check that
+enumeration and lookup by name or ID exclude all its functions. A record
+and a single function with the same spelling can still coexist.
+Check type agreement in both orders by FUNC ID. Test invalid indices,
+non-function records, repeated names and intervening FUNC records.
+For local KCFI declarations, the second global can occur after the local
+entry. Both listings must use the local parameter name. A missing or weak
+witness, an alias, a duplicate definition, a conflicting third declaration,
+different pointer targets, a damaged check and a test of an undeclared
+argument each block recovery. The fully private case needs two other
+closed bodies with matching static declarations. Tests also remove one
+of the extents, change the linkage and add a conflicting private or
+public declaration after the three matching entries.
+For a single strong global and two locals, move the global across the
+local under test and check both listings. An extra occurrence of the
+identifier, even at an unrelated label, excludes the group. Vary each
+landing pad, patch the preambles and bodies, break the control flow
+and test mismatched types, weak names and aliases.
+For two static entries with no other occurrence, put the linked
+addresses together at either end of the read-only area before BTF.
+Test both orders, duplicate and missing entries, interior pointers, an
+untyped neighbour, incorrect alignment or base and patches to the table.
+Repeat the local declaration check with an alternative in the body.
+Both listings must keep the local argument name. Change the entry,
+identifier, witnesses, linkage and type independently, and exclude an
+alternative owner's provisional extent from the private group.
+Put replacement storage between a return and a KCFI identifier. Check
+that a gap, fallthrough, direct branch or call into the suffix, a patch
+on the identifier or entry, or a missing return blocks this proof.
+For a gap without a BTF definition, vary both call landing pads, add
+aliases or a weak label and place an alternative on either pad, inside
+the body and over the gap. Check direct calls and branches into the gap,
+an open body, a damaged inline check and possible transfer encodings.
+For a single reserved op2 field in the exception and register-branch groups,
+require an accepted declaration as well. Include a matching local spelling
+without an accepted declaration, short compare branches and authenticated
+indirect transfers among the negative cases.
+Remove either call landing pad and require a direct call from a separate
+closed function. Change the destination, turn the call into a jump, make
+the caller ambiguous or unreachable, or patch the caller. Check positive
+and negative short compare displacements both into a possible preamble
+and outside a candidate body.
+For a single conditional word, insert a third BTF declaration between
+the two FUNC records. Only the ordered pair with two landing pads can
+use just one direct call. Replace either pad with an ordinary instruction,
+then a NOP, return or branch. Check both calls in each declaration order.
+Replace the BTF definition at either endpoint with a private or absent
+definition. With two call landing pads and independent direct calls,
+test conditional encodings, reserved encodings and branches outside the
+image. Drop a call, bypass a caller, alias a pad or patch a call. Check
+that a mapped branch, system instruction or return keeps its word.
+For a local followed by a declared global, remove either pad. Require
+both calls and an ordinary instruction at the unpadded entry. Change
+the global to an untyped, weak or local name and patch each endpoint.
+Vary both calls, both landing pads, the caller's reachability and aliases.
+Check incoming branches and changes to the body or caller at boot.
+In the caller, place a static key or NOP/branch alternative on either
+side of the direct call. Vary the selected destination and patch the
+entry or call. Test an already published alternative owner and a target
+ending just before a type word. Change the declaration, linkage, alias,
+type word or return to test rejection.
+End the preceding function with a matching PAC/AUT pair and a direct
+branch to a third entry. Swap the key, remove a landing pad, redirect
+the branch and try branches or calls that bypass authentication. Patch
+each of the three entries, the authentication, the branch and the gap.
+Change the thread pointer selected by an interior MRS. Check both sides
+of a direct call and the preceding body, then change the destination,
+substitute a write or NOP, or touch an entry or gap. Repeat inside the
+three-member KCFI group to check that the data change still excludes
+the local declarations.
+The repeated-gap cases vary the instruction before each definition,
+the number of witnesses, the last witness's type and direct or runtime
+edges entering a gap. A group with a local member must not survive
+the loss of its third witness. Tests for two declared globals also
+introduce a third ambiguous occurrence, change the linkage and branch
+into the second gap. Vary the destination of a selector inside the first
+body to reach its entry, the gap, the next entry or a different body.
+The NOP-to-call case requires a known text label and keeps the original
+size for targets in the gap, at the patch or inside a different body.
+Check reserved exception and register-branch encodings against calls,
+traps, system reads and authenticated transfers in those same groups.
+The embedded function checks place a marked entry on one or two section
+boundaries and after the CFI table. Test both orders of a strong and a
+weak name. Keep competing definitions, local aliases, unrecognised suffixes
+and missing markers out of that resolution.
+The boot tests place a literal pool and an unlabelled body after the
+two transfers. Vary the kallsyms format and linked base, then change
+the load width, literal address and value, register pair, page, or
+jump. Check secondary paths that bypass part of the transfer, call
+into the suffix or return early. Aliases and alternative patches must
+prevent a shorter extent where they affect the proof.
+The acceleration tests compare the scalar
+branch targets and comparison positions at all alignments and partial
+word lengths, including two destinations sharing the same low bits.
+The receiver fixture places the caller on either side of a local
+function. It varies the record type, linkage, aliases, body bounds,
+patches and direct call target. A null check can bypass the call.
+Overwriting x0 or w0 or introducing a backward edge before the first
+call must block the direct transfer. A second
+caller saves x0 in x19, calls a public helper and restores x0 at a
+forward join. Both modes must recover the local declaration. A weak
+helper, a narrow save, a clobber on one path, a path bypassing the
+restore, a loop and a patch site each prevent that recovery. A trap
+on a later path leaves an earlier verified call intact. Narrowing
+the restore before that earlier call must still block it. A join
+accepts a preserved x0 on one path and a restored x0 on the other.
+Removing the restore or reading a different register must fail.
+The direct and saved cases also use x1 and x7. Change the position,
+write its W register or restore the wrong original argument to check
+that an unrelated pointer cannot provide evidence. Also pass a pointer
+from x1 or x7 to x0, directly and via x19. Both declarations must use
+the same parameter name and the move must reach the call on all paths.
+For compact switch tables, vary the load width, signed offset,
+comparison, table end and the index register's last write. Try each
+immediate W add and subtract form and unsigned-offset loads directly
+before the comparison. Replace them with stores, a wider destination
+or a write to another register. Test each
+destination of a W pair load, then change width, overlap the destinations
+or enable writeback. Check 32-bit and 33-bit masks and extractions.
+Remove the comparison and use a dense masked or extracted index. Test
+all three table widths and each order of the index and address setup.
+Try a short table, a missing case, a rotated mask, a patch on a table
+byte and branches that bypass part of the setup.
+Interleave arithmetic, shifts and loads with table setup, then clobber
+each live value or NZCV and try reserved shift counts. Move a W copy
+across either table address instruction. Repeat a field extraction at
+X width after a W check, then change the mask, shift or input. Clobber
+the source with either destination of a pair load or bypass the check
+with a short compare branch. Try a selector outside the guard and a
+patch that enters the guard. In a
+function with two switches let the first table jump either to the
+second index definition or one instruction past it. Only the first
+target lets the body close. A branch back into the first guard must
+also leave the length unknown. Put replacement bytes immediately after the
+last return of a single or double switch. Leave a hole, patch the index
+definition or table, or enter the replacement from a case, branch, call
+or fallthrough. Each of these changes must prevent the size inference.
+At an interior prologue, compare a direct call with a plain jump and
+with no incoming edge. In the function discovery test, remove the
+switch annotation while keeping the enclosing size and direct call.
+The fixture also exercises multiple exits, loops, authenticated calls and
+jumps, a block reached only by a backward branch, an unreachable cycle,
+panic calls, a legitimate call to the next entry, multiword replacements,
+adjacent replacement sequences and alternative and static-key paths into
+a possible gap. Run
+`NeverDFastDecompileTests --gtest_filter=FastPrototype.*` for declaration
+precedence, signed versus logical shifts, a narrow result forwarded in a
+wider register and invalidation after a byte edit. The join tests compare
+a low bit with a high bit of a copied flag. A separate case passes a
+scaled 32-bit count to an allocator and returns its pointer in x0.
+Check the corresponding wide input when a test, the call itself or
+another return path can observe the high bits.
+For byte and pointer tables compare a mask of eight bits on the index
+with one that also preserves bit eight. Only the first proves a byte
+index even if the code reads a single bit from the selected entry. The void tests contrast a
+caller that discards x0 with one that uses it after a direct or tail call.
+Vary the condition to read the incoming register, add a byte patch or
+provide an explicit prototype. An unobserved return alone must not
+invent an argument. In a mixed executable mapping, extend a data section
+by four bytes to complete a function pointer. Only the complete word
+keeps the argument for an indirect caller.
+Check two terminal transfers to a declared void
+routine, then replace it with an integer return or a recursive edge.
+An exported recursive pair cannot establish a void exit by itself.
+Read a wrapper's result after a conditional exit. A constant selector
+that always chooses a fresh result preserves the callee's void declaration.
+Invert the test or use a runtime counter to check the other path. The
+constant path must not assign a void call to a temporary. At a shared
+return, check both branch directions and a second entry into the arm
+that would otherwise be unreachable.
+Add a caller that reads a value through two tail calls and a conditional
+return. Check that the middle function prints a direct return of the
+now typed call. Only the call that still returns void can leave an
+untyped register value in `__left_by_call(x0)`.
+Compare an error and a zero with two different errors, a repeated
+error, the all-ones sentinel and an eight-byte error pointer. Check
+the signed result and the unsigned register view at its caller.
+Retain an explicit unsigned declaration and disable inference after
+an edit.
+Kallsyms also compares split and
 mixed EFI permissions with the flat file layout. The EFI strings fixture
 requires both linker bounds, excludes neighboring bytes in executable
 text and checks that strings in a separate data segment appear only once.
@@ -19151,6 +19550,37 @@ resembles COFF machine zero. The Kallsyms group also covers relocated absolute s
 early TTBR page pairs, alignment before BSS and the legacy absolute BUG
 table. The Calls group varies the width read back from a parameter spill,
 sanitizer callbacks, lockdep arguments and the LL/SC scratch restore.
+For an unused callback context, vary the parameter name, read x0 on one
+arm, patch the called helper, and consume the return in the caller.
+Check the caller and callback separately. The whole-image Fast prototype
+tests also cover an indirect exit paired with a direct void call. Change
+the bound on incoming parameters, return type and use of x0 independently.
+Without a static BTF candidate, also remove the independent empty exit,
+omit the caller and replace the direct callee's return with an indirect
+jump. Each change must prevent inferring a void result.
+For a local scalar function whose callers discard its result, check both
+its declared type and the void call in its body. Vary the linkage, an
+explicit write, caller use, a byte patch and analyst declarations on
+either endpoint.
+For an unused x1 between two live kernel arguments, vary the second
+callee's direct read and tail call, an explicit write in the caller,
+and a separate use of the preceding result. Check the printed argument
+and the return types of both the wrapper and its callee.
+For scalar prototypes, compare repeated single-body reader calls with
+standalone reads of both ends of a CFI forwarder. Include an undeclared
+body and a different declaration between them. Repeat with an analyst
+override on the local entry and a byte patch at the public entry.
+Compare replayed arm64 kernel operations with a fresh lift for each
+scaled offset. Include zero, the largest offset, SP and zero registers,
+fixed images and a relocation at the first instruction. For a switch
+using a saved mask after several joins, add a path around the mask and
+another path that overwrites the saved register.
+For alternative callbacks, move the modified range onto the caller, a
+landing pad or the identifier. Check an optional barrier against an
+unknown callback and a mismatched replacement length.
+For KVM immediates, corrupt the register in each instruction, shorten
+the replacement, or point at a weak, duplicate or interior callback.
+Only a verified sequence can leave the caller eligible as a witness.
 The LLVMC PHI suite pairs a return-only register cycle with a cycle observed
 through a forwarded frame read.
 `AArch64GuardCoverage.*` in `NeverDAArch64DecodeValidityTests` checks both
@@ -19167,8 +19597,123 @@ jump-table, libc and no-return tests alongside these cases. See the
 [arm64 Linux checklist](../.agents/skills/neverd-arm64-linux-alternatives/SKILL.md#check-a-failed-lift-against-the-owning-entry)
 for paired Image/ELF and three-backend checks.
 
+The AArch64 discovery fixtures put call encodings in kernel constants
+and KCFI words at both full and partial scan groups. Check both sides of
+the constants and a conflicting text start. The Kallsyms group checks
+the internal vector link with a second caller, changed continuation,
+missing labels and patches. The Fast AArch64 tests vary the file bounds
+and overlapping mappings for writable tables. Changing a slot must leave
+the partial listing unchanged. An immutable table still produces cases.
+
 Running `scripts/tests/test_arm64_linux_alternatives.py` with only
 `--neverd` still runs every group. The fixtures need no external kernel.
+
+For a local arm64 GKI check, put just the uncompressed Image in a fresh
+directory under the name `kernel`. Use a build without adjacent signature
+packs. On an image with an unambiguous embedded `schedule` definition, run
+
+```bash
+neverd funcs kernel --no-debug --json > functions.json
+neverd decompile kernel --no-debug --func=schedule -o schedule.c
+neverd fast-decompile kernel --no-debug --func=schedule -o schedule.fast.c
+```
+
+Check that both listings select the same entry. Compare it to a matching
+`vmlinux` in a separate step, using offsets from the start of the Image
+and the ELF's `.head.text` respectively. Count CFI jump slots separately
+from their implementations. Check names, sizes and parameter types
+independently. A recovered name alone says nothing about the body.
+For timing, pin the same entry address in both runs and keep discovery
+and output in the measured request.
+
+To test the optional Android 12 arm64 module interface, add
+`-DNEVERD_ANDROID12_GKI_ABI=/path/to/common/android/abi_gki_aarch64.xml`
+to the normal CMake configuration, then rebuild with `scripts/build.py`.
+Use the published module interface from the Android kernel source tree.
+The generator packs names, module versions, scalar layouts and type
+equivalence classes at build time. No XML or separate symbol file is
+read when loading the kernel. Run `NeverDArm64LinuxGKI` to check relocated
+exports, wrong versions, aliases and conflicting CFI declarations in both
+listing modes, with and without an EFI stub. The command
+`python3 -m unittest scripts.tests.test_pack_android_gki_abi`
+tests the generator with synthetic inputs, including ambiguous types.
+
+To test source declarations and trace iterators from the same GKI build, set
+`-DNEVERD_ANDROID12_GKI_BUILD=/path/to/out/android12-5.10/common`
+at configure time. This option works independently of the module XML.
+The output tree needs its original `.config`, `include/config/kernel.release`
+and `source/include` headers including `trace/{events,hooks}`. With
+`CONFIG_MODVERSIONS=y`, the generator can also use `Module.symvers` from
+this build. A matching namespace and CRC can recover signatures of
+namespaced exports such as `jbd2_journal_stop`. Check a missing namespace,
+a different namespace, a changed CRC and duplicate export names. With
+both options, test a qualified export whose type is available only in
+the XML, such as `mpage_readpage`. With XML alone, the same CRC and
+name still identify the declaration without a namespace check.
+With `CONFIG_IKCONFIG=y`, the original `kernel/config_data.gz` enables
+additional checks for non-exported functions. The generator first verifies
+that the decompressed bytes match `.config`. It then includes arm64 headers
+in `source/arch/arm64/include` and headers in the source directories of built
+components. A `.built-in.a.cmd` or `.*.o.cmd` file in a component output
+directory selects its source directory, even if the parent creates the
+archive. A `.foo.o.cmd` marker also selects `foo.c` in the corresponding
+source directory. The generator never reads those commands. Change the C
+file, remove its marker and restore it to check that the pack is rebuilt.
+Omit the compressed file to disable this path.
+With the configuration intact, check a private declaration in both raw
+and EFI images. Provide just the start of an export table, a truncated
+record or a version table on its own. Each should withhold the declaration.
+Neither the generator nor the loader needs the linked ELF.
+Run `python3 -m unittest scripts.tests.test_pack_android_gki_headers`
+for the header checks, including independent DMA and physical address
+width settings, ambiguous declarations, component selection and the
+distinction between pointer shapes and full CFI types. Exercise the libfdt
+wrapper with and without its object rule and configuration flag. Reject
+unpaired linkage guards, conflicting macro definitions and substitutions
+that change parameter types. Check that moving
+typedefs between headers preserves the result and that packed, conditional
+and out-of-range enums yield no signature. Try a cycle in a typedef chain,
+a conflicting definition in another header and a missing target. For an
+event wrapper, change the class, omit the class declaration or move the
+invocation before the definition. Verify that disabling RCU tracing removes
+its conditional declarations. The optional CTest
+`NeverDArm64LinuxTracepoints`
+varies the release, alias, BTF marker, export CRC, descriptor, CFI target
+and iterator instructions independently in both listing modes. Change the
+load alternative's capability or either register, then overlap the
+valid alternative with another patch. Try a wider boolean mask and an
+incorrect stride in the restricted loop. Each change must prevent the
+declaration in both flat and EFI images.
+For an iterator that depends on a build-specific callback typedef, check
+the original embedded configuration, a changed byte and a missing record.
+With matching scheduler sources, check local callbacks with both four-byte
+and eight-byte CFI slots. Change one suffix, the unit of a second callback,
+the anchor type, a branch or the slot length. Each must block the extra
+signature. Exercise a weak definition with and without a matching header,
+and reject duplicate or local names.
+For a static function without its own slot, test a direct call in both
+directions, a chain and a matching suffix. Reject an unreachable call,
+an unrelated or missing anchor, a conflicting suffix, multiple labels,
+an argument conflict and a mismatched build configuration. Check a
+matching global declaration, an alias, a local label in its place and a
+definition in another translation unit. Elide, overwrite or conditionally
+read a proposed input. Compare an observed call result with a discarded
+or overwritten value and an unreachable call. Exercise hash collisions
+and a spelling shared between the header and source tables.
+For `BPF_CALL_` wrappers, exercise zero, two and five logical arguments
+and require the same five register inputs. Reject malformed pairs,
+incomplete declarations, duplicate bodies and a disabled configuration.
+Place an alternative in the third instruction of a global function.
+Check that its type survives the early publication of its name. Move
+the alternative to the first or second instruction, add an alias or
+change the embedded configuration and check that the type is withheld.
+Only the original may supply that prototype.
+
+`NeverDArm64LinuxTraceCalls` runs without the optional build tree or
+module XML. It checks narrow BTF inputs at indirect callbacks in both
+flat and EFI images. Change the descriptor, move, register position,
+callback stride, CFI check or release-specific alternative independently
+and verify that Fast mode keeps the wider register where required.
 
 The Objective-C and Swift source-call fixtures compile once and register in
 both `NeverDObjCSourceCallTests` and `NeverDLiftTests`. Either CTest label
@@ -20820,6 +21365,10 @@ attributes and argument-read ordering. The continuation fixture also checks
 that a helper immediately following a closed registration body does not
 inherit its EH ownership. `RegistrationInstructionRange.*` covers all runtime
 roots, unresolved/escaping edges, overlapping instructions and budget refusal.
+`AFilterCanFollowAnIndependentCallee` checks the handler, an intervening
+callee named by an immediate and the outlying filter. Keep the original
+range if an edge crosses the proposed split, a second handler owns the
+target, the operand is unreachable or the fixup and its field disagree.
 Use `--runtime-root` with the captured `runtime-libs` directory to bind SEH and
 jump imports to the authenticated Microsoft x86 CRT. This is required under
 Wine for the retired-inner-scope case: Wine 9's builtin CRT unwinds below the
@@ -27659,6 +28208,59 @@ return word or a write back to the pointer slot prevents recovery.
 two faults with the parent's pointer decision in the low word. This
 checks the comparison separately from the two object values.
 
+`X86SEHDisplay.AnOuterPrintUsesOnlyCheckedIntegerWords` covers pushes
+and an area reserved at entry. Check gaps, a partial register definition,
+a private address, a reused outgoing slot, cleanup flags, delay imports
+and a mutable or incomplete format.
+`MedSourceStackAccesses.APrivateCallConsumesEveryRecordedWord` accepts
+two equal arguments stored separately. Check the addresses of both
+pushes and reserved words relative to ESP at the call. Reusing one store
+twice, moving a destination, inserting a call or replacing an argument
+with an unspecified value must keep the writes.
+The `joined` runs of `AFilterCanInspectAndUpdateTheSelectedWord` print
+the comparison and both 64-bit objects after normal return or a fault,
+with and without a change of pointer. Check both C exports at the new
+base address, including the format argument. The first object keeps
+the write at byte five even when the second object receives the write
+at byte one. The filter reads 24 or 124 on the two fault paths.
+
+Compile the Win32 `%llx` cases with format diagnostics enabled.
+Passing two words as separate C arguments can produce the same text
+as passing one 64-bit integer. `CSourcePresentation.Win32PrintfConsumesBothWordsBeforeTheNextArgument`
+also checks a dynamic width, a second pair, a pointer-sized integer and
+a pointer, along with an intact 64-bit operand and a surplus argument.
+Truncate a pair, pass a pointer in its upper half or use a writable
+format and verify that neither C writer applies a partial mapping.
+`CSourcePresentation.WindowsPrintfCanAlsoPrintTheFormatAddress` uses
+one address twice. Check the format literal and the pointer to the full
+array separately. Run `SEHSourceRuns.ACallbackCanReplaceThePointerInItsCallersFrame`
+with format checks on both machines. Passing the whole array as the
+format can trigger an embedded NUL diagnostic despite identical output.
+
+`X86SEHDisplay.ALeafCanKeepThePointerItReadBeforeReplacingIt` checks
+the old address in a register and in a private spill. Move the store
+through that address across the replacement and check the exact bytes
+attributed to the call. Reject a second load, a retry, a partial spill,
+a read of the stale register or an observed stack adjustment flag.
+
+`X86SEHDisplay.AWrapperCallsOnlyTheCallbackGivenAtThisSite` checks a
+call through a stack word and through its full register copy. Verify
+the exact byte reads and writes and a saved EBP used as a pointer.
+Return either the original object or the new one. A write through
+the result belongs to just that object. Returning an interior pointer
+or the slot, or writing into the slot through the result, must fail.
+Break relocation evidence, change the target or argument order, read
+an expired stack word, use carry from a pointer comparison
+or let the handler observe an address before a restoring pop. Each
+change must keep the original registration frame.
+
+`SEHSourceRuns.AnAlignedFilterSeesTheSlotAtTheFaultingLoad` runs the
+same two translation units on Win32 as the Win64 filter case. Expect
+3 and 15 for distinct and shared objects on normal return. The filter
+observes 124 or 24 after replacement and 51 on a fault before the
+first write. Compare both objects, the selected pointer and the tag in
+each line of both relocated C exports.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving
@@ -30798,6 +31400,23 @@ the local immediately above three pushes. ECX and EDX hold two of the
 pushed words in reverse order. The call must also receive the zero-extended
 byte in the third word. `FreeingAFrameSlotKeepsAnIndependentReceiver`
 uses the same frame reset with a separate receiver in ECX.
+`ARegisterCanReloadItsCallTargetAboveTheArguments` reloads the target
+before the last outgoing store. Both C routes must exclude the private
+word, keep an explicit argument with the same value, and keep the third
+word when the caller overwrites the slot, changes the target or uses an
+outgoing word to supply it. Check argument counts in the emitted C as
+well as offsets in MedIR. `AReloadedTargetCanHaveAnIndependentReceiver`
+runs a separate push and an ECX receiver through the same register call.
+
+`I386CallContract.AFormatArgumentCanBeReloadedFromAnAdjacentLocal`
+covers a Win32 call through an import slot or its jump stub. Realign
+ESP and fill the second argument from the word immediately above it.
+Check the positions in both pipelines. Keep a real extra word, a
+partially read or overwritten word, a word consumed by a wide integer
+or a dynamic width, and the whole tail when the format or import is
+uncertain. In `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo`
+the unoptimized caller spills three values above six `%x` arguments.
+The format check must see exactly six conversions and six values.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either
@@ -31979,6 +32598,10 @@ distinguish unknown personality identity from complete
 table addresses, and reject incomplete or malformed tables and SJLJ indices.
 `InstructionFlow.UnsizedReferenceTraversalReachesThePhysicalEnd` places its
 only memory reference after 65,536 intermediate instructions.
+The unsized walk checks membership while it follows jumps. It sorts the
+visited addresses once for a physical listing and skips the sort for an
+independent width scan. Compare the reported references and complete
+address order on forward jumps, backedges and joins.
 `MaterializedAddressesRetainXrefsAcrossLaterClobbers` keeps a completed address
 construction as an offset reference even when a later call makes the load's
 register unknown. Bypassed page definitions and scalar-only coincidences do
@@ -32318,6 +32941,10 @@ prologue bytes in a page of constants.
 tests odd addresses, section symbols, aliases and a foreign index.
 `KernelRunsKeepFirstAliasAndShortestExtent` checks that merging runs
 preserves the first alias and the shortest extent at a shared start.
+The kernel fixture checks a directly called CBZ or TBNZ before a frame
+save. Give the save an independent call or label, remove the first call
+or move the test target out of executable code to retain the save as a candidate.
+Also check a labelled prefix with a fallthrough predecessor.
 `MedVariadic.IntegerOnlyVaListMustNameItsOwnSpillChain` rejects a va_list whose
 x7 copy is separate from its claimed contiguous argument save area.
 
