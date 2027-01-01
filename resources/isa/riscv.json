@@ -4914,6 +4914,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCValu (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.abs a0, a1",
+          "mode": "rv32",
+          "before": [["a1", "0xfffffff9"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = |-7| = 7.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = |-7| = 7。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = |-7| = 7。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = |-7| = 7。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = |-7| = 7.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = |-7| = 7.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = |-7| = 7.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = |-7| = 7.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = |-7| = 7.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = |-7| = 7.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = |-7| = 7."
+          }
+        }
+      ],
       "see": ["cv.min", "cv.clip", "sub"]
     },
     "cv.abs.b": {
@@ -4949,6 +4969,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.abs.h a0, a1",
+          "mode": "rv32",
+          "before": [["a1", "0xfff90005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = |a1| = [5, 7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = |a1| = [5, 7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = |a1| = [5, 7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = |a1| = [5, 7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = |a1| = [5, 7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = |a1| = [5, 7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = |a1| = [5, 7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = |a1| = [5, 7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = |a1| = [5, 7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = |a1| = [5, 7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = |a1| = [5, 7]."
+          }
         }
       ],
       "see": ["cv.abs", "cv.add.h"]
@@ -5043,6 +5083,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.add.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0xfff90005"], ["a2", "0x00020003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = a1 + a2 = [8, -5].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = a1 + a2 = [8, -5]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = a1 + a2 = [8, -5]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = a1 + a2 = [8, -5]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = a1 + a2 = [8, -5].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = a1 + a2 = [8, -5].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = a1 + a2 = [8, -5].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = a1 + a2 = [8, -5].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = a1 + a2 = [8, -5].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = a1 + a2 = [8, -5].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = a1 + a2 = [8, -5]."
+          }
         }
       ],
       "see": ["add", "cv.avg.h", "cv.add.div2"]
@@ -5173,6 +5233,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.and.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0xf0f0ff0f"], ["a2", "0xff000ff0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = a1 & a2 = [0xf00, 0xf000]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = a1 & a2 = [0xf00, 0xf000]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = a1 & a2 = [0xf00, 0xf000]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = a1 & a2 = [0xf00, 0xf000].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = a1 & a2 = [0xf00, 0xf000].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = a1 & a2 = [0xf00, 0xf000]."
+          }
+        }
+      ],
       "see": ["and", "or", "xor"]
     },
     "cv.and.sc.b": {
@@ -5230,6 +5310,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.avg.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0x00080005"], ["a2", "0x00040002"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = (a1 + a2) >> 1 = [3, 6]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = (a1 + a2) >> 1 = [3, 6]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = (a1 + a2) >> 1 = [3, 6]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = (a1 + a2) >> 1 = [3, 6].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = (a1 + a2) >> 1 = [3, 6].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = (a1 + a2) >> 1 = [3, 6]."
+          }
         }
       ],
       "see": ["cv.add.h", "cv.min.h"]
@@ -5301,6 +5401,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.bclr a0, a1, 4, 8",
+          "mode": "rv32",
+          "before": [["a1", "0xffff"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 0xffff & ~0x0f00 = 0xf0ff。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 0xffff & ~0x0f00 = 0xf0ff。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 0xffff & ~0x0f00 = 0xf0ff。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 0xffff & ~0x0f00 = 0xf0ff.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 0xffff & ~0x0f00 = 0xf0ff."
+          }
+        }
+      ],
       "see": ["cv.extract", "cv.insert", "bclr", "bset"]
     },
     "cv.bclrr": {
@@ -5336,6 +5456,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVbi (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVbi (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbi (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.beqimm a1, 5, done\nli a0, 1\ndone:\naddi a0, a0, 4",
+          "mode": "rv32",
+          "before": [["a0", "0"], ["a1", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 0 + 4 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 0 + 4 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 0 + 4 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 0 + 4 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 0 + 4 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 0 + 4 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 0 + 4 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 0 + 4 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 0 + 4 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 0 + 4 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 0 + 4 = 4."
+          }
         }
       ],
       "see": ["beq", "bne"]
@@ -5449,6 +5589,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCValu (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.clip a0, a1, 8",
+          "mode": "rv32",
+          "before": [["a1", "300"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = min(300, 127) = 127.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = min(300, 127) = 127。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = min(300, 127) = 127。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = min(300, 127) = 127。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = min(300, 127) = 127.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = min(300, 127) = 127.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = min(300, 127) = 127.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = min(300, 127) = 127.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = min(300, 127) = 127.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = min(300, 127) = 127.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = min(300, 127) = 127."
+          }
+        }
+      ],
       "see": ["cv.min", "cv.abs"]
     },
     "cv.clipr": {
@@ -5506,6 +5666,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.cmpeq.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0x00070005"], ["a2", "0x00020005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = a1 == a2 = [0xffff, 0x0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = a1 == a2 = [0xffff, 0x0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = a1 == a2 = [0xffff, 0x0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = a1 == a2 = [0xffff, 0x0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = a1 == a2 = [0xffff, 0x0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = a1 == a2 = [0xffff, 0x0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = a1 == a2 = [0xffff, 0x0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = a1 == a2 = [0xffff, 0x0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = a1 == a2 = [0xffff, 0x0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = a1 == a2 = [0xffff, 0x0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = a1 == a2 = [0xffff, 0x0]."
+          }
         }
       ],
       "see": ["cv.min.h", "slt", "sltu"]
@@ -5716,6 +5896,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.cnt a0, a1",
+          "mode": "rv32",
+          "before": [["a1", "0xf0f"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = popcount(0xf0f) = 8.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = popcount(0xf0f) = 8。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = popcount(0xf0f) = 8。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = popcount(0xf0f) = 8。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = popcount(0xf0f) = 8.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = popcount(0xf0f) = 8.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = popcount(0xf0f) = 8.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = popcount(0xf0f) = 8.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = popcount(0xf0f) = 8.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = popcount(0xf0f) = 8.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = popcount(0xf0f) = 8."
+          }
+        }
+      ],
       "see": ["cpop", "cv.ff1", "cv.clb"]
     },
     "cv.cplxconj": {
@@ -5878,6 +6078,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.dotup.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0x00050003"], ["a2", "0x00060004"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 3 × 4 + 5 × 6 = 42.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 3 × 4 + 5 × 6 = 42。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 3 × 4 + 5 × 6 = 42。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 3 × 4 + 5 × 6 = 42。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 3 × 4 + 5 × 6 = 42.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 3 × 4 + 5 × 6 = 42.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 3 × 4 + 5 × 6 = 42.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 3 × 4 + 5 × 6 = 42.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 3 × 4 + 5 × 6 = 42.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 3 × 4 + 5 × 6 = 42.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 3 × 4 + 5 × 6 = 42."
+          }
+        }
+      ],
       "see": ["cv.sdotup.h", "cv.mac", "mul"]
     },
     "cv.dotup.sc.b": {
@@ -5948,6 +6168,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCValu (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.exths a0, a1",
+          "mode": "rv32",
+          "before": [["a1", "0x1234fffe"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = s16(0xfffe) = 0xfffffffe.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = s16(0xfffe) = 0xfffffffe。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = s16(0xfffe) = 0xfffffffe。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = s16(0xfffe) = 0xfffffffe。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = s16(0xfffe) = 0xfffffffe.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = s16(0xfffe) = 0xfffffffe.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = s16(0xfffe) = 0xfffffffe.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = s16(0xfffe) = 0xfffffffe.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = s16(0xfffe) = 0xfffffffe.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = s16(0xfffe) = 0xfffffffe.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = s16(0xfffe) = 0xfffffffe."
+          }
+        }
+      ],
       "see": ["sext.b", "sext.h", "zext.h"]
     },
     "cv.exthz": {
@@ -5988,6 +6228,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVbitmanip (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVbitmanip (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.extract a0, a1, 4, 4",
+          "mode": "rv32",
+          "before": [["a1", "0x1f0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = s4(0xf) = -1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = s4(0xf) = -1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = s4(0xf) = -1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = s4(0xf) = -1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = s4(0xf) = -1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = s4(0xf) = -1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = s4(0xf) = -1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = s4(0xf) = -1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = s4(0xf) = -1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = s4(0xf) = -1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = s4(0xf) = -1."
+          }
         }
       ],
       "see": ["cv.insert", "cv.bclr", "bext"]
@@ -6032,6 +6292,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.extract.h a0, a1, 1",
+          "mode": "rv32",
+          "before": [["a1", "0xfffe0005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = s16(0xfffe) = -2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = s16(0xfffe) = -2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = s16(0xfffe) = -2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = s16(0xfffe) = -2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = s16(0xfffe) = -2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = s16(0xfffe) = -2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = s16(0xfffe) = -2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = s16(0xfffe) = -2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = s16(0xfffe) = -2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = s16(0xfffe) = -2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = s16(0xfffe) = -2."
+          }
         }
       ],
       "see": ["cv.shuffle.h", "cv.pack", "cv.extract"]
@@ -6083,6 +6363,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.ff1 a0, a1",
+          "mode": "rv32",
+          "before": [["a1", "0x50"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 4.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 4。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 4。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 4。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 4.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 4.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 4.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 4.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 4.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 4.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 4."
+          }
+        }
+      ],
       "see": ["ctz", "clz", "cv.cnt"]
     },
     "cv.fl1": {
@@ -6118,6 +6418,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVbitmanip (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVbitmanip (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.insert a0, a1, 4, 8",
+          "mode": "rv32",
+          "before": [["a0", "0xffff"], ["a1", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 0xf5ff.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 0xf5ff。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 0xf5ff。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 0xf5ff。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 0xf5ff.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 0xf5ff.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 0xf5ff.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 0xf5ff.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 0xf5ff.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 0xf5ff.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 0xf5ff."
+          }
         }
       ],
       "see": ["cv.extract", "cv.bclr"]
@@ -6215,6 +6535,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVmac (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVmac (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVmac (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.mac a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a0", "10"], ["a1", "6"], ["a2", "7"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 10 + 6 × 7 = 52.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 10 + 6 × 7 = 52。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 10 + 6 × 7 = 52。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 10 + 6 × 7 = 52。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 10 + 6 × 7 = 52.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 10 + 6 × 7 = 52.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 10 + 6 × 7 = 52.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 10 + 6 × 7 = 52.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 10 + 6 × 7 = 52.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 10 + 6 × 7 = 52.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 10 + 6 × 7 = 52."
+          }
         }
       ],
       "see": ["mul", "cv.muls", "cv.macsn"]
@@ -6357,6 +6697,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCValu (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.min a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0xfffffffd"], ["a2", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = min(-3, 5) = -3.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = min(-3, 5) = -3。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = min(-3, 5) = -3。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = min(-3, 5) = -3。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = min(-3, 5) = -3.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = min(-3, 5) = -3.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = min(-3, 5) = -3.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = min(-3, 5) = -3.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = min(-3, 5) = -3.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = min(-3, 5) = -3.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = min(-3, 5) = -3."
+          }
+        }
+      ],
       "see": ["min", "max", "cv.slet"]
     },
     "cv.min.b": {
@@ -6408,6 +6768,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.min.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0xfff90005"], ["a2", "0x00020003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = min(a1, a2) = [3, -7].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = min(a1, a2) = [3, -7]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = min(a1, a2) = [3, -7]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = min(a1, a2) = [3, -7]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = min(a1, a2) = [3, -7].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = min(a1, a2) = [3, -7].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = min(a1, a2) = [3, -7].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = min(a1, a2) = [3, -7].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = min(a1, a2) = [3, -7].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = min(a1, a2) = [3, -7].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = min(a1, a2) = [3, -7]."
+          }
         }
       ],
       "see": ["cv.min", "cv.avg.h", "cv.cmpeq.h"]
@@ -6626,6 +7006,26 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVbitmanip (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "cv.ror a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0x12345678"], ["a2", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = ror32(0x12345678, 8) = 0x78123456。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = ror32(0x12345678, 8) = 0x78123456。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = ror32(0x12345678, 8) = 0x78123456。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = ror32(0x12345678, 8) = 0x78123456.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = ror32(0x12345678, 8) = 0x78123456."
+          }
+        }
+      ],
       "see": ["ror", "srl"]
     },
     "cv.sb": {
@@ -6732,6 +7132,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCVsimd (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCVsimd (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCVsimd (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.sdotup.h a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a0", "10"], ["a1", "0x00050003"], ["a2", "0x00060004"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = 10 + 3 × 4 + 5 × 6 = 52。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = 10 + 3 × 4 + 5 × 6 = 52。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = 10 + 3 × 4 + 5 × 6 = 52。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = 10 + 3 × 4 + 5 × 6 = 52.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = 10 + 3 × 4 + 5 × 6 = 52."
+          }
         }
       ],
       "see": ["cv.dotup.h", "cv.mac"]
@@ -6864,6 +7284,26 @@
           "it": "Questa istruzione appartiene all'estensione del produttore CORE-V XCValu (implementata da core a 32 bit come l'OpenHW CV32E40P), non alle estensioni standard RISC-V; su un core che non la implementa, la sua esecuzione solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению производителя CORE-V XCValu (его реализуют 32-битные ядра вроде OpenHW CV32E40P), а не к стандартным расширениям RISC-V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد الشركة المصنّعة CORE-V XCValu (تنفّذه نوى بعرض 32 بتًا مثل OpenHW CV32E40P) وليس إلى امتدادات RISC-V القياسية؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cv.slet a0, a1, a2",
+          "mode": "rv32",
+          "before": [["a1", "0xfffffffd"], ["a2", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = (-3 <= 5) = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = (-3 <= 5) = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = (-3 <= 5) = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = (-3 <= 5) = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = (-3 <= 5) = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = (-3 <= 5) = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = (-3 <= 5) = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = (-3 <= 5) = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = (-3 <= 5) = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = (-3 <= 5) = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = (-3 <= 5) = 1."
+          }
         }
       ],
       "see": ["slt", "sltu", "cv.min"]
@@ -19803,6 +20243,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vadd.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 + v10 = [9, -5, 25, 18]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["add", "sub", "vwadd.vv", "vmul.vv"]
     },
     "vadd.vx": {
@@ -20062,6 +20525,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vand.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000f000000ff000000cc000000f0"],
+            ["v10", "0x000000f00000000f000000aa0000003c"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 & v10 = [0x30, 0x88, 0xf, 0x0]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["and", "or", "xor", "vadd.vv"]
     },
     "vand.vx": {
@@ -20110,6 +20596,29 @@
           "it": "Questa istruzione appartiene all'estensione Zvkb; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению Zvkb; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvkb؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vandn.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000f000000ff000000cc000000f0"],
+            ["v10", "0x000000f00000000f000000aa0000003c"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 & ~v10 = [0xc0, 0x44, 0xf0, 0xf]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["andn", "vand.vv", "vbrev8.v"]
@@ -20174,6 +20683,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvbb؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vbrev.v v8, v9",
+          "before": [["v9", "0x0000000f800000000000000200000001"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = brev32(v9) = [0x80000000, 0x40000000, 0x1, 0xf0000000]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vbrev8.v", "brev8"]
     },
     "vbrev8.v": {
@@ -20219,6 +20747,25 @@
           "it": "Questa istruzione appartiene all'estensione Zvkb; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению Zvkb; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvkb؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vbrev8.v v8, v9",
+          "before": [["v9", "0x12345678000000800000000f01020408"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = brev8(v9) = [0x80402010, 0xf0, 0x1, 0x482c6a1e]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["brev8", "rev8", "vbrev.v"]
@@ -20329,6 +20876,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvbb؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vclz.v v8, v9",
+          "before": [["v9", "0x00000000800000000000010000000001"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = clz32(v9) = [31, 23, 0, 32]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["clz", "ctz", "cpop", "vcpop.m"]
     },
     "vcompress.vm": {
@@ -20361,6 +20927,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vcompress.vm v8, v9, v10",
+          "before": [["v9", "0x0000000900000014fffffff900000006"], ["v10", "0xa"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8[0..1] = [-7, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8[0..1] = [-7, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8[0..1] = [-7, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8[0..1] = [-7, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8[0..1] = [-7, 9]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vrgather.vv", "viota.m", "vmerge.vvm"]
@@ -20408,6 +20993,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vcpop.m a0, v9",
+          "before": [["v9", "0xb"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = popcount(0xb) = 3; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = popcount(0xb) = 3; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = popcount(0xb) = 3; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = popcount(0xb) = 3; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = popcount(0xb) = 3; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vmsbf.m", "vmand.mm", "cpop"]
@@ -20467,6 +21071,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vdiv.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = trunc(v9 / v10) = [2, -3, 4, 1]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["div", "divu", "rem", "remu"]
@@ -20548,6 +21175,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vfadd.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x3f00000040800000400000003fc00000"],
+            ["v10", "0x400000003f80000040a0000040400000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 + v10 = [4.5, 7.0, 5.0, 2.5]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["fadd.fmt", "fsub.fmt", "vfmul.vv", "vfwadd.vv"]
@@ -20761,6 +21411,30 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vfmacc.vv v8, v10, v9",
+          "before": [
+            ["v8", "0x41200000412000004120000041200000"],
+            ["v9", "0x3f00000040800000400000003fc00000"],
+            ["v10", "0x400000003f80000040a0000040400000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v8 + v10 × v9 = [14.5, 20.0, 14.0, 11.0]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["fmadd.fmt", "fmsub.fmt", "fnmsub.fmt", "fnmadd.fmt", "vfwmacc.vv"]
     },
     "vfmadd.vf": {
@@ -20862,6 +21536,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vfmin.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x3f00000040800000400000003fc00000"],
+            ["v10", "0x400000003f80000040a0000040400000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = min(v9, v10) = [1.5, 2.0, 1.0, 0.5]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["fmin.fmt", "fmax.fmt", "vmfeq.vv"]
     },
     "vfmsac.vf": {
@@ -20941,6 +21638,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vfmul.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x3f00000040800000400000003fc00000"],
+            ["v10", "0x400000003f80000040a0000040400000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 × v10 = [4.5, 10.0, 4.0, 1.0]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["fmul.fmt", "fdiv.fmt", "vfadd.vv", "vfmacc.vv"]
@@ -21410,6 +22130,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vfsqrt.v v8, v9",
+          "before": [["v9", "0x418000003e8000004110000040800000"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = sqrt(v9) = [2.0, 3.0, 0.5, 4.0]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["fsqrt.fmt", "vfmul.vv"]
@@ -21973,6 +22712,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "viota.m v8, v9",
+          "before": [["v9", "0xb"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = [0, 1, 2, 2]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = [0, 1, 2, 2]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = [0, 1, 2, 2]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vcompress.vm", "vmsbf.m", "vcpop.m"]
     },
     "vl1r.v": {
@@ -22126,6 +22884,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vle32.v v8, (a1)",
+          "before": [["a1", "0x1000"], ["[0x1000]", "0x0000000900000014fffffff900000006"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = [6, -7, 20, 9]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vse8.v", "vlse8.v", "vle8ff.v", "vsetvli"]
@@ -23007,6 +23784,30 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmacc.vv v8, v10, v9",
+          "before": [
+            ["v8", "0x00000064000000640000006400000064"],
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v8 + v10 × v9 = [118, 86, 200, 181]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vmul.vv", "vwmacc.vv", "vadd.vv"]
     },
     "vmacc.vx": {
@@ -23120,6 +23921,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmand.mm v8, v9, v10",
+          "before": [["v9", "0xc"], ["v10", "0xa"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = 0xc & 0xa = 0x8; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vmseq.vv", "vmsbf.m", "vcpop.m"]
     },
     "vmandn.mm": {
@@ -23173,6 +23993,30 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmerge.vvm v8, v9, v10, v0",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["v0", "0x5"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v0[i] ? v10 : v9 = [3, -7, 5, 9]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vmv.v.v", "vmseq.vv", "vcompress.vm"]
@@ -23234,6 +24078,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmfeq.vv v0, v9, v10",
+          "before": [
+            ["v9", "0x3f00000040800000400000003fc00000"],
+            ["v10", "0x400000004080000040a000003fc00000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["feq.fmt", "flt.fmt", "fle.fmt", "vmseq.vv"]
@@ -23311,6 +24178,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmin.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = min(v9, v10) = [3, -7, 5, 9]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["min", "max", "minu", "maxu"]
@@ -23460,6 +24350,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmseq.vv v0, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000001000000140000000200000006"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v0 = v9 == v10 = [1, 0, 1, 0] = 0x5; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vmin.vv", "slt", "vmerge.vvm"]
     },
     "vmseq.vx": {
@@ -23576,6 +24489,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmul.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000009000000050000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 × v10 = [18, -14, 100, 81]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["mul", "mulh", "mulhu", "mulhsu", "vwmul.vv"]
     },
     "vmul.vx": {
@@ -23637,6 +24573,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmv.v.v v8, v9",
+          "before": [["v9", "0x0000000900000014fffffff900000006"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 = [6, -7, 20, 9]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vmerge.vvm", "vmv1r.v", "vmv.x.s"]
     },
     "vmv.v.x": {
@@ -23672,6 +24627,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmv.x.s a0, v9",
+          "before": [["v9", "0x0000000900000014fffffff900000006"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = v9[0] = 6; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = v9[0] = 6; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = v9[0] = 6; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = v9[0] = 6; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = v9[0] = 6; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vmv.v.v", "vslideup.vx"]
@@ -23895,6 +24869,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vnsrl.wv v8, v10, v12",
+          "before": [["v10", "0x00000008001234560000004000010000"], ["v12", "0x0000000400020008"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = u16(v10 >> v12) = [0x100, 0x10, 0x2345, 0x8]; vl = 4, SEW = 16."
+          }
+        }
+      ],
       "see": ["vsll.vv", "vwcvt.x.x.v"]
     },
     "vnsrl.wx": {
@@ -23979,6 +24972,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vredsum.vs v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000000000000000000000000000064"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8[0] = 100 + 6 − 7 + 20 + 9 = 128; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vwredsum.vs", "vadd.vv", "vmin.vv"]
     },
     "vredxor.vs": {
@@ -24052,6 +25068,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vrgather.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["v10", "0x00000000000000010000000200000003"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8[i] = v9[v10[i]] = [9, 20, -7, 6]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vslideup.vx", "vcompress.vm", "vluxei8.v"]
     },
     "vrgather.vx": {
@@ -24109,6 +25148,29 @@
           "it": "Questa istruzione appartiene all'estensione Zvkb; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению Zvkb; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد Zvkb؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrol.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x00000003f00000001234567880000001"],
+            ["v10", "0x00000001000000040000000800000004"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = rol32(v9, v10) = [0x18, 0x34567812, 0xf, 0x6]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["rol", "ror", "vsll.vv"]
@@ -24232,6 +25294,29 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsadd.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x0000000900000014800000057ffffff6"],
+            ["v10", "0x0000000900000005ffffff9c00000064"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = sat32(v9 + v10) = [2147483647, -2147483648, 25, 18]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vadd.vv", "vaadd.vv", "vwadd.vv"]
     },
     "vsadd.vx": {
@@ -24311,6 +25396,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vse32.v v8, (a1)",
+          "before": [["v8", "0x0000000900000014fffffff900000006"], ["a1", "0x1000"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：[0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：[0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: [0x1000] = [6, -7, 20, 9]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vle8.v", "vsse8.v", "vsetvli"]
     },
     "vsetivli": {
@@ -24375,6 +25479,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vsetvli a0, a1, e32, m1, ta, ma",
+          "before": [["a1", "10"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：a0 = vl = min(10, 128 / 32) = 4; VLEN = 128。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：a0 = vl = min(10, 128 / 32) = 4; VLEN = 128。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: a0 = vl = min(10, 128 / 32) = 4; VLEN = 128."
+          }
         }
       ],
       "see": ["vle8.v", "vse8.v", "csrr"]
@@ -24508,6 +25631,30 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vslideup.vx v8, v9, a1",
+          "before": [
+            ["v8", "0x00000064000000640000006400000064"],
+            ["v9", "0x0000000900000014fffffff900000006"],
+            ["a1", "1"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = [100, 6, -7, 20]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = [100, 6, -7, 20]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = [100, 6, -7, 20]; vl = 4, SEW = 32."
+          }
+        }
+      ],
       "see": ["vrgather.vv", "vcompress.vm", "vmv.v.v"]
     },
     "vsll.vi": {
@@ -24562,6 +25709,29 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vsll.vv v8, v9, v10",
+          "before": [
+            ["v9", "0x00000007000000050000000300000001"],
+            ["v10", "0x00000008000000040000000100000000"],
+            ["vl", "4"]
+          ],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = v9 << v10 = [1, 6, 80, 1792]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["sll", "srl", "sra", "vnsrl.wv"]
@@ -25524,6 +26694,25 @@
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
         }
       ],
+      "examples": [
+        {
+          "asm": "vwadd.vv v8, v10, v11",
+          "before": [["v10", "0x00010007fffb7530"], ["v11", "0x00020008fffa7530"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = s32(v10) + s32(v11) = [60000, -11, 15, 3]; vl = 4, SEW = 16."
+          }
+        }
+      ],
       "see": ["vadd.vv", "vwmul.vv", "vnsrl.wv"]
     },
     "vwadd.vx": {
@@ -25590,6 +26779,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vwcvt.x.x.v v8, v10",
+          "before": [["v10", "0x00010007fffb012c"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = s32(v10) = [300, -5, 7, 1]; vl = 4, SEW = 16."
+          }
         }
       ],
       "see": ["vwadd.vv", "vnsrl.wv", "vzext.vf2"]
@@ -25716,6 +26924,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vwmul.vv v8, v10, v11",
+          "before": [["v10", "0x00010007fffb012c"], ["v11", "0x00020008fffa012c"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = s32(v10) × s32(v11) = [90000, 30, 56, 2]; vl = 4, SEW = 16."
+          }
         }
       ],
       "see": ["vmul.vv", "vwmacc.vv", "vwadd.vv"]
@@ -25925,6 +27152,25 @@
           "it": "Questa istruzione appartiene all'estensione V; su un core che non la implementa, eseguirla solleva un'eccezione di istruzione illegale.",
           "ru": "Эта инструкция относится к расширению V; на ядре, которое его не реализует, её выполнение вызывает исключение недопустимой инструкции.",
           "ar": "تنتمي هذه التعليمة إلى امتداد V؛ وعلى نواة لا تنفّذه يؤدي تنفيذها إلى استثناء تعليمة غير قانونية."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vzext.vf2 v8, v10",
+          "before": [["v10", "0x000180000005ffff"], ["vl", "4"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v8 = u32(u16(v10)) = [0xffff, 0x5, 0x8000, 0x1]; vl = 4, SEW = 32."
+          }
         }
       ],
       "see": ["vwcvt.x.x.v", "vwadd.vv", "sext.w"]

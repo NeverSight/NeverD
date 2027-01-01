@@ -33,6 +33,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nanewarray [I\nastore_0\naload_0\niconst_0\niconst_3\nnewarray int\naastore\naload_0\niconst_0\naaload\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aastore": {
@@ -65,6 +85,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nanewarray [I\nastore_0\naload_0\niconst_0\niconst_3\nnewarray int\naastore\naload_0\niconst_0\naaload\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -99,6 +139,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "aconst_null",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aload": {
@@ -131,6 +191,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore 4\naload 4\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -165,6 +245,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_0\naload_0\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aload_1": {
@@ -197,6 +297,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_1\naload_1\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -231,6 +351,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_2\naload_2\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "aload_3": {
@@ -264,6 +404,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_3\naload_3\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "anewarray": {
@@ -296,6 +456,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nanewarray java/lang/Object\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -363,6 +543,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray int\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "astore": {
@@ -395,6 +595,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore 4\naload 4\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -429,6 +649,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_0\naload_0\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "astore_1": {
@@ -461,6 +701,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_1\naload_1\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -495,6 +755,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_2\naload_2\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "astore_3": {
@@ -527,6 +807,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nastore_3\naload_3\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -594,6 +894,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray byte\nastore_0\naload_0\niconst_0\nsipush 200\nbastore\naload_0\niconst_0\nbaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffc8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "bastore": {
@@ -626,6 +946,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray byte\nastore_0\naload_0\niconst_0\nsipush 200\nbastore\naload_0\niconst_0\nbaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffc8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -713,6 +1053,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray char\nastore_0\naload_0\niconst_0\niconst_m1\ncastore\naload_0\niconst_0\ncaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "castore": {
@@ -745,6 +1105,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray char\nastore_0\naload_0\niconst_0\niconst_m1\ncastore\naload_0\niconst_0\ncaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -812,6 +1192,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\nd2f",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "d2i": {
@@ -844,6 +1244,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\nd2i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -878,6 +1298,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\nd2l",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dadd": {
@@ -910,6 +1350,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndadd",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -944,6 +1404,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray double\nastore_0\naload_0\niconst_0\ndconst_1\ndastore\naload_0\niconst_0\ndaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dastore": {
@@ -976,6 +1456,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray double\nastore_0\naload_0\niconst_0\ndconst_1\ndastore\naload_0\niconst_0\ndaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1010,6 +1510,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndadd\ndconst_1\ndcmpg",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dcmpl": {
@@ -1042,6 +1562,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndconst_1\ndadd\ndcmpl",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1076,6 +1616,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dconst_1": {
@@ -1108,6 +1668,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1142,6 +1722,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndconst_1\ndadd\nddiv",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3fe0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dload": {
@@ -1174,6 +1774,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore 4\ndload 4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1208,6 +1828,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_0\ndload_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dload_1": {
@@ -1240,6 +1880,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_1\ndload_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1274,6 +1934,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_2\ndload_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dload_3": {
@@ -1306,6 +1986,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_3\ndload_3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1340,6 +2040,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndadd\ndconst_1\ndconst_1\ndadd\ndmul",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4010000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dneg": {
@@ -1372,6 +2092,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndneg",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xbff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1406,6 +2146,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_5\ni2d\ndconst_1\ndconst_1\ndadd\ndrem",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dreturn": {
@@ -1438,6 +2198,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1472,6 +2252,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore 4\ndload 4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dstore_0": {
@@ -1504,6 +2304,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_0\ndload_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1538,6 +2358,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_1\ndload_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dstore_2": {
@@ -1570,6 +2410,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_2\ndload_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1604,6 +2464,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndstore_3\ndload_3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dsub": {
@@ -1636,6 +2516,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "dconst_1\ndconst_1\ndadd\ndconst_1\ndsub",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ff0000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1723,6 +2623,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\ndup2",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x2"], ["stack[3]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dup2_x1": {
@@ -1755,6 +2675,32 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\niconst_3\ndup2_x1",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]", "stack[4]"],
+          "after": [
+            ["stack[0]", "0x3"],
+            ["stack[1]", "0x2"],
+            ["stack[2]", "0x1"],
+            ["stack[3]", "0x3"],
+            ["stack[4]", "0x2"]
+          ],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1789,6 +2735,33 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\niconst_3\niconst_4\ndup2_x2",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]", "stack[4]", "stack[5]"],
+          "after": [
+            ["stack[0]", "0x4"],
+            ["stack[1]", "0x3"],
+            ["stack[2]", "0x2"],
+            ["stack[3]", "0x1"],
+            ["stack[4]", "0x4"],
+            ["stack[5]", "0x3"]
+          ],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dup_x1": {
@@ -1821,6 +2794,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\ndup_x1",
+          "report": ["stack[0]", "stack[1]", "stack[2]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1855,6 +2848,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\niconst_3\ndup_x2",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x2"], ["stack[2]", "0x1"], ["stack[3]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "f2d": {
@@ -1887,6 +2900,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nf2d",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1921,6 +2954,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nf2i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "f2l": {
@@ -1953,6 +3006,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nf2l",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1987,6 +3060,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfconst_1\nfadd",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40400000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "faload": {
@@ -2019,6 +3112,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray float\nastore_0\naload_0\niconst_0\nfconst_2\nfastore\naload_0\niconst_0\nfaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2053,6 +3166,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray float\nastore_0\naload_0\niconst_0\nfconst_2\nfastore\naload_0\niconst_0\nfaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fcmpg": {
@@ -2085,6 +3218,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_1\nfconst_2\nfcmpg",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2119,6 +3272,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_1\nfconst_2\nfcmpl",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fconst_0": {
@@ -2151,6 +3324,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2185,6 +3378,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fconst_2": {
@@ -2217,6 +3430,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2251,6 +3484,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_1\nfconst_2\nfdiv",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3f000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fload": {
@@ -2283,6 +3536,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore 4\nfload 4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2317,6 +3590,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_0\nfload_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fload_1": {
@@ -2349,6 +3642,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_1\nfload_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2383,6 +3696,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_2\nfload_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fload_3": {
@@ -2415,6 +3748,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_3\nfload_3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2449,6 +3802,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfconst_2\nfmul",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fneg": {
@@ -2481,6 +3854,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_1\nfneg",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xbf800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2515,6 +3908,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "bipush 5\ni2f\nfconst_2\nfrem",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "freturn": {
@@ -2547,6 +3960,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2581,6 +4014,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore 4\nfload 4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fstore_0": {
@@ -2613,6 +4066,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_0\nfload_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2647,6 +4120,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_1\nfload_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fstore_2": {
@@ -2679,6 +4172,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_2\nfload_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2713,6 +4226,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfstore_3\nfload_3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fsub": {
@@ -2745,6 +4278,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "fconst_2\nfconst_1\nfsub",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3f800000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2845,6 +4398,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\ngoto done\niconst_2\ndone:\niconst_3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "goto_w": {
@@ -2877,6 +4450,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\ngoto_w done\niconst_2\ndone:\niconst_3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2911,6 +4504,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "sipush 0x1ff\ni2b",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "i2c": {
@@ -2943,6 +4556,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sipush -1\ni2c",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2977,6 +4610,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "bipush 7\ni2d",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "i2f": {
@@ -3009,6 +4662,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "bipush 7\ni2f",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3043,6 +4716,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "bipush 7\ni2l",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "i2s": {
@@ -3075,6 +4768,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc 0x1ffff\ni2s",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3162,6 +4875,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray int\nastore_0\naload_0\niconst_0\nbipush 7\niastore\naload_0\niconst_0\niaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "iand": {
@@ -3247,6 +4980,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray int\nastore_0\naload_0\niconst_0\nbipush 7\niastore\naload_0\niconst_0\niaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3705,6 +5458,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\ndup\nif_acmpeq taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if_acmpne": {
@@ -3737,6 +5510,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\naconst_null\nif_acmpne taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3771,6 +5564,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\niconst_3\nif_icmpeq taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if_icmpge": {
@@ -3803,6 +5616,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_4\niconst_3\nif_icmpge taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3837,6 +5670,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_4\niconst_3\nif_icmpgt taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if_icmple": {
@@ -3869,6 +5722,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\niconst_3\nif_icmple taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3903,6 +5776,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\niconst_4\nif_icmplt taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "if_icmpne": {
@@ -3935,6 +5828,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\niconst_4\nif_icmpne taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3969,6 +5882,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_0\nifeq taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ifge": {
@@ -4001,6 +5934,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_0\nifge taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4035,6 +5988,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nifgt taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ifle": {
@@ -4067,6 +6040,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_0\nifle taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4101,6 +6094,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_m1\niflt taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ifne": {
@@ -4133,6 +6146,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nifne taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4167,6 +6200,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_3\nnewarray int\nifnonnull taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ifnull": {
@@ -4199,6 +6252,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "aconst_null\nifnull taken\niconst_2\ntaken:\niconst_5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4967,6 +7040,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_5\nireturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ishl": {
@@ -5597,6 +7690,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7\nl2d",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x401c000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "l2f": {
@@ -5629,6 +7742,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7\nl2f",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x40e00000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5663,6 +7796,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7\nl2i",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ladd": {
@@ -5695,6 +7848,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 2\nldc2_w 3\nladd",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5729,6 +7902,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray long\nastore_0\naload_0\niconst_0\nldc2_w 7\nlastore\naload_0\niconst_0\nlaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "land": {
@@ -5761,6 +7954,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7\nldc2_w 3\nland",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5795,6 +8008,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nnewarray long\nastore_0\naload_0\niconst_0\nldc2_w 7\nlastore\naload_0\niconst_0\nlaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lcmp": {
@@ -5827,6 +8060,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 2\nldc2_w 7\nlcmp",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffffffff"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5861,6 +8114,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "lconst_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lconst_1": {
@@ -5893,6 +8166,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "lconst_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5927,6 +8220,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldc2_w": {
@@ -5959,6 +8272,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5993,6 +8326,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc_w 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ldiv": {
@@ -6025,6 +8378,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 8\nldc2_w 2\nldiv",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6059,6 +8432,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore 4\nlload 4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lload_0": {
@@ -6091,6 +8484,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_0\nlload_0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6125,6 +8538,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_1\nlload_1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lload_2": {
@@ -6157,6 +8590,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_2\nlload_2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6191,6 +8644,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_3\nlload_3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lmul": {
@@ -6223,6 +8696,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 3\nldc2_w 4\nlmul",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6257,6 +8750,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 5\nlneg",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffb"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lookupswitch": {
@@ -6289,6 +8802,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nlookupswitch default 2 hit 5 other\nhit:\niconst_5\ngoto done\nother:\niconst_1\ngoto done\ndefault:\niconst_4\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6323,6 +8856,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 4\nldc2_w 1\nlor",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lrem": {
@@ -6355,6 +8908,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nldc2_w 4\nlrem",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6389,6 +8962,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 5\nlreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lshl": {
@@ -6421,6 +9014,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\nldc2_w 3\nlshl",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6455,6 +9068,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w -16\niconst_2\nlshr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lstore": {
@@ -6487,6 +9120,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore 4",
+          "report": ["local[4]"],
+          "after": [["local[4]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6521,6 +9174,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_0\nlload_0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lstore_1": {
@@ -6553,6 +9226,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_1\nlload_1",
+          "report": ["local[1]"],
+          "after": [["local[1]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6587,6 +9280,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_2\nlload_2",
+          "report": ["local[2]"],
+          "after": [["local[2]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lstore_3": {
@@ -6619,6 +9332,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 9\nlstore_3\nlload_3",
+          "report": ["local[3]"],
+          "after": [["local[3]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6653,6 +9386,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 7\nldc2_w 2\nlsub",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lushr": {
@@ -6686,6 +9439,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w -16\niconst_2\nlushr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3ffffffffffffffc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "lxor": {
@@ -6718,6 +9491,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "ldc2_w 5\nldc2_w 3\nlxor",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6884,6 +9677,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray int\narraylength",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "nop": {
@@ -7023,6 +9836,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\niconst_2\niconst_3\npop2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "putfield": {
@@ -7155,6 +9988,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_5\nistore_0\nreturn\niconst_1\nistore_0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "saload": {
@@ -7188,6 +10041,26 @@
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray short\nastore_0\naload_0\niconst_0\nldc 40000\nsastore\naload_0\niconst_0\nsaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff9c40"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "sastore": {
@@ -7220,6 +10093,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_2\nnewarray short\nastore_0\naload_0\niconst_0\nldc 40000\nsastore\naload_0\niconst_0\nsaload",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xffff9c40"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7359,6 +10252,26 @@
           "it": "La JVM è una macchina a pila: la maggior parte dei valori passa dalla pila degli operandi, e i locali sono un vettore numerato di slot.",
           "ru": "JVM — стековая машина: большинство значений проходит через стек операндов, а локальные переменные — нумерованный массив ячеек.",
           "ar": "JVM آلة مكدس: تمر معظم القيم عبر مكدس المعاملات، والمتغيرات المحلية مصفوفة خانات مرقمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "iconst_1\ntableswitch default 0 case0 case1\ncase0:\niconst_0\ngoto done\ncase1:\niconst_5\ngoto done\ndefault:\niconst_4\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },

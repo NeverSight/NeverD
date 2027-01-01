@@ -578,6 +578,27 @@
           "ar": "تنفّذ الاستدعاءات غير المباشرة مؤشرات الدوال والاستدعاءات الافتراضية وجداول القفز لعناوين الدوال."
         }
       ],
+      "examples": [
+        {
+          "asm": "mov64 r1, 5; mov64 r2, 32; callx r2; exit; add64 r1, 1; mov64 r0, r1; exit",
+          "mode": "v3",
+          "report": ["r0"],
+          "after": [["r0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["call", "exit"]
     },
     "div32": {
