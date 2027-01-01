@@ -578,9 +578,19 @@ cfiSignature(llvm::StringRef Encoding, CFIConstraints *Check = nullptr) {
   return std::nullopt;
 }
 
+// Record widths only for the indirect call verified against the iterator.
+void recordTraceWidths(AArch64LinuxKernelMetadata &Kernel, va_t Site,
+                       const types::BTFScalarDefinition &D) {
+  std::array<uint8_t, 8> Widths{};
+  for (unsigned P = 0; P < D.Parameters.size(); ++P)
+    Widths[P] = D.Parameters[P].Type.Bytes;
+  Kernel.TraceArguments.try_emplace(Site, Widths);
+}
+
 struct ModulePrototype {
   unsigned Identity;
   types::BTFScalarDefinition Signature;
+  va_t TraceCall = InvalidVA;
 };
 using ModuleTypes = llvm::DenseMap<va_t, ModulePrototype>;
 
@@ -712,8 +722,12 @@ void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel,
     const auto Prior =
         std::lower_bound(Defs.begin(), End, Entry,
                          [](const auto &Def, va_t A) { return Def.first < A; });
-    if (Prior == End || Prior->first != Entry)
+    if (Prior == End || Prior->first != Entry) {
+      // An image declaration also takes precedence at the callback.
+      if (D.TraceCall != InvalidVA)
+        recordTraceWidths(Kernel, D.TraceCall, D.Signature);
       Defs.emplace_back(Entry, std::move(D.Signature));
+    }
   }
   const auto ByEntry = [](const auto &A, const auto &B) {
     return A.first < B.first;
@@ -2874,12 +2888,17 @@ std::optional<va_t> traceListAddress(uint32_t Page, uint32_t Load, va_t PC,
 }
 
 #if defined(NEVERD_ANDROID12_GKI_BUILD)
+struct TraceLoop {
+  va_t List;
+  va_t Call;
+};
+
 // The Android 12 DEFINE_TRACE iterator takes one context argument and
 // copies the remaining W or X arguments through saved registers for each
 // callback. Require that exact loop and its zero result. The source header
 // supplies distinctions such as pointer versus unsigned long which the
 // register copies by themselves cannot make.
-std::optional<va_t>
+std::optional<TraceLoop>
 traceFunctions(const ExtentEvidence &E,
                llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches, size_t Index,
                const types::BTFScalarDefinition &D, uint8_t Bools,
@@ -2893,7 +2912,8 @@ traceFunctions(const ExtentEvidence &E,
   const unsigned Page = 4 + Pairs;
   const unsigned Save = Page + (Restricted ? 2 : 4);
   const unsigned Loop = Save + Count + Restricted;
-  const unsigned Done = Loop + Count + (Restricted ? 5 : 4);
+  const unsigned Call = Loop + Count + 1;
+  const unsigned Done = Call + (Restricted ? 4 : 3);
   const unsigned Result = Done + Pairs;
   const unsigned Size = (Result + 5) * 4;
   const va_t Entry = Kernel.EmbeddedTextStarts[Index];
@@ -2927,10 +2947,11 @@ traceFunctions(const ExtentEvidence &E,
   // callback with a post-index load during the register saves. Each
   // further callback is acquired before advancing by a 24-byte record.
   const auto PC = Entry + Page * 4;
+  if (Word(Call) != 0xd63f0100)
+    return std::nullopt;
   std::optional<va_t> List;
   if (Restricted) {
     if (Word(Loop) != 0xf85f0000 + (Cursor << 5) ||
-        Word(Done - 4) != 0xd63f0100 ||
         Word(Done - 3) != 0xc8dffc08 + (Cursor << 5) ||
         Word(Done - 2) != 0x91006000 + (Cursor << 5) + Cursor)
       return std::nullopt;
@@ -2939,7 +2960,6 @@ traceFunctions(const ExtentEvidence &E,
     if (Word(Page + 2) != 0xc8dffd00 + Cursor ||
         Word(Page + 3) != 0xb4000000 + ((Done - (Page + 3)) << 5) + Cursor ||
         Word(Loop) != 0xa9400008 + (Cursor << 5) ||
-        Word(Done - 3) != 0xd63f0100 ||
         Word(Done - 2) != 0xf8418c08 + (Cursor << 5))
       return std::nullopt;
     List = bootDataAddress(Word(Page), Word(Page + 1), PC, 8);
@@ -2964,7 +2984,7 @@ traceFunctions(const ExtentEvidence &E,
   for (unsigned I = 0; I < Count; ++I)
     if (!Copies.pass(Word(Loop + 1 + I)))
       return std::nullopt;
-  return List;
+  return TraceLoop{*List, Entry + Call * 4};
 }
 
 #endif
@@ -3609,12 +3629,20 @@ void collectTraceTypes(const ExtentEvidence &E, const KernelSymbols &Symbols,
                                            }))
       continue;
     auto D = cfiSignature(It->Type);
-    if (D)
-      if (const auto List = traceFunctions(E, DataPatches, Index, *D, It->Bools,
-                                           It->Restricted);
-          List &&
-          traceDescriptor(E, Symbols, DataPatches, *List, Event, S.Addr))
-        Declarations.try_emplace(S.Addr, ModulePrototype{0, std::move(*D)});
+    if (!D)
+      continue;
+    const auto Loop =
+        traceFunctions(E, DataPatches, Index, *D, It->Bools, It->Restricted);
+    if (!Loop ||
+        !traceDescriptor(E, Symbols, DataPatches, Loop->List, Event, S.Addr))
+      continue;
+    // A W-register copy alone does not prove the width of a byte or
+    // halfword. Only the checked loop calls with the header's widths.
+    const bool Narrow = llvm::any_of(
+        D->Parameters, [](const auto &P) { return P.Type.Bytes < 4; });
+    Declarations.try_emplace(
+        S.Addr,
+        ModulePrototype{0, std::move(*D), Narrow ? Loop->Call : InvalidVA});
   }
 }
 #endif
@@ -6627,12 +6655,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
             if (Name.consume_front("__traceiter_"))
               if (auto Site = traceCallback(
                       Evidence, Symbols, I, Name, *D,
-                      Excluded.TraceData ? *Excluded.TraceData : DataPatches)) {
-                std::array<uint8_t, 8> Widths{};
-                for (unsigned P = 0; P < D->Parameters.size(); ++P)
-                  Widths[P] = D->Parameters[P].Type.Bytes;
-                Kernel.TraceArguments.try_emplace(*Site, Widths);
-              }
+                      Excluded.TraceData ? *Excluded.TraceData : DataPatches))
+                recordTraceWidths(Kernel, *Site, *D);
           }
           Kernel.ScalarDefinitions.emplace_back(Entry, std::move(*D));
           Definitions.Entries[I].Direct = !Implementation;

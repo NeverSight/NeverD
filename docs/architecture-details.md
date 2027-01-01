@@ -33487,7 +33487,10 @@ saving arguments and advance by a full record before fetching its context.
 Only the iterator checks accept the arm64 LDAR to LDAPR alternative
 with the matching release, capability, width, base and destination. Another
 replacement at the same site still invalidates the check. An iterator
-declaration supplies no CFI group evidence.
+declaration supplies no CFI group evidence. When the header fills a missing
+declaration, Fast can use the narrow argument widths at that loop's
+verified indirect call. The same W-register copies at an unrelated
+indirect call still require all 32 bits.
 
 With BTF, an iterator can already have its own declaration. For a narrow
 parameter passed to an indirect callback, prove the callback site from
