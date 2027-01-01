@@ -250,6 +250,7 @@ int main(void) {
 TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
   enum Change {
     Unchanged,
+    SavedFormat,
     ReadBeforeFormat,
     PatchByte,
     PatchHalf,
@@ -269,6 +270,9 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
     WideInteger,
     DynamicWidth,
     Repeated,
+    NarrowFormat,
+    PatchedFormat,
+    StaleFormat,
     EmbeddedFixup,
     UnknownFormat,
     Writable,
@@ -315,10 +319,29 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       Reload();
     if (Edit == PatchAfterReload)
       Patch();
-    Code.insert(Code.end(), {0xc7, 0x04, 0x24});
+    // The format can itself be a spill. In the last case its slot is
+    // reused: only the second argument sees the known address.
+    const bool Spilled =
+        Edit == SavedFormat || Edit == NarrowFormat || Edit == PatchedFormat;
+    if (Edit == StaleFormat)
+      Code.insert(Code.end(), {0x8b, 0x4c, 0x24, 8}); // ecx = old format
+    if (Spilled)
+      Code.insert(Code.end(), {0xc7, 0x44, 0x24, 12});
+    else if (Edit == StaleFormat)
+      Code.insert(Code.end(), {0xc7, 0x44, 0x24, 8});
+    else
+      Code.insert(Code.end(), {0xc7, 0x04, 0x24});
     const auto Field = Text + Code.size();
     constexpr va_t Format = 0x402000;
-    Code.insert(Code.end(), {0, 0x20, 0x40, 0}); // mov [esp], format
+    Code.insert(Code.end(), {0, 0x20, 0x40, 0});
+    if (Edit == PatchedFormat)
+      Code.insert(Code.end(), {0xc6, 0x44, 0x24, 12, 1});
+    if (Edit == NarrowFormat)
+      Code.insert(Code.end(), {0x0f, 0xb7, 0x4c, 0x24, 12});
+    else if (Spilled)
+      Code.insert(Code.end(), {0x8b, 0x4c, 0x24, 12});
+    if (Spilled || Edit == StaleFormat)
+      Code.insert(Code.end(), {0x89, 0x0c, 0x24}); // [esp] = ecx
     if (Edit != ReadBeforeFormat && !Edited)
       Reload();
     if (Edit == Overwrite)
@@ -387,9 +410,9 @@ TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
       ASSERT_EQ(Calls.size(), 1u);
       const auto &CI = Calls.front();
       SCOPED_TRACE(CI.TargetName);
-      const unsigned Expected = Edit <= PatchThreeBytes ? 2
-                                : Edit == Repeated      ? 4
-                                                        : 3;
+      const unsigned Expected = Edit <= PatchThreeBytes       ? 2
+                                : Spilled || Edit == Repeated ? 4
+                                                              : 3;
       EXPECT_EQ(CI.Args.size(), Expected);
       ASSERT_EQ(CI.StackArgumentOffsets.size(), Expected);
       for (unsigned Slot = 0; Slot < Expected; ++Slot)

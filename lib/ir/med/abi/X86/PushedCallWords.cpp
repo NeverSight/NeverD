@@ -120,7 +120,25 @@ std::optional<size_t> PushedCallWords::printfSpills(
     if (Offsets[I] != static_cast<int64_t>(I) * Word ||
         (!C.CI.IsIndirect && Args[I].Size != Word))
       return std::nullopt;
-  const auto &Format = Args[Print.FixedCount - 1];
+  // The format address may itself be reloaded from the adjacent locals.
+  // Use the possible value to size the call, then require the scan below
+  // to prove that this exact load read the unmodified address.
+  size_t FormatSlot = Print.FixedCount - 1;
+  const MedOp *FormatLoad = nullptr;
+  if (!Args[FormatSlot].isConst()) {
+    const auto Def = Deltas.definitions().find(Args[FormatSlot]);
+    if (Def.Ambiguous || Def.Block != &C.Blk || !Def.Op ||
+        Def.Op->Opcode != NdOp::LOAD || Def.Op->NumInputs != 1 ||
+        Def.Op->Output.Size != Word || Args[FormatSlot].Size != Word)
+      return std::nullopt;
+    const auto Offset = C.CallStackOffset(Def.Op->Inputs[0]);
+    if (!Offset || *Offset < Offsets[Print.FixedCount] ||
+        *Offset > Offsets.back() || *Offset % Word)
+      return std::nullopt;
+    FormatSlot = *Offset / Word;
+    FormatLoad = Def.Op;
+  }
+  const auto &Format = Args[FormatSlot];
   if (!Format.isConst() || Format.Size != Word ||
       !isDataAddressProvenance(Format.Provenance))
     return std::nullopt;
@@ -135,7 +153,7 @@ std::optional<size_t> PushedCallWords::printfSpills(
   size_t Required = Print.FixedCount;
   for (const auto &Argument : *Tail)
     Required += Argument.Bytes / Word;
-  if (Required >= Args.size())
+  if (Required >= Args.size() || (FormatLoad && FormatSlot < Required))
     return std::nullopt;
 
   // At a fixed ESP the outgoing stores may run right up to a local.
@@ -162,8 +180,11 @@ std::optional<size_t> PushedCallWords::printfSpills(
       if (Sources.contains(&Op) && Op.Output.Size == Word)
         if (const auto Offset = C.CallStackOffset(Op.Inputs[0]);
             Offset && *Offset >= Offsets[Required] &&
-            *Offset <= Offsets.back() && *Offset % Word == 0)
-          Words[*Offset / Word].Reloaded = true;
+            *Offset <= Offsets.back() && *Offset % Word == 0) {
+          const size_t Slot = *Offset / Word;
+          if (Slot != FormatSlot || &Op == FormatLoad)
+            Words[Slot].Reloaded = true;
+        }
       continue;
     }
     if (isSourceFrameScalarTransfer(Op.Opcode))
@@ -184,7 +205,8 @@ std::optional<size_t> PushedCallWords::printfSpills(
     // outgoing store check. Only a local whose earlier whole write and
     // disjoint edits account for every byte can be left out of the call.
     if (Value.Size != Word) {
-      if (Slot < Required || Reaching(Slot, At, Value) != Value.Size)
+      if (Slot < Required || Slot == FormatSlot ||
+          Reaching(Slot, At, Value) != Value.Size)
         return std::nullopt;
       // For a call through the IAT the scan retains the last narrow
       // write. Match that value before counting earlier edits.
