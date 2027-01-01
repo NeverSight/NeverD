@@ -17654,6 +17654,13 @@ a byte pointer. A wider access, conflicting field, exceptional entry or
 ambiguous seed does not supply this proof. Neither a byte pointer nor a
 unit stride proves NUL termination, array bounds or the original typedef.
 
+An indexed byte scan can keep its base and a narrower zero-based index
+in separate frame slots. Check the full parameter spill, both reloads
+at the first loop test, an unscaled sign or zero extension, and a unit
+update of that same index on the back edge. Only the first visit proves
+the base came from the parameter. A call on a later trip can change
+memory, so keep every reload rather than forwarding the entry value.
+
 When a stack argument advances in its own incoming slot, use the ABI's
 mutable home and entry-SP offsets. Require the very same reload to supply
 the byte address and the unit increment written back there. A partial
