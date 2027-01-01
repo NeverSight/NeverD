@@ -27098,6 +27098,15 @@ keep each store in its arm and map both exits to one return. An enclosing
 constant error exit can guard the update. Keep the word load after that
 guard and distinguish a test of the whole old word from a bit test.
 
+A linked ARM image may select both a descriptor and its first callback
+in one-time registration code. A pair of constant choices can join the
+unresolved path at its callback load only when the fixed, read-only
+image bytes prove each tag and its corresponding function pointer. Keep
+the fallback base for all other keys. Never load from it before selecting
+a descriptor. Publish, invoke and mark the registration ready in order;
+retain all three paths' source mappings. Leave mutable or relocated
+descriptors and differing continuations in their individual arms.
+
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS

@@ -15,6 +15,8 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceMap.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -1594,6 +1596,132 @@ int main(void) {
   EXPECT_EQ(emit({Other}).find("} else {", At), std::string::npos);
   F.Body.back().RetVal = constant(0);
   EXPECT_EQ(emit({F}).find("} else {", At), std::string::npos);
+}
+
+TEST(HighValueForward, ACallbackTableUsesItsVerifiedEntry) {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.LoadsAtLinkAddress = true;
+  Image.ARMMicrocontrollerProfile = true;
+  Segment Text;
+  Text.VA = 0x4000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(0x200);
+  Text.Size = Text.FileSz = Text.Data.size();
+  Section Code;
+  Code.VA = Text.VA;
+  Code.Flags = Text.Flags;
+  Code.Size = Code.FileSz = Text.Size;
+  writeLE<uint32_t>(&Text.Data[0x40], 7);
+  writeLE<uint32_t>(&Text.Data[0x44], 0x4101);
+  writeLE<uint32_t>(&Text.Data[0x60], 11);
+  writeLE<uint32_t>(&Text.Data[0x64], 0x4121);
+  Image.Segments.push_back(std::move(Text));
+  Image.Sections.push_back(std::move(Code));
+  auto Word = NdType::makeInt(4, false);
+  auto K = [](unsigned N) { return HighExpr::makeConst(N, 4); };
+  auto Var = [&](int Id) {
+    auto V = local(Id, Word);
+    V->Var.Size = 4;
+    V->Var.TheArch = Arch::ARM;
+    return V;
+  };
+  auto Table = Var(1), Key = Var(2), Target = Var(3);
+  auto Addr = op(NdOp::INT_ADD, Table, K(4));
+  Addr->Type = Word;
+  Target->Var.RenameTag = 7;
+  auto Alias = Var(4);
+  Alias->Var.Kind = MedVar::Reg;
+  Alias->Var.RenameTag = Target->Var.RenameTag;
+  auto Fallback = assign(Alias, HighExpr::makeLoad(Addr, Word));
+  auto Read = HighExpr::makeCall("read_mode", 0x4150, {});
+  Read->Type = Word;
+  auto Publish = store(K(0x8020), Table);
+  HighStmt Invoke;
+  Invoke.Kind = StmtKind::Call;
+  Invoke.CallExpr = HighExpr::makeCall("indirect", InvalidVA, {Key});
+  Invoke.CallExpr->IsIndirectCall = true;
+  Invoke.CallExpr->IndirectTarget = Target;
+  Invoke.CallExpr->CallSiteAddr = 0x4020;
+  Invoke.CallExpr->Type = Word;
+  auto Ready = store(K(0x8024), K(1)), Done = result(nullptr);
+  auto Miss = when(op(NdOp::INT_NOTEQUAL, Key, K(11), true),
+                   {Fallback, Publish, Invoke, Ready, Done});
+  auto Select = when(op(NdOp::INT_NOTEQUAL, Key, K(7), true),
+                     {Miss, assign(Target, K(0x4121)), assign(Table, K(0x4060)),
+                      Publish, Invoke, Ready, Done});
+  auto Choice = when(op(NdOp::INT_EQUAL, Table, K(0), true),
+                     {assign(Key, Read), Select, assign(Target, K(0x4101)),
+                      assign(Table, K(0x4040)), Publish, Invoke, Ready});
+  auto F =
+      function("choose", {assign(Table, HighExpr::makeLoad(K(0x8024), Word)),
+                          Choice, Done});
+  F.Params.clear();
+  F.ReturnType = NdType::makeVoid();
+  F.ReturnsNoValue = true;
+  auto &First = F.Body[1].Body;
+  auto &Second = First[1].Body;
+  auto &Last = Second[0].Body;
+  HighSourceMap Sources;
+  va_t Site = 0x4010;
+  for (auto *S : {&First[5], &Second[4], &Last[2]}) {
+    S->Addr = Site;
+    Sources.push_back(observeHighStatement(F.Entry, {Site, 1}, *S));
+    Site += 4;
+  }
+  auto Source = [&](CSourceMap *Map = nullptr) {
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::ARM;
+    Options.Image = &Image;
+    Options.SourceMap = Map;
+    EXPECT_TRUE(HighCEmitter().emit({F}, Out, Options));
+    return Text;
+  };
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto C = Source(&Map);
+  const auto At = C.find("/* neverd.entry:");
+  ASSERT_NE(At, std::string::npos);
+  EXPECT_EQ(llvm::StringRef(C).substr(At).count(" ? "), 2u) << C.substr(At);
+  const auto Call = C.find("(*)(", At);
+  ASSERT_NE(Call, std::string::npos) << C.substr(At);
+  EXPECT_EQ(C.find("(*)(", Call + 1), std::string::npos);
+  for (auto *S : {&First[5], &Second[4], &Last[2]}) {
+    bool Mapped = false;
+    for (const auto &Anchor : Map.Anchors)
+      for (const auto &Occ : Anchor.Occurrences)
+        Mapped |= Occ.Address == S->Addr && Anchor.Span.Begin <= Call &&
+                  Anchor.Span.End > Call;
+    EXPECT_TRUE(Mapped);
+  }
+  for (auto *S : {&First[5], &Second[4], &Last[2]}) {
+    S->Kind = StmtKind::ExprStmt;
+    S->Val = std::move(S->CallExpr);
+  }
+  EXPECT_NE(Source().find(" ? "), std::string::npos);
+  EXPECT_EQ(C.find("if (", C.find("if (", At) + 1), std::string::npos);
+  Image.Segments.front().Data[0x40] ^= 1;
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
+  Image.Segments.front().Data[0x40] ^= 1;
+  Image.Segments.front().Data[0x64] ^= 4;
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
+  Image.Segments.front().Data[0x64] ^= 4;
+  const auto Flags = Image.Segments.front().Flags;
+  Image.Segments.front().Flags = Flags | SegmentFlags::Writable;
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
+  Image.Segments.front().Flags = Flags;
+  Image.LoadsAtLinkAddress = false;
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
+  Image.LoadsAtLinkAddress = true;
+  Fallback.Val->SourceObservedLoad = true;
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
+  Fallback.Val->SourceObservedLoad = false;
+  Second[5].StoreVal = K(7);
+  EXPECT_EQ(Source().find(" ? "), std::string::npos);
 }
 
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
