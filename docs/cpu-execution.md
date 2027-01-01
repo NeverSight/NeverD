@@ -128,6 +128,14 @@ instruction does not enable the SSE4.1 bit in the fixed CPUID profile.
 
 `X64ShuffleInstructions.def` adds `PSHUFD`, `PSHUFHW`, `PSHUFLW`, `SHUFPS` and `SHUFPD`. `X64VectorOperands.def` requires the complete three-operand form: XMM destination, XMM or aligned m128 source, and imm8. Original instructions select raw lanes without changing FLAGS or MXCSR. Memory forms validate all 16 bytes; alignment faults precede data observations. KVM, WHP and checked Unicorn share these rules. The same inventory admits `UNPCKLPS`, `UNPCKHPS`, `UNPCKLPD` and `UNPCKHPD` with exactly two operands. They interleave raw elements from the original destination and source. Hardware may fetch only the selected 64 bits. Checked RAM validates the aligned m128 operand.
 
+A Clang-optimized Android file comparison can widen byte masks with `PMOVZXBW`.
+The checked XMM forms of [`PMOVZX`](https://cdrdv2-public.intel.com/774492/325383-sdm-vol-2abcd.pdf#page=1091)
+and [`PMOVSX`](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf#page=1081)
+zero-extend or sign-extend the low source lanes. Memory sources allow
+unaligned reads. The `BW`, `WD` and `DQ` forms read 8 bytes, `BD` and `WQ`
+read 4, and `BQ` reads 2. Those widths also apply at a page boundary.
+These forms preserve FLAGS and MXCSR. The virtual CPUID is unchanged.
+
 When Clang compares a deleted file name from `/proc/self/fd` on Android x86-64, it can use [`PBLENDW`](https://cdrdv2-public.intel.com/835781/325462-sdm-vol-1-2abcd-3abcd-4.pdf#page=1468). Bit `i` of the immediate selects word `i` from the source when set and keeps the original destination word otherwise. The legacy XMM form validates all 16 bytes of an aligned memory source, even for a zero mask. The virtual CPUID does not advertise general SSE4.1 support.
 
 Optimized Android x86-64 file I/O also uses two legacy XMM forms. [`PSHUFB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=414) takes 16 control bytes from XMM or aligned m128. A set high bit produces zero. Otherwise the low four bits select a byte from the original destination. [`PINSRB`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=295) inserts the low byte of r32 or exactly one byte of memory at index `imm8 & 15`. Both forms preserve FLAGS and MXCSR. MMX, VEX and EVEX variants remain outside this set. CPUID makes no general SSSE3 or SSE4.1 claim.
