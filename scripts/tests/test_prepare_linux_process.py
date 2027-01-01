@@ -3799,6 +3799,68 @@ class ModuleImageTests(unittest.TestCase):
                 with self.subTest(arch=arch, rows=bad), self.assertRaisesRegex(ValueError, "regulator_bulk"):
                     prepare(bad)
 
+    def test_runtime_pm_layout_and_call_contract(self):
+        def field(name, pos, size, spelling):
+            return dict(kind="field", name=name, offset=pos, bitOffset=8 * pos, size=size, type=spelling)
+
+        def struct(name, size, *members):
+            return dict(name=name, size=size, kind="struct", defined=True, origin="btf", members=list(members))
+
+        depth = dict(kind="bitfield", name="disable_depth", type="uint32_t", size=4,
+                     offset=8, storageOffset=8, bitOffset=64, bitWidth=3)
+        types = [
+            struct("device", 128, field("power", 32, 64, "struct dev_pm_info")),
+            struct("dev_pm_info", 64, field("usage_count", 0, 4, "struct atomic_t"), depth,
+                   field("runtime_status", 12, 4, "enum rpm_status"),
+                   field("last_status", 16, 4, "enum rpm_status"),
+                   field("runtime_error", 20, 4, "int32_t")),
+            struct("atomic_t", 4, field("counter", 0, 4, "int32_t")),
+            dict(name="rpm_status", kind="enum", size=4, origin="btf",
+                 values=[dict(name="RPM_ACTIVE", value=0), dict(name="RPM_SUSPENDED", value=2)])]
+        layout = dict(usage_count=32, disable_depth=40, runtime_status=44, last_status=48, runtime_error=52)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            device = "0x60000000"
+            resume = dict(op="__pm_runtime_resume", device=device, flags=4, errno=5, latch_error=True)
+            test = dict(op="pm_runtime_get_if_active", device=device, ignore_usage_count="implicit")
+            rows = [resume, test, dict(op="__pm_runtime_disable", device=device, check_resume=True)]
+            env = dict(runtime_pm=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=r["op"], kind="function", branches=1) for r in rows])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(set(names), {t["name"] for t in types})
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            selected = driver_layouts(types, names, i386=arch == "x86")
+            self.assertEqual(selected["runtime_pm"], layout)
+            query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+            ready = module_options(kernel, module, {"environment": env}, **query)
+            self.assertEqual(ready["environment"]["runtime_pm"]["layout"], layout)
+            conflict = dict(runtime_pm=dict(layout=dict(layout, usage_count=36), transactions=rows))
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                module_options(kernel, module, {"environment": conflict}, **query)
+            for bad in (dict(depth, bitOffset=65), dict(depth, bitWidth=2), dict(depth, storageOffset=4)):
+                record = dict(types[1], members=[types[1]["members"][0], bad, *types[1]["members"][2:]])
+                with self.assertRaisesRegex(ValueError, "disable_depth"):
+                    driver_layouts([types[0], record, *types[2:]], names, i386=arch == "x86")
+            old = dict(types[1], members=[m for m in types[1]["members"] if m["name"] != "last_status"])
+            legacy = driver_layouts([types[0], old, *types[2:]], names, i386=arch == "x86")
+            self.assertNotIn("last_status", legacy["runtime_pm"])
+            in_use = dict(op="pm_runtime_get_if_in_use", device=device)
+            older = dict(test, ignore_usage_count=False)
+            for invalid in ([], [dict(resume, flags=5)], [dict(resume, latch_error=0)],
+                            [dict(resume, device=3)], [dict(resume, usage=1 << 31)],
+                            [dict(resume, errno=13)], [dict(resume, defer=True)],
+                            [test, dict(test, ignore_usage_count=True)],
+                            [in_use, older], [older, in_use],
+                            [dict(test, ignore_usage_count=0)], [dict(resume, flags=16)],
+                            [dict(op="__pm_runtime_set_status", device=device, status=1)]):
+                spec = dict(runtime_pm=dict(layout=layout, transactions=invalid))
+                with self.subTest(arch=arch, rows=invalid), self.assertRaisesRegex(ValueError, "runtime_pm"):
+                    module_options(kernel, module, {"environment": spec})
+
     def test_reset_control_getter_abis_and_shared_counts(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
