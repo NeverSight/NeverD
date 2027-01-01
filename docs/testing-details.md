@@ -24226,8 +24226,10 @@ early to check its C code under MSVC. The job publishes only sccache entries for
 platform and workflow run, retained for one day. `Build and test` configures a
 fresh Release tree from the same sources. It consults the restored disk cache
 before the shared GitHub cache. A miss means compiling from source; neither the
-build completion stamp nor test results come from the prebuild. Compare the
-cache statistics immediately after each build. A long final compilation can
+build completion stamp nor test results come from the prebuild. The two jobs
+require [sccache 0.18 or later](https://github.com/mozilla/sccache/releases/tag/v0.18.0)
+so a read-only GitHub cache still allows local writes. Compare the cache
+statistics immediately after each build. A long final compilation can
 outlast sccache's default idle timer, so the hosted job keeps the server alive.
 On a server connection error the same compiler runs directly; compiler errors
 still fail the build.
