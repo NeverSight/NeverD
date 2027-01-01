@@ -2249,6 +2249,76 @@ TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
   EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
 }
 
+TEST(CSourcePresentation, DistinctJumpEdgesKeepTheirOwnCopies) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x4000;
+  F.Name = "route";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"left", Word}, {"right", Word}};
+  HighStmt Test, A, B, First, Second;
+  Test.Kind = StmtKind::IfElse;
+  Test.Cond = flowWord(0, 8, true);
+  auto Yes = flowAssign(flowWord(12), flowWord(1, 8, true));
+  auto No = flowAssign(flowWord(13), flowWord(2, 8, true));
+  Yes.IsPhiCopy = true;
+  Yes.Addr = 0x4020;
+  No.Addr = 0x4030;
+  A.Kind = B.Kind = StmtKind::Goto;
+  First.Kind = Second.Kind = StmtKind::Return;
+  First.Addr = A.GotoTarget = 0x4080;
+  Second.Addr = B.GotoTarget = 0x4090;
+  First.RetVal = flowWord(12);
+  Second.RetVal = flowWord(13);
+  Test.Body = {Yes, A};
+  Test.ElseBody = {No, B};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    F.Body = {Test, First, Second};
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {No.Addr, 0}, No)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto C = Emit(&Map);
+  EXPECT_EQ(C, Emit());
+  const auto Head = C.find("if (ready)");
+  const auto Left = C.find(" = left;");
+  const auto Right = C.find(" = right;");
+  const auto Jump = C.find("goto L_4080;");
+  const auto Other = C.find("goto L_4090;");
+  ASSERT_NE(Other, std::string::npos) << C;
+  EXPECT_LT(Head, Left) << C;
+  EXPECT_LT(Left, Jump) << C;
+  EXPECT_LT(Jump, Right) << C;
+  EXPECT_LT(Right, Other) << C;
+  EXPECT_EQ(C.find("else"), std::string::npos) << C;
+  EXPECT_EQ(Head - C.rfind('\n', Head), Other - C.rfind('\n', Other)) << C;
+  ASSERT_EQ(Map.Anchors.size(), 1u) << C;
+  EXPECT_LE(Map.Anchors.back().Span.Begin, Right);
+  EXPECT_LT(Right, Map.Anchors.back().Span.End);
+
+  // If only one arm copies a value, guard the other jump.
+  Test.ElseBody = {B};
+  Second.RetVal = flowWord(2, 8, true);
+  const auto Reverse = Emit();
+  EXPECT_EQ(Reverse.find("else"), std::string::npos) << Reverse;
+  EXPECT_LT(Reverse.find("goto L_4090;"), Reverse.find(" = left;")) << Reverse;
+  EXPECT_LT(Reverse.find(" = left;"), Reverse.find("goto L_4080;")) << Reverse;
+  Test.ElseBody = {No, B};
+  Second.RetVal = flowWord(13);
+
+  // An entry from the first edge is not a private pair of copies.
+  Test.Body.back().GotoTarget = No.Addr;
+  const auto Shared = Emit();
+  EXPECT_LT(Shared.find("else"), Shared.find("L_4030:")) << Shared;
+  EXPECT_LT(Shared.find("L_4030:"), Shared.find(" = right;")) << Shared;
+}
+
 TEST(CSourcePresentation, AResultCopyCanStayInsideTheShortExitGuard) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;

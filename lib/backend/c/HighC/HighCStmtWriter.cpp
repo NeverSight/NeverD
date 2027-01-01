@@ -3149,25 +3149,45 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                       llvm::ArrayRef<HighStmt> Work) {
       if (Exit.empty() || Work.empty())
         return false;
-      const auto &Last = Exit.back();
-      switch (Last.Kind) {
-      case StmtKind::Goto:
-        if (!Last.GotoTarget || Last.GotoTarget == InvalidVA ||
-            isFallthroughTryExit(Last))
+      auto VisibleExit = [&](const HighStmt &Last) {
+        switch (Last.Kind) {
+        case StmtKind::Goto:
+          if (!Last.GotoTarget || Last.GotoTarget == InvalidVA ||
+              isFallthroughTryExit(Last))
+            return false;
+          break;
+        case StmtKind::Break:
+        case StmtKind::Continue:
+        case StmtKind::Return:
+          break;
+        default:
           return false;
-        break;
-      case StmtKind::Break:
-      case StmtKind::Continue:
-      case StmtKind::Return:
-        break;
-      default:
+        }
+        return !Last.AbnormalExit && !Last.LeavesTry &&
+               Last.CxxContinuationReturnTargets.empty() &&
+               !isLabelAddress(Last.Addr) && !BitFieldStatements.count(&Last) &&
+               !stmtHiddenFromC(Last) && !stmtSuppressedAsDead(Last);
+      };
+      const auto &Last = Exit.back();
+      if (!VisibleExit(Last))
         return false;
-      }
-      if (Last.AbnormalExit || Last.LeavesTry ||
-          !Last.CxxContinuationReturnTargets.empty() ||
-          isLabelAddress(Last.Addr) || BitFieldStatements.count(&Last) ||
-          stmtHiddenFromC(Last) || stmtSuppressedAsDead(Last))
-        return false;
+      auto PlainCopy = [&](const HighStmt &S) {
+        return S.Kind == StmtKind::Assign && !S.AbnormalExit && !S.LeavesTry &&
+               S.CxxContinuationReturnTargets.empty() &&
+               !isLabelAddress(S.Addr) && !BitFieldStatements.count(&S) &&
+               !ItaniumInvokes.count(&S);
+      };
+      // Distinct jumps cannot fall through to each other. Keep the
+      // shorter edge in the guard and each copy with its original
+      // transfer. For a tie keep the source condition.
+      const auto &Next = Work.back();
+      if (Last.Kind == StmtKind::Goto && Next.Kind == StmtKind::Goto &&
+          Last.GotoTarget != Next.GotoTarget && Work.size() > 1 &&
+          (Exit.size() < Work.size() ||
+           (Exit.size() == Work.size() && Exit.data() == Stmt.Body.data())) &&
+          VisibleExit(Next) && llvm::all_of(Exit.drop_back(), PlainCopy) &&
+          llvm::all_of(Work.drop_back(), PlainCopy))
+        return true;
       if (!llvm::all_of(Exit.drop_back(), [&](const HighStmt &S) {
             return (S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store) &&
                    !isLabelAddress(S.Addr) && !ItaniumInvokes.count(&S);
@@ -3177,12 +3197,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
       // return, break or continue still guards all of them. Keep
       // named entries and invokes in their original scopes.
       if (Exit.size() == 1 && Last.Kind != StmtKind::Goto &&
-          llvm::all_of(Work, [&](const HighStmt &S) {
-            return S.Kind == StmtKind::Assign && !S.AbnormalExit &&
-                   !S.LeavesTry && S.CxxContinuationReturnTargets.empty() &&
-                   !isLabelAddress(S.Addr) && !BitFieldStatements.count(&S) &&
-                   !ItaniumInvokes.count(&S);
-          }))
+          llvm::all_of(Work, PlainCopy))
         return true;
       // An arm with one nested choice can contain more work than a
       // few edge copies. Count its immediate children, not the whole tree.
@@ -5540,13 +5555,20 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       const HighStmt &T = Stmts[StraightEnd];
       if (Step(T) || (T.Kind == StmtKind::Return && !ItaniumInvokes.count(&T)))
         continue;
-      // The action stays under its guard. No label can be claimed
-      // by its arm before the outer list prints the destination.
-      if (T.Kind != StmtKind::If || ItaniumInvokes.count(&T) ||
-          !T.ElseBody.empty() ||
-          !llvm::all_of(T.Body, [&](const HighStmt &Child) {
-            return Step(Child) && !isLabelAddress(Child.Addr);
-          }))
+      // Neither arm can own a label before this list prints the
+      // destination. Exclude choices which may absorb a following
+      // return or skip a prefix of copies at the join.
+      auto Local = [&](const HighStmt &Child) {
+        return Step(Child) && !isLabelAddress(Child.Addr);
+      };
+      const bool Choice = T.Kind == StmtKind::IfElse &&
+                          (StraightEnd + 1 == End ||
+                           Stmts[StraightEnd + 1].Kind != StmtKind::Return) &&
+                          !stmtsEffectivelyEmpty(T.Body) &&
+                          !stmtsEffectivelyEmpty(T.ElseBody);
+      if ((!Choice && (T.Kind != StmtKind::If || !T.ElseBody.empty())) ||
+          ItaniumInvokes.count(&T) || !llvm::all_of(T.Body, Local) ||
+          !llvm::all_of(T.ElseBody, Local))
         break;
     }
     // A jump can have an empty marker at the same address. Do not
@@ -5936,6 +5958,7 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     // first statement; labelling the try itself keeps a goto from outside
     // (or a loop back-edge) legal, since C forbids jumping into __try and
     // x64 SEH protection is by address, not by entry.
+    bool Anchored = false;
     bool EmittedLabel = false;
     auto EmitLabel = [&](va_t Addr) {
       // C allows one definition per label, even when a tail is printed twice.
@@ -5948,6 +5971,14 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
           OS << " /* landing pad: the unwinder enters here */";
       if (CatchContinuationLabels.count(Addr))
         OS << " /* catch continuation: the runtime resumes here */";
+      // Keep a hidden entry's empty statement on its label. In
+      // particular it is not the first action of the cleanup below.
+      if (Addr == S.Addr && !ItaniumInvokes.empty() && MsvcInvokes.empty() &&
+          !GoLowered && S.Kind != StmtKind::While && !SEHLandings.count(&S) &&
+          (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))) {
+        OS << ";";
+        Anchored = true;
+      }
       OS << "\n";
       LastLabel = Addr;
       EmittedLabel = true;
@@ -6040,6 +6071,8 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     EmitLabel(S.Addr);
     if (EmittedLabel && !ItaniumInvokes.empty() && FunctionBody &&
         End == Stmts.size() && tryWriteItaniumRetry(I, Indent))
+      continue;
+    if (Anchored)
       continue;
     if (S.Kind == StmtKind::While && S.LoopHeaderAddr != S.Addr &&
         IsGotoTarget(S.LoopHeaderAddr) && !loopHeaderInBody(S))

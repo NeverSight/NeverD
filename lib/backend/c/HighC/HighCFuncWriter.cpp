@@ -8906,11 +8906,15 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   va_t Unlabelled = 0;
   for (const HighStmt *Printed : ItaniumInvokesPrinted) {
     va_t Landing = ItaniumInvokes.at(Printed).Landing;
-    // A private landing emitted in the bridge jumps straight to
-    // the common cleanup. Check the label of that transfer instead.
+    // A private landing either ends here or jumps to a common
+    // cleanup. Only that transfer still needs its label.
     if (const auto I = ItaniumRelays.find(Landing);
-        I != ItaniumRelays.end() && I->second.Printed)
-      Landing = I->second.Body.back().GotoTarget;
+        I != ItaniumRelays.end() && I->second.Printed) {
+      const auto &Last = I->second.Body.back();
+      if (isNoReturnCallStmt(Last))
+        continue;
+      Landing = Last.GotoTarget;
+    }
     if (Landing && !EmittedLabels.count(Landing) &&
         (!Unlabelled || Landing < Unlabelled))
       Unlabelled = Landing;
