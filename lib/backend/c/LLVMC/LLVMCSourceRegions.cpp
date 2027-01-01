@@ -356,17 +356,23 @@ void GuardedSections::foldSideArms(llvm::ArrayRef<unsigned> Next,
   unsigned Limit = 0;
   for (unsigned I = 0; I < Count; ++I) {
     auto &S = Sections[I];
-    if (Next[I] == Count || S.Control.Flags || S.Layout.size() != S.Size + 2)
+    if (Next[I] == Count || S.Control.Flags || S.Layout.size() < S.Size + 2)
       continue;
     const unsigned Fall = Sections[Next[I]].Layout.front();
-    const unsigned At = S.Layout[S.Size + (S.Layout[S.Size] == Fall)];
+    // An earlier guard may already leave for a different destination.
+    // Only a chain head with no other entry can move into this test.
+    auto Targets = llvm::ArrayRef(S.Layout).drop_front(S.Size);
+    auto Side = llvm::find_if(Targets, [&](unsigned T) {
+      const unsigned J = Which[T];
+      const auto &Part = Sections[J];
+      return T != Fall && Blocks[T].KeepGuard && Start[J] == J &&
+             Part.Incoming == 1 && !Part.Control.Flags && !Part.Layout.empty();
+    });
+    if (Side == Targets.end())
+      continue;
+    const unsigned At = *Side;
     const unsigned J = Which[At];
     auto &Step = Sections[J];
-    // The step must start a chain, with no other jump or fallthrough
-    // into it. Its continuation, if any, remains in the same order.
-    if (Start[J] != J || Step.Incoming != 1 || !Blocks[At].KeepGuard ||
-        Step.Control.Flags || Step.Layout.empty())
-      continue;
     auto Exits = llvm::ArrayRef(Step.Layout).drop_front(Step.Size);
     const bool Split = Exits.size() == 2;
     if (Split) {
@@ -376,7 +382,9 @@ void GuardedSections::foldSideArms(llvm::ArrayRef<unsigned> Next,
       continue;
     }
     const unsigned Exit = Exits.front() == Fall ? Exits.back() : Exits.front();
-    if (Exit == Fall || Exit == S.Layout.front() ||
+    // Fall is the only exit we account for twice. Do not absorb
+    // another incoming edge or introduce a new return prefix.
+    if (llvm::is_contained(S.Layout, Exit) ||
         LabeledSection::repeatReturn(Blocks[Exit]))
       continue;
     Work += S.Layout.size() + Step.Layout.size();

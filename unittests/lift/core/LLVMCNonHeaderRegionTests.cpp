@@ -2459,7 +2459,8 @@ uint32_t missing(void) { __builtin_trap(); }
 TEST(LLVMCImageRegions, APrivateGuardedArmKeepsItsOwnCopyAtASharedExit) {
   // First is private, but second may have another incoming edge.
   // Only the edge from first that skips second can supply n at join.
-  for (bool Shared : {false, true}) {
+  auto Check = [](bool Shared, bool Early) {
+    SCOPED_TRACE(Early);
     SCOPED_TRACE(Shared);
     auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
     [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
@@ -2478,6 +2479,13 @@ second:
   %two = call i32 @missing()
   call void @observe(i32 9, i32 %two)
   br label %join)");
+    // A separate exit before the choice must not use either arm's
+    // PHI copy or prevent the first arm from staying under its test.
+    if (Early)
+      replaceAll(IR, "  %pick =", R"(  %early = icmp eq i32 %seed, 7
+  br i1 %early, label %start, label %choose
+choose:
+  %pick =)");
     if (Shared) {
       replaceAll(IR, "label %b0, label %join", "label %b0, label %second");
       replaceAll(IR, "[ %seed, %start ], ", "");
@@ -2487,7 +2495,12 @@ second:
     ExerciseSymbols Debug;
     const auto C = emit(IR, &Image, &Debug);
     const llvm::StringRef Text(C);
-    EXPECT_LE(Text.count("goto "), Shared ? 4u : 3u) << C;
+    EXPECT_LE(Text.count("goto "), (Shared ? 4u : 3u) + Early) << C;
+    if (Early) {
+      EXPECT_LT(C.find("seed == 7"), C.find("goto L_start;")) << C;
+      EXPECT_LT(C.find("goto L_start;"), C.find("n < 2")) << C;
+      EXPECT_EQ(Text.count("L_second:"), Shared ? 1u : 0u) << C;
+    }
     EXPECT_EQ(Text.count("L_first"), 0u) << C;
     EXPECT_EQ(Text.count("__builtin_trap()"), 3u) << C;
     EXPECT_EQ(Text.count("observe(8, "), 1u) << C;
@@ -2519,6 +2532,10 @@ uint32_t live(uint32_t x) { return x + 1; }
 uint32_t missing(void) { __builtin_trap(); }
 )";
     runOracle(IR, C, H);
+  };
+  for (bool Shared : {false, true}) {
+    Check(Shared, false);
+    Check(Shared, true);
   }
 }
 
