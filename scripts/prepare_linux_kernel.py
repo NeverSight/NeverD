@@ -603,6 +603,34 @@ def check_heap(heap, arch):
             seen.add(offset)
 
 
+def check_device_tree(arch, nodes):
+    if not isinstance(nodes, list) or not 1 <= len(nodes) <= 256:
+        raise ValueError("device_tree requires 1 to 256 nodes")
+    limit = (1 << (32 if arch == "x86" else 64)) - 4095
+    handles = set()
+    count = size = 0
+    kinds = {"device", "of_node", "fwnode"}
+    for node in nodes:
+        if (not isinstance(node, dict) or not node.keys() & kinds or
+                node.keys() - kinds - {"properties"} or not isinstance(node.get("properties"), dict)):
+            raise ValueError("device_tree requires typed handles and properties")
+        for kind in node.keys() & kinds:
+            handle = guest_unsigned(node[kind])
+            if handle is None or not 0 < handle < limit or (kind, handle) in handles:
+                raise ValueError(f"invalid or duplicate device_tree {kind} handle for {arch}")
+            handles.add((kind, handle))
+        for name, data in node["properties"].items():
+            if (not isinstance(name, str) or name in (".", "..") or "/" in name or
+                    not re.fullmatch(r"[!-~]{1,255}", name)):
+                raise ValueError("invalid device_tree property name")
+            count += 1
+            if not isinstance(data, str) or len(data) % 2:
+                raise ValueError("device_tree requires hex data")
+            size += len(data) // 2
+            if count > 4096 or size > 1 << 20 or not re.fullmatch(r"[a-fA-F0-9]*", data):
+                raise ValueError("device_tree requires up to 4096 hex properties within 1 MiB")
+
+
 def check_gpio(arch, rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
         raise ValueError("gpio requires 1 to 4096 transactions")
@@ -3122,7 +3150,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "gpio",
+                     "usb_control", "i2c", "smbus", "regmap", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3273,7 +3301,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "gpio"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3282,6 +3310,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if "user_buffer" in env:
             check_kernel_pages(env["user_buffer"], "user_buffer", 64 << 20)
         check_transfer_handles(arch, env)
+        if "device_tree" in env:
+            check_device_tree(arch, env["device_tree"])
         if "gpio" in env:
             check_gpio(arch, env["gpio"])
         if "port_io" in env:

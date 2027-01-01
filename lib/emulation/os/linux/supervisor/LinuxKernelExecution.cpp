@@ -470,13 +470,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       C.Time.*Field = *N;
     }
   }
-  if (const auto *Records = O->get("device_tree")) {
-    auto Tree = decodeDeviceTree(*Records);
-    if (!Tree)
-      return Tree.takeError();
-    C.Tree = std::move(*Tree);
-    C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
-  }
   if (O->get("random_bytes_hex")) {
     const auto H = O->getString("random_bytes_hex");
     constexpr size_t MaxRandomBytes = 64 * 1024;
@@ -586,6 +579,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "firmware",
                            "io_mappings",
                            "port_io",
+                           "device_tree",
                            "gpio",
                            "regmap",
                            "i2c",
@@ -619,6 +613,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       if (Q % 8 || Q >= (I386 ? uint64_t(UINT32_MAX) : UINT64_MAX) - 4094 ||
           (Q >= CacheHandleBase && Q - CacheHandleBase < PageSize))
         return failure("invalid idle workqueue handle");
+  if (const auto *Records = O->get("device_tree")) {
+    auto Tree = decodeDeviceTree(*Records, I386);
+    if (!Tree)
+      return Tree.takeError();
+    C.Tree = std::move(*Tree);
+    C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
   if (const auto *Records = O->get("gpio")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("gpio requires a module without kernel_id");

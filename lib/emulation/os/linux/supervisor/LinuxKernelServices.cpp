@@ -113,6 +113,11 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    Name == "usb_control_msg_recv";
   const auto BufferOp = UserBuffer.operation(
       Name, Info.Architecture == GuestArchitecture::AArch64);
+  const bool PropertyAccess =
+      !Tree.Nodes.empty() &&
+      (Name == "of_get_property" || Name.starts_with("of_property_") ||
+       Name.starts_with("device_property_") ||
+       Name.starts_with("fwnode_property_"));
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
                                             Name.starts_with("devm_gpiod_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
@@ -166,8 +171,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !GPIOAccess && !RegisterAccess && !I2CAccess &&
-      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
+      Name != "skb_unlink" && !PropertyAccess && !GPIOAccess &&
+      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
                    "__memmove",  "__memset", "strlen",         "strnlen",
@@ -638,10 +644,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
     return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
-  if (!Tree.Nodes.empty() &&
-      (Name == "of_get_property" || Name.starts_with("of_property_") ||
-       Name.starts_with("device_property_") ||
-       Name.starts_with("fwnode_property_")))
+  if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
     return delayCall(CPU, Name, Args[0], Args[1], Args[2]);

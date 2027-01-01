@@ -3930,7 +3930,9 @@ python3 scripts/linux_device_tree.py /images/board.dtb \
 
 将输出的 `device_tree` 字段放入 `environment`。请使用镜像中真实存在的节点和驱动收到的来宾指针。输入格式和[进程属性](#读取指定的设备树属性)相同。`--device`、`--of-node`、`--fwnode` 分别声明 `struct device *`、`struct device_node *`、`struct fwnode_handle *`，同一节点可同时声明三种身份。这些地址只用于属性辅助函数，内联结构访问仍需实际来宾内存。
 
-将 `X64-of-O2.ko` 或 `AArch64-of-O2.ko` 绑定为 `demo`。下面的函数检查空标志并读取大端增益值，两个架构都返回 `0x2A`。
+每种句柄都必须符合来宾的指针宽度，避开零值和 Linux 错误指针区间。i386 的第四和第五个参数从栈读取，字符串指针各占 4 字节。数值属性保留声明的单元宽度，包括 64 位单元。
+
+将 `I386-of-O2.ko`、`X64-of-O2.ko` 或 `AArch64-of-O2.ko` 绑定为 `demo`。下面的函数检查空标志并读取大端增益值，三种架构都返回 `0x2A`。
 
 ```json
 {

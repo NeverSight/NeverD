@@ -260,7 +260,7 @@ struct KernelDeviceTree {
   bool EmptyOFStringIsMalformed = false;
 };
 llvm::Expected<KernelDeviceTree>
-decodeDeviceTree(const llvm::json::Value &Input);
+decodeDeviceTree(const llvm::json::Value &Input, bool I386);
 
 /// Ordered __request_module calls in a standalone module. Borrow the kernel
 /// format grammar, never run a host loader or infer module availability.

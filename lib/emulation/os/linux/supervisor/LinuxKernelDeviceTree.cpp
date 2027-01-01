@@ -30,6 +30,16 @@ static_assert(KernelDeviceTree::Base + MaxBytes + 8 * MaxProperties + PageSize <
 constexpr uint64_t Invalid = uint64_t(-22), Overflow = uint64_t(-75);
 constexpr uint64_t NoData = uint64_t(-61), IllegalSequence = uint64_t(-84);
 
+// i386 passes object, name and output in registers. Later arguments are
+// stack words, including the array maximum and the string starting index.
+llvm::Expected<uint64_t> argument(ExecutionBackend &CPU, const IntegerABI &ABI,
+                                  unsigned Index) {
+  auto SP = CPU.readRegister(ABI.info().StackPointer);
+  if (!SP)
+    return SP.takeError();
+  return ABI.readArgument(CPU, (*SP)[0], Index);
+}
+
 struct Query {
   enum Operation {
     Present,
@@ -133,20 +143,20 @@ llvm::Expected<uint64_t> readStrings(KernelServices &Services,
   uint64_t Skip = 0, End = UINT64_MAX;
   if (Q.Op == Query::Strings) {
     if (OF) {
-      auto Fifth = CPU.readRegister(ABI.info().Arguments[4]);
+      auto Fifth = argument(CPU, ABI, 4);
       if (!Fifth)
         return Fifth.takeError();
-      Skip = uint32_t((*Fifth)[0]);
+      Skip = uint32_t(*Fifth);
       if (Skip > INT32_MAX)
         return failure("negative device_tree string index");
     }
     if (Third) {
-      auto Fourth = CPU.readRegister(ABI.info().Arguments[3]);
+      auto Fourth = argument(CPU, ABI, 3);
       if (!Fourth)
         return Fourth.takeError();
-      if ((*Fourth)[0] > UINT64_MAX - Skip)
+      if (*Fourth > ABI.info().wordMax() - Skip)
         return failure("device_tree string range overflows");
-      End = Skip + (*Fourth)[0];
+      End = Skip + *Fourth;
     }
   } else if (Single && (OF || Third))
     End = 1;
@@ -170,8 +180,13 @@ llvm::Expected<uint64_t> readStrings(KernelServices &Services,
     }
     if (Index >= Skip) {
       size_t Start = Pointers.size();
-      Pointers.resize(Start + 8);
-      llvm::support::endian::write64le(Pointers.data() + Start, Address + Pos);
+      Pointers.resize(Start + ABI.info().WordSize);
+      if (ABI.info().WordSize == 4)
+        llvm::support::endian::write32le(Pointers.data() + Start,
+                                         uint32_t(Address + Pos));
+      else
+        llvm::support::endian::write64le(Pointers.data() + Start,
+                                         Address + Pos);
     }
     Pos = Nul + 1;
   }
@@ -187,7 +202,7 @@ llvm::Expected<uint64_t> readStrings(KernelServices &Services,
 } // namespace
 
 llvm::Expected<KernelDeviceTree>
-decodeDeviceTree(const llvm::json::Value &Input) {
+decodeDeviceTree(const llvm::json::Value &Input, bool I386) {
   const auto *Nodes = Input.getAsArray();
   if (!Nodes || Nodes->empty() || Nodes->size() > MaxNodes)
     return failure("device_tree requires 1 to 256 nodes");
@@ -209,7 +224,7 @@ decodeDeviceTree(const llvm::json::Value &Input) {
       auto V = number(O->get(Key), Key);
       if (!V)
         return V.takeError();
-      if (!*V || *V >= uint64_t(-4095) ||
+      if (!*V || *V > (I386 ? UINT32_MAX : UINT64_MAX) - 4095 ||
           !Tree.Handles.emplace(std::pair{Kind, *V}, Tree.Nodes.size()).second)
         return failure("invalid or duplicate device_tree handle: " + Key);
     }
@@ -296,7 +311,7 @@ KernelServices::propertyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
       return failure("invalid device_tree element size");
     return Bytes.size() % Width ? Invalid : Bytes.size() / Width;
   }
-  auto Fourth = CPU.readRegister(ABI.info().Arguments[3]);
+  auto Fourth = argument(CPU, ABI, 3);
   if (!Fourth)
     return Fourth.takeError();
   uint64_t Output = Third;
@@ -307,15 +322,15 @@ KernelServices::propertyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
     if (Index >= Bytes.size() / Width)
       return Overflow;
     Bytes = Bytes.slice(size_t(Index) * Width, Width);
-    Output = (*Fourth)[0];
+    Output = *Fourth;
   } else {
-    const uint64_t Min = (*Fourth)[0];
+    const uint64_t Min = *Fourth;
     uint64_t Max = 0;
     if (!Fixed) {
-      auto Fifth = CPU.readRegister(ABI.info().Arguments[4]);
+      auto Fifth = argument(CPU, ABI, 4);
       if (!Fifth)
         return Fifth.takeError();
-      Max = (*Fifth)[0];
+      Max = *Fifth;
     }
     if (Min > UINT32_MAX / Width || Max > UINT32_MAX / Width)
       return failure("device_tree array exceeds the kernel byte range");

@@ -6936,9 +6936,14 @@ as process preparation. `--device`, `--of-node` and `--fwnode` declare a
 respectively. One node can have all three typed identities. This binds
 only the property helpers. Inline structure access needs actual guest RAM.
 
-For a self-contained example, bind `X64-of-O2.ko` or `AArch64-of-O2.ko` as
-`demo`. The fixture reads an empty flag and a big-endian gain cell. It
-returns `0x2A` on either ISA.
+Typed handles must fit the guest pointer width and avoid zero and the
+Linux error pointer range. On i386 the fourth and fifth arguments are
+stack words and string pointers occupy four bytes each. Numeric cells
+retain their declared width, including 64-bit cells.
+
+Bind `I386-of-O2.ko`, `X64-of-O2.ko` or `AArch64-of-O2.ko` as `demo`.
+The fixture reads an empty flag and a big-endian gain cell. It returns
+`0x2A` on all three architectures.
 
 ```json
 {

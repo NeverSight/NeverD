@@ -3070,6 +3070,30 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "user_buffer"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_module_device_tree_checks_typed_guest_handles_and_cells(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4095
+            node = dict(device=hex(limit - 1), fwnode=limit - 1,
+                        properties={"enabled": "", "cells": "0080ff42"})
+            other = dict(of_node=limit - 1, properties={"gain": "0042"})
+            env = {"device_tree": [node, other]}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["device_tree"], [node, other])
+            for invalid in ([], None, [node] * 257, [{}], [dict(properties={})], [dict(device=1)],
+                            [dict(node, device=0)], [dict(node, fwnode=True)], [node, node],
+                            [node, dict(other, device=limit - 1)], [dict(other, of_node=limit)],
+                            [dict(other, a=0)], [dict(node, properties={"bad/name": "00"})],
+                            [dict(node, properties={"x": "0g"})], [dict(node, properties={"x": "0"})],
+                            [dict(node, properties={"x": "aa" * (1 << 20)}), other]):
+                with self.assertRaisesRegex(ValueError, "device_tree"):
+                    module_options(kernel, module, {"environment": {"device_tree": invalid}})
+            with self.assertRaisesRegex(ValueError, "device_tree"):
+                module_options(kernel, None, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "device_tree"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
     def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

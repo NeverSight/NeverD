@@ -269,6 +269,9 @@ protected:
   void checkManagedDevice();
   void checkDeviceProbeErrors();
   void checkGPIO();
+  void checkTreeCells();
+  void checkTreeStrings();
+  void checkTreeOutputs();
   void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
@@ -11694,6 +11697,13 @@ void LinuxKernelExecution::checkFirmwareInputs() {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
+  checkTreeCells();
+}
+TEST_P(LinuxI386Execution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
+  checkTreeCells();
+}
+
+void LinuxKernelExecution::checkTreeCells() {
   for (auto Fixture : {"of-O0.ko", "of-O2.ko"}) {
     SCOPED_TRACE(Fixture);
     auto Scene = create(Fixture, R"(,"symbol":"guest_properties",
@@ -11716,6 +11726,13 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesRawCellsAcrossTypedHelpers) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
+  checkTreeStrings();
+}
+TEST_P(LinuxI386Execution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
+  checkTreeStrings();
+}
+
+void LinuxKernelExecution::checkTreeStrings() {
   const std::string Fields = R"(,"device_tree":[
     {"device":"0x5a00","fwnode":"0x5b00","of_node":"0x5c00",
      "properties":{"colors":"7265640000626c75650072656400","flag":"",
@@ -11738,17 +11755,22 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
       EXPECT_EQ(Tree->getString("bytes"), "0x12");
     }
   }
+  const bool I386 = GetParam().ISA == GuestArchitecture::X86;
   for (
       auto [Request, Text] :
       {std::pair{R"(,"symbol":"guest_overwrite_property")", "not writable"},
        std::pair{
-           R"(,"symbol":"guest_string_range","arguments":["0x60000ff8",2,0])",
+           I386
+               ? R"(,"symbol":"guest_string_range","arguments":["0x60000ffc",2,0])"
+               : R"(,"symbol":"guest_string_range","arguments":["0x60000ff8",2,0])",
            "not writable"},
        std::pair{
            R"(,"symbol":"guest_string_range","arguments":[0,0,"0xffffffff"])",
            "negative"},
        std::pair{
-           R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffffffffffff",1])",
+           I386
+               ? R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffff",1])"
+               : R"(,"symbol":"guest_string_range","arguments":["0x60000000","0xffffffffffffffff",1])",
            "overflows"}}) {
     SCOPED_TRACE(Request);
     auto Scene = create(
@@ -11758,7 +11780,8 @@ TEST_P(LinuxKernelExecution, DeviceTreeSharesReadOnlyStringsAcrossAPIs) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     EXPECT_EQ(E->State, ExecutionRunState::Failed);
     EXPECT_NE(E->Diagnostic.find(Text), std::string::npos) << E->Diagnostic;
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), 0xa5a5a5a5a5a5a5a5ULL);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), 0xa5a5a5a5a5a5a5a5ULL);
   }
 }
 
@@ -11783,6 +11806,13 @@ TEST_P(LinuxKernelExecution, EmptyOFStringFollowsGKIPropertyLengthCheck) {
 }
 
 TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
+  checkTreeOutputs();
+}
+TEST_P(LinuxI386Execution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
+  checkTreeOutputs();
+}
+
+void LinuxKernelExecution::checkTreeOutputs() {
   const std::string Fields = R"(,"heap":{"size":4096,"fill":165},
     "device_tree":[
       {"device":"0x5a00","of_node":"0x5c00","properties":{"cells":"0102030480ff0042"}},
@@ -11805,7 +11835,8 @@ TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
     EXPECT_EQ(report(*Scene).getAsObject()->getString("return_value"), "0x0");
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), Expected);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), Expected);
   }
   for (
       auto [Request, Reason] :
@@ -11835,7 +11866,19 @@ TEST_P(LinuxKernelExecution, DeviceTreeBoundsOutputsAndKeepsNodesDistinct) {
     ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
     EXPECT_EQ(E->State, ExecutionRunState::Failed);
     EXPECT_NE(E->Diagnostic.find(Reason), std::string::npos) << E->Diagnostic;
-    EXPECT_EQ(word(*Scene->Run, HeapBase + 4088), 0xa5a5a5a5a5a5a5a5ULL);
+    auto Last = llvm::cantFail(Scene->Run->readMemory(HeapBase + 4088, 8));
+    EXPECT_EQ(read64le(Last.data()), 0xa5a5a5a5a5a5a5a5ULL);
+  }
+}
+
+TEST_P(LinuxI386Execution, DeviceTreeRejectsWideAndErrorHandles) {
+  for (auto Handle : {"0x100000000", "0xfffff001", "0xffffffff"}) {
+    auto Scene =
+        create("of-O2.ko", std::string(R"(,"device_tree":[{"fwnode":")") +
+                               Handle + R"(","properties":{}}])");
+    ASSERT_FALSE(bool(Scene)) << Handle;
+    EXPECT_NE(llvm::toString(Scene.takeError()).find("device_tree handle"),
+              std::string::npos);
   }
 }
 
