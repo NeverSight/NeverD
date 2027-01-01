@@ -26,9 +26,10 @@ if(MSVC)
   foreach(_neverd_trim_root IN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
     file(TO_CMAKE_PATH "${_neverd_trim_root}" _neverd_trim_posix)
     file(TO_NATIVE_PATH "${_neverd_trim_root}" _neverd_trim_native)
+    # Use cl's dash spelling: sccache treats unknown /options as input files.
     add_compile_options(
-      "$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_neverd_trim_native}\\>"
-      "$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${_neverd_trim_posix}/>")
+      "$<$<COMPILE_LANGUAGE:C,CXX>:-d1trimfile:${_neverd_trim_native}\\>"
+      "$<$<COMPILE_LANGUAGE:C,CXX>:-d1trimfile:${_neverd_trim_posix}/>")
   endforeach()
   unset(_neverd_trim_root)
   unset(_neverd_trim_posix)
