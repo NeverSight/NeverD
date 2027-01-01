@@ -235,6 +235,7 @@ protected:
   void checkNestedMutex();
   void checkMutexRefusals();
   void checkPacketAllocations();
+  void checkReceivePackets();
   void checkPacketCursors();
   void checkPacketCopy();
   void checkPacketAttributes();
@@ -10137,6 +10138,70 @@ void LinuxKernelExecution::checkPacketAllocations() {
                           {"\"capacity\":128", "\"capacity\":32"},
                           {"\"dataref\":", "\"missing\":"},
                           {"\"users\":", "\"cloned_field\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+TEST_P(LinuxI386Execution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+void LinuxKernelExecution::checkReceivePackets() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"dev":8,"sk":12,"_skb_refdst":16,"destructor":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"dev":16,"sk":24,"_skb_refdst":32,"destructor":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  auto Options =
+      R"(,"symbol":"guest_netdev_cycle","heap":{"size":4096,"fill":165})" +
+      Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+      R"(,"netdev":{"padding":64,"capacities":[{"size":42,"capacity":256,"head_frag":false},{"size":43,"capacity":256,"head_frag":true},{"size":4096,"capacity":4352,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "3]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("netdev"));
+      EXPECT_EQ(Allocator->getObject("netdev")->getInteger("padding"), 64);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("frees"), Exhausted ? "0x0" : "0x2");
+    }
+  }
+  for (auto [Mode, Why] :
+       {std::pair{"1", "missing __netdev_alloc_skb capacity"},
+        {"2", "exclusive sk_buff"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto [From, To] : {std::pair{"\"padding\":64", "\"padding\":24"},
+                          {"\"size\":43", "\"size\":42"},
+                          {"\"capacity\":256", "\"capacity\":64"},
+                          {"\"head_frag\":true", "\"head_frag\":1"},
+                          {"\"dev\":", "\"unknown\":"}}) {
     std::string Bad = Options + "0]";
     Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
     auto Scene = create("skb_alloc-O2.ko", Bad);

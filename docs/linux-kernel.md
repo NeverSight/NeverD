@@ -1885,6 +1885,7 @@ functions never service a call.
 | `ns_to_timespec64` | Signed conversion with a normalized, nonnegative subsecond part |
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
+| `__netdev_alloc_skb` | [Receive buffer headroom](#reserve-network-receive-headroom) and a device pointer |
 | `__alloc_skb`, `consume_skb`, `kfree_skb`, `kfree_skb_reason`, `sk_skb_reason_drop` | [Exclusive linear packets](#allocate-a-linear-packet-buffer) with `heap` and `skb_allocator` |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `nla_memcpy`, `nla_strscpy`, `nla_strlcpy` | [Copy a Netlink attribute](#read-a-netlink-attribute) from a guest `nlattr` |
@@ -7161,6 +7162,60 @@ this service. Unlink the packet before releasing it. Cloned or fragmented
 buffers, modified shared records, external owners, double frees and
 cross-allocator frees stop execution. This model has no slab cache,
 device delivery or drop tracing.
+
+### Reserve network receive headroom
+
+[`__netdev_alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L676-L736)
+stores the device pointer (which may be null) and advances both `data`
+and the tail by [`NET_SKB_PAD`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L3002-L3004).
+Supply `skb_allocator.netdev.padding` as a power of two from 32 to 4096.
+The corresponding `netdev.capacities` records use the request **before**
+padding, and the total usable capacity **including** padding. The ordinary
+`skb_allocator.capacities` is optional for receive-only workloads.
+Together the two tables accept at most 4096 entries.
+
+Use `--sk-buff` to validate `layout.dev` just after the two queue links.
+For each receive request, set `head_frag` to the observed page-fragment
+flag. This choice depends on the target kernel and allocation flags.
+The model stores the flag in the header, checks it on release and keeps
+the linear data in its own guest block. It does not allocate from a shared
+page pool or simulate network input.
+
+Run `guest_netdev_cycle` from `X64-skb_alloc-O2.ko` or
+`AArch64-skb_alloc-O2.ko` as `demo`. Both paths should leave the heap empty
+and return `0x2A`. The following compact offsets apply to that fixture only.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_netdev_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "netdev": {
+        "padding": 64,
+        "capacities": [
+          {"size": 42, "capacity": 256, "head_frag": false},
+          {"size": 43, "capacity": 256, "head_frag": true}
+        ]
+      },
+      "layout": {
+        "dev": 16, "sk": 24, "_skb_refdst": 32, "destructor": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
 
 ### Append Netlink attributes
 

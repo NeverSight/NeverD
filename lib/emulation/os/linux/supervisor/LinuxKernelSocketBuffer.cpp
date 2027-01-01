@@ -165,6 +165,12 @@ KernelServices::socketBufferCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                                  llvm::ArrayRef<uint64_t> Args) {
   const uint64_t Address = Args[0];
   const uint32_t Count = uint32_t(Args[1]);
+  if (Name == "__netdev_alloc_skb") {
+    if (!SKBAllocator)
+      return failure("__netdev_alloc_skb requires skb_allocator");
+    return SKBAllocator->allocate(*this, CPU, Count, uint32_t(Args[2]),
+                                  Address);
+  }
   if (Name == "__alloc_skb") {
     if (!SKBAllocator)
       return failure("__alloc_skb requires skb_allocator");

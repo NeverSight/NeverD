@@ -11,7 +11,16 @@ section(".modinfo") static const
 section(".gnu.linkonce.this_module") Word descriptor;
 
 struct Packet {
-  Word next, prev, socket, refdst, destructor, nfct;
+  Word next, prev;
+  // The receiver layout has a device pointer and no conntrack field.
+  union {
+    struct {
+      Word socket, refdst, destructor, nfct;
+    };
+    struct {
+      Word device, socket, refdst, destructor;
+    } rx;
+  };
   unsigned len, data_len;
   Byte cloned, extensions;
   unsigned short transport, mac;
@@ -122,5 +131,30 @@ Word guest_skb_cycle(unsigned mode) {
   kfree_skb(p);
   kfree_skb_reason(__alloc_skb(42, 0, 0, -1), 1);
   sk_skb_reason_drop((void *)0, __alloc_skb(42, 0, 0, -1), 1);
+  return 42;
+}
+
+extern struct Packet *__netdev_alloc_skb(void *, unsigned, unsigned);
+
+Word guest_netdev_cycle(unsigned mode) {
+  for (Word i = 0; i != 2; ++i) {
+    const Word device = i ? 0 : 0x62000010;
+    const unsigned n = mode == 1 ? 7 : (mode == 3 ? 4096 : 42 + i);
+    struct Packet *p = __netdev_alloc_skb((void *)device, n, 0);
+    if (!p)
+      return 99;
+    if (p->head != (Byte *)p + HEAD_OFFSET || p->data != p->head + 64 ||
+        p->tail != CURSOR(p, 64) || p->end != CURSOR(p, 256) ||
+        p->rx.device != device || p->rx.socket || p->rx.refdst ||
+        p->rx.destructor || p->len || p->data_len || p->users != 1 ||
+        p->cloned != (i ? 32 : 0))
+      return 11;
+    if (skb_put(p, n) != p->head + 64 || p->len != n ||
+        p->tail != CURSOR(p, 64 + n))
+      return 12;
+    if (mode == 2 && i)
+      p->cloned = 0;
+    consume_skb(p);
+  }
   return 42;
 }

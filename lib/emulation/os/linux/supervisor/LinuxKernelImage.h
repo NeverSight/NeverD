@@ -205,7 +205,8 @@ struct KernelHeap {
     BucketTable,
     NetworkNamespace,
     NetDevice,
-    SocketBuffer
+    SocketBuffer,
+    SocketBufferPageHead
   };
   struct Allocation {
     uint64_t Block, Requested;
@@ -620,14 +621,20 @@ struct KernelSKBAllocator {
   uint32_t Alignment = 0, SharedSize = 0, DataRef = 0;
   uint32_t Socket = 0, RefDst = 0, Destructor = 0, Cloned = 0;
   uint32_t Transport = 0, Mac = 0, TrueSize = 0, Users = 0;
-  std::optional<uint32_t> Conntrack, Extensions;
-  std::map<uint32_t, uint32_t> Capacities;
+  std::optional<uint32_t> Conntrack, Extensions, Device;
+  struct HeadStorage {
+    uint32_t Capacity;
+    bool PageHead;
+  };
+  uint32_t NetdevPad = 0;
+  std::map<uint32_t, HeadStorage> Capacities, NetdevCapacities;
   static llvm::Expected<KernelSKBAllocator>
   decode(const llvm::json::Value &Input, const KernelSocketBufferLayout &Layout,
          unsigned WordSize);
   llvm::json::Object report() const;
-  llvm::Expected<uint64_t> allocate(KernelServices &S, ExecutionBackend &CPU,
-                                    uint32_t Size, uint32_t Flags) const;
+  llvm::Expected<uint64_t>
+  allocate(KernelServices &S, ExecutionBackend &CPU, uint32_t Size,
+           uint32_t Flags, std::optional<uint64_t> NetDevice = {}) const;
   llvm::Error release(KernelServices &S, ExecutionBackend &CPU,
                       uint64_t Address) const;
 };

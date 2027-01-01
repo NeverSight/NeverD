@@ -179,7 +179,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       ReleasePacket ||
       llvm::StringSwitch<bool>(Name)
           .Cases({"skb_put", "skb_push", "skb_pull", "skb_trim",
-                  "skb_copy_bits", "__alloc_skb"},
+                  "skb_copy_bits", "__alloc_skb", "__netdev_alloc_skb"},
                  true)
           .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
                   "nla_reserve_64bit", "nla_reserve_nohdr"},

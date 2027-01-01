@@ -2718,6 +2718,12 @@ class ModuleImageTests(unittest.TestCase):
                                        field("active_extensions", 127, 1, "uint8_t")])
         expected.update(_nfct=104, active_extensions=127)
         self.assertEqual(socket_allocator_layout(types), expected)
+        with self.assertRaisesRegex(ValueError, "dev"):
+            socket_allocator_layout(types, netdev=True)
+        self.record["members"].append(field("dev", 16, 8, "struct net_device *"))
+        self.assertEqual(socket_allocator_layout(types, netdev=True), dict(expected, dev=16))
+        self.assertEqual(socket_allocator_layout(types), expected)
+        self.record["members"].pop()
         for member, key, value in [(owner["members"][0], "offset", 0), (flags[0], "bitWidth", 2),
                                    (flags[1], "bitOffset", 1012), (flags[2], "type", "uint16_t"),
                                    (types[1]["members"][0], "offset", 320),
@@ -2760,6 +2766,20 @@ class ModuleImageTests(unittest.TestCase):
                        dict(layout=dict(allocator, users=224)), dict(extra=0)):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "skb_allocator"):
                 prepare(dict(base, skb_allocator=dict(request, **change)))
+
+        rx = dict(padding=64, capacities=[dict(size=42, capacity=128, head_frag=True)])
+        with self.assertRaisesRegex(ValueError, "dev"):
+            prepare(dict(base, skb_allocator=dict(request, netdev=rx)))
+        allocator["dev"] = 16
+        for regular in ({}, {"capacities": [entry]}):
+            request_rx = dict(alignment=64, netdev=rx, **regular)
+            prepared = prepare(dict(base, skb_allocator=request_rx))["environment"]
+            self.assertEqual(prepared["skb_allocator"], dict(request_rx, layout=allocator))
+        for invalid in (dict(rx, padding=48), dict(rx, capacities=[entry]),
+                        dict(rx, capacities=[dict(entry, head_frag=1)]),
+                        dict(rx, capacities=[dict(entry, capacity=64, head_frag=True)])):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "skb_allocator"):
+                prepare(dict(base, skb_allocator=dict(request, netdev=invalid)))
 
     def test_standalone_layout_preserves_existing_execution_settings(self):
         self.kernel["linux_arm64_image"] = {"page_size": 16384}

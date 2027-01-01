@@ -75,7 +75,7 @@ def socket_buffer_layout(types, arch="x86_64"):
 SKB_ALLOCATOR_TYPES = ("skb_shared_info", "refcount_t", "refcount_struct", "atomic_t")
 
 
-def socket_allocator_layout(types, arch="x86_64"):
+def socket_allocator_layout(types, arch="x86_64", *, netdev=False):
     """Validate the additional ownership fields for standalone __alloc_skb."""
     word = 4 if arch == "x86" else 8
     records = btf_records(types, ("sk_buff", *SKB_ALLOCATOR_TYPES))
@@ -104,6 +104,9 @@ def socket_allocator_layout(types, arch="x86_64"):
     require_field(members, "next", 0, word, "struct sk_buff *")
     require_field(members, "prev", word, word, "struct sk_buff *")
     result = {}
+    if netdev:
+        require_field(members, "dev", 2 * word, word, "struct net_device *")
+        result["dev"] = 2 * word
 
     def offset(name, width, spelling, minimum, limit, *, bit=0, bits=None):
         matches = [m for m in members if m["name"] == name]
@@ -118,7 +121,7 @@ def socket_allocator_layout(types, arch="x86_64"):
             raise ValueError(f"unsupported socket buffer {name} layout")
         return at
 
-    end = 2 * word
+    end = (3 if netdev else 2) * word
     for name, spelling in (("sk", "struct sock *"), ("_skb_refdst", f"uint{word * 8}_t"),
                            ("destructor", "void (*)(struct sk_buff *)"), ("_nfct", f"uint{word * 8}_t")):
         if name != "_nfct" or any(m["name"] == name for m in members):
@@ -145,24 +148,42 @@ def socket_allocator_layout(types, arch="x86_64"):
 def prepare_socket_allocator(env, arch, reader):
     settings = env["skb_allocator"]
     if ("heap" not in env or "sk_buff_layout" not in env or not isinstance(settings, dict) or
-            settings.keys() - {"alignment", "capacities", "layout"}):
+            settings.keys() - {"alignment", "capacities", "layout", "netdev"}):
         raise ValueError("skb_allocator requires heap and sk_buff_layout (or --sk-buff)")
     alignment = guest_unsigned(settings.get("alignment"))
     if (alignment is None or not (4 if arch == "x86" else 8) <= alignment <= 4096 or
             alignment & (alignment - 1)):
         raise ValueError("invalid skb_allocator alignment")
-    sizes = settings.get("capacities")
-    if not isinstance(sizes, list) or not 1 <= len(sizes) <= 4096:
-        raise ValueError("skb_allocator requires 1 to 4096 capacities")
-    seen = set()
-    for item in sizes:
-        if not isinstance(item, dict) or item.keys() != {"size", "capacity"}:
-            raise ValueError("expected size and capacity in skb_allocator")
-        request, capacity = i386_word(item["size"]), i386_word(item["capacity"])
-        if (request is None or capacity is None or request in seen or
-                capacity < request or capacity % alignment):
-            raise ValueError("invalid or duplicate skb_allocator capacity")
-        seen.add(request)
+    total = 0
+
+    def check_capacities(options, padding=0):
+        nonlocal total
+        sizes = options.get("capacities")
+        if not isinstance(sizes, list) or not 1 <= len(sizes) <= 4096 - total:
+            raise ValueError("skb_allocator requires 1 to 4096 capacities in total")
+        total += len(sizes)
+        seen = set()
+        keys = {"size", "capacity", "head_frag"} if padding else {"size", "capacity"}
+        for item in sizes:
+            if (not isinstance(item, dict) or item.keys() != keys or
+                    (padding and type(item["head_frag"]) is not bool)):
+                raise ValueError("invalid skb_allocator capacity entry")
+            request, capacity = i386_word(item["size"]), i386_word(item["capacity"])
+            if (request is None or capacity is None or request in seen or
+                    capacity < request + padding or capacity % alignment):
+                raise ValueError("invalid or duplicate skb_allocator capacity")
+            seen.add(request)
+
+    if "capacities" in settings or "netdev" not in settings:
+        check_capacities(settings)
+    if "netdev" in settings:
+        netdev = settings["netdev"]
+        if not isinstance(netdev, dict) or netdev.keys() != {"padding", "capacities"}:
+            raise ValueError("skb_allocator.netdev requires padding and capacities")
+        pad = guest_unsigned(netdev["padding"])
+        if pad is None or not 32 <= pad <= 4096 or pad & (pad - 1):
+            raise ValueError("invalid skb_allocator.netdev padding")
+        check_capacities(netdev, pad)
     if reader is not None:
         layout = reader()
         if "layout" in settings and settings["layout"] != layout:
@@ -170,6 +191,8 @@ def prepare_socket_allocator(env, arch, reader):
         settings["layout"] = layout
     if not isinstance(settings.get("layout"), dict):
         raise ValueError("missing skb_allocator.layout (use --sk-buff)")
+    if "netdev" in settings and guest_unsigned(settings["layout"].get("dev")) != (8 if arch == "x86" else 16):
+        raise ValueError("skb_allocator.netdev requires the dev offset in layout")
 
 
 def queue_types(skb, wait, completion):
@@ -4651,7 +4674,8 @@ def prepare(args, cli):
                                         arch=kernel["arch"])
 
         def allocator():
-            return socket_allocator_layout(types(), arch=kernel["arch"])
+            settings = base["environment"]["skb_allocator"]
+            return socket_allocator_layout(types(), arch=kernel["arch"], netdev="netdev" in settings)
 
         def queue():
             return queue_layout(types(), skb=args.skb_queue, wait=args.wait_queue,

@@ -4030,6 +4030,46 @@ i386、x86-64 和 arm64 独立模块可以调用 [`__alloc_skb`](https://github.
 
 一个来宾堆块依次放置对齐后的头结构、线性区和对齐后的共享结构，三者合计为 `truesize`。两个引用计数初值都是 1，数据和尾部游标都从线性区起点开始，负载按堆策略填充。`consume_skb`、`kfree_skb`、`kfree_skb_reason` 和传入空套接字的 [`sk_skb_reason_drop`](https://github.com/torvalds/linux/blob/v6.18/include/linux/skbuff.h#L1251-L1258) 接受空缓冲区指针或本服务分配的独占缓冲区。释放前须先出队。克隆、分片、共享结构被修改、存在外部引用、重复释放或跨分配器释放时停止执行。此模型不模拟 slab 缓存、设备收发和丢包跟踪。
 
+### 为接收缓冲区预留包头空间
+
+[`__netdev_alloc_skb`](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L676-L736) 保存可为空的设备指针，并将 `data` 和尾部游标向前移动 [`NET_SKB_PAD`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L3002-L3004) 字节。用 `skb_allocator.netdev.padding` 指定该值，取 32 到 4096 之间的二次幂。`netdev.capacities` 中的 `size` 是**预留前的请求大小**，`capacity` 是**包含预留区的总可用容量**。只使用接收分配时可以省略普通的 `skb_allocator.capacities`。两张表合计最多 4096 项。
+
+使用 `--sk-buff` 可核对 `layout.dev` 紧跟两个队列指针。根据内核和分配标志，为每种接收请求填写实测的页片段标志 `head_frag`。模型把标志写入头部，在释放时检查它是否保持不变。线性数据放在独占的来宾堆块中，不分配共享页池，也不模拟网络输入。
+
+将 `X64-skb_alloc-O2.ko` 或 `AArch64-skb_alloc-O2.ko` 绑定为 `demo`，执行 `guest_netdev_cycle`。两种分配都成功释放后，堆中应无存活对象，返回值为 `0x2A`。下列紧凑偏移仅适用于该测试模块。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "symbol": "guest_netdev_cycle",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 165},
+    "sk_buff_layout": {
+      "size": 96, "len": 48, "data_len": 52,
+      "tail": 64, "end": 68, "head": 72, "data": 80
+    },
+    "skb_allocator": {
+      "alignment": 64,
+      "netdev": {
+        "padding": 64,
+        "capacities": [
+          {"size": 42, "capacity": 256, "head_frag": false},
+          {"size": 43, "capacity": 256, "head_frag": true}
+        ]
+      },
+      "layout": {
+        "dev": 16, "sk": 24, "_skb_refdst": 32, "destructor": 40,
+        "cloned": 56, "active_extensions": 57, "transport_header": 58,
+        "mac_header": 60, "truesize": 88, "users": 92,
+        "shared_size": 32, "dataref": 8
+      }
+    }
+  }
+}
+```
+
 ### 追加 Netlink 属性
 
 在[数据包缓冲区示例](#调整数据包缓冲区)中改用 `"symbol":"guest_attributes"` 和 `"arguments":[0]`，即可在 i386、x86-64 和 arm64 上核对六个[属性函数](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)。用例验证数据包长度、尾部位置、标志、填充和剩余容量，成功时返回 42。

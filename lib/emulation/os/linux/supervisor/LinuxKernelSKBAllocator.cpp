@@ -1,5 +1,4 @@
-//===- LinuxKernelSKBAllocator.cpp - Linear guest socket buffer owners
-//-----===//
+//===- LinuxKernelSKBAllocator.cpp - Guest packet allocation ------------===//
 //
 // NeverD Decompiler
 //
@@ -20,7 +19,9 @@ namespace {
 namespace j = llvm::json;
 using namespace limits::emulation;
 using namespace llvm::support::endian;
-constexpr auto Owner = KernelHeap::Allocator::SocketBuffer;
+constexpr auto LinearOwner = KernelHeap::Allocator::SocketBuffer;
+constexpr auto PageHeadOwner = KernelHeap::Allocator::SocketBufferPageHead;
+constexpr uint8_t HeadFrag = 1 << 5;
 
 struct Field {
   llvm::StringRef Name;
@@ -47,8 +48,8 @@ bool ordered(const KernelSKBAllocator &A, const KernelSocketBufferLayout &L,
     End = uint64_t(At) + Width;
     return true;
   };
-  return Next(A.Socket, Word) && Next(A.RefDst, Word) &&
-         Next(A.Destructor, Word) &&
+  return (!A.Device || Next(*A.Device, Word)) && Next(A.Socket, Word) &&
+         Next(A.RefDst, Word) && Next(A.Destructor, Word) &&
          (!A.Conntrack || Next(*A.Conntrack, Word)) && Next(L.Length, 4) &&
          Next(L.DataLength, 4) && Next(A.Cloned, 1) &&
          (!A.Extensions || Next(*A.Extensions, 1)) && Next(A.Transport, 2) &&
@@ -67,7 +68,7 @@ KernelSKBAllocator::decode(const j::Value &Input,
   const auto *O = Input.getAsObject();
   if (!O)
     return failure("skb_allocator requires an object");
-  if (auto E = keys(*O, {"alignment", "layout", "capacities"}))
+  if (auto E = keys(*O, {"alignment", "layout", "capacities", "netdev"}))
     return std::move(E);
   KernelSKBAllocator A;
   auto Alignment = number(O->get("alignment"), "skb_allocator.alignment");
@@ -88,8 +89,9 @@ KernelSKBAllocator::decode(const j::Value &Input,
       return failure("invalid skb_allocator field: " + F.Name);
     A.*F.Value = *V;
   }
-  for (auto [Name, Slot] : {std::pair{"_nfct", &A.Conntrack},
-                            std::pair{"active_extensions", &A.Extensions}}) {
+  for (auto [Name, Slot] :
+       {std::pair{"dev", &A.Device}, std::pair{"_nfct", &A.Conntrack},
+        std::pair{"active_extensions", &A.Extensions}}) {
     if (const auto *Value = Layout->get(Name)) {
       auto Offset = number(Value, Name);
       if (!Offset)
@@ -99,31 +101,61 @@ KernelSKBAllocator::decode(const j::Value &Input,
       *Slot = *Offset;
     }
   }
-  if (Layout->size() != std::size(Fields) + A.Conntrack.has_value() +
+  if (Layout->size() != std::size(Fields) + A.Device.has_value() +
+                            A.Conntrack.has_value() +
                             A.Extensions.has_value() ||
       !ordered(A, L, Word))
     return failure("invalid skb_allocator layout");
 
-  const auto *Requests = O->getArray("capacities");
-  if (!Requests || Requests->empty() ||
-      Requests->size() > kLinuxKernelMaxAllocations)
-    return failure("skb_allocator requires bounded capacities");
   const auto Overhead = llvm::alignTo(L.Size, A.Alignment) +
                         llvm::alignTo(A.SharedSize, A.Alignment);
-  for (const auto &Entry : *Requests) {
-    const auto *R = Entry.getAsObject();
-    if (!R || R->size() != 2)
-      return failure("expected size and capacity in skb_allocator");
-    auto Size = number(R->get("size"), "size");
-    if (!Size)
-      return Size.takeError();
-    auto Capacity = number(R->get("capacity"), "capacity");
-    if (!Capacity)
-      return Capacity.takeError();
-    if (*Capacity % A.Alignment || *Capacity < *Size || Overhead > UINT32_MAX ||
-        *Capacity > UINT32_MAX - Overhead ||
-        !A.Capacities.emplace(*Size, *Capacity).second)
-      return failure("invalid or duplicate skb_allocator capacity");
+  auto Requests = [&](const j::Object &Options, bool Receive) -> llvm::Error {
+    const auto *Rows = Options.getArray("capacities");
+    if (!Rows || Rows->empty() ||
+        Rows->size() > kLinuxKernelMaxAllocations - A.Capacities.size())
+      return failure("skb_allocator requires bounded capacities");
+    auto &Table = Receive ? A.NetdevCapacities : A.Capacities;
+    for (const auto &Entry : *Rows) {
+      const auto *R = Entry.getAsObject();
+      if (!R || R->size() != (Receive ? 3u : 2u))
+        return failure("invalid skb_allocator capacity entry");
+      auto Size = number(R->get("size"), "size");
+      if (!Size)
+        return Size.takeError();
+      auto Capacity = number(R->get("capacity"), "capacity");
+      if (!Capacity)
+        return Capacity.takeError();
+      const auto PageHead = R->getBoolean("head_frag");
+      if (Receive && !PageHead)
+        return failure("netdev capacity requires boolean head_frag");
+      const uint32_t Pad = Receive ? A.NetdevPad : 0;
+      if (*Size > UINT32_MAX - Pad || *Capacity % A.Alignment ||
+          *Capacity < *Size + Pad || Overhead > UINT32_MAX ||
+          *Capacity > UINT32_MAX - Overhead ||
+          !Table
+               .emplace(*Size, HeadStorage{uint32_t(*Capacity),
+                                           PageHead.value_or(false)})
+               .second)
+        return failure("invalid or duplicate skb_allocator capacity");
+    }
+    return llvm::Error::success();
+  };
+  if (O->get("capacities") || !O->get("netdev"))
+    if (auto E = Requests(*O, false))
+      return std::move(E);
+  if (const auto *V = O->get("netdev")) {
+    const auto *N = V->getAsObject();
+    if (!N || N->size() != 2 || !A.Device || *A.Device != 2 * Word)
+      return failure(
+          "skb_allocator.netdev requires padding, capacities and layout.dev");
+    auto Pad = number(N->get("padding"), "padding");
+    if (!Pad)
+      return Pad.takeError();
+    if (*Pad < 32 || *Pad > PageSize || !std::has_single_bit(*Pad))
+      return failure("invalid skb_allocator.netdev padding");
+    A.NetdevPad = *Pad;
+    if (auto E = Requests(*N, true))
+      return std::move(E);
   }
   return A;
 }
@@ -136,23 +168,42 @@ j::Object KernelSKBAllocator::report() const {
     Layout["_nfct"] = *Conntrack;
   if (Extensions)
     Layout["active_extensions"] = *Extensions;
-  j::Array Requests;
-  for (const auto &[Size, Capacity] : Capacities)
-    Requests.push_back(j::Object{{"size", Size}, {"capacity", Capacity}});
-  return j::Object{{"alignment", Alignment},
-                   {"layout", std::move(Layout)},
-                   {"capacities", std::move(Requests)}};
+  if (Device)
+    Layout["dev"] = *Device;
+  auto Requests = [](const auto &Table, bool Receive) {
+    j::Array Rows;
+    for (const auto &[Size, Storage] : Table) {
+      j::Object Row{{"size", Size}, {"capacity", Storage.Capacity}};
+      if (Receive)
+        Row["head_frag"] = Storage.PageHead;
+      Rows.push_back(std::move(Row));
+    }
+    return Rows;
+  };
+  j::Object Options{{"alignment", Alignment}, {"layout", std::move(Layout)}};
+  if (!Capacities.empty())
+    Options["capacities"] = Requests(Capacities, false);
+  if (NetdevPad)
+    Options["netdev"] =
+        j::Object{{"padding", NetdevPad},
+                  {"capacities", Requests(NetdevCapacities, true)}};
+  return Options;
 }
 
-llvm::Expected<uint64_t> KernelSKBAllocator::allocate(KernelServices &S,
-                                                      ExecutionBackend &CPU,
-                                                      uint32_t Size,
-                                                      uint32_t Flags) const {
-  const auto Request = Capacities.find(Size);
-  if (Request == Capacities.end())
-    return failure("missing __alloc_skb capacity for requested size");
+llvm::Expected<uint64_t>
+KernelSKBAllocator::allocate(KernelServices &S, ExecutionBackend &CPU,
+                             uint32_t Size, uint32_t Flags,
+                             std::optional<uint64_t> NetDevice) const {
+  const auto &Table = NetDevice ? NetdevCapacities : Capacities;
+  const auto Request = Table.find(Size);
+  if (Request == Table.end())
+    return failure(
+        NetDevice ? "missing __netdev_alloc_skb capacity for requested size"
+                  : "missing __alloc_skb capacity for requested size");
+  const uint32_t Pad = NetDevice ? NetdevPad : 0;
+  const auto Owner = Request->second.PageHead ? PageHeadOwner : LinearOwner;
   const auto &L = *S.SocketBuffer;
-  const uint64_t Capacity = Request->second;
+  const uint64_t Capacity = Request->second.Capacity;
   const uint64_t HeadOffset = llvm::alignTo(L.Size, Alignment);
   const uint64_t Bytes =
       HeadOffset + Capacity + llvm::alignTo(SharedSize, Alignment);
@@ -174,14 +225,21 @@ llvm::Expected<uint64_t> KernelSKBAllocator::allocate(KernelServices &S,
   const bool Small = CPU.architecture() == GuestArchitecture::X86;
   if (Small) {
     write32le(Header.data() + L.Head, Head);
-    write32le(Header.data() + L.Data, Head);
-    write32le(Header.data() + L.Tail, Head);
+    write32le(Header.data() + L.Data, Head + Pad);
+    write32le(Header.data() + L.Tail, Head + Pad);
+    if (NetDevice)
+      write32le(Header.data() + *Device, *NetDevice);
     write32le(Header.data() + L.End, Head + Capacity);
   } else {
     write64le(Header.data() + L.Head, Head);
-    write64le(Header.data() + L.Data, Head);
+    write64le(Header.data() + L.Data, Head + Pad);
+    write32le(Header.data() + L.Tail, Pad);
+    if (NetDevice)
+      write64le(Header.data() + *Device, *NetDevice);
     write32le(Header.data() + L.End, Capacity);
   }
+  if (Request->second.PageHead)
+    Header[Cloned] = HeadFrag;
   write16le(Header.data() + Transport, UINT16_MAX);
   write16le(Header.data() + Mac, UINT16_MAX);
   write32le(Header.data() + TrueSize, Bytes);
@@ -199,10 +257,12 @@ llvm::Error KernelSKBAllocator::release(KernelServices &S,
                                         ExecutionBackend &CPU,
                                         uint64_t Address) const {
   const auto It = S.Heap.Live.find(Address);
-  if (It == S.Heap.Live.end() || It->second.Source != Owner)
+  if (It == S.Heap.Live.end() ||
+      (It->second.Source != LinearOwner && It->second.Source != PageHeadOwner))
     return failure(
         "socket buffer release requires a live __alloc_skb allocation");
   const auto &L = *S.SocketBuffer;
+  const auto Owner = It->second.Source;
   const auto Bytes = It->second.Requested;
   const uint64_t HeadOffset = llvm::alignTo(L.Size, Alignment);
   const uint64_t Capacity =
@@ -218,8 +278,9 @@ llvm::Error KernelSKBAllocator::release(KernelServices &S,
   };
   if (Pointer(0) || Pointer(Small ? 4 : 8))
     return failure("cannot release a linked sk_buff");
-  if (Word(Users) != 1 || Header[Cloned] || Pointer(Socket) ||
-      Pointer(Destructor) || Pointer(RefDst) ||
+  if (Word(Users) != 1 ||
+      Header[Cloned] != (Owner == PageHeadOwner ? HeadFrag : 0) ||
+      Pointer(Socket) || Pointer(Destructor) || Pointer(RefDst) ||
       (Conntrack && Pointer(*Conntrack)) || (Extensions && Header[*Extensions]))
     return failure("socket buffer release requires an exclusive sk_buff "
                    "without external references");
