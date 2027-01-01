@@ -3073,6 +3073,101 @@ int main(void) {
   }
 }
 
+TEST(HighSourceExpressions, LoopAndNestedGuardsReuseClonedReturns) {
+  const auto T = NdType::makeInt(4, false);
+  auto Param = [&](int I) { return parameter(I, T, Arch::ARM); };
+  auto Result = temporary(9, T, Arch::ARM);
+  Result->Var.Kind = MedVar::Reg;
+  Result->Var.RegOff = 50009;
+  auto Finish = [&](unsigned N) {
+    auto E = HighExpr::makeCall("finish", 0x2000, {Param(N)});
+    E->Type = T;
+    E->CallSiteAddr = 0x1050;
+    return std::vector<HighStmt>{assign(Result, E), returning(Result)};
+  };
+  auto Example = [&] {
+    HighStmt End;
+    End.Kind = StmtKind::If;
+    End.Cond = Param(1);
+    End.Body = Finish(0);
+    End.Body.front().Addr = 0x1050;
+    End.Body.back().Addr = 0x1054;
+    HighStmt Empty;
+    Empty.Kind = StmtKind::If;
+    Empty.Cond = Param(2);
+    Empty.Body.emplace_back().Kind = StmtKind::Break;
+    HighStmt Retry;
+    Retry.Kind = StmtKind::While;
+    Retry.Cond = HighExpr::makeConst(1, 1);
+    Retry.Body = {End, Empty, store(Param(0), Param(3))};
+    HighFunc F;
+    F.Body = Finish(0);
+    F.Body.insert(F.Body.begin(), Retry);
+    return F;
+  };
+  auto F = Example();
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  ASSERT_EQ(F.Body.size(), 3u);
+  ASSERT_EQ(F.Body.front().Body.front().Body.size(), 1u);
+  EXPECT_EQ(F.Body.front().Body.front().Body.front().Kind, StmtKind::Break);
+  EXPECT_EQ(F.Body[1].Addr, 0x1050u);
+  EXPECT_EQ(F.Body[1].Val->CallSiteAddr, 0x1050u);
+  EXPECT_EQ(F.Body.back().Addr, 0x1054u);
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+
+  auto Latch = Example();
+  auto &Steps = Latch.Body.front().Body;
+  Steps[1].Body = {Steps.back()};
+  Steps.back() = {};
+  Steps.back().Kind = StmtKind::Break;
+  EXPECT_TRUE(foldDuplicateTerminalContinuations(Latch));
+  EXPECT_EQ(Steps.front().Body.front().Kind, StmtKind::Break);
+
+  for (int Variant : {0, 1, 2, 3, 4, 5}) {
+    auto G = Example();
+    if (Variant == 0)
+      G.Body[1].Val->Operands[0] = Param(1);
+    if (Variant == 1)
+      G.Body.front().Body[0].Body[0].LeavesTry = true;
+    if (Variant == 2) {
+      auto &Jump = G.Body.front().Body.emplace_back();
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = 0x1050;
+    }
+    if (Variant == 3)
+      G.Body[1].Val->CallSiteAddr = 0x2000;
+    if (Variant == 4)
+      G.Body[1].Addr = 0x1080;
+    if (Variant == 5)
+      G.Body[1].IsPhiCopy = true;
+    EXPECT_FALSE(foldDuplicateTerminalContinuations(G)) << Variant;
+  }
+  HighStmt Inner;
+  Inner.Kind = StmtKind::If;
+  Inner.Cond = Param(2);
+  Inner.Body = {assign(Result, Param(0)), returning(Result)};
+  HighStmt Outer;
+  Outer.Kind = StmtKind::IfElse;
+  Outer.Cond = Param(1);
+  Outer.Body = {Inner};
+  Outer.ElseBody = Inner.Body;
+  F.Body = {Outer};
+  ASSERT_TRUE(foldDuplicateTerminalContinuations(F));
+  EXPECT_EQ(F.Body[0].Kind, StmtKind::If);
+  ASSERT_EQ(F.Body[0].Cond->Op, NdOp::BOOL_OR);
+  ASSERT_EQ(F.Body[0].Cond->Operands.size(), 2u);
+  const auto &Miss = F.Body[0].Cond->Operands.front();
+  ASSERT_EQ(Miss->Op, NdOp::BOOL_NOT);
+  EXPECT_TRUE(Miss->Operands.front()->structuralEq(*Param(1)));
+  EXPECT_TRUE(F.Body[0].Cond->Operands[1]->structuralEq(*Param(2)));
+  EXPECT_TRUE(F.Body[0].ElseBody.empty());
+  EXPECT_EQ(F.Body[0].Body.size(), 2u);
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+  Outer.Body.front().Body[0].Val = Param(3);
+  F.Body = {Outer};
+  EXPECT_FALSE(foldDuplicateTerminalContinuations(F));
+}
+
 TEST(HighSourceExpressions, SeparateVoidReturnsKeepTheirInstructionSites) {
   const auto T = NdType::makeInt(8);
   HighStmt Guard;

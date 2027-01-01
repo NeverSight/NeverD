@@ -14,6 +14,8 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/MedToHigh.h"
 
+#include "llvm/ADT/SmallVector.h"
+
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -64,6 +66,57 @@ public:
         const auto Found = AllNames.find(Key);
         if (Found == AllNames.end() || Found->second != Inside[Key])
           return false;
+      }
+    return true;
+  }
+
+  // Structuring can leave an unlabelled copy of a short return path.
+  // Unlike a common continuation, this is the same instruction sequence,
+  // including register destinations, not just equivalent temporary names.
+  bool clonedExit(const std::vector<HighStmt> &From,
+                  std::vector<HighStmt> &Keep, size_t Start) {
+    llvm::SmallVector<std::pair<const HighStmt *, HighStmt *>, 4> Pairs;
+    size_t I = 0, J = Start;
+    while (true) {
+      while (I < From.size() && anchor(From[I]))
+        ++I;
+      while (J < Keep.size() && anchor(Keep[J]))
+        ++J;
+      if (I == From.size() || J == Keep.size())
+        break;
+      const auto &A = From[I++];
+      auto &B = Keep[J++];
+      if (!Budget || A.Kind != B.Kind ||
+          (!Pairs.empty() && Pairs.back().first->Kind == StmtKind::Return) ||
+          Targets.count(A.Addr) || Targets.count(B.Addr) || A.LeavesTry ||
+          B.LeavesTry || A.AbnormalExit || B.AbnormalExit || A.KeepsName ||
+          B.KeepsName || A.IsPhiCopy != B.IsPhiCopy ||
+          !A.CxxContinuationReturnTargets.empty() ||
+          !B.CxxContinuationReturnTargets.empty() ||
+          (A.sourceAddress() && B.sourceAddress() &&
+           A.sourceAddress() != B.sourceAddress()))
+        return false;
+      --Budget;
+      if (A.Kind == StmtKind::Assign && A.Dst && B.Dst &&
+          A.Dst->Kind == ExprKind::Var && B.Dst->Kind == ExprKind::Var) {
+        if (!A.Val || !B.Val || !expression(A.Dst, B.Dst, /*Clone=*/true) ||
+            !expression(A.Val, B.Val, /*Clone=*/true))
+          return false;
+      } else if (A.Kind == StmtKind::Return) {
+        if (!expression(A.RetVal, B.RetVal, /*Clone=*/true))
+          return false;
+      } else {
+        return false;
+      }
+      Pairs.emplace_back(&A, &B);
+    }
+    if (I != From.size() || J != Keep.size() || Pairs.empty() ||
+        Pairs.back().first->Kind != StmtKind::Return)
+      return false;
+    for (const auto &[A, B] : Pairs)
+      if (!B->sourceAddress()) {
+        B->Addr = A->Addr;
+        B->NonEntryInstruction = A->NonEntryInstruction;
       }
     return true;
   }
@@ -167,7 +220,7 @@ private:
   std::vector<const HighStmt *> Compared;
   size_t &Budget;
 
-  bool expression(const ExprPtr &L, const ExprPtr &R) {
+  bool expression(const ExprPtr &L, const ExprPtr &R, bool Clone = false) {
     if (!L || !R)
       return L == R;
     // Compare the complete expression contract, including casts, memory
@@ -210,7 +263,8 @@ private:
         [&](const ExprPtr &X, const ExprPtr &Y) {
           if (!X || !Y)
             return X == Y;
-          if (X->Kind != Y->Kind || X->IntrinsicId != Y->IntrinsicId ||
+          if ((Clone && X->CallSiteAddr != Y->CallSiteAddr) ||
+              X->Kind != Y->Kind || X->IntrinsicId != Y->IntrinsicId ||
               !equalSourceTypes(X->Type, Y->Type) ||
               X->Operands.size() != Y->Operands.size())
             return false;
@@ -338,6 +392,49 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
         return;
       const size_t I = Positions[N];
       HighStmt &Guard = Body[I];
+      // if (a) { if (b) return ...; } else { return ...; }
+      // The second test still executes only when a holds.
+      if (Guard.Kind == StmtKind::IfElse && Guard.Cond &&
+          Guard.Body.size() == 1 && !Guard.ElseBody.empty()) {
+        const auto &Inner = Guard.Body.front();
+        if (Inner.Kind == StmtKind::If && Inner.Cond &&
+            Inner.ElseBody.empty() && !Targets.count(Inner.Addr) &&
+            !Inner.LeavesTry && !Inner.AbnormalExit &&
+            TerminalMatch(AllNames, Targets, Budget)
+                .clonedExit(Inner.Body, Guard.ElseBody, 0)) {
+          Guard.Cond = HighExpr::makeBinop(
+              NdOp::BOOL_OR, invertHighCond(std::move(Guard.Cond)), Inner.Cond);
+          Guard.Cond->Type = NdType::makeInt(1, false);
+          Guard.Kind = StmtKind::If;
+          Guard.Body = std::move(Guard.ElseBody);
+          Changed = true;
+          continue;
+        }
+      }
+      // Consecutive loop bounds can both leave for the same code. Route
+      // the copied return through the existing break destination.
+      if (Guard.Kind == StmtKind::While && N + 1 < Positions.size() &&
+          Body[Positions.back()].Kind == StmtKind::Return &&
+          Guard.Body.size() >= 2) {
+        auto &First = Guard.Body.front();
+        const auto &Next = Guard.Body[1];
+        const auto &End = Guard.Body.back();
+        auto LeavesLoop = [](const HighStmt &S) {
+          return S.Kind == StmtKind::Break && !S.LeavesTry && !S.AbnormalExit;
+        };
+        const bool ExistingExit =
+            LeavesLoop(End) ||
+            (Next.Body.size() == 1 && LeavesLoop(Next.Body.front()));
+        if (First.Kind == StmtKind::If && First.Cond &&
+            First.ElseBody.empty() && Next.Kind == StmtKind::If &&
+            Next.ElseBody.empty() && ExistingExit &&
+            TerminalMatch(AllNames, Targets, Budget)
+                .clonedExit(First.Body, Body, Positions[N + 1])) {
+          First.Body.clear();
+          First.Body.emplace_back().Kind = StmtKind::Break;
+          Changed = true;
+        }
+      }
       if (Guard.Kind != StmtKind::If || !Guard.Cond || !Guard.ElseBody.empty())
         continue;
       const auto Arm = Live(Guard.Body);
