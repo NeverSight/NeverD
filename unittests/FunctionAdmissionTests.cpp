@@ -50,6 +50,38 @@ BinaryImage makeCodeFixture(va_t Entry, std::vector<uint8_t> Bytes) {
   return Img;
 }
 
+TEST(FunctionAdmission, GuessedEntriesKeepOnlyUnconfirmedAddresses) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  const auto Guess = [&](va_t A) {
+    Symbol S = Symbol::makeFunc(A);
+    S.IsBoundaryGuess = true;
+    Img.Symbols.push_back(std::move(S));
+  };
+  for (va_t A : {0x1000, 0x1010, 0x1020, 0x1030, 0x1040, 0x1050, 0x1060})
+    Guess(A);
+  // This symbol was renamed in place. The preceding aliases still have
+  // their automatic names, even where a real symbol follows them later.
+  Img.Symbols.back().Name = "renamed";
+  Guess(0x1010);
+  Img.Symbols.push_back(Symbol::makeFunc(0x1010));
+  Guess(0x1020);
+  Img.Symbols.push_back(Symbol::makeFunc(0x1070));
+  Img.Symbols.push_back(Symbol::makeFunc(0x1020));
+  Img.Exports.emplace_back().Addr = 0x1030;
+  Img.KnownCodeRanges = {{0x1040, 0x1048}, {0x1040, 0x1050}, {0x1050, 0x1058}};
+  Img.ContinuationCodeStarts.insert(0x1050);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(),
+            (std::set<va_t>{0x1000, 0x1050}));
+  Img.CodeNamedFunctionStarts.insert(0x1000);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(), (std::set<va_t>{0x1050}));
+
+  Img.Arch = Arch::ARM;
+  Img.Mode = InstructionMode::Thumb;
+  Guess(0x1001);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(), (std::set<va_t>{0x1050}));
+}
+
 TEST(FunctionAdmission, CallTargetsKeepTheirOrderAcrossSparseAndDenseSweeps) {
   const auto Check = [](std::vector<va_t> Targets) {
     const std::set<va_t> Expected(Targets.begin(), Targets.end());
