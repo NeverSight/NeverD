@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6cd32ba08918ea8ee0f90418d93415d810f0ce945844da643bb297c1b13b1547 -->
+<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
 
 <div align="center">
 
@@ -339,7 +339,7 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `arch` | [Mostrare il disassemblato, il grafo del flusso di controllo o lo pseudocodice con un plugin Python per il processore (esempi Tiny8 e Zenella)](architecture-plugins.md) |
 | `plugins` | Elenca o esegue i plugin |
 
-La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` installa la libreria in `signature/` accanto al programma o alla `.app`. Solo i pacchetti macOS firmati con certificato usano Application Support dell’utente. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
+La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` installa la libreria in `signature/` accanto al programma o alla `.app`. Solo i pacchetti macOS firmati con certificato usano Application Support dell’utente. Nel terminale, `sigs --fetch` mostra le dimensioni del download e chiede conferma. Usa `--yes` per scaricare senza conferma. Questa opzione è obbligatoria se lo standard input non è un terminale. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 
