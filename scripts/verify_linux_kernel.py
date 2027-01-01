@@ -317,6 +317,44 @@ def check_seq_file(request, arch):
     return counts
 
 
+def check_decimal(request, arch):
+    """Check num_to_str output, byte counts and no-write failures."""
+    found = request("lookup", instance_id="core", symbol="num_to_str")
+    require(found["found"], "missing num_to_str")
+    inputs = (0, 1, 9, 10, 11, 99, 100, 101, 999, 1000, 9999, 10000,
+              10**8 - 1, 10**8, 10**8 + 1, 2**32 - 1, 2**32, 2**32 + 1,
+              10**16 - 1, 10**16, 10**16 + 1, 2**63 - 1, 2**63, 2**64 - 1)
+    # High-bit bytes cannot coincide with a digit, a space or a terminator.
+    initial = bytes(range(128, 192))
+    calls = 0
+    for number in inputs:
+        digits = str(number).encode("ascii")
+        length = len(digits)
+        start = 8 + length % 4
+        for size, width in ((length, 0), (length - 1, 0), (length + 3, length + 3),
+                            (length + 2, length + 3), (32, length - 1), (32, 32)):
+            invocation = {
+                "entry": found["address"], "abi": KERNEL_ABI[arch],
+                "arguments": [{"buffer": 0, "offset": start}, {"value": size},
+                              {"u64": hex(number)}, {"value": width}],
+                "buffers": [{"size": len(initial), "input_hex": initial.hex(), "capture": True}],
+            }
+            request("invoke", invocation=invocation)
+            event = request("run")
+            label = f"num_to_str(size={size}, num={number}, width={width})"
+            require(event.get("reason") == "invocation_complete", f"{label} stopped {event}")
+            result = event["invocation"]
+            expected = digits.rjust(width) if max(length, width) <= size else b""
+            count = int(result["value"], 16) & 0xffffffff
+            require(count == len(expected), f"{label} returned {count}, expected {len(expected)}")
+            buffer, = result["buffers"]
+            actual = bytes.fromhex(buffer["bytes_hex"])
+            require(actual == initial[:start] + expected + initial[start + len(expected):],
+                    f"{label} wrote incorrect digits, padding or guard bytes")
+            calls += 1
+    return {"num_to_str": calls}
+
+
 def check_tty_baud(request, arch):
     """Check tty_termios_encode_baud_rate on x86 and arm64 ktermios."""
     name = "tty_termios_encode_baud_rate"
@@ -544,7 +582,19 @@ def check_ticks(request, arch, configured):
     return result
 
 
-def call(cli, directory, options, arch, configured_hz):
+def use_shadow_call_stack(arch, kernel_config, requested):
+    # Some arm64 builds use X18 as scratch. Only enforce a balanced X18
+    # when the image or its caller identifies a shadow call stack build.
+    if arch != "aarch64":
+        require(not requested, "--shadow-call-stack requires arm64")
+        return False
+    configured = kernel_config.get("CONFIG_SHADOW_CALL_STACK")
+    require(not requested or configured in (None, "y"),
+            "--shadow-call-stack conflicts with CONFIG_SHADOW_CALL_STACK")
+    return requested or configured == "y"
+
+
+def call(cli, directory, options, arch, kernel_config):
     modules = {"modules": [{"id": "core", "image": str(directory / "payload")}]}
     config = {
         "environment": {"kind": "linux-kernel", "module_id": "core",
@@ -552,18 +602,20 @@ def call(cli, directory, options, arch, configured_hz):
                         "arguments": [1764]},
         "run": {"limits": {"instructions": 100000}},
     }
+    shadow = use_shadow_call_stack(arch, kernel_config, options.shadow_call_stack)
+    if shadow:
+        config["environment"]["shadow_call_stack"] = True
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     paused = (options.parameters or options.ticks or options.edge_cases or
               options.bit_counts or options.mount_options or options.memory_ops or
-              options.seq_file or options.tty_baud or options.calendar)
+              options.seq_file or options.tty_baud or options.calendar or options.decimal)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
                                   options.memory_ops or options.seq_file or options.tty_baud or
-                                  options.calendar):
-            config["environment"].update(current_task={"size": 16384},
-                                         shadow_call_stack=True)
+                                  options.calendar or options.decimal):
+            config["environment"]["current_task"] = {"size": 16384}
     for name, value in (("modules", modules), ("call", config)):
         (directory / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
     command = [cli, "execution", "call.json", "--modules=modules.json"]
@@ -601,7 +653,7 @@ def call(cli, directory, options, arch, configured_hz):
             ready = receive()
             require(ready.get("type") == "created", ready)
             event = request("run")
-            checks = {}
+            checks = {"shadow_call_stack": shadow} if arch == "aarch64" else {}
             if paused:
                 require(event.get("stage") == "loaded", event)
                 if options.edge_cases:
@@ -612,6 +664,8 @@ def call(cli, directory, options, arch, configured_hz):
                     checks["memory_ops"] = check_memory_ops(request, arch)
                 if options.seq_file:
                     checks["seq_file"] = check_seq_file(request, arch)
+                if options.decimal:
+                    checks["decimal"] = check_decimal(request, arch)
                 if options.tty_baud:
                     checks["tty_baud"] = check_tty_baud(request, arch)
                 if options.calendar:
@@ -621,7 +675,7 @@ def call(cli, directory, options, arch, configured_hz):
                 if options.mount_options:
                     checks["mount_options"] = check_mount_options(request, arch)
                 if options.ticks:
-                    checks["ticks"] = check_ticks(request, arch, configured_hz)
+                    checks["ticks"] = check_ticks(request, arch, kernel_config.get("CONFIG_HZ"))
                 request("resume")
                 event = request("run")
             require(event.get("state") == "completed", event)
@@ -716,6 +770,7 @@ def check_image(cli, path, options):
                         for value in identity["uname"].values()),
                     "invalid kernel UTS identity")
             result["linux_identity"] = identity
+        kernel_config = {}
         if "linux_config" in header:
             summary = header["linux_config"]
             require("error" not in summary, summary.get("error", "invalid IKCONFIG"))
@@ -732,6 +787,7 @@ def check_image(cli, path, options):
                     all(config["options"].get(k) == v
                         for k, v in summary["features"].items()),
                     "embedded configuration differs from header summary")
+            kernel_config = config["options"]
             result["linux_config"] = summary
             page = header.get("linux_arm64_image", {}).get("page_size")
             if page:
@@ -759,8 +815,7 @@ def check_image(cli, path, options):
             require(header["arch"] in KERNEL_ABI, "execution requires i386, x86-64 or arm64")
             if header["arch"] == "x86":
                 require(options.backend == "unicorn", "i386 execution requires --backend unicorn")
-            hz = header.get("linux_config", {}).get("features", {}).get("CONFIG_HZ")
-            report, checks = call(cli, root, options, header["arch"], hz)
+            report, checks = call(cli, root, options, header["arch"], kernel_config)
             require(report["image_sha256"].lower() == digest.hexdigest(),
                     "execution input changed")
             guest = entry
@@ -789,10 +844,15 @@ def main():
                         help="check int_sqrt graphs by name and address, then normal, LLVM and Fast output")
     parser.add_argument("--backend", choices=("unicorn", "kvm", "hvf", "whp"),
                         help="also call int_sqrt in the guest (i386 requires unicorn)")
+    parser.add_argument("--shadow-call-stack", action="store_true",
+                        help="use arm64 X18 shadow stacks when IKCONFIG is unavailable. "
+                             "Automatic with CONFIG_SHADOW_CALL_STACK=y")
     parser.add_argument("--edge-cases", action="store_true",
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--decimal", action="store_true",
+                        help="check num_to_str with 64-bit inputs, field widths and short buffers")
     parser.add_argument("--tty-baud", action="store_true",
                         help="check TTY baud encodings, numeric speeds and ktermios bounds")
     parser.add_argument("--seq-file", action="store_true",
@@ -804,7 +864,7 @@ def main():
                              "With --decompile also check the 32-bit function signature")
     parser.add_argument("--parameters", action="store_true",
                         help="also check kstrtoull, kstrtoint and kstrtobool. "
-                             "On arm64 supply a 16 KiB zero task and private X18 stacks")
+                             "On arm64 supply a 16 KiB zero task")
     parser.add_argument("--mount-options", action="store_true",
                         help="check guest match_token captures and match_int substring bounds")
     parser.add_argument("--ticks", action="store_true",
@@ -813,10 +873,14 @@ def main():
     parser.add_argument("--timeout", type=int, default=240, help="seconds per CLI process")
     parser.add_argument("images", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.shadow_call_stack and not args.backend:
+        parser.error("--shadow-call-stack requires --backend")
     if args.edge_cases and not args.backend:
         parser.error("--edge-cases requires --backend")
     if args.memory_ops and not args.backend:
         parser.error("--memory-ops requires --backend")
+    if args.decimal and not args.backend:
+        parser.error("--decimal requires --backend")
     if args.tty_baud and not args.backend:
         parser.error("--tty-baud requires --backend")
     if args.seq_file and not args.backend:

@@ -5136,6 +5136,13 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
 ```
 
+同时指定 `--backend` 和 `--decimal`，脚本会在 i386、x86-64 或 arm64 镜像中按名称调用 `num_to_str`。24 个无符号 64 位输入覆盖十进制每八位分组和 32 位边界附近的数值。每个输入搭配六种容量和字段宽度组合，逐字节核对前导空格、数字、两侧保护区和返回长度，并检查末尾未写入 NUL。容量不足时必须返回零且缓冲区保持原样。`decimal.num_to_str` 统计全部 144 次调用。缺少该符号时检查失败。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --decimal /images/kernel
+```
+
 同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
 
 ```sh
@@ -5162,8 +5169,10 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd --decompile --backend unicorn Image boot.img vmlinuz
 ```
 
-`--decompile` 会比较按导出名和地址生成的 `int_sqrt` 控制流图，在 `cfg_blocks` 中报告基本块数，并检查普通、LLVM 和 Fast 输出是否都有单参数的 `int_sqrt` 定义和值返回语句。`decompile_bytes`、`llvm_bytes` 和 `fast-decompile_bytes` 分别记录输出字节数。这些源码检查不能证明算术结果等价。`--backend unicorn` 在 64 位来宾中调用 `int_sqrt(1764)` 并校验结果为 42。只做静态检查或分析 i386 镜像时，省略 `--backend`。
+`--decompile` 会比较按导出名和地址生成的 `int_sqrt` 控制流图，在 `cfg_blocks` 中报告基本块数，并检查普通、LLVM 和 Fast 输出是否都有单参数的 `int_sqrt` 定义和值返回语句。`decompile_bytes`、`llvm_bytes` 和 `fast-decompile_bytes` 分别记录输出字节数。这些源码检查不能证明算术结果等价。`--backend` 在来宾中调用 `int_sqrt(1764)` 并校验结果为 42。i386 使用 `--backend unicorn`。只做静态检查时省略 `--backend`。
+
+执行 arm64 镜像时，`shadow_call_stack` 报告是否启用影子调用栈。内嵌配置有 `CONFIG_SHADOW_CALL_STACK=y` 时，脚本提供独立影子栈并检查 X18 在返回时是否恢复。其他内核可能把 X18 当作临时寄存器。若已知目标启用了影子栈但镜像缺少这项配置，可在 `--backend` 后加上 `--shadow-call-stack`。显式禁用影子栈的镜像和其他架构会拒绝此选项。
 
 使用 `--mount-options --backend unicorn` 时，脚本在来宾内存里建立独立的选项表，调用镜像中的 `match_token` 和 `match_int`。两个符号都要能按名称解析。检查包括三个子串的起止地址、匹配到一半时留下的范围、默认标记，以及子串边界外多出的数字。`mount_options.match_int` 记录有符号返回码。对比 `bytes_23` 和 `bytes_24` 可以看到第 24 字节是否使转换返回 `-ERANGE`（`-34`）。如果五次都返回 `-ENOMEM`（`-12`），脚本会核对输出区保持原样。这只说明隔离调用无法完成分配，不能据此判断设备启动后的可用内存。
 
-若目标镜像能按名称解析 `kstrtoull`、`kstrtoint`、`kstrtobool`，可在 `--backend unicorn` 后加上 `--parameters`。脚本会调用真实函数，核对返回码及输出缓冲区内的全部 16 个字节。`parameters.boolean_inputs` 分别报告目标是否接受 `true`、`false`、`enable`、`disable`。arm64 探针使用 16 KiB 全零任务区和独立影子栈。
+若目标镜像能按名称解析 `kstrtoull`、`kstrtoint`、`kstrtobool`，可在 `--backend unicorn` 后加上 `--parameters`。脚本会调用真实函数，核对返回码及输出缓冲区内的全部 16 个字节。`parameters.boolean_inputs` 分别报告目标是否接受 `true`、`false`、`enable`、`disable`。arm64 探针使用 16 KiB 全零任务区。

@@ -143,6 +143,89 @@ class PackagedKernelTests(unittest.TestCase):
         self.assertFalse(selected[0].exists())
 
 
+class KernelDecimalTests(unittest.TestCase):
+    def test_requires_a_backend_and_the_kernel_formatter(self):
+        for flag in ("--decimal", "--shadow-call-stack"):
+            with (mock.patch.object(sys, "argv", ["verify", flag, "kernel"]),
+                  mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+                  self.assertRaises(SystemExit) as exit_code):
+                verify_cli.main()
+            self.assertEqual(exit_code.exception.code, 2)
+            self.assertIn(flag + " requires --backend", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "missing num_to_str"):
+            verify_cli.check_decimal(lambda *a, **kw: {"found": False}, "x86")
+
+    def test_shadow_call_stack_respects_the_kernel_build(self):
+        select = verify_cli.use_shadow_call_stack
+        disabled = {"CONFIG_SHADOW_CALL_STACK": "n"}
+        enabled = {"CONFIG_SHADOW_CALL_STACK": "y"}
+        self.assertFalse(select("aarch64", {}, False))
+        self.assertFalse(select("aarch64", disabled, False))
+        self.assertTrue(select("aarch64", {}, True))
+        self.assertTrue(select("aarch64", enabled, False))
+        self.assertTrue(select("aarch64", enabled, True))
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            select("aarch64", disabled, True)
+        for arch in ("x86", "x86_64"):
+            self.assertFalse(select(arch, enabled, False))
+            with self.assertRaisesRegex(ValueError, "requires arm64"):
+                select(arch, {}, True)
+
+    def test_lengths_widths_guards_and_short_buffers(self):
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "num_to_str"})
+                return {"found": True, "address": "0x2000"}
+            if op == "invoke":
+                calls.append(kw["invocation"])
+                return
+            self.assertEqual(op, "run")
+            if fault == "stop":
+                return {"reason": "timeout"}
+            args = calls[-1]
+            self.assertEqual((args["abi"], args["entry"]), (abi, "0x2000"))
+            dest, capacity, number, width = args["arguments"]
+            self.assertEqual(dest["buffer"], 0)
+            buf, = args["buffers"]
+            self.assertTrue(buf["capture"])
+            data = bytearray.fromhex(buf["input_hex"])
+            self.assertEqual(len(data), buf["size"])
+            text = format(int(number["u64"], 16), f"{width['value']}d").encode()
+            start = dest["offset"]
+            self.assertGreater(start, 0)
+            self.assertLess(start + capacity["value"], len(data))
+            if len(text) > capacity["value"]:
+                text = b""
+                if fault == "short":
+                    data[start] = 0
+            data[start:start + len(text)] = text
+            if fault == "guard":
+                data[start - 1] ^= 1
+            if fault == "nul":
+                data[start + len(text)] = 0
+            if fault == "padding" and text.startswith(b" "):
+                data[start] = ord("0")
+            return {"reason": "invocation_complete",
+                    "invocation": {"value": hex(len(text) + (fault == "count")),
+                                   "buffers": [{"bytes_hex": data.hex()}]}}
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            calls = []
+            fault = None
+            with self.subTest(arch=arch):
+                self.assertEqual(verify_cli.check_decimal(request, arch), {"num_to_str": 144})
+                self.assertEqual(len(calls), 144)
+                values = [int(c["arguments"][2]["u64"], 16) for c in calls]
+                self.assertEqual(len(set(values)), 24)
+                self.assertEqual(values.count((1 << 64) - 1), 6)
+                self.assertIn(1 << 32, values)
+                self.assertIn(0, values)
+            for fault in ("stop", "count", "guard", "nul", "short", "padding"):
+                with self.subTest(arch=arch, fault=fault), self.assertRaises(ValueError):
+                    verify_cli.check_decimal(request, arch)
+
+
 class TTYBaudTests(unittest.TestCase):
     def test_requires_a_backend_and_the_kernel_encoder(self):
         with (mock.patch.object(sys, "argv", ["verify", "--tty-baud", "kernel"]),

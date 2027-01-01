@@ -8620,10 +8620,16 @@ the block count in `cfg_blocks` and checks normal, LLVM and Fast output.
 Each must define `int_sqrt` with one parameter and return a value. The
 `decompile_bytes`, `llvm_bytes` and `fast-decompile_bytes` fields give the
 output sizes. These source checks do not establish arithmetic equivalence.
-With `--backend` it checks that a 64-bit guest returns 42 for
-`int_sqrt(1764)`. Omit `--backend` for
-static checks, including i386. The command exits unsuccessfully if any input
-fails.
+With `--backend` it checks that the guest returns 42 for `int_sqrt(1764)`.
+Use `--backend unicorn` on i386. Omit `--backend` for static checks.
+The command exits unsuccessfully if any input fails.
+
+For arm64 execution the verifier reports `shadow_call_stack`. It supplies
+private X18 stacks and checks their balance when the embedded configuration
+has `CONFIG_SHADOW_CALL_STACK=y`. Other builds may use X18 as a scratch
+register. If the build uses shadow stacks but the setting is missing, add
+`--shadow-call-stack` with `--backend`. An explicit disabled setting or a
+different architecture rejects this flag.
 
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd --decompile --backend unicorn Image boot.img vmlinuz
@@ -8657,6 +8663,20 @@ the number of calls per writer. The same cases cover
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+Use `--decimal` with `--backend` to call `num_to_str` by name on i386,
+x86-64 or arm64. The verifier passes 24 unsigned 64-bit inputs, including
+values around multiples of eight decimal digits and the 32-bit boundary.
+For each input it checks six combinations of buffer size and field width.
+The comparison covers the return length, leading spaces, digits, untouched
+bytes on both sides and the absence of a trailing NUL. A short buffer must
+remain unchanged and return zero. `decimal.num_to_str` counts all 144 calls.
+An unresolved symbol fails the check.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --decimal /images/kernel
 ```
 
 Use `--tty-baud` with `--backend` to call the image's
@@ -8708,7 +8728,7 @@ three to be available by name. Each call checks the status and all 16
 bytes of an output buffer, including untouched bytes. The
 `parameters.boolean_inputs` result reports acceptance of `true`, `false`,
 `enable` and `disable` independently. The arm64 probe supplies a zeroed
-16 KiB current-task block and private shadow stacks.
+16 KiB current-task block.
 
 With `--mount-options --backend unicorn` the script builds a private guest
 table and calls the image's own `match_token` and `match_int`. Both symbols
