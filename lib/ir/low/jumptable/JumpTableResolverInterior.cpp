@@ -43,17 +43,6 @@
 
 namespace neverd {
 
-namespace {
-
-template <typename Visitor>
-void visitAbsoluteRelocationSources(const BinaryImage &Img, Visitor Visit) {
-  for (va_t Slot : Img.CodePtrRelocSlots)
-    if (const auto Target = normalizedRelocatedCodeTarget(Img, Slot))
-      Visit(*Target, Slot);
-}
-
-} // namespace
-
 struct detail::AbsoluteRelocationRootIndex::RuntimeRoleCache {
   std::once_flag Once;
   std::map<va_t, va_t> Sources;
@@ -63,7 +52,7 @@ detail::AbsoluteRelocationRootIndex::AbsoluteRelocationRootIndex(
     const BinaryImage &Image)
     : Image(&Image), RuntimeRoles(std::make_shared<RuntimeRoleCache>()) {
   Sources.reserve(Image.CodePtrRelocSlots.size());
-  visitAbsoluteRelocationSources(Image, [&](va_t Target, va_t Slot) {
+  visitRelocatedCodeTargets(Image, [&](va_t Slot, va_t Target) {
     Sources.emplace_back(Target, Slot);
   });
   std::sort(Sources.begin(), Sources.end());
