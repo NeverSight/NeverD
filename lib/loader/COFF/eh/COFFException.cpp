@@ -154,15 +154,19 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
   std::set<va_t> Wanted = Entries;
   if (Wanted.empty())
     Wanted = Img.LoadOnlyFunctionEntries;
-  for (va_t Addr : Wanted)
-    ensureX64RuntimeFunction(Img, Addr);
+  // Only a restricted x64 load keeps runtime functions in reserve. Even
+  // with all records present, decoding one handler can select another.
+  const bool CanMaterialize =
+      Img.Arch == Arch::X64 && !Img.COFFPDataRecords.empty();
 
   // A focused x64 load decodes the requested frame's pdata, but the handler
   // address may name a stripped GS wrapper with its own pdata record.  GS
   // inference needs that wrapper's exact code range before it can inspect its
   // calls.  Collect addresses first because materializing a pdata record may
   // reallocate ExceptionMetadata.Functions.
-  if (Img.Arch == Arch::X64 && !Wanted.empty()) {
+  if (CanMaterialize && !Wanted.empty()) {
+    for (va_t Addr : Wanted)
+      ensureX64RuntimeFunction(Img, Addr);
     std::set<va_t> HandlerEntries;
     for (const ExceptionFunction &F : Img.ExceptionMetadata.Functions)
       if (F.PersonalityVA != 0 && F.HandlerDataVA != 0 &&
@@ -409,7 +413,7 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
       for (va_t Body : ExtraBodies) {
         if (!Wanted.insert(Body).second)
           continue;
-        if (ensureX64RuntimeFunction(Img, Body)) {
+        if (CanMaterialize && ensureX64RuntimeFunction(Img, Body)) {
           // A newly materialized primary can belong to an existing group.
           CxxGroups.reset();
           Progress = true;
@@ -420,14 +424,14 @@ void ensureExceptionHandlers(BinaryImage &Img, const std::set<va_t> &Entries) {
   // Cleanup-only FH3 lists `__wind` ActionVAs after language decode.
   // `--func` must materialize those pdata bodies so KnownCodeRanges covers
   // the far unwind cluster; slicing `.text` to the parent dropped them.
-  if (!Wanted.empty()) {
+  if (CanMaterialize && !Wanted.empty()) {
     bool Added = true;
     while (Added) {
       Added = false;
       const size_t Count = Img.ExceptionMetadata.Functions.size();
       for (size_t I = 0; I < Count; ++I) {
         const ExceptionFunction &F = Img.ExceptionMetadata.Functions[I];
-        if (!functionOverlapsWanted(F, Wanted) || !F.Cxx)
+        if (!F.Cxx || !functionOverlapsWanted(F, Wanted))
           continue;
         std::vector<va_t> Actions;
         Actions.reserve(F.Cxx->UnwindMap.size());

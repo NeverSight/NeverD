@@ -289,6 +289,43 @@ TEST(COFFExceptionParser, LoadOnlyFunctionEntriesSkipsUnrelatedLanguageTables) {
             Img.Base + 0x1180);
 }
 
+TEST(COFFExceptionParser, ASelectedFrameStillDecodesAnAlreadyLoadedFilter) {
+  BinaryImage Img = makeX64ExceptionImage();
+  addPersonalityImport(Img, Img.Base + 0x11f0, "__C_specific_handler");
+  // The filter's empty scope table precedes the parent's single record.
+  uint8_t *X = Img.Segments[1].Data.data();
+  writeLE<uint32_t>(X, 0);
+  writeLE<uint32_t>(X + 4, 1);
+  writeLE<uint32_t>(X + 8, 0x1100);
+  writeLE<uint32_t>(X + 12, 0x1140);
+  writeLE<uint32_t>(X + 16, 0x1000);
+  writeLE<uint32_t>(X + 20, 0x1180);
+
+  ExceptionFunction Filter;
+  Filter.CodeRange = {Img.Base + 0x1000, Img.Base + 0x1040};
+  Filter.PersonalityVA = Img.Base + 0x11f0;
+  Filter.HandlerDataVA = Img.Base + 0x3000;
+  ExceptionFunction Parent;
+  Parent.CodeRange = {Img.Base + 0x1100, Img.Base + 0x11c0};
+  Parent.PersonalityVA = Img.Base + 0x11f0;
+  Parent.HandlerDataVA = Img.Base + 0x3004;
+  auto &Functions = Img.ExceptionMetadata.Functions;
+  Functions.push_back(std::move(Filter));
+  Functions.push_back(std::move(Parent));
+
+  // The filter was passed over before its parent selected it. Nothing
+  // has to be loaded, but a second pass still has to decode it.
+  ASSERT_TRUE(Img.COFFPDataRecords.empty());
+  coff_loader::ensureExceptionHandlers(Img, {Img.Base + 0x1100});
+  ASSERT_EQ(Functions.size(), 2u);
+  ASSERT_TRUE(Functions[1].SEH.has_value());
+  ASSERT_EQ(Functions[1].SEH->Scopes.size(), 1u);
+  EXPECT_EQ(Functions[1].SEH->Scopes[0].FilterOrFinallyVA, Img.Base + 0x1000);
+  ASSERT_TRUE(Functions[0].SEH.has_value());
+  EXPECT_TRUE(Functions[0].SEH->Scopes.empty());
+  EXPECT_TRUE(Functions[0].LanguageTablesResolved);
+}
+
 TEST(COFFExceptionParser, ReconstructsCSpecificScopeTable) {
   BinaryImage Img = makeX64ExceptionImage(0x200);
   addPersonalityImport(Img, Img.Base + 0x1100, "__C_specific_handler");
