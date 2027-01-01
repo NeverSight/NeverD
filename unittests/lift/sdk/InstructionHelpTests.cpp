@@ -292,7 +292,9 @@ TEST_F(InstructionHelp, ReadsTheSpellingsOfEveryFamily) {
         Spelling{"sparcv9", "ba,a,pn", "sparc", "ba", 2},
         Spelling{"xtensa", "add.n", "xtensa", "add.n", 0},
         Spelling{"xtensa-call0", "add.n", "xtensa", "add.n", 0},
-        Spelling{"avr", "breq", "avr", "breq", 0}}) {
+        Spelling{"avr", "breq", "avr", "breq", 0},
+        Spelling{"spu", "a", "spu", "a", 0},
+        Spelling{"spu", "bie", "spu", "bi", 1}}) {
     SCOPED_TRACE(std::string(S.Architecture) + " " + S.Written);
     const auto Reply = ask(S.Architecture, S.Written);
     ASSERT_EQ(Reply.getBoolean("found"), true);
@@ -372,7 +374,8 @@ TEST_F(InstructionHelp, BytecodeFamiliesAnswerAListingMnemonic) {
         std::pair{"luau", "NAMECALL"}, std::pair{"luastack", "PUSHLOCAL0"},
         std::pair{"wasm", "i32.add"}, std::pair{"cil", "ldarg.0"},
         std::pair{"avr", "breq"}, std::pair{"m68k", "move.b"},
-        std::pair{"sparc", "ba,a"}, std::pair{"xtensa", "add.n"}}) {
+        std::pair{"sparc", "ba,a"}, std::pair{"xtensa", "add.n"},
+        std::pair{"spu", "a"}}) {
     SCOPED_TRACE(std::string(Q.first) + " " + Q.second);
     const auto Reply = ask(Q.first, Q.second, "zh-CN");
     ASSERT_EQ(Reply.getBoolean("found"), true);
@@ -474,7 +477,7 @@ TEST(InstructionHelpPublic, CLIAndCUseIdenticalReplies) {
         Query{"sbf", "add64", "ru"}, Query{"jvm", "iadd", "zh-CN"},
         Query{"wasm", "i32.add", "ja"}, Query{"avr", "breq", "zh-CN"},
         Query{"m68k", "move.b", "ja"}, Query{"sparc", "ba,a", "ar"},
-        Query{"xtensa", "add.n", "ru"}}) {
+        Query{"xtensa", "add.n", "ru"}, Query{"spu", "a", "zh-CN"}}) {
     SCOPED_TRACE(std::string(Q.Architecture) + " " + Q.Mnemonic + " " +
                  Q.Language);
     int ExitCode = -1;

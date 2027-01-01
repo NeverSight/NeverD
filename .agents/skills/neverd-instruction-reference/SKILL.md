@@ -53,7 +53,7 @@ this skill is how to change it without breaking what keeps it honest.
 | Concern | Owner |
 | --- | --- |
 | Shared headings, the 25 categories, notes on mnemonic spellings | `resources/isa/common.json` |
-| One family's entries (`x86`, `arm64`, `arm`, `mips`, `riscv`, `ppc`, `evm`, `sbf`, `jvm`, `dex`, `python`, `lua`, `luajit`, `luau`, `luastack`, `wasm`, `cil`, `avr`, `m68k`, `sparc`, `xtensa`) | `resources/isa/<family>.json`, embedded by the list `NEVERD_ISA_HELP_DOCUMENTS` in [lib/sdk/CMakeLists.txt](../../../lib/sdk/CMakeLists.txt) |
+| One family's entries (`x86`, `arm64`, `arm`, `mips`, `riscv`, `ppc`, `evm`, `sbf`, `jvm`, `dex`, `python`, `lua`, `luajit`, `luau`, `luastack`, `wasm`, `cil`, `avr`, `m68k`, `sparc`, `xtensa`, `spu`) | `resources/isa/<family>.json`, embedded by the list `NEVERD_ISA_HELP_DOCUMENTS` in [lib/sdk/CMakeLists.txt](../../../lib/sdk/CMakeLists.txt) |
 | Architecture to family, mnemonic spellings, language fallback, the reply | [InstructionHelp.cpp](../../../lib/sdk/capi/InstructionHelp.cpp): `familyOf`, `canonicalLanguage`, the `*Candidates` functions, `lookup`, `list` |
 | C API | [NeverDCAPIInstructionHelp.h](../../../include/neverd/sdk/NeverDCAPIInstructionHelp.h), [NeverDCAPIInstructionHelp.cpp](../../../lib/sdk/capi/NeverDCAPIInstructionHelp.cpp) |
 | CLI | [NeverDCmdIsa.cpp](../../../tools/neverd/cmd/NeverDCmdIsa.cpp) |
