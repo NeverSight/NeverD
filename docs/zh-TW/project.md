@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
+<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 | **SPARC** ELF | 實驗性。SPARC32（V8、V8+）與 SPARC64（V9），大端序：整數子集，支援延遲槽、暫存器視窗、PLT 匯入以及 GCC 位置無關程式碼。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 應用映像 | 實驗性。視窗 ABI 與 CALL0 ABI 下的小端序 ESP32 與 ESP8266 程式碼，以及 ESP32、ESP32-S2、ESP32-S3 應用映像：支援暫存器視窗、常值池、零額外負擔迴圈、單精度浮點、原子操作以及處理器本身的暫存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 實驗性。avr-gcc 與 Clang 連結的 avr2 至 avr6 核心 8 位元 AVR 微控制器執行檔：支援暫存器對的 16 位元運算、堆疊框架、旗標、跳過指令與程式記憶體。 | [AVR](../avr.md) |
+| **Game Boy Advance** 卡匣 | 實驗性支援：偵測卡匣標頭、對映 ROM，並分析可達的 ARM/Thumb 程式碼。 | [卡匣分析](../game-boy-advance.md) |
 | **Motorola 68000** ELF 與純二進位檔 | 實驗性整數指令提升與 C 輸出，適用於大端序目的檔、靜態執行檔與線性映射的 Mega Drive 卡匣。純二進位映像也可選用 68010 或 68020。 | [68000 分析](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | 實驗性支援本機儲存區中的靜態大端序 ELF32 映像。C 輸出涵蓋整數和浮點運算，存取裝置時需要外部輔助函式。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | 截至 Fusaka 的全部 150 個已指派操作碼 → LLVM `i256`、C23 `_BitInt(256)` 與 Solidity。 | [EVM](evm.md) |
