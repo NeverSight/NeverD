@@ -6,7 +6,6 @@
 
 class QListWidget;
 class QListWidgetItem;
-class QMenu;
 
 namespace neverd::gui {
 
@@ -26,8 +25,7 @@ public:
 
   /// New asks \p pickFile for the file while the quick start stays open, so
   /// cancelling returns to it.
-  explicit QuickStartDialog(FilePicker pickFile, QWidget *parent = nullptr,
-                            QMenu *reviewTools = nullptr);
+  explicit QuickStartDialog(FilePicker pickFile, QWidget *parent = nullptr);
 
   /// What the user chose, once the dialog closed.
   Start start() const { return start_; }

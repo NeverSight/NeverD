@@ -8325,9 +8325,16 @@ letters on their actual backgrounds in all four themes.
 `quickStartHistoryFocus` compares the keyboard cue with the selected file
 under it, including a missing file at minimum width in a mirrored layout.
 `quickStartWrapsAtTheNextStep` checks the two sentences and their punctuation.
-The Review tools menu belongs to the Quick Start sidebar, not the
-selected file. Verify that it shares the workbench actions and still
-fits at minimum size in a mirrored window.
+In `quickStartLeavesReviewToolsInView`, check the startup preference at
+minimum size. Review tools should not appear in the sidebar or above the
+recent files. Press Esc to enter the workbench, then open a comparison
+from **View → Review tools**. Run `reviewDropLeavesQuickStartInTheWorkbench`
+to check the direct route from Quick Start too.
+
+`workspaceMenusRevealOnlyElidedNames` checks the full name on hover in
+the layout, rename and delete menus. Include literal markup and ampersands.
+`namedWorkspacesSurviveRestartWithoutReplacingTheDesktop` checks the
+confirmation buttons across themes and cancels with Return or Esc.
 
 Check `quickStartKeepsReturnDistinctFromHover` with no history and with
 a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
@@ -8416,11 +8423,15 @@ the fifth row and reaches the next one by keyboard. Run
 `loadGroupsFitTranslatedOptions` for the enlarged captions and checkboxes.
 `loadQuestionKeepsItsAnswerAndIconAcrossThemes` changes themes with a load
 question open. Its icon should match a fresh rendering, and its focused
-answer must remain the default.
+answer must remain the default. `loadQuestionRefitsAnOpenWarning` enlarges
+a warning in a narrow dialog and restores its original type size. Check
+that the warning fits both times and **No** stays the default.
 `messageBoxesKeepSmallStatusIcons` checks the four standard message types.
 `messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange` keeps a confirmation
-open with a large font through all four themes. Check the title, first-line
-icon and default answer against a fresh dialog.
+open with a large font through all four themes. Check the title and first-line
+icon. Press Return with Cancel focused and after moving focus to Yes. Check
+which button was clicked, not only the configured default. Run the named
+workspace test on its own too, so it can exercise the first style change.
 `messageBoxFitsTheDetailsToggle` checks the action row before and after
 expanding the details. Try both with a long translation.
 The controller's `appearanceChoicesPreviewOnlyUntilAccepted:font` exercises
@@ -8972,6 +8983,9 @@ moving the keyboard selection and mirroring the list. Filter to one match
 and then none. The field stays put and the empty state uses the footer space.
 `findRangeFollowsLanguageWithoutStepping` reaches the search boundary, then
 switches languages without changing the selection or dropping the message.
+`findOptionsFitANarrowWindow` narrows the Spanish dialog and widens it
+again. Whole options should move between rows without clipping the scope
+or boundary message or taking focus from the query.
 `findInViewUnfoldsHiddenMatchesAndHonorsOptions` checks pointer edits,
 keyboard access and the boundary message in both directions.
 `calculatorKeepsTheExpressionAndCopiesOneValue` checks the elided expression,

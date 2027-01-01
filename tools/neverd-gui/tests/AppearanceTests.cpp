@@ -38,6 +38,7 @@
 #include "Language.h"
 #include "LoadFileDialog.h"
 #include "LoadQuestionDialog.h"
+#include "MapPromptDialog.h"
 #include "ModelScanDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
@@ -807,20 +808,14 @@ private slots:
     QSettings().setValue(
         settings::RecentFiles,
         QStringList{sample, settings_.filePath("missing.bin")});
-    QMenu reviews("Review tools");
-    reviews.setIcon(icon("view_details"));
-    QuickStartDialog dialog([](QWidget *) { return QString(); }, nullptr,
-                            &reviews);
+    QuickStartDialog dialog([](QWidget *) { return QString(); });
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     auto *list = dialog.findChild<QListWidget *>("quickStartRecent");
     auto *pick = dialog.findChild<QToolButton *>("quickStartChooseFile");
-    auto *review = dialog.findChild<QToolButton *>("quickStartReviews");
     auto *startup = dialog.findChild<QCheckBox *>("quickStartAtStartup");
-    QVERIFY(list && review && pick && startup);
-    // These commands open independent tools, not the selected recent file.
-    QCOMPARE(review->parentWidget(), startup->parentWidget());
-    QVERIFY(review->geometry().bottom() < startup->geometry().top());
+    QVERIFY(list && pick && startup);
+    QVERIFY(!pick->isVisible());
     list->setFocus(Qt::TabFocusReason);
     QTRY_VERIFY(list->hasFocus());
     const auto initial = list->geometry();
@@ -836,6 +831,8 @@ private slots:
         dialog.resize(dialog.minimumSize());
         QCoreApplication::processEvents();
       }
+      QVERIFY(startup->isVisible());
+      QVERIFY(startup->parentWidget()->rect().contains(startup->geometry()));
       const auto row = list->visualItemRect(list->currentItem());
       dialog.setAttribute(Qt::WA_KeyboardFocusChange, false);
       const auto plain = list->viewport()->grab(row).toImage();
@@ -2551,6 +2548,50 @@ private slots:
             dialog.layout()->totalHeightForWidth(dialog.width()));
   }
 
+  void loadQuestionRefitsAnOpenWarning_data() { addThemeChoices(); }
+  void loadQuestionRefitsAnOpenWarning() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    const auto path = QStringLiteral("/Canvas/") +
+                      QStringLiteral("build/").repeated(16) +
+                      QStringLiteral("Gallery.map");
+    MapPromptDialog dialog(QJsonObject{
+        {"path", path},
+        {"match", "mismatch"},
+        {"reason", "stamp"},
+        {"stamp", QJsonObject{{"map", "20261221"}, {"image", "20261225"}}},
+        {"dialect", "lld"},
+        {"functions", 12}});
+    dialog.setFixedWidth(380);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *warning = dialog.findChild<QLabel *>("description");
+    auto *no = dialog.findChild<QPushButton *>("no");
+    QVERIFY(warning && no && no->isDefault());
+    const auto original = warning->font();
+    const int height = dialog.height();
+    auto large = original;
+    large.setPixelSize(22);
+    warning->setFont(large);
+    QCoreApplication::processEvents();
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!folder.isEmpty()) {
+      QVERIFY(QDir().mkpath(folder));
+      QVERIFY(dialog.grab().save(folder + "/map-large-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    QCOMPARE_GE(warning->height(), warning->heightForWidth(warning->width()));
+    QCOMPARE_GE(dialog.height(),
+                dialog.layout()->totalHeightForWidth(dialog.width()));
+    QVERIFY(no->isDefault());
+    warning->setFont(original);
+    QTRY_COMPARE(dialog.height(), height);
+    QVERIFY(no->isDefault());
+  }
+
   void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -3326,6 +3367,12 @@ private slots:
     }
   }
 
+  void messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange_data() {
+    QTest::addColumn<bool>("chooseYes");
+    QTest::newRow("keep-cancel") << false;
+    QTest::newRow("tab-to-yes") << true;
+  }
+
   void messageBoxKeepsItsQuestionBelowTheTitleOnThemeChange() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -3340,6 +3387,14 @@ private slots:
     box.setFont(font);
     box.show();
     QVERIFY(QTest::qWaitForWindowExposed(&box));
+    QFETCH(bool, chooseYes);
+    auto *answer = qobject_cast<QPushButton *>(
+        box.button(chooseYes ? QMessageBox::Yes : QMessageBox::Cancel));
+    QVERIFY(answer);
+    if (chooseYes)
+      answer->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(answer->hasFocus());
+    QVERIFY(answer->isDefault());
     auto *bar = box.findChild<TitleBar *>(Qt::FindDirectChildrenOnly);
     auto *text = box.findChild<QLabel *>("qt_msgbox_label");
     auto *glyph = box.findChild<QLabel *>("qt_msgboxex_icon_label");
@@ -3352,10 +3407,14 @@ private slots:
       theme.setMode(mode);
       QCOMPARE(box.contentsMargins(), margins);
       QVERIFY(text->geometry().top() > bar->geometry().bottom());
+      // QMessageBox reports its configured default even when Return
+      // would press a different, temporarily focused auto-default button.
       QCOMPARE(box.standardButton(box.defaultButton()), QMessageBox::Cancel);
+      QCOMPARE(box.focusWidget(), answer);
+      QVERIFY(answer->isDefault());
     }
     QTest::keyClick(&box, Qt::Key_Return);
-    QCOMPARE(box.clickedButton(), box.button(QMessageBox::Cancel));
+    QCOMPARE(box.clickedButton(), answer);
   }
 
   void messageBoxFitsTheDetailsToggle() {

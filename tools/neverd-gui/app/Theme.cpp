@@ -360,6 +360,10 @@ void Theme::apply() {
     emit changed();
     return;
   }
+  // Changing the base style can already rebuild the button row, before
+  // the style sheet is applied. Keep Return on the answer the user chose.
+  const QPointer<QPushButton> answer =
+      qobject_cast<QPushButton *>(application->focusWidget());
   // Qt's macOS default hides action icons even in application-painted menus.
   // Apply after QApplication initializes the platform's defaults.
   QCoreApplication::setAttribute(Qt::AA_DontShowIconsInMenus, false);
@@ -427,18 +431,13 @@ void Theme::apply() {
       last = match.capturedEnd();
     }
     resolved += QStringView(sheet).mid(last);
-    // A style change relays out QDialogButtonBox, briefly hiding its
-    // buttons. Do not let focus (and Return) move to a different answer.
-    const QPointer<QPushButton> answer =
-        qobject_cast<QPushButton *>(application->focusWidget());
     application->setStyleSheet(resolved);
-    auto *focus = application->focusWidget();
-    if (answer && focus && focus != answer && answer->isVisible() &&
-        answer->isEnabled() &&
-        focus->parentWidget() == answer->parentWidget() &&
-        qobject_cast<QDialogButtonBox *>(answer->parentWidget()))
-      answer->setFocus();
   }
+  auto *focus = application->focusWidget();
+  if (answer && focus && focus != answer && answer->isVisible() &&
+      answer->isEnabled() && focus->parentWidget() == answer->parentWidget() &&
+      qobject_cast<QDialogButtonBox *>(answer->parentWidget()))
+    answer->setFocus();
   emit changed();
 }
 

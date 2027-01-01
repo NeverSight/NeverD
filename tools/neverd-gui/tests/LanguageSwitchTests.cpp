@@ -785,6 +785,51 @@ private slots:
     }
   }
 
+  void findOptionsFitANarrowWindow() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("es"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *text = view.text();
+    text->showRecovered("python", "return width * height");
+    FindInViewDialog dialog(nullptr);
+    dialog.search(text, nullptr);
+    dialog.show();
+    auto *input = dialog.findChild<QLineEdit *>("findInViewText");
+    auto *scope = dialog.findChild<QLabel *>("findInViewScope");
+    auto *match = dialog.findChild<QCheckBox *>("findInViewCase");
+    auto *words = dialog.findChild<QCheckBox *>("findInViewWords");
+    auto *wrap = dialog.findChild<QCheckBox *>("findInViewWrap");
+    auto *edge = dialog.findChild<QLabel *>("findInViewBoundary");
+    QVERIFY(input && scope && match && words && wrap && edge);
+    QTRY_VERIFY(input->hasFocus());
+    wrap->setChecked(false);
+    input->setText("width");
+    QTRY_COMPARE(text->selectedText(), input->text());
+    QTest::keyClick(input, Qt::Key_Return);
+    QVERIFY(edge->isVisible());
+
+    // Let whole options move down before widening the floating window.
+    dialog.resize(1, 1);
+    dialog.layout()->activate();
+    const auto folder = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+    if (!folder.isEmpty())
+      QVERIFY(dialog.grab().save(folder + "/find-narrow-es.png"));
+    QVERIFY(wrap->y() > match->geometry().bottom());
+    for (auto *option : {match, words, wrap})
+      QVERIFY(option->width() >= option->sizeHint().width());
+    QVERIFY(scope->height() >= scope->heightForWidth(scope->width()));
+    QVERIFY(input->y() > scope->geometry().bottom());
+    QVERIFY(edge->y() > wrap->geometry().bottom());
+    const int narrowHeight = dialog.minimumHeight();
+    dialog.resize(dialog.sizeHint().width(), narrowHeight);
+    QTRY_COMPARE(wrap->y(), match->y());
+    QVERIFY(dialog.minimumHeight() < narrowHeight);
+    QVERIFY(input->hasFocus() && edge->isVisible());
+    QCOMPARE(text->selectedText(), input->text());
+  }
+
   void findRangeFollowsLanguageWithoutStepping() {
     const auto saved = currentLanguage();
     const auto restore = qScopeGuard([&] { applyLanguage(saved); });
