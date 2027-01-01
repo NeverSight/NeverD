@@ -2066,10 +2066,12 @@ private slots:
     theme.setChoice(Theme::Choice(choice));
     theme.apply();
     QStringList history;
+    // The full name must overflow even with the narrower Windows font.
+    const auto scope =
+        QStringLiteral("module::document::selection_controller::").repeated(3);
     for (int i = 1; i <= 20; ++i)
-      history << QStringLiteral("module::document::selection_controller::"
-                                "restore_selection_at_cursor+0x%1")
-                     .arg(16 * i, 2, 16);
+      history << scope + QStringLiteral("restore_selection_at_cursor+0x%1")
+                             .arg(16 * i, 2, 16);
     QSettings().setValue("jump/history", history);
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
