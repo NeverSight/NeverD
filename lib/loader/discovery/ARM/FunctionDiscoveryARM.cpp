@@ -1489,7 +1489,10 @@ bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
   // Absolute targets without fixups require a fixed load address.
   // Branch instructions move with the table.
   if (D.Kind == InlineDispatch::Slots::Addresses) {
-    if (!Img.numbersAreAddresses())
+    // A validated cartridge has fixed addresses even without a file
+    // header naming the link address. Writable boot images fail the
+    // fixed-byte check above.
+    if (!Img.numbersAreAddresses() && !Img.ARMGameBoyAdvance)
       return false;
     const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
     if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
@@ -1535,6 +1538,12 @@ bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
 
 } // namespace
 
+bool supportsARMIndexedDispatch(const BinaryImage &Img) {
+  return Img.Arch == Arch::ARM && !Img.IsRelocatable &&
+         (Img.isELF() ||
+          (Img.Format == BinaryFormat::Raw && Img.ARMGameBoyAdvance));
+}
+
 std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
   if (!Compare.detail || Compare.id != ARM_INS_CMP)
     return std::nullopt;
@@ -1554,13 +1563,18 @@ std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
 std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
                                     const ARMIndexGuard &Guard,
                                     const cs_insn &Transfer) {
-  if (Img.Arch != Arch::ARM || !Img.isELF() || Img.IsRelocatable ||
-      !Transfer.detail || Transfer.size != arm::kInsnSize ||
-      Guard.Address > UINT32_MAX || Guard.Address % arm::kInsnSize ||
+  if (!supportsARMIndexedDispatch(Img) || !Transfer.detail ||
+      Transfer.size != arm::kInsnSize || Guard.Address > UINT32_MAX ||
+      Guard.Address % arm::kInsnSize ||
       Transfer.address != Guard.Address + arm::kInsnSize ||
       Guard.Count < limits::kMinJumpTableEntries ||
       Guard.Count > limits::kMaxJumpTableEntries)
     return {};
+  if (Img.Format == BinaryFormat::Raw) {
+    const auto *Span = rawARMSpan(Img, Guard.Address, ARMCodeRegionKind::ARM);
+    if (!Span || Span->End < Transfer.address + arm::kInsnSize)
+      return {};
+  }
   InlineDispatch D;
   D.Begin = Guard.Address;
   D.Mode = InstructionMode::ARM;
@@ -1576,6 +1590,36 @@ std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
   for (auto [Address, Mode] : Slots)
     Targets.push_back(Address);
   return Targets;
+}
+
+std::vector<va_t> armCartridgeTargets(const BinaryImage &Img, va_t Address,
+                                      va_t Table, size_t Count, bool Branches) {
+  constexpr auto Pair = 2 * arm::kInsnSize;
+  if (!Img.ARMGameBoyAdvance || Table > UINT32_MAX ||
+      Table < branch::ArmPCOffset + arm::kInsnSize || Table % arm::kInsnSize)
+    return {};
+  const va_t Transfer = Table - branch::ArmPCOffset;
+  const va_t Begin = Transfer - arm::kInsnSize;
+  if (Address < Transfer || Address - Transfer >= arm::kInsnSize)
+    return {};
+  const auto *Bytes = Img.readVA(Begin, Pair);
+  Disassemblers Dec;
+  if (!Bytes || cs_open(CS_ARCH_ARM, CS_MODE_ARM, &Dec.ARM) != CS_ERR_OK ||
+      cs_option(Dec.ARM, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
+      !(Dec.ARMInsn = cs_malloc(Dec.ARM)))
+    return {};
+  size_t Remaining = Pair;
+  uint64_t At = Begin;
+  auto Next = [&]() {
+    return cs_disasm_iter(Dec.ARM, &Bytes, &Remaining, &At, Dec.ARMInsn);
+  };
+  if (!Next())
+    return {};
+  const auto Guard = armIndexGuard(*Dec.ARMInsn);
+  if (!Guard || Guard->Count != Count || !Next() ||
+      (Dec.ARMInsn->id == ARM_INS_ADD) != Branches)
+    return {};
+  return armIndexedTargets(Img, *Guard, *Dec.ARMInsn);
 }
 
 struct ARMModeDiscovery::State {
@@ -2261,8 +2305,10 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       (Mode == InstructionMode::ARM &&
        (Insn->id == ARM_INS_STR || Insn->id == ARM_INS_ADD ||
         Insn->id == ARM_INS_SUB || F.has(InstructionFacts::LoadsWord)));
-  if ((Starting || Continuing) && FollowTables && Img.isELF() &&
-      !Img.IsRelocatable && Dispatch.observe(*Insn, F, Mode))
+  if ((Starting || Continuing) && FollowTables &&
+      supportsARMIndexedDispatch(Img) && Dispatch.observe(*Insn, F, Mode) &&
+      (Img.isELF() || Dispatch.Kind == InlineDispatch::Slots::Addresses ||
+       Dispatch.Kind == InlineDispatch::Slots::Branches))
     Dispatches.try_emplace(Cur, Dispatch);
   return F;
 }

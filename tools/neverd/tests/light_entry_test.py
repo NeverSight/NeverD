@@ -336,6 +336,44 @@ class LightEntry(unittest.TestCase):
                 self.assertNotIn(b"0x80000d9", text.lower())
                 self.assertIn(b"80000c4", text.lower())
 
+    def test_cartridge_guarded_arm_tables(self):
+        # Only case zero reaches the BL, cases one and two share a target.
+        image = self.root / "cases.gba"
+        for jump, slots in [
+            ("00f19f97", "e8000008 f4000008 f4000008"),  # ldrls pc,[pc,r0,lsl #2]
+            ("00f18f90", "010000ea 030000ea 020000ea"),  # addls pc,pc,r0,lsl #2
+        ]:
+            data = cartridge(bytes.fromhex(
+                f"020050e3 {jump} 070000ea {slots} "
+                "10402de9 040000eb 1080bde8 140080e2 1eff2fe1 "
+                "0300a0e3 1eff2fe1 2a00a0e3 1eff2fe1"
+            ))
+            image.write_bytes(data)
+            with self.subTest(jump=jump):
+                status, text, _, _ = self.both("funcs", "--json", image)
+                self.assertEqual(status, 0)
+                self.assertIn(0x08000104, {int(f["addr"], 16) for f in json.loads(text)})
+            for command in [("fast-decompile",), ("decompile", "--language=c"),
+                            ("decompile", "--language=c", "--llvm")]:
+                with self.subTest(jump=jump, command=command):
+                    status, text, _, _ = self.both(*command, image)
+                    self.assertEqual(status, 0, text)
+                    self.assertIn(b"sub_8000104", text.lower())
+                    self.assertNotIn(b"__builtin_trap", text)
+                    self.assertNotIn(b"not followed", text)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertRegex(text.lower(), rb"return (0x2a|42);")
+
+            # A branch at 0xcc can enter the transfer with unrelated flags.
+            data[:4] = (0xea000031).to_bytes(4, "little")
+            data[0xcc:0xd0] = (0x0a000000).to_bytes(4, "little")
+            image.write_bytes(data)
+            with self.subTest(bypass=jump):
+                status, text, _, _ = self.both("fast-decompile", image)
+                self.assertEqual(status, 0, text)
+                self.assertNotIn(b"switch (", text)
+                self.assertIn(b"not followed", text)
+
     def test_cartridge_rotated_function_pointer(self):
         # ldr r3,[pc,#-23] loads the word at 0xc0 rotated right by 8.
         # The byte at 0xc4 is a GPIO register outside the actual read.

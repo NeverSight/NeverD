@@ -9,6 +9,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/Raw/RawLoader.h"
 
 #include "llvm/ADT/bit.h"
@@ -50,6 +51,53 @@ llvm::Expected<BinaryImage> loadCartridge(llvm::ArrayRef<uint8_t> Bytes) {
       {llvm::StringRef(reinterpret_cast<const char *>(Bytes.data()),
                        Bytes.size()),
        "homebrew.bin"});
+}
+
+TEST(GameBoyAdvancePipeline, IndexedPCNeedsEverySlotAndAnUnbrokenGuard) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    auto Bytes = exchange(0xe3500002); // cmp r0, #2
+    Bytes.resize(0xf4);
+    auto Put = [&](unsigned At, uint32_t Value) {
+      llvm::support::endian::write32le(Bytes.data() + At, Value);
+    };
+    Put(0xd4, Branches ? 0x908ff100 : 0x979ff100); // addls or ldrls pc
+    Put(0xd8, 0xea000004);                         // b default
+    Put(0xdc, Branches ? 0xea000001 : Base + 0xe8);
+    Put(0xe0, Branches ? 0xea000001 : Base + 0xec);
+    Put(0xe4, Branches ? 0xea000000 : Base + 0xec);
+    for (auto At : {0xe8, 0xec, 0xf0})
+      Put(At, 0xe12fff1e); // bx lr
+    const auto Check = [&](bool Valid) {
+      auto Image = loadCartridge(Bytes);
+      ASSERT_TRUE(static_cast<bool>(Image))
+          << llvm::toString(Image.takeError());
+      const auto Targets = [&](unsigned Count, bool Code) {
+        return armCartridgeTargets(*Image, Base + 0xd5, Base + 0xdc, Count,
+                                   Code);
+      };
+      if (Valid) {
+        const std::vector<va_t> Expected =
+            Branches ? std::vector<va_t>{Base + 0xdc, Base + 0xe0, Base + 0xe4}
+                     : std::vector<va_t>{Base + 0xe8, Base + 0xec, Base + 0xec};
+        EXPECT_EQ(Targets(3, Branches), Expected);
+        for (auto At : {0xdc, 0xe0, 0xe4})
+          EXPECT_EQ(Image->instructionModeAt(Base + At).has_value(), Branches);
+        EXPECT_EQ(Image->instructionModeAt(Base + 0xe8), InstructionMode::ARM);
+      } else {
+        EXPECT_TRUE(Targets(3, Branches).empty());
+      }
+      EXPECT_TRUE(Targets(2, Branches).empty());
+      EXPECT_TRUE(Targets(3, !Branches).empty());
+    };
+    Check(true);
+    Put(0, 0xea000031);    // b 0xcc
+    Put(0xcc, 0x0a000000); // beq 0xd4 bypasses cmp
+    Check(false);
+    Put(0, 0xea000032);
+    Put(0xe4, Branches ? 0xe1a00000 : Base + 0xed);
+    Check(false); // One non-branch slot or one misaligned destination.
+  }
 }
 
 TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {

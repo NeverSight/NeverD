@@ -45,7 +45,7 @@ bool hasDeferredScalarRoots(const LowFunc &Func, Arch Architecture) {
 bool CFGBuilder::recoverComputedScalarBranches(const BinaryImage &Img,
                                                Decoder &Dec, LowFunc &Func,
                                                size_t &RemainingWork) {
-  const bool ARM = Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable;
+  const bool ARM = supportsARMIndexedDispatch(Img);
   if ((!ARM && Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
       hasDeferredScalarRoots(Func, Img.Arch))
     return false;
