@@ -496,6 +496,50 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, LocalBranchesKeepThePreviewInstructionLimit) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "choose");
+    std::vector<uint8_t> Code = {
+        0x85, 0xff,                   // test edi, edi
+        0x74, 0x06,                   // jz second
+        0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+        0xc3,                         // ret
+        0x31, 0xc0,                   // second: xor eax, eax
+    };
+    for (size_t I = 6; I < Count; ++I)
+      Code.insert(Code.end(), {0x8d, 0x47, 0x02}); // lea eax, [rdi + 2]
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".choices", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    for (bool Preview : {true, false}) {
+      SCOPED_TRACE(Preview);
+      auto Page = Preview ? Reader.preview(Entry) : Reader.read(Entry);
+      ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+      fast::setKeptBound(0);
+      auto Fresh = Preview ? Reader.preview(Entry) : Reader.read(Entry);
+      fast::setKeptBound(std::nullopt);
+      ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+      ASSERT_EQ(Page->has_value(), Fresh->has_value());
+      ASSERT_EQ(Page->has_value(), !Preview || Count < Half);
+      if (*Page) {
+        EXPECT_TRUE((**Page).LeftOut.empty()) << (**Page).LeftOut;
+        EXPECT_EQ((**Page).Text, (**Fresh).Text);
+        EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+        EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+        EXPECT_FALSE((**Page).Partial);
+        EXPECT_FALSE((**Fresh).Partial);
+      }
+    }
+  }
+}
+
 TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {
   constexpr va_t Entry = 0x500000;
   constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;

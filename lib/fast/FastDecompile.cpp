@@ -492,18 +492,24 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
          (Request == ViewRead::Preview || Request == ViewRead::Independent);
 }
 
-// The text must walk the same unbroken path from entry through return.
-// Require one charge per instruction and exclude extra entries and runs.
-static bool straightReturn(const ExploredFunction &Function, size_t Spent) {
+// A closed walk of the same x64 body costs one charge per instruction
+// again in the listing. Require contiguous starts and direct, internal
+// edges. Calls, computed transfers and additional entries can change which
+// instructions the listing visits after the summary.
+static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent) {
   const auto &Insns = Function.Instructions;
-  if (Insns.empty() || Insns.size() != Spent ||
+  if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
       !Function.WalkPlaces::empty())
     return false;
   va_t Next = Function.Entry;
   for (const auto &Insn : Insns) {
     if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
-        (Insn.Leaves != Transfer::None && &Insn != &Insns.back()))
+        Insn.Leaves == Transfer::Stop)
+      return false;
+    if ((Insn.Leaves == Transfer::Jump ||
+         Insn.Leaves == Transfer::ConditionalJump) &&
+        Function.indexOf(Insn.Target) == UINT32_MAX)
       return false;
     Next += Insn.Size;
   }
@@ -1445,7 +1451,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // The page needs a positive balance after the listing too. Stop a
     // proved miss before building a graph or evaluating either pass.
     if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
-        straightReturn(Function, Before - *PageBudget)) {
+        repeatsPageWalk(Function, Before - *PageBudget)) {
       *PageBudget = 0;
       Function.Refusal =
           "the foreground FAST instruction budget cannot cover the listing";
@@ -2142,7 +2148,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
     if (Kept && listsAlike() &&
-        (!PageBudget || straightReturn(Function, Before - *PageBudget))) {
+        (!PageBudget || repeatsPageWalk(Function, Before - *PageBudget))) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }
