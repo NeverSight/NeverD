@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// A driver show callback owns an existing seq_file. Use its LP64 prefix
+/// A driver show callback owns an existing seq_file. Use its guest-word prefix
 /// (buf, size, from, count) directly so that inline checks and later calls
 /// observe the same overflow marker. Buffer growth belongs to the reader.
 
@@ -36,21 +36,38 @@ llvm::Error readBytes(KernelServices &Services, ExecutionBackend &CPU,
 } // namespace
 
 llvm::Expected<uint64_t> appendSeqFile(KernelServices &S, ExecutionBackend &CPU,
-                                       llvm::StringRef Name, NextWord Next) {
+                                       const IntegerABI &ABI,
+                                       llvm::StringRef Name) {
   using namespace llvm::support::endian;
+  const auto &Info = ABI.info();
+  const unsigned W = Info.WordSize;
+  auto SP = CPU.readRegister(Info.StackPointer);
+  if (!SP)
+    return SP.takeError();
+  // On i386 only seq_printf is cdecl. The fixed-arity helpers use
+  // regparm(3), including the length in ECX for seq_write.
+  KernelVarArgs Variadic(CPU, ABI, (*SP)[0]);
+  unsigned Index = 0;
+  auto Next = [&]() {
+    if (Name == "seq_printf")
+      return Variadic();
+    return ABI.readArgument(CPU, (*SP)[0], Index++);
+  };
   auto Address = Next();
   if (!Address)
     return Address.takeError();
   uint8_t Header[32];
-  if (!*Address || *Address % 8 || *Address > UINT64_MAX - sizeof(Header))
+  const unsigned Prefix = 4 * W;
+  if (!*Address || *Address % W || *Address > Info.wordMax() - Prefix)
     return failure("invalid seq_file address");
-  if (auto E = readBytes(S, CPU, *Address, Header))
+  if (auto E = readBytes(S, CPU, *Address, {Header, Prefix}))
     return std::move(E);
-  const uint64_t Buffer = read64le(Header);
-  const uint64_t Size = read64le(Header + 8);
-  const uint64_t Count = read64le(Header + 24);
-  if (Count > Size || (Size && !Buffer) || Size > UINT64_MAX - Buffer ||
-      (Size && Buffer < *Address + sizeof(Header) && *Address < Buffer + Size))
+  auto Word = [&](unsigned I) -> uint64_t {
+    return W == 4 ? read32le(Header + I * W) : read64le(Header + I * W);
+  };
+  const uint64_t Buffer = Word(0), Size = Word(1), Count = Word(3);
+  if (Count > Size || (Size && !Buffer) || Size > Info.wordMax() - Buffer ||
+      (Size && Buffer < *Address + Prefix && *Address < Buffer + Size))
     return failure("invalid seq_file buffer or count");
   const auto Available = Size - Count;
   const auto Dest = Buffer + Count;
@@ -112,23 +129,26 @@ llvm::Expected<uint64_t> appendSeqFile(KernelServices &S, ExecutionBackend &CPU,
   }
   // Validate count before publishing a record. seq_puts and seq_write
   // publish no bytes on overflow. A single seq_putc can fill the last byte.
-  uint8_t Field[8];
+  const uint64_t CountAddress = *Address + 3 * W;
   if (Added) {
-    auto Writable = CPU.canAccess(*Address + 24, sizeof(Field), Write);
+    auto Writable = CPU.canAccess(CountAddress, W, Write);
     if (!Writable)
       return Writable.takeError();
     if (!*Writable)
       return failure("seq_file count is not writable");
-    if (Output.size() + sizeof(Field) >
-        kLinuxKernelMaxServiceBytes - S.Transferred)
+    if (Output.size() + W > kLinuxKernelMaxServiceBytes - S.Transferred)
       return failure("kernel memory helper budget exhausted");
   }
   if (!Output.empty())
     if (auto E = S.store(CPU, Dest, llvm::arrayRefFromStringRef(Output)))
       return std::move(E);
   if (Added) {
-    write64le(Field, Count + Added);
-    if (auto E = S.store(CPU, *Address + 24, Field))
+    uint8_t Field[8];
+    if (W == 4)
+      write32le(Field, uint32_t(Count + Added));
+    else
+      write64le(Field, Count + Added);
+    if (auto E = S.store(CPU, CountAddress, {Field, W}))
       return std::move(E);
   }
   return Result;

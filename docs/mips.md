@@ -1515,10 +1515,17 @@ remains the default for r19 and r20 inputs.
   GOT import load retains its symbol through n32's sign extension. A static
   GNU GOT with a single GP and no TLS can supply the initial address of a
   writable callback object. The call reads the object's current pointer.
-  In n32 HighC, an indirect call through a mutable pointer can lose a
-  forwarded incoming integer argument when its prototype is unknown.
-  Retaining the DWARF caller and function-pointer types preserves that
-  argument in the tested Release 2, 3, 5 and 6 programs.
+  On o32, n32 and n64, a retained R_MIPS_32 or R_MIPS_64 relocation
+  can identify a read-only word that holds the address of a callback
+  object. The word must name the defined object exactly and have a single
+  relocation. An initializer that identifies a local function then
+  supplies argument evidence for calls through the object or its fields.
+  The call still uses the pointer loaded at run time. On n32 the address
+  calculation applies the field displacement to the sign-extended word.
+  Without a binding or a prototype, an indirect call through a mutable
+  pointer can lose a forwarded incoming integer argument in High or LLVM
+  source. Retaining the DWARF caller and function-pointer types preserves
+  that argument in the tested n32 Release 2, 3, 5 and 6 programs.
   A local GOT cell can also contain a rounded 64 KiB page address outside
   the mapped image. Source conversion reports a proved load of such a cell
   when the page and its displacement lack relocatable storage identity.

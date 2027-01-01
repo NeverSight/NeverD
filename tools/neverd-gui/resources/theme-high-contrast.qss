@@ -21,7 +21,7 @@ QTreeView::item:middle { border-left-color: transparent; border-right-color: tra
 QTreeView::item:last { border-left-color: transparent; }
 QComboBox QAbstractItemView::item { border: 1px solid transparent; padding: 0 11px 0 7px; }
 QComboBox QAbstractItemView::item:selected { border-color: ${MenuSelectionBorder}; }
-QTabBar::close-button { border: 1px solid transparent; padding: 0; }
 QTabBar::close-button:hover { border-color: ${ToolBarHoverBorder}; }
+QTabBar::close-button:pressed { background: ${ButtonPressed}; border-color: ${ToolBarHoverBorder}; }
 QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { border: 1px solid ${ToolBarHoverBorder}; }
 QToolButton::menu-button:hover { border: 1px solid ${ToolBarHoverBorder}; }

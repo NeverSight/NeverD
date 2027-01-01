@@ -165,8 +165,8 @@ WorkbenchConversation::open(const QString &dataDirectory,
   // Use the same projection before and after acquiring the writer lock.
   // Otherwise preparing an unchanged saved chat invalidates its edit keys.
   conversation["messages"] = messages;
-  chat.Messages =
-      QJsonArray::fromVariantList(visibleMessages(conversation, false));
+  chat.Messages = QJsonArray::fromVariantList(
+      visibleMessages(conversation, TranscriptView::Workbench));
   return chat;
 }
 

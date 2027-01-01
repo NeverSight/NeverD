@@ -145,6 +145,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool Completion = Name == "complete" || Name == "complete_all" ||
                           Name == "try_wait_for_completion" ||
                           Name == "completion_done" || isCompletionWait(Name);
+  const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
+                       Name == "__seq_puts" || Name == "seq_putc";
   const bool Packet = Name == "skb_put" || Name == "skb_push" ||
                       Name == "skb_pull" || Name == "skb_trim";
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
@@ -157,8 +159,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "add_wait_queue_priority_exclusive" ||
       Name == "remove_wait_queue";
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !Packet && !Enqueue && !Dequeue &&
-      Name != "skb_unlink" && !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
+      Name != "seq_write" && Name != "skb_unlink" && !RegisterAccess &&
+      !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -294,10 +297,12 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
         DriverPolicy->FirmwareDriversOnly)
       return Return(*DriverPolicy->FirmwareDriversOnly);
   }
+  if (Name == "seq_write")
+    return Return(appendSeqFile(*this, CPU, ABI, Name));
   // These helpers return void. In particular, do not publish a byte count.
-  if (DeviceLog || Name == "___drm_dbg" || Name == "__drm_dev_dbg" ||
-      Name == "seq_printf" || Name == "seq_puts" || Name == "__seq_puts" ||
-      Name == "seq_putc")
+  if (SeqText)
+    return appendSeqFile(*this, CPU, ABI, Name).takeError();
+  if (DeviceLog || Name == "___drm_dbg" || Name == "__drm_dev_dbg")
     return print(CPU, ABI, Name).takeError();
   if (Name == "sscanf")
     return Return(scanKernelInput(*this, CPU, ABI));
@@ -305,7 +310,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "_printk" || Name == "printk" || Name == "snprintf" ||
       Name == "scnprintf" || Name == "sprintf" || Name == "kasprintf" ||
       Name == "devm_kasprintf" || Name == "sysfs_emit" ||
-      Name == "sysfs_emit_at" || Name == "seq_write")
+      Name == "sysfs_emit_at")
     return Return(print(CPU, ABI, Name));
   uint64_t Args[3];
   for (unsigned I = 0; I != 3; ++I) {

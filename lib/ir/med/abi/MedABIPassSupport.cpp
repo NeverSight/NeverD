@@ -1375,12 +1375,21 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
     // proof boundary as spills, before summaries discard incoming arguments.
     // Preserve the outer LOAD occurrence and never fold the mutable IAT.
     if (Address && Image && Image->Arch == Architecture &&
-        Address->Base.Size == Image->getPointerSize() &&
         Value.Size == Image->getPointerSize()) {
+      // n32 uses a sign-extended LW for the object's address as well as
+      // for the callback. A full-width LD would read a different object.
+      const bool WideBase = Address->Base.Size != Value.Size;
+      if (WideBase && (!hasMIPS32BitAddressIn64BitGPR(Architecture) ||
+                       Address->Base.Size != sizeof(uint64_t) ||
+                       Value.Size != sizeof(uint32_t)))
+        return std::nullopt;
       const auto Base =
           resolveMedCallTargetImpl(Block, Before, Address->Base, WorkRemaining,
                                    Architecture, Image, Depth + 1);
       if (!Base || !Base->ThroughSlot || !consumeCallTargetWork(WorkRemaining))
+        return std::nullopt;
+      if (WideBase && (Base->Address > UINT32_MAX ||
+                       Block.Ops[Base->LoadIndex].Output.Size != Value.Size))
         return std::nullopt;
       auto Pointer = readImmutableImagePointer(*Image, Base->Address);
       // A linked ELF image's cell the loader binds to an object of the
@@ -1392,10 +1401,19 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
             Cell != Image->BoundObjectCells.end())
           Pointer = Cell->second;
       if (Pointer) {
-        llvm::APInt Slot(Address->Offset.getBitWidth(), *Pointer, false, true);
+        if (WideBase && *Pointer > UINT32_MAX)
+          return std::nullopt;
+        // Apply the displacement in the GPR before recovering the ELF32
+        // slot. A noncanonical result must not alias a lower address.
+        llvm::APInt Slot(Address->Offset.getBitWidth(),
+                         WideBase ? llvm::SignExtend64<32>(*Pointer) : *Pointer,
+                         false, true);
         Slot += Address->Offset;
-        return MedCallTarget{Slot.getZExtValue(), true, Before,
-                             ConstantAddressProvenance::Address};
+        if (WideBase && !Slot.isSignedIntN(32))
+          return std::nullopt;
+        return MedCallTarget{WideBase ? uint32_t(Slot.getZExtValue())
+                                      : Slot.getZExtValue(),
+                             true, Before, ConstantAddressProvenance::Address};
       }
     }
     return std::nullopt;

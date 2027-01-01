@@ -546,6 +546,8 @@ stays lit as you drag to resize the panes. The current tab shares the
 page background. Its title becomes bolder when the pane has focus.
 In high contrast, a line across the top marks each group's current tab.
 A tab shows its close button while it is current or under the pointer.
+Its cross stays centered as you hover and press. A neutral highlight
+distinguishes it from the red Close button on a window.
 Docking tabs use the same style and close-button dimensions on every
 desktop. When tabs get crowded, long titles keep both ends so you can
 still tell View-A from View-B. Hover over a shortened title to read it
@@ -1744,11 +1746,16 @@ x86 boot kernel, load its uncompressed vmlinux to read BTF.
 Local Types displays up to 256 rows at a time. When the results span
 several pages, the Previous and Next arrows flank the current page and
 page count below the list. You can also type a page number.
-The first row stays in place as you filter. Search, origin filters and
-column sorting apply to the entire library. Following a member's type or
-returning to an earlier selection locates its page automatically. The
-status line shows the match count, the displayed range for paged results
-and any skipped types. Hover for the first available import diagnostic.
+The first row stays in place as you filter. Matched text stands out in
+the name. Use Up, Down, Page Up or Page Down to preview a different
+type without leaving the filter. Keep typing to refine the results or
+press Tab to move into the list. A filter with no matches leaves your
+column widths intact, even when you filter only by origin.
+Search, origin filters and column sorting apply to the entire library.
+Following a member's type or returning to an earlier selection locates
+its page automatically. The status line shows the match count, the range
+for paged results and any skipped types. Hover for the first available
+import diagnostic.
 Toggle the **Type sources and data model** info button to see where the
 program's types came from. These source counts describe the program,
 even when the filter limits the results. Expanding the details leaves
@@ -2105,7 +2112,10 @@ Opening a PE that names a PDB in its CodeView record asks **Load PDB file**, as
 IDA does, before the file loads and whether or not the PDB is on this computer.
 The dialog shows the path the linker recorded and where a copy with the same
 build identity is: at that path, beside the input, or in a directory or symbol
-store of the search path. **Yes** loads that copy; **No** opens the file without
+store of the search path. If the copy is elsewhere, the two paths line
+up for comparison. Hover to read a shortened path in full. The answer
+buttons' accessible descriptions include the full paths.
+**Yes** loads that copy; **No** opens the file without
 the PDB, which the project keeps, so reopening it does not load the PDB either.
 Projects, and files opened with **Load debug information** cleared, are not
 asked. With no matching copy, **Yes** downloads the PDB from the first symbol
@@ -2805,7 +2815,8 @@ functions and strings queries. Each row shows the query name, with its group
 and kind at the other end when space permits. Hover for the full details.
 The list gets focus first, so you can use the arrow keys right away.
 It widens to fit the commands when space permits. Drag the divider to
-choose your own width.
+choose your own width. Results use the workbench code font. Changing
+its size preserves the text selection.
 As the pane narrows, the toolbar shows just the icons, then moves commands
 that no longer fit into its overflow menu. **Import queries…** adds query
 definitions from a versioned JSON file.

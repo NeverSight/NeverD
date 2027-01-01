@@ -33,6 +33,10 @@ namespace neverd {
 
 struct BinaryImage;
 
+/// Whether a load reads the target's complete thread-local stack guard.
+bool isThreadStackGuardWord(Arch Target, NdMemoryAddressSpace Space,
+                            uint64_t Offset, uint16_t Bytes);
+
 /// The values of one function that its stack protector check makes.
 class MedStackGuard {
 public:

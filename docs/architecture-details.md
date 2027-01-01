@@ -7705,6 +7705,13 @@ as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
 
+HighC uses the same thread-word description for a direct ELF stack check.
+When the mismatch path only calls the non-returning library routine
+`__stack_chk_fail`, the C spells that test as `neverd_check_stack_guard`.
+The comparison still reloads the thread word at the check, and the inline
+helper calls the original routine on failure. A separate entry into that
+path or additional work before failure keeps the branch explicit.
+
 A Win32 function that links an exception registration reads the head of the
 thread's list at `fs:[0]` on entry and restores it on exit. A complete
 pointer load or store can leave the link in EAX. The return analysis treats
@@ -26805,6 +26812,11 @@ transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
 the condition. A computation before the test stays inside the loop.
 A trailing branch can become the latch only if no continue bypasses it.
+HighIR checks these boundaries again after a complete ordinary plan consumes
+the jumps. Empty label anchors are not computations. When the last loop in a
+sequence has a terminal exit arm and no break of its own, the arm can follow
+the loop. A continue bound to that loop keeps the arm inside. This also lets
+successive loops appear in sequence instead of inside one another's exits.
 A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces.
 A final conditional continue followed by a break can instead test the
@@ -34629,10 +34641,15 @@ filters, handlers and borrowed accesses. ECX cannot carry a pointer
 into a later use.
 
 The parent may initialize a writable image object with a constant and
-the leaf may store a scalar there. The instruction must identify the
-complete destination by its absolute PE32 address. After a load through
-EAX replaces AL, only that byte is available until the leaf defines
-more bytes. A store of EAX or a return still needs a full scalar.
+the leaf may store a scalar there. The parent may read from a readable
+image object, including the value recorded by the filter. Check the
+absolute PE32 address and permissions for the complete access. This
+establishes that the storage is separate from the private frame. It
+does not establish the value held there or where a loaded pointer leads.
+
+After a load through EAX replaces AL, only that byte is available until
+the leaf defines more bytes. A store of EAX or a return still needs a
+full scalar.
 
 Before activating the first scope, the installer can save the address
 of a local in a separate private word. The body and handlers can reload
@@ -34645,6 +34662,14 @@ to a leaf that reloads the whole pointer. Record the read at the
 filter call. For an access through the pointer, check bounds and
 record the bytes at both possible targets because a fault can occur
 on either side of the store.
+
+A conditional argument can keep the original target. Follow the saved
+EAX to a conditional move with a fresh comparison, or require both
+predecessors of a join to store a complete address in the same private
+word. Allow one reload for the outgoing argument and exclude overlap
+with any other access or outgoing slot. Check the callee with each
+argument list and record the union of their reads and writes. Both
+calls must replace the same pointer with the selected argument.
 
 For an equality test, the other arguments may name one or both distinct
 targets. The leaf can access the object through the compared pointer

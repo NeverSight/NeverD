@@ -172,8 +172,8 @@ Esc      رجوع</translation>
       <translation>Enter تطبيق   Esc إلغاء</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N سطر جديد</translation>
+      <source>%1 New line</source>
+      <translation>%1 سطر جديد</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

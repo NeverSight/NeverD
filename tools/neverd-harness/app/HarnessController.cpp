@@ -662,7 +662,9 @@ QVariantMap HarnessController::selectedObject() const {
 }
 
 QVariantList HarnessController::messages() const {
-  return visibleMessages(activeConversation(), false);
+  return visibleMessages(activeConversation(), WorkbenchClient
+                                                   ? TranscriptView::Workbench
+                                                   : TranscriptView::Main);
 }
 
 bool HarnessController::flush(QString &error) {

@@ -36,7 +36,9 @@ QString passageHandle(const QString &id);
 QString passageSlot(const QString &id, int version);
 QJsonObject passageReference(QJsonObject anchor, const QString &title);
 bool validPassageThreads(const QJsonObject &conversation);
-QVariantList visibleMessages(const QJsonObject &conversation, bool side);
+enum class TranscriptView { Main, Side, Workbench };
+QVariantList visibleMessages(const QJsonObject &conversation,
+                             TranscriptView view);
 struct ConversationInput {
   QString Id, Text, ObjectId, CreatedAt;
   QJsonArray Context;

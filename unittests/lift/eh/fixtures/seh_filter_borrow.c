@@ -47,7 +47,8 @@ __declspec(noinline) Word observe(volatile unsigned *P) {
   return Local;
 }
 
-__declspec(noinline) Word observe_pair(volatile unsigned *P) {
+__declspec(noinline) Word observe_pair(volatile unsigned *P,
+                                       unsigned ReadRecord) {
   volatile Word First = 0x1122334455667788ULL;
   volatile Word Second = 0x99aabbccddeeff00ULL;
   Recorded = 0;
@@ -57,6 +58,8 @@ __declspec(noinline) Word observe_pair(volatile unsigned *P) {
                          (const volatile unsigned char *)&Second)) {
     ((volatile unsigned char *)&First)[2] = 0xa5;
   }
+  if (ReadRecord)
+    return ((Word)Recorded << 32) | (unsigned)First;
   return First;
 }
 
@@ -100,14 +103,16 @@ int main(void) {
   printf("filter %llx\n", observe((volatile unsigned *)16));
   printf("touch %llx\n", borrow(&Value));
   printf("both %llx\n", borrow((volatile unsigned *)16));
-  printf("two %llx\n", observe_pair(&Value));
+  printf("two %llx\n", observe_pair(&Value, 0));
   printf("record %u\n", Recorded);
-  printf("pair %llx\n", observe_pair((volatile unsigned *)16));
+  printf("pair %llx\n", observe_pair((volatile unsigned *)16, 0));
   printf("record %u\n", Recorded);
   printf("copy %llx\n", borrow_pair(&Value));
   printf("record %u\n", Recorded);
   printf("before %llx\n", borrow_pair((volatile unsigned *)16));
   printf("record %u\n", Recorded);
+  printf("read %llx\n", observe_pair(&Value, 1));
+  printf("read fault %llx\n", observe_pair((volatile unsigned *)16, 1));
   return 0;
 }
 

@@ -878,6 +878,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   std::vector<TypeRef> FramePointers;
   std::set<std::string> Names;
   StackAllocationSizeHelper.clear();
+  StackCheckHelper.clear();
   X86DivideErrorHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
@@ -3574,6 +3575,14 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
                                  Opts.Format);
           continue;
         }
+        // Only the library declaration establishes the zero-argument
+        // terminal failure call. An in-unit definition or an analyst's
+        // binding may have different effects.
+        if (Opts.Format == BinaryFormat::ELF && NoReturn &&
+            Name == "__stack_chk_fail" && Symbol == Name &&
+            Identifier == Name && !SegmentedMemoryTypes.empty())
+          StackCheckHelper =
+              GlobalIdentifierAllocator.allocate("neverd_check_stack_guard");
         OS << "extern "
            << c_library::declaration(*Prototype, Declared, Opts.TheArch,
                                      Opts.Format);
@@ -8182,6 +8191,11 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeDarwinThreadLocalHelper();
   writeRegistrationEntryDeclarations(Funcs);
   writeForwardDecls(Funcs, std::move(Called));
+  if (!StackCheckHelper.empty())
+    OS << "static inline void " << StackCheckHelper << "(int intact) {\n"
+       << "    if (!intact)\n"
+       << "        __stack_chk_fail();\n"
+       << "}\n\n";
   writeImageObjects();
   writeGoStaticClosures();
   WindowsConstants.writeBegin(OS);

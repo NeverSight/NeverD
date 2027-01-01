@@ -8357,6 +8357,21 @@ scrub and a leave, including a segment too long for the available room.
 `statusBarKeepsTheFileWithTemporaryMessages` checks the temporary message
 and the file summary separately. Repeat at fractional scale.
 
+Run `tabCloseFollowsThePointer` with `tabCloseIconKeepsItsSizeAndInset`
+in the appearance suite. Compare hover, held and released states, then
+repeat with `-reverse` and fractional scale. Check the *painted* cross
+against its hit area in both a dock and a plain tab bar. In the same suite,
+`pdbPromptAlignsBothLocations` and `pdbPromptFitsThePolishedPathLines`
+check a local match with long paths and a larger reading font.
+
+In `neverd-gui-tests`, `localTypeFilterKeepsFocusWhileBrowsing` covers
+the transition between a match, a miss and the full list, including
+an origin-only search. Pair it with
+`typePickerWaitsForTheCurrentSearchAndRestoresThePreview` and
+`typeLibraryPickerKeepsTheVisibleChoice` to check a palette switch with
+the dialogs already open. In `queryCommandsFitThePane`, zoom with text
+selected and check that only the empty pane announces the hint.
+
 In the Qt appearance suite, `splitterHighlightSpansTheTrack` checks the
 square ends. `splitterHandlesKeepAHairlineInTheirRoom` checks an ordinary
 splitter and a wide gutter in both directions at integer and fractional
@@ -22635,6 +22650,20 @@ The common driver runs once per case through the interface in
 [`SemanticRoundTripFixture.h`](../unittests/semantic/SemanticRoundTripFixture.h).
 Each semantic test executable compiles the driver once from
 [`SemanticRoundTripFixture.cpp`](../unittests/semantic/SemanticRoundTripFixture.cpp).
+An emulator success code alone is not a return. Execution has a 200 million
+instruction budget and a wall deadline (10 seconds by default). The driver
+rejects timeouts and stops away from the designated return address before
+comparing results.
+For caller-visible RAM, set pointer arguments in the fixture data mapping and
+declare `RoundTripTC::Outputs` as disjoint `{argument index, byte offset,
+initial bytes}` ranges. Each execution starts with the same bytes. The object,
+HighC and LLVM-C routes compare final bytes, not the number or width of
+stores. Only on a mismatch does the driver rerun both images to report the
+last committed store covering the first differing byte. It withholds the PC
+if that replay fails or its observed results differ. See the
+[pointer cases](../unittests/semantic/allplatform/memory/AllPlatform_PtrMemRTTests.cpp)
+and `NeverDSemanticFixtureTests`.
+
 With `NEVERD_SEMANTIC_HIGHC=1` in the environment, step 4 decompiles the object
 to C on the HighC route instead and builds that C for the original target at
 `-O2` with `-fno-strict-aliasing`; the run then checks the decompiled C itself
@@ -27889,7 +27918,13 @@ filter takes two addresses and copies a modified byte from one local
 into the other. A call in the protected body copies the same byte before
 an operation that can fault. In both cases the leaf records the byte in
 writable image storage. Compare the whole result and the recorded byte
-after normal returns and faults at all three levels.
+after normal returns and faults at all three levels. The parent also
+returns the record and its local value together. Check the high word
+for zero on success and 207 after the filter has run.
+`X86SEHDisplay.AParentCanReadAScalarFromImageStorage` covers both
+absolute encodings, read-only data and an access ending at the last
+byte. It rejects an unreadable or ambiguous mapping, a crossing read,
+a partial import slot and a dereference through the loaded value.
 Another case reloads a local pointer for a byte store on each path and
 a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
 checks the recorded offsets of the pointer and its target. A partial
@@ -27932,9 +27967,14 @@ overwrite, including a possible two-word return.
 direct comparison after the protected call. It accepts equality with
 either target and checks that only the pointer word is read. It rejects
 an escaping difference and addresses still live on either return path.
-The final run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
+A run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
 returns this decision in the low word and the first object's value
-after the handler in the high word.
+after the handler in the high word. Four more runs select the original
+or second address and cover both normal return and a fault after the
+call. `X86SEHDisplay.AReplacementMayKeepTheOriginalTarget` checks a
+conditional move and a common spill with either predecessor order. It
+requires both sets of byte writes and rejects stale flags, a missing or
+partial definition, an overlapping access and an escaping address.
 
 `X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
 operand order of a memory comparison and a subtraction into ECX. A branch

@@ -173,7 +173,7 @@ bool SideChat::inherit(const QJsonObject &conversation,
   return flush(error);
 }
 QVariantList SideChat::messages() const {
-  return visibleMessages(Conversation, true);
+  return visibleMessages(Conversation, TranscriptView::Side);
 }
 QVariantList SideChat::inheritedMessages() const {
   QVariantList result;

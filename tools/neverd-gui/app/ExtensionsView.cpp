@@ -148,7 +148,6 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
   result_->setMinimumWidth(
       ::neverd::limits::gui_config::kExtensionsViewMinimumPaneWidth);
   result_->setReadOnly(true);
-  result_->setFont(Theme::instance().codeFont());
   splitter->setStretchFactor(1, 1);
   layout->addWidget(splitter);
   // The prompt is not part of the result. Keep the code font and copying
@@ -156,11 +155,21 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
   auto *hint =
       emptyStateLabel(*result_, {}, icon(QStringLiteral("search_text")));
   hint->setObjectName(QStringLiteral("queryResultHint"));
-  hint->setFont(font());
-  hint->show();
-  connect(result_, &QPlainTextEdit::textChanged, hint,
-          [this, hint] { hint->setVisible(result_->document()->isEmpty()); });
-  keepTranslated(*this, [this, splitter, buttonRow, leftLayout, hint] {
+  const auto applyTheme = [this, hint] {
+    result_->setFont(Theme::instance().codeFont());
+    hint->setFont(font());
+  };
+  applyTheme();
+  connect(&Theme::instance(), &Theme::changed, this, applyTheme);
+  const auto showHint = [this, hint] {
+    const bool empty = result_->document()->isEmpty();
+    if (empty)
+      hint->setText(tr("Select a query and choose Run to view its result."));
+    hint->setVisible(empty);
+    result_->setAccessibleDescription(empty ? hint->text() : QString());
+  };
+  connect(result_, &QPlainTextEdit::textChanged, hint, showHint);
+  keepTranslated(*this, [this, splitter, buttonRow, leftLayout, showHint] {
     import_->setText(tr("Import queries…"));
     import_->setIconText(import_->text());
     run_->setText(tr("Run"));
@@ -168,8 +177,7 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     unload_->setToolTip(tr("Remove all queries in the selected group."));
     list_->setToolTip(tr("Run built-in analysis queries or import query "
                          "definitions from a JSON file."));
-    hint->setText(tr("Select a query and choose Run to view its result."));
-    result_->setAccessibleDescription(hint->text());
+    showHint();
     const auto margins = leftLayout->contentsMargins();
     const int contents =
         std::max(list_->sizeHint().width(), buttonRow->measureLabels());

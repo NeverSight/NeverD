@@ -254,6 +254,33 @@ TEST(CImageObjects, RelocatedSlotNamesATargetCDoesNotDeclare) {
       << Source;
 }
 
+TEST(CImageObjects, AReadOnlyPointerKeepsItsRelocatedInitializer) {
+  BinaryImage Img = objectImage();
+  constexpr va_t Cell = RodataVA + 0x70;
+  putPointer(Img.Segments[1].Data, Cell - RodataVA, Counter);
+  Img.Symbols.push_back(dataSymbol("cell", Cell, 8));
+  Img.DataPtrRelocSlots.insert(Cell);
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Read = function("read_address", Word, TextVA);
+  Read.Body = {returnStatement(load(Cell, Word))};
+  const auto Int = NdType::makeInt(4, false);
+  HighFunc Value = function("read_counter", Int, TextVA + 4);
+  Value.Body = {returnStatement(load(Counter, Int))};
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Read, Value}, OS, Options));
+  OS.flush();
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+    return read_counter() != 5 || read_address() != (uintptr_t)&counter;
+}
+)");
+}
+
 TEST(CImageObjects, DereferencingARelocatedCellSizesItsUnnamedInitialTarget) {
   BinaryImage Img = objectImage();
   std::erase_if(Img.Symbols,

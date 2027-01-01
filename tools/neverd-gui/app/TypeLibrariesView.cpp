@@ -350,6 +350,7 @@ void TypeLibrariesView::addLibrary() {
   choices->setSizeAdjustPolicy(
       QAbstractScrollArea::AdjustToContentsOnFirstShow);
   choices->setObjectName(QStringLiteral("typeLibraryChoices"));
+  choices->setProperty("readPanel", true);
   choices->setColumnCount(3);
   choices->setTextElideMode(Qt::ElideMiddle);
   choices->setRootIsDecorated(false);

@@ -103,6 +103,16 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
                branch(row, mode);
            });
     Choices.back().Summary = localStamp(field(row, "createdAt"));
+    if (mode.isEmpty() && !field(row, "text").isEmpty())
+      Choices.back().Details = [this, row] {
+        const auto query = Filter;
+        const int index = Selected;
+        messageDetails(row);
+        Back = [this, query, index] {
+          messagePicker({}, query);
+          Selected = index;
+        };
+      };
     if (field(row, "inputKind") == "steer" && state == "saved")
       Choices.back().Summary +=
           "  ·  " + guiText("ChatTranscript", "Added to the current task");
@@ -118,21 +128,34 @@ void WorkspaceScreen::jumpTo(const QVariantMap &message, qsizetype position,
     const auto &current = Messages.at(i);
     if (current["id"] != id)
       continue;
-    const auto text = plain(current["text"].toString(), true);
-    const auto begin = text.left(position).toUtf8().size();
-    SearchedFor.clear();
-    Located = LocatedPassage{i,
-                             id,
-                             messageRun(i),
-                             begin,
-                             begin + text.mid(position, length).toUtf8().size(),
-                             true};
-    Follow = false;
-    chat();
+    jumpToRow(i, position, length);
     return;
   }
   Feedback = guiText("neverd::harness::HarnessController",
                      "The conversation changed. Preview the branch again.");
+}
+
+void WorkspaceScreen::jumpToRow(qsizetype row, qsizetype position,
+                                qsizetype length) {
+  const auto &current = Messages.at(row);
+  const auto text = plain(current["text"].toString(), true);
+  const auto begin = text.left(position).toUtf8().size();
+  SearchedFor.clear();
+  Located = LocatedPassage{row,
+                           current["id"].toString(),
+                           messageRun(row),
+                           begin,
+                           begin + text.mid(position, length).toUtf8().size(),
+                           true};
+  Follow = false;
+  chat();
+}
+
+void WorkspaceScreen::messageDetails(const QVariantMap &row) {
+  const auto role = field(row, "role");
+  showMessageText(
+      row, speakerLabel(role) + "  ·  " + localStamp(field(row, "createdAt")),
+      field(row, "text"), role == "assistant" ? "markdown" : QString{});
 }
 
 void WorkspaceScreen::messageActions(QVariantMap row) {
@@ -146,12 +169,8 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
          messageSummary(role, inputSummary(row)));
   Back = [this] { messagePicker(); };
   if (!photoOnly) {
-    choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
-      showMessageText(row,
-                      speakerLabel(role) + "  ·  " +
-                          localStamp(field(row, "createdAt")),
-                      text, role == "assistant" ? "markdown" : QString{});
-    });
+    choose(guiText("ExecutionView", "Details"),
+           [this, row] { messageDetails(row); });
     choose(TerminalText::tr("Links and file locations"),
            [this, row] { messageSource(row); });
   }
@@ -168,6 +187,8 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
            [this, run] { execution(run); });
   }
   replyActions(row);
+  if (!isSide() && Client.supportsPassageThreads())
+    followUpEntry(QJsonObject::fromVariantMap(row));
   for (const auto &item : context) {
     const auto value = item.toMap();
     if (photoOnly && !Selected && field(value, "kind") == "image")
@@ -187,6 +208,9 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
     });
     choose(guiText("SelectionActions", "Quote"),
            [this, row] { quoteSelection(row); });
+    if (canAskSeparately(row))
+      choose(guiText("SelectionActions", "Ask separately"),
+             [this, row, text] { askSeparately(row, 0, text); });
     choose(guiText("ChatTranscript", "Copy"), [this, text] { copyText(text); });
     if (reply) {
       int index = 0;

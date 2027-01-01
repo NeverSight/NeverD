@@ -29,6 +29,7 @@
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
+#include "neverd/ir/med/MedStackGuard.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
@@ -3189,6 +3190,60 @@ static bool loopHeaderInBody(const HighStmt &Loop) {
   return Found;
 }
 
+bool HighCWriter::tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
+                                     int Indent) {
+  const auto &Test = Stmts[I];
+  if (Test.Kind != StmtKind::If || !Test.Cond || Test.Body.size() != 1 ||
+      Test.Cond->Kind != ExprKind::BinOp || Test.Cond->Operands.size() != 2 ||
+      GoLowered || !ItaniumInvokes.empty() || InCxxCleanupBody)
+    return false;
+  // Either the taken edge fails, or the taken edge returns and the
+  // fallthrough fails. Do not move work from either edge across the check.
+  const bool SuccessFirst = Test.Cond->Op == NdOp::INT_EQUAL;
+  const auto &Taken = Test.Body.front();
+  if (SuccessFirst) {
+    if (I + 1 == Stmts.size() || Taken.Kind != StmtKind::Return ||
+        !Taken.CxxContinuationReturnTargets.empty() ||
+        isLabelAddress(Taken.Addr) || stmtHiddenFromC(Taken))
+      return false;
+  } else if (Test.Cond->Op != NdOp::INT_NOTEQUAL)
+    return false;
+  const auto &Fail = SuccessFirst ? Stmts[I + 1] : Taken;
+  const auto *Call = stmtCallExpr(Fail);
+  if (!Call || !isNoreturnCallExpr(*Call) || Call->IsIndirectCall ||
+      Call->CallTarget != "__stack_chk_fail" || Call->SourceCallHint ||
+      !Call->Operands.empty() || isLabelAddress(Fail.Addr) ||
+      stmtHiddenFromC(Fail) ||
+      (Fail.Kind == StmtKind::Assign &&
+       (!Fail.Dst || Fail.Dst->Kind != ExprKind::Var)))
+    return false;
+  const auto ReadsGuard = [&](const ExprPtr &E) {
+    if (!E || E->Kind != ExprKind::Load || !E->Type ||
+        E->Operands.size() != 1 || !E->Operands[0])
+      return false;
+    const auto Offset = constAddress(*E->Operands[0]);
+    return Offset && isThreadStackGuardWord(Opts.TheArch, E->MemoryAddressSpace,
+                                            *Offset, E->Type->Size);
+  };
+  if (!llvm::any_of(Test.Cond->Operands, ReadsGuard))
+    return false;
+
+  // Keep the reload in the predicate, in place and evaluated once. The
+  // failure call and the comparison retain separate source positions.
+  writeMappedStmt(Test, [&] {
+    emitIndent(Indent);
+    writeMappedStmt(Fail, [&] { OS << StackCheckHelper; });
+    OS << "("
+       << (SuccessFirst ? condStr(*Test.Cond) : invertCondStr(*Test.Cond))
+       << ");\n";
+  });
+  if (SuccessFirst) {
+    writeStmt(Taken, Indent);
+    ++I;
+  }
+  return true;
+}
+
 void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                              size_t End, size_t First) {
   llvm::SaveAndRestore<const HighStmt *> Observation(EmittingStmt, nullptr);
@@ -3742,6 +3797,11 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     }
     if (stmtHiddenFromC(S))
       continue;
+    if (!StackCheckHelper.empty() &&
+        tryWriteStackCheck(llvm::ArrayRef(Stmts).take_front(End), I, Indent)) {
+      AfterNoReturn = Closed = &Stmts[I] != &S;
+      continue;
+    }
     if (InCxxCleanupBody && S.Kind == StmtKind::Return)
       continue;
     if (InCxxCleanupBody && S.Kind == StmtKind::Assign && S.Dst && S.Val &&

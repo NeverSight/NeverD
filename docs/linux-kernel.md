@@ -1901,7 +1901,7 @@ serve individual calls and do not register a host or guest sysfs tree.
 ### Write a seq_file record
 
 A driver can append to an existing `struct seq_file`. Bind
-`X64-seq-O2.ko` or `AArch64-seq-O2.ko` as `demo`. This probe returns
+`I386-seq-O2.ko`, `X64-seq-O2.ko` or `AArch64-seq-O2.ko` as `demo`. This probe returns
 zero after checking the data, overflow marker and both string entry points.
 
 ```json
@@ -1915,11 +1915,20 @@ zero after checking the data, overflow marker and both string entry points.
 }
 ```
 
-The first four little-endian 64-bit fields are `buf`, `size`, `from` and
-`count`. A caller supplies the structure and buffer in guest RAM. The
+The [first four fields](https://github.com/torvalds/linux/blob/v6.1/include/linux/seq_file.h#L17-L24)
+are `buf`, `size`, `from` and `count`. Each is one little-endian guest word.
+The count begins at byte 12 on i386 and byte 24 on x86-64 and arm64.
+On i386 the fixed-argument writers take `regparm(3)` arguments, while
+`seq_printf` reads all arguments from the stack, including the two words
+of each `long long`.
+
+A caller supplies the structure and buffer in guest RAM. The
 [Linux writer helpers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c)
 append at `buf + count` and leave `from` alone. The caller can detect
-overflow by comparing `count` to `size`.
+overflow by comparing `count` to `size`. To pass a buffer in a nested
+invocation, put a [pointer at offset zero](#initialize-pointers-in-guest-structures)
+of the structure. Provide enough storage for all fields that the callback
+reads, including `private` when applicable.
 
 | Helper | When the record does not fit |
 |---|---|
@@ -7522,6 +7531,23 @@ covers zero lengths, unaligned ranges, large zero fills, overlap in both
 directions and unequal unsigned bytes. It compares the entire guest buffer
 including the untouched ends, checks returned pointers and tests only the
 sign of the comparison result. `memory_ops` gives the call count by symbol.
+
+Use `--seq-file` with `--backend` to call the image's
+[`seq_file` writers](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c).
+The image must provide `seq_putc`, `seq_write` and at least one of `seq_puts`
+or [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121).
+The verifier checks each available spelling. It compares the entire
+structure prefix, destination, source and guard bytes across empty, full,
+exact-fit and short buffers. A character can occupy the final byte.
+A binary write needs one extra byte of room, or it returns −1 and sets
+the overflow marker without copying data. The `seq_file` result lists
+the number of calls per writer. The same cases cover
+[module imports](#write-a-seq_file-record) on i386, x86-64 and arm64.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --seq-file /images/kernel
+```
 
 Use `--calendar` with `--backend` to call the kernel's
 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)

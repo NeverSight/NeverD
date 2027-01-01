@@ -12084,12 +12084,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           // value is the address the backing's initializer spells, not the
           // number the file holds.
           const uint16_t Size = E.Type ? E.Type->Size : 0;
-          const uint32_t PointerBytes = Opts.Image->getPointerSize();
-          const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
-          if (E.MemoryOrdering == NdMemoryOrdering::None &&
-              !hasRelocationProvenanceIn(*Opts.Image,
-                                         *VA >= Reach ? *VA - Reach : 0,
-                                         *VA + Size, SharedRelocations))
+          if (E.MemoryOrdering == NdMemoryOrdering::None)
             if (const auto Imm = foldReadonlyScalar(*VA, Size)) {
               if (const auto Float = floatConstantText(*Imm, E.Type))
                 return *Float;
@@ -13088,6 +13083,15 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
       !Opts.Image->readOnlyAfterRelocations(Addr, Size))
     return std::nullopt;
   if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
+    return std::nullopt;
+  // A relocated word holds the address in its initializer, including when
+  // an individual declaration owns the word. A partial read can overlap
+  // a relocation that begins before the read.
+  const uint32_t PointerBytes = Opts.Image->getPointerSize();
+  const va_t Reach = (PointerBytes ? PointerBytes : sizeof(va_t)) - 1;
+  if (Size > InvalidVA - Addr ||
+      hasRelocationProvenanceIn(*Opts.Image, Addr >= Reach ? Addr - Reach : 0,
+                                Addr + Size, SharedRelocations))
     return std::nullopt;
   const uint8_t *Bytes = Opts.Image->readVA(Addr, Size);
   if (!Bytes)

@@ -82,6 +82,13 @@ guardOperands(const MedOp *Test,
 }
 } // namespace
 
+bool isThreadStackGuardWord(Arch Target, NdMemoryAddressSpace Space,
+                            uint64_t Offset, uint16_t Bytes) {
+  const auto Slot = guardSlotOf(Target);
+  return Slot && Slot->Space == Space && Slot->Offset == Offset &&
+         Slot->Bytes == Bytes;
+}
+
 MedStackGuard::MedStackGuard(const MedFunc &Func, Arch Target) {
   collectThreadGuard(Func, Target);
 }

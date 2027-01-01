@@ -33,8 +33,8 @@ HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function);
 /// guard chain. No other entry may target the nested arms.
 bool flattenHighReturnGuards(HighFunc &Function, bool Deep);
 
-/// Place leading or trailing break tests at the loop boundary once
-/// no other edge can enter the test or its child.
+/// Place leading or trailing exits at the loop boundary once no other edge
+/// can enter the test or its child. A sole terminal exit may follow the loop.
 bool recoverHighLoopTests(HighFunc &Function,
                           const MovingBranchObserver &BeforeMove);
 

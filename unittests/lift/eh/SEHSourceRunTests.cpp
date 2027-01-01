@@ -397,7 +397,7 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
          "touch 1122330b55668b88\nboth 118e334455a58b88\n"
          "two 1122330b55667788\nrecord 0\npair 11cf334455a57788\nrecord 207\n"
          "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
-         "207",
+         "207\nread 55667788\nread fault cf55a57788",
          Level,
          Machine::X86});
   }
@@ -406,18 +406,21 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
 TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"seh_replaced_pointer.c"},
-                                "normal 5566cd88112233ab\nbefore "
-                                "5566778811a53344\nafter 55a57788112233ab\n"
-                                "filtered cd000000ab\nfirst 55667788e1a53344\n"
-                                "second a5a57788000000ab\n"
-                                "compare 5566778811a53344\nchosen 0\n"
-                                "compare 5566778800a500ab\nchosen 1\n"
-                                "select normal ab00000001\n"
-                                "select before 11a5334400000000\n"
-                                "select after a500ab00000001",
-                                Level,
-                                Machine::X86});
+    expectExportsRunAsOriginal(
+        {{"seh_replaced_pointer.c"},
+         "normal 5566cd88112233ab\nbefore "
+         "5566778811a53344\nafter 55a57788112233ab\n"
+         "filtered cd000000ab\nfirst 55667788e1a53344\n"
+         "second a5a57788000000ab\n"
+         "compare 5566778811a53344\nchosen 0\n"
+         "compare 5566778800a500ab\nchosen 1\n"
+         "select normal ab00000001\n"
+         "select before 11a5334400000000\n"
+         "select after a500ab00000001\n"
+         "same 556677881122cd44\nnext 5566cd8811223344\n"
+         "same fault 5566778811a53344\nnext fault 55a5778811223344",
+         Level,
+         Machine::X86});
   }
 }
 

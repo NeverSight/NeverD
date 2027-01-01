@@ -79,7 +79,11 @@ def exercise(tui, cli, root, server):
         assert "依据 [1] and [12]." in screen and "nd-evidence://" not in screen, screen
         assert "instruction." in screen and "\ufffd" not in screen, screen
         view.write(b"Keep this text")
-        view.expect("Keep this text", "Marker 47")
+        view.expect("Keep this text", "Marker 47", "Ctrl-T Conversation map")
+        click(view, "Ctrl-T Conversation map")
+        view.expect("Conversation map", "unchanged draft", "[12]", "Enter", absent=("F4 Evidence",))
+        click(view, "Esc")
+        view.expect("Keep this text", "Marker 47", "F4 Evidence")
         # A drag to a different reference must not open either one.
         view.write(mouse(point(view, "[1]")) + mouse(point(view, "[12]"), release=True))
         view.write(b"!")

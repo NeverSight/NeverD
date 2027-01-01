@@ -415,6 +415,15 @@ llvm::Error loadELF(const llvm::object::ELFObjectFile<ELFT> &Obj,
     if (!IsRelocatable)
       elf_loader::recordBoundFunctionImports(Img);
   }
+  // MIPS classifies retained data pointers while processing its GOT.
+  if (isMIPS(Img.Arch)) {
+    if (auto Error =
+            elf_loader::detail::collectMIPSDynamicGOT(ELF, Tables, Img))
+      return Error;
+    if (auto Error = elf_loader::detail::collectMIPSProcedures(ELF, Sections,
+                                                               ShStrTab, Img))
+      return Error;
+  }
   // The slots bound to the image's own objects, which a call through an
   // exported function pointer loads the pointer's address from.
   if (!IsRelocatable)
@@ -428,14 +437,6 @@ llvm::Error loadELF(const llvm::object::ELFObjectFile<ELFT> &Obj,
   if (isPowerPC64(Img.Arch))
     if (auto E = elf_loader::readPPC64Linkage(Img, Linkage))
       return E;
-  if (isMIPS(Img.Arch)) {
-    if (auto Error =
-            elf_loader::detail::collectMIPSDynamicGOT(ELF, Tables, Img))
-      return Error;
-    if (auto Error = elf_loader::detail::collectMIPSProcedures(ELF, Sections,
-                                                               ShStrTab, Img))
-      return Error;
-  }
   elf_loader::collectMIPSInstructionRelocations(Img);
 
   Progress.check();

@@ -599,7 +599,7 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 
 ### 写入 seq_file 记录
 
-驱动可向来宾内存中的 `struct seq_file` 追加输出。将 `X64-seq-O2.ko` 或 `AArch64-seq-O2.ko` 绑定为 `demo`。下例校验记录、溢出标记和两个字符串入口，成功时返回零。
+驱动可向来宾内存中的 `struct seq_file` 追加输出。将 `I386-seq-O2.ko`、`X64-seq-O2.ko` 或 `AArch64-seq-O2.ko` 绑定为 `demo`。下例校验记录、溢出标记和两个字符串入口，成功时返回零。
 
 ```json
 {
@@ -612,7 +612,9 @@ i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF �
 }
 ```
 
-结构的前四个 64 位小端字段依次为 `buf`、`size`、`from`、`count`。调用者提供结构和缓冲区。[Linux 写入接口](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c) 从 `buf + count` 开始写，保留 `from`。当 `count` 等于 `size` 时，调用者可检测到溢出。
+[结构的前四个字段](https://github.com/torvalds/linux/blob/v6.1/include/linux/seq_file.h#L17-L24)依次为 `buf`、`size`、`from`、`count`，各占一个小端来宾机器字。i386 的 `count` 位于字节偏移 12，x86-64 和 arm64 位于 24。i386 固定参数写入接口使用 `regparm(3)`，`seq_printf` 从栈读取所有参数，每个 `long long` 占两个字。
+
+调用者提供结构和缓冲区。嵌套调用时可以在结构偏移 0 处设置指向缓冲区的指针，按回调实际读取的字段（例如 `private`）预留足够空间。[Linux 写入接口](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c) 从 `buf + count` 开始写，保留 `from`。当 `count` 等于 `size` 时，调用者可检测到溢出。
 
 - `seq_write` 成功返回零。剩余空间不足时不写入数据，标记溢出并返回 −1。
 - `seq_puts` 和 `__seq_puts` 成功时复制正文，不含结束符。空间不足时不写入任何字节并标记溢出。
@@ -4484,6 +4486,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 同时指定 `--backend` 和 `--edge-cases`，脚本会额外调用来宾的 `int_sqrt` 19 次，逐项与 Python 的 `math.isqrt` 核对。用例覆盖零、完全平方数及其相邻值、符号位两侧和无符号最大值。i386 按 32 位字长验证，x86-64 和 arm64 按 64 位验证。`sqrt_cases` 只统计这些额外调用。
 
 同时指定 `--backend` 和 `--memory-ops`，脚本会调用镜像中的 `memset`、`memcpy`、`memmove` 和 `memcmp`。四个符号都必须能解析。检查覆盖零长度、未对齐地址、大块清零、两个方向的重叠移动和无符号字节比较。脚本核对整个缓冲区及两端未写入区域，检查返回指针和比较结果的符号。`memory_ops` 按函数给出调用次数。
+
+同时指定 `--backend` 和 `--seq-file`，脚本会调用镜像中的 [`seq_file` 写入函数](https://github.com/torvalds/linux/blob/v6.1/fs/seq_file.c)。镜像必须能解析 `seq_putc` 和 `seq_write`，还需能解析 `seq_puts` 或 [`__seq_puts`](https://github.com/torvalds/linux/blob/v6.12/include/linux/seq_file.h#L110-L121) 中的至少一个。两个字符串入口都存在时会分别测试。脚本逐字节比对结构前缀、输入、输出和两侧的保护字节，覆盖空缓冲区、已满、恰好写满以及空间不足的情况。字符可占用最后一个字节。二进制写入必须多留一个字节，否则返回 −1 并标记溢出，不复制数据。`seq_file` 结果按函数列出调用次数。同一组输入也用于 i386、x86-64、arm64 模块导入测试。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --seq-file /images/kernel
+```
 
 同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。
 

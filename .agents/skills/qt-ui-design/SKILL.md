@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.167"
+  version: "1.168"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Highlight the entire active workbench divider. Separate focus from selection and keep each command group with its feedback."
+  changelog: "Center tab crosses in their hit areas. Keep filters usable through a miss, and file paths and type evidence readable when the theme changes."
 ---
 # Qt UI Design
 

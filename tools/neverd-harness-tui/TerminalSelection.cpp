@@ -170,6 +170,9 @@ void WorkspaceScreen::passageAction(const Event &event) {
   };
   if (event == Event::CtrlY) {
     copyText(quote, resume);
+  } else if (event == Event::F5) {
+    if (canAskSeparately(source.Message))
+      askSeparately(source.Message, source.Offset + start, quote);
   } else if (event == Event::CtrlB) {
     if (!isSide())
       askInSideChat(quote, resume);
@@ -258,7 +261,7 @@ bool WorkspaceScreen::handlePassage(const Event &event) {
       readerSearch();
     return true;
   }
-  if (event == Event::Return || event == Event::CtrlB ||
+  if (event == Event::Return || event == Event::CtrlB || event == Event::F5 ||
       event == Event::CtrlY) {
     if (Client.connected() && !Mark->Dragging)
       passageAction(event);

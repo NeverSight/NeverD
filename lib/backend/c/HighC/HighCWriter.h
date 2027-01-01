@@ -532,6 +532,10 @@ public:
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
+  /// A comparison against the thread guard with just the library failure
+  /// call on mismatch. Consume the following call when success returns.
+  bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
+                          int Indent);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
@@ -2328,6 +2332,8 @@ public:
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.
   std::string StackAllocationSizeHelper;
+  /// The check for an external, non-returning __stack_chk_fail.
+  std::string StackCheckHelper;
   /// The bytes a plain access of the C memory type \p Type copies inline: 0
   /// for its whole object, the value's bytes for a bit-precise integer
   /// narrower than its storage on a little-endian target, none when only
