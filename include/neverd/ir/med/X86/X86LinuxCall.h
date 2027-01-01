@@ -319,6 +319,13 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
 void bindI386LinuxReadCursors(const BinaryImage &Image, const LowFunc &Low,
                               MedFunc &Func, llvm::function_ref<int()> NewId);
 
+/// Revisit a literal transfer when i386 regparm recovery supplied the
+/// operands after lowering. The calls have already passed the argument
+/// order check; insertion keeps their operation indices current.
+void bindI386LinuxLiteralSlices(
+    const BinaryImage &Image, const LowFunc &Low, MedFunc &Func,
+    llvm::ArrayRef<std::pair<MedBlock *, MedCallInfo *>> Calls);
+
 /// Keep a passed one-past operand in its array when this direct call's
 /// original fields and its callee's forward walk identify the same range.
 void bindX86LinuxCursorArguments(

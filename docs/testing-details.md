@@ -10105,6 +10105,11 @@ Test full and short transfers to the same reader on i386 and amd64.
 Place another string at the end of the source. Check the short arm for
 zero, intermediate and complete lengths after moving the data. Alter
 either relocation, length or terminator to reject an unproved pairing.
+Select the reader as well as omitting it. A subtraction from a different
+register or a two-argument reader must not acquire the literal. For i386
+verify that each recovered call still indexes its own CALL after inserting
+the count difference. For segmented counters, count the alternating loads
+and stores in the generated function, not definitions in compiler guards.
 For a sparse flag-name table, test both the populated entries and an
 interior null slot. Pass its base through a register and read the
 strings in the callee; the bytes of the pointer array itself can look

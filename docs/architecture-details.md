@@ -23973,6 +23973,11 @@ both linked fields and the terminating byte. On i386 the second field
 can name the byte after that terminator; move the count difference to
 the index in MedIR so a neighboring string cannot own the subtraction.
 On amd64 keep the sign extension of the 32-bit difference.
+For a local i386 call with only the target present during lowering, wait
+for ABI recovery to establish the three register operands. Apply the same
+field and value checks to those operands before recording any operation
+pointers. Inserting the count difference shifts the call's operation
+index, not its arguments or any call in another block.
 
 A pooled one-character string may end just before another literal. Its
 first two bytes alone do not decide between a byte string and a wide

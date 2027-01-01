@@ -90,6 +90,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedConstantDivision.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
@@ -2206,10 +2207,11 @@ void bindRetainedCursorBounds(MedFunc &F, MedBlock &Header, const LowFunc &Low,
 // The short arm of a copy can use the end of a literal, even where
 // a second literal starts. Match a complete transfer to the same callee
 // and the same length operand in the address and the partial transfer.
-void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
-                             const BinaryImage &Image,
-                             llvm::DenseMap<va_t, const LowBlock *> &ByAddress,
-                             llvm::function_ref<int()> NewId) {
+void bindLinkedLiteralSlices(
+    MedFunc &Func, const LowFunc &Low, const BinaryImage &Image,
+    llvm::DenseMap<va_t, const LowBlock *> &ByAddress,
+    llvm::function_ref<int()> NewId,
+    llvm::ArrayRef<std::pair<MedBlock *, MedCallInfo *>> Recovered = {}) {
   const auto *Sites = Image.X86LinuxSites.get();
   if (!Sites || Sites->CodeRelocations.empty() || Image.IsRelocatable ||
       !Image.LoadsAtLinkAddress)
@@ -2226,6 +2228,7 @@ void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
   struct Slice {
     MedBlock *Block;
     size_t Call;
+    const MedCallInfo *Info;
   };
   llvm::SmallVector<Slice, 4> Slices;
   const auto Original = [&](const MedBlock &B) {
@@ -2234,43 +2237,60 @@ void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
         ByAddress.try_emplace(Block.StartAddr, &Block);
     return ByAddress.lookup(B.StartAddr);
   };
-  for (auto &B : Func.Blocks)
-    for (const auto &[Index, Op] : llvm::enumerate(B.Ops)) {
-      if (Op.Dead || Op.Opcode != NdOp::CALL || Op.IsTailCall ||
-          Op.NumInputs != 4 || !Op.Inputs[0].isConst() ||
-          Op.Inputs[2].Size != Word)
-        continue;
-      const auto &Source = Op.Inputs[2];
-      const auto &Count = Op.Inputs[3];
-      if (!Source.isConst()) {
-        if (Source.Kind == MedVar::Reg && Source.RegOff == SourceReg.Offset &&
-            !Count.isConst() && Count.Size == 4)
-          Slices.push_back({&B, Index});
-        continue;
-      }
-      if (!Count.isConst() || Count.ConstVal < 2 ||
-          Count.ConstVal > limits::kMaxStringScanLen ||
-          !Image.isDataAddress(Source.ConstVal))
-        continue;
-      const auto *Block = Original(B);
-      if (!Block)
-        continue;
-      if (const auto *Mov = cursorInitializer(
-              *Block, SourceReg, Source.ConstVal, Image, Op.Addr)) {
-        const auto Key =
-            Wide ? Source.ConstVal : Source.ConstVal + Count.ConstVal;
-        Whole.try_emplace(std::make_pair(Op.Inputs[0].ConstVal, Key),
-                          Full{Mov, Source.ConstVal, Count.ConstVal});
-      }
+  const auto Collect = [&](MedBlock &B, size_t Index, const MedCallInfo *CI) {
+    const auto &Op = B.Ops[Index];
+    if (Op.Dead || Op.Opcode != NdOp::CALL || Op.IsTailCall ||
+        Op.NumInputs != (CI ? 1 : 4) || !Op.Inputs[0].isConst())
+      return;
+    // Never infer the arity from the setup moves. Accept the late form
+    // only when the call really consumes all three regparm words.
+    if (CI && (CI->Args.size() != 3 || CI->IntegerRegisterArgCount != 3 ||
+               CI->ArgumentsFromPrototype || CI->SourceCalleeType ||
+               Op.ExactArguments || Op.SourceCallHint ||
+               Op.Inputs[0].ConstVal != CI->TargetAddr))
+      return;
+    const auto &Source = CI ? CI->Args[1] : Op.Inputs[2];
+    const auto &Count = CI ? CI->Args[2] : Op.Inputs[3];
+    if (Source.Size != Word)
+      return;
+    if (!Source.isConst()) {
+      if (Source.Kind == MedVar::Reg && Source.RegOff == SourceReg.Offset &&
+          !Count.isConst() && Count.Size == 4)
+        Slices.push_back({&B, Index, CI});
+      return;
     }
+    if (!Count.isConst() || Count.ConstVal < 2 ||
+        Count.ConstVal > limits::kMaxStringScanLen ||
+        !Image.isDataAddress(Source.ConstVal))
+      return;
+    const auto *Block = Original(B);
+    if (!Block)
+      return;
+    if (const auto *Mov = cursorInitializer(*Block, SourceReg, Source.ConstVal,
+                                            Image, Op.Addr)) {
+      const auto Key =
+          Wide ? Source.ConstVal : Source.ConstVal + Count.ConstVal;
+      Whole.try_emplace(std::make_pair(Op.Inputs[0].ConstVal, Key),
+                        Full{Mov, Source.ConstVal, Count.ConstVal});
+    }
+  };
+  if (Recovered.empty()) {
+    for (auto &B : Func.Blocks)
+      for (size_t I = 0; I < B.Ops.size(); ++I)
+        Collect(B, I, nullptr);
+  } else {
+    for (const auto &[B, CI] : Recovered)
+      Collect(*B, CI->OpIdx, CI);
+  }
   if (Whole.empty())
     return;
   // Inserting an offset calculation leaves earlier call indices intact.
   for (const auto &S : llvm::reverse(Slices)) {
     auto &B = *S.Block;
-    const auto &Call = B.Ops[S.Call];
-    const auto &Count = Call.Inputs[3];
-    auto *Sum = localDefinition(B, Call.Inputs[2]);
+    const auto *CI = S.Info;
+    const auto &Call = B.Ops[CI ? CI->OpIdx : S.Call];
+    const auto &Count = CI ? CI->Args[2] : Call.Inputs[3];
+    auto *Sum = localDefinition(B, CI ? CI->Args[1] : Call.Inputs[2]);
     if (!Sum || Sum->OriginSeq < 0 ||
         Sum->Opcode != (Wide ? NdOp::INT_ADD : NdOp::INT_SUB))
       continue;
@@ -2343,7 +2363,12 @@ void bindLinkedLiteralSlices(MedFunc &Func, const LowFunc &Low,
     Sum->Opcode = NdOp::INT_ADD;
     Sum->Inputs[0] = Bias.Output;
     Sum->Inputs[1] = Address;
-    B.Ops.insert(B.Ops.begin() + (Sum - B.Ops.data()), std::move(Bias));
+    const auto AtSum = Sum - B.Ops.data();
+    B.Ops.insert(B.Ops.begin() + AtSum, std::move(Bias));
+    if (CI)
+      for (auto &Site : Func.CallInfos)
+        if (Site.BlockId == B.Id && Site.OpIdx >= AtSum)
+          ++Site.OpIdx;
   }
 }
 
@@ -3013,6 +3038,23 @@ static bool walksArgumentRange(const MedFunc &F, const MedVar &First,
     return loadsCursorElement(*Header, P.Output, Step);
   }
   return false;
+}
+
+void bindI386LinuxLiteralSlices(
+    const BinaryImage &Image, const LowFunc &Low, MedFunc &Func,
+    llvm::ArrayRef<std::pair<MedBlock *, MedCallInfo *>> Calls) {
+  if (Calls.size() < 2 || Image.functionHasBytePatch(Func.Entry))
+    return;
+  llvm::DenseMap<va_t, const LowBlock *> ByAddress;
+  int Next = -1;
+  bindLinkedLiteralSlices(
+      Func, Low, Image, ByAddress,
+      [&] {
+        if (Next < 0)
+          Next = med_calling_conv_detail::nextValueId(Func);
+        return Next++;
+      },
+      Calls);
 }
 
 void bindX86LinuxCursorArguments(

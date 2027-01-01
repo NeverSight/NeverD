@@ -5498,9 +5498,17 @@ TEST(X86LinuxKernelSource, SegmentedCounterRetainsBothUpdates) {
                                  "__attribute__((address_space(257)))"),
                   2u)
             << C.str();
-        EXPECT_EQ(
-            C.count(Wide ? "neverd_mem_store_gs_" : "neverd_mem_store_fs_"), 3u)
-            << C.str();
+        // The preamble may provide several implementations of each
+        // helper. Check only the two read/modify/write cycles in the body.
+        const auto Body = C.rsplit("virtualization_test(").second;
+        const auto *Load = Wide ? "neverd_mem_load_gs_" : "neverd_mem_load_fs_";
+        const auto *Store =
+            Wide ? "neverd_mem_store_gs_" : "neverd_mem_store_fs_";
+        ASSERT_EQ(Body.count(Load), 2u) << C.str();
+        ASSERT_EQ(Body.count(Store), 2u) << C.str();
+        EXPECT_LT(Body.find(Load), Body.find(Store)) << C.str();
+        EXPECT_LT(Body.find(Store), Body.rfind(Load)) << C.str();
+        EXPECT_LT(Body.rfind(Load), Body.rfind(Store)) << C.str();
       } else {
         EXPECT_GE(C.count(Wide ? "%%gs:" : "%%fs:"), 2u) << C.str();
       }
@@ -26412,6 +26420,9 @@ static RelocationEntry linkedRodataSlot(BinaryImage &I, unsigned Slot,
 TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
   enum Case {
     Valid,
+    SelectedReader,
+    OtherCount,
+    TwoInputs,
     NoBase,
     NoSuffix,
     WrongOwner,
@@ -26422,8 +26433,9 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
     Mutable
   };
   for (Arch A : {Arch::X86, Arch::X64})
-    for (auto K : {Valid, NoBase, NoSuffix, WrongOwner, WrongType, OtherLength,
-                   BrokenText, Patch, Mutable}) {
+    for (auto K :
+         {Valid, SelectedReader, OtherCount, TwoInputs, NoBase, NoSuffix,
+          WrongOwner, WrongType, OtherLength, BrokenText, Patch, Mutable}) {
       SCOPED_TRACE(A == Arch::X86 ? "i386" : "amd64");
       SCOPED_TRACE(K);
       const bool Wide = A == Arch::X64;
@@ -26443,24 +26455,30 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
       const auto Call = Code.size();
       Append({0xe8, 0, 0, 0, 0, 0xc3});
       Code[4] = Code.size() - 5;
+      // OtherCount subtracts EBX instead of the count passed to the reader.
       if (Wide)
-        Append({0xbe, 4, 0, 0, 0, 0x29, 0xd6, 0x48, 0x63, 0xf6});
+        Append({0xbe, 4, 0, 0, 0, 0x29, uint8_t(K == OtherCount ? 0xde : 0xd6),
+                0x48, 0x63, 0xf6});
       Append(Wide ? CodeBytes{0x48, 0x81, 0xc6} : CodeBytes{0xba});
       const auto Partial = Code.size();
       Append({uint8_t(Wide ? 0x10 : 0x14), 0x20, 0, 0});
       if (!Wide)
-        Append({0x29, 0xca}); // sub edx, ecx
+        Append({0x29, uint8_t(K == OtherCount ? 0xda : 0xca)});
       const auto ShortCall = Code.size();
       Append({0xe8, 0, 0, 0, 0, 0xc3});
       const auto Reader = Code.size();
-      Append(Wide ? CodeBytes{0x0f, 0xb6, 0x06, 0x01, 0xf8, 0x01, 0xd0, 0xc3}
-                  : CodeBytes{0x0f, 0xb6, 0x12, 0x01, 0xd0, 0x01, 0xc8, 0xc3});
+      Append(Wide ? CodeBytes{0x0f, 0xb6, 0x06, 0x01, 0xf8}
+                  : CodeBytes{0x0f, 0xb6, 0x12, 0x01, 0xd0});
+      if (K != TwoInputs)
+        Append({0x01, uint8_t(Wide ? 0xd0 : 0xc8)});
+      Append({0xc3});
+      const auto ReaderSize = Code.size() - Reader;
       for (const auto At : {Call, ShortCall})
         llvm::support::endian::write32le(Code.data() + At + 1, Reader - At - 5);
       auto I = linkedSiteImage(A, std::move(Code), ".rodata", 48);
       I.LoadsAtLinkAddress = true;
       I.Symbols.front().Size = Reader;
-      I.addSymbol("read_window", Entry + Reader, 8, true).Origin =
+      I.addSymbol("read_window", Entry + Reader, ReaderSize, true).Origin =
           NameOrigin::Stated;
       constexpr auto Text = SiteTable + 16;
       if (K != Mutable) {
@@ -26503,20 +26521,38 @@ TEST(X86LinuxKernelSource, ShortCopiesTakeTheSuffixOfTheLinkedLiteral) {
       }
       readX86LinuxPatchSites(I);
       ASSERT_TRUE(I.X86LinuxSites);
-      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-        bool Anchored = false;
-        for (const auto &B : F.Blocks)
-          for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
-                Op.Addr > Entry + Call && Op.Addr < Entry + ShortCall &&
-                Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Text &&
-                Op.Inputs[1].Provenance ==
-                    ConstantAddressProvenance::DataAddress)
-              Anchored = true;
-        EXPECT_EQ(Anchored, K == Valid) << C.str();
-        if (K == Valid)
-          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
-      });
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            bool Anchored = false;
+            for (const auto &B : F.Blocks)
+              for (const auto &Op : B.Ops)
+                if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+                    Op.Addr > Entry + Call && Op.Addr < Entry + ShortCall &&
+                    Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Text &&
+                    Op.Inputs[1].Provenance ==
+                        ConstantAddressProvenance::DataAddress)
+                  Anchored = true;
+            const bool ValidPair = K == Valid || K == SelectedReader;
+            EXPECT_EQ(Anchored, ValidPair) << C.str();
+            if (ValidPair) {
+              EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+              if (!Wide) {
+                // The extra bias precedes the call, not its arguments. The
+                // recovered site must still point to that very instruction.
+                ASSERT_EQ(F.CallInfos.size(), 2u);
+                for (const auto &Site : F.CallInfos) {
+                  ASSERT_LT(size_t(Site.BlockId), F.Blocks.size());
+                  const auto &Ops = F.Blocks[Site.BlockId].Ops;
+                  ASSERT_LT(size_t(Site.OpIdx), Ops.size());
+                  EXPECT_EQ(Ops[Site.OpIdx].Opcode, NdOp::CALL);
+                  EXPECT_EQ(Ops[Site.OpIdx].Inputs[0].ConstVal, Entry + Reader);
+                  EXPECT_EQ(Site.Args.size(), 3u);
+                }
+              }
+            }
+          },
+          K == SelectedReader ? Entry + Reader : InvalidVA);
     }
 }
 
