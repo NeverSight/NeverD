@@ -692,6 +692,11 @@ DebugInfoResult loadDebugInfo(const std::filesystem::path &BinaryPath,
                               const BinaryImage &Img,
                               const DebugInfoRequest &Req,
                               const LoadProgress &Progress) {
+  // An explicitly named database is still read with discovery disabled.
+  if (!Req.Enabled && Req.IDADatabasePath.empty()) {
+    Progress.check();
+    return {};
+  }
   Progress.report("debug", 0, 1);
   auto Result = loadDebugInfoImpl(BinaryPath, Img, Req, Progress);
   // A named IDA database is read last, and only once it describes this file.
