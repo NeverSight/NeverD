@@ -883,6 +883,86 @@ int main(void) {
     source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
 }
 
+TEST(LLVMCSourcePointers, HighCComparesPointerElementsOfRecordArrays) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(NdType::makeInt(4));
+  auto Table = NdType::makeNamedRecord("Table", 48);
+  Table->FieldDisplayNames = {"limit", "items", "counts"};
+  Table->FieldDisplayOffsets = {0, 8, 32};
+  Table->FieldDisplayTypes = {Word, NdType::makeArray(Pointer, 3, 24),
+                              NdType::makeArray(Word, 2, 16)};
+  PointerContext Debug;
+  auto Compare = [&](const char *Name, va_t Entry, NdOp Op, unsigned Offset,
+                     bool Reverse = false) {
+    auto &Signature = Debug.Functions[Entry];
+    Signature.Addr = Entry;
+    Signature.Name = Name;
+    Signature.Params = {{"table", NdType::makePtr(Table)}};
+    Signature.ReturnType = NdType::makeInt(4);
+    HighFunc F;
+    F.Entry = Entry;
+    F.Name = Name;
+    F.Params = {{"arg0", Word}};
+    F.ReturnType = Signature.ReturnType;
+    MedVar Arg;
+    Arg.Kind = MedVar::Param;
+    Arg.Id = 0;
+    Arg.Size = 8;
+    Arg.TheArch = Arch::X64;
+    auto Owner = HighExpr::makeVar(Arg, Word);
+    auto Load = [&](unsigned At) {
+      auto Address =
+          HighExpr::makeBinop(NdOp::INT_ADD, Owner, HighExpr::makeConst(At, 8));
+      return HighExpr::makeLoad(Address, Word);
+    };
+    auto Left = Load(Offset);
+    auto Right = Load(0);
+    if (Reverse)
+      std::swap(Left, Right);
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal = HighExpr::makeBinop(Op, Left, Right);
+    F.Body.push_back(Return);
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Table { uint64_t limit; int32_t *items[3]; "
+                       "uint64_t counts[2]; };\n";
+    Definitions.Records = Definitions.Tags = {{"Table", false}};
+    return Definitions;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Compare("equal_item", 0x1000, NdOp::INT_EQUAL, 8),
+       Compare("different_item", 0x2000, NdOp::INT_NOTEQUAL, 16, true),
+       Compare("earlier_item", 0x3000, NdOp::INT_LESS, 24),
+       Compare("equal_count", 0x4000, NdOp::INT_EQUAL, 40)},
+      OS, Options, &Debug));
+  ASSERT_NE(Source.find("table->items[1]"), std::string::npos) << Source;
+  ASSERT_NE(Source.find("table->counts[1]"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  int32_t a[2];
+  struct Table t = {(uintptr_t)&a[1], {&a[1], &a[0], &a[0]}, {0, (uintptr_t)&a[1]}};
+  if (!equal_item(&t) || !different_item(&t) || !earlier_item(&t) || !equal_count(&t))
+    return 1;
+  t.limit = (uintptr_t)&a[0];
+  if (equal_item(&t) || different_item(&t) || earlier_item(&t) || equal_count(&t))
+    return 2;
+  t.limit = 0;
+  t.items[0] = 0;
+  return !equal_item(&t);
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
+}
+
 TEST(LLVMCSourcePointers, HighCCapturesAQualifiedMemberAcrossACall) {
   auto Word = NdType::makeInt(8, false);
   auto Slot = NdType::makeNamedRecord("Slot", 16);

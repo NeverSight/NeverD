@@ -475,6 +475,17 @@ std::string uintptrOperand(const std::string &Text) {
 /// `p->next`, `(*(T *)&slot).opaque`, and not a cast of one
 /// (`(uint32_t)s.len`) or an operation on it.
 bool readsMemberLast(llvm::StringRef Text) {
+  // A record path can end in one or more constant array indices. The
+  // selected element's type is known separately by printedPointerSource.
+  while (Text.consume_back("]")) {
+    const size_t Open = Text.rfind('[');
+    if (Open == llvm::StringRef::npos)
+      return false;
+    const llvm::StringRef Index = Text.drop_front(Open + 1);
+    if (Index.empty() || !llvm::all_of(Index, llvm::isDigit))
+      return false;
+    Text = Text.take_front(Open);
+  }
   size_t End = Text.size();
   while (End && (llvm::isAlnum(Text[End - 1]) || Text[End - 1] == '_'))
     --End;
