@@ -263,8 +263,9 @@ void ModelClient::start(const ModelProfile &profile, const QString &key,
                ProviderCodec::request(profile, system, history, tools));
 }
 void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
-                               const QJsonObject &body) {
+                               const QJsonObject &body, bool timeDispatch) {
   Q_ASSERT(!running());
+  TimeDispatch = timeDispatch;
   Streaming = false;
   if (!profile.subscribed() && profile.CredentialHome.isEmpty())
     return post(profile, key, body);
@@ -327,6 +328,16 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
   RequestClock.start();
   Reply = Network->post(*request,
                         QJsonDocument(wire).toJson(QJsonDocument::Compact));
+  if (TimeDispatch) {
+    PostReturnMs = RequestClock.elapsed();
+    FirstSendMs = -1;
+    // Qt can report more than one send for a single reply. Only the
+    // first observed notification belongs to the opening wait.
+    connect(
+        Reply, &QNetworkReply::requestSent, this,
+        [this] { FirstSendMs = RequestClock.elapsed(); },
+        Qt::SingleShotConnection);
+  }
   const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
@@ -463,6 +474,11 @@ void ModelClient::post(const ModelProfile &profile, const QString &key,
         !turn.Error.isEmpty() &&
         (Codec->providerFailed() || Reply->error() != QNetworkReply::NoError);
     turn.RequestMs = elapsed;
+    if (TimeDispatch) {
+      turn.PostReturnMs = PostReturnMs;
+      turn.FirstSendMs = FirstSendMs;
+      turn.FirstProgressMs = FirstProgressMs;
+    }
     turn.QueueMs = FirstProgressMs < 0 ? elapsed : FirstProgressMs;
     if (FirstTextMs >= 0)
       turn.BodyMs = elapsed - FirstTextMs;
