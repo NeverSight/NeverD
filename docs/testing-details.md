@@ -28649,6 +28649,20 @@ through that address across the replacement and check the exact bytes
 attributed to the call. Reject a second load, a retry, a partial spill,
 a read of the stale register or an observed stack adjustment flag.
 
+`SEHSourceRuns.AdjustingTheResultKeepsTheArgumentsOfTheCallback` runs
+on Win32 and Win64 at all three optimization levels. The ordinary path
+reads through the input pointer. The handler uses constants. A third
+input carries from the low word into the high word on the final increment.
+The handler passes the top bit in the fourth argument. Both exports must
+reproduce `86 269 1234567900000000 800000000000010d`.
+
+In `X86SEHDisplay`, `AForwardedPairReturnsBothWordsAcrossAnIndirectCall`
+checks argument order, complete results and stack cleanup in both
+activations. `AForwardedPairKeepsAlignedActivationsSeparate` varies
+accesses across the unknown padding and the restore.
+`AForwardedPairCanUseReservedOutgoingWords` exercises a private stack
+pointer spill, missing and overlapping arguments and reads by the handler.
+
 `X86SEHDisplay.AWrapperCallsOnlyTheCallbackGivenAtThisSite` checks a
 call through a stack word and through its full register copy. Verify
 the exact byte reads and writes and a saved EBP used as a pointer.

@@ -36148,6 +36148,21 @@ a unique fallthrough between the calls, with no intervening use or
 write to either register. Discard both addresses after the second call
 only if neither survives to a read on a normal or handler path.
 
+A wrapper that forwards scalar words can also adjust an EDX:EAX result.
+Track each argument position through the wrapper's stack and check the
+indirect target against the exact relocated argument. Require a full
+scalar in each result register in both activations. Carry the callback's
+two words into the wrapper so an addition can propagate a carry.
+This check supplies no return type for an unrelated call.
+
+A scalar activation can align ESP once. Offsets above the pre-alignment
+stack top describe saved registers and incoming arguments. Keep the new
+allocation separate below that top and require an exact restoration.
+Reject every access that would depend on the padding. The caller can
+push its arguments or reserve private words. A pair read from a pointer
+must come from one complete incoming argument. In the reserved form the
+spill of ESP above the words must remain unread on every path.
+
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and
 thunk bytes, the import slot and the complete, read-only format.

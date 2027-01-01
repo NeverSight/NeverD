@@ -151,14 +151,15 @@ public:
 
   va_t alignedEpilogue(uint8_t Parent,
                        std::initializer_list<uint8_t> InHandler = {},
-                       std::initializer_list<uint8_t> Shared = {}) {
-    bytes({0x8b, 0x46, 8});
+                       std::initializer_list<uint8_t> Shared = {},
+                       uint8_t Result = 8) {
+    bytes({0x8b, 0x46, Result});
     alignedLevel(-1);
     const auto Past = jumpForward();
     const auto Handler = here();
     bytes({0x8b, 0x65, 0xe8, 0x8d, 0x75, 0xcc, 0x8b, 0x6e, Parent});
     bytes(InHandler);
-    bytes({0x8b, 0x46, 8});
+    bytes({0x8b, 0x46, Result});
     alignedLevel(-1);
     landJump(Past);
     bytes(Shared);
@@ -1434,6 +1435,239 @@ TEST(X86SEHDisplay, AReplacementMayKeepTheOriginalTarget) {
       ASSERT_TRUE(Writes.count(Target + 3));
       EXPECT_TRUE(llvm::is_contained(Writes.at(Target + 3), Handler + 12));
     }
+  }
+}
+
+TEST(X86SEHDisplay, AForwardedPairReturnsBothWordsAcrossAnIndirectCall) {
+  enum Change {
+    Constants,
+    ThroughPointer,
+    NoFixup,
+    NoRelocation,
+    RepeatedWord,
+    PartialHigh,
+    MissingHigh,
+    ExtraRead,
+    StackAddress,
+    VolatileInput,
+    BadCleanup,
+    BadWrapperCleanup,
+    ReadCX,
+    LocalPointer,
+    SwappedLoads,
+    Count
+  };
+  for (int I = Constants; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    Frame F;
+    F.alignedPrologue(true);
+    F.alignedLevel(0);
+    const bool Load =
+        Edit == ThroughPointer || Edit == LocalPointer || Edit == SwappedLoads;
+    if (Load)
+      F.bytes({0x8B, uint8_t(Edit == LocalPointer ? 0x46 : 0x45), 8});
+    F.bytes({0x68});
+    const auto Field = F.here();
+    emit32(F.Text, 0);
+    if (Edit == SwappedLoads)
+      F.bytes({0xFF, 0x30, 0xFF, 0x70, 4});
+    else if (Load)
+      F.bytes({0xFF, 0x70, 4, 0xFF, 0x30});
+    else
+      F.bytes({0x6A, 1, 0x6A, 2});
+    const auto Wrapper = F.callForward();
+    F.bytes({0x83, 0xC4, uint8_t(Edit == BadCleanup ? 8 : 12)});
+    F.bytes({0x89, 0x46, 8, 0x89, uint8_t(Edit == ReadCX ? 0x4E : 0x56), 12});
+    const auto Handler = F.alignedEpilogue(24, {}, {0x8B, 0x56, 12});
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xE5, 0xB8, 1, 0, 0, 0, 0x5D, 0xC3});
+
+    F.landCall(Wrapper);
+    // push high; push low; call [esp + 20]; add esp, 8
+    F.bytes({0xFF, 0x74, 0x24, 8, 0xFF, 0x74, 0x24,
+             uint8_t(Edit == RepeatedWord ? 12 : 8), 0xFF, 0x54, 0x24, 20, 0x83,
+             0xC4, uint8_t(Edit == BadWrapperCleanup ? 4 : 8)});
+    // add eax, 1; adc edx, 0; ret
+    F.bytes({0x83, 0xC0, 1, 0x83, 0xD2, 0, 0xC3});
+    const auto Entry = F.here();
+    for (unsigned B = 0; B != 4; ++B)
+      F.Text[Field - kText + B] = uint8_t(Entry >> (B * 8));
+    F.bytes({0x8B, 0x44, 0x24, 4});
+    if (Edit == PartialHigh)
+      F.bytes({0xB2, 1});
+    else if (Edit == StackAddress)
+      F.bytes({0x89, 0xE2});
+    else if (Edit == VolatileInput)
+      F.bytes({0x89, 0xCA});
+    else if (Edit != MissingHigh)
+      F.bytes({0x8B, 0x54, 0x24, uint8_t(Edit == ExtraRead ? 12 : 8)});
+    F.bytes({0xC3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    if (Edit != NoFixup)
+      Image.BaseRelocations.push_back({Field, 3});
+    if (Edit != NoRelocation)
+      Image.CodeAddressRelocOperands[Field] = {Entry, Entry, 4, kText};
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    EXPECT_EQ(Low.RegistrationStates->Display.has_value(),
+              Edit == Constants || Edit == ThroughPointer);
+  }
+}
+
+TEST(X86SEHDisplay, AForwardedPairKeepsAlignedActivationsSeparate) {
+  enum Change {
+    BothAligned,
+    SecondMask,
+    ReadPadding,
+    WritePadding,
+    ReadBelowBP,
+    WrongRestore,
+    ObserveCX,
+    Count
+  };
+  for (int I = BothAligned; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    Frame F;
+    F.alignedPrologue(true);
+    F.alignedLevel(0);
+    F.bytes({0x68});
+    const auto Field = F.here();
+    emit32(F.Text, 0);
+    F.bytes({0x6A, 1, 0x6A, 2});
+    const auto Wrapper = F.callForward();
+    F.bytes({0x83, 0xC4, 12, 0x89, 0x46, 8, 0x89, 0x56, 12});
+    const auto Handler =
+        Edit == ObserveCX
+            ? F.alignedEpilogue(24, {0x89, 0x4E, 12}, {0x8B, 0x56, 12})
+            : F.alignedEpilogue(24, {}, {0x8B, 0x56, 12});
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xE5, 0xB8, 1, 0, 0, 0, 0x5D, 0xC3});
+
+    // Both activations align ESP independently. EBP still addresses
+    // incoming arguments. The wrapper copies its outgoing ESP to ECX.
+    const auto Enter = [&] {
+      F.bytes({0x55, 0x89, 0xE5, 0x83, 0xE4, 0xF8, 0x83, 0xEC, 8, 0x8B, 0x45, 8,
+               0x8B, 0x55, 12});
+    };
+    F.landCall(Wrapper);
+    Enter();
+    F.bytes({0x89, 0xE1, 0x89, 0x51, 4,    0x89, 0x01, 0x8B, 0x45, 16,   0xFF,
+             0xD0, 0x83, 0xC0, 1,    0x83, 0xD2, 0,    0x89, 0xEC, 0x5D, 0xC3});
+    const auto Entry = F.here();
+    for (unsigned B = 0; B != 4; ++B)
+      F.Text[Field - kText + B] = uint8_t(Entry >> (B * 8));
+    Enter();
+    if (Edit == SecondMask)
+      F.bytes({0x83, 0xE4, 0xF0});
+    F.bytes({0x89, 0x04, 0x24, 0x89, 0x54, 0x24,
+             uint8_t(Edit == WritePadding ? 8 : 4)});
+    F.bytes({0x8B, 0x04, 0x24});
+    if (Edit == ReadBelowBP)
+      F.bytes({0x8B, 0x55, 0xFC});
+    else
+      F.bytes({0x8B, 0x54, 0x24, uint8_t(Edit == ReadPadding ? 8 : 4)});
+    F.bytes({0x8D, 0x65, uint8_t(Edit == WrongRestore ? 0xFC : 0), 0x5D, 0xC3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Image.BaseRelocations.push_back({Field, 3});
+    Image.CodeAddressRelocOperands[Field] = {Entry, Entry, 4, kText};
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    EXPECT_EQ(Low.RegistrationStates->Display.has_value(), Edit == BothAligned);
+  }
+}
+
+TEST(X86SEHDisplay, AForwardedPairCanUseReservedOutgoingWords) {
+  enum Change {
+    FromArgument,
+    FromConstants,
+    MissingHigh,
+    DuplicateLow,
+    Overlap,
+    ReadSpill,
+    ReadArgument,
+    SpillIntoArguments,
+    WrongPointer,
+    WrongLoad,
+    MissingFixup,
+    ObserveFlags,
+    Count
+  };
+  for (int I = FromArgument; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    Frame F;
+    F.alignedPrologue(true);
+    F.alignedLevel(0);
+    if (Edit != FromConstants) {
+      F.bytes({0x8B, uint8_t(Edit == WrongPointer ? 0x46 : 0x45), 8});
+      F.bytes({0x8B, 0x08, 0x8B, 0x50, uint8_t(Edit == WrongLoad ? 8 : 4)});
+    }
+    // EAX names the reserved words. Its spill must stay private and dead.
+    F.bytes(
+        {0x89, 0xE0, 0x89, 0x46, uint8_t(Edit == SpillIntoArguments ? 4 : 12)});
+    if (Edit == FromConstants)
+      F.bytes({0xC7, 0x40, 4, 1, 0, 0, 0, 0xC7, 0, 2, 0, 0, 0});
+    else {
+      if (Edit != MissingHigh)
+        F.bytes({0x89, uint8_t(Edit == DuplicateLow ? 0x48 : 0x50),
+                 uint8_t(Edit == Overlap ? 2 : 4)});
+      F.bytes({0x89, 0x08});
+    }
+    F.bytes({0xC7, 0x40, 8});
+    const auto Field = F.here();
+    emit32(F.Text, 0);
+    const auto Site = F.here();
+    const auto Wrapper = F.callForward();
+    if (Edit == ObserveFlags)
+      F.bytes({0x83, 0xD0, 0});
+    F.bytes({0x89, 0x46, 16, 0x89, 0x56, 20});
+    const auto Handler =
+        F.alignedEpilogue(24,
+                          {0x8B, 0x4E,
+                           uint8_t(Edit == ReadSpill      ? 12
+                                   : Edit == ReadArgument ? 4
+                                                          : 16)},
+                          {0x8B, 0x56, 20}, 16);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xE5, 0xB8, 1, 0, 0, 0, 0x5D, 0xC3});
+    F.landCall(Wrapper);
+    F.bytes({0xFF, 0x74, 0x24, 8, 0xFF, 0x74, 0x24, 8,    0xFF, 0x54, 0x24,
+             20,   0x83, 0xC4, 8, 0x83, 0xC0, 1,    0x83, 0xD2, 0,    0xC3});
+    const auto Entry = F.here();
+    for (unsigned B = 0; B != 4; ++B)
+      F.Text[Field - kText + B] = uint8_t(Entry >> (B * 8));
+    F.bytes({0x8B, 0x44, 0x24, 4, 0x8B, 0x54, 0x24, 8, 0xC3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    if (Edit != MissingFixup)
+      Image.BaseRelocations.push_back({Field, 3});
+    Image.CodeAddressRelocOperands[Field] = {Entry, Entry, 4, kText};
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == FromArgument || Edit == FromConstants);
+    if (!View)
+      continue;
+    ASSERT_EQ(View->PrivateStackCalls.size(), 1u);
+    const auto &[Call, Args] = *View->PrivateStackCalls.begin();
+    EXPECT_EQ(Call.first, Site);
+    EXPECT_EQ(Args.Stores.size(), 3u);
   }
 }
 

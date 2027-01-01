@@ -738,7 +738,16 @@ TEST(SEHSourceRuns, AByteWriteKeepsExactlyTheResultItsCallerReads) {
 /// Both the guarded read and the handler hand four integers and a callback
 /// to a function that uses the return value of its one indirect call.
 TEST(SEHSourceRuns, AdjustingTheResultKeepsTheArgumentsOfTheCallback) {
-  expectExportsRunAsOriginal({{"seh_forward_result.c"}, "86 269"});
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"seh_forward_result.c"},
+                                  "86 269 1234567900000000 800000000000010d",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 /// The ordinary call and the handler leave three words in place. Two
