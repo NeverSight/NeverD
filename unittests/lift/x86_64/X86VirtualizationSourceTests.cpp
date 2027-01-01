@@ -14,6 +14,7 @@
 #include "../../../lib/backend/c/render/X86/X86SystemState.h"
 #include "../../../lib/backend/c/render/X86/X86Virtualization.h"
 #include "../../HostCompiler.h"
+#include "../core/SourceCallExecution.h"
 #include "X86AMXFixtures.h"
 #include "X86SHA512Reference.h"
 #include "X86SystemStateFixtures.h"

@@ -45,14 +45,15 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
   while ((Search = Source.find("__asm__ volatile", Search)) !=
          std::string::npos) {
     const auto Asm = std::string_view(Source).substr(Search);
-    // Scalar MSR access keeps owned assembly only as the last
-    // NEVERD_X86_SCALAR_SYSTEM choice, after the builtin and the MSVC
-    // intrinsic, for a compiler with neither.
-    const size_t Line = Source.rfind('\n', Search) + 1;
+    // The scalar fallback is defined once, outside the function. A
+    // native builtin or Microsoft intrinsic still takes precedence.
     const bool ScalarSystemFallback =
         Asm.starts_with("__asm__ volatile(\"wrmsr\"") &&
-        Source.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr(", Line) <
-            Search;
+        Source.find("#define NEVERD_X86_GNU_WRITEMSR(") < Search &&
+        Source.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr(") !=
+            std::string::npos &&
+        Asm.substr(0, Asm.find('\n')).find(": \"memory\")") !=
+            std::string_view::npos;
     EXPECT_TRUE(
         Asm.starts_with("__asm__ volatile(\"syscall\"") ||
         ScalarSystemFallback ||
@@ -81,9 +82,9 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
       EXPECT_NE(Body.find("__asm__ volatile"), std::string::npos) << Body;
       EXPECT_NE(Body.find(": \"memory\");"), std::string::npos) << Body;
     } else if (std::strcmp(Name, "test_wrmsr_intrinsic") == 0) {
-      EXPECT_NE(Body.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr("),
-                std::string::npos)
+      EXPECT_EQ(Body.find("NEVERD_X86_SCALAR_SYSTEM("), std::string::npos)
           << Body;
+      EXPECT_EQ(Body.find("__asm__ volatile"), std::string::npos) << Body;
       EXPECT_NE(Body.find("__writemsr("), std::string::npos) << Body;
     } else
       EXPECT_EQ(Body.find("__asm__ volatile"), std::string::npos) << Body;
@@ -142,6 +143,24 @@ static void stub_clflush(uintptr_t address) {
     stub_address = address;
 }
 #define _mm_clflush(address) stub_clflush((uintptr_t)(address))
+)C";
+
+constexpr const char *ClflushDriver = R"C(
+int main(void) {
+    unsigned char memory[65] = {0};
+    const unsigned offsets[] = {0, 1, 31, 32, 63, 64};
+    for (unsigned i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
+        unsigned char *address = memory + offsets[i];
+        stub_calls = 0;
+        stub_address = 0;
+        (void)test_clflush_intrinsic(address);
+        if (stub_calls != 1 || stub_address != (uintptr_t)address) {
+            fprintf(stderr, "CLFLUSH pointer offset=%u calls=%u\n", offsets[i], stub_calls);
+            return 1;
+        }
+    }
+    return 0;
+}
 )C";
 
 } // namespace
@@ -301,14 +320,24 @@ TEST_F(X86_64_Intrinsics, LlvmC_ClflushRetainsAddressAndMemoryClobber) {
   auto r = decompileToC(obj("test_intrinsics_system.o"));
   ASSERT_EQ(r.exitCode, 0) << "LLVM C decompile failed: " << r.err;
   auto content = readDecompiledFile("decompiled.c");
-  const auto Body = generatedFunction(content, "test_clflush_intrinsic");
+  auto Body = generatedFunction(content, "test_clflush_intrinsic");
   ASSERT_FALSE(Body.empty());
-  EXPECT_NE(
-      Body.find(
-          R"C(__asm__ volatile("clflush (%0)" : : "r"((uintptr_t)(arg0)) : "memory");)C"),
-      std::string::npos)
-      << Body;
-  EXPECT_EQ(Body.find("_mm_clflush"), std::string::npos) << Body;
+  ASSERT_EQ(Body.find("_mm_clflush"), std::string::npos) << Body;
+
+  // A reload may put the pointer in a temporary. Replace only the assembly
+  // wrapper so the stub observes the actual register operand.
+  constexpr std::string_view Flush =
+      R"C(__asm__ volatile("clflush (%0)" : : "r")C";
+  constexpr std::string_view Memory = R"C( : "memory");)C";
+  const auto Start = Body.find(Flush);
+  ASSERT_NE(Start, std::string::npos) << Body;
+  const auto End = Body.find(Memory, Start + Flush.size());
+  ASSERT_NE(End, std::string::npos) << Body;
+  Body.replace(End, Memory.size(), ";");
+  Body.replace(Start, Flush.size(), "stub_clflush");
+  ASSERT_EQ(Body.find("__asm__"), std::string::npos) << Body;
+  expectGeneratedIntrinsicRuns(Body, "test_clflush_intrinsic", ClflushStub,
+                               ClflushDriver);
 }
 
 TEST_F(X86_64_Intrinsics, LlvmC_XgetbvRetainsOrderedRegisterContract) {
@@ -519,23 +548,7 @@ TEST_F(X86_64_Intrinsics, Decompile_ClflushPreservesPointerArgument) {
   ASSERT_EQ(r.exitCode, 0) << "Decompile failed: " << r.err;
   const auto content = readDecompiledFile("decompiled_high.c");
   expectGeneratedIntrinsicRuns(content, "test_clflush_intrinsic", ClflushStub,
-                               R"C(
-int main(void) {
-    unsigned char memory[65] = {0};
-    const unsigned offsets[] = {0, 1, 31, 32, 63, 64};
-    for (unsigned i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
-        uintptr_t address = (uintptr_t)(memory + offsets[i]);
-        stub_calls = 0;
-        stub_address = 0;
-        (void)test_clflush_intrinsic((int64_t)address);
-        if (stub_calls != 1 || stub_address != address) {
-            fprintf(stderr, "CLFLUSH pointer offset=%u calls=%u\n", offsets[i], stub_calls);
-            return 1;
-        }
-    }
-    return 0;
-}
-)C");
+                               ClflushDriver);
 }
 
 TEST_F(X86_64_Intrinsics, Decompile_NoStaleMultiOutputDstVars) {
@@ -590,9 +603,9 @@ int main(void) {
     memcpy(original, memory, sizeof(memory));
     stub_calls = 0;
     for (unsigned i = 0; i < 17; ++i) {
-        uintptr_t address = (uintptr_t)(memory + i * 7);
-        (void)test_clflush_intrinsic((int64_t)address);
-        if (stub_calls != i + 1 || stub_address != address ||
+        unsigned char *address = memory + i * 7;
+        (void)test_clflush_intrinsic(address);
+        if (stub_calls != i + 1 || stub_address != (uintptr_t)address ||
             memcmp(memory, original, sizeof(memory)) != 0) {
             fprintf(stderr, "CLFLUSH effect or caller memory changed at call %u\n", i);
             return 1;
