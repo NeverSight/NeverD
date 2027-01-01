@@ -36004,8 +36004,18 @@ filter's memory writes and signed i32 disposition. A parent's void or wider
 return type does not erase or widen that disposition: a source-only result
 bundle retains it until outlining. When checking a Win32 EDX:EAX return,
 the pipeline excludes exits proved to return to the dispatcher. An ordinary
-handler resuming the parent's epilogue still has to supply both words. The
-LLVM backend follows the words independently through a registration unlink,
+handler resuming the parent's epilogue still has to supply both words.
+
+At a shared Win32 exit, only the protected path may save the complete
+call result. The handler may keep the pair in EDX:EAX. Match each call
+to its recorded instruction, operation and target. Require the same
+proved provider and two projections of one result on the saving path.
+On the other path EAX must come from the call and EDX must be its exact
+full-register clobber before re-conversion. Match both PHIs by predecessor
+and check that the low one supplies the actual return. The caller's
+demand alone cannot supply the missing high word.
+
+The LLVM backend follows the words independently through a registration unlink,
 stopping at a join without the required PHI, an exceptional predecessor
 or a clobbering call.
 

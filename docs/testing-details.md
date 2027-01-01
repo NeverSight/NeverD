@@ -28226,7 +28226,11 @@ the static proof work limits and output assertions do not change.
 
 `RegisterPairReturnTest` checks x86 and ARM32 high-word evidence across
 independent returns, transparent predecessors, clobbering calls, PHI inputs and
-tail calls. `RegisterPairReturnPipeline` keeps a partial-register callee and a
+tail calls. `AHandlerForwardsTheSamePairAsTheProtectedCall` checks the
+Win32 join with reversed PHI inputs. Vary the provider, call sequence,
+clobber, register, slice offset, width and actual return operand. The
+same register layout on ARM32 supplies no Win32 call evidence.
+`RegisterPairReturnPipeline` keeps a partial-register callee and a
 `memset` veneer scalar despite callers reading EDX. The shared
 `MedSSAMultiRoot.UnwrittenPhiEdgeCannotBorrowASiblingDefinition` checks x86,
 x64, ARM32 and AArch64 merges. An unwritten register edge retains SSA version
