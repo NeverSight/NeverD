@@ -708,7 +708,8 @@ TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
                                 "wide  81 127 11d0334455667788\n"
                                 "counts 36 18 33",
                                 Level,
-                                Machine::X64});
+                                Machine::X64,
+                                /*CheckFormat=*/true});
   }
 }
 

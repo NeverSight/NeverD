@@ -8243,7 +8243,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       if (auto View = PrintfLoadTypes.find(Value);
           View != PrintfLoadTypes.end() && !Pointer &&
           typeToC(View->second) == Expected->Type && Text == getName(Value)) {
-        Expr += Text;
+        Expr += c_detail::printfTypedArgument(*Expected, Text);
         continue;
       }
       auto Projected = c_detail::printfArgument(

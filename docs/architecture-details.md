@@ -34896,6 +34896,12 @@ incompatible word invalidates the whole mapping. Never fold the
 following string into the pair or discard additional Win32 arguments
 on the strength of the format alone.
 
+Windows uses four bytes for both `int` and `long`. Keep a single `l`
+on an integer conversion separate from its carrier width. Recover the
+low 32 bits with the required signedness, then pass `long` or
+`unsigned long` through the ellipsis. A typed load of `int32_t` alone
+does not satisfy `%ld`.
+
 The call pass uses the same complete format from `libc::windowsFormatText`
 for an eager Win32 CRT import. A realigned frame can lose its distance
 from the entry stack pointer while slots relative to the call remain

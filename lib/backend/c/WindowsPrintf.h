@@ -67,14 +67,26 @@ printfIntegerSign(const libc::WindowsPrintfArgument &Expected, unsigned Bytes) {
   return Expected.Type == "int32_t" || Expected.Type == "int64_t";
 }
 
+/// Preserve the type named by the conversion after obtaining the
+/// signed or unsigned value of the right width.
+inline std::string
+printfTypedArgument(const libc::WindowsPrintfArgument &Expected,
+                    const std::string &Value) {
+  if (!Expected.IsLong)
+    return Value;
+  return (Expected.Type == "int32_t" ? "(long)(" : "(unsigned long)(") + Value +
+         ")";
+}
+
 /// No declared parameter converts an unnamed argument to the type va_arg
 /// reads. Even a null pointer has to be passed as a pointer, not as int 0.
 inline std::string printfArgument(const libc::WindowsPrintfArgument &Expected,
                                   const std::string &Value,
                                   bool PointerSpelling) {
   const bool Bridge = PointerSpelling != libc::isPointerType(Expected.Type);
-  return "(" + std::string(Expected.Type) + ")" +
-         (Bridge ? "(uintptr_t)" : "") + "(" + Value + ")";
+  return printfTypedArgument(Expected, "(" + std::string(Expected.Type) + ")" +
+                                           (Bridge ? "(uintptr_t)" : "") + "(" +
+                                           Value + ")");
 }
 
 /// The low word is at the lower address on x86. Convert it to unsigned

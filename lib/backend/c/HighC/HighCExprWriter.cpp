@@ -4351,7 +4351,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (auto Printed = printedIntegerType(*Value);
           Printed && c_detail::printfIntegerSign(*Expected, Printed->first) ==
                          Printed->second) {
-        S += Text;
+        S += c_detail::printfTypedArgument(*Expected, Text);
         continue;
       }
       S += c_detail::printfArgument(*Expected, Text,

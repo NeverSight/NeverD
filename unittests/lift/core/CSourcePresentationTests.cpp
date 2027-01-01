@@ -1467,6 +1467,8 @@ TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
         {"(int32_t)", "(int32_t)", "(const wchar_t *)"});
   Check(u"%s %S %p", {9, 8, 7}, 3,
         {"(const wchar_t *)", "(const char *)", "(void *)"});
+  Check(u"%ld %lx %lu", {9, 4, 7}, 3,
+        {"(long)", "(unsigned long)", "(unsigned long)"});
   Check(u"%ld %I64u %u", {9, 0, 0}, 3,
         {"(int32_t)", "(uint64_t)", "(uint32_t)"});
   Check(u"%d", {9, 7, 0}, 3, {"(int32_t)"});

@@ -1418,6 +1418,8 @@ terminator and unsupported conversions must leave the call unbound.
 whose longer format reads a fifth argument. The shorter path receives
 a null pointer and must skip the load. The output and the two formats'
 return counts must agree with the original at all three optimization levels.
+Compile both projections with format diagnostics enabled. Both paths
+read a `long` after the field width, even though `int` has the same size.
 `SysVCallContract.EachPathToASharedCallPassesWhatItsFormatNames` checks
 that LLVM C sees the two argument lists and machine lifting keeps a single
 call.

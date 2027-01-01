@@ -38,6 +38,9 @@ windowsFormatText(const BinaryImage &Image, va_t Addr,
 struct WindowsPrintfArgument {
   std::string_view Type;
   unsigned Bytes;
+  /// A single l on an integer still reads four bytes on Windows,
+  /// but va_arg expects long or unsigned long, even on Win64.
+  bool IsLong = false;
 };
 
 /// Promoted arguments in format order. PointerBytes selects the target

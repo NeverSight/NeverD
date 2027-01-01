@@ -348,6 +348,8 @@ TEST(WindowsPrintf, UsesOnlyExactOutputRoutinesAndPromotedArguments) {
   for (size_t I = 0; I < Args->size(); ++I)
     EXPECT_EQ((*Args)[I].Type, Types[I]) << I;
   EXPECT_EQ((*Args)[5].Bytes, 4u);
+  for (size_t I = 0; I < Args->size(); ++I)
+    EXPECT_EQ((*Args)[I].IsLong, I == 5) << I;
   EXPECT_EQ((*Args)[7].Bytes, 8u);
   const auto Strings = windowsPrintfArguments("%s %S %hs %ls %ws", true);
   ASSERT_TRUE(Strings);
@@ -371,6 +373,7 @@ TEST(WindowsPrintf, Win32UsesPointerWidthOnlyForPointerSizedConversions) {
   for (size_t I = 0; I < Args->size(); ++I) {
     EXPECT_EQ((*Args)[I].Type, Types[I]) << I;
     EXPECT_EQ((*Args)[I].Bytes, I < 10 ? 4u : 8u) << I;
+    EXPECT_EQ((*Args)[I].IsLong, I == 3) << I;
   }
   EXPECT_FALSE(windowsPrintfArguments("%p", false, 2));
   EXPECT_FALSE(windowsPrintfArguments("%lld %n", false, 4));

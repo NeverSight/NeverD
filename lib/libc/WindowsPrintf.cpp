@@ -111,10 +111,11 @@ windowsPrintfArguments(std::string_view Text, bool Wide,
   if (Format.contains('\0'))
     return std::nullopt;
   std::vector<WindowsPrintfArgument> Args;
-  const auto Add = [&](std::string_view Type, unsigned Bytes) {
+  const auto Add = [&](std::string_view Type, unsigned Bytes,
+                       bool IsLong = false) {
     if (Args.size() >= limits::kMaxBoundSourceCallArgs)
       return false;
-    Args.push_back({Type, Bytes});
+    Args.push_back({Type, Bytes, IsLong});
     return true;
   };
   const auto Field = [&] {
@@ -163,7 +164,7 @@ windowsPrintfArguments(std::string_view Text, bool Wide,
                           Length == "h" || Length == "hh";
       if (!Add(TwoWords ? (Signed ? "int64_t" : "uint64_t")
                         : (Signed ? "int32_t" : "uint32_t"),
-               TwoWords ? 8 : 4))
+               TwoWords ? 8 : 4, Length == "l"))
         return std::nullopt;
     } else if (Conversion == 'p') {
       if (!Length.empty() || !Add("void *", PointerBytes))
