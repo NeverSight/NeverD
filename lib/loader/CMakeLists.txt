@@ -293,6 +293,7 @@ add_neverd_component_library(NeverDLoader
   ELF/SBFELFLoader.cpp
   EVM/EVMLoader.cpp
   Raw/CortexM.cpp
+  Raw/GameBoyAdvance.cpp
   Raw/ISAIdentify.cpp
   Raw/M68KVectorTable.cpp
   Raw/MegaDrive.cpp

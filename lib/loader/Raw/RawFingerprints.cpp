@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../AArch64LinuxKallsyms.h"
+#include "GameBoyAdvance.h"
 #include "MegaDrive.h"
 
 #include "neverd/loader/Raw/CortexM.h"
@@ -25,6 +26,14 @@ std::optional<RawFingerprint> readLinuxArm64Image(llvm::ArrayRef<uint8_t> Bytes,
     return std::nullopt;
   // Boot starts at the branch itself. text_offset is not a load address.
   return RawFingerprint{Name, Processor};
+}
+
+std::optional<RawFingerprint> readGameBoyAdvance(llvm::ArrayRef<uint8_t> Bytes,
+                                                 llvm::StringRef Name,
+                                                 llvm::StringRef Processor) {
+  if (!gba::hasCartridgeHeader(Bytes))
+    return std::nullopt;
+  return RawFingerprint{Name, Processor, gba::kBase, gba::kBase};
 }
 
 std::optional<RawFingerprint> readMegaDriveROM(llvm::ArrayRef<uint8_t> Bytes,

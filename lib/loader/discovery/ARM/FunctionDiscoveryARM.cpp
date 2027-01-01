@@ -27,6 +27,7 @@
 #include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/ARM/ThumbITState.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -692,7 +693,7 @@ struct InstructionFacts {
     // `blx #imm`: the target runs in the other instruction set.
     SwitchesMode = 1u << 4,
     Trap = 1u << 5,
-    // `svc #0`: a system call, which may end the program.
+    // A supervisor call may clobber registers. Linux svc #0 may exit.
     SupervisorCall = 1u << 6,
     WritesR7 = 1u << 7,
     // The value it gives r7, in R7, is known.
@@ -702,13 +703,14 @@ struct InstructionFacts {
     AddsPC = 1u << 11,
     PopsPC = 1u << 12,
     UnknownWrites = 1u << 13,
+    TakesAddress = 1u << 14,
   };
   /// The first non-negative immediate of a call or jump: its target.
   va_t Target = InvalidVA;
   /// Where the literal a PC-relative load reads starts, from the instruction.
   int32_t LiteralOffset = 0;
   uint32_t R7 = 0;
-  /// The word a PC-relative load gives LoadedRegister.
+  /// The word a PC-relative load or ADR gives LoadedRegister.
   uint32_t LoadedWord = 0;
   uint16_t Flags = 0;
   /// The general-purpose registers it writes, as gprBit.
@@ -721,6 +723,7 @@ struct InstructionFacts {
   uint8_t LoadedRegister = kNoRegister;
   uint8_t AddedRegister = kNoRegister;
   uint8_t CalledRegister = kNoRegister;
+  uint8_t ExchangeRegister = kNoRegister;
 
   bool has(uint16_t Flag) const { return (Flags & Flag) != 0; }
 };
@@ -1969,11 +1972,26 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
   if (IsCall && Insn->id == ARM_INS_BLX && Insn->detail->arm.op_count == 1 &&
       Insn->detail->arm.operands[0].type == ARM_OP_REG)
     F.CalledRegister = gprIndex(Insn->detail->arm.operands[0].reg);
+  if (Img.Format == BinaryFormat::Raw && Insn->id == ARM_INS_BX &&
+      Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_REG) {
+    const unsigned Reg = Insn->detail->arm.operands[0].reg;
+    if (Reg == ARM_REG_PC && Mode == InstructionMode::Thumb &&
+        Cur % arm::kInsnSize == 0 && F.Size == arm::kThumbInsnSize &&
+        branch::ThumbBranchExchangePC.matches(readLE<uint16_t>(Insn->bytes))) {
+      F.Target = Cur + branch::ThumbPCOffset;
+      F.Flags |= InstructionFacts::SwitchesMode;
+    } else {
+      F.ExchangeRegister = gprIndex(Reg);
+    }
+  }
   if (isARMResumableTrapInstruction(Insn->id))
     F.Flags |= InstructionFacts::Trap;
-  if (Insn->id == ARM_INS_SVC && Insn->detail->arm.op_count == 1 &&
-      Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
-      Insn->detail->arm.operands[0].imm == 0)
+  if (Insn->id == ARM_INS_SVC &&
+      (Img.Format == BinaryFormat::Raw ||
+       (Insn->detail->arm.op_count == 1 &&
+        Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
+        Insn->detail->arm.operands[0].imm == 0)))
     F.Flags |= InstructionFacts::SupervisorCall;
   uint16_t Read[64], Written[64];
   uint8_t ReadCount = 0, WriteCount = 0;
@@ -2009,6 +2027,21 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
     F.Flags |= InstructionFacts::LoadsWord;
     F.LoadedRegister = gprIndex(Loaded->first);
     F.LoadedWord = Loaded->second;
+  }
+  if (Img.Format == BinaryFormat::Raw && Mode == InstructionMode::ARM &&
+      (Insn->id == ARM_INS_ADD || Insn->id == ARM_INS_SUB)) {
+    const auto &Arm = Insn->detail->arm;
+    if (Arm.cc == ARMCC_AL && !Arm.update_flags && Arm.op_count == 3 &&
+        Arm.operands[0].type == ARM_OP_REG &&
+        Arm.operands[1].type == ARM_OP_REG &&
+        Arm.operands[1].reg == ARM_REG_PC &&
+        Arm.operands[2].type == ARM_OP_IMM) {
+      const uint32_t PC = static_cast<uint32_t>(Cur + branch::ArmPCOffset);
+      const uint32_t Offset = static_cast<uint32_t>(Arm.operands[2].imm);
+      F.LoadedWord = Insn->id == ARM_INS_ADD ? PC + Offset : PC - Offset;
+      F.LoadedRegister = gprIndex(Arm.operands[0].reg);
+      F.Flags |= InstructionFacts::TakesAddress;
+    }
   }
   if (const auto Added = pcAddedRegister(*Insn)) {
     F.Flags |= InstructionFacts::AddsPC;
@@ -2304,7 +2337,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       // instruction. Linked code and rewritten functions both use this
       // veneer, including when no section table survives.
       const size_t Offset = static_cast<size_t>(Cur - Seg->VA);
-      if (Mode == InstructionMode::ARM && F.Size == arm::kInsnSize &&
+      if (Img.Format != BinaryFormat::Raw && Mode == InstructionMode::ARM &&
+          F.Size == arm::kInsnSize &&
           Seg->Data.size() - Offset >= arm::kLdrPCTrampLen &&
           Img.isCodeRange(Cur, arm::kLdrPCTrampLen) &&
           readLE<uint32_t>(Seg->Data.data() + Offset) == arm::kLdrPC) {
@@ -2336,7 +2370,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       // A trap does not go on, and neither does exit or exit_group: the
       // EABI passes the call number in r7 and ignores the immediate.
       bool Stops = F.has(InstructionFacts::Trap);
-      if (F.has(InstructionFacts::SupervisorCall) && R7 && isExitSyscall(*R7)) {
+      if (Img.Format != BinaryFormat::Raw &&
+          F.has(InstructionFacts::SupervisorCall) && R7 && isExitSyscall(*R7)) {
         Bits |= HalfwordMap::Exits;
         Stops = true;
       }
@@ -2357,6 +2392,23 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         FollowARMAddress(Next, Cur);
         if (TakenAddresses.count({Next, InstructionMode::ARM}))
           LiteralTransferCandidates.emplace(Next, InstructionMode::ARM);
+      }
+      // A cartridge literal or ADR is code evidence only when BX
+      // consumes its result along this path.
+      if (F.ExchangeRegister != kNoRegister &&
+          (KnownAddresses & (1u << F.ExchangeRegister))) {
+        const uint32_t Pointer = Addresses[F.ExchangeRegister];
+        const auto State =
+            (Pointer & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+        const auto Width =
+            (Pointer & 1u) ? arm::kThumbInsnSize : arm::kInsnSize;
+        if (const auto Target = armExchangeTarget(Img, Pointer, State);
+            Target && Img.isCodeRange(*Target, Width)) {
+          Pending.emplace_back(*Target, State);
+          Origins.try_emplace({*Target, State}, Cur);
+          Entries.emplace(*Target, State);
+          LiteralTransferCandidates.emplace(*Target, State);
+        }
       }
       if (F.CalledRegister != kNoRegister &&
           (KnownAddresses & (1u << F.CalledRegister))) {
@@ -2412,6 +2464,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         }
       }
       KnownWords &= ~F.Written;
+      if (Img.Format == BinaryFormat::Raw &&
+          (IsCall || IsJump ||
+           F.has(InstructionFacts::UnknownWrites | InstructionFacts::Trap |
+                 InstructionFacts::SupervisorCall))) {
+        KnownWords = 0;
+        KnownAddresses = 0;
+      }
       if (IsCall || IsJump)
         IndexedCallback = InvalidVA;
       if (IsCall) {
@@ -2429,6 +2488,15 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         LoadedWords[F.LoadedRegister] = F.LoadedWord;
         WordSources[F.LoadedRegister] =
             Cur + static_cast<va_t>(static_cast<int64_t>(F.LiteralOffset));
+      }
+      if (Img.Format == BinaryFormat::Raw && F.LoadedRegister != kNoRegister &&
+          !F.has(InstructionFacts::UnknownWrites) &&
+          (F.has(InstructionFacts::TakesAddress) ||
+           (F.has(InstructionFacts::LoadsWord) &&
+            WordSources[F.LoadedRegister] % sizeof(uint32_t) == 0 &&
+            fixedBytes(WordSources[F.LoadedRegister], sizeof(uint32_t))))) {
+        KnownAddresses |= uint16_t(1u << F.LoadedRegister);
+        Addresses[F.LoadedRegister] = F.LoadedWord;
       }
       if (Stops && !Conditional)
         break;

@@ -8,6 +8,7 @@
 
 #include "../AArch64LinuxEFI.h"
 #include "../AArch64LinuxKallsyms.h"
+#include "GameBoyAdvance.h"
 #include "M68KVectorTable.h"
 #include "MegaDrive.h"
 
@@ -229,9 +230,21 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
 llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
                                              llvm::ArrayRef<uint8_t> File) {
   auto Mapping = resolveRawExtent(Options, File.size());
-  if (!Mapping || Options.TheArch != Arch::M68K)
+  if (!Mapping)
     return Mapping;
   const auto Bytes = File.slice(Options.Offset, Mapping->Size);
+  if (Options.TheArch == Arch::ARM && Options.Mode == InstructionMode::ARM &&
+      Options.Base == gba::kBase && gba::hasCartridgeHeader(Bytes)) {
+    const auto At = Mapping->Entry - Options.Base;
+    if (At != 0 &&
+        (At < gba::kHeaderBytes || At % branch::ArmInstructionBytes ||
+         !rangeInBounds(At, branch::ArmInstructionBytes, Bytes.size())))
+      return rawError(
+          "Game Boy Advance entry does not name a complete ARM instruction");
+    Mapping->Header = RawHeader::GameBoyAdvance;
+  }
+  if (Options.TheArch != Arch::M68K)
+    return Mapping;
   const auto ROM = Options.Base || Options.Mode != InstructionMode::Default
                        ? std::nullopt
                        : mega_drive::readHeader(Bytes);
@@ -264,6 +277,14 @@ std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
   if (linux_arm64::flatBootEntry(Bytes)) {
     Options.TheArch = Arch::AArch64;
     Options.Platform = BinaryFormat::ELF;
+    return std::make_unique<RawLoader>(std::move(Options));
+  }
+  if (gba::hasCartridgeHeader(Bytes)) {
+    Options.TheArch = Arch::ARM;
+    Options.Mode = InstructionMode::ARM;
+    Options.Base = gba::kBase;
+    Options.ProcessorDetected = true;
+    Options.ProcessorEvidence = kGBAEvidence.str();
     return std::make_unique<RawLoader>(std::move(Options));
   }
   if (mega_drive::readHeader(Bytes)) {
@@ -343,7 +364,15 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
   const auto RW = SegmentFlags::Readable | SegmentFlags::Writable;
   const auto Layout = Whole ? bootSections(Img) : std::nullopt;
-  if (Mapping->Header != RawHeader::None) {
+  if (Mapping->Header == RawHeader::GameBoyAdvance) {
+    // The first word executes. The rest of the header cannot be code.
+    constexpr auto Reset = branch::ArmInstructionBytes;
+    constexpr auto Header = gba::kHeaderBytes - Reset;
+    map(kGBAResetName, 0, Reset, Reset, RX);
+    map(kGBAHeaderName, Reset, Header, Header, SegmentFlags::Readable);
+    map(kGBAROMName, gba::kHeaderBytes, Size - gba::kHeaderBytes,
+        Size - gba::kHeaderBytes, RX);
+  } else if (Mapping->Header != RawHeader::None) {
     const bool ROM = Mapping->Header == RawHeader::MegaDrive;
     const auto Program = Mapping->CodeOffset;
     map(ROM ? kMegaDriveHeaderName : kM68KVectorTableName, 0, Program, Program,
@@ -403,7 +432,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             kCortexMPlacementCode.str(),
             llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
   }
-  if (Mapping->Header != RawHeader::None)
+  if (Mapping->Header == RawHeader::MegaDrive ||
+      Mapping->Header == RawHeader::M68KVectors)
     Handlers = m68k::vectors::readHandlers(Bytes, Img.Base, Mapping->CodeOffset,
                                            Img.Mode);
   const auto HandlerName = [&](unsigned Vector) {
@@ -437,6 +467,14 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
         Candidate.IsBoundaryGuess = true;
         Img.Symbols.push_back(std::move(Candidate));
       }
+  if (Mapping->Header == RawHeader::GameBoyAdvance) {
+    // Only the reset instruction and the caller's entry establish ARM
+    // state. A cartridge can enter Thumb code through a branch exchange.
+    Img.ARMCodeModeEntries.emplace(Img.Base, InstructionMode::ARM);
+    Img.ARMCodeModeEntries.emplace(Img.Entry, InstructionMode::ARM);
+    if (llvm::Error E = discoverARMReachableModes(Img))
+      return std::move(E);
+  }
   if (Symbols)
     linux_arm64::populateKernelMetadata(Img, Bytes, &*Symbols);
   runPostLoadDiscovery(

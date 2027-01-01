@@ -87,7 +87,7 @@ llvm::StringRef getRawPlatformName(BinaryFormat Format);
 /// "Apple"), empty for none.
 llvm::StringRef getRawPlatformText(BinaryFormat Format);
 
-enum class RawHeader : uint8_t { None, M68KVectors, MegaDrive };
+enum class RawHeader : uint8_t { None, M68KVectors, MegaDrive, GameBoyAdvance };
 
 struct RawMapping {
   uint64_t Size;

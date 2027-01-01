@@ -14,6 +14,7 @@
 // NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table, and how
 // the image's addresses place it (CortexM.h).
 // NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the names of its handlers.
+// NEVERD_GBA_FIELD(Id, Value): Game Boy Advance cartridge layout.
 // NEVERD_MEGA_DRIVE_FIELD(Id, Value): linear cartridge offsets and bounds.
 // NEVERD_M68K_VECTOR_FIELD(Id, Value): system vectors, in bytes.
 // NEVERD_M68K_VECTOR_RANGE(First, Last, Minimum): assigned M68K handlers
@@ -23,6 +24,7 @@
 
 #ifdef NEVERD_RAW_FINGERPRINT
 NEVERD_RAW_FINGERPRINT(LinuxArm64Image, "Linux arm64 Image header", "aarch64")
+NEVERD_RAW_FINGERPRINT(GameBoyAdvance, "Game Boy Advance cartridge header and ARM branch", "arm")
 NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector", "m68k")
 NEVERD_RAW_FINGERPRINT(CortexMVectorTable, "Cortex-M vector table", "thumb")
 #undef NEVERD_RAW_FINGERPRINT
@@ -43,6 +45,20 @@ NEVERD_M68K_VECTOR_RANGE(14, 14, M68010) // Format error.
 NEVERD_M68K_VECTOR_RANGE(15, 15, Default)
 NEVERD_M68K_VECTOR_RANGE(24, 47, Default)
 #undef NEVERD_M68K_VECTOR_RANGE
+#endif
+
+// GBATEK, GBA Cartridge Header and GBA Memory Map.
+#ifdef NEVERD_GBA_FIELD
+NEVERD_GBA_FIELD(Base, 0x08000000)
+NEVERD_GBA_FIELD(ROMBytes, 0x02000000)
+NEVERD_GBA_FIELD(HeaderBytes, 0xc0)
+NEVERD_GBA_FIELD(Title, 0xa0)
+NEVERD_GBA_FIELD(Fixed, 0xb2)
+NEVERD_GBA_FIELD(FixedValue, 0x96)
+NEVERD_GBA_FIELD(UnitCode, 0xb3)
+NEVERD_GBA_FIELD(Complement, 0xbd)
+NEVERD_GBA_FIELD(CheckBias, 0x19)
+#undef NEVERD_GBA_FIELD
 #endif
 
 #ifdef NEVERD_MEGA_DRIVE_FIELD

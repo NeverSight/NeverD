@@ -782,6 +782,7 @@ add_neverd_unittest(NeverDLiftTests
   format/COFFARMPipelineTests.cpp
   format/COFFARMStackAnalysisTests.cpp
   arm32/FunctionDiscoveryThumbTests.cpp
+  arm32/GameBoyAdvancePipelineTests.cpp
   core/NdOpEmulatorTests.cpp
   core/NdOpEmulatorBitOpsTests.cpp
   core/NdOpEmulatorMemoryTests.cpp

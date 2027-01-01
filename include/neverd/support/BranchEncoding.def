@@ -73,6 +73,7 @@ NEVERD_BRANCH_FORM(ArmMoveTopToIP, 0xFFF0F000, 0xE340C000)
 NEVERD_BRANCH_FIELD(ArmMoveImm4, 16, 4)
 NEVERD_BRANCH_FIELD(ArmMoveImm12, 0, 12)
 NEVERD_BRANCH_FORM(ArmAddIPIPPC, 0xFFFFFFFF, 0xE08CC00F)
+NEVERD_BRANCH_FORM(ArmBranchExchangeRegister, 0xFFFFFFF0, 0xE12FFF10)
 NEVERD_BRANCH_FORM(ArmBranchExchangeIP, 0xFFFFFFFF, 0xE12FFF1C)
 
 // The A32 PLT entry an ELF linker writes: `add ip, pc, #imm`, an optional
@@ -111,6 +112,7 @@ NEVERD_BRANCH_FIELD(ThumbMoveI, 10, 1)
 NEVERD_BRANCH_FIELD(ThumbMoveImm3, 12, 3)
 NEVERD_BRANCH_FIELD(ThumbMoveImm8, 0, 8)
 NEVERD_BRANCH_FORM(ThumbAddIPPC, 0xFFFF, 0x44FC)
+NEVERD_BRANCH_FORM(ThumbBranchExchangeRegister, 0xFF87, 0x4700)
 NEVERD_BRANCH_FORM(ThumbBranchExchangeIP, 0xFFFF, 0x4760)
 
 // `bx pc` at a word goes on in ARM state at the next one.  The halfword
