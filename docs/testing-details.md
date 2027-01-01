@@ -2190,6 +2190,13 @@ requesting duplicate local definitions.
 the complete runtime-linked output at O0/O2. Regenerate its header-name inventory
 with `scripts/generate_mingw_header_functions.py`; the corresponding Python
 unit test checks macro expansion locations and subsequent elided file names.
+`AReturnConvertsToTheTypeItsSignatureSpells` and
+`AnI386X87ValueConvertsAtEitherSize` also compile HighC with the x86-64 and
+i686 MinGW headers. Test with mingw-w64 11 as well as current headers: the
+older startup header needs the core CRT declarations and lacks the UCRT
+argument and application enums. `CSymbolNames.StdioImportSlotKeepsItsLinkName`
+checks that a data declaration does not take the name of the header's
+`_iob` import pointer and still links to the correct slot on both targets.
 
 `*LookupFailures*` and `ProcessReport.AndroidLoaderFailures*` cover strict
 binary names and literal `exact_query` strings, whitespace preservation,

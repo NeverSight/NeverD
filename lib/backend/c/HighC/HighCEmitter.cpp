@@ -2589,6 +2589,16 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
     OS << "#define _GNU_SOURCE 1\n";
   for (auto &H : Headers)
     emitTargetCHeader(OS, Opts.TheArch, H);
+  // MinGW's stdio.h can own the _iob import pointer as FILE (*)[].
+  // Reserve its C spelling so a less specific data-slot declaration does
+  // not conflict with the header. The assembler label still owns the link.
+  if (Opts.Format == BinaryFormat::COFF && Headers.count("stdio.h")) {
+    const auto Slot = (importSlotPrefix(Opts.Format) +
+                       symbolOfCName("_iob", Opts.Format, Opts.TheArch))
+                          .str();
+    GlobalIdentifierAllocator.allocateVerbatim(
+        cNameOfSymbol(Slot, Opts.Format, Opts.TheArch));
+  }
   OS << characterTypeAliases(NeedsChar16, NeedsChar32);
   // MinGW omits this declaration when Clang supplies the builtin, while
   // Clang's intrin.h declares it only for _MSC_VER. A builtin still needs its
@@ -3803,7 +3813,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
     if (const auto Label = SlotLabel(Symbol); !Label.empty())
       OS << Label;
     else if (Identifier != Symbol)
-      OS << " __asm__(\"" << Symbol << "\")";
+      OS << " __asm__(\"" << symbolOfCName(Symbol, Opts.Format, Opts.TheArch)
+         << "\")";
     OS << ";\n";
     ImportDataSlotNames.emplace(Slot, Identifier);
     DeclaredDataSlot = true;
