@@ -14022,6 +14022,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       /// Where the line of the jump begins.
       size_t LineAt = 0;
 
+      size_t firstLine() const { return FlagLength ? FlagAt : LineAt; }
+
       /// A jump in a branch arm or switch still has a closing brace.
       bool endsBody(llvm::StringRef Body) const {
         return Body.substr(At + Length) == ";\n";
@@ -14033,7 +14035,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       size_t Begin, TestAt, TestEnd, ThenAt, ThenEnd, ElseAt, ElseEnd;
 
       void fallThrough(const JumpSite &Site, std::string &Text) const {
-        const size_t First = Site.FlagLength ? Site.FlagAt : Site.LineAt;
+        const size_t First = Site.firstLine();
         if (First == ElseAt) {
           Text.erase(ThenEnd, ElseEnd - ThenEnd);
         } else if (First == ThenAt) {
@@ -14883,6 +14885,124 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         [&](const PrintedBlock &Block) -> const SEHBlockScopes::Scope & {
       return Block.OnlyJump ? NoScopes : *Block.Scopes;
     };
+    // Only the jumps disappear. A PHI copy or a normal-exit flag
+    // in either arm must stay on its edge.
+    auto BareSplit = [](const PrintedBlock &Block) {
+      return Block.Branch && Block.BodyJumps.size() == 2 &&
+             Block.BodyJumps.front().LineAt == Block.Branch->ThenAt &&
+             Block.BodyJumps.back().LineAt == Block.Branch->ElseAt;
+    };
+    auto IsSearch = [&](const PrintedBlock &Head, const PrintedBlock &Probe,
+                        const PrintedBlock &Step,
+                        const llvm::BasicBlock *Exit) {
+      auto Test = [&](const PrintedBlock &Block, const llvm::BasicBlock *Take) {
+        if (!BareSplit(Block))
+          return false;
+        const auto *A = LandsAt(Block.BodyJumps.front().To);
+        const auto *B = LandsAt(Block.BodyJumps.back().To);
+        return (A == Take && B == Step.BB) || (B == Take && A == Step.BB);
+      };
+      // A branch with a single jump already returns on the other arm.
+      return Test(Head, Probe.BB) && Test(Probe, Exit) && Step.Branch &&
+             Step.BodyJumps.size() == 1 &&
+             LandsAt(Step.BodyJumps.front().To) == Head.BB;
+    };
+    // A successful probe can precede its retry in the file. Put the
+    // retry first, before computing shared scopes, labels and SEH
+    // transfers. Only move a straight, private success path with an
+    // explicit exit from this try. The retry either returns or jumps
+    // back to the head; it cannot fall into the moved path.
+    if (DirectExits) {
+      for (size_t I = 2; I + 2 < Layout.size(); ++I) {
+        const auto &Head = *Layout[I - 2];
+        const auto &Probe = *Layout[I - 1];
+        if (!Head.Branch || !Probe.Branch || Head.InCleanup ||
+            Head.BB->hasAddressTaken() || Probe.BB->hasAddressTaken() ||
+            Probe.BB->getSinglePredecessor() != Head.BB)
+          continue;
+        const auto &Scope = ChainOf(Head);
+        if (Scope.size() != 1 || ChainOf(Probe) != Scope)
+          continue;
+        size_t Retry = I;
+        while (Retry + 2 < Layout.size()) {
+          const auto &Block = *Layout[Retry];
+          if (Block.Branch || Block.BodyJumps.size() != 1 ||
+              ChainOf(Block) != Scope || Block.BB->hasAddressTaken() ||
+              Block.BB->getSinglePredecessor() != Layout[Retry - 1]->BB)
+            break;
+          const auto &Jump = Block.BodyJumps.front();
+          if (!Jump.endsBody(Block.Body))
+            break;
+          const auto *To = LandsAt(Jump.To);
+          ++Retry;
+          if (To == Layout[Retry]->BB)
+            continue;
+          const auto &Step = *Layout[Retry];
+          const auto &After = *Layout[Retry + 1];
+          if (To == After.BB && ChainOf(After).empty() &&
+              ChainOf(Step) == Scope && !Step.BB->hasAddressTaken() &&
+              Step.BB->hasNPredecessors(2) &&
+              IsSearch(Head, Probe, Step, Layout[I]->BB))
+            std::rotate(Layout.begin() + I, Layout.begin() + Retry,
+                        Layout.begin() + Retry + 1);
+          break;
+        }
+      }
+    }
+    // Two tries can transfer to the same handler between them.
+    // Put that path after the normal exit instead of jumping over
+    // it. Keep the tries separate: the first can have __leave edges
+    // to the start of the second, not to its continuation.
+    auto PlaceHandler = [&]() -> const PrintedBlock * {
+      if (!DirectExits || Layout.size() < 4)
+        return nullptr;
+      auto Transfer =
+          [&](const PrintedBlock &Block) -> const llvm::BasicBlock * {
+        if (Block.BodyJumps.size() != 1 ||
+            !Block.BodyJumps.front().endsBody(Block.Body))
+          return nullptr;
+        return LandsAt(Block.BodyJumps.front().To);
+      };
+      const auto &Last = *Layout.back();
+      if (!ChainOf(Last).empty() ||
+          (!llvm::isa<llvm::ReturnInst>(Last.BB->getTerminator()) &&
+           !Transfer(Last)))
+        return nullptr;
+
+      // Walk back over the common tail, then over the second
+      // protected path, including any try-end with its own PHI copies.
+      auto Start = [&](size_t End, const SEHBlockScopes::Scope &Scope) {
+        while (End && ChainOf(*Layout[End - 1]) == Scope &&
+               Transfer(*Layout[End - 1]) == Layout[End]->BB)
+          --End;
+        return End;
+      };
+      const size_t Join = Start(Layout.size() - 1, NoScopes);
+      if (Join < 3)
+        return nullptr;
+      const auto &Scope = ChainOf(*Layout[Join - 1]);
+      if (Scope.size() != 1)
+        return nullptr;
+      const auto &Clause = BlockScopes->Clauses.at(Scope.front());
+      if (!Clause.Dispatch || !LeavesFor(Clause).empty())
+        return nullptr;
+      const size_t Restart = Start(Join, Scope);
+      if (Restart == Join || Restart < 2)
+        return nullptr;
+      const auto &Pad = *Layout[Restart - 1];
+      const auto &First = *Layout[Restart - 2];
+      const auto *Second = Layout[Restart];
+      if (LandsAt(Clause.Handler) != Pad.BB || !ChainOf(Pad).empty() ||
+          Pad.BB->hasAddressTaken() || Pad.InCleanup ||
+          !llvm::isa<llvm::UncondBrInst>(Pad.BB->getTerminator()) ||
+          Transfer(Pad) != Layout[Join]->BB || ChainOf(First) != Scope ||
+          Transfer(First) != Second->BB)
+        return nullptr;
+      std::rotate(Layout.begin() + Restart - 1, Layout.begin() + Restart,
+                  Layout.end());
+      return Second;
+    };
+    const auto *Separate = PlaceHandler();
     std::map<const llvm::BasicBlock *, size_t> PlaceOf;
     for (size_t Place = 0; Place < Layout.size(); ++Place)
       PlaceOf.emplace(Layout[Place]->BB, Place);
@@ -14932,6 +15052,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (EveryJumpLands)
       for (size_t Place = 0; Place + 1 < Layout.size(); ++Place) {
         const auto &Chain = ChainOf(*Layout[Place]);
+        if (Layout[Place + 1] == Separate)
+          continue;
         const auto &Next = ChainOf(*Layout[Place + 1]);
         size_t &Same = Shared[Place];
         while (Same < Chain.size() && Same < Next.size() &&
@@ -15082,6 +15204,68 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return LandsAt(Layout[Last]->BodyJumps.back().To);
       return Last + 1 < Layout.size() ? Layout[Last + 1]->BB : nullptr;
     };
+    // Keep everything before a test, including source annotations.
+    // Only the additional indentation belongs to the new scope.
+    constexpr int ProtectedDepth = 2;
+    auto OpenTest = [&](const PrintedBlock &Split, int Level, bool Flip) {
+      const auto &B = *Split.Branch;
+      const llvm::StringRef Body(Split.Body);
+      writeCIndentedSnippet(OS.stream(), Body.take_front(B.Begin),
+                            Level - 1 -
+                                static_cast<int>(ChainOf(Split).size()));
+      emitIndent(Level);
+      const auto Expr = Body.slice(B.TestAt, B.TestEnd);
+      if (Flip)
+        return "!(" + Expr.str() + ")";
+      return Expr.str();
+    };
+    // In front of the tries, an ordinary branch can skip a
+    // second choice and its private return. Keep the second choice
+    // on its own path and fall through to the first try.
+    auto GuardReturn = [&](size_t At) {
+      const auto &Head = *Layout[At];
+      if (!EveryJumpLands || !DirectExits || At + 3 >= Layout.size() ||
+          !ChainOf(Head).empty() || !BareSplit(Head) ||
+          ChainOf(*Layout[At + 3]).empty())
+        return false;
+      const auto &Test = *Layout[At + 1];
+      const auto &Exit = *Layout[At + 2];
+      if (!BareSplit(Test) || !Exit.BodyJumps.empty())
+        return false;
+      for (size_t I : {At + 1, At + 2}) {
+        const auto &Part = *Layout[I];
+        if (!ChainOf(Part).empty() || Entries[I] != 1 || ResetAt.count(I) ||
+            Part.BB->hasAddressTaken() ||
+            Part.BB->getSinglePredecessor() != Layout[I - 1]->BB)
+          return false;
+      }
+      // Both edges are bare. A try-begin marker can itself
+      // forward a jump to the label of the protected entry.
+      const auto *Next = Layout[At + 3]->BB;
+      const auto *Yes = LandsAt(Head.BodyJumps.front().To);
+      const auto *No = LandsAt(Head.BodyJumps.back().To);
+      if (!((Yes == Test.BB && No == Next) || (No == Test.BB && Yes == Next)))
+        return false;
+      const auto *Take = LandsAt(Test.BodyJumps.front().To);
+      const auto *Skip = LandsAt(Test.BodyJumps.back().To);
+      const bool Flip = Take == Exit.BB;
+      const auto *To = Flip ? Skip : Take;
+      if ((Flip ? Take : Skip) != Exit.BB || To == Exit.BB || To == Next)
+        return false;
+      const auto First = OpenTest(Head, 1, No == Test.BB);
+      OS << "if (" << First << ") {\n";
+      const auto Second = OpenTest(Test, 2, Flip);
+      OS << "if (" << Second << ") {\n";
+      emitIndent(3);
+      OS << "goto " << blockLabel(To) << ";\n";
+      emitIndent(2);
+      OS << "}\n";
+      writeCIndentedSnippet(OS.stream(), Exit.Body, 1);
+      emitIndent(1);
+      OS << "}\n";
+      EHFallthroughLabelCandidates.insert(Next);
+      return true;
+    };
     // A search can skip a second test and take the same step as a
     // failed probe. Keep the conditional read inside the loop, with
     // the back-edge copies after it. Both interior blocks must be
@@ -15099,40 +15283,17 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       const auto &Probe = *Layout[At + 1];
       const auto &Step = *Layout[At + 2];
       const auto *Exit = Layout[At + 3]->BB;
-      // Only a jump disappears at either split. In particular, a
-      // PHI assignment on the way into the step cannot disappear.
-      auto Test = [&](const PrintedBlock &Block, const llvm::BasicBlock *Take) {
-        if (!Block.Branch || Block.BodyJumps.size() != 2)
-          return false;
-        const auto &Arms = *Block.Branch;
-        const auto &A = Block.BodyJumps.front();
-        const auto &B = Block.BodyJumps.back();
-        return A.LineAt == Arms.ThenAt && B.LineAt == Arms.ElseAt &&
-               ((LandsAt(A.To) == Take && LandsAt(B.To) == Step.BB) ||
-                (LandsAt(B.To) == Take && LandsAt(A.To) == Step.BB));
-      };
-      // A branch with a single jump already returns on the other arm.
-      if (!Test(Head, Probe.BB) || !Test(Probe, Exit) || !Step.Branch ||
-          Step.BodyJumps.size() != 1 ||
-          LandsAt(Step.BodyJumps.front().To) != Head.BB)
+      if (!IsSearch(Head, Probe, Step, Exit))
         return false;
-      constexpr int Depth = 2;
-      auto OpenTest = [&](const PrintedBlock &Split, int Level) {
-        const auto &B = *Split.Branch;
-        const llvm::StringRef Body(Split.Body);
-        writeCIndentedSnippet(OS.stream(), Body.take_front(B.Begin),
-                              Level - Depth);
-        emitIndent(Level);
-        const auto Expr = Body.slice(B.TestAt, B.TestEnd);
-        if (LandsAt(Split.BodyJumps.front().To) == Step.BB)
-          return "!(" + Expr.str() + ")";
-        return Expr.str();
+      constexpr int Depth = ProtectedDepth;
+      auto TakesStep = [&](const PrintedBlock &Split) {
+        return LandsAt(Split.BodyJumps.front().To) == Step.BB;
       };
       emitIndent(Depth);
       OS << "while (1) {\n";
-      const auto Enter = OpenTest(Head, Depth + 1);
+      const auto Enter = OpenTest(Head, Depth + 1, TakesStep(Head));
       OS << "if (" << Enter << ") {\n";
-      const auto Found = OpenTest(Probe, Depth + 2);
+      const auto Found = OpenTest(Probe, Depth + 2, TakesStep(Probe));
       OS << "if (" << Found << ") ";
       if (fitsShortGuard(Found, Depth + 2, /*Chained=*/false, SourceRecorder,
                          "break;")) {
@@ -15146,9 +15307,22 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       }
       emitIndent(Depth + 1);
       OS << "}\n";
-      std::string Last = Step.Body;
-      Step.Branch->fallThrough(Step.BodyJumps.front(), Last);
-      writeCIndentedSnippet(OS.stream(), Last, 1);
+      // The step has one jump. Its other arm ends in the direct
+      // return emitted by Arm. Guard that exit first so the retry
+      // copies need no else and stay at their original indentation.
+      const auto &Arms = *Step.Branch;
+      const auto &Back = Step.BodyJumps.front();
+      const bool RetryFirst = Back.LineAt < Arms.ThenEnd;
+      const auto Stop = OpenTest(Step, Depth + 1, RetryFirst);
+      const llvm::StringRef Last(Step.Body);
+      const auto Reject = RetryFirst ? Last.slice(Arms.ElseAt, Arms.ElseEnd)
+                                     : Last.slice(Arms.ThenAt, Arms.ThenEnd);
+      OS << "if (" << Stop << ") {\n";
+      writeCIndentedSnippet(OS.stream(), Reject, 1);
+      emitIndent(Depth + 1);
+      OS << "}\n";
+      OS << Last.slice(RetryFirst ? Arms.ThenAt : Arms.ElseAt,
+                       Back.firstLine());
       emitIndent(Depth);
       OS << "}\n";
       EHFallthroughLabelCandidates.insert(Head.BB);
@@ -15156,6 +15330,54 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       return true;
     };
     const llvm::BasicBlock *LeaveTo = nullptr;
+    // if (!p) goto later; action; __leave; later:
+    // Keep the normal exit with the guarded action. Every skipped
+    // block must be private, straight-line and in the same try.
+    auto GuardLeave = [&](size_t At) {
+      const PrintedBlock &Head = *Layout[At];
+      if (!LeaveTo || !BareSplit(Head) || Shared[At] != 1 ||
+          ChainOf(Head).size() != 1 || Head.InCleanup)
+        return At;
+      const auto *Yes = LandsAt(Head.BodyJumps.front().To);
+      const auto *No = LandsAt(Head.BodyJumps.back().To);
+      const auto *First = Layout[At + 1]->BB;
+      if (Yes != First && No != First)
+        return At;
+      const bool Flip = No == First;
+      const size_t Later = PlaceOf.at(Flip ? Yes : No);
+      if (Later <= At + 1)
+        return At;
+      for (size_t I = At + 1; I < Later; ++I) {
+        const auto &B = *Layout[I];
+        if (Shared[I] != 1 || ChainOf(B).size() != 1 || B.InCleanup ||
+            Entries[I] != 1 || ResetAt.count(I) || BehindTry[I] != InBody ||
+            B.BB->hasAddressTaken() ||
+            B.BB->getSinglePredecessor() != Layout[I - 1]->BB ||
+            !llvm::isa<llvm::InvokeInst, llvm::UncondBrInst>(
+                B.BB->getTerminator()) ||
+            B.BodyJumps.size() != 1)
+          return At;
+        const auto &Exit = B.BodyJumps.front();
+        const auto *To = I + 1 == Later ? LeaveTo : Layout[I + 1]->BB;
+        if (Exit.FlagLength || !Exit.endsBody(B.Body) || LandsAt(Exit.To) != To)
+          return At;
+      }
+      const auto Test = OpenTest(Head, ProtectedDepth, Flip);
+      OS << "if (" << Test << ") {\n";
+      for (size_t I = At + 1; I < Later; ++I) {
+        const auto &B = *Layout[I];
+        const auto Text =
+            llvm::StringRef(B.Body).take_front(B.BodyJumps.front().LineAt);
+        writeCIndentedSnippet(OS.stream(), Text, 1);
+      }
+      emitIndent(ProtectedDepth + 1);
+      OS << "__leave;\n";
+      emitIndent(ProtectedDepth);
+      OS << "}\n";
+      EHFallthroughLabelCandidates.insert(Layout[Later]->BB);
+      EHFallthroughLabelCandidates.insert(LeaveTo);
+      return Later - 1;
+    };
     for (size_t Place = 0; Place < Layout.size(); ++Place) {
       const PrintedBlock &Block = *Layout[Place];
       OS << Block.Label << ":\n";
@@ -15196,14 +15418,22 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                                    Exits, Depth);
         writeSEHTryOpen(Clause.Dispatch ? Chain[Level] : nullptr, Depth);
       }
+      if (GuardReturn(Place)) {
+        Place += 2;
+        continue;
+      }
       if (SearchLoop(Place)) {
         Place += 2;
         continue;
       }
+      if (const size_t Last = GuardLeave(Place); Last != Place) {
+        Place = Last;
+        continue;
+      }
       const size_t Stay = Place + 1 < Layout.size() ? Shared[Place] : 0;
       const auto *Next = Stay == Chain.size() ? Following : nullptr;
-      const auto *Closing = Stay == 0 && Chain.size() == 1
-                                ? &BlockScopes->Clauses.at(Chain.front())
+      const auto *Closing = Chain.size() == Stay + 1
+                                ? &BlockScopes->Clauses.at(Chain.back())
                                 : nullptr;
       const PrintedBranch *Arms = Block.Branch ? &*Block.Branch : nullptr;
       std::string Text = Block.Body;
@@ -15213,7 +15443,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         // A normal arm can also finish a try with an except. It skips
         // the handler and reaches the next block if no transfer follows
         // the clause. Keep the arm's PHI copies and the state resets.
-        const bool PastExcept = Arms && To == Following && Closing &&
+        const bool PastExcept = Arms && To == Following && !Stay && Closing &&
                                 Closing->Dispatch && !Site.FlagLength &&
                                 BehindTry[Place] == InBody &&
                                 LeavesFor(*Closing).empty();
@@ -15223,8 +15453,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           EHFallthroughLabelCandidates.insert(To);
           continue;
         }
-        // Finishing a single try also runs its finally. A normal
-        // exit must still set the flag before reaching the clause.
+        // Closing only the innermost try also runs its finally. Any
+        // surrounding scope stays open at Following. Keep the normal
+        // flag before the clause and its reset at the next entry.
         const bool FinishesTry = To == Following && Closing &&
                                  Site.FlagLength && PlainFinally(*Closing);
         if (To == Next &&
