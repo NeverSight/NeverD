@@ -1285,6 +1285,33 @@ find() { return 0; }
         self.assertNotIn("-E 'SBFIntegration'", overview)
         self.assertNotIn("-E 'SBFIntegration'", details)
 
+    def test_macos_unicorn_runs_in_full_ci_and_on_its_own(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        dispatch = source.split("      macos_unicorn_only:\n", 1)[1].split("      native_source_eh_only:", 1)[0]
+        self.assertIn("default: false", dispatch)
+        self.assertIn("inputs.macos_unicorn_only && '-macos-unicorn'", source)
+        for name in ("repository-checks", "source-provenance", "build-and-test",
+                     "test-profiles", "windows-context-oracle"):
+            header = source.split(f"  {name}:\n", 1)[1].split("    runs-on:", 1)[0]
+            self.assertIn("!inputs.macos_unicorn_only", header, name)
+
+        job = re.split(r"(?m)^  [\w-]+:", source.split("  macos-unicorn:\n", 1)[1], maxsplit=1)[0]
+        self.assertIn("needs: repository-checks", job)
+        self.assertIn("inputs.macos_unicorn_only || needs.repository-checks.result == 'success'", job)
+        self.assertIn("runs-on: macos-15", job)
+        self.assertIn('"$(uname -m)" != arm64', job)
+        self.assertIn("ARCHFLAGS: -arch arm64", job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn("git submodule update --init --depth 1 -- third_party/unicorn", job)
+        for flag in ("-DCMAKE_BUILD_TYPE=Release", "-DUNICORN_ARCH=x86",
+                     "-DUNICORN_BUILD_TESTS=ON", "HAVE_PTHREAD_JIT_PROTECT 1"):
+            self.assertIn(flag, job)
+        self.assertIn("build-unicorn-macos/test_x86_page_links test_return_to_until", job)
+        nested = self.workflow_step_containing(job, "build-unicorn-macos/test_nested_run")
+        for case in ("test_nested_error", "test_nested_code_buffer",
+                     "test_request_in_callback", "test_run_in_fetch_hook"):
+            self.assertIn(case, nested)
+
     def test_native_exception_source_dispatch_requires_each_applicable_fixture(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         native = source.split("  native-source-eh:\n", 1)[1]

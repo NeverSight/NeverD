@@ -9,6 +9,11 @@ macOS jobs. Workflow cancellation does not limit the jobs inside a matrix.
 
 - Main CI keeps the newest run of each workflow/PR or workflow/ref. Linux,
   Windows, and macOS coverage remains enabled.
+- Full [CI](workflows/ci.yml) runs the pinned Unicorn x86 tests on native
+  macOS arm64 in Release mode. It checks uncounted returns, exit reuse and
+  nested callbacks with JIT write protection enabled. To run just these
+  regressions without cancelling full CI on the same branch, use
+  `gh workflow run ci.yml --ref BRANCH -f macos_unicorn_only=true`.
 - Markdown-only pushes and pull requests skip full CI and mobile builds.
   For documentation changes, run [LLVM Style](workflows/llvm-style.yml)
   manually on the PR branch to check translations and documentation.
