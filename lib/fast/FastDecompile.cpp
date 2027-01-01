@@ -610,12 +610,14 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
          (Request == ViewRead::Preview || Request == ViewRead::Independent);
 }
 
+enum class PageCalls { None, Direct, Returning };
+
 // A closed walk of the same x64 body costs one charge per instruction
 // again in the listing. Require contiguous starts and direct, internal
 // edges. Computed transfers and additional entries can change which
 // instructions the listing visits after the summary.
 static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
-                            bool AllowDirectCalls = false) {
+                            PageCalls Calls = PageCalls::None) {
   const auto &Insns = Function.Instructions;
   if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
@@ -625,12 +627,12 @@ static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
   for (const auto &Insn : Insns) {
     if (Insn.Address != Next || Insn.Gap || Insn.Leaves == Transfer::Stop)
       return false;
-    // Before evaluation any call may end the path. Once the summary
-    // succeeds without a new ending site, only the single entry being
-    // read can acquire a new non-returning fact. A direct call elsewhere
-    // still falls through. Restoration also checks the callee facts.
+    // Before evaluation any call can end a path. A returning indirect
+    // call can still resolve to the entry itself. Do not rely on its
+    // continuation to refuse a listing before the summary settles.
     if (Insn.preventsIndependentRead() &&
-        (!AllowDirectCalls || !Insn.Calls || Insn.Target == InvalidVA ||
+        (Calls == PageCalls::None || !Insn.Calls ||
+         (Calls == PageCalls::Direct && Insn.Target == InvalidVA) ||
          Insn.LeavesFunction || Insn.Leaves != Transfer::None ||
          !Insn.fallsThrough() ||
          (Insn.Target >= Function.Entry &&
@@ -2127,6 +2129,10 @@ uint64_t Worker::factsTaken(const KeptBody &Kept, va_t Entry,
 bool Worker::restore(const KeptBody &Kept, va_t Entry, const CallFacts &Facts,
                      llvm::ArrayRef<va_t> Callees,
                      llvm::ArrayRef<va_t> SlotCallees) {
+  // An indirect call may have resolved to the very entry that the
+  // summary found does not return. Its continuation must be read again.
+  if (PageBudget && NeverReturns.contains(Entry))
+    return false;
   if (factsTaken(Kept, Entry, Facts, Callees, SlotCallees) != Kept.Facts)
     return false;
   Kept.restore(parts(), Room.Items);
@@ -2316,13 +2322,17 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   Walked = nullptr;
   if (Kept)
     Kept->dropWalk(I);
-  // A direct call can make this the first point at which the listing's
-  // cost is known. Do not pack a body that the page cannot afford to read.
-  const bool Save = Read && Kept && listsAlike() &&
-                    (!PageBudget ||
-                     repeatsPageWalk(Function, Before - *PageBudget,
-                                     /*AllowDirectCalls=*/EndingCalls.empty()));
-  if (Save && PageBudget && Function.Instructions.size() >= *PageBudget) {
+  // With space for the whole listing, restoration can check a returning
+  // indirect call against the final facts. An early budget refusal needs
+  // a fixed cost even if this entry turns out never to return.
+  const bool Fits = !PageBudget || Function.Instructions.size() < *PageBudget;
+  const PageCalls Calls = !EndingCalls.empty() ? PageCalls::None
+                          : Fits               ? PageCalls::Returning
+                                               : PageCalls::Direct;
+  const bool Save =
+      Read && Kept && listsAlike() &&
+      (!PageBudget || repeatsPageWalk(Function, Before - *PageBudget, Calls));
+  if (Save && !Fits) {
     refusePageListing();
   } else if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
