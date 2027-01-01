@@ -3505,6 +3505,39 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_firmware_callback_delivery_needs_a_matching_abi(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 1
+            base = dict(op="request_firmware_nowait", name="wifi", device=9,
+                        callback="receive", uevent=False, gfp=0xffffffff)
+            inline = dict(base, delivery="before_return", bytes_hex="0080", context=hex(maximum))
+            later = dict(base, delivery="on_wait", completion=0x40000100, missing=True)
+            fail = dict(base, errno=12)
+
+            def prepare(records, **options):
+                env = dict(firmware=records, **options)
+                return module_options(kernel, module, dict(environment=env))
+
+            named = dict(base, delivery="on_wait", completion_symbol="done", missing=True)
+            rows = [inline, later, named, fail]
+            ready = prepare(rows, spinlock_layout="qspinlock")
+            self.assertEqual(ready["environment"]["firmware"], rows)
+            self.assertEqual(prepare([inline, fail])["environment"]["firmware"], [inline, fail])
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                prepare([later])
+            for bad in (base, dict(inline, gfp=1 << 32), dict(inline, uevent=0),
+                        dict(inline, context=hex(maximum + 1)), dict(inline, completion=8),
+                        dict(inline, device=0), dict(inline, callback=""), dict(inline, missing=True),
+                        dict(later, completion_symbol="done"), dict(named, completion_symbol=""),
+                        dict(later, missing=False), dict(later, completion=0), dict(later, completion=13),
+                        dict(later, completion=maximum - 7), dict(later, delivery="unobserved"),
+                        dict(fail, missing=True), dict(fail, delivery="on_wait", completion=8),
+                        dict(fail, op="request_firmware")):
+                with self.subTest(arch=arch, bad=bad), self.assertRaisesRegex(ValueError, "firmware"):
+                    prepare([bad], spinlock_layout="qspinlock")
+
     def test_firmware_responses_fit_the_destination_and_guest_word(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

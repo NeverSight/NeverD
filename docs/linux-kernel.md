@@ -1888,6 +1888,7 @@ functions never service a call.
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
+| `request_firmware_nowait` | [Deliver a firmware callback](#deliver-a-firmware-callback) |
 | `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
@@ -7685,7 +7686,57 @@ It allows 1 to 256 requests and up to
 
 The guest receives only the supplied bytes. The model omits host and
 platform searches, decompression, userspace fallback, shared caches,
-asynchronous completion and transfers to hardware.
+background workers and transfers to hardware.
+
+### Deliver a firmware callback
+
+Load `I386-fwasync-O2.ko`, `X64-fwasync-O2.ko` or
+`AArch64-fwasync-O2.ko` as `demo`. The module submits a
+[firmware request](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124).
+At the wait, `fw_received` reads the final byte, releases the firmware
+and signals `fw_done`. The waiting driver resumes and returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+Record `request_firmware_nowait` in the same `firmware` list. The guest
+must pass the main module’s `__this_module`, a matching boolean `uevent`,
+name, nonzero device, 32-bit `gfp` flags and the address of the named
+local callback. The optional guest word `context` checks the sixth
+argument. The actual context is always forwarded unchanged.
+
+- A positive `errno` rejects submission. Leave out `delivery` and the
+  result data. There is no callback.
+- On acceptance, supply `bytes_hex` for a regular read-only firmware
+  object or `"missing":true` for a null firmware pointer. The helper
+  returns zero in both cases.
+- `"delivery":"before_return"` runs the callback before returning to
+  the caller. `"delivery":"on_wait"` queues one callback until a
+  `wait_for_completion` variant uses the selected object. Set
+  `spinlock_layout` to `qspinlock` and provide either a guest address in
+  `completion` or the name of a local data object in `completion_symbol`.
+  The original wait, including its timeout, resumes after the callback.
+
+Only one callback can be pending. The guest continuation shares the
+caller's stack, CPU and execution limits. The model replays the specified
+ordering without starting a worker thread. Nested asynchronous submissions
+are unsupported. Check `async_requests`, `pending`, `callbacks`, `missing`
+and `rejected` in the `firmware` report. A pending request may span
+successive invocations in one session.
 
 ### Load firmware into a driver buffer
 

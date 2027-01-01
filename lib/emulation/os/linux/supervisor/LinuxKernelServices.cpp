@@ -676,8 +676,19 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
   if (Dequeue)
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
-  if (Completion)
+  if (Completion) {
+    auto &P = Firmware.Pending;
+    if (P && !P->ready() && P->Completion == Args[0] &&
+        isCompletionWait(Name)) {
+      if (auto E = Firmware.publish(CPU, Firmware.Requests[P->Index]))
+        return E;
+      // Preserve the wait arguments across a two-argument guest callback.
+      P->Wait = Name.str();
+      P->Timeout = Args[1];
+      return llvm::Error::success();
+    }
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
+  }
   if (Queue) {
     auto Result = waitQueueCall(CPU, Name, Args[0], Args[1], uint32_t(Args[2]));
     if (Name == "prepare_to_wait_event" ||

@@ -2291,6 +2291,18 @@ class ExecutionCLI(unittest.TestCase):
                 self.check_driver_example("Read a guest I/O mapping", "firmware", "0x2A",
                                           verify=verify, configure=configure)
 
+    def test_documented_firmware_request_invokes_the_guest_continuation(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["firmware"], dict(requests="0x1", consumed="0x1", active="0x0",
+                                                       released="0x1", reserved_bytes="0x2000",
+                                                       async_requests="0x1", callbacks="0x1",
+                                                       pending=False, missing="0x0", rejected="0x0"))
+            for name in ("request_firmware_nowait", "complete", "wait_for_completion",
+                         "release_firmware"):
+                self.assertEqual(report["kernel_calls"][name], "0x1")
+
+        self.check_driver_example("Deliver a firmware callback", "fwasync", "0x2A", verify=verify)
+
     def test_documented_firmware_buffer_remains_owned_by_the_driver(self):
         def verify(isa, env, report):
             self.assertEqual(report["firmware"], dict(requests="0x3", consumed="0x3", active="0x0",
@@ -2471,7 +2483,7 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "dmi",
+        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "fwasync", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
                            "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "regulators", "supplies") or heading in (

@@ -4379,7 +4379,36 @@ request["bytes_hex"] = page.hex()
 
 `release_firmware` 不消耗请求记录。它会解除活动描述符和数据的映射。即使未提供 `firmware` 列表，[释放空指针](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1092-L1099)也无影响。重复释放或传入其他非空指针会停止执行。嵌套调用共享请求进度和对象生命周期。报告包含 `requests`、`consumed`、`active`、`released` 和 `reserved_bytes`。每个成功请求预留一页 4 KiB 的描述符和整页取整的数据空间，计入 `memory_limit`。允许 1 到 256 条记录，数据合计至多 16 MiB，且受输入大小限制。
 
-来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、异步完成和硬件传输。
+来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、后台工作线程和硬件传输。
+
+### 交付固件回调
+
+将 `I386-fwasync-O2.ko`、`X64-fwasync-O2.ko` 或 `AArch64-fwasync-O2.ko` 绑定为 `demo`。模块先提交[固件请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124)。等待时，`fw_received` 读取最后一个字节，释放固件并通知 `fw_done`。驱动恢复执行，返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+把 `request_firmware_nowait` 放在同一个 `firmware` 列表中。来宾传入的模块指针必须指向主模块的 `__this_module`。模拟器核对布尔值 `uevent`、名称、非零设备、32 位 `gfp` 标志及本地回调函数地址。可用 `context` 核对第六个参数。回调始终收到原始上下文指针。
+
+- `errno` 为正数表示提交失败，此时不填 `delivery` 和返回数据，不调用回调。
+- 提交成功时，`bytes_hex` 提供只读固件，`"missing":true` 表示回调收到空固件指针。两种情况提交函数都返回零。
+- `"delivery":"before_return"` 表示提交函数返回前执行回调。`"delivery":"on_wait"` 则等到驱动通过 `wait_for_completion` 系列函数等待对应对象时交付。此时要求 `spinlock_layout` 为 `qspinlock`，用 `completion` 指定地址，或用 `completion_symbol` 指定模块中的数据符号。回调结束后按原参数继续等待，保留原超时值。
+
+同一时刻只允许一个待交付的回调。回调共用调用者的栈、CPU 和执行预算，按指定顺序回放，不启动工作线程，不支持回调内嵌套提交异步请求。可以在一次会话的不同调用之间保留待交付请求。通过 `firmware` 报告中的 `async_requests`、`pending`、`callbacks`、`missing` 和 `rejected` 核对进度。
 
 ### 把固件读入驱动缓冲区
 

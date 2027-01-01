@@ -362,6 +362,7 @@ protected:
   void checkPlatformAddedPrefix();
   void checkPendingPointers();
   void checkIOMappings();
+  void checkFirmwareCallbacks();
   void checkFirmwareBuffers();
   void checkFirmwareRequests();
   void checkFirmwareRelease();
@@ -12010,6 +12011,100 @@ void LinuxKernelExecution::checkIOMappings() {
     EXPECT_EQ(
         Snapshot.getAsObject()->getObject("io_mappings")->getString("consumed"),
         "0x0");
+  }
+}
+
+TEST_P(LinuxKernelExecution, FirmwareCallbacksResumeTheCorrectGate) {
+  checkFirmwareCallbacks();
+}
+TEST_P(LinuxI386Execution, FirmwareCallbacksResumeTheCorrectGate) {
+  checkFirmwareCallbacks();
+}
+
+void LinuxKernelExecution::checkFirmwareCallbacks() {
+  const std::string Prefix =
+      R"({"op":"request_firmware_nowait","name":"radio.bin",
+    "device":"0x5a00","uevent":true,"callback":"fw_received",)";
+  const std::string Start = Prefix + R"("gfp":"0xdc0",)";
+  const std::string Early = Start + R"("delivery":"before_return",)";
+  const std::string Wait =
+      Start + R"("delivery":"on_wait","completion":"0x60000000",)";
+  const std::string Data = R"("bytes_hex":"00FF2A"})";
+  const std::string Missing = R"("missing":true})";
+  auto Fields = [](const std::string &Rows, int Later, int Timeout = 73) {
+    return R"(,"symbol":"guest_fwasync","spinlock_layout":"qspinlock","heap":{"size":4096,"fill":0},"arguments":["0x60000000",)" +
+           std::to_string(Later) + "," + std::to_string(Timeout) +
+           R"(],"firmware":[)" + Rows + "]";
+  };
+  for (auto File : {"fwasync-O0.ko", "fwasync-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, int Later, int Timeout,
+                     llvm::StringRef Expected) {
+      auto Scene = create(File, Fields(Rows, Later, Timeout));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Expected);
+      const auto *F = O.getObject("firmware");
+      ASSERT_TRUE(F);
+      EXPECT_EQ(F->getString("requests"), "0x1");
+      EXPECT_EQ(F->getString("async_requests"), "0x1");
+      EXPECT_EQ(F->getString("consumed"), "0x1");
+      EXPECT_EQ(F->getString("active"), "0x0");
+      EXPECT_EQ(F->getBoolean("pending"), false);
+      EXPECT_EQ(F->getString("released"), Expected == "0x2A" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("missing"), Expected == "0x2B" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("rejected"), Expected == "0x2C" ? "0x1" : "0x0");
+      EXPECT_EQ(F->getString("callbacks"), Expected == "0x2C" ? "0x0" : "0x1");
+    };
+    Check(Early + Data, 0, 17, "0x2A");
+    Check(Early + Missing, 0, 0, "0x2B");
+    Check(Wait + R"("context":"0x60000000",)" + Data, 1, 73, "0x2A");
+    Check(Wait + Missing, 1, 0, "0x2B");
+    Check(Start + R"("errno":12})", 0, 0, "0x2C");
+    auto Scene = create(
+        File, R"(,"symbol":"guest_static_async","spinlock_layout":"qspinlock",
+      "firmware":[{"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+      "uevent":true,"gfp":"0xdc0","callback":"fw_received","delivery":"on_wait",
+      "completion_symbol":"fw_done","bytes_hex":"00ff2a"}])");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    EXPECT_EQ(Snapshot.getAsObject()->getString("return_value"), "0x2A");
+  }
+  for (const auto &Bad : std::vector<std::string>{
+           Start + Data, Early + R"("completion":8,)" + Data,
+           Early + R"("missing":false})", Early + R"("missing":true,)" + Data,
+           Start + R"("delivery":"on_wait",)" + Data,
+           Start + R"("delivery":"on_wait","completion":9,)" + Data,
+           Wait + R"("completion_symbol":"fw_done",)" + Data,
+           Early + R"("completion_symbol":"fw_done",)" + Data,
+           Start + R"("delivery":"before_return","errno":5})",
+           Prefix + R"("gfp":"0x100000000","errno":5})",
+           Start + R"("errno":12,"missing":true})"}) {
+    SCOPED_TRACE(Bad);
+    auto Scene = create("fwasync-O2.ko", Fields(Bad, 0));
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Wrong : std::vector<std::string>{
+          Prefix + R"("gfp":1,"errno":12})", Early + R"("context":0,)" + Data,
+          R"({"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00","uevent":false,"callback":"fw_received","gfp":"0xdc0","errno":12})",
+          R"({"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00","uevent":true,"callback":"guest_submit","gfp":"0xdc0","errno":12})"}) {
+    auto Scene = create("fwasync-O2.ko", Fields(Wrong, 0));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    auto Snapshot = report(*Scene);
+    const auto *F = Snapshot.getAsObject()->getObject("firmware");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(F->getString("consumed"), "0x0");
+    EXPECT_EQ(F->getString("callbacks"), "0x0");
+    EXPECT_EQ(F->getBoolean("pending"), false);
   }
 }
 

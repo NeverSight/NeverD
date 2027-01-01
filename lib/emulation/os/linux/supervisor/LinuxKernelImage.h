@@ -313,20 +313,43 @@ private:
   unsigned AddressBits = 64;
 };
 
-/// Ordered synchronous firmware requests. Successful calls own separate
+/// Ordered firmware requests. Successful image loads own separate
 /// read-only mappings until the module releases their descriptor.
 struct KernelFirmware {
   static constexpr uint64_t Base = 0x38000000;
+  struct Async {
+    std::string Callback, CompletionSymbol;
+    uint64_t Entry = 0, Completion = 0;
+    std::optional<uint64_t> Context;
+    uint32_t GFP = 0;
+    bool UEvent = false;
+  };
+  struct Delivery {
+    size_t Index;
+    uint64_t Entry, Address, Context, Completion;
+    std::string Wait;
+    uint64_t Timeout = 0;
+
+    bool ready() const { return !Completion || !Wait.empty(); }
+  };
   struct Request {
     std::string Function, Name;
     uint64_t Device = 0, Error = 0, Address = 0;
     uint64_t Capacity = 0, Offset = 0;
     std::vector<uint8_t> Storage, Payload;
+    std::optional<Async> Work;
     bool Active = false;
   };
   std::vector<Request> Requests;
   uint64_t Reserved = 0, Next = 0, Active = 0, Released = 0;
   uint64_t Buffered = 0, Copied = 0;
+  uint64_t AsyncRequests = 0, Module = 0, Callbacks = 0, Missing = 0,
+           Rejected = 0;
+  bool UsesWait = false;
+  std::optional<Delivery> Pending;
+  llvm::Error bind(const modules::ModuleImage &Image,
+                   const KernelLayout &Layout, unsigned Width);
+  llvm::Error publish(ExecutionBackend &CPU, Request &R);
   static bool isRequest(llvm::StringRef Name);
   llvm::Error release(ExecutionBackend &CPU, uint64_t Address);
 };
@@ -719,6 +742,11 @@ struct KernelServices {
                                         const IntegerABI &ABI,
                                         llvm::StringRef Name, uint64_t Handle,
                                         uint64_t Key, uint64_t Third);
+  llvm::Expected<uint64_t> submitFirmware(ExecutionBackend &CPU,
+                                          const IntegerABI &ABI,
+                                          KernelFirmware::Request &R,
+                                          uint64_t Module, uint64_t UEvent,
+                                          uint64_t Name);
   llvm::Expected<uint64_t> requestFirmware(ExecutionBackend &CPU,
                                            const IntegerABI &ABI,
                                            llvm::StringRef Function,

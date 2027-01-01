@@ -714,7 +714,7 @@ def check_regulator_bulk(arch, spec, *, infer=False):
     return sorted(acquisitions)
 
 
-def check_firmware(arch, requests):
+def check_firmware(arch, requests, *, spinlock=None):
     if not isinstance(requests, list) or not 1 <= len(requests) <= 256:
         raise ValueError("firmware requires 1 to 256 requests")
     maximum = (1 << (32 if arch == "x86" else 64)) - 1
@@ -731,12 +731,34 @@ def check_firmware(arch, requests):
 
     for i, row in enumerate(requests):
         require(isinstance(row, dict) and kernel_name(row.get("name"), 4095))
-        number("device", 0, maximum - 4095)
+        device = number("device", 0, maximum - 4095)
         op = row.get("op")
         require(op in ("request_firmware", "request_firmware_direct", "firmware_request_nowarn",
                        "firmware_request_platform", "request_firmware_into_buf",
-                       "request_partial_firmware_into_buf"))
+                       "request_partial_firmware_into_buf", "request_firmware_nowait"))
         allowed = {"op", "name", "device"}
+        if op == "request_firmware_nowait":
+            require(device and type(row.get("uevent")) is bool and kernel_name(row.get("callback"), 512))
+            number("gfp", 0, 0xffffffff)
+            allowed.update(("uevent", "gfp", "callback"))
+            if "context" in row:
+                number("context", 0, maximum)
+                allowed.add("context")
+            if "errno" not in row:
+                require(row.get("delivery") in ("before_return", "on_wait"))
+                allowed.add("delivery")
+                if row["delivery"] == "on_wait":
+                    word = 4 if arch == "x86" else 8
+                    require(spinlock == "qspinlock")
+                    if "completion_symbol" in row:
+                        require(kernel_name(row["completion_symbol"], 512))
+                        allowed.add("completion_symbol")
+                    else:
+                        require(not number("completion", 1, maximum - 4 * word + 1) % word)
+                        allowed.add("completion")
+                if "missing" in row:
+                    require(row["missing"] is True and row.keys() == allowed | {"missing"})
+                    continue
         size = remaining
         if op in ("request_firmware_into_buf", "request_partial_firmware_into_buf"):
             allowed.add("size")
@@ -3742,7 +3764,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
         if "firmware" in env:
-            check_firmware(arch, env["firmware"])
+            check_firmware(arch, env["firmware"], spinlock=env.get("spinlock_layout"))
         if "regulators" in env:
             check_regulators(arch, env["regulators"])
         if "clocks" in env:
