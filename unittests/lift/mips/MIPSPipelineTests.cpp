@@ -3375,11 +3375,22 @@ TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
 }
 
 TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
-  enum class Case { Forward, More, NoAddress, OtherOwner, TLS, Patched };
+  enum class Case {
+    Forward,
+    More,
+    NoAddress,
+    OtherOwner,
+    TLS,
+    Patched,
+    Field,
+    OnePast,
+    Overlap
+  };
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
     for (Case C : {Case::Forward, Case::More, Case::NoAddress, Case::OtherOwner,
-                   Case::TLS, Case::Patched}) {
+                   Case::TLS, Case::Patched, Case::Field, Case::OnePast,
+                   Case::Overlap}) {
       SCOPED_TRACE(int(C));
       SCOPED_TRACE(getArchName(Target));
       mips_test::ELFBytes File(
@@ -3393,7 +3404,11 @@ TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
       File.put(0x180 + 13 * Width, 3, Width); // One local GOT word.
       File.put(0x180 + 15 * Width, 2, Width); // No global suffix.
       const va_t Cell = 0x10380 + 2 * Width;
-      File.put(Cell - 0x10000, 0x103c0, Width);
+      const unsigned Offset =
+          C == Case::Field || C == Case::OnePast || C == Case::Overlap ? Width
+                                                                       : 0;
+      const va_t Object = 0x103c0 - Offset;
+      File.put(Cell - 0x10000, Object, Width);
       if (File.Is64) {
         File.put(0x3a8, 0, 4);
         File.Bytes[0x3ae] = llvm::ELF::R_MIPS_64;
@@ -3407,7 +3422,8 @@ TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
       File.put(0x108, 0x3c020001, 4);                     // lui v0,1
       File.put(0x10c, (File.Is64 ? 0xdc420000 : 0x8c420000) | (Cell & 0xffff),
                4);
-      File.put(0x110, File.Is64 ? 0xdc590000 : 0x8c590000, 4); // load t9,0(v0)
+      File.put(0x110, (File.Is64 ? 0xdc590000 : 0x8c590000) | Offset,
+               4); // load t9,field(v0)
       File.put(0x114, 0x0320f809, 4);                          // jalr t9
       // A replacement callback can read an extra argument.
       File.put(0x118, C == Case::More ? 0x24050009 : 0, 4); // li a1,9
@@ -3429,6 +3445,18 @@ TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
       GOT.Type = llvm::ELF::SHT_PROGBITS;
       GOT.Flags = Image->getSegmentFor(Cell)->Flags;
       Image->Sections.push_back(GOT);
+      if (Offset) {
+        Section Data = GOT;
+        Data.Name = ".data";
+        Data.VA = Object;
+        Data.Size = Data.FileSz = 2 * Width;
+        Image->Sections.push_back(Data);
+        Image->DataPtrRelocTargetOwners[Cell] = Object;
+        Image->ExactDataObjects.push_back(
+            {Object, C == Case::OnePast ? Width : 2 * Width});
+        if (C == Case::Overlap)
+          Image->ExactDataObjects.push_back({0x103c0, Width});
+      }
       Image->Symbols.push_back({"forward", Image->Entry, 44, true});
       Image->Symbols.push_back({"first", 0x10140, 8, true});
       if (C == Case::NoAddress)
@@ -3440,7 +3468,8 @@ TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
             Cell, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
       if (C == Case::Patched)
         Image->BytePatchRanges.push_back({Cell + Width - 1, 1});
-      const bool Known = C == Case::Forward || C == Case::More;
+      const bool Known =
+          C == Case::Forward || C == Case::More || C == Case::Field;
       llvm::LLVMContext Context;
       PipelineOptions Options;
       Options.EmitDumpOutput = false;

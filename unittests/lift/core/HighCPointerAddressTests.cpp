@@ -5008,6 +5008,30 @@ int main(void) {
   B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Slot, 1), true);
   ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
   EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+
+  // Proving both words as one object makes the same read valid. Replacing
+  // the first callback leaves the second field in that object untouched.
+  Img.Sections.front().Size = Img.Sections.front().FileSz = 16;
+  Img.ExactDataObjects.front().Size = Img.Symbols.back().Size = 16;
+  Put(Seg.Data, 8, 0x1000);
+  auto *Other = Function("other_call", 0x1060);
+  auto *Base = B.CreateIntToPtr(Load(4), B.getPtrTy());
+  auto *Next = B.CreateLoad(I64, B.CreateConstGEP1_64(I64, Base, 1), true);
+  B.CreateRet(B.CreateCall(Type, B.CreateIntToPtr(Next, B.getPtrTy()),
+                           {Other->getArg(0)}));
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
+  Img.CodePtrRelocSlots.insert(0x3008);
+  Source = Print();
+  ASSERT_EQ(Source.find("extern uint64_t off_3020;"), std::string::npos)
+      << Source;
+  compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+  return swap_call(7) != 12 || swap_call(7) != 24 || other_call(7) != 12;
+}
+)c");
+  Img.RelDataPtrRelocSlots.insert(0x3009);
+  EXPECT_NE(Print().find("extern uint64_t off_3020;"), std::string::npos);
 }
 
 TEST(LLVMCPointerAddresses, ObjectsBesideAnELFResolverKeepTheirOwnStorage) {

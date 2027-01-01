@@ -1261,10 +1261,43 @@ completedAddressProvenance(const MedVar &Base) {
              : Base.Provenance;
 }
 
+// The initial address may point to an entire table. Use a nonzero field
+// displacement only when a unique ELF object covers the complete read.
+static bool initialCallbackField(const BinaryImage &Image, va_t Object,
+                                 va_t Slot, size_t *WorkRemaining) {
+  const unsigned Width = Image.getPointerSize();
+  if (Slot < Object || Width > InvalidVA - Slot || Slot % Width ||
+      !Image.CodePtrRelocSlots.contains(Slot) ||
+      Image.hasBytePatchIn(Slot, Width) ||
+      overlapsRuntimeCallablePointerSlot(Image, Slot, Width))
+    return false;
+  if (Slot == Object)
+    return true;
+  const auto *Section = Image.getSectionFor(Object);
+  if (!Section || !Section->contains(Slot + Width - 1))
+    return false;
+  const va_t End = Slot + Width;
+  uint64_t Size = 0;
+  for (const auto &Extent : Image.ExactDataObjects) {
+    if (!consumeCallTargetWork(WorkRemaining))
+      return false;
+    if (Extent.Evidence != ExactDataObjectEvidence::ELFObjectSymbol ||
+        !Extent.Size || Extent.Base >= End ||
+        (Extent.Base < Object && Object - Extent.Base >= Extent.Size))
+      continue;
+    if (Extent.Base != Object || Extent.Size < End - Object ||
+        Extent.Size > Section->Size - (Object - Section->VA) ||
+        (Size && Size != Extent.Size))
+      return false;
+    Size = Extent.Size;
+  }
+  return Size != 0;
+}
+
 static std::optional<MedCallTarget> resolveMedCallTargetImpl(
     const MedBlock &Block, size_t Before, const MedVar &Value,
     size_t *WorkRemaining, Arch Architecture, const BinaryImage *Image,
-    unsigned Depth, std::optional<va_t> *InitialCell = nullptr) {
+    unsigned Depth, std::optional<va_t> *InitialCallback = nullptr) {
   if (Before > Block.Ops.size() || !Value.Size || Value.Size > 8)
     return std::nullopt;
   MedVar Current = Value;
@@ -1302,9 +1335,9 @@ static std::optional<MedCallTarget> resolveMedCallTargetImpl(
         Def.Inputs[0].Size == 4 &&
         Def.MemoryOrdering == NdMemoryOrdering::None &&
         Def.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-      auto Slot =
-          resolveMedCallTargetImpl(Block, Before, Def.Inputs[0], WorkRemaining,
-                                   Architecture, Image, Depth + 1, InitialCell);
+      auto Slot = resolveMedCallTargetImpl(Block, Before, Def.Inputs[0],
+                                           WorkRemaining, Architecture, Image,
+                                           Depth + 1, InitialCallback);
       if (Slot && Slot->ThroughSlot) {
         if (llvm::isInt<32>(int64_t(Slot->Address)))
           Slot->Address = uint32_t(Slot->Address);
@@ -1378,10 +1411,16 @@ static std::optional<MedCallTarget> resolveMedCallTargetImpl(
         if (const auto Cell = Image->BoundObjectCells.find(Base->Address);
             Cell != Image->BoundObjectCells.end())
           Pointer = Cell->second;
-      if (!Pointer && InitialCell && Address->Offset.isZero() &&
+      // Both the local GOT cell and the loaded callback can change. Keep
+      // this address separate from any proven call target.
+      bool Initial = false;
+      if (!Pointer && InitialCallback && !Address->Offset.isNegative() &&
           isMIPS(Architecture) &&
           Image->DataPtrRelocSlots.contains(Base->Address))
-        *InitialCell = Base->Address;
+        if (const auto Local = mipsLocalGOT(*Image)) {
+          Pointer = Local->initialDataAddress(*Image, Base->Address);
+          Initial = Pointer.has_value();
+        }
       if (Pointer) {
         if (WideBase && *Pointer > UINT32_MAX)
           return std::nullopt;
@@ -1393,9 +1432,15 @@ static std::optional<MedCallTarget> resolveMedCallTargetImpl(
         Slot += Address->Offset;
         if (WideBase && !Slot.isSignedIntN(32))
           return std::nullopt;
-        return MedCallTarget{WideBase ? uint32_t(Slot.getZExtValue())
-                                      : Slot.getZExtValue(),
-                             true, Before, ConstantAddressProvenance::Address};
+        const va_t Resolved =
+            WideBase ? uint32_t(Slot.getZExtValue()) : Slot.getZExtValue();
+        if (Initial) {
+          if (initialCallbackField(*Image, *Pointer, Resolved, WorkRemaining))
+            *InitialCallback = Resolved;
+          return std::nullopt;
+        }
+        return MedCallTarget{Resolved, true, Before,
+                             ConstantAddressProvenance::Address};
       }
     }
     return std::nullopt;
@@ -1417,24 +1462,11 @@ resolveABICallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
                      const BinaryImage *Image,
                      std::optional<va_t> *InitialCallback) {
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
-  std::optional<va_t> Cell;
+  if (InitialCallback)
+    InitialCallback->reset();
   auto Target = resolveMedCallTargetImpl(
       Block, Before, Value, WorkRemaining ? WorkRemaining : &OwnWork,
-      Architecture, Image, 0, InitialCallback ? &Cell : nullptr);
-  // A local GOT entry can start at &hook. Both the cell and hook can
-  // change. Use the original routine's arguments as a lower bound and
-  // leave import resolution and the call operand untouched.
-  if (InitialCallback) {
-    InitialCallback->reset();
-    if (!Target && Cell && Image)
-      if (const auto Local = mipsLocalGOT(*Image))
-        if (const auto Slot = Local->initialDataAddress(*Image, *Cell);
-            Slot && Image->CodePtrRelocSlots.contains(*Slot) &&
-            !Image->hasBytePatchIn(*Slot, Image->getPointerSize()) &&
-            !overlapsRuntimeCallablePointerSlot(*Image, *Slot,
-                                                Image->getPointerSize()))
-          *InitialCallback = *Slot;
-  }
+      Architecture, Image, 0, InitialCallback);
   // A wide JALR carrier can hold a signed ELF32 pointer. Both SSA and
   // pre-SSA callers need the original word read and the exact slot key.
   if (Target && Target->ThroughSlot &&

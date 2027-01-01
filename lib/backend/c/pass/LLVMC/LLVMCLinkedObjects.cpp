@@ -470,25 +470,38 @@ objectInitializer(llvm::Module &Module, const BinaryImage &Image, va_t Addr,
       return llvm::ConstantDataArray::get(Context, llvm::ArrayRef(Bytes, Size));
     return nullptr;
   }
-  if (Size != Width || !Image.CodePtrRelocSlots.count(Addr) ||
-      Image.DataPtrRelocSlots.count(Addr) ||
-      Image.RelDataPtrRelocSlots.count(Addr) ||
-      Image.RelCodeRelocSlots.count(Addr) || Image.findImportAt(Addr) ||
-      hasRelocationProvenanceIn(Image, First, Addr, &Relocations) ||
-      hasRelocationProvenanceIn(Image, Addr + 1, End, &Relocations))
+  // Keep adjacent callbacks in the same object. Every word must have
+  // its own complete relocation and an unambiguous function definition.
+  if (!Size || Size % Width || (Size > Width && Addr % Width) ||
+      Image.hasBytePatchIn(Addr, Size) ||
+      hasRelocationProvenanceIn(Image, First, Addr, &Relocations))
     return nullptr;
-  const uint8_t *Bytes = Image.readVA(Addr, Width);
+  const auto *Bytes = Image.readVA(Addr, Size);
   if (!Bytes)
     return nullptr;
-  const auto Target = relocatedCodePointerEntry(
-      Image, readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch)));
-  if (!Target || Image.isRuntimeFunctionAt(*Target))
-    return nullptr;
-  auto It = Entries.find(*Target);
-  if (It == Entries.end() || !It->second)
-    return nullptr;
-  return llvm::ConstantExpr::getPtrToInt(
-      It->second, Module.getDataLayout().getIntPtrType(Context));
+  auto *Word = Module.getDataLayout().getIntPtrType(Context);
+  llvm::SmallVector<llvm::Constant *, 4> Values;
+  for (va_t Slot = Addr; Slot < End; Slot += Width) {
+    if (!Image.CodePtrRelocSlots.contains(Slot) ||
+        Image.DataPtrRelocSlots.contains(Slot) ||
+        Image.RelDataPtrRelocSlots.contains(Slot) ||
+        Image.RelCodeRelocSlots.contains(Slot) || Image.findImportAt(Slot) ||
+        hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, &Relocations))
+      return nullptr;
+    const auto Target = relocatedCodePointerEntry(
+        Image, readPtr(Bytes + (Slot - Addr), Width == 8,
+                       archLittleEndian(Image.Arch)));
+    if (!Target || Image.isRuntimeFunctionAt(*Target))
+      return nullptr;
+    auto It = Entries.find(*Target);
+    if (It == Entries.end() || !It->second)
+      return nullptr;
+    Values.push_back(llvm::ConstantExpr::getPtrToInt(It->second, Word));
+  }
+  if (Values.size() == 1)
+    return Values.front();
+  return llvm::ConstantArray::get(llvm::ArrayType::get(Word, Values.size()),
+                                  Values);
 }
 
 // A local GOT word can name a writable object in the same mirror. Check
