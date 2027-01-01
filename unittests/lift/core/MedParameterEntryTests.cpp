@@ -262,6 +262,207 @@ TEST(MedParameterEntry, AByteCursorStartsAtOneIntactParameter) {
       }
 }
 
+TEST(MedParameterEntry, AStackArgumentCanAdvanceInItsIncomingSlot) {
+  enum Shape {
+    Plain,
+    Extended,
+    NoHome,
+    NoAdvance,
+    DifferentSlot,
+    DoubleStep,
+    Halfword,
+    Overlap,
+    OtherWrite,
+    DifferentValue,
+    AtOffset,
+    Observed,
+    IndependentSlot,
+    OtherReload,
+    OtherAccess,
+    UnknownStore,
+    ViaCall,
+    UnrelatedByte,
+    NoSSA
+  };
+  for (auto Mode : {Plain, Extended, NoHome, NoAdvance, DifferentSlot,
+                    DoubleStep, Halfword, Overlap, OtherWrite, DifferentValue,
+                    AtOffset, Observed, IndependentSlot, OtherReload,
+                    OtherAccess, UnknownStore, ViaCall, UnrelatedByte, NoSSA}) {
+    SCOPED_TRACE(Mode);
+    const auto A = Arch::X86;
+    const auto &TRI = getTargetRegInfo(A);
+    MedVar P;
+    P.Kind = MedVar::Param;
+    P.Size = 4;
+    P.Id = 0;
+    P.TheArch = A;
+    P.RegOff = kNoParamReg;
+    MedFunc F;
+    F.Params = {P};
+    F.SkippedSSA = Mode == NoSSA;
+    if (Mode != NoHome)
+      F.MutableStackParamHomes = {{0, 4}};
+    F.Blocks.resize(1);
+    auto &Ops = F.Blocks.front().Ops;
+    int NextId = 10;
+    auto SP = P;
+    SP.Kind = MedVar::Reg;
+    SP.Id = NextId++;
+    SP.RegOff = TRI.StackPointer;
+    auto Value = [&](NdOp Code, std::initializer_list<MedVar> Args,
+                     uint16_t Size = 4) {
+      MedOp Op;
+      Op.Opcode = Code;
+      Op.Output.Kind = MedVar::Temp;
+      Op.Output.Id = NextId++;
+      Op.Output.Size = Size;
+      Op.Output.TheArch = A;
+      for (const auto &V : Args)
+        Op.addInput(V);
+      Ops.push_back(Op);
+      return Op.Output;
+    };
+    auto Add = [&](MedVar V, int N) {
+      return Value(NdOp::INT_ADD, {V, MedVar::makeConst(N, 4)});
+    };
+    auto Address = [&](MedVar V) {
+      return Mode == Extended ? Value(NdOp::INT_ZEXT, {V}, 8) : V;
+    };
+    auto Store = [&](MedVar At, MedVar V) {
+      MedOp Op;
+      Op.Opcode = NdOp::STORE;
+      Op.addInput(At);
+      Op.addInput(V);
+      Ops.push_back(Op);
+    };
+    auto Home = Address(Add(SP, 4));
+    auto Cursor = Value(NdOp::LOAD, {Home});
+    auto Next =
+        Add(Mode == DifferentValue ? SP : Cursor, Mode == DoubleStep ? 2 : 1);
+    if (Mode == Extended)
+      Next = Value(NdOp::SUBBYTES, {Address(Next), MedVar::makeConst(0, 4)});
+    if (Mode != NoAdvance)
+      Store(Address(Add(SP, Mode == DifferentSlot ? 8 : 4)), Next);
+    auto Dereferenced =
+        Mode == UnrelatedByte ? Value(NdOp::LOAD, {Home}) : Cursor;
+    Value(NdOp::LOAD,
+          {Address(Mode == AtOffset ? Add(Cursor, 2) : Dereferenced)},
+          Mode == Halfword ? 2 : 1);
+    Ops.back().SourceObserved = Mode == Observed;
+    if (Mode == Overlap)
+      Store(Add(SP, 6), MedVar::makeConst(0, 2));
+    if (Mode == OtherWrite)
+      Store(Home, MedVar::makeConst(0, 4));
+    if (Mode == IndependentSlot) {
+      auto Q = P;
+      Q.Id = 1;
+      F.Params.push_back(Q);
+      F.MutableStackParamHomes.emplace_back(1, 8);
+      Store(Add(SP, 8), MedVar::makeConst(3, 4));
+    }
+    if (Mode == OtherReload)
+      Value(NdOp::LOAD, {Value(NdOp::LOAD, {Home})}, 2);
+    if (Mode == OtherAccess)
+      Value(NdOp::LOAD, {Add(Cursor, 4)}, 2);
+    if (Mode == UnknownStore) {
+      auto Unknown = SP;
+      Unknown.RegOff = TRI.IntReturnReg;
+      Unknown.Id = NextId++;
+      Store(Unknown, MedVar::makeConst(7, 4));
+    }
+    if (Mode == ViaCall)
+      Value(NdOp::CALL, {MedVar::makeConst(0x2000, 4)});
+    refreshInferredMedParameters(F, A);
+    ASSERT_EQ(F.TypedParams.size(), F.Params.size());
+    const auto &T = F.TypedParams.front().Type;
+    ASSERT_TRUE(T);
+    EXPECT_EQ(T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                  T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1,
+              Mode == Plain || Mode == Extended || Mode == IndependentSlot);
+    EXPECT_EQ(F.Params.front(), P);
+  }
+}
+
+TEST(MedParameterEntry, AWordReadBackThroughAnIntegerUpdateHasOneElementType) {
+  for (auto A : {Arch::X86, Arch::X64})
+    for (uint16_t Width : {1, 2, 4, 8})
+      for (unsigned Mode = 0; Mode < 8; ++Mode) {
+        SCOPED_TRACE(::testing::Message()
+                     << unsigned(A) << " " << Width << " " << Mode);
+        const auto &TRI = getTargetRegInfo(A);
+        MedVar P;
+        P.Kind = MedVar::Param;
+        P.RegOff = A == Arch::X86 ? kNoParamReg : TRI.IntParamRegs.front();
+        P.TheArch = A;
+        P.Id = 0;
+        P.Size = TRI.PointerSize;
+        MedFunc F;
+        F.Params = {P};
+        F.Blocks.resize(1);
+        auto &Ops = F.Blocks.front().Ops;
+        auto Base = P;
+        if (A == Arch::X64) {
+          Base.Kind = MedVar::Reg;
+          Base.Id = 1;
+        } else {
+          MedOp Extend;
+          Extend.Opcode = NdOp::INT_ZEXT;
+          Extend.Output.Kind = MedVar::Temp;
+          Extend.Output.Id = 2;
+          Extend.Output.Size = 8;
+          Extend.addInput(P);
+          Ops.push_back(Extend);
+          Base = Extend.Output;
+        }
+        MedOp Load, Update, Store;
+        Load.Opcode = NdOp::LOAD;
+        Load.Output.Kind = MedVar::Temp;
+        Load.Output.Id = 3;
+        Load.Output.Size = Width;
+        Load.SourceObserved = Mode == 6;
+        Load.addInput(Base);
+        Ops.push_back(Load);
+        Update.Opcode = Mode == 7 ? NdOp::INT_ADD : NdOp::INT_XOR;
+        Update.Output = Load.Output;
+        Update.Output.Id = 4;
+        Update.addInput(Load.Output);
+        Update.addInput(MedVar::makeConst(42, Width));
+        Ops.push_back(Update);
+        Store.Opcode = NdOp::STORE;
+        Store.addInput(Base);
+        Store.addInput(Mode == 1 ? MedVar::makeConst(42, Width)
+                                 : Update.Output);
+        if (Mode != 2)
+          Ops.push_back(Store);
+        if (Mode == 3 || Mode == 4) {
+          Load.Output.Id = 5;
+          Load.Output.Size = Mode == 3 ? Width == 1 ? 2 : 1 : Width;
+          if (Mode == 4) {
+            MedOp Offset;
+            Offset.Opcode = NdOp::INT_ADD;
+            Offset.Output = Base;
+            Offset.Output.Kind = MedVar::Temp;
+            Offset.Output.Id = 6;
+            Offset.addInput(Base);
+            Offset.addInput(MedVar::makeConst(4, Base.Size));
+            Ops.push_back(Offset);
+            Load.Inputs[0] = Offset.Output;
+          }
+          Ops.push_back(Load);
+        }
+        if (Mode == 5)
+          F.SkippedSSA = true;
+        refreshInferredMedParameters(F, A);
+        ASSERT_EQ(F.TypedParams.size(), 1u);
+        const auto &T = F.TypedParams.front().Type;
+        ASSERT_TRUE(T);
+        EXPECT_EQ(T->Kind == NdTypeKind::Ptr && T->Pointee &&
+                      T->Pointee->Kind == NdTypeKind::Int &&
+                      T->Pointee->Size == Width,
+                  Mode == 0);
+      }
+}
+
 TEST(MedParameterEntry, AConstantFallthroughStillProvesALocalLeaf) {
   MedFunc F;
   F.Entry = 0x1000;

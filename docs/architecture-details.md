@@ -17650,6 +17650,16 @@ a byte pointer. A wider access, conflicting field, exceptional entry or
 ambiguous seed does not supply this proof. Neither a byte pointer nor a
 unit stride proves NUL termination, array bounds or the original typedef.
 
+When a stack argument advances in its own incoming slot, use the ABI's
+mutable home and entry-SP offsets. Require the very same reload to supply
+the byte address and the unit increment written back there. A partial
+overwrite, another value, an unknown store or a wider access blocks that
+inference. Keep the slot and all its memory operations. Separately, a
+bitwise update through an entry pointer can identify an unsigned integer
+element when the updated bits include a load through that pointer, all
+direct accesses agree on its width and no other field is addressed.
+Neither role establishes alignment or permits alias-based forwarding.
+
 In the entry block a complete, aligned argument spill below the incoming
 stack pointer can carry that same identity to a full-width SSA reload.
 The proof uses entry-stack offsets, not matching temporary names. Unknown calls,
