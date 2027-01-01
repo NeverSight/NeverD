@@ -230,6 +230,7 @@ struct Summary {
     va_t From;
     /// The most bytes of it an instruction reads (Statement::ResultBytes).
     uint8_t Bytes;
+    bool AsAddress = false;
   };
   llvm::SmallVector<ResultRead, 0> ResultReads;
   AddressList SlotResultReads;
@@ -4084,6 +4085,44 @@ void Worker::resultEvidence(Summary &Out) {
                                       return A.From == B.From;
                                     }),
                         Out.ResultReads.end());
+  // A call result used directly as the base of a memory access is
+  // independent evidence about a full-width result. Stripping a constant
+  // field displacement is safe. Do not follow an index, a masked value
+  // or the bits of another register used to build the address.
+  if (Flow.facts() && Flow.facts()->CheckKernelCalls &&
+      !Out.ResultReads.empty()) {
+    const auto Address = [&](fast::Value V) {
+      if (V == NoValue)
+        return;
+      const ValueNode &X = Values.node(V);
+      if (X.Size != Registers.AddressBytes)
+        return;
+      if (X.Kind == ValueKind::Operation && X.Opcode == NdOp::INT_ADD &&
+          Values.isConstant(X.B) && llvm::isInt<13>(Values.signedConstant(X.B)))
+        V = X.A;
+      const ValueNode &R = Values.node(V);
+      if (R.Kind != ValueKind::Result || R.B != 0 ||
+          R.Size != Registers.AddressBytes)
+        return;
+      const Statement &Call = Body.Statements[R.A];
+      if (Call.Kind != StatementKind::Call || Call.A != NoValue ||
+          Call.ThroughSlot)
+        return;
+      auto It = llvm::lower_bound(Out.ResultReads, Call.Target,
+                                  [](const Summary::ResultRead &Use, va_t At) {
+                                    return Use.From < At;
+                                  });
+      if (It != Out.ResultReads.end() && It->From == Call.Target &&
+          It->Bytes == Registers.AddressBytes)
+        It->AsAddress = true;
+    };
+    for (auto V : Values.loads())
+      if (const ValueNode &L = Values.node(V); !L.Aux)
+        Address(L.A);
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::Store && !S.Space)
+        Address(S.A);
+  }
   Unique(Out.SlotResultReads);
   Unique(Out.SecondReads);
   // A result left where it is, in a result cell that is also an argument
@@ -8297,6 +8336,7 @@ llvm::Error run(const BinaryImage &Image,
     // The most bytes a caller reads of each result, and the functions that
     // may hand back a result they read before.
     std::vector<uint8_t> ReadBytes(Count, 0);
+    llvm::SmallVector<size_t, 0> Dereferenced;
     std::vector<size_t> ReadAndHandBack;
     for (size_t I = 0; I < Count; ++I) {
       // On o32 the first stack argument can instead be the saved gp.
@@ -8317,6 +8357,9 @@ llvm::Error run(const BinaryImage &Image,
         if (const size_t From = Defined(Read.From); From != NoFunction) {
           KeepCell(From, /*Second=*/false, SeenRead);
           ReadBytes[From] = std::max(ReadBytes[From], Read.Bytes);
+          if (Read.AsAddress && From != I && !Declared[From] &&
+              !StatesResult(From))
+            Dereferenced.push_back(From);
         }
       if (ResultOf(I) == StatedFunction::Result::Integer) {
         Shapes[I].Low = Prototype[I]->ResultBytes;
@@ -8827,6 +8870,25 @@ llvm::Error run(const BinaryImage &Image,
       for (const va_t Entry : Facts.PairResults)
         if (const auto It = IndexOf.find(Entry); It != IndexOf.end())
           ResultBytes[It->second] = 0;
+      // Require a full register written by the producer itself. Leave
+      // untyped tail transfers, narrow integers and open exits alone.
+      for (size_t I : Dereferenced) {
+        const Summary &S = Summaries[I];
+        if (S.Read && S.CheckVoidExit && S.ResultSet && !S.ResultUnset &&
+            !S.ResultUnknown && !S.ResultUsed && !S.ResultFloats &&
+            !S.Contradicts && !S.Shape.Open && !S.Shape.Number &&
+            S.Shape.Whole == Registers.AddressBytes &&
+            ResultBytes[I] == Registers.AddressBytes && S.ResultFrom.empty() &&
+            S.SlotResultFrom.empty() && S.ResultAgain.empty() &&
+            !Facts.VoidResults.contains(Entries[I]) &&
+            !Facts.stated(Entries[I]) &&
+            // A recursive consumer may compute different kinds of values.
+            // An address use outside the recursion cannot settle those.
+            llvm::none_of(S.ResultReads, [&](const Summary::ResultRead &Read) {
+              return Read.From == Entries[I];
+            }))
+          Facts.KernelPointerResults.insert(Entries[I]);
+      }
     }
   } else {
     // A local read has no callee summaries.

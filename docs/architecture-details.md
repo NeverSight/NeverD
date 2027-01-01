@@ -32407,6 +32407,16 @@ result or an explicit declaration rules out the inference. Print the
 errors as signed literals. Callers using the register bits still read
 the low 32 bits before a wider operation.
 
+For an untyped pointer result, require a complete arm64 kernel function
+that writes the entire address register on its own return paths. A direct
+caller must load or store through that result, optionally at a small
+constant field offset. Using it as an index, calculating an address
+without accessing memory or truncating the value gives no such evidence.
+Leave a recursive consumer's result open. Keep explicit declarations.
+When the listing uses the register
+bits of an inferred pointer, cast the call to the address-sized integer
+before doing arithmetic.
+
 After checking the inputs to a complete arm64 kernel body with direct
 branches, fold conditional jumps whose evaluated condition is constant.
 The graph keeps the block and statement indices and recomputes reachable
