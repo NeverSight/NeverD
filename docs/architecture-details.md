@@ -33492,18 +33492,26 @@ Record the bytes at the destination as well as the read of the pointer.
 A protected call can pass the address of this word and another private
 address to a checked leaf. The leaf may replace the whole pointer with
 the other argument once. A filter can lend the address of the word
-to a leaf that reloads the whole pointer once. Record that read at
-the filter call. For an access through the pointer, check bounds and
+to a leaf that reloads the whole pointer. Record the read at the
+filter call. For an access through the pointer, check bounds and
 record the bytes at both possible targets because a fault can occur
 on either side of the store.
 
-A second argument can name one of those targets for an equality test.
+For an equality test, the other arguments may name one or both distinct
+targets. The leaf can access the object through the compared pointer
+or reload the slot for the access. Track the defining load through
+copies and displacements. Each reload must be used, and no filter
+access may write the slot.
 Comparing the pointer alone reads no object bytes. Only the zero flag
 from the full subtraction is scalar. Reject uses of the difference and
 the other flags, including high bytes left by a partial register write.
-If the leaf leaves an address in ECX, check normal successors and handler
-entries for a read before a full overwrite, including implicit arguments.
-Keep the return value scalar.
+A frameless filter leaf may save one of EBX, ESI and EDI for scalar
+work. Require the matching restore and exclude reads of the incoming
+register and accesses to its saved word. If ECX or an unchanged EDX
+comparison operand still holds an address, check normal successors
+and handler entries for a read before a full overwrite. Account for
+implicit arguments and the high return word in EDX on handler paths.
+A filter returns just one scalar.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial

@@ -636,7 +636,7 @@ private:
     };
     int64_t Slot;
     int64_t Target;
-    bool UsesCX = false;
+    std::set<uint64_t> Carriers = {};
     std::optional<Update> Replacement = std::nullopt;
     std::vector<OutlinedFilterUse> Accesses = {};
     std::vector<va_t> FilterReads = {};
@@ -656,19 +656,25 @@ private:
     std::vector<OutlinedFilterUse> &Uses;
     PrivatePointer *Pointer = nullptr;
     bool Filter = false;
-    bool LeavesCX = false;
+    std::set<uint64_t> Carriers = {};
 
     /// Compare the pointer itself with a complete argument naming one
     /// of its possible targets. No relation between addresses other
     /// than equality survives choosing a different layout for the frame.
     bool canCompare(int64_t Loaded, int64_t Other) const {
-      if (!Filter || !Pointer || Offsets.size() != 2 ||
-          Loaded + Bias != Pointer->Target ||
-          !llvm::is_contained(Offsets, Other))
+      if (!Filter || !Pointer || Loaded + Bias != Pointer->Target ||
+          Other + Bias == Pointer->Slot || !llvm::is_contained(Offsets, Other))
         return false;
-      const auto At = Other + Bias;
-      return At == Pointer->Target ||
-             (Pointer->Replacement && At == Pointer->Replacement->Target);
+      // The reload already established the argument naming the slot.
+      // Each remaining argument must name a distinct possible target.
+      const auto Names = [&](int64_t At) {
+        return llvm::is_contained(Offsets, At - Bias);
+      };
+      size_t Count = 1 + Names(Pointer->Target);
+      if (const auto &Update = Pointer->Replacement;
+          Update && Update->Target != Pointer->Target)
+        Count += Names(Update->Target);
+      return Count == Offsets.size();
     }
   };
 
@@ -686,7 +692,29 @@ private:
       Origin Base;
       uint16_t Width;
       int64_t Offset = 0;
+      const LowOp *FromLoad = nullptr;
     };
+    // A frameless filter leaf may save one nonvolatile register to
+    // hold a scalar. The one-byte push and matching pop bracket the
+    // entire body. Nothing in between may use the incoming value,
+    // move ESP or access the saved word.
+    std::optional<NdVar> Saved;
+    if (Local.Filter && !Framed && Past - Begin > 2) {
+      const auto *Push = codeAt(Begin, 1);
+      if (Push && (*Push == 0x53 || *Push == 0x56 || *Push == 0x57)) {
+        const unsigned Register = *Push - 0x50;
+        Saved = NdVar::reg(x86reg::generalReg(Register), Word);
+        const auto *Pop = codeAt(Past - 1, 1);
+        if (!Pop || *Pop != 0x58 + Register ||
+            llvm::none_of(Body.Ops, [&](const LowOp &Op) {
+              return Op.Addr == Past - 1 && Op.Output == *Saved;
+            }))
+          return false;
+        ++Begin;
+        --Past;
+      }
+    }
+    const int64_t FirstArgument = Framed || Saved ? 2 * Word : Word;
     std::map<Location, Value> Known;
     Known.emplace(locationOf(Framed ? FP : SP), Value{Stack, Word});
     const auto Read = [&](const NdVar &V) -> std::optional<Value> {
@@ -703,7 +731,9 @@ private:
       return Found && Found->Base == Scalar;
     };
     const auto First = Local.Uses.size();
-    bool Reloaded = false, Followed = false, Compared = false;
+    const LowOp *Reload = nullptr;
+    bool Used = false, Compared = false, ComparedDX = false;
+    const auto DX = NdVar::reg(x86reg::RDX, Word);
     va_t Instruction = InvalidVA, Comparison = InvalidVA;
     std::map<size_t, uint8_t> PartialWrites;
     std::set<size_t> Preserved;
@@ -725,10 +755,13 @@ private:
       const auto &Out = Op.Output;
       const bool Store = Op.Opcode == NdOp::STORE;
       if (!Store && !Out.isTemp() && !isFlag(Out) &&
+          !(Saved && Out == *Saved) &&
           !(Out.isReg() && Out.Size <= Word &&
             (Out.Offset == x86reg::RAX || Out.Offset == x86reg::RCX ||
              Out.Offset == x86reg::RDX)))
         return false;
+      if (writes(Op, DX))
+        ComparedDX = false;
       if (Op.Addr == Comparison) {
         // The lifter also computes carry, overflow, sign, parity and
         // auxiliary carry from the addresses. Leave all those results
@@ -745,6 +778,7 @@ private:
           if (!Test || Test->Base != Difference)
             return false;
           Compared = true;
+          Used = true;
           Known.insert_or_assign(locationOf(Out), Value{Scalar, Out.Size});
         } else
           Known.erase(locationOf(Out));
@@ -764,7 +798,7 @@ private:
           continue;
         }
         if (V->Base == Stack) {
-          const int64_t At = V->Offset - (Framed ? 2 * Word : Word);
+          const int64_t At = V->Offset - FirstArgument;
           if (Store || Bytes != Word || At < 0 || At % Word ||
               static_cast<uint64_t>(At / Word) >= Local.Offsets.size())
             return false;
@@ -774,12 +808,19 @@ private:
                    V->Offset + Local.Bias == Local.Pointer->Slot) {
           // Reading the private word in a filter yields an address,
           // never a scalar. Keep that distinction until the access.
-          if (Store || Bytes != Word || Reloaded ||
+          if (Store || Bytes != Word ||
               !llvm::is_contained(Local.Offsets, V->Offset))
             return false;
-          Reloaded = true;
-          Next.Base = ThroughPointer;
-          Next.Offset = Local.Pointer->Target - Local.Bias;
+          // After comparing, the leaf may reload the same word to do
+          // the access. Require a use of each load, even if another
+          // register still holds an earlier copy. recordPointerAccesses
+          // excludes writes that could change the slot under the leaf.
+          if (Reload && (!Compared || !Used))
+            return false;
+          Reload = &Op;
+          Used = false;
+          Next = {ThroughPointer, Word, Local.Pointer->Target - Local.Bias,
+                  Reload};
         } else if (V->Base == ThroughPointer) {
           const auto At = V->Offset + Local.Bias;
           if (!privateBytes(At, Bytes) || Local.Pointer->touches(At, Bytes) ||
@@ -789,7 +830,7 @@ private:
                                   : OutlinedFilterUse::Kind::Read;
           Local.Pointer->Accesses.push_back(
               {Kind, int32_t(V->Offset), Call.Addr, Bytes});
-          Followed = true;
+          Used |= V->FromLoad == Reload;
           if (Store)
             continue;
         } else {
@@ -825,8 +866,8 @@ private:
       } else if (V->Base != Scalar && Op.Opcode == NdOp::INT_SUB &&
                  Op.NumInputs == 2 && !Op.Inputs[1].isConst()) {
         const auto Other = Read(Op.Inputs[1]);
-        if (Comparison != InvalidVA || !Reloaded || !Other ||
-            V->Width != Word || Other->Width != Word || Out.Size != Word ||
+        if (Comparison != InvalidVA || !Reload || !Other || V->Width != Word ||
+            Other->Width != Word || Out.Size != Word ||
             (!Out.isTemp() && Out != NdVar::reg(x86reg::RAX, Word)))
           return false;
         const auto &Loaded = V->Base == ThroughPointer ? *V : *Other;
@@ -835,6 +876,7 @@ private:
             !Local.canCompare(Loaded.Offset, Address.Offset))
           return false;
         Comparison = Op.Addr;
+        ComparedDX = Op.Inputs[0] == DX || Op.Inputs[1] == DX;
         Next.Base = Difference;
         if (Out.isReg()) {
           if (!registration_abi::chargeCalleeWork(Work, Body.Ops.size()))
@@ -845,8 +887,8 @@ private:
         if ((Out.Size != Word && Out.Size != sizeof(va_t)) ||
             (V->Base == Stack && !Out.isTemp()))
           return false;
-        Next.Base = V->Base;
-        Next.Offset = V->Offset;
+        Next = *V;
+        Next.Width = Out.Size;
         if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
             Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
             Op.Inputs[1].Size == Word) {
@@ -864,6 +906,8 @@ private:
           if (!IsScalar(Op.Inputs[I]))
             return false;
       }
+      if (Saved && Out == *Saved && Next.Base != Scalar)
+        return false;
       // A byte read through EAX may replace AL. Read only accepts the
       // new low bytes until a wider definition, and the return requires
       // a complete scalar in EAX. Other registers have no such check.
@@ -880,8 +924,8 @@ private:
       }
       Known.insert_or_assign(locationOf(Out), Next);
     }
-    if (Reloaded) {
-      if (!Compared && (!Followed || Local.Offsets.size() != 1))
+    if (Reload) {
+      if (!Used || (!Compared && Local.Offsets.size() != 1))
         return false;
       Local.Pointer->FilterReads.push_back(Call.Addr);
     }
@@ -890,11 +934,15 @@ private:
       if (Place.first != VnodeSpace::REG ||
           (V.Base != Parent && V.Base != ThroughPointer))
         continue;
-      if (Place.second != x86reg::RCX || (!Changed && !Compared))
+      // EDX may still hold the precise operand of the comparison.
+      // Reject further copies of a pointer into that register.
+      if ((!Changed && !Compared) ||
+          (Place.second != x86reg::RCX &&
+           !(Place.second == x86reg::RDX && ComparedDX)))
         return false;
-      Local.LeavesCX = true;
+      Local.Carriers.insert(Place.second);
     }
-    return (Local.Uses.size() != First || Changed || Followed || Compared) &&
+    return (Local.Uses.size() != First || Changed || Reload) &&
            IsScalar(NdVar::reg(x86reg::RAX, Word));
   }
 
@@ -1144,7 +1192,7 @@ private:
       // the normal path and every entry to an exception handler.
       if (isReadPast(Block, Next, CX, &Work, true))
         return false;
-      Local.Pointer->UsesCX = true;
+      Local.Pointer->Carriers.insert(x86reg::RCX);
     } else
       Calls.UsesCarrier |= PassedCX;
     if (Reserved) {
@@ -1267,7 +1315,7 @@ private:
         Calls.ReadsCarrier = true;
     }
     if (Reg == CX) {
-      Pointer.UsesCX = true;
+      Pointer.Carriers.insert(x86reg::RCX);
       UnboundCX = true;
     }
     Aliases.erase(Reg.Offset);
@@ -1525,13 +1573,13 @@ private:
                               Calls.Pointer ? &*Calls.Pointer : nullptr, true};
           if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
             return false;
-          if (Local.LeavesCX) {
-            // A comparison can leave the other private address in ECX.
-            // As for a replacement, check the caller and every handler.
-            const auto CX = NdVar::reg(x86reg::RCX, sizeof(uint32_t));
-            if (isReadPast(*Block, Index + 1, CX, &Work, true))
+          // A comparison can leave private addresses in scratch registers.
+          // Check both the caller and every handler.
+          for (const auto Carrier : Local.Carriers) {
+            const auto Reg = NdVar::reg(Carrier, sizeof(uint32_t));
+            if (isReadPast(*Block, Index + 1, Reg, &Work, true))
               return false;
-            Local.Pointer->UsesCX = true;
+            Local.Pointer->Carriers.insert(Carrier);
           }
           Arguments.erase(Arg);
         }
@@ -1560,7 +1608,7 @@ private:
           return isReadPast(*It->second, 0, NdVar::reg(Reg, sizeof(uint32_t)),
                             &Work, true);
         };
-        if (Reads(x86reg::RAX) || (Calls.Pointer->UsesCX && Reads(x86reg::RCX)))
+        if (Reads(x86reg::RAX) || llvm::any_of(Calls.Pointer->Carriers, Reads))
           return false;
       }
     }
@@ -3145,7 +3193,7 @@ private:
   /// Whether some way on from the op at \p First of \p Site reads \p Reg
   /// before anything writes it. A private address in EAX must not
   /// reach the return value or survive a call without a full overwrite.
-  /// A call can also consume an implicit ECX argument.
+  /// A call can also consume implicit ECX and EDX arguments.
   bool isReadPast(const LowBlock &Site, size_t First, const NdVar &Reg,
                   size_t *CalleeWork = nullptr,
                   bool PrivateAddress = false) const {
@@ -3165,7 +3213,12 @@ private:
         // the function is no read; whether a caller reads the register is the
         // return contract's question.
         if (Op.Opcode == NdOp::RETURN) {
-          if ((PrivateAddress && Reg.Offset == x86reg::RAX) ||
+          // A filter returns one scalar. On a handler path EDX can
+          // supply the high word of the enclosing function's return.
+          const bool Result =
+              Reg.Offset == x86reg::RAX ||
+              (Reg.Offset == x86reg::RDX && !FilterBlocks.count(Block->Id));
+          if ((PrivateAddress && Result) ||
               (Facts.FinallyReturns.count(Op.Addr) && !isFlag(Reg)))
             return true;
           Ended = true;
@@ -3180,7 +3233,8 @@ private:
             Work.push_back({&Root, 0});
         }
         if (PrivateAddress && isCall(Op) &&
-            (Reg.Offset == x86reg::RCX || Op.Output != Reg))
+            (Reg.Offset == x86reg::RCX || Reg.Offset == x86reg::RDX ||
+             Op.Output != Reg))
           return true;
         Ended = (isCall(Op) && isScratch(Reg)) ||
                 (Op.Output.isReg() && Op.Output.Offset <= Reg.Offset &&

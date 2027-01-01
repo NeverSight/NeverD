@@ -27575,6 +27575,16 @@ four bytes of the read, both operand orders, equality and inequality.
 Returning or storing the difference, using the other flags, accepting
 stale high bytes or leaking the pointer prevents recovery.
 
+`SEHSourceRuns.AFilterCanInspectAndUpdateTheSelectedWord` uses the
+callback filter with a direct replacement on Win32. It checks the
+first object's byte, the selected address and distinct writes by
+the filter and handler at all three optimization levels.
+`X86SEHDisplay.AFilterCanWriteThroughThePointerItCompared` checks the
+bytes at both possible targets for reused and reloaded pointers. It
+also checks paired saves and restores, unused loads, unknown or repeated
+targets, writes overlapping the slot and reads of EDX before a complete
+overwrite, including a possible two-word return.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

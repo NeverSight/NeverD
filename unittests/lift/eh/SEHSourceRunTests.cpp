@@ -418,6 +418,18 @@ TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
   }
 }
 
+TEST(SEHSourceRuns, AFilterCanInspectAndUpdateTheSelectedWord) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_inspected_pointer.c"},
+                                "normal 55667788ddee3300\nseen 0\n"
+                                "before d3a57788ddeeff00\nseen 51\n"
+                                "after 55667788d3a5ff00\nseen 124",
+                                Level,
+                                Machine::X86});
+  }
+}
+
 TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
