@@ -5570,6 +5570,21 @@ TEST_F(SessionCAPITest, SidecarWritesRespectWorkerOwnership) {
   EXPECT_TRUE(std::filesystem::exists(Input + ".neverd/renames.json"));
 }
 
+TEST_F(SessionCAPITest, RenamedFunctionIsFoundByItsOriginalName) {
+  const std::string Input = write("renamed-lookup.evm", "6001600055");
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(takeString(neverd_func_name(Session, 0)), "evm_entry");
+  ASSERT_EQ(neverd_rename_func(Session, "evm_entry", "saved_name"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "saved_name"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
+  // Reopening reads the rename sidecar and still finds the original name.
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_func_name(Session, 0)), "saved_name");
+  EXPECT_EQ(neverd_func_find_by_name(Session, "evm_entry"), 0);
+  EXPECT_EQ(neverd_func_find_by_name(Session, "no_such_function"), -1);
+}
+
 TEST_F(SessionCAPITest, OperandFormatsPersistByInstructionAndOperand) {
   const auto Input = write("operands.elf", makeNativeELF(false));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
@@ -7922,8 +7937,9 @@ TEST_F(SessionCAPITest, IdentifyListsWhatLoadingReads) {
   Rows = rows(write("identify-big.elf", Big));
   ASSERT_EQ(Rows.size(), 2u);
   EXPECT_FALSE(loadable(Rows[0]));
-  // A thin Mach-O file, and a universal one with a row per slice: only the
-  // slice loading reads is loadable.
+  // A thin Mach-O file, and a universal one with a row per slice: every
+  // slice that reads is loadable, and the one loading reads by default,
+  // the host's own, is preferred.
   Rows = rows(write("identify.macho", makeObservedMachO(true, "_start")));
   ASSERT_EQ(Rows.size(), 2u);
   EXPECT_EQ(text(Rows[0]), "Mach-O file (EXECUTE). ARM64");
@@ -7935,11 +7951,12 @@ TEST_F(SessionCAPITest, IdentifyListsWhatLoadingReads) {
   ASSERT_EQ(Rows.size(), 3u);
   EXPECT_EQ(text(Rows[0]), "Fat Mach-O file, 1. X86_64");
   EXPECT_EQ(text(Rows[1]), "Fat Mach-O file, 2. ARM64");
-  ASSERT_NE(loadable(Rows[0]), loadable(Rows[1]));
-  const auto &Chosen = loadable(Rows[0]) ? Rows[0] : Rows[1];
-  const auto &Other = loadable(Rows[0]) ? Rows[1] : Rows[0];
-  EXPECT_NE(Other.getString("reason").value_or("").find("slice"),
-            llvm::StringRef::npos);
+  EXPECT_TRUE(loadable(Rows[0]));
+  EXPECT_TRUE(loadable(Rows[1]));
+  ASSERT_NE(Rows[0].getBoolean("preferred").value_or(false),
+            Rows[1].getBoolean("preferred").value_or(false));
+  const auto &Chosen =
+      Rows[0].getBoolean("preferred").value_or(false) ? Rows[0] : Rows[1];
   ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1);
   EXPECT_EQ(takeString(neverd_session_arch_name(Session)),
             Chosen.getString("processor").value_or(""));

@@ -2055,6 +2055,13 @@ void MainWindow::initializeLayout() {
     rememberDesktopPositions();
   // Query and generated views reopen through an explicit analysis command.
   closeTransientDocks();
+  // A layout saved on a large display can leave the functions pane wider
+  // than a 1024-wide screen can spare, clipping the disassembly beside it.
+  if (width() <= 1100)
+    if (auto *functions = docks_.value(FunctionsDock);
+        functions && functions->isOpen() &&
+        functions->dockWidget()->sizeInLayout().width() > width() / 4)
+      sizeFunctionPane(functions, width());
 }
 
 void MainWindow::applyDefaultLayout() {
@@ -3222,9 +3229,13 @@ void MainWindow::connectActions() {
   });
   on(ActionId::FileLoadBundledSignatures, [this] {
     const auto tree = Session::bundledSignatureTree();
-    if (!QFileInfo(tree).isDir())
+    if (!QFileInfo(tree).isDir()) {
+      output_->append(
+          tr("No bundled signature folder at %1")
+              .arg(QDir::toNativeSeparators(tree)),
+          1);
       signatureLibrary_->offerDownload(tree);
-    else
+    } else
       session_.loadBundledSignatures();
   });
   on(ActionId::FileExportListing, [this] { exportCurrent(false); });

@@ -15,6 +15,7 @@
 #ifndef NEVERD_SIGS_SIGNATUREINSTALL_H
 #define NEVERD_SIGS_SIGNATUREINSTALL_H
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -74,6 +75,9 @@ struct SignatureDownloadSource {
   std::string ArchiveURL;
   /// Empty when the chosen release publishes no SHA256SUMS asset.
   std::string SumsURL;
+  /// The archive's size in bytes as the release listing states it, 0 when
+  /// the listing does not say (a pinned or overridden URL).
+  uint64_t ArchiveSize = 0;
 };
 
 /// True when neither NEVERD_SIGNATURE_URL nor NEVERD_SIGNATURE_TAG is set, so

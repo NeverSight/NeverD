@@ -3102,6 +3102,37 @@ private slots:
     QCOMPARE(dialog.row(), 0);
   }
 
+  void loadDialogChoosesThePreferredUniversalSlice() {
+    // A universal Mach-O file lists every slice; the preferred one, the
+    // host's own, starts chosen, and any slice can be chosen.
+    const QJsonArray rows{
+        QJsonObject{{"loader", "macho"},
+                    {"processor", "x86_64"},
+                    {"text", "Fat Mach-O file, 1. X86_64"},
+                    {"macho_slice", "x86_64"},
+                    {"loadable", true}},
+        QJsonObject{{"loader", "macho"},
+                    {"processor", "aarch64"},
+                    {"text", "Fat Mach-O file, 2. ARM64E"},
+                    {"macho_slice", "arm64e"},
+                    {"preferred", true},
+                    {"loadable", true}},
+        QJsonObject{
+            {"loader", "binary"}, {"text", "Binary file"}, {"loadable", true}}};
+    LoadFileDialog dialog(QStringLiteral("/bin/ls"), rows);
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list);
+    QCOMPARE(dialog.row(), 1);
+    QCOMPARE(dialog.options().machoSlice, QStringLiteral("arm64e"));
+    QVERIFY(list->item(0)->flags() & Qt::ItemIsEnabled);
+    list->setCurrentRow(0);
+    QCOMPARE(dialog.options().machoSlice, QStringLiteral("x86_64"));
+    // Reopened, the slice the load read is chosen again.
+    dialog.setOptions(QJsonObject{{"loader", "auto"}, {"macho_slice", "x86_64"}},
+                      true, true);
+    QCOMPARE(dialog.row(), 0);
+  }
+
   void loadDialogOffersWhatTheEngineLoads() {
     // An ELF file NeverD loads, and the binary file it cannot load yet.
     const QJsonArray rows{

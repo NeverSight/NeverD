@@ -50,7 +50,7 @@ class SignatureFetch(unittest.TestCase):
         env["XDG_DATA_HOME"] = str(home / "data")
         env.pop("NEVERD_SIGNATURE_SHA256", None)
         env.pop("NEVERD_SIGNATURE_DIR", None)
-        return subprocess.run([portable, "sigs", "--fetch"], env=env, cwd=home,
+        return subprocess.run([portable, "sigs", "--fetch", "--yes"], env=env, cwd=home,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True)
 

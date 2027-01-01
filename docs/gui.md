@@ -2300,6 +2300,16 @@ line writes the same bytes as the workbench, so a diff shows only the edits.
 Files an older NeverD kept beside the binary (`ls.neverd-renames.json` and
 its siblings) move into the folder the first time the binary opens.
 
+The `<binary>.neverd/` folder beside the binary is written on purpose, the
+first time something is saved there, such as an edit or a load option the
+user chose (`--macho-slice`, `--loader`, `--archive-member`). When the
+binary's folder cannot be written, as for `/bin/ls`, the workbench and the
+command line keep the project in the user's data directory instead
+(`~/Library/Application Support/NeverD/databases` on macOS,
+`$XDG_DATA_HOME/NeverD/databases` or `~/.local/share/NeverD/databases` on
+Linux, `%LOCALAPPDATA%\NeverD\databases` on Windows), beside a copy of the
+binary, without a warning.
+
 `project.json` records which build of the binary the project describes: its
 name, size and SHA-256. A project opened with another build, as after a pull
 brought a new binary but not its project, says so in the output window: its

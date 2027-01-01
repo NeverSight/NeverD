@@ -23,6 +23,7 @@
 #include "common/binary/Tools.h"
 
 #include "neverd/loader/COFF/HybridView.h"
+#include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
@@ -3856,6 +3857,9 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
     if (actual.contains(::neverd::coff_loader::kHybridViewKey))
       options[::neverd::coff_loader::kHybridViewKey] =
           actual.at(::neverd::coff_loader::kHybridViewKey);
+    if (actual.contains(::neverd::macho_loader::kSliceKey))
+      options[::neverd::macho_loader::kSliceKey] =
+          actual.at(::neverd::macho_loader::kSliceKey);
     if (loader == "binary" || loader == "evm" || loader == "plugin")
       for (const char *key : {"loader", "plugin", "processor", "base", "offset",
                               "size", "entry", "platform"})
@@ -5938,6 +5942,19 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     "hybrid_view names the view of a hybrid PE image to "
                     "read: x64");
       native[::neverd::coff_loader::kHybridViewKey] = view;
+    }
+    // The slice of a universal Mach-O file, as its row in identify names it.
+    if (p.contains(::neverd::macho_loader::kSliceKey)) {
+      if (!chosenLoader.empty() || !loadOptions())
+        throw Error("invalid_request",
+                    "macho_slice requires a native image loader");
+      native[::neverd::macho_loader::kSliceKey] = stringField(
+          p, ::neverd::macho_loader::kSliceKey, {},
+          ::neverd::limits::worker::
+              kEngineExecuteImplOpenArchiveMemberStringFieldMax);
+      if (native[::neverd::macho_loader::kSliceKey].get<std::string>().empty())
+        throw Error("invalid_request",
+                    "macho_slice names a slice of a universal Mach-O file");
     }
     if (native.size() > 1)
       chosenLoader = native.dump();

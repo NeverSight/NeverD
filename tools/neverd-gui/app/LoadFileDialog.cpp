@@ -379,13 +379,23 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   }
   // Populate the raw placement first. A manually selected architecture or
   // a match on the filename alone must never become the default.
-  for (int index = 0; index < loaders_->count(); ++index)
-    if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
-        !rows_[index].toObject().value("manual").toBool() &&
-        !rows_[index].toObject().value("by_name").toBool()) {
-      loaders_->setCurrentRow(index);
+  // A universal Mach-O file lists every slice; the preferred one is the
+  // host's own, which loading reads when no slice is named.
+  int fallback = -1;
+  for (int index = 0; index < loaders_->count(); ++index) {
+    const auto row = rows_[index].toObject();
+    if (!(loaders_->item(index)->flags() & Qt::ItemIsEnabled) ||
+        row.value("manual").toBool() || row.value("by_name").toBool())
+      continue;
+    if (fallback < 0)
+      fallback = index;
+    if (row.value("preferred").toBool()) {
+      fallback = index;
       break;
     }
+  }
+  if (fallback >= 0)
+    loaders_->setCurrentRow(fallback);
   select();
 }
 
@@ -448,6 +458,7 @@ LoadOptions LoadFileDialog::options() const {
     if (picked.contains(QLatin1String("archive_member")))
       options.archiveMember = picked.value("archive_member");
     options.hybridView = picked.value("hybrid_view").toString();
+    options.machoSlice = picked.value("macho_slice").toString();
   }
   if (binary()) {
     // The detected processor, kept, is the engine's to read again and
@@ -494,6 +505,7 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
   // loader.
   const auto member = load.value("archive_member");
   const auto view = load.value("hybrid_view");
+  const auto slice = load.value("macho_slice").toString();
   for (int index = 0; index < loaders_->count(); ++index) {
     const auto row = rows_[index].toObject();
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
@@ -503,6 +515,7 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
               load.value("processor").toString().section(':', 0, 0))) &&
         (!member.isUndefined() ? row.value("archive_member") == member
          : !view.isUndefined() ? row.value("hybrid_view") == view
+         : !slice.isEmpty()    ? row.value("macho_slice").toString() == slice
                                : row.value("loader").toString() == loader)) {
       loaders_->setCurrentRow(index);
       break;

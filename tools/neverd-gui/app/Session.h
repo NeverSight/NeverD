@@ -59,6 +59,9 @@ struct LoadOptions {
   /// The view of a hybrid PE image to read, as its row names it: "x64" for
   /// the code an x64 process runs; empty reads its native view.
   QString hybridView;
+  /// The slice of a universal Mach-O file to read, as its row names it
+  /// ("arm64e"); empty reads the slice loading picks, the host's own.
+  QString machoSlice;
   /// A manually selected PDB, with its import mode and file stamp, or
   /// {"mode":"none"} for a PE the user opened without the PDB it names.
   QJsonObject pdb;
@@ -183,7 +186,7 @@ public:
   /// Whether quitting or opening another file must ask first: edits are
   /// staged or in flight, or a database the user opened lacks its edits.
   bool dirty() const {
-    return dirty_ || pendingWrites_ > 0 ||
+    return dirty_ || edited_ || pendingWrites_ > 0 ||
            (openedFromDatabase_ && databaseDirty_);
   }
   /// Whether the user opened a NeverD database, which saving writes back.
@@ -679,6 +682,10 @@ private:
   /// before any edit sent after them.
   int pendingComments_ = 0;
   bool connected_ = false, loaded_ = false, opening_ = false, dirty_ = false;
+  /// A user edit (a rename, a function edit, a patch...) since the last
+  /// Save, open or close. The worker writes such edits at once, but Save
+  /// stays available and closing asks, as for staged comments.
+  bool edited_ = false;
   bool fastViews_ = false;
   /// The project is a database the user opened, and edits since it was
   /// last written are only in its unpacked files.
