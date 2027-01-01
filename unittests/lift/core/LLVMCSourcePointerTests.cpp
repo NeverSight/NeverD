@@ -583,6 +583,84 @@ int main(void) {
   }
 }
 
+TEST(LLVMCSourcePointers, IndirectCallTakesAnAddressInAQualifiedRecord) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    define i64 @visit_item(ptr %window) {
+      %field = getelementptr i8, ptr %window, i64 8
+      %shown = load ptr, ptr %field
+      %callback = load ptr, ptr %shown
+      %address = getelementptr i8, ptr %shown, i64 8
+      %result = call i64 %callback(ptr %address)
+      ret i64 %result
+    }
+  )ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("visit_item"), 0x1000);
+  auto Word = NdType::makeInt(8, false);
+  auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Item = NdType::makeNamedRecord("Item", 16);
+  Item->FieldDisplayNames = {"callback", "payload"};
+  Item->FieldDisplayOffsets = {0, 8};
+  Item->FieldDisplayTypes = {Pointer, Pointer};
+  auto View = NdType::makePtr(Item);
+  auto Window = NdType::makeNamedRecord("Window", 16);
+  Window->FieldDisplayNames = {"count", "shown"};
+  Window->FieldDisplayOffsets = {0, 8};
+  Window->FieldDisplayTypes = {Word, View};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "visit_item";
+  Signature.Params = {{"window", NdType::makePtr(Window)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (const std::string Qualifiers :
+       {"", "const ", "volatile ", "const volatile "}) {
+    SCOPED_TRACE(Qualifiers);
+    View->DisplayPointeeConst = Qualifiers.find("const") != std::string::npos;
+    View->DisplayPointeeVolatile =
+        Qualifiers.find("volatile") != std::string::npos;
+    Options.RecordDefinitions = [&](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Item { void *callback, *payload; };\n"
+                         "struct Window { uint64_t count; " +
+                         Qualifiers + "struct Item *shown; };\n";
+      Definitions.Records =
+          Definitions.Tags = {{"Item", false}, {"Window", false}};
+      return Definitions;
+    };
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("->shown->payload"), std::string::npos) << Source;
+    const auto Program = Source + R"c(
+static const void *expected;
+static unsigned visits;
+static uint64_t observe(void *p) {
+  ++visits;
+  return p == expected;
+}
+int main(void) {
+  struct Item item = {(void *)observe, 0};
+  struct Window window = {1, &item};
+  expected = &item.payload;
+  return visit_item(&window) != 1 || visits != 1;
+}
+)c";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Program,
+          {Level, "-Werror=incompatible-pointer-types-discards-qualifiers"});
+  }
+}
+
 TEST(LLVMCSourcePointers, AStoreThroughAConstRecordViewKeepsTheReadType) {
   // The object is writable, but its owner exposes only a read-only view.
   // Only the machine store needs a writable address. The other member

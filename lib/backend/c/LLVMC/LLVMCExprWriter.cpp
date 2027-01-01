@@ -4280,8 +4280,23 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
       return AddressText(Acc->Text);
     if (auto Acc = frameSlotAccess(V, 8, /*AddressOf=*/true))
       return AddressText(Acc->Text);
-    if (auto Acc = addressedRecordMember(V))
+    if (auto Acc = addressedRecordMember(V)) {
+      // A member inherits the qualifiers of its record. An indirect
+      // call takes the opaque pointer in its LLVM signature. Convert
+      // only that address, leaving the record view intact for reads.
+      const auto *Call =
+          llvm::dyn_cast_or_null<llvm::CallBase>(EmittingInstruction);
+      if (Call && Call->isIndirectCall() &&
+          V->getType()->getPointerAddressSpace() == 0 &&
+          llvm::is_contained(Call->args(), V)) {
+        const auto Base = peelPointerOffset(V);
+        if (TypeRef View = Base ? typeOfValue(Base->first) : nullptr;
+            View && View->Kind == NdTypeKind::Ptr &&
+            (View->DisplayPointeeConst || View->DisplayPointeeVolatile))
+          return AddressText("(void *)&" + Acc->Text);
+      }
       return AddressText("&" + Acc->Text);
+    }
   }
   if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
     // A slot that memory may change before a use is read where the load is,
