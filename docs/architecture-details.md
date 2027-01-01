@@ -26368,6 +26368,10 @@ A copy on the retry edge or a saved condition local to the body keeps
 the test inside the braces. If the loop is just a positive test with
 work and a retry on success and a break on failure, the predicate is
 already the header. Keep the work, including copies, on successful trips.
+A nonzero entry guard and a unit countdown ending at one can share a
+single loop test. When an inner scan retries, keep the decrement on
+the consuming path only. The scan and retry must leave the count
+alone, and a failed retry must reach the same bare exit as exhaustion.
 When a trailing choice retries on just one arm, keep the final break
 on the other arm and the step after it. Do not move the test across a
 prefix that runs on the last trip.
