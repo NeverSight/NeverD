@@ -853,6 +853,15 @@ def rewrite_linux(binary: Path) -> None:
                    check=private, capture_output=True)
 
 
+def runnable_on_host(binary: Path) -> bool:
+    """Cross-built ELF programs cannot run on a host with another machine type."""
+    identity = elf_identity(binary)
+    host = elf_host_machine()
+    if identity is None or host is None:
+        return True
+    return identity[1] == host
+
+
 def verify_standalone(payload: Path, platform_id: str) -> None:
     binary = payload / "bin" / ("neverd.exe" if platform_id.startswith("windows-") else "neverd")
     programs = [binary]
@@ -893,7 +902,8 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
             # neverd itself may use @loader_path in LC_LOAD_DYLIB without LC_RPATH.
             if not any("@loader_path" in dep or dep.startswith("@rpath/") for dep in deps):
                 pass
-    if platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK):
+    if (platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK)
+            and runnable_on_host(binary)):
         env = os.environ.copy()
         env.pop("DYLD_LIBRARY_PATH", None)
         env.pop("LD_LIBRARY_PATH", None)
