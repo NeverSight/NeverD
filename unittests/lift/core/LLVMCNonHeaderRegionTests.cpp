@@ -885,12 +885,15 @@ done:
 void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
                     llvm::ArrayRef<llvm::StringRef> Blocks,
                     unsigned Instructions, llvm::StringRef Text, unsigned Lines,
-                    bool Expected = true, llvm::StringRef Named = {}) {
+                    bool Expected = true, llvm::StringRef Named = {},
+                    neverd::DebugContext *Debug = nullptr) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
   auto M = llvm::parseAssemblyString(IR, Error, Context);
   ASSERT_TRUE(M);
   auto *F = M->getFunction("exercise");
+  if (Debug)
+    neverd::rewrite_source::setOriginalVA(*F, 0x1000);
   neverd::LLVMSourceMap Sources;
   Sources.Functions[0x1000] = F;
   for (auto &BB : *F)
@@ -907,11 +910,11 @@ void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
   Options.LLVMSources = &Sources;
   std::string Plain, Mapped;
   llvm::raw_string_ostream Out(Plain), MappedOut(Mapped);
-  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*M, Out, Options, Debug, &Image));
   neverd::CSourceMap Map;
   Options.SourceMap = &Map;
   ASSERT_TRUE(
-      neverd::LLVMCEmitter().emit(*M, MappedOut, Options, nullptr, &Image));
+      neverd::LLVMCEmitter().emit(*M, MappedOut, Options, Debug, &Image));
   EXPECT_EQ(Plain, Mapped);
   const llvm::StringRef Source(Mapped);
   unsigned Count = 0;
@@ -2445,6 +2448,72 @@ start:
       expected = seed;
   )");
     replaceAll(H, "WORK", Work ? "expect(10, n);" : "");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, APrivateGuardedArmKeepsItsOwnCopyAtASharedExit) {
+  // First is private, but second may have another incoming edge.
+  // Only the edge from first that skips second can supply n at join.
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
+    [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
+    replaceAll(IR, "label %join, label %start", R"(label %split, label %start
+split:
+  %bad = call i32 @missing()
+  call void @observe(i32 11, i32 %bad)
+  %pick = icmp ult i32 %n, 2
+  br i1 %pick, label %first, label %second
+first:
+  %one = call i32 @missing()
+  call void @observe(i32 8, i32 %one)
+  %retry = icmp eq i32 %seed, 1
+  br i1 %retry, label %second, label %join
+second:
+  %two = call i32 @missing()
+  call void @observe(i32 9, i32 %two)
+  br label %join)");
+    if (Shared) {
+      replaceAll(IR, "label %b0, label %join", "label %b0, label %second");
+      replaceAll(IR, "[ %seed, %start ], ", "");
+    }
+    replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    const auto C = emit(IR, &Image, &Debug);
+    const llvm::StringRef Text(C);
+    EXPECT_LE(Text.count("goto "), Shared ? 4u : 3u) << C;
+    EXPECT_EQ(Text.count("L_first"), 0u) << C;
+    EXPECT_EQ(Text.count("__builtin_trap()"), 3u) << C;
+    EXPECT_EQ(Text.count("observe(8, "), 1u) << C;
+    EXPECT_EQ(Text.count("observe(9, "), 1u) << C;
+    const auto First = C.find("observe(8, ");
+    const auto Second = C.find("observe(9, ");
+    EXPECT_LT(C.find("n < 2"), First) << C;
+    EXPECT_LT(First, C.find("seed != 1", First)) << C;
+    EXPECT_LT(C.find("seed != 1", First), C.find(" = n;", First)) << C;
+    EXPECT_LT(C.find(" = n;", First), Second) << C;
+    EXPECT_NE(C.find(" = seed;", Second), std::string::npos) << C;
+    checkAddresses(IR, Image, {"first"}, 2, "seed != 1", 1, true, {}, &Debug);
+
+    // No unavailable read may run on a live path.
+    auto H = harness(R"(
+      if (n < 7) continue;
+      BYPASS
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14, seed);
+      expected = n > 9 ? n + 1 : seed;
+    )");
+    replaceAll(H, "BYPASS", Shared ? "if (n < 10) continue;" : "");
     H += R"(
 uint32_t live(uint32_t x) { return x + 1; }
 uint32_t missing(void) { __builtin_trap(); }

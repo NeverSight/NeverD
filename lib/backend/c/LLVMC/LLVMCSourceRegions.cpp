@@ -128,19 +128,32 @@ struct LabeledSection {
   }
 };
 
-// A group of guarded reads can retry a common header, or two
-// paths can join at a private terminal. With no other entrance,
-// keep the reads on their paths instead of labelling each read.
-void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
-                       std::vector<LabeledSection> &Sections,
-                       std::vector<unsigned> &Which,
-                       std::vector<unsigned> &Position, size_t &Transfers,
-                       size_t Work) {
-  const unsigned N = Blocks.size();
-  std::vector<unsigned> Seen(N, N), Group;
+// Closing a group and folding a side arm use the same local planner,
+// block positions and work budget. Neither may introduce a saved test.
+struct GuardedSections {
+  llvm::ArrayRef<Block> Blocks;
+  std::vector<LabeledSection> &Sections;
+  std::vector<unsigned> &Which;
+  std::vector<unsigned> &Position;
+  size_t &Transfers;
+  size_t Work;
+
+  void closeGroups();
+  void foldSideArms(llvm::ArrayRef<unsigned> Next,
+                    llvm::ArrayRef<unsigned> Start);
+
+  static bool shallow(const Region::List &Code, unsigned Limit) {
+    for (const auto &R : Code)
+      for (const auto &Arm : R.Arms)
+        if (!Arm.empty() && (!Limit || !shallow(Arm, Limit - 1)))
+          return false;
+    return true;
+  }
+
   // Each original body keeps its own edges. For every distinct
   // external destination use a terminal, not a copy of its body.
-  auto Rebuild = [&](LabeledSection &Combined, unsigned Limit) {
+  bool rebuild(llvm::ArrayRef<unsigned> Group, LabeledSection &Combined,
+               unsigned Limit) {
     for (unsigned From : Group) {
       const auto &Part = Sections[Which[From]];
       for (unsigned B : llvm::ArrayRef(Part.Layout).take_front(Part.Size)) {
@@ -176,23 +189,19 @@ void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
     // choices or sibling-scope uses may cross it.
     auto Plan =
         source_regions::build(Local, 0, source_regions::LocalScope::Block);
-    if (!Plan || Plan->Flags)
-      return false;
-    auto Shallow = [&](auto &&Self, const Region::List &Code,
-                       unsigned Depth) -> bool {
-      if (Depth > Limit)
-        return Code.empty();
-      for (const auto &R : Code)
-        for (const auto &Arm : R.Arms)
-          if (!Self(Self, Arm, Depth + 1))
-            return false;
-      return true;
-    };
-    if (!Shallow(Shallow, Plan->Code, 0))
+    if (!Plan || Plan->Flags || !shallow(Plan->Code, Limit))
       return false;
     Combined.Control = std::move(*Plan);
     return true;
-  };
+  }
+};
+
+// A group of guarded reads can retry a common header, or two
+// paths can join at a private terminal. With no other entrance,
+// keep the reads on their paths instead of labelling each read.
+void GuardedSections::closeGroups() {
+  const unsigned N = Blocks.size();
+  std::vector<unsigned> Seen(N, N), Group;
   bool Changed = false;
   // Closing the retry can also absorb its last guarded arm.
   // Give it priority, regardless of the order of the blocks.
@@ -251,7 +260,7 @@ void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
     }
 
     LabeledSection Combined;
-    if (!Rebuild(Combined, limits::ir::kSourceRegionGuardDepth))
+    if (!rebuild(Group, Combined, limits::ir::kSourceRegionGuardDepth))
       break;
     Combined.Incoming = S.Incoming - Back;
     Transfers -= Inside;
@@ -314,7 +323,7 @@ void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
     // No deeper than the scope and its final test. Preserve the
     // fallthrough used when chaining this section to the next.
     LabeledSection Combined;
-    if (!Rebuild(Combined, 2))
+    if (!rebuild(Group, Combined, 2))
       continue;
     const auto &Plan = Combined.Control.Code;
     if (Plan.empty() || Plan.back().K != Region::Body ||
@@ -334,6 +343,66 @@ void closeGuardedGroup(llvm::ArrayRef<Block> Blocks,
                    [](const auto &Part) { return Part.Layout.empty(); });
     for (unsigned I = 0; I < Sections.size(); ++I)
       Which[Sections[I].Layout.front()] = I;
+  }
+}
+
+// A jump to an isolated side arm can become a jump straight to the
+// shared join, after the arm's guarded read and its PHI copies. A second
+// test can also share the original fallthrough. Do this after choosing
+// chains: taking an arm early can cost another section its fallthrough.
+void GuardedSections::foldSideArms(llvm::ArrayRef<unsigned> Next,
+                                   llvm::ArrayRef<unsigned> Start) {
+  const unsigned Count = Sections.size();
+  unsigned Limit = 0;
+  for (unsigned I = 0; I < Count; ++I) {
+    auto &S = Sections[I];
+    if (Next[I] == Count || S.Control.Flags || S.Layout.size() != S.Size + 2)
+      continue;
+    const unsigned Fall = Sections[Next[I]].Layout.front();
+    const unsigned At = S.Layout[S.Size + (S.Layout[S.Size] == Fall)];
+    const unsigned J = Which[At];
+    auto &Step = Sections[J];
+    // The step must start a chain, with no other jump or fallthrough
+    // into it. Its continuation, if any, remains in the same order.
+    if (Start[J] != J || Step.Incoming != 1 || !Blocks[At].KeepGuard ||
+        Step.Control.Flags || Step.Layout.empty())
+      continue;
+    auto Exits = llvm::ArrayRef(Step.Layout).drop_front(Step.Size);
+    const bool Split = Exits.size() == 2;
+    if (Split) {
+      if (!llvm::is_contained(Exits, Fall))
+        continue;
+    } else if (Exits.size() != 1 || Next[J] != Count) {
+      continue;
+    }
+    const unsigned Exit = Exits.front() == Fall ? Exits.back() : Exits.front();
+    if (Exit == Fall || Exit == S.Layout.front() ||
+        LabeledSection::repeatReturn(Blocks[Exit]))
+      continue;
+    Work += S.Layout.size() + Step.Layout.size();
+    if (Work > limits::ir::kSourceRegionWork)
+      break;
+    // Never introduce a first nested guard or build a deeper ladder.
+    if (!Limit)
+      Limit = llvm::any_of(Sections,
+                           [](const auto &Part) {
+                             return !shallow(Part.Control.Code, 1);
+                           })
+                  ? 2
+                  : 1;
+    LabeledSection Combined;
+    if (!rebuild({S.Layout.front(), At}, Combined, Limit))
+      continue;
+    const auto &Plan = Combined.Control.Code;
+    if (Plan.empty() || Plan.back().K != Region::Body ||
+        Combined.Layout[Plan.back().Index] != Fall)
+      continue;
+    if (Split)
+      --Sections[Next[I]].Incoming;
+    Transfers -= 1 + Split;
+    Combined.Incoming = S.Incoming;
+    S = std::move(Combined);
+    Step.Layout.clear();
   }
 }
 
@@ -436,7 +505,8 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     S.Control = std::move(*Plan);
   }
 
-  closeGuardedGroup(Blocks, Sections, Which, Position, Transfers, Work);
+  GuardedSections Groups{Blocks, Sections, Which, Position, Transfers, Work};
+  Groups.closeGroups();
   if (Sections.size() > LabelBudget && Sections.size() == Entries)
     return false;
 
@@ -586,12 +656,15 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     }
   }
 
+  Groups.foldSideArms(Next, Start);
   std::vector<LabeledSection> Order;
   Order.reserve(Count);
   for (unsigned I : Heads) {
     if (Start[I] != I)
       continue;
     for (unsigned At = I; At != Count; At = Next[At]) {
+      if (Sections[At].Layout.empty())
+        continue;
       auto &S = Order.emplace_back(std::move(Sections[At]));
       unsigned To = Next[At];
       if (To == Count)
