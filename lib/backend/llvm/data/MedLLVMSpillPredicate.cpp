@@ -1509,10 +1509,26 @@ bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
   };
   auto transfer = [&](const FrameReloadBlock &Block, std::size_t Boundary,
                       ReachingState State,
-                      const ControlValueBindings *Bindings = nullptr) {
+                      const ControlValueBindings *Bindings = nullptr,
+                      bool LocalProbe = false) {
     if (!State.Reachable)
       return State;
-    for (const FrameReloadWrite &Write : Block.Writes) {
+    // The local probe starts uninitialized. Its last overlapping write
+    // either supplies the whole word or invalidates it. Walk back from the
+    // load until that decision, skipping disjoint writes. The forward
+    // dataflow and runtime work budget still visit writes in program order.
+    const auto &Writes = Block.Writes;
+    size_t Count = Writes.size();
+    if (LocalProbe)
+      Count = std::lower_bound(Writes.begin(), Writes.end(), Boundary,
+                               [](const FrameReloadWrite &Write, size_t Limit) {
+                                 return Write.Index < Limit;
+                               }) -
+              Writes.begin();
+    for (size_t I = 0; I < Count; ++I) {
+      if (LocalProbe && (State.Invalid || !State.Uninitialized))
+        break;
+      const auto &Write = Writes[LocalProbe ? Count - I - 1 : I];
       if (!consume()) {
         State.Invalid = true;
         return State;
@@ -1602,7 +1618,8 @@ bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
     ReachingState Unknown;
     Unknown.Reachable = true;
     Unknown.Uninitialized = true;
-    const auto Local = transfer(LoadBlock, Site.Index, std::move(Unknown));
+    const auto Local = transfer(LoadBlock, Site.Index, std::move(Unknown),
+                                nullptr, /*LocalProbe=*/true);
     // A local kill after the last exact STORE invalidates every incoming
     // source. Earlier blocks cannot repair a write that executes after them.
     if (Local.Invalid)

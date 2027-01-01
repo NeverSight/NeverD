@@ -29175,6 +29175,52 @@ TEST(LLVMFrameSlotProof, EscapedDomainStopsBeforeAuditingUnrelatedStores) {
       }
 }
 
+TEST(LLVMFrameSlotProof, LocalReloadStartsAtTheMostRecentStore) {
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    FrameSlotProofFixture F(Target);
+    constexpr unsigned Count = 128;
+    const auto Word = [&](unsigned N) {
+      return MedVar::makeConst(N, F.Width, ConstantAddressProvenance::Scalar);
+    };
+    const auto Byte =
+        MedVar::makeConst(0, 1, ConstantAddressProvenance::Scalar);
+    F.SP.SSAVer = 0;
+    F.Func.FrameSize = (Count + 1) * F.Width;
+    const auto Other = F.temp();
+    F.op(0, NdOp::INT_SUB, Other, {F.SP, Word(F.Width)});
+    auto &Ops = F.Func.Blocks.front().Ops;
+    std::vector<size_t> Reads;
+    for (unsigned I = 0; I < Count; ++I) {
+      const auto Slot = F.temp();
+      F.op(0, NdOp::INT_SUB, Slot, {F.SP, Word((I + 2) * F.Width)});
+      F.op(0, NdOp::STORE, {}, {Slot, Byte});
+      F.op(0, NdOp::STORE, {}, {Slot, Word(I)});
+      F.op(0, NdOp::STORE, {}, {Other, Word(I + 1)});
+      Reads.push_back(Ops.size());
+      F.op(0, NdOp::LOAD, F.temp(), {Slot});
+      F.op(0, NdOp::STORE, {}, {Slot, Byte});
+      F.op(0, NdOp::LOAD, F.temp(), {Slot});
+    }
+    MedLLVMEmitter E;
+    std::vector<MedVar> Sources;
+    for (unsigned I = 0; I < Count; ++I) {
+      SCOPED_TRACE(I);
+      ASSERT_TRUE(MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+          E, F.Func, Target, Ops[Reads[I]], Sources));
+      ASSERT_EQ(Sources.size(), 1u);
+      EXPECT_EQ(Sources.front(), Word(I));
+      EXPECT_FALSE(MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+          E, F.Func, Target, Ops[Reads[I] + 2], Sources));
+      EXPECT_TRUE(Sources.empty());
+    }
+    // Counting canonical slot queries includes cache hits. Visiting every
+    // earlier store again for each reload would be quadratic.
+    const auto [Nodes, Hits] = MedLLVMProvenanceTestPeer::frameSlotWork(E);
+    EXPECT_LT(Nodes + Hits, Count * 32u);
+  }
+}
+
 TEST(LLVMFrameSlotProof, LocalReloadQueriesShareTheLoadAddressIndex) {
   for (Arch TargetArch : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
