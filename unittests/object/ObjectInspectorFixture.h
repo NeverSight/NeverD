@@ -94,14 +94,14 @@ inline std::string unrealELF() {
       "_ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
       "RNS1_8TVector2IdEEb";
   const std::string Strings = std::string("\0", 1) + Symbol + '\0';
-  Bytes.replace(0x140, Strings.size(), Strings);
+  Bytes.replace(0x340, Strings.size(), Strings);
   nativePut(Bytes, 0x120, 1, 4);
   Bytes[0x124] = '\x12'; // global function
   nativePut(Bytes, 0x126, 1, 2);
   nativePut(Bytes, 0x130, 1, 8);
 
   const std::string Names("\0.text\0.symtab\0.strtab\0.shstrtab\0", 33);
-  Bytes.replace(0x180, Names.size(), Names);
+  Bytes.replace(0x3a0, Names.size(), Names);
   const auto Section = [&](uint64_t At, uint32_t Name, uint32_t Type,
                            uint64_t Flags, uint64_t Offset, uint64_t Size,
                            uint32_t Link = 0, uint32_t Info = 0,
@@ -118,8 +118,8 @@ inline std::string unrealELF() {
   };
   Section(0x240, 1, 1, 0x6, 0x100, 1);
   Section(0x280, 7, 2, 0, 0x108, 48, 3, 1, 8, 24);
-  Section(0x2c0, 15, 3, 0, 0x140, Strings.size());
-  Section(0x300, 23, 3, 0, 0x180, Names.size());
+  Section(0x2c0, 15, 3, 0, 0x340, Strings.size());
+  Section(0x300, 23, 3, 0, 0x3a0, Names.size());
   return Bytes;
 }
 
