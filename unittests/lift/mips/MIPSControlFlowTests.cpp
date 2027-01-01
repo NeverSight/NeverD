@@ -862,6 +862,72 @@ TEST(MIPSAccessChecks, AWordCheckOnSPDoesNotReadTheSaveAtSP) {
     }
 }
 
+TEST(MIPSAccessChecks, WordLogicRequiresBothFullWidthOperands) {
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (uint32_t Op :
+         {0x24u, 0x25u, 0x26u, 0x27u, 0x2du}) // and, or, xor, nor, daddu
+      for (bool Checked : {true, false}) {
+        SCOPED_TRACE(testing::Message()
+                     << getArchName(A) << " " << Op << " " << Checked);
+        const uint32_t Words[] = {
+            0x00854021,                                 // addu $8,a0,a1
+            (Checked ? 0x01054800u : 0x01064800u) | Op, // op $9,$8,a1 or a2
+            0x03e00008,                                 // jr ra
+            0x25220003,                                 // addiu v0,$9,3
+        };
+        const auto Low = build(image(Words, A));
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        const auto Med = LowToMedConverter().convert(Low, A, BinaryFormat::ELF);
+        // An unchecked live-in can have arbitrary high bits. Even two words
+        // can overflow the signed word range when added at full width.
+        EXPECT_EQ(sourceCheckCount(Med, A, Intrinsic::MIPSRequireWord),
+                  Checked && Op != 0x2d ? 2u : 3u);
+      }
+}
+
+TEST(MIPSAccessChecks, WordLogicDoesNotCarryAddressAlignment) {
+  const Arch A = Arch::MIPS64EL;
+  const uint32_t Words[] = {
+      0xac850000, // sw a1,0(a0)
+      0x24880001, // addiu $8,a0,1
+      0x38840001, // xori a0,a0,1
+      0xac880000, // sw $8,0(a0)
+      0x03e00008, // jr ra
+      0x24820003, // addiu v0,a0,3
+  };
+  auto Func =
+      LowToMedConverter().convert(build(image(Words, A)), A, BinaryFormat::ELF);
+  ASSERT_EQ(Func.Blocks.size(), 1u);
+  EXPECT_EQ(sourceCheckCount(Func, A, Intrinsic::RequireAligned), 2u);
+  EXPECT_EQ(sourceCheckCount(Func, A, Intrinsic::MIPSRequireWord), 1u);
+  MedOp *Logic = nullptr;
+  for (auto &Op : Func.Blocks.front().Ops)
+    if (Op.Opcode == NdOp::INT_XOR)
+      Logic = &Op;
+  ASSERT_NE(Logic, nullptr);
+  ASSERT_EQ(Logic->NumInputs, 2u);
+  auto &Mask = Logic->Inputs[1];
+  ASSERT_TRUE(Mask.isConst());
+  const auto RequiresCheck = [&] {
+    llvm::SmallPtrSet<const MedOp *, 8> Omitted;
+    findImpliedMIPSChecks(Func, A, Omitted);
+    return Omitted.empty();
+  };
+  EXPECT_FALSE(RequiresCheck());
+  Mask.Provenance = ConstantAddressProvenance::Address;
+  EXPECT_TRUE(RequiresCheck());
+  Mask.Provenance = ConstantAddressProvenance::Unknown;
+  EXPECT_TRUE(RequiresCheck());
+  Mask.Provenance = ConstantAddressProvenance::Scalar;
+  Mask.ConstVal = 0x80000000;
+  EXPECT_TRUE(RequiresCheck());
+  Mask.ConstVal = 0xffffffff80000000ULL;
+  EXPECT_FALSE(RequiresCheck());
+  Mask.Size = sizeof(uint32_t);
+  EXPECT_TRUE(RequiresCheck());
+}
+
 TEST(MIPSAccessChecks, AWordResultAndARepeatedArgumentKeepTheirUpperBits) {
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})

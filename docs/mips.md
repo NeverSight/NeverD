@@ -1746,6 +1746,11 @@ end the local proofs. An unversioned register can yield a fresh unknown
 on each read and cannot carry a proof. HighIR and LLVM source emission
 share the word proof. Machine lifting still emits each check.
 
+A bitwise operation on proved words applies the same operation to bit
+31 and to every bit above it. This covers AND, OR, XOR and NOR. The
+result has its own address alignment. A full-width addition can carry
+out of the sign bit, so its result needs an independent check.
+
 The n32 epilogue may use `ADDIU` to restore SP. Its word check observes
 the bits of SP and leaves a private register save at `0(sp)` unobserved.
 An actual read of the saved bytes, even a narrower one, still counts.
