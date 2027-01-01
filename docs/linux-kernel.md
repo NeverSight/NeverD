@@ -1856,6 +1856,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| Regulator lookup, voltage, current, load and enable counts | [Replay a regulator consumer](#replay-a-regulator-consumer) |
 | `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
@@ -1887,6 +1888,7 @@ functions never service a call.
 | `_dev_printk`, `_dev_emerg` through `_dev_info` | Driver message body, guest device address and priority |
 | `netdev_printk`, `netdev_emerg` through `netdev_info`, `__dynamic_netdev_dbg` | [Network device log](#inspect-network-device-logs) with the original interface pointer |
 | `device_property_*`, `fwnode_property_*`, `of_property_*`, `of_get_property` | [Device tree](#read-device-tree-cells) presence, integers, strings and raw bytes |
+| `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
@@ -4713,6 +4715,64 @@ Omit `event` for the whole system. Each match returns the negative of
 undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
+
+### Replay a regulator consumer
+
+Bind `I386-supplies-O2.ko`, `X64-supplies-O2.ko` or `AArch64-supplies-O2.ko`
+as `demo`. The driver checks a voltage range and a load, enables `vdd`,
+reads 1.8 V, disables it and releases the consumer. This example returns
+`0x2A` with seven calls consumed and no outstanding references.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+Use `regulators` for a standalone module without `kernel_id`. Supply
+1–4096 calls in order. [Single consumers](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+and `regulator_bulk` groups have independent histories.
+
+- Supply up to 4096 borrowed handles as `initial`, for example
+  `[{"consumer":88,"enabled":1}]`. The initial enable count defaults to zero
+  and is limited to 4096. The caller retains ownership.
+- `regulator_get`, `regulator_get_optional`, `regulator_get_exclusive` and
+  their `devm_` forms check the device and the supply name. Only unmanaged
+  lookups allow device zero. Return a distinct nonzero consumer or a positive
+  `errno` through 4095. Successful exclusive lookups may inherit one enable
+  reference via `"enabled":1`.
+- `regulator_set_voltage` takes `min_uV` and `max_uV`. For
+  `regulator_set_current_limit` use `min_uA` and `max_uA`. For
+  `regulator_set_load` use `load_uA`. These are nonnegative signed 32-bit
+  values. Record the actual `value` for `regulator_get_voltage` and
+  `regulator_get_current_limit` in the same units. `regulator_is_enabled`
+  reports a separate observed 0 or 1. A failed read takes `errno` only.
+- Successful `regulator_enable` and `regulator_disable` calls change the
+  consumer’s count by one. `regulator_put` and `devm_regulator_put` require
+  a matching owner and zero outstanding enables.
+- The [managed helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c)
+  `devm_regulator_get_enable`, `devm_regulator_get_enable_optional` and
+  `devm_regulator_get_enable_read_voltage` each keep one enabled consumer
+  on success. They take no consumer handle. The last also needs a voltage
+  `value` on success. The report includes these references in `live` and
+  `enabled` until the session ends. The host’s power state never changes.
 
 ### Replay bulk regulator calls
 
@@ -7598,7 +7658,7 @@ objects and no active objects.
 ```
 
 Use `firmware` with a module and no `kernel_id`. Each record names one
-of the four [synchronous operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
+of the four [loader-owned operations](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)
 above. The device is the guest pointer passed to that call, including zero
 for a null device. The name is a nonempty UTF-8 string of at most 4095
 bytes. An operation, name or device mismatch stops before consuming the
@@ -7619,12 +7679,58 @@ or a different nonzero pointer stops the run. Requests and releases persist acro
 nested calls. The `firmware` report gives `requests`, `consumed`, `active`,
 `released` and `reserved_bytes`. The budget covers a 4 KiB descriptor
 page and page-rounded payload per success, reserved against `memory_limit`
-even before the first call. The list allows 1 to 256 requests and up to
+even before the first call. The same list also accepts [driver buffers](#load-firmware-into-a-driver-buffer).
+It allows 1 to 256 requests and up to
 16 MiB of decoded data in total, subject to the input size limit.
 
 The guest receives only the supplied bytes. The model omits host and
 platform searches, decompression, userspace fallback, shared caches,
 asynchronous completion and transfers to hardware.
+
+### Load firmware into a driver buffer
+
+Load `I386-fwbuf-O2.ko`, `X64-fwbuf-O2.ko` or `AArch64-fwbuf-O2.ko`
+as `demo`. Here the two [buffer requests](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)
+overlap. The driver reads the same bytes through both descriptors, releases
+them and still owns the buffer. The third request fails with `-ENOENT`.
+The driver returns `0x2A`, leaving `a500812a80a5a5a5` at `0x60000000`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+The two calls share the ordered `firmware` list and its total data limit.
+Set `size` to the caller's nonzero capacity in bytes, up to 16 MiB. Only
+`request_partial_firmware_into_buf` takes `offset`, a guest-sized file
+offset. Use `bytes_hex` for the response starting at that offset. The
+emulator checks the offset and copies the given bytes once. A short
+response leaves the rest of the buffer untouched.
+
+The complete capacity must be writable on success and disjoint from the
+output pointer slot. The read-only descriptor, pointer and bytes are
+published together. The descriptor's `size` is the response length and
+its `data` points into the caller's memory. Each success reserves only a
+4 KiB descriptor page. `release_firmware` unmaps just that page.
+An observed loader failure (`errno`) clears the output pointer and leaves
+the buffer intact. Check `firmware.buffer_requests` for the number of
+configured buffer calls and `copied_bytes` for the bytes copied so far.
 
 ### Replay driver register accesses
 

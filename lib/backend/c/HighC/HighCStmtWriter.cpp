@@ -1363,16 +1363,18 @@ allowedTagTests(const HighStmt &First) {
   return Tests;
 }
 
-// A plain integer carrier needs neither a storage projection nor a second
+// A plain scalar carrier needs neither a storage projection nor a second
 // write for availability. It can participate in an expression at the same
 // point on the same path.
-static bool plainIntegerCarrier(HighCWriter &W, const HighExpr &E,
-                                unsigned Bytes) {
+static bool plainScalarCarrier(HighCWriter &W, const HighExpr &E,
+                               unsigned Bytes, bool AllowPointer = false) {
   if (E.Kind != ExprKind::Var ||
       (E.Var.Kind != MedVar::Temp && E.Var.Kind != MedVar::Reg))
     return false;
-  const auto Word = [Bytes](const TypeRef &T) {
-    return T && T->Kind == NdTypeKind::Int && !T->IsEnum && T->Size == Bytes;
+  const auto Word = [&](const TypeRef &T) {
+    return T && T->Size == Bytes &&
+           ((T->Kind == NdTypeKind::Int && !T->IsEnum) ||
+            (AllowPointer && T->Kind == NdTypeKind::Ptr));
   };
   const auto Name = W.varName(E.Var);
   return Word(E.Type) && Word(W.declaredTypeNamed(Name)) &&
@@ -1403,7 +1405,7 @@ static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
            S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
            !S.LeavesTry && !S.AbnormalExit && !W.stmtHiddenFromC(S) &&
            !W.stmtSuppressedAsDead(S) &&
-           plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size);
+           plainScalarCarrier(W, *S.Dst, S.Val->Type->Size);
   };
   const auto &Yes = Choice.Body.front();
   const auto &No = Choice.ElseBody.front();
@@ -1469,7 +1471,7 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
       !Call.Operands.empty() || !Call.Type ||
       Call.Type->Kind != NdTypeKind::Int || W.knownVoidCall(Call) ||
       isNoreturnCallExpr(Call) ||
-      !plainIntegerCarrier(W, *Capture.Dst, Call.Type->Size))
+      !plainScalarCarrier(W, *Capture.Dst, Call.Type->Size))
     return false;
   const auto Name = W.varName(Capture.Dst->Var);
   const auto Visible = [&](const HighStmt &S) {
@@ -1497,7 +1499,7 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
            highSourceLocalIdentity(E->Var) ==
                highSourceLocalIdentity(Capture.Dst->Var) &&
            W.varName(E->Var) == Name &&
-           plainIntegerCarrier(W, *E, Call.Type->Size);
+           plainScalarCarrier(W, *E, Call.Type->Size);
   };
   auto Sets = [&](const HighStmt *S, unsigned N) {
     return S && S->Kind == StmtKind::Assign && Same(S->Dst) && S->Val &&
@@ -1561,17 +1563,15 @@ static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
   return true;
 }
 
-// A sentinel check and a predicate guard the same retry. Keep the argument
-// read and the call sequenced *inside* the second operand: neither may run
-// on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
-static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
-                              int Indent) {
-  const auto *Loop = W.ContinuedLoop;
-  if (!Loop || Loop->Body.size() < 2 ||
-      &Loop->Body[Loop->Body.size() - 2] != &Guard ||
-      Loop->Body.back().Kind != StmtKind::Break || Guard.Kind != StmtKind::If ||
-      Guard.Body.size() < 2 || Guard.Cond->Kind != ExprKind::BinOp ||
-      Guard.Cond->Op != NdOp::INT_NOTEQUAL ||
+// A sentinel check guards a call and a second test. Keep the memory read
+// and call sequenced *inside* the second operand, in their original order.
+// In particular this is not an eager HighIR BOOL_AND.
+static bool writeGuardedCallTest(HighCWriter &W, const HighStmt &Guard,
+                                 int Indent) {
+  if (Guard.Kind != StmtKind::If || Guard.Body.size() < 2 ||
+      Guard.Cond->Kind != ExprKind::BinOp ||
+      (Guard.Cond->Op != NdOp::INT_NOTEQUAL &&
+       Guard.Cond->Op != NdOp::INT_EQUAL) ||
       Guard.Cond->Operands[1]->Kind != ExprKind::Const || W.GoLowered ||
       W.FinallyTest || !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
       !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
@@ -1583,10 +1583,28 @@ static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
       (Test.Cond->Op != NdOp::INT_EQUAL &&
        Test.Cond->Op != NdOp::INT_NOTEQUAL) ||
       Test.Cond->Operands[1]->Kind != ExprKind::Const ||
-      Test.Body.back().Kind != StmtKind::Continue || W.stmtHiddenFromC(Test) ||
-      W.stmtSuppressedAsDead(Test) || W.BitFieldStatements.count(&Test))
+      W.stmtHiddenFromC(Test) || W.stmtSuppressedAsDead(Test) ||
+      W.BitFieldStatements.count(&Test))
     return false;
   const auto Captures = llvm::ArrayRef(Guard.Body).drop_back();
+  const auto *Loop = W.ContinuedLoop;
+  const bool Retry = Loop && Loop->Body.size() >= 2 &&
+                     &Loop->Body[Loop->Body.size() - 2] == &Guard &&
+                     Loop->Body.back().Kind == StmtKind::Break &&
+                     Guard.Cond->Op == NdOp::INT_NOTEQUAL &&
+                     Test.Body.back().Kind == StmtKind::Continue;
+  // A failure path can ask a routine for the address of its status,
+  // returning early only for certain contents. Keep the captured pointer
+  // itself in the expression: a later use must read the very same result.
+  const auto &Read = Test.Cond->Operands[0];
+  const auto &Capture = Captures.back();
+  if (!Retry &&
+      (Test.Body.back().Kind != StmtKind::Return || Captures.size() != 1 ||
+       !Capture.Dst || Capture.Dst->Kind != ExprKind::Var ||
+       Read->Kind != ExprKind::Load ||
+       !Capture.Dst->structuralEq(*Read->Operands[0]) ||
+       W.stmtHiddenFromC(Capture)))
+    return false;
   llvm::SmallVector<const HighStmt *, 2> Visible;
   for (const auto &S : Captures) {
     if (S.Kind != StmtKind::Assign || !S.Val || S.IsPhiCopy || S.KeepsName ||
@@ -1604,8 +1622,11 @@ static bool writeGuardedRetry(HighCWriter &W, const HighStmt &Guard,
       continue;
     if ((!Visible.empty() && &S != &Captures.back()) ||
         W.stmtSuppressedAsDead(S) || !S.Val->Type ||
-        S.Val->Type->Kind != NdTypeKind::Int || !S.Dst ||
-        !plainIntegerCarrier(W, *S.Dst, S.Val->Type->Size))
+        (S.Val->Type->Kind != NdTypeKind::Int &&
+         (Retry || S.Val->Type->Kind != NdTypeKind::Ptr)) ||
+        !S.Dst ||
+        !plainScalarCarrier(W, *S.Dst, S.Val->Type->Size,
+                            /*AllowPointer=*/!Retry))
       return false;
     Visible.push_back(&S);
   }
@@ -2862,7 +2883,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         break;
       }
     }
-    if (ElseIf != &Stmt && writeGuardedRetry(*this, Stmt, Indent))
+    if (ElseIf != &Stmt && writeGuardedCallTest(*this, Stmt, Indent))
       break;
     if (!HasElse && CanJoin(Stmt.Body) && Simple(Stmt.Cond)) {
       const HighStmt &Inner = Stmt.Body.front();
@@ -3759,7 +3780,7 @@ const HighStmt *HighCWriter::finalJoinControl(llvm::ArrayRef<HighStmt> Body) {
 
 bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
                                       const HighStmt &Ret, int Indent) {
-  if (!Choice.Cond || InferredVoid || !FuncReturnType ||
+  if (InferredVoid || !FuncReturnType ||
       FuncReturnType->Kind != NdTypeKind::Int || !Ret.RetVal ||
       Ret.RetVal->Kind != ExprKind::Var || stmtHiddenFromC(Ret))
     return false;
@@ -3767,7 +3788,7 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
   // A real object, a partial value or an intervening conversion must
   // retain its assignment. A full integer local is just a result carrier.
   const auto &Read = *Ret.RetVal;
-  if (!plainIntegerCarrier(*this, Read, FuncReturnType->Size))
+  if (!plainScalarCarrier(*this, Read, FuncReturnType->Size))
     return false;
   const auto Word = [&](const TypeRef &T) {
     return T && T->Kind == NdTypeKind::Int && !T->IsEnum &&
@@ -3796,8 +3817,85 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       return false;
     return true;
   };
-  if (!Defines(Defines, &Choice))
+  // A retry loop with a single synthetic break can have the same
+  // terminal choice: on every path either retry, or compute the word
+  // and proceed directly to the function's last return.
+  const bool Loop = Choice.Kind == StmtKind::While;
+  const HighStmt *Root = &Choice;
+  if (Loop) {
+    if ((Choice.Cond && (Choice.Cond->Kind != ExprKind::Const ||
+                         Choice.Cond->ConstVal != 1)) ||
+        Choice.Body.size() < 2 || !DeferredUnknownFlags.empty() ||
+        !SEHLandingsBehind.empty() || !SEHLandingsAtTest.empty() ||
+        !LeaveTargets.empty())
+      return false;
+    const auto &Exit = Choice.Body.back();
+    if (Exit.Kind != StmtKind::Break || Exit.sourceAddress())
+      return false;
+    Root = beforeAnchors(llvm::ArrayRef(Choice.Body).drop_back());
+    if (!Root || Root->Kind != StmtKind::IfElse)
+      return false;
+    bool OtherExit = false, Retry = false;
+    walkStmts(Choice.Body, [&](const HighStmt &S) {
+      OtherExit |= (S.Kind == StmtKind::Break && &S != &Exit) || S.LeavesTry ||
+                   S.AbnormalExit;
+      Retry |= S.Kind == StmtKind::Continue;
+    });
+    if (OtherExit || !Retry)
+      return false;
+  }
+  if (!Defines(Defines, Root))
     return false;
+
+  // A pair of tests whose only outputs are {1,0} and {0} is a
+  // short-circuit conjunction. Calls already forwarded into the tests
+  // stay at their evaluation sites; any visible prefix keeps the branch.
+  auto Solo = [&](const std::vector<HighStmt> &Body) -> const HighStmt * {
+    const auto *Last = beforeAnchors(Body);
+    for (const auto &S : Body) {
+      if (&S == Last)
+        continue;
+      if (S.Kind == StmtKind::Nop ||
+          (S.Kind == StmtKind::Block && S.Body.empty()))
+        continue;
+      if (S.Kind != StmtKind::Assign || !stmtHiddenFromC(S) ||
+          BitFieldStatements.count(&S))
+        return nullptr;
+    }
+    return Last;
+  };
+  auto Truth = [&](const HighStmt &S, int Level) {
+    const auto *Next = Solo(S.Body);
+    if (!Next || Next->Kind != StmtKind::IfElse)
+      return false;
+    auto Literal = [](const HighStmt *Set, unsigned Value) {
+      return Set && Set->Kind == StmtKind::Assign &&
+             Set->Val->Kind == ExprKind::Const && Set->Val->ConstVal == Value;
+    };
+    const auto *FirstZero = Solo(S.ElseBody);
+    const auto *SecondZero = Solo(Next->ElseBody);
+    const auto *One = Solo(Next->Body);
+    if (!Literal(FirstZero, 0) || !Literal(SecondZero, 0) || !Literal(One, 1))
+      return false;
+    auto Operand = [&](const HighStmt &Test, const HighStmt &Zero) {
+      writeMappedStmt(Test, [&] {
+        writeObserved(Zero, [&] {
+          OS << logicalConditionOperand(condStr(*Test.Cond), /*IsAnd=*/true);
+        });
+      });
+    };
+    writeMappedStmt(Ret, [&] {
+      emitIndent(Level);
+      OS << "return ";
+      writeObserved(*One, [&] {
+        Operand(S, *FirstZero);
+        OS << " && ";
+        Operand(*Next, *SecondZero);
+      });
+      OS << ";\n";
+    });
+    return true;
+  };
 
   // Emit the prefix on its own path and evaluate the RHS exactly where
   // the original edge assigned it. Keep both instruction mappings.
@@ -3811,6 +3909,8 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       });
       return;
     }
+    if (Truth(S, Level))
+      return;
     auto Arm = [&](const std::vector<HighStmt> &Body) {
       const auto *Last = beforeAnchors(Body);
       writeStmtsIsolated(Body, Level + 1, false, Last - Body.data());
@@ -3826,8 +3926,38 @@ bool HighCWriter::tryWriteFinalChoice(const HighStmt &Choice,
       OS << "}\n";
     });
   };
-  Emit(Emit, Choice, Indent);
+  if (Loop) {
+    writeMappedStmt(Choice, [&] {
+      llvm::SaveAndRestore<const HighStmt *> Continued(ContinuedLoop, &Choice);
+      forgetProvedFlagsWrittenIn(Choice.Body);
+      emitIndent(Indent);
+      OS << "while (1) {\n";
+      writeStmts(Choice.Body, Indent + 1, Root - Choice.Body.data());
+      Emit(Emit, *Root, Indent + 1);
+      emitIndent(Indent);
+      OS << "}\n";
+    });
+  } else {
+    Emit(Emit, Choice, Indent);
+  }
   return true;
+}
+
+// The result of a final call is an alternative to a proved stop, not
+// a continuation of it. Keep the capture and conversion on the normal path.
+static bool endsWithAlternativeCalls(HighCWriter &W, const HighStmt &Check,
+                                     const HighStmt &Capture,
+                                     const HighStmt &Ret) {
+  return Check.Cond && Check.ElseBody.empty() && !Check.Body.empty() &&
+         !W.stmtHiddenFromC(Check.Body.back()) &&
+         isNoReturnCallStmt(Check.Body.back()) &&
+         Capture.Kind == StmtKind::Assign && Capture.Dst &&
+         Capture.Dst->Kind == ExprKind::Var && Capture.Val &&
+         Capture.Val->Kind == ExprKind::Call &&
+         !isNoreturnCallExpr(*Capture.Val) && !W.knownVoidCall(*Capture.Val) &&
+         Ret.Kind == StmtKind::Return &&
+         Ret.CxxContinuationReturnTargets.empty() && Ret.RetVal &&
+         Capture.Dst->structuralEq(*Ret.RetVal);
 }
 
 const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
@@ -3841,15 +3971,13 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
                                   FunctionBody ? 0 : EmittingAddr);
   if (End > Stmts.size())
     End = Stmts.size();
-  const HighStmt *FinalJoin =
+  const bool CanCloseFunction =
       FunctionBody && !First && End == Stmts.size() && EmitFunctionWrapper &&
-              GotoTargetUses.empty() && GotoTargets.empty() &&
-              !currentVaStart() && IndirectReturnName.empty() &&
-              !FinallyReturns && !InCxxCleanupBody && !InEHClauseBody &&
-              !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
-              SEHLandings.empty()
-          ? finalJoinControl(Stmts)
-          : nullptr;
+      GotoTargetUses.empty() && GotoTargets.empty() && !currentVaStart() &&
+      IndirectReturnName.empty() && !FinallyReturns && !InCxxCleanupBody &&
+      !InEHClauseBody && !GoLowered && ItaniumInvokes.empty() &&
+      MsvcInvokes.empty() && SEHLandings.empty();
+  const auto *FinalJoin = CanCloseFunction ? finalJoinControl(Stmts) : nullptr;
   const HighStmt *CheckedStore = nullptr;
   std::string CheckedFlag;
   va_t LastLabel = InvalidVA;
@@ -4398,6 +4526,25 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
       AfterNoReturn = Closed = false;
       continue;
     }
+    if (CanCloseFunction && !EmittedLabel && S.Kind == StmtKind::If &&
+        I + 3 == End && !InferredVoid &&
+        endsWithAlternativeCalls(*this, S, Stmts[I + 1], Stmts.back())) {
+      writeMappedStmt(S, [&] {
+        emitIndent(Indent);
+        OS << "if (" << condStr(*S.Cond) << ") {\n";
+        writeBracedBody(S.Body, Indent + 1);
+        emitIndent(Indent);
+        OS << "} else {\n";
+        auto Normal = [&] { writeStmts(Stmts, Indent + 1, End, I + 1); };
+        if (stmtHiddenFromC(Stmts[I + 1]))
+          writeObserved(Stmts[I + 1], Normal);
+        else
+          Normal();
+        emitIndent(Indent);
+        OS << "}\n";
+      });
+      return nullptr;
+    }
     if (FinalJoin && !EmittedLabel) {
       if (&S == FinalJoin && S.Kind == StmtKind::Store && InferredVoid &&
           !BitFieldStatements.count(&S) && !stmtSuppressedAsDead(S)) {
@@ -4417,7 +4564,8 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
         });
         continue;
       }
-      if (&S == FinalJoin && S.Kind == StmtKind::IfElse &&
+      if (&S == FinalJoin &&
+          (S.Kind == StmtKind::IfElse || S.Kind == StmtKind::While) &&
           tryWriteFinalChoice(S, Stmts.back(), Indent))
         return nullptr;
       // Falling through the closing brace returns from a void function.

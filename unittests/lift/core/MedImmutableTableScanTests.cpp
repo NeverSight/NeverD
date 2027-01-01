@@ -671,6 +671,31 @@ TEST_P(MedImmutableTableScanMatrix,
   }
 }
 
+TEST(MedImmutableTableScans, DynamicChainLeavesRoomForAnIndependentConstant) {
+  auto Image = table(8, 1);
+  MedFunc F;
+  F.Blocks.resize(1);
+  F.Blocks.front().Id = 0;
+  auto &Ops = F.Blocks.front().Ops;
+  const auto One = MedVar::makeConst(1, 4, ConstantAddressProvenance::Scalar);
+
+  // Every prefix depends on the same live input. Walking back to it for
+  // each use used up the evaluation budget before the unrelated sum.
+  constexpr int Length = 4096;
+  for (int I = 1; I <= Length; ++I)
+    Ops.push_back(op(NdOp::INT_ADD, var(I, 4), {var(I - 1, 4), One}));
+  Ops.push_back(op(NdOp::INT_ADD, var(Length + 1, 4), {One, One}));
+
+  ASSERT_TRUE(foldImmutableTableScans(F, Image));
+  for (int I = 0; I < Length; ++I) {
+    ASSERT_EQ(Ops[I].Opcode, NdOp::INT_ADD);
+    ASSERT_EQ(Ops[I].Inputs[0], var(I, 4));
+  }
+  ASSERT_EQ(Ops.back().Opcode, NdOp::COPY);
+  ASSERT_TRUE(Ops.back().Inputs[0].isConst());
+  EXPECT_EQ(Ops.back().Inputs[0].ConstVal, 2u);
+}
+
 TEST(MedImmutableTableScans, DefinitionInventorySharesTheEvaluationBudget) {
   auto Image = table(8, 1);
   MedFunc F;

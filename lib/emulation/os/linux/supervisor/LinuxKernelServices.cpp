@@ -121,6 +121,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool RegulatorAccess = !Regulators.Transactions.empty() &&
                                (Name.starts_with("regulator_bulk_") ||
                                 Name.starts_with("devm_regulator_bulk_"));
+  const bool SupplyAccess =
+      !Supplies.Transactions.empty() && !Name.contains("regulator_bulk_") &&
+      (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
   const bool ClockAccess =
       !Clocks.Transactions.empty() &&
       (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
@@ -178,8 +181,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
-      !ClockAccess && !GPIOAccess && !RegisterAccess && !I2CAccess &&
-      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
+      !SupplyAccess && !ClockAccess && !GPIOAccess && !RegisterAccess &&
+      !I2CAccess && !SMBusAccess &&
+      BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
                    "__memmove",  "__memset", "strlen",         "strnlen",
@@ -649,7 +653,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name == "release_firmware")
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
-    return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
+    return Return(requestFirmware(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
@@ -717,6 +721,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (SupplyAccess)
+    return supplyCall(CPU, ABI, Name, Args);
   if (RegulatorAccess)
     return regulatorCall(CPU, ABI, Name, Args);
   if (ClockAccess)

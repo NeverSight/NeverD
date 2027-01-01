@@ -3793,6 +3793,13 @@ void FunctionPrinter::callee(const Statement &S, bool AsBits) {
   if (AsBits && Image.AArch64LinuxKernel && Flow->facts()) {
     const auto *Facts = Flow->facts()->find(S.Target, S.ThroughSlot);
     const auto *D = Facts ? Facts->Stated : nullptr;
+    // The expression still supplies x0 bits to the original instruction.
+    if (!D && !S.ThroughSlot &&
+        Flow->facts()->KernelPointerResults.contains(S.Target)) {
+      Out->push_back('(');
+      type(Registers.AddressBytes);
+      Out->push_back(')');
+    }
     unsigned Signed = 0;
     if (D && D->ResultSigned && D->Returns == StatedFunction::Result::Integer)
       Signed = D->ResultBytes;
@@ -7754,6 +7761,10 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
 }
 
 bool FunctionPrinter::returnsPointer() const {
+  if (!Stated && Image.AArch64LinuxKernel && Flow->facts() &&
+      ResultBytes == Registers.AddressBytes &&
+      Flow->facts()->KernelPointerResults.contains(Function->Entry))
+    return true;
   return Stated && Stated->Returns == StatedFunction::Result::Integer &&
          Stated->ResultPointer && Stated->ResultBytes == Registers.AddressBytes;
 }

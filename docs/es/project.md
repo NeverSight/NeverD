@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -249,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | contadores | Procesa cada función cargada con el C predeterminado; cada cuerpo se descarta tras comprobarlo |
 | `decompile --llvm` | `.c` | A través de LLVM IR y el optimizador |
 | `decompile --stack-layout` | `.c` | En el código C, muestra la disposición completa de la pila en lugar de la vista compacta de las variables locales, también con `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Nombra las variables locales independientes según su [desplazamiento respecto al puntero de pila (SP) al entrar en la función](../gui-stack-frame.md), por ejemplo, `local_C` para SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON opcional | Recuperación experimental de intérpretes x64; requiere `--func`; consulta el [contrato y los ejemplos](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocódigo rápido para leer; no es recompilable |
 | `wasm` | `.c` / JSON | [Módulos binarios de WebAssembly](../wasm.md) |

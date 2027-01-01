@@ -2506,6 +2506,41 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 回放单路供电调用
+
+将 `I386-supplies-O2.ko`、`X64-supplies-O2.ko` 或 `AArch64-supplies-O2.ko` 绑定为 `demo`。驱动先给 `vdd` 设置电压范围和负载，启用后读到 1.8 V，然后停用并释放句柄。样例完成七次调用，返回 `0x2A`，没有剩余引用。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+独立模块不填 `kernel_id`，用 `regulators` 依次记录 1 至 4096 次调用。[单路消费者](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)和 `regulator_bulk` 各自记录调用顺序和引用。
+
+- `initial` 最多借入 4096 个句柄，例如 `[{"consumer":88,"enabled":1}]`。初始启用次数默认为零，最多 4096。模块不能释放借入的句柄。
+- `regulator_get`、`regulator_get_optional`、`regulator_get_exclusive` 及其 `devm_` 版本核对设备指针和电源名。只有非托管接口允许设备指针为零。成功时填唯一的非零 `consumer`，失败时填 1 至 4095 的 `errno`。独占获取成功时可以用 `"enabled":1` 继承一次启用引用。
+- `regulator_set_voltage` 使用 `min_uV` 和 `max_uV`。`regulator_set_current_limit` 使用 `min_uA` 和 `max_uA`。`regulator_set_load` 使用 `load_uA`。这些参数限非负的 32 位有符号数。`regulator_get_voltage`、`regulator_get_current_limit` 的 `value` 分别以微伏、微安为单位。`regulator_is_enabled` 单独记录设备状态 0 或 1。读取失败用 `errno` 代替 `value`。
+- `regulator_enable` 成功时增加一次引用，`regulator_disable` 成功时减一次。`regulator_put` 和 `devm_regulator_put` 要求获取方式匹配，且已归还所有启用引用。
+- [托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c) `devm_regulator_get_enable`、`devm_regulator_get_enable_optional` 和 `devm_regulator_get_enable_read_voltage` 不填写消费者指针。最后一个成功时还需指定电压读数 `value`。每次成功都保留一个已启用的消费者，计入报告的 `live` 和 `enabled`，直到会话结束。回放不改动宿主机供电状态。
+
 ### 回放批量供电调用
 
 将 `I386-regulators-O2.ko`、`X64-regulators-O2.ko` 或 `AArch64-regulators-O2.ko` 绑定为 `demo`。这个独立模块一次申请两路电源。启用时两个 `ret` 分别写入 `-5` 和 `-22`，函数返回第一个错误。整组仍处于停用状态，驱动可以直接释放它。两个消费者指针清零后，样例返回 `0x2C`。
@@ -4337,7 +4372,7 @@ request["bytes_hex"] = page.hex()
 }
 ```
 
-`firmware` 用于未指定 `kernel_id` 的模块。按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
+`firmware` 用于未指定 `kernel_id` 的模块。下面的[驱动缓冲区](#把固件读入驱动缓冲区)也可以使用同一列表。此处按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
 
 * `bytes_hex` 提供非空的已解码字节。成功时写入只读 [固件对象](https://github.com/torvalds/linux/blob/v6.12/include/linux/firmware.h) 指针并返回零。`size` 为实际字节数，`data` 指向只读来宾内存，加载器私有指针为空。这三个字段各占一个来宾字，i386 共 12 字节，LP64 共 24 字节。
 * `errno` 取 1 到 4095 的正整数。模拟器清空输出指针，返回对应的负错误码。
@@ -4345,6 +4380,35 @@ request["bytes_hex"] = page.hex()
 `release_firmware` 不消耗请求记录。它会解除活动描述符和数据的映射。即使未提供 `firmware` 列表，[释放空指针](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1092-L1099)也无影响。重复释放或传入其他非空指针会停止执行。嵌套调用共享请求进度和对象生命周期。报告包含 `requests`、`consumed`、`active`、`released` 和 `reserved_bytes`。每个成功请求预留一页 4 KiB 的描述符和整页取整的数据空间，计入 `memory_limit`。允许 1 到 256 条记录，数据合计至多 16 MiB，且受输入大小限制。
 
 来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、异步完成和硬件传输。
+
+### 把固件读入驱动缓冲区
+
+将 `I386-fwbuf-O2.ko`、`X64-fwbuf-O2.ko` 或 `AArch64-fwbuf-O2.ko` 绑定为 `demo`。样例中两次[缓冲区请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)写入的范围有重叠。驱动可以从两个描述符看到同一组字节。释放描述符后，缓冲区仍由驱动持有。第三次申请返回 `-ENOENT`。样例返回 `0x2A`，地址 `0x60000000` 处留下 `a500812a80a5a5a5`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+两种接口共用 `firmware` 请求顺序和总数据上限。`size` 填驱动传入的缓冲区容量，范围从 1 字节到 16 MiB。只有 `request_partial_firmware_into_buf` 要求 `offset`，其宽度等于来宾字长。`bytes_hex` 填从该文件偏移开始的返回内容。模拟器核对偏移后直接复制这些字节。若返回内容短于容量，保留缓冲区其余字节。
+
+成功时整个容量范围必须可写，不能和保存输出指针的槽位重叠。只读描述符、输出指针和内容一次性写入。描述符的 `size` 是实际返回字节数，`data` 指向驱动的缓冲区。每次成功只额外预留 4 KiB 描述符页，`release_firmware` 仅解除该页的映射。记录加载失败时填 `errno`，输出指针清零，缓冲区不变。`firmware.buffer_requests` 是已配置的缓冲区请求数，`copied_bytes` 是已复制的累计字节数。
 
 ### 回放驱动寄存器访问
 

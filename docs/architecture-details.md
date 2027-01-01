@@ -26340,6 +26340,10 @@ ends in a proven non-returning call, HighIR can place the failure reports
 inside guards. Verify the entire path to the return first. The operations
 before each test stay before it; each report runs only on its original
 edge. A reporting function that can return does not end a failure path.
+When the final successful action is itself a call supplying the return,
+HighC can show the two calls as alternatives. The normal arm keeps the
+result conversion and the source of the capture even when it is folded
+into the return.
 
 HighC can show nested rejections of distinct scalar constants as one
 `switch` on the same integer local. Each accepted value reaches the same
@@ -26361,6 +26365,10 @@ every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS
 at its assignment and map it to both the assignment and the shared
 return. Keep conversions, named objects and addressable storage explicit.
+An unconditional retry loop can end in the same choice if its only
+break is the synthetic exit after the choice. Retain every retry and
+evaluate both conditions of a nested 1/0/0 result as a short-circuit
+conjunction only when neither test has a separate visible action.
 For a void function, an empty final return after structured control can
 fall through to the closing brace. The brace retains the return address.
 This does not remove early returns or returns with work to do, and does
@@ -26534,6 +26542,10 @@ call and the second comparison in order on the right of `&&`. A visible
 integer capture stays an assignment there, with its own source span.
 An intervening store, a nonlocal entry or a protected call keeps the
 nested branches. HighIR never evaluates the guarded operand eagerly.
+When a failed operation instead calls a status accessor and tests the
+pointed-to value before returning, keep the call and dereference in
+that order on the guarded side. Preserve the captured address for
+later uses and map the call separately from the comparison.
 When both arms of a logical AND or OR merely assign the complementary
 constants zero and one to the same integer temporary, HighC assigns the
 truth value directly. The load on the right stays conditional and both
@@ -32406,6 +32418,16 @@ about signedness. A conflicting constant, an unresolved exit, a wider
 result or an explicit declaration rules out the inference. Print the
 errors as signed literals. Callers using the register bits still read
 the low 32 bits before a wider operation.
+
+For an untyped pointer result, require a complete arm64 kernel function
+that writes the entire address register on its own return paths. A direct
+caller must load or store through that result, optionally at a small
+constant field offset. Using it as an index, calculating an address
+without accessing memory or truncating the value gives no such evidence.
+Leave a recursive consumer's result open. Keep explicit declarations.
+When the listing uses the register
+bits of an inferred pointer, cast the call to the address-sized integer
+before doing arithmetic.
 
 After checking the inputs to a complete arm64 kernel body with direct
 branches, fold conditional jumps whose evaluated condition is constant.

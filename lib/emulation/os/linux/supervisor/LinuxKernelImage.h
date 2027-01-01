@@ -320,11 +320,13 @@ struct KernelFirmware {
   struct Request {
     std::string Function, Name;
     uint64_t Device = 0, Error = 0, Address = 0;
-    std::vector<uint8_t> Storage;
+    uint64_t Capacity = 0, Offset = 0;
+    std::vector<uint8_t> Storage, Payload;
     bool Active = false;
   };
   std::vector<Request> Requests;
   uint64_t Reserved = 0, Next = 0, Active = 0, Released = 0;
+  uint64_t Buffered = 0, Copied = 0;
   static bool isRequest(llvm::StringRef Name);
   llvm::Error release(ExecutionBackend &CPU, uint64_t Address);
 };
@@ -342,6 +344,26 @@ struct KernelDelay {
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
+
+/// Single regulator consumers, including handles supplied by the caller
+/// and enable references owned by managed convenience functions.
+struct KernelSupplies {
+  struct Counts {
+    size_t Live = 0, Enabled = 0;
+  } Current;
+  struct Transaction {
+    std::string Function, Supply;
+    uint64_t Handle = 0;
+    std::array<uint32_t, 2> Parameters{};
+    unsigned Count = 0;
+    std::optional<uint64_t> Result;
+    Counts After;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelSupplies> decodeSupplies(const llvm::json::Value &Input,
+                                              bool I386);
 
 /// Ordered Linux regulator_bulk_data calls. Offsets and stride are
 /// selected from the exact guest layout, including the optional load field.
@@ -642,6 +664,7 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  KernelSupplies Supplies;
   KernelRegulators Regulators;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -697,6 +720,7 @@ struct KernelServices {
                                         llvm::StringRef Name, uint64_t Handle,
                                         uint64_t Key, uint64_t Third);
   llvm::Expected<uint64_t> requestFirmware(ExecutionBackend &CPU,
+                                           const IntegerABI &ABI,
                                            llvm::StringRef Function,
                                            uint64_t Output, uint64_t Name,
                                            uint64_t Device);
@@ -728,6 +752,8 @@ struct KernelServices {
   llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                             llvm::StringRef Name,
                             llvm::ArrayRef<uint64_t> Args);
+  llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,

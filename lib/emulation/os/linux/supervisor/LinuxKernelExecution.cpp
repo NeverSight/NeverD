@@ -111,6 +111,7 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  KernelSupplies Supplies;
   KernelRegulators Regulators;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -255,6 +256,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "regulators",
                          "regulator_bulk",
                          "clocks",
                          "gpio",
@@ -585,6 +587,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "io_mappings",
                            "port_io",
                            "device_tree",
+                           "regulators",
                            "regulator_bulk",
                            "clocks",
                            "gpio",
@@ -626,6 +629,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Tree.takeError();
     C.Tree = std::move(*Tree);
     C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
+  if (const auto *Records = O->get("regulators")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("regulators requires a module without kernel_id");
+    auto Plan = decodeSupplies(*Records, I386);
+    if (!Plan)
+      return Plan.takeError();
+    C.Supplies = std::move(*Plan);
   }
   if (const auto *Records = O->get("regulator_bulk")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1272,12 +1283,18 @@ struct Observation {
                                    {"properties", hex(Tree.Properties)},
                                    {"bytes", hex(Tree.Bytes)},
                                    {"mapped_bytes", hex(Tree.Data.size())}};
-    if (const auto &F = Services.Firmware; !F.Requests.empty())
-      O["firmware"] = j::Object{{"requests", hex(F.Requests.size())},
-                                {"consumed", hex(F.Next)},
-                                {"active", hex(F.Active)},
-                                {"released", hex(F.Released)},
-                                {"reserved_bytes", hex(F.Reserved)}};
+    if (const auto &F = Services.Firmware; !F.Requests.empty()) {
+      j::Object Info{{"requests", hex(F.Requests.size())},
+                     {"consumed", hex(F.Next)},
+                     {"active", hex(F.Active)},
+                     {"released", hex(F.Released)},
+                     {"reserved_bytes", hex(F.Reserved)}};
+      if (F.Buffered) {
+        Info["buffer_requests"] = hex(F.Buffered);
+        Info["copied_bytes"] = hex(F.Copied);
+      }
+      O["firmware"] = std::move(Info);
+    }
     if (!Services.IOMappings.empty())
       O["io_mappings"] = Services.IOMappings.report();
     if (!Services.CPUID.empty())
@@ -1328,6 +1345,13 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.Supplies.Transactions.empty()) {
+      const auto &S = Services.Supplies;
+      O["regulators"] = j::Object{{"transactions", hex(S.Transactions.size())},
+                                  {"consumed", hex(S.Next)},
+                                  {"live", hex(S.Current.Live)},
+                                  {"enabled", hex(S.Current.Enabled)}};
+    }
     if (!Services.Regulators.Transactions.empty()) {
       const auto &R = Services.Regulators;
       const auto *Last = R.Next ? &R.Transactions[R.Next - 1] : nullptr;
@@ -1630,6 +1654,7 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.Supplies = std::move(Config.Supplies);
     State->Services.Regulators = std::move(Config.Regulators);
     State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
