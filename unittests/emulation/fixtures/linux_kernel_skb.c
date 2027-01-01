@@ -49,6 +49,97 @@ int guest_packet_read(const struct Packet *pkt, int offset, void *dest, int n) {
   return skb_copy_bits(pkt, offset, dest, n);
 }
 
+extern int nla_put(struct Packet *, int, int, const void *);
+extern int nla_put_64bit(struct Packet *, int, int, const void *, int);
+extern int nla_put_nohdr(struct Packet *, int, const void *);
+extern void *nla_reserve(struct Packet *, int, int);
+extern void *nla_reserve_64bit(struct Packet *, int, int, int);
+extern void *nla_reserve_nohdr(struct Packet *, int);
+
+Word guest_attribute(struct Packet *pkt, unsigned op, int type, int size,
+                     const void *data) {
+  switch (op) {
+  case 0:
+    return nla_put(pkt, type, size, data);
+  case 1:
+    return nla_put_64bit(pkt, type, size, data, 0xc012);
+  case 2:
+    return nla_put_nohdr(pkt, size, data);
+  case 3:
+    return (Word)nla_reserve(pkt, type, size);
+  case 4:
+    return (Word)nla_reserve_64bit(pkt, type, size, 0xc012);
+  default:
+    return (Word)nla_reserve_nohdr(pkt, size);
+  }
+}
+
+Word guest_attributes(Word mode) {
+  struct Packet pkt;
+  Byte frame[48];
+  Byte payload[] = {0x23, 0x81, 0, 0x92, 0x43};
+  pkt.head = frame;
+  pkt.data = frame + 8;
+  pkt.tail = CURSOR(16);
+  pkt.end = CURSOR(sizeof(frame));
+  pkt.len = 8;
+  pkt.data_len = 0;
+  switch (mode) {
+  case 1:
+    return nla_put(&pkt, 1, 65532, payload);
+  case 2:
+    return nla_reserve_nohdr(&pkt, -1) != (void *)0;
+  case 3:
+    return nla_put_64bit(&pkt, 2, 4, (void *)0, 3);
+  case 4:
+    return nla_put_nohdr(&pkt, 3, frame + 18);
+  case 5:
+    pkt.data_len = 2;
+    pkt.len += 2;
+    return nla_put_nohdr(&pkt, 0, (void *)0);
+  }
+  for (unsigned i = 0; i < sizeof(frame); ++i)
+    frame[i] = 0xa5;
+  if (nla_put(&pkt, 0x8123, 3, payload) || pkt.len != 16 ||
+      pkt.tail != CURSOR(24) || frame[15] != 0xa5 || frame[16] != 7 ||
+      frame[17] || frame[18] != 0x23 || frame[19] != 0x81 ||
+      frame[20] != 0x23 || frame[21] != 0x81 || frame[22] || frame[23])
+    return 1;
+  if (nla_put_64bit(&pkt, 17, 5, payload, 7) || pkt.tail != CURSOR(36) ||
+      frame[24] != 9 || frame[26] != 17 || frame[32] != 0x43 || frame[33] ||
+      frame[34] || frame[35])
+    return 2;
+  if (nla_reserve_64bit(&pkt, 42, 1, 7) != frame + 36 || frame[36] != 5 ||
+      frame[38] != 42 || frame[40] != 0xa5 || frame[41] || frame[42] ||
+      frame[43])
+    return 3;
+  if (nla_put_nohdr(&pkt, 3, payload) || pkt.tail != CURSOR(48) ||
+      pkt.len != 40 || frame[44] != 0x23 || frame[45] != 0x81 || frame[46] ||
+      frame[47])
+    return 4;
+  if (nla_reserve(&pkt, 1, 0) || nla_put(&pkt, 1, 4, (void *)0) != -90 ||
+      nla_put_nohdr(&pkt, 0, (void *)0) || pkt.len != 40 ||
+      pkt.tail != CURSOR(48))
+    return 5;
+  pkt.len = 8;
+  pkt.tail = CURSOR(16);
+  if (nla_reserve_nohdr(&pkt, 7) != frame + 16)
+    return 6;
+  for (unsigned i = 16; i < 24; ++i)
+    if (frame[i])
+      return 7;
+  if (nla_reserve(&pkt, 0x4002, 2) != frame + 24 || frame[24] != 6 ||
+      frame[26] != 2 || frame[27] != 0x40 || frame[28] != 0x23 ||
+      frame[29] != 0x81 || frame[30] || frame[31])
+    return 8;
+  pkt.data_len = 7;
+  pkt.len += 7;
+  if (nla_put(&pkt, 1, 0, (void *)0) != -90 || nla_reserve(&pkt, 1, 0) ||
+      pkt.tail != CURSOR(32) || pkt.len != 31 || pkt.data != frame + 8)
+    return 9;
+  return 42;
+}
+
 Word guest_packet(Word mode) {
   struct Packet pkt;
   Byte frame[48];

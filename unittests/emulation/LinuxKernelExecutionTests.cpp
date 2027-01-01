@@ -236,6 +236,7 @@ protected:
   void checkMutexRefusals();
   void checkPacketCursors();
   void checkPacketCopy();
+  void checkPacketAttributes();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
@@ -10069,6 +10070,50 @@ void LinuxKernelExecution::checkPacketCopy() {
     const auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("skb_copy_bits"), "0x6");
+  }
+}
+
+TEST_P(LinuxKernelExecution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+TEST_P(LinuxI386Execution, NetlinkAttributesKeepPayloadAndCheckTailroom) {
+  checkPacketAttributes();
+}
+
+void LinuxKernelExecution::checkPacketAttributes() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  auto Options = std::string(Small ? PacketLayoutI386 : PacketLayout) +
+                 R"(,"symbol":"guest_attributes","arguments":[)";
+  for (auto Fixture : {"skb-O0.ko", "skb-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    auto Scene = create(Fixture, Options + "0]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("return_value"), "0x2A");
+    const auto *Calls = O.getObject("kernel_calls");
+    ASSERT_TRUE(Calls);
+    EXPECT_EQ(Calls->getString("nla_put"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_put_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_put_nohdr"), "0x2");
+    EXPECT_EQ(Calls->getString("nla_reserve"), "0x3");
+    EXPECT_EQ(Calls->getString("nla_reserve_64bit"), "0x1");
+    EXPECT_EQ(Calls->getString("nla_reserve_nohdr"), "0x1");
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "attribute length"},
+                           {"2", "attribute length"},
+                           {"3", "source is not readable"},
+                           {"4", "overlapping netlink attribute"},
+                           {"5", "linear sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
   }
 }
 

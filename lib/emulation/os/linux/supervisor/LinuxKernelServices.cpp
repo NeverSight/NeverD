@@ -171,9 +171,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
-  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
-                      Name == "skb_pull" || Name == "skb_trim" ||
-                      Name == "skb_copy_bits";
+  const bool Packet =
+      llvm::StringSwitch<bool>(Name)
+          .Cases(
+              {"skb_put", "skb_push", "skb_pull", "skb_trim", "skb_copy_bits"},
+              true)
+          .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
+                  "nla_reserve_64bit", "nla_reserve_nohdr"},
+                 true)
+          .Default(false);
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =

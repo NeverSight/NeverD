@@ -1886,6 +1886,7 @@ functions never service a call.
 | `mktime64`, `time64_to_tm` | Calendar conversion with signed 64-bit Unix seconds and a signed UTC offset for the output |
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim`, `skb_copy_bits` | [Packet buffer cursors and reads](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
+| `nla_put`, `nla_put_64bit`, `nla_put_nohdr`, `nla_reserve`, `nla_reserve_64bit`, `nla_reserve_nohdr` | [Netlink attributes](#append-netlink-attributes) with `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
 | `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
@@ -7095,6 +7096,34 @@ fragmented buffer stop the call. Copying fragment bytes, overlapping
 source and destination ranges, reading before `head` and lengths outside
 the nonnegative signed 32-bit range also stop execution. These helpers
 operate only on guest RAM.
+
+### Append Netlink attributes
+
+Use the [packet buffer example](#adjust-a-packet-buffer) with
+`"symbol":"guest_attributes"` and `"arguments":[0]`. The fixture exercises
+six [attribute helpers](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)
+on i386, x86-64 and arm64. It returns 42 after checking the packet length,
+tail, flags, padding and remaining capacity.
+
+| Import | Success | Insufficient room |
+| --- | --- | --- |
+| `nla_put`, `nla_put_64bit` | Copy the payload after the header and return zero | `-EMSGSIZE` |
+| `nla_put_nohdr` | Copy a raw payload and return zero | `-EMSGSIZE` |
+| `nla_reserve`, `nla_reserve_64bit` | Write the header, preserve the payload bytes and return the header address | Null |
+| `nla_reserve_nohdr` | Clear the entire reservation and return its start | Null |
+
+The four-byte header contains the little-endian length including the
+header, then the low 16 bits of the type. Each append rounds up to four
+bytes and clears padding. The [64-bit payload variants](https://github.com/torvalds/linux/blob/v6.12/include/net/netlink.h)
+use the same alignment because both [x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig)
+and [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig)
+select `HAVE_EFFICIENT_UNALIGNED_ACCESS`.
+
+A fragmented packet has zero tailroom. A failed capacity check leaves the
+packet unchanged and does not read the source. A zero-byte raw append
+requires a linear packet. Unsupported lengths, overlapping input and output
+and inaccessible memory stop the call. Metadata and attribute bytes commit
+together. The guest only builds the message in memory.
 
 ### Queue packet buffers
 

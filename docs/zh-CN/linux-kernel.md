@@ -3994,6 +3994,21 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 报告包含布局、调用次数和计入预算的头部字节数。每复制一字节负载，计一次读取和一次写入。字段关系不一致、游标空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。读取分片内容、源与目标重叠、读取 `head` 之前的字节或长度超出非负有符号 32 位范围时也会停止执行。所有读写都限定在来宾内存中。
 
+### 追加 Netlink 属性
+
+在[数据包缓冲区示例](#调整数据包缓冲区)中改用 `"symbol":"guest_attributes"` 和 `"arguments":[0]`，即可在 i386、x86-64 和 arm64 上核对六个[属性函数](https://github.com/torvalds/linux/blob/v6.12/lib/nlattr.c#L848-L1078)。用例验证数据包长度、尾部位置、标志、填充和剩余容量，成功时返回 42。
+
+| 导入函数 | 成功时的结果 | 空间不足 |
+| --- | --- | --- |
+| `nla_put`、`nla_put_64bit` | 将负载复制到属性头后，返回零 | `-EMSGSIZE` |
+| `nla_put_nohdr` | 直接复制负载，返回零 | `-EMSGSIZE` |
+| `nla_reserve`、`nla_reserve_64bit` | 写入属性头，保留原有负载字节，返回属性头地址 | 空指针 |
+| `nla_reserve_nohdr` | 清零整个预留区，返回起始地址 | 空指针 |
+
+属性头由两个小端 16 位字段组成，依次是包含头部的长度和类型的低 16 位。每次追加都按四字节对齐并清零填充区。[x86](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig) 和 [arm64](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig) 都选择 `HAVE_EFFICIENT_UNALIGNED_ACCESS`，因此 [64 位负载变体](https://github.com/torvalds/linux/blob/v6.12/include/net/netlink.h) 使用相同的对齐方式。
+
+带分片的包按零剩余空间处理。空间不足时不改包，也不读取源负载。零字节无头追加要求线性包。不支持的长度、输入与输出重叠或无法访问的内存会使调用停止。元数据与属性字节一起提交，只在来宾内存中构造消息。
+
 ### 将缓冲区加入和移出队列
 
 把 `I386-skb_queue-O2.ko`、`X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。
